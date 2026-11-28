@@ -869,7 +869,7 @@ class DebianT3CompletionTests(unittest.TestCase):
         self.wait_for_setup = completion._wait_for_setup
         stack.enter_context(patch.object(completion, "_wait_for_setup"))
         self.config = SetupConfig(host="localhost", username="human", system_type="server_lite",
-                                  web_interfaces=["t3code"], agent_tools=["codex"])
+                                  machine_type="vm", web_interfaces=["t3code"], agent_tools=["codex"])
         self.service = stack.enter_context(patch("common.t3code_steps._user_systemctl",
                                                return_value=SimpleNamespace(returncode=0, stdout="", stderr="")))
         self.restart = stack.enter_context(patch("common.t3code_steps.run", return_value=SimpleNamespace(returncode=0)))
@@ -1103,7 +1103,7 @@ class DebianT3CompletionTests(unittest.TestCase):
             stack.enter_context(patch.object(remote_setup, "enable_detected_build_runtimes"))
             stack.enter_context(patch.object(remote_setup, "print_setup_summary"))
             stack.enter_context(patch.object(remote_setup, "detect_os", return_value="Debian"))
-            stack.enter_context(patch.object(remote_setup, "get_steps_for_system_type", return_value=[
+            stack.enter_context(patch.object(remote_setup, "get_steps_for_system_type", side_effect=lambda _config: [
                 ("Providers and skills", lambda config: events.append("steps")),
             ]))
             stack.enter_context(patch("plugins.post_setup.build_post_setup_steps", return_value=[]))
@@ -1128,6 +1128,13 @@ class DebianT3CompletionTests(unittest.TestCase):
             notify.assert_called_once()
             self.assertFalse(notify.call_args.kwargs["success"])
             self.assertNotIn("Remote setup complete!", stdout.getvalue())
+
+            self.config.machine_type = "oci"
+            events.clear()
+            queue.reset_mock()
+            self.assertEqual(remote_setup._run_configured_setup(self.config, argparse.Namespace(dry_run=False)), 0)
+            queue.assert_not_called()
+            self.assertEqual(events, ["steps", "state", "notify"])
 
     def test_successful_setup_retains_exclusion_through_final_report_and_cleanup(self):
         import remote_setup
