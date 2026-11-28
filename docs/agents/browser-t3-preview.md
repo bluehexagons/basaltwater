@@ -207,17 +207,13 @@ Do not create more tabs. Restarting the desktop client may preserve the stale
 tab registry in the VM-side service. Use managed Playwright when session policy
 permits fallback. If collaborative coverage is required, warn that every active T3
 session will be interrupted and, only with the user's approval, restart the
-server as the target user:
-
-```bash
-systemctl --user restart t3code.service
-```
+server as the target user using the
+[managed T3 restart procedure](t3-service.md#restart-and-reconnect).
 
 Reconnect the desktop client and retry status/open once. Do not use a full VM
-reboot as the first recovery step. Explicit setup refreshes restart a healthy
-managed service unless the updater already started a fresh invocation; finish
-active work before a setup refresh. Internal non-refresh checks reuse a healthy
-service.
+reboot as the first recovery step. Finish active work before a Debian setup
+refresh, which queues a final T3 restart after setup exits. Internal non-refresh
+checks reuse a healthy service.
 
 For WebAssembly and WebGL applications, successful browser navigation can
 precede runtime initialization. A snapshot containing only a splash screen or

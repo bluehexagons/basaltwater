@@ -87,6 +87,8 @@ result to identify pressure; do not manually remove current files from a running
 service. A preview wait that intentionally times out can also appear as an
 application error in the log and is not, by itself, a readiness failure.
 
+### Restart and reconnect
+
 Service readiness does not exercise the connected desktop client's preview
 presentation. With tools that explicitly support desktop automation, one
 recognizable stale state returns successful background navigation or DOM results
@@ -94,10 +96,12 @@ while `preview_open` produces no visible sidebar or
 floating surface, status remains `visible: false`, and snapshots fail. Do not
 open replacement tabs or diagnose the application and network from that state.
 Restarting only the desktop client may retain the VM-side tab registry. If the
-user accepts interruption of all active T3 sessions, the bounded recovery is:
+user accepts interruption of all active T3 sessions, run this as the T3 service
+account. If another installation owns `t3`, use
+`~/.local/bin/basaltwater-t3code-pairing-provider` in its place.
 
 ```bash
-systemctl --user restart t3code.service
+t3 service restart --base-dir "$HOME/.t3"
 ```
 
 Reconnect the client and retry one status/open cycle. Prefer managed Playwright
@@ -107,19 +111,29 @@ Setup queues a final service reload so refreshed provider configuration and
 skills take effect, including when runtime and unit versions are unchanged.
 It first waits for any upstream update's startup/migration to become ready.
 The independent completion worker waits for the setup process to exit and
-claims maintenance ownership before restarting T3.
+claims maintenance ownership before restarting T3. For a managed standalone
+T3 0.1.12 or newer stable release, it uses T3's native restart so the outgoing
+server can preserve its existing Connect tunnel allocation. It verifies a new
+systemd invocation before checking local readiness. Older runtimes use the
+systemd restart path.
+[Native restart handoff](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/cloud/bootService.ts#L1258-L1279)
+
 Internal non-refresh service checks keep a healthy current service. Desktop and
 standalone provider lifecycle behavior differs by profile; see the corresponding
 setup guide.
 
 T3 Connect can take longer to reconnect than the local service takes to become
-ready. T3 0.1.13 can release a CLI-managed tunnel during an ordinary shutdown.
-On startup, an environment without a confirmed tunnel waits up to 30 seconds
-before contacting the relay, then provisions or registers a tunnel. Compare the
-systemd start time with the first tunnel registration in the service account's
-`~/.t3/userdata/logs/relay-client.ndjson` when diagnosing this delay.
+ready. An ordinary systemd stop can release a CLI-managed tunnel. On startup,
+an environment without a confirmed tunnel waits up to 30 seconds before
+contacting the relay, then provisions or registers a tunnel. A preserved tunnel
+still needs to reconnect to the relay. Compare the systemd start time with the
+first tunnel registration in the service account's
+`~/.t3/userdata/logs/relay-client.ndjson` when diagnosing this delay, and confirm
+reconnection from the desktop client.
 [Tunnel shutdown](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/cloud/CloudLink.ts#L1231-L1293),
 [tunnel startup](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/server.ts#L1292-L1364)
+
+### Runtime updates and recovery
 
 Basaltwater targets stable T3 Code releases. When T3 Code is selected, every
 setup run checks npm's `t3@latest` stable channel for a newer release. When

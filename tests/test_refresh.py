@@ -852,9 +852,11 @@ class DebianT3CompletionTests(unittest.TestCase):
                                   web_interfaces=["t3code"], agent_tools=["codex"])
         self.service = stack.enter_context(patch("common.t3code_steps._user_systemctl",
                                                return_value=SimpleNamespace(returncode=0)))
+        self.active_binary = stack.enter_context(patch("common.t3code_steps._active_t3_binary", return_value=None))
+        self.invocation = stack.enter_context(patch("common.t3code_steps._t3_service_invocation"))
         self.ready = stack.enter_context(patch("common.t3code_steps._wait_for_t3_service"))
-        stack.enter_context(patch.object(completion.pwd, "getpwnam", return_value=SimpleNamespace(
-            pw_uid=1000, pw_dir="/home/human")))
+        self.account = SimpleNamespace(pw_uid=1000, pw_dir="/home/human")
+        stack.enter_context(patch.object(completion.pwd, "getpwnam", return_value=self.account))
 
     def queue(self):
         with patch("sys.stdout", new_callable=io.StringIO) as stdout:
@@ -866,6 +868,13 @@ class DebianT3CompletionTests(unittest.TestCase):
         path = Path(self.completion._receipt_path(request))
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         return json.loads(path.read_text())
+
+    def select_standalone_t3(self, version):
+        self.account.pw_dir = str(self.root)
+        binary = self.root / ".t3" / "runtime" / "versions" / version / "t3"
+        binary.parent.mkdir(parents=True)
+        self.active_binary.return_value = str(binary)
+        return str(binary)
 
     def test_queue_is_independent_and_latest_completed_setup_wins(self):
         old = self.queue()
@@ -891,6 +900,62 @@ class DebianT3CompletionTests(unittest.TestCase):
         self.assertEqual(receipt["status"], "ready")
         self.assertFalse(receipt["provider_turn_verified"])
         self.assertIsNone(receipt["issue"])
+
+    def test_native_restart_uses_the_managed_runtime_and_checks_the_new_invocation(self):
+        binary = self.select_standalone_t3("0.1.12")
+        self.invocation.side_effect = ["a" * 32, "b" * 32]
+        request = self.queue()
+        self.run.reset_mock()
+
+        self.assertEqual(self.completion.complete(request, 123, "456"), "ready")
+
+        self.run.assert_called_once_with([
+            "/usr/sbin/runuser", "-u", "human", "--", "/usr/bin/env", "-i",
+            f"HOME={self.root}", "USER=human", "LOGNAME=human",
+            "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "XDG_RUNTIME_DIR=/run/user/1000",
+            "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus",
+            binary, "service", "restart", "--base-dir", str(self.root / ".t3"),
+        ], check=False, capture_output=True, timeout=180)
+        self.service.assert_not_called()
+        self.assertEqual(self.invocation.call_count, 2)
+        self.ready.assert_called_once_with("human", 1000, "127.0.0.1", 3773, str(self.root))
+
+    def test_older_t3_uses_systemctl(self):
+        self.select_standalone_t3("0.1.11")
+        request = self.queue()
+        self.run.reset_mock()
+
+        self.assertEqual(self.completion.complete(request, 123, "456"), "ready")
+
+        self.run.assert_not_called()
+        self.invocation.assert_not_called()
+        self.service.assert_called_once_with("human", 1000, "restart", "t3code")
+
+    def test_native_restart_exit_zero_without_a_new_invocation_is_a_failure(self):
+        self.select_standalone_t3("0.1.13")
+        self.invocation.return_value = "a" * 32
+        request = self.queue()
+
+        with self.assertRaisesRegex(self.completion.CompletionError, "did not produce a new"):
+            self.completion.complete(request, 123, "456")
+
+        self.assertEqual(self.receipt(request)["issue"], "restart_not_observed")
+        self.service.assert_not_called()
+        self.ready.assert_not_called()
+
+    def test_native_restart_timeout_does_not_attempt_a_second_restart(self):
+        self.select_standalone_t3("0.1.13")
+        request = self.queue()
+        self.run.side_effect = TimeoutError("fixture-secret from native restart")
+
+        with self.assertRaisesRegex(self.completion.CompletionError, "start/reload failed"):
+            self.completion.complete(request, 123, "456")
+
+        receipt = self.receipt(request)
+        self.assertEqual(receipt["issue"], "restart_failed")
+        self.assertNotIn("fixture-secret", json.dumps(receipt))
+        self.service.assert_not_called()
+        self.ready.assert_not_called()
 
     def test_unfinished_setup_prevents_restart_and_service_failure_propagates(self):
         request = self.queue()
