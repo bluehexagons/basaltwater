@@ -851,7 +851,8 @@ class DebianT3CompletionTests(unittest.TestCase):
         self.config = SetupConfig(host="localhost", username="human", system_type="server_lite",
                                   web_interfaces=["t3code"], agent_tools=["codex"])
         self.service = stack.enter_context(patch("common.t3code_steps._user_systemctl",
-                                               return_value=SimpleNamespace(returncode=0)))
+                                               return_value=SimpleNamespace(returncode=0, stdout="", stderr="")))
+        self.restart = stack.enter_context(patch("common.t3code_steps.run", return_value=SimpleNamespace(returncode=0)))
         self.active_binary = stack.enter_context(patch("common.t3code_steps._active_t3_binary", return_value=None))
         self.invocation = stack.enter_context(patch("common.t3code_steps._t3_service_invocation"))
         self.ready = stack.enter_context(patch("common.t3code_steps._wait_for_t3_service"))
@@ -900,16 +901,17 @@ class DebianT3CompletionTests(unittest.TestCase):
         self.assertEqual(receipt["status"], "ready")
         self.assertFalse(receipt["provider_turn_verified"])
         self.assertIsNone(receipt["issue"])
+        self.assertEqual(receipt["restart"]["method"], "systemctl")
 
     def test_native_restart_uses_the_managed_runtime_and_checks_the_new_invocation(self):
         binary = self.select_standalone_t3("0.1.12")
         self.invocation.side_effect = ["a" * 32, "b" * 32]
         request = self.queue()
-        self.run.reset_mock()
 
-        self.assertEqual(self.completion.complete(request, 123, "456"), "ready")
+        with patch.object(self.completion.time, "monotonic", side_effect=[10.0, 12.125, 15.375]):
+            self.assertEqual(self.completion.complete(request, 123, "456"), "ready")
 
-        self.run.assert_called_once_with([
+        self.restart.assert_called_once_with([
             "/usr/sbin/runuser", "-u", "human", "--", "/usr/bin/env", "-i",
             f"HOME={self.root}", "USER=human", "LOGNAME=human",
             "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "XDG_RUNTIME_DIR=/run/user/1000",
@@ -919,15 +921,17 @@ class DebianT3CompletionTests(unittest.TestCase):
         self.service.assert_not_called()
         self.assertEqual(self.invocation.call_count, 2)
         self.ready.assert_called_once_with("human", 1000, "127.0.0.1", 3773, str(self.root))
+        self.assertEqual(self.receipt(request)["restart"], {
+            "method": "t3_service", "elapsed_seconds": 2.125, "local_readiness_seconds": 3.25,
+        })
 
     def test_older_t3_uses_systemctl(self):
         self.select_standalone_t3("0.1.11")
         request = self.queue()
-        self.run.reset_mock()
 
         self.assertEqual(self.completion.complete(request, 123, "456"), "ready")
 
-        self.run.assert_not_called()
+        self.restart.assert_not_called()
         self.invocation.assert_not_called()
         self.service.assert_called_once_with("human", 1000, "restart", "t3code")
 
@@ -946,7 +950,7 @@ class DebianT3CompletionTests(unittest.TestCase):
     def test_native_restart_timeout_does_not_attempt_a_second_restart(self):
         self.select_standalone_t3("0.1.13")
         request = self.queue()
-        self.run.side_effect = TimeoutError("fixture-secret from native restart")
+        self.restart.side_effect = TimeoutError("fixture-secret from native restart")
 
         with self.assertRaisesRegex(self.completion.CompletionError, "start/reload failed"):
             self.completion.complete(request, 123, "456")
@@ -981,6 +985,8 @@ class DebianT3CompletionTests(unittest.TestCase):
         receipt = self.receipt(request)
         self.assertEqual(receipt["status"], "failed")
         self.assertEqual(receipt["issue"], "readiness_failed")
+        self.assertEqual(receipt["restart"]["method"], "systemctl")
+        self.assertNotIn("local_readiness_seconds", receipt["restart"])
         self.assertNotIn("fixture-secret", json.dumps(receipt))
 
     def test_dispatch_failure_is_recorded_and_invalid_identity_cannot_write(self):

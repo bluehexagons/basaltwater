@@ -50,6 +50,7 @@ from lib.t3code_runtime import (
     T3_VERSION_PATTERN,
     has_t3_active_runtime_contract,
     is_known_t3_service_protocol,
+    is_t3_stable_service_version,
     is_t3_service_version,
     is_t3_standalone_binary,
     t3_native_probe_command,
@@ -139,6 +140,7 @@ _T3_READINESS_STABLE_CHECKS = 3
 _T3_COMMAND_OUTPUT_EXCERPT_LIMIT = 1200
 _T3_NATIVE_PROBE_TIMEOUT = 30
 _T3_NATIVE_REBUILD_TIMEOUT = 10 * 60
+_T3_TUNNEL_HANDOFF_MIN_VERSION = (0, 1, 12)
 
 
 def _user_home(config: SetupConfig) -> str:
@@ -736,6 +738,56 @@ def _t3_service_invocation(username: str, uid: int) -> str | None:
     return None
 
 
+class T3ServiceRestartError(RuntimeError):
+    def __init__(self, message: str, issue: str = "restart_failed") -> None:
+        super().__init__(message)
+        self.issue = issue
+
+
+def _restart_t3_service(username: str, uid: int, home: str, binary: str | None) -> str:
+    """Restart the managed service and return the method that ran."""
+    validate_filesystem_path(home)
+    if not os.path.isabs(home):
+        raise T3ServiceRestartError("T3 Code service home must be absolute")
+    version = os.path.basename(os.path.dirname(binary)) if binary else ""
+    try:
+        if binary is None or not (
+            is_t3_standalone_binary(binary)
+            and is_t3_stable_service_version(version)
+            and tuple(map(int, version.split("."))) >= _T3_TUNNEL_HANDOFF_MIN_VERSION
+        ):
+            result = _user_systemctl(username, uid, "restart", T3_SERVICE_NAME)
+            if result.returncode:
+                raise T3ServiceRestartError(
+                    "Could not restart the T3 Code user service: " + _t3_command_failure_detail(result)
+                )
+            return "systemctl"
+
+        previous_invocation = _t3_service_invocation(username, uid)
+        # T3 tells the outgoing server to retain its Connect tunnel allocation.
+        # Run as the target account with its user manager and a clean environment.
+        result = run([
+            "/usr/sbin/runuser", "-u", username, "--", "/usr/bin/env", "-i",
+            f"HOME={home}", f"USER={username}", f"LOGNAME={username}",
+            "PATH=/usr/sbin:/usr/bin:/sbin:/bin", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus",
+            binary, "service", "restart", "--base-dir", os.path.join(home, ".t3"),
+        ], check=False, capture_output=True, timeout=180)
+        if result.returncode:
+            raise T3ServiceRestartError("Could not restart the T3 Code user service through the native CLI")
+        # The native CLI can exit successfully after skipping a mismatched unit.
+        invocation = _t3_service_invocation(username, uid)
+        if invocation is None or invocation == previous_invocation:
+            raise T3ServiceRestartError(
+                "T3 Code reload did not produce a new user service invocation", "restart_not_observed"
+            )
+        return "t3_service"
+    except T3ServiceRestartError:
+        raise
+    except (OSError, RuntimeError) as exc:
+        raise T3ServiceRestartError("Could not restart the T3 Code user service") from exc
+
+
 def _remove_legacy_shell_path(home: str, uid: int, gid: int) -> bool:
     bashrc = os.path.join(home, ".bashrc")
     if not os.path.isfile(bashrc) or os.path.islink(bashrc):
@@ -1264,10 +1316,13 @@ def _install_locked_t3_service(
             )
             else "start"
         )
-        service_result = _user_systemctl(username, uid, action, T3_SERVICE_NAME)
-        if service_result.returncode != 0:
-            detail = (service_result.stderr or service_result.stdout or "").strip()
-            raise RuntimeError(f"Could not {action} the T3 Code user service: {detail}")
+        if action == "restart":
+            _restart_t3_service(username, uid, home, binary)
+        else:
+            service_result = _user_systemctl(username, uid, "start", T3_SERVICE_NAME)
+            if service_result.returncode != 0:
+                detail = (service_result.stderr or service_result.stdout or "").strip()
+                raise RuntimeError(f"Could not start the T3 Code user service: {detail}")
         _wait_for_t3_service(username, uid, host, port, home)
         if pending is not None:
             invocation = _t3_service_invocation(username, uid)

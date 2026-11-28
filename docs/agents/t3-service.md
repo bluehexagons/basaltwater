@@ -111,12 +111,18 @@ Setup queues a final service reload so refreshed provider configuration and
 skills take effect, including when runtime and unit versions are unchanged.
 It first waits for any upstream update's startup/migration to become ready.
 The independent completion worker waits for the setup process to exit and
-claims maintenance ownership before restarting T3. For a managed standalone
-T3 0.1.12 or newer stable release, it uses T3's native restart so the outgoing
-server can preserve its existing Connect tunnel allocation. It verifies a new
-systemd invocation before checking local readiness. Older runtimes use the
-systemd restart path.
+claims maintenance ownership before restarting T3. Both the completion worker
+and any earlier restart required by setup use T3's native restart for managed
+standalone T3 0.1.12 or newer stable releases. This allows the outgoing server
+to preserve its existing Connect tunnel allocation. Basaltwater verifies a new
+systemd invocation after the native restart. Older runtimes use systemd directly.
 [Native restart handoff](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/cloud/bootService.ts#L1258-L1279)
+
+In the private completion receipt, `restart.method` identifies `t3_service` or
+`systemctl`. `restart.elapsed_seconds` measures the restart command and its
+checks. `restart.local_readiness_seconds` measures the time from the verified
+restart to stable local HTTP readiness. Check the desktop client to measure
+its reconnect time.
 
 Internal non-refresh service checks keep a healthy current service. Desktop and
 standalone provider lifecycle behavior differs by profile; see the corresponding

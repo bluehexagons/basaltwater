@@ -16,19 +16,12 @@ from lib.machine_state import STATE_DIR, can_manage_system_services
 from lib.maintenance_lock import maintenance_lock
 from lib.operation_state import OperationStateStore
 from lib.remote_utils import is_dry_run, run
-from lib.t3code_runtime import is_t3_stable_service_version, is_t3_standalone_binary
-from lib.validation import (
-    validate_filesystem_path,
-    validate_network_port,
-    validate_t3_bind_host,
-    validate_web_interface_settings,
-)
+from lib.validation import validate_network_port, validate_t3_bind_host, validate_web_interface_settings
 from lib.validators import validate_username
 
 
 REQUEST_FILE = os.path.join(STATE_DIR, "t3-completion.json")
 WORKER = str(Path(__file__).parent / "service_tools" / "t3code_finish.py")
-_T3_TUNNEL_HANDOFF_MIN_VERSION = (0, 1, 12)
 
 _ISSUES = {
     "setup_running": "Setup has not exited; T3 completion was not applied",
@@ -52,10 +45,12 @@ def _receipt_path(request: str) -> str:
     return str(Path(REQUEST_FILE).with_name(f"t3-completion-{request}.json"))
 
 
-def _receipt(request: str, status: str, issue: str | None = None) -> None:
+def _receipt(
+    request: str, status: str, issue: str | None = None, *, restart: dict[str, str | float] | None = None,
+) -> None:
     write_json_atomic(_receipt_path(request), {
         "schema_version": 1, "id": request, "status": status, "issue": issue,
-        "updated_at": time.time(), "provider_turn_verified": False,
+        "updated_at": time.time(), "provider_turn_verified": False, "restart": restart,
     }, mode=0o600)
 
 
@@ -129,64 +124,25 @@ def complete(request: str, pid: int, started: str) -> str:
     if (len(request) != 32 or any(c not in "0123456789abcdef" for c in request)
             or pid <= 0 or not started.isdecimal()):
         raise ValueError("Invalid T3 completion identity")
+    restart: dict[str, str | float] = {}
     try:
         _receipt(request, "waiting_for_setup")
-        outcome = _complete(request, pid, started)
-        _receipt(request, outcome)
+        outcome = _complete(request, pid, started, restart)
+        _receipt(request, outcome, restart=restart or None)
         return outcome
     except Exception as exc:
-        _receipt(request, "failed", exc.issue if isinstance(exc, CompletionError) else "completion_failed")
+        issue = exc.issue if isinstance(exc, CompletionError) else "completion_failed"
+        _receipt(request, "failed", issue, restart=restart or None)
         raise
 
 
-def _restart_t3_service(username: str, uid: int, home: str) -> None:
-    """Use T3's tunnel-preserving restart when supported by the active runtime."""
+def _complete(request: str, pid: int, started: str, restart: dict[str, str | float]) -> str:
     from common.t3code_steps import (
-        T3_SERVICE_NAME,
+        T3ServiceRestartError,
         _active_t3_binary,
-        _t3_service_invocation,
-        _user_systemctl,
+        _restart_t3_service,
+        _wait_for_t3_service,
     )
-
-    validate_filesystem_path(home)
-    if not os.path.isabs(home):
-        raise CompletionError("restart_failed")
-    binary = _active_t3_binary(home)
-    version = Path(binary).parent.name if binary else ""
-    try:
-        if binary is None or not (
-            is_t3_standalone_binary(binary)
-            and is_t3_stable_service_version(version)
-            and tuple(map(int, version.split("."))) >= _T3_TUNNEL_HANDOFF_MIN_VERSION
-        ):
-            if _user_systemctl(username, uid, "restart", T3_SERVICE_NAME).returncode:
-                raise CompletionError("restart_failed")
-            return
-
-        previous_invocation = _t3_service_invocation(username, uid)
-        # T3 tells the outgoing server to retain its Connect tunnel allocation.
-        # Run as the target account with its user manager and a clean environment.
-        result = run([
-            "/usr/sbin/runuser", "-u", username, "--", "/usr/bin/env", "-i",
-            f"HOME={home}", f"USER={username}", f"LOGNAME={username}",
-            "PATH=/usr/sbin:/usr/bin:/sbin:/bin", f"XDG_RUNTIME_DIR=/run/user/{uid}",
-            f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus",
-            binary, "service", "restart", "--base-dir", os.path.join(home, ".t3"),
-        ], check=False, capture_output=True, timeout=180)
-        if result.returncode:
-            raise CompletionError("restart_failed")
-        # The native CLI can exit successfully after skipping a mismatched unit.
-        invocation = _t3_service_invocation(username, uid)
-        if invocation is None or invocation == previous_invocation:
-            raise CompletionError("restart_not_observed")
-    except CompletionError:
-        raise
-    except (OSError, RuntimeError) as exc:
-        raise CompletionError("restart_failed") from exc
-
-
-def _complete(request: str, pid: int, started: str) -> str:
-    from common.t3code_steps import _wait_for_t3_service
 
     _wait_for_setup(pid, started)
     # A refresh worker may still be closing its private argument file after
@@ -210,12 +166,20 @@ def _complete(request: str, pid: int, started: str) -> str:
                     port = validate_network_port(data.get("port"), "T3 Code port")
                     account = pwd.getpwnam(username)
                     _receipt(request, "restarting")
-                    _restart_t3_service(username, account.pw_uid, account.pw_dir)
-                    _receipt(request, "checking_readiness")
+                    binary = _active_t3_binary(account.pw_dir)
+                    restart_started = time.monotonic()
+                    try:
+                        method = _restart_t3_service(username, account.pw_uid, account.pw_dir, binary)
+                    except T3ServiceRestartError as exc:
+                        raise CompletionError(exc.issue) from exc
+                    readiness_started = time.monotonic()
+                    restart.update(method=method, elapsed_seconds=round(readiness_started - restart_started, 3))
+                    _receipt(request, "checking_readiness", restart=restart)
                     try:
                         _wait_for_t3_service(username, account.pw_uid, host, port, account.pw_dir)
                     except (RuntimeError, OSError) as exc:
                         raise CompletionError("readiness_failed") from exc
+                    restart["local_readiness_seconds"] = round(time.monotonic() - readiness_started, 3)
                     return "ready"
         if attempt < 59:
             time.sleep(1)

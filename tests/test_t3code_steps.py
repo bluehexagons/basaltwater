@@ -1137,6 +1137,18 @@ class T3CodeWebTest(unittest.TestCase):
             version = "0.1.13"
             binary = self._write_upstream_native_runtime(home, version, protocol=4)
             completed = SimpleNamespace(returncode=0, stdout="", stderr="")
+            invocation = "a" * 32
+
+            def systemctl_call(_username, _uid, action, *_arguments):
+                if action == "show":
+                    return SimpleNamespace(returncode=0, stdout=invocation, stderr="")
+                return completed
+
+            def restart_call(_command, **_options):
+                nonlocal invocation
+                invocation = "b" * 32
+                return completed
+
             with (
                 patch("common.t3code_steps.install_package", return_value=True),
                 patch("common.t3code_steps._ensure_user_manager"),
@@ -1163,8 +1175,9 @@ class T3CodeWebTest(unittest.TestCase):
                 patch("common.t3code_steps._wait_for_t3_service") as readiness,
                 patch(
                     "common.t3code_steps._user_systemctl",
-                    return_value=completed,
+                    side_effect=systemctl_call,
                 ) as systemctl,
+                patch("common.t3code_steps.run", side_effect=restart_call) as native_restart,
                 patch(
                     "common.t3code_steps.shutil.which",
                     return_value="/bin/true",
@@ -1183,6 +1196,7 @@ class T3CodeWebTest(unittest.TestCase):
                                 file_obj.write(f"{version}\n")
                         updater.reset_mock()
                         systemctl.reset_mock()
+                        native_restart.reset_mock()
                         readiness.reset_mock()
                         self.assertEqual(
                             _install_t3_service(
@@ -1193,8 +1207,15 @@ class T3CodeWebTest(unittest.TestCase):
                         )
                         updater.assert_called_once()
                         actions = [call.args[2] for call in systemctl.call_args_list]
-                        self.assertEqual(actions.count("restart"), int(staged))
+                        self.assertNotIn("restart", actions)
                         self.assertEqual(actions.count("start"), int(not staged))
+                        if staged:
+                            native_restart.assert_called_once()
+                            self.assertEqual(native_restart.call_args.args[0][-5:], [
+                                binary, "service", "restart", "--base-dir", os.path.join(home, ".t3"),
+                            ])
+                        else:
+                            native_restart.assert_not_called()
                         readiness.assert_called_once()
 
     def test_t3_loginctl_shim_supplies_explicit_username(self) -> None:
