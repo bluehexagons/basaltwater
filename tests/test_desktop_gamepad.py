@@ -121,6 +121,7 @@ class GamepadTests(unittest.TestCase):
         self.assertTrue(result["session"]["ready"])
         self.assertFalse(result["uinput"]["read_write"])
         self.assertEqual(result["dependency_package"], "python3-evdev")
+        self.assertEqual(result["issues"], ["evdev_missing", "uinput_unavailable"])
         device.assert_not_called()
         self.assertFalse(stopped["session"]["ready"])
         self.assertEqual(stopped["session"]["error"], "desktop stopped")
@@ -182,6 +183,23 @@ class GamepadTests(unittest.TestCase):
         self.assertEqual((reply["delivery"], reply["input_delivery"], reply["effect"]),
                          ("completed", "unknown", "unknown"))
         self.assertEqual(reply["input_dispatch_at"], dispatched["at"])
+
+    def test_public_doctor_identifies_blockers_and_reports_no_effect(self):
+        from lib.desktop_cli import add_desktop_subparser, run_desktop_command
+
+        parser = argparse.ArgumentParser()
+        add_desktop_subparser(parser.add_subparsers())
+        args = parser.parse_args(["desktop", "gamepad", "doctor", "--json"])
+        self.status.side_effect = ConnectionRefusedError
+        with patch.object(qa.importlib.util, "find_spec", return_value=object()), \
+                patch.object(qa.Path, "stat", return_value=Mock(st_mode=qa.stat.S_IFCHR)), \
+                patch.object(qa.os, "access", return_value=False), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(run_desktop_command(args), 1)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["issue"], "gamepad_prerequisites_unmet")
+        self.assertEqual(result["issues"], ["uinput_access_denied", "desktop_session_unready"])
+        self.assertEqual((result["stage"], result["effect"]), ("check_prerequisites", "none"))
 
     def test_press_cli_distinguishes_unavailable_socket_and_lost_reply(self):
         from lib.desktop_cli import add_desktop_subparser, run_desktop_command

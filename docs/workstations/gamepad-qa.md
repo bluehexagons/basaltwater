@@ -9,10 +9,10 @@ from portal keyboard/pointer delivery. No Steam or global mapping is changed.
 ## Prerequisites
 
 Run the adapter as the existing non-root desktop account. The read-only check
-does not open uinput, create a controller, start a helper or change permission.
-If it reports that the supervisor is unavailable, check `desktop --native status`
-on CachyOS or `desktop status` on Debian and follow the selected desktop's
-startup procedure.
+reports `effect: none` if prerequisites are unmet. Its `issues` list identifies
+missing `evdev`, unavailable uinput, denied uinput access, and desktop session
+readiness. When the session is unready, inspect `session.error` and check
+`desktop --native status` on CachyOS or `desktop status` on Debian.
 
 ```sh
 basaltw desktop --native gamepad doctor --json  # CachyOS

@@ -25,7 +25,7 @@ from desktop import control_state, native_session, session_runtime, team_lease
 from desktop.qa_artifacts import new_bundle, stamp
 from desktop.receipts import DesktopRequestError
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.tool_results import exception_issue
+from lib.tool_results import exception_issue, failure, success
 from lib.validation import validate_filesystem_path
 
 BUTTONS = {
@@ -98,12 +98,27 @@ def doctor(native: bool) -> dict:
         session = {"ready": False, "error": f"Desktop supervisor unavailable. Check {command} before starting a gamepad."}
     except (OSError, ValueError, RuntimeError) as exc:
         session = {"ready": False, "error": str(exc)}
-    return {"ok": dependency and access and session["ready"], "backend": backend_name(native),
-            "prerequisites_only": True, "evdev_available": dependency,
-            "uinput": {"path": str(path), "character_device": character_device, "read_write": access},
-            "session": session, "device_creation": "unverified", "application_mapping": "unverified",
-            "setup_guide": "docs/workstations/gamepad-qa.md",
-            "dependency_package": "python-evdev" if native else "python3-evdev"}
+    issues = []
+    if not dependency:
+        issues.append("evdev_missing")
+    if not character_device:
+        issues.append("uinput_unavailable")
+    elif not access:
+        issues.append("uinput_access_denied")
+    if not session["ready"]:
+        issues.append("desktop_session_unready")
+    report = {
+        "backend": backend_name(native), "prerequisites_only": True, "issues": issues,
+        "evdev_available": dependency,
+        "uinput": {"path": str(path), "character_device": character_device, "read_write": access},
+        "session": session, "device_creation": "unverified", "application_mapping": "unverified",
+        "setup_guide": "docs/workstations/gamepad-qa.md",
+        "dependency_package": "python-evdev" if native else "python3-evdev",
+    }
+    if issues:
+        return failure("gamepad_prerequisites_unmet", "Gamepad prerequisites are unmet. See issues and the setup guide.",
+                       stage="check_prerequisites", effect="none", **report)
+    return success(**report)
 
 
 def validate_action(payload: dict) -> list[tuple[int, int, int]]:
