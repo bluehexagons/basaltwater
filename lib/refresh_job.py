@@ -31,6 +31,8 @@ def queue_refresh(repository: str) -> int:
                              0o600, dir_fd=parent)
         os.close(descriptor)
     log = os.path.join(LOG_DIRECTORY, job + ".log")
+    print(f"Private output: sudo tail -f {log}", flush=True)
+    print(f"Final result: sudo systemctl show {unit}.service -p ActiveState -p Result -p ExecMainStatus", flush=True)
     result = run([
         "/usr/bin/systemd-run", "--quiet", "--unit=" + unit,
         "--property=Type=exec", "--property=RemainAfterExit=yes",
@@ -41,9 +43,7 @@ def queue_refresh(repository: str) -> int:
         "--", sys.executable, "-I", entry, "refresh",
     ], capture_output=True, check=False, timeout=30)
     if result.returncode:
-        raise RuntimeError("Could not queue independent refresh; no source or setup changes were started")
+        raise RuntimeError("Could not confirm independent refresh dispatch. Inspect the job before retrying.")
     print(f"Refresh queued as {unit}.service; closing this terminal will not stop it.")
-    print(f"Private output: sudo tail -f {log}")
-    print(f"Final result: sudo systemctl show {unit}.service -p ActiveState -p Result -p ExecMainStatus")
     print("Exit 0 here confirms dispatch only. Check the job result before retrying or assuming setup completed.")
     return 0

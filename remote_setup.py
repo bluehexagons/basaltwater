@@ -24,6 +24,7 @@ from lib.display import print_setup_summary
 from lib.machine_state import (
     PERSISTENT_SETUP_CONFIG_FILE as SETUP_CONFIG_FILE,
     STATE_DIR,
+    can_manage_system_services,
     machine_type_context,
     resolve_machine_type,
     save_machine_state,
@@ -417,7 +418,7 @@ def _print_dry_run_plan(steps: list[tuple[str, StepFunc]]) -> None:
 
 
 def _save_setup_state(config: SetupConfig) -> None:
-    """Record a completed setup as the final item in the executable plan."""
+    """Record the applied setup before dispatching deferred work."""
     context = dict(_active_setup_operation[1].context) if _active_setup_operation else {}
     _transition_setup_operation("finalizing", context)
     save_machine_state(
@@ -429,6 +430,16 @@ def _save_setup_state(config: SetupConfig) -> None:
     config_dict["system_type"] = config.system_type
     save_setup_config(config_dict)
     _complete_setup_operation()
+
+
+def setup_finalization_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
+    """Use the same final steps in the refresh preview and the target runner."""
+    steps = [("Saving machine state and setup configuration", _save_setup_state)]
+    if "t3code" in (config.web_interfaces or []) and can_manage_system_services(config.machine_type):
+        from common.t3code_completion import queue_completion
+
+        steps.append(("Queuing T3 Code reload", queue_completion))
+    return steps
 
 
 def config_from_remote_args(
@@ -647,7 +658,7 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
         config, get_repository_source_path,
         preserve_samba_accounts=getattr(args, "expected_setup_revision", None) is not None,
     ))
-    steps.append(("Saving machine state and setup configuration", _save_setup_state))
+    steps.extend(setup_finalization_steps(config))
 
     if args.dry_run:
         _print_dry_run_plan(steps)
@@ -741,9 +752,6 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
             ca_file=config.notification_ca_file,
         )
 
-    from common.t3code_completion import queue_completion
-
-    queue_completion(config)
     return 0
 
 

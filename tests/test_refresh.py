@@ -195,6 +195,8 @@ class DebianRefreshTests(unittest.TestCase):
             self.assertEqual(self.invoke(dry_run=True), 0)
         self.assertIn("server_lite", output.getvalue())
         self.assertIn("stable", output.getvalue())
+        self.assertIn("Saving machine state and setup configuration", output.getvalue())
+        self.assertNotIn("Queuing T3 Code reload", output.getvalue())
         self.upgrade.assert_not_called()
         self.run.assert_not_called()
         self.receipt.assert_not_called()
@@ -210,8 +212,11 @@ class DebianRefreshTests(unittest.TestCase):
                 if config.enable_rdp:
                     config.rdp_existing_password = True
                 self.saved.return_value = config
-                with patch.object(refresh, "get_channel_info", return_value={"channel": "dev"}):
+                with patch.object(refresh, "get_channel_info", return_value={"channel": "dev"}), \
+                        patch("sys.stdout", new_callable=io.StringIO) as output:
                     self.assertEqual(self.invoke(dry_run=True), 0)
+                if profile == "agent_code_vm":
+                    self.assertIn("Queuing T3 Code reload", output.getvalue())
         self.upgrade.assert_not_called()
         self.run.assert_not_called()
 
@@ -820,9 +825,23 @@ class IndependentRefreshJobTests(unittest.TestCase):
             (root / "basaltwater.py").touch()
             logs = root / "logs"
             with patch.object(refresh_job, "LOG_DIRECTORY", str(logs)), \
-                    patch.object(refresh_job, "run", return_value=SimpleNamespace(returncode=1)) as run:
-                with self.assertRaisesRegex(RuntimeError, "no source or setup changes"):
+                    patch.object(refresh_job, "run", return_value=SimpleNamespace(returncode=1)) as run, \
+                    patch("sys.stdout", new_callable=io.StringIO) as output:
+                with self.assertRaisesRegex(RuntimeError, "Inspect the job before retrying"):
                     refresh_job.queue_refresh(str(root))
+                log, = logs.iterdir()
+                self.assertIn(str(log), output.getvalue())
+                self.assertIn(f"systemctl show basaltwater-refresh-{log.stem}.service", output.getvalue())
+                self.assertNotIn("Refresh queued", output.getvalue())
+                output.truncate(0)
+                output.seek(0)
+                run.side_effect = TimeoutError()
+                with self.assertRaises(TimeoutError):
+                    refresh_job.queue_refresh(str(root))
+                new_log, = set(logs.iterdir()) - {log}
+                self.assertIn(str(new_log), output.getvalue())
+                self.assertIn(f"systemctl show basaltwater-refresh-{new_log.stem}.service", output.getvalue())
+                self.assertNotIn("Refresh queued", output.getvalue())
                 logs.chmod(0o755)
                 run.reset_mock()
                 with self.assertRaisesRegex(ValueError, "private directory"):
@@ -844,6 +863,7 @@ class DebianT3CompletionTests(unittest.TestCase):
         stack.enter_context(patch.object(completion, "STATE_DIR", str(self.root)))
         stack.enter_context(patch.object(completion, "is_dry_run", return_value=False))
         stack.enter_context(patch.object(completion, "can_manage_system_services", return_value=True))
+        self.setup_revision = stack.enter_context(patch.object(completion, "saved_setup_revision", return_value="a" * 64))
         self.run = stack.enter_context(patch.object(completion, "run", return_value=SimpleNamespace(returncode=0)))
         stack.enter_context(patch.object(completion, "maintenance_lock", side_effect=lambda: nullcontext(True)))
         self.wait_for_setup = completion._wait_for_setup
@@ -902,6 +922,36 @@ class DebianT3CompletionTests(unittest.TestCase):
         self.assertFalse(receipt["provider_turn_verified"])
         self.assertIsNone(receipt["issue"])
         self.assertEqual(receipt["restart"]["method"], "systemctl")
+
+    def test_newer_setup_without_t3_supersedes_queued_restart(self):
+        request = self.queue()
+        self.setup_revision.return_value = "b" * 64
+        self.config.web_interfaces = []
+        self.completion.queue_completion(self.config)
+
+        self.assertEqual(self.completion.complete(request, 123, "456"), "superseded")
+        self.assertEqual(self.receipt(request)["status"], "superseded")
+        self.service.assert_not_called()
+        self.restart.assert_not_called()
+
+    def test_completion_rechecks_bind_overrides_before_restart(self):
+        self.select_standalone_t3("0.1.13")
+        path = self.root / ".t3" / "service.env"
+        request = self.queue()
+        path.write_text("T3CODE_PORT=3999\nTOKEN=fixture-secret\n")
+
+        with patch("common.t3code_steps._run_as_login_user", return_value=SimpleNamespace(
+            returncode=0, stdout='{"conflicts":["T3CODE_PORT"]}', stderr="fixture-secret",
+        )), self.assertRaisesRegex(self.completion.CompletionError, "blocked by the service.env listener check"):
+            self.completion.complete(request, 123, "456")
+
+        receipt = self.receipt(request)
+        self.assertEqual(receipt["issue"], "service_environment_unready")
+        self.assertIsNone(receipt["restart"])
+        self.assertNotIn("fixture-secret", json.dumps(receipt))
+        self.service.assert_not_called()
+        self.restart.assert_not_called()
+        self.assertEqual(path.read_text(), "T3CODE_PORT=3999\nTOKEN=fixture-secret\n")
 
     def test_native_restart_uses_the_managed_runtime_and_checks_the_new_invocation(self):
         binary = self.select_standalone_t3("0.1.12")
@@ -1002,10 +1052,13 @@ class DebianT3CompletionTests(unittest.TestCase):
 
     def test_dispatch_timeout_does_not_claim_the_worker_failed_to_start(self):
         self.run.side_effect = subprocess.TimeoutExpired("systemd-run", 30)
-        with self.assertRaises(subprocess.TimeoutExpired):
-            self.queue()
+        with patch("sys.stdout", new_callable=io.StringIO) as stdout, self.assertRaises(subprocess.TimeoutExpired):
+            self.completion.queue_completion(self.config)
         request = json.loads(self.request.read_text())["id"]
         self.assertEqual(self.receipt(request)["status"], "dispatch_uncertain")
+        self.assertIn(self.completion._receipt_path(request), stdout.getvalue())
+        self.assertIn(f"journalctl -u basaltwater-t3-finish-{request}.service", stdout.getvalue())
+        self.assertNotIn("will start/reload", stdout.getvalue())
         self.service.assert_not_called()
 
     def test_completion_accepts_configured_ipv4_and_ipv6_wildcard_listeners(self):
@@ -1041,7 +1094,7 @@ class DebianT3CompletionTests(unittest.TestCase):
             wait.assert_called_once_with([99], [], [], 600)
             close.assert_called_once_with(99)
 
-    def test_runner_queues_only_after_all_steps_state_and_notifications(self):
+    def test_runner_saves_state_before_dispatch_and_reports_dispatch_failure(self):
         import remote_setup
 
         events = []
@@ -1057,14 +1110,24 @@ class DebianT3CompletionTests(unittest.TestCase):
             stack.enter_context(patch.object(remote_setup, "_save_setup_state", side_effect=lambda config: events.append("state")))
             stack.enter_context(patch.object(remote_setup, "_begin_setup_operation"))
             stack.enter_context(patch.object(remote_setup, "_transition_setup_operation"))
-            stack.enter_context(patch.object(remote_setup, "_send_setup_notification", side_effect=lambda **kwargs: events.append("notify")))
+            notify = stack.enter_context(patch.object(remote_setup, "_send_setup_notification", side_effect=lambda **kwargs: events.append("notify")))
             queue = stack.enter_context(patch.object(self.completion, "queue_completion", side_effect=lambda config: events.append("queue")))
-            stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
+            stdout = stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
             self.assertEqual(remote_setup._run_configured_setup(self.config, argparse.Namespace(dry_run=False)), 0)
-            self.assertEqual(events, ["steps", "state", "notify", "queue"])
+            self.assertEqual(events, ["steps", "state", "queue", "notify"])
+            self.assertTrue(notify.call_args.kwargs["success"])
             queue.reset_mock()
             self.assertEqual(remote_setup._run_configured_setup(self.config, argparse.Namespace(dry_run=True)), 0)
             queue.assert_not_called()
+            stdout.truncate(0)
+            stdout.seek(0)
+            notify.reset_mock()
+            queue.side_effect = RuntimeError("fixture dispatch failed")
+            with self.assertRaisesRegex(RuntimeError, "fixture dispatch failed"):
+                remote_setup._run_configured_setup(self.config, argparse.Namespace(dry_run=False))
+            notify.assert_called_once()
+            self.assertFalse(notify.call_args.kwargs["success"])
+            self.assertNotIn("Remote setup complete!", stdout.getvalue())
 
     def test_successful_setup_retains_exclusion_through_final_report_and_cleanup(self):
         import remote_setup

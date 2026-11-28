@@ -48,6 +48,7 @@ from lib.tool_results import add_json_option, exception_issue, exit_status, fail
 from lib.types import BYTES_PER_GB, BYTES_PER_MB, JSONDict, StrList
 from lib.t3code_runtime import (
     has_t3_active_runtime_contract,
+    inspect_t3_service_environment,
     is_t3_standalone_binary,
     is_t3_service_version,
     t3_native_probe_command,
@@ -2171,31 +2172,11 @@ def _t3_service_environment_ready(
     home: str, binary: str | None, node: str | None, host: str, port: int | None,
 ) -> tuple[bool, str]:
     """Detect persisted bind conflicts without exposing or changing owner settings."""
-    base_dir = os.path.join(home, ".t3")
-    path = os.path.join(base_dir, "service.env")
-    try:
-        os.lstat(path)
-    except FileNotFoundError:
-        return True, ""
-    except OSError:
-        return False, "T3 service.env could not be inspected; review its access and bind settings privately."
-    command = t3_service_environment_probe_command(binary, node, base_dir, host, port)
-    result = _run_check(command) if command is not None else None
-    try:
-        payload = json.loads(result.stdout) if result is not None and result.returncode == 0 else None
-        conflicts = payload.get("conflicts") if isinstance(payload, dict) else None
-        if not isinstance(conflicts, list) or any(
-            key not in ("T3CODE_HOST", "T3CODE_PORT") for key in conflicts
-        ):
-            raise ValueError("Invalid bind probe result")
-    except (ValueError, TypeError):
-        return False, "T3 service.env could not be inspected; review its access and bind settings privately."
-    if conflicts:
-        return False, (
-            "T3 service.env overrides managed " + ", ".join(conflicts)
-            + "; reconcile those bind settings privately before an arranged service restart."
-        )
-    return True, ""
+    def probe(base_dir: str) -> subprocess.CompletedProcess[str] | None:
+        command = t3_service_environment_probe_command(binary, node, base_dir, host, port)
+        return _run_check(command) if command is not None else None
+
+    return inspect_t3_service_environment(home, probe)
 
 
 @contextmanager

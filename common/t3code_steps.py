@@ -49,11 +49,13 @@ from lib.t3code_runtime import (
     T3_VERSION_EXECUTABLES,
     T3_VERSION_PATTERN,
     has_t3_active_runtime_contract,
+    inspect_t3_service_environment,
     is_known_t3_service_protocol,
     is_t3_stable_service_version,
     is_t3_service_version,
     is_t3_standalone_binary,
     t3_native_probe_command,
+    t3_service_environment_probe_command,
     t3_version_binary,
     t3_version_root,
 )
@@ -827,6 +829,26 @@ def _node_bin_directory(username: str, home: str) -> str:
     if version.returncode != 0 or not is_supported_node((version.stdout or "").strip()):
         raise RuntimeError(f"T3 Code requires managed Node {SUPPORTED_NODE_RANGE} in the target-user login environment")
     return path
+
+
+def _require_t3_service_environment(username: str, home: str, host: str, port: int) -> None:
+    """Verify the effective listener before setup can restart the service."""
+    def probe(base_dir: str) -> subprocess.CompletedProcess[str] | None:
+        binary = _active_t3_binary(home)
+        node = None
+        if binary is None or not is_t3_standalone_binary(binary):
+            node = os.path.join(_node_bin_directory(username, home), "node")
+        command = t3_service_environment_probe_command(binary, node, base_dir, host, port)
+        if command is None:
+            return None
+        return _run_as_login_user(
+            username, home, shlex.join(command), check=False,
+            capture_output=True, timeout=_T3_NATIVE_PROBE_TIMEOUT,
+        )
+
+    ready, error = inspect_t3_service_environment(home, probe)
+    if not ready:
+        raise RuntimeError(error)
 
 
 def _install_t3_npm_shim(
@@ -2218,6 +2240,7 @@ def install_t3code_web(config: SetupConfig) -> None:
     account = pwd.getpwnam(config.username)
     port = config.web_interface_port
     workspace = _workspace(config, home)
+    _require_t3_service_environment(config.username, home, host, port)
     _configure_firewall(config, port, host)
 
     os.makedirs(workspace, mode=0o755, exist_ok=True)

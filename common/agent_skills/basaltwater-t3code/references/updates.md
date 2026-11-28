@@ -254,17 +254,21 @@ before upgrading source or applying setup. The job survives closure of a local
 T3 terminal or an SSH connection from another T3 environment. Exit 0 confirms
 dispatch. The command prints its private log under
 `/var/log/basaltwater-refresh/` and a `systemctl show` command for the final
-`Result` and `ExecMainStatus`. The final T3 reload is a separate completion
-job. Use the receipt path and journal command printed in that log, then run
-`basaltw agent doctor --capability t3code`. Dry runs and OCI refresh without
+`Result` and `ExecMainStatus` before dispatch. If dispatch fails or times out,
+inspect the same unit and log before retrying. The final T3 reload is a separate
+completion job. Use the receipt path and journal command printed in that log,
+then run `basaltw agent doctor --capability t3code`. Dry runs and OCI refresh without
 service management stay in the foreground; OCI does not host managed T3.
 
 The final T3 completion worker records `status` and `issue` in a private
 per-request JSON receipt. The transient unit unloads on success and remains
 visible in systemd on failure. A `ready` receipt confirms local service
 readiness. Check reconnection from the desktop client and verify an
-authenticated provider turn. If the worker has exited and the receipt is still
-nonterminal, check the journal before starting a replacement refresh. See
+authenticated provider turn. `superseded` means a later setup replaced the saved
+configuration. `service_environment_unready` means the worker found conflicting
+bind settings in `service.env` or could not safely inspect the file. Inspect
+the file privately before retrying. If the worker has exited and the receipt
+is still nonterminal, check the journal before starting a replacement refresh. See
 [Restart and reconnect](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#restart-and-reconnect).
 
 CachyOS retains interactive package/sudo prompts and defers disruptive T3

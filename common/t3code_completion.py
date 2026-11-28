@@ -15,6 +15,7 @@ from lib.config import SetupConfig
 from lib.machine_state import STATE_DIR, can_manage_system_services
 from lib.maintenance_lock import maintenance_lock
 from lib.operation_state import OperationStateStore
+from lib.refresh import saved_setup_revision
 from lib.remote_utils import is_dry_run, run
 from lib.validation import validate_network_port, validate_t3_bind_host, validate_web_interface_settings
 from lib.validators import validate_username
@@ -27,6 +28,7 @@ _ISSUES = {
     "setup_running": "Setup has not exited; T3 completion was not applied",
     "setup_unfinished": "Unfinished setup prevents T3 completion",
     "setup_busy": "Setup is still busy; final T3 reload was not applied",
+    "service_environment_unready": "T3 reload blocked by the service.env listener check",
     "restart_failed": "Final T3 start/reload failed; inspect the user service",
     "restart_not_observed": "Final T3 reload did not produce a new user service invocation",
     "readiness_failed": "Final T3 readiness check failed; inspect the user service",
@@ -79,24 +81,27 @@ def _wait_for_setup(pid: int, started: str) -> None:
 
 
 def queue_completion(config: SetupConfig) -> None:
-    """Queue a final reload after provider, skill, state and notification work."""
+    """Queue a final reload after provider, skill and state work."""
     if (is_dry_run() or "t3code" not in (config.web_interfaces or [])
             or not can_manage_system_services(config.machine_type)):
         return
     if not validate_username(config.username):
         raise ValueError("Invalid T3 completion user")
     validate_web_interface_settings(config)
+    setup_revision = saved_setup_revision()
+    started = _process_start(os.getpid())
+    if started is None:
+        raise RuntimeError("Cannot identify the setup process for safe T3 completion")
     request = uuid.uuid4().hex
     host = config.web_interface_host or "127.0.0.1"
     write_json_atomic(REQUEST_FILE, {
         "id": request, "username": config.username, "host": host,
-        "port": config.web_interface_port,
+        "port": config.web_interface_port, "setup_revision": setup_revision,
     }, mode=0o600)
-    started = _process_start(os.getpid())
-    if started is None:
-        raise RuntimeError("Cannot identify the setup process for safe T3 completion")
-    _receipt(request, "queued")
+    _receipt(request, "dispatching")
     unit = "basaltwater-t3-finish-" + request
+    print(f"Completion journal: sudo journalctl -u {unit}.service -n 30 --no-pager", flush=True)
+    print(f"Private completion receipt: {_receipt_path(request)}", flush=True)
     try:
         # Type=exec confirms dispatch. The detached worker waits for the
         # setup process to exit before trying to acquire maintenance ownership.
@@ -113,10 +118,9 @@ def queue_completion(config: SetupConfig) -> None:
         raise
     if result.returncode:
         _receipt(request, "failed", "dispatch_failed")
-        raise RuntimeError("Could not queue the final T3 reload; inspect the service before retrying")
+        raise RuntimeError("Could not queue the final T3 reload. Inspect the service before retrying.")
+    _receipt(request, "queued")
     print("T3 Code will start/reload after setup exits; active T3 terminals may disconnect.")
-    print(f"Completion journal: sudo journalctl -u {unit}.service -n 30 --no-pager")
-    print(f"Private completion receipt: {_receipt_path(request)}")
 
 
 def complete(request: str, pid: int, started: str) -> str:
@@ -126,7 +130,6 @@ def complete(request: str, pid: int, started: str) -> str:
         raise ValueError("Invalid T3 completion identity")
     restart: dict[str, str | float] = {}
     try:
-        _receipt(request, "waiting_for_setup")
         outcome = _complete(request, pid, started, restart)
         _receipt(request, outcome, restart=restart or None)
         return outcome
@@ -140,6 +143,7 @@ def _complete(request: str, pid: int, started: str, restart: dict[str, str | flo
     from common.t3code_steps import (
         T3ServiceRestartError,
         _active_t3_binary,
+        _require_t3_service_environment,
         _restart_t3_service,
         _wait_for_t3_service,
     )
@@ -154,8 +158,8 @@ def _complete(request: str, pid: int, started: str, restart: dict[str, str | flo
                     if store.load() is not None:
                         raise CompletionError("setup_unfinished")
                     data = read_json_file(REQUEST_FILE)
-                    if data.get("id") != request:
-                        return "superseded"  # A newer successful setup owns completion.
+                    if data.get("id") != request or data.get("setup_revision") != saved_setup_revision():
+                        return "superseded"  # A newer setup can also opt out of T3.
                     username = data.get("username")
                     if not validate_username(username):
                         raise ValueError("Invalid T3 completion user")
@@ -165,6 +169,10 @@ def _complete(request: str, pid: int, started: str, restart: dict[str, str | flo
                     host = validate_t3_bind_host(data.get("host"))
                     port = validate_network_port(data.get("port"), "T3 Code port")
                     account = pwd.getpwnam(username)
+                    try:
+                        _require_t3_service_environment(username, account.pw_dir, host, port)
+                    except RuntimeError as exc:
+                        raise CompletionError("service_environment_unready") from exc
                     _receipt(request, "restarting")
                     binary = _active_t3_binary(account.pw_dir)
                     restart_started = time.monotonic()

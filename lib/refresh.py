@@ -416,7 +416,7 @@ def run_refresh_command(args: argparse.Namespace) -> int:
         arguments.extend(["--agent-auth-mode", "none"])
         # Reuse target validation before changing source. It validates storage
         # as an existing target, without re-provisioning a VM from controller flags.
-        from remote_setup import config_from_remote_args, _print_dry_run_plan
+        from remote_setup import config_from_remote_args, _print_dry_run_plan, setup_finalization_steps
         from lib.system_types import get_steps_for_system_type
 
         parser = create_setup_argument_parser("Saved Debian setup", for_remote=True, allow_steps=True)
@@ -433,6 +433,7 @@ def run_refresh_command(args: argparse.Namespace) -> int:
 
             steps = get_steps_for_system_type(config)
             steps.extend(build_post_setup_steps(config, get_repository_source_path, preserve_samba_accounts=True))
+            steps.extend(setup_finalization_steps(config))
             _print_dry_run_plan(steps)
             return 0
         from lib.refresh_job import WORKER_ENV, queue_refresh

@@ -111,11 +111,20 @@ Setup queues a final service reload so refreshed provider configuration and
 skills take effect, including when runtime and unit versions are unchanged.
 It first waits for any upstream update's startup/migration to become ready.
 The independent completion worker waits for the setup process to exit and
-claims maintenance ownership before restarting T3. Both the completion worker
-and any earlier restart required by setup use T3's native restart for managed
-standalone T3 0.1.12 or newer stable releases. This allows the outgoing server
-to preserve its existing Connect tunnel allocation. Basaltwater verifies a new
-systemd invocation after the native restart. Older runtimes use systemd directly.
+claims maintenance ownership before restarting T3. It marks the request
+`superseded` if another setup has replaced the saved configuration, including
+when that setup dropped T3. Setup checks `~/.t3/service.env` before changing
+T3 ingress or service settings. If the file overrides the managed `T3CODE_HOST`
+or `T3CODE_PORT`, or its contents cannot be checked safely, setup reports the
+problem and leaves the file alone. The worker repeats the check before restarting
+and records `service_environment_unready` if it fails. Privately reconcile the
+file with the intended listener before retrying.
+
+Both the completion worker and any earlier restart required by setup use T3's
+native restart for managed standalone T3 0.1.12 or newer stable releases. This
+allows the outgoing server to preserve its existing Connect tunnel allocation.
+Basaltwater verifies a new systemd invocation after the native restart. Older
+runtimes use systemd directly.
 [Native restart handoff](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/cloud/bootService.ts#L1258-L1279)
 
 In the private completion receipt, `restart.method` identifies `t3_service` or

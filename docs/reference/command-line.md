@@ -279,8 +279,11 @@ sudo tail -n 100 /var/log/basaltwater-refresh/HEX.log
 ```
 
 Replace `HEX` with the printed job identifier. Logs are mode `0600` in a
-root-owned mode-`0700` directory. Do not treat successful dispatch or loss of a
-T3/SSH terminal as successful setup; inspect the job before retrying.
+root-owned mode-`0700` directory. Refresh prints the handles before dispatch.
+Inspect the same unit and log if dispatch fails or times out or the terminal
+disconnects. With T3 selected, a successful setup dispatches a separate reload
+job. Check the completion receipt printed in the refresh log to confirm T3
+readiness. See [T3 restart and reconnect](../agents/t3-service.md#restart-and-reconnect).
 
 The target account, packages, services, and other
 saved settings are reused; it does not infer a replacement profile or

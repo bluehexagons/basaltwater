@@ -2453,6 +2453,38 @@ class T3CodeWebTest(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
 
+    def test_bind_override_stops_web_setup_before_changing_ingress_or_service(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            config = self._config(web_interface_host="127.0.0.1", web_interface_sources=None)
+            account = SimpleNamespace(pw_dir=home, pw_uid=os.getuid(), pw_gid=os.getgid())
+            t3_home = os.path.join(home, ".t3")
+            os.mkdir(t3_home)
+            path = os.path.join(t3_home, "service.env")
+            content = "T3CODE_HOST=0.0.0.0\nTOKEN=fixture-secret\n"
+            with open(path, "w", encoding="utf-8") as env_file:
+                env_file.write(content)
+            with (
+                patch("common.t3code_steps.pwd.getpwnam", return_value=account),
+                patch("common.t3code_steps._active_t3_binary", return_value=None),
+                patch("common.t3code_steps._node_bin_directory", return_value="/fixture/bin"),
+                patch("common.t3code_steps.t3_service_environment_probe_command", return_value=["fixture-probe"]) as command,
+                patch("common.t3code_steps._run_as_login_user", return_value=SimpleNamespace(
+                    returncode=0, stdout='{"conflicts":["T3CODE_HOST"]}', stderr="fixture-secret",
+                )) as probe,
+                patch("common.t3code_steps._configure_firewall") as firewall,
+                patch("common.t3code_steps._install_t3_service") as install_service,
+                self.assertRaisesRegex(RuntimeError, "service.env overrides managed T3CODE_HOST") as failure,
+            ):
+                install_t3code_web(config)
+
+            command.assert_called_once_with(None, "/fixture/bin/node", t3_home, "127.0.0.1", 3773)
+            self.assertEqual(probe.call_args.args, (config.username, home, "fixture-probe"))
+            self.assertNotIn("fixture-secret", str(failure.exception))
+            firewall.assert_not_called()
+            install_service.assert_not_called()
+            with open(path, encoding="utf-8") as env_file:
+                self.assertEqual(env_file.read(), content)
+
     def test_web_step_is_server_only_and_uses_upstream_service(self) -> None:
         with tempfile.TemporaryDirectory() as home:
             account = SimpleNamespace(

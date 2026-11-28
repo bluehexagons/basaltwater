@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 import os
 import re
+from subprocess import CompletedProcess
 
 from lib.validation import validate_filesystem_path
 
@@ -142,3 +144,33 @@ def t3_service_environment_probe_command(
     if node is None or not os.path.isfile(node) or not os.access(node, os.X_OK):
         return None
     return [*environment, "NODE_OPTIONS=", node, script]
+
+
+def inspect_t3_service_environment(
+    home: str, probe: Callable[[str], CompletedProcess[str] | None],
+) -> tuple[bool, str]:
+    """Report only conflicting bind keys, or that the owner file could not be checked."""
+    base_dir = os.path.join(home, ".t3")
+    unavailable = "T3 service.env could not be inspected. Review its access and bind settings privately."
+    try:
+        os.lstat(os.path.join(base_dir, "service.env"))
+    except FileNotFoundError:
+        return True, ""
+    except OSError:
+        return False, unavailable
+    try:
+        result = probe(base_dir)
+        payload = json.loads(result.stdout) if result is not None and result.returncode == 0 else None
+        conflicts = payload.get("conflicts") if isinstance(payload, dict) else None
+        if not isinstance(conflicts, list) or any(
+            key not in ("T3CODE_HOST", "T3CODE_PORT") for key in conflicts
+        ):
+            return False, unavailable
+    except (OSError, RuntimeError, ValueError, TypeError):
+        return False, unavailable
+    if conflicts:
+        return False, (
+            "T3 service.env overrides managed " + ", ".join(conflicts)
+            + ". Reconcile those bind settings privately before an arranged service restart."
+        )
+    return True, ""
