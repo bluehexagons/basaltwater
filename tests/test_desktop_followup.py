@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
@@ -111,6 +111,22 @@ class DesktopHandoffCLITests(unittest.TestCase):
             status = desktop_cli.run_desktop_command(self.parser.parse_args(["desktop", *argv]))
         return status, json.loads(out.getvalue())
 
+    def test_instruction_continuation_preserves_page_size(self):
+        source = self.home / "instructions.md"
+        source.write_text("abcédefg", encoding="utf-8")
+        code, first = self.run_cli("instructions", str(source), "--characters", "3")
+        self.assertEqual((code, first["range"], first["text"]), (0, [0, 3], "abc"))
+        code, second = self.run_cli(*first["next_argv"][2:])
+        self.assertEqual((code, second["range"], second["text"]), (0, [3, 6], "éde"))
+        self.assertEqual(second["sha256"], first["sha256"])
+        code, last = self.run_cli(*second["next_argv"][2:])
+        self.assertEqual((code, last["range"], last["next_argv"]), (0, [6, 8], None))
+
+        code, metadata = self.run_cli("instructions", str(source), "--characters", "0")
+        self.assertEqual((code, metadata["range"]), (0, [0, 0]))
+        code, page = self.run_cli(*metadata["next_argv"][2:])
+        self.assertEqual((code, page["range"], page["next_argv"]), (0, [0, 8], None))
+
     def test_retained_capture_maps_with_null_error_and_refuses_failed_receipts(self):
         image = self.home / "frame.png"
         capture = {"generation": "g", "control_revision": "r", "observation_id": "a" * 32,
@@ -131,9 +147,23 @@ class DesktopHandoffCLITests(unittest.TestCase):
             code, result = self.run_cli(*argv)
             self.assertEqual(code, 0)
             self.assertEqual(result["input_coordinates"], {"x": 6, "y": 8})
-            status.return_value = {**current, "capture_freshness": None}
-            code, result = self.run_cli(*argv)
-            self.assertEqual((code, result["issue"]), (1, "stale_observation"))
+            expired = {"fresh": False, "age_seconds": 61, "remaining_seconds": 0, "max_age_seconds": 60}
+            for report, reason, detail in (
+                ({"state": "stopped"}, "helper-stopped", {"helper_state": "stopped"}),
+                ({"state": "awaiting-consent"}, "helper-unavailable", {"helper_state": "awaiting-consent"}),
+                ({**current, "observation_id": "b" * 32}, "observation-mismatch", {"mismatched_field": "observation_id"}),
+                ({**current, "capture_freshness": None}, "freshness-unavailable", {}),
+                ({**current, "capture_freshness": {"fresh": False, "age_seconds": None}}, "freshness-unavailable", {}),
+                ({**current, "capture_freshness": expired}, "observation-expired", {"capture_freshness": expired}),
+            ):
+                with self.subTest(reason=reason, report=report):
+                    status.return_value = report
+                    code, result = self.run_cli(*argv)
+                    self.assertEqual((code, result["issue"], result["reason"]), (1, "stale_observation", reason))
+                    self.assertEqual((result["stage"], result["effect"]), ("map_observation", "none"))
+                    self.assertNotIn("input_argv", result)
+                    for field, value in detail.items():
+                        self.assertEqual(result[field], value)
             status.return_value = current
             failed = {**capture, "ok": False}
             for receipt in (failed, {"input_delivery": "completed", "observation": failed}):
@@ -142,6 +172,42 @@ class DesktopHandoffCLITests(unittest.TestCase):
                 self.assertEqual((code, result["issue"]), (2, "invalid_input"))
                 self.assertNotIn("input_argv", result)
             request.assert_called_once()
+
+    def test_invalid_observer_options_return_bounded_json_before_accessing_helper(self):
+        argv = ("input", "key", "--key", "a", "--generation", "g", "--geometry", "20", "30")
+        cases = (
+            (("--observe", "--observe-process", "missing.json"), "Choose only one"),
+            (("--observe", "--observe-task", "task"), "Choose only one"),
+            (("--observe-task", "task", "--observe-process", "missing.json"), "Choose only one"),
+            (("--observe", "--settle-ms", "6000"), "0–5000 ms"),
+            (("--settle-ms", "120"), "require --observe"),
+        )
+        for backend, route in ((session_runtime, ()), (native_session, ("--native",))):
+            with patch.object(backend, "status") as status, patch.object(backend, "request") as request:
+                for options, message in cases:
+                    with self.subTest(route=route, options=options), redirect_stderr(err := StringIO()):
+                        code, result = self.run_cli(*route, *argv, *options, "--json")
+                        self.assertEqual((code, result["issue"]), (2, "invalid_input"))
+                        self.assertEqual((result["stage"], result["effect"], result["input_delivery"]),
+                                         ("validation", "none", "not-sent"))
+                        self.assertIn(message, result["error"])
+                        self.assertLess(len(result["error"]), 100)
+                        self.assertEqual(err.getvalue(), "")
+                status.assert_not_called()
+                request.assert_not_called()
+
+    def test_observe_uses_inclusive_settle_limits_and_default(self):
+        argv = ("input", "key", "--key", "a", "--generation", "g", "--geometry", "20", "30",
+                "--observe", "--output", str(self.home / "after.png"))
+        delivered = {"input_delivery": "completed"}
+        with patch.object(native_session, "status", return_value=self.current), \
+                patch.object(native_session, "request", return_value=delivered), \
+                patch.object(client, "observe_after_input", return_value=delivered) as observe:
+            for options, expected in (((), 120), (("--settle-ms", "0"), 0), (("--settle-ms", "5000"), 5000)):
+                with self.subTest(options=options):
+                    code, _ = self.run_cli("--native", *argv, *options)
+                    self.assertEqual(code, 0)
+                    self.assertEqual(observe.call_args.kwargs["settle_ms"], expected)
 
     def test_followup_and_sequence_stop_on_unconfirmed_delivery(self):
         plan = self.home / "steps.json"

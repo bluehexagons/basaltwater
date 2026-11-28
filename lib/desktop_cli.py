@@ -217,7 +217,7 @@ def add_desktop_subparser(subparsers: argparse._SubParsersAction) -> None:
     action.add_argument("--duration-ms", type=int, help="Native drag duration, 1–5000 ms (default: 300)")
     action.add_argument("--button", type=int, choices=range(1, 10), default=1,
                         help="1 left, 2 middle, 3 right, 4/5 vertical wheel, 6/7 horizontal wheel; native 8 side/9 extra; drag uses 1–3")
-    observation = action.add_mutually_exclusive_group()
+    observation = action.add_argument_group("Post-input observation (choose one mode)")
     observation.add_argument("--observe", action="store_true", help="After completed input, settle and capture again; native skips the initial sample; never replay on capture failure")
     observation.add_argument("--observe-task", metavar="TASK", help="After completed input, wait for this running development task to exit without capturing")
     observation.add_argument("--observe-process", action="append", metavar="PROCESS_JSON",
@@ -225,7 +225,7 @@ def add_desktop_subparser(subparsers: argparse._SubParsersAction) -> None:
     action.add_argument("--task-timeout", type=int, help="Task observation deadline in seconds (1–60, default: 10)")
     action.add_argument("--process-timeout", type=int, help="Shared process observation deadline in seconds (1–60, default: 10)")
     action.add_argument("--observe-window", help="Debian: capture only this window ID after input (requires --observe); never falls back to the desktop")
-    action.add_argument("--settle-ms", type=int, default=120, help="Settling delay for --observe, 0–5000 ms (default: 120)")
+    action.add_argument("--settle-ms", type=int, help="Settling delay for --observe, 0–5000 ms (default: 120)")
     action.add_argument("--output", help="New PNG path for --observe; defaults to private artifact storage")
     action.add_argument("--preview-width", type=int, help="Retain a preview with --observe (1–2048 pixels)")
     for name, command in commands.choices.items():
@@ -320,6 +320,20 @@ def _evidence_artifacts(args: argparse.Namespace, result: dict) -> dict:
     return {**result, "artifacts": files} if files else result
 
 
+def _validate_input_observation_options(args: argparse.Namespace) -> None:
+    if sum((args.observe, args.observe_task is not None, args.observe_process is not None)) > 1:
+        raise ValueError("Choose only one of --observe, --observe-task or --observe-process")
+    if args.settle_ms is not None and not 0 <= args.settle_ms <= 5000:
+        raise ValueError("Observation settling delay must be 0–5000 ms")
+    if not args.observe and (args.output is not None or args.settle_ms is not None
+                             or args.observe_window is not None or args.preview_width is not None):
+        raise ValueError("Observation output, preview, window and settling delay require --observe")
+    if args.task_timeout is not None and args.observe_task is None:
+        raise ValueError("--task-timeout requires --observe-task")
+    if args.process_timeout is not None and args.observe_process is None:
+        raise ValueError("--process-timeout requires --observe-process")
+
+
 def run_desktop_command(args: argparse.Namespace) -> int:
     if args.desktop_command == "check-blocking":
         from desktop.blocking_check import run_check
@@ -343,6 +357,8 @@ def run_desktop_command(args: argparse.Namespace) -> int:
         backend = native_session
     try:
         command = args.desktop_command
+        if command == "input":
+            _validate_input_observation_options(args)
         control_command = "basaltw desktop --native" if backend is not runtime else "basaltw desktop"
         if command == "gamepad":
             from desktop.gamepad_qa import run_command
@@ -589,18 +605,9 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                         if "observation-input" not in current.get("input_capabilities", []):
                             raise RuntimeError("Helper does not support observation-bound input; refresh and restart the helper")
                         payload["observation_id"] = args.observation
-                    if not 0 <= args.settle_ms <= 5000:
-                        raise ValueError("Observation settling delay must be 0–5000 ms")
-                    if not args.observe and (args.output is not None or args.settle_ms != 120
-                            or args.observe_window is not None or args.preview_width is not None):
-                        raise ValueError("Observation output, preview, window and settling delay require --observe")
-                    if args.task_timeout is not None and args.observe_task is None:
-                        raise ValueError("--task-timeout requires --observe-task")
                     if args.observe_task is not None:
                         task_timeout = 10 if args.task_timeout is None else args.task_timeout
                         client.validate_followup_task(args.observe_task, task_timeout, args.generation, backend=backend)
-                    if args.process_timeout is not None and args.observe_process is None:
-                        raise ValueError("--process-timeout requires --observe-process")
                     if args.observe_process is not None:
                         process_timeout = 10 if args.process_timeout is None else args.process_timeout
                         processes = client.validate_followup_processes(args.observe_process, process_timeout)
@@ -638,8 +645,9 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                     result = confirm_input_completion(result)
                     if not result.get("error") and result.get("ok") is not False:
                         if args.observe:
+                            settle_ms = 120 if args.settle_ms is None else args.settle_ms
                             result = client.observe_after_input(result, payload, observation_output,
-                                                                settle_ms=args.settle_ms, backend=backend, window=observation_window)
+                                                                settle_ms=settle_ms, backend=backend, window=observation_window)
                             if args.preview_width is not None:
                                 from desktop.capture_preview import with_preview
                                 result = with_preview(result, args.preview_width, followup=True)

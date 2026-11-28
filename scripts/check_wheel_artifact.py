@@ -206,6 +206,11 @@ def _smoke_desktop_cli(launcher: Path, work_dir: Path, environment: dict[str, st
                           "--button", "west", "--hold-ms", "5001", expected=2)
         if refused.get("issue") != "invalid_input" or "hold_ms" not in refused.get("error", ""):
             raise RuntimeError("Installed gamepad CLI lost its local bounded-input admission")
+        refused = request("desktop", *selection, "input", "key", "--key", "a",
+                          "--generation", "fixture", "--geometry", "20", "30",
+                          "--observe", "--observe-process", str(observation), "--json", expected=2)
+        if refused.get("issue") != "invalid_input" or refused.get("input_delivery") != "not-sent":
+            raise RuntimeError("Installed desktop CLI did not reject conflicting observers before input")
 
     plan = folder / "conditional.json"
     plan.write_bytes((ROOT / "docs/examples/learning-records/conditional.json").read_bytes())
@@ -269,12 +274,17 @@ def _smoke_desktop_cli(launcher: Path, work_dir: Path, environment: dict[str, st
     instructions = folder / "instructions.md"
     text = "Bounded instructions α\n" * 300
     instructions.write_text(text, encoding="utf-8")
-    first = request("desktop", "instructions", str(instructions), "--json")
-    continuation = ["basaltw", "desktop", "instructions", str(instructions), "--start", "4000", "--sha256", first["sha256"]]
-    if first["range"] != [0, 4000] or first["next_argv"] != continuation:
+    first = request("desktop", "instructions", str(instructions), "--characters", "3000", "--json")
+    continuation = first["next_argv"]
+    if first["range"] != [0, 3000] or continuation != [
+        "basaltw", "desktop", "instructions", str(instructions), "--start", "3000",
+        "--sha256", first["sha256"], "--characters", "3000",
+    ]:
         raise RuntimeError("Installed instruction continuation did not retain its bounded read-only command")
     second = request(*continuation[1:], "--json")
-    if first["text"] + second["text"] != text or first["model_comprehension"] != "unknown":
+    third = request(*second["next_argv"][1:], "--json")
+    if (second["range"] != [3000, 6000] or first["text"] + second["text"] + third["text"] != text
+            or third["next_argv"] is not None or first["model_comprehension"] != "unknown"):
         raise RuntimeError("Installed instruction paging did not preserve bounded Unicode text/limits")
     coordinates = request("desktop", "--native", "map-point", "--geometry", "2400", "1600",
                           "--view-geometry", "400", "300", "--crop", "100", "200", "800", "600",

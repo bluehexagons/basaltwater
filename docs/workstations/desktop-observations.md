@@ -110,6 +110,13 @@ private PNG path. To inspect a historical response manually, read `output` or
 `result.observation.output` on Windows. Take a fresh capture after refresh
 before binding an input to the current session.
 
+On Linux, a refused mapping returns `issue: stale_observation` and a specific
+`reason`. `helper-stopped` calls for restarting the helper. `helper-unavailable`
+includes `helper_state` for checking other states. `observation-expired` includes
+the helper's current `capture_freshness`. `observation-mismatch` names the
+changed or unavailable field, and `freshness-unavailable` reports missing age
+evidence. Take and inspect a fresh capture once the helper is ready.
+
 ### Map points from a saved Linux capture preview
 
 Use `screenshot --preview-width N` or `input --observe --preview-width N` to
@@ -138,6 +145,13 @@ observation lifetime.
 
 ### Observe a supervised task's exit after input
 
+Choose one Linux input follow-up mode per action. Use `--observe` for a frame,
+`--observe-task` for a supervised task, or `--observe-process` for external
+processes. Conflicting modes and out-of-range settling delays return
+`invalid_input` with `input_delivery: not-sent`. For both exit and visual
+evidence, observe the exit with the input command, then take a separate fresh
+screenshot. Use a separate observation for animation waits beyond 5000 ms.
+
 Capture the terminal game state first. For an input expected to quit a game
 with a verified running `desktop develop` task, use `--observe-task TASK_ID`.
 The command checks the task before sending input and returns the independent
@@ -151,9 +165,8 @@ basaltw desktop --native input --generation GENERATION --geometry WIDTH HEIGHT \
 The deadline is 1–60 seconds (default 10). Exit zero requires a verified
 successful task exit. A failed, stopped or unverified task or an expired wait
 returns nonzero and preserves the completed input. Use `develop status TASK_ID`
-to reconcile the same task after uncertainty. Task exit records do not establish
-that the intended button received the input. For a real follow-up image, use
-`--observe` separately.
+to reconcile the same task after uncertainty. Inspect the application or desktop
+to confirm the intended effect.
 
 ### Observe external Linux processes after Quit
 

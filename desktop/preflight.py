@@ -35,11 +35,16 @@ def instruction_page(path: str, *, start: int = 0, characters: int = 4000, sha25
         raise ValueError("Instruction start is beyond the file")
     end = min(len(text), start + characters)
     unread = [pair for pair in ([0, start], [end, len(text)]) if pair[0] < pair[1]]
+    next_page = None
+    if end < len(text):
+        next_page = ["basaltw", "desktop", "instructions", str(Path(path).absolute()),
+                     "--start", str(end), "--sha256", digest]
+        if characters:
+            next_page.extend(("--characters", str(characters)))
     return {"path": str(Path(path).absolute()), "sha256": digest, "total_characters": len(text),
             "range": [start, end], "text": text[start:end], "unread_ranges": unread,
             "range_convention": "zero-based Unicode characters, end exclusive; ranges apply to this response only",
-            "next_argv": (["basaltw", "desktop", "instructions", str(Path(path).absolute()),
-                           "--start", str(end), "--sha256", digest] if end < len(text) else None),
+            "next_argv": next_page,
             "model_comprehension": "unknown"}
 
 

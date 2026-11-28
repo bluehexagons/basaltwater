@@ -31,12 +31,25 @@ def map_observation_points(capture: dict, current: dict, view_geometry: list[int
     observation = capture.get("observation_id")
     if not isinstance(observation, str) or not re.fullmatch(r"[0-9a-f]{32}", observation):
         raise ValueError("Capture has no usable observation ID; capture and inspect again")
+    failure = {"issue": "stale_observation", "stage": "map_observation", "effect": "none"}
+    state = current.get("state")
+    if state != "running":
+        if state == "stopped":
+            raise DesktopRequestError({**failure, "reason": "helper-stopped", "helper_state": state,
+                                       "error": "Desktop helper is stopped; start it and capture again"})
+        raise DesktopRequestError({**failure, "reason": "helper-unavailable", "helper_state": state,
+                                   "error": "Capture mapping requires a running desktop helper; check desktop status"})
     for key in ("observation_id", "generation", "control_revision", "geometry", "image_origin", "image_geometry"):
         if capture.get(key) is None or capture[key] != current.get(key):
-            raise DesktopRequestError({"issue": "stale_observation", "error": f"Capture {key} changed or is unavailable; capture and inspect again"})
+            raise DesktopRequestError({**failure, "reason": "observation-mismatch", "mismatched_field": key,
+                                       "error": f"Capture {key} changed or is unavailable; capture and inspect again"})
     freshness = current.get("capture_freshness")
-    if current.get("state") != "running" or not isinstance(freshness, dict) or freshness.get("fresh") is not True:
-        raise DesktopRequestError({"issue": "stale_observation", "error": "Capture expired or helper stopped; capture and inspect again"})
+    if not isinstance(freshness, dict) or freshness.get("fresh") is not True:
+        if isinstance(freshness, dict) and freshness.get("fresh") is False and freshness.get("age_seconds") is not None:
+            raise DesktopRequestError({**failure, "reason": "observation-expired", "capture_freshness": freshness,
+                                       "error": "Capture expired; capture and inspect again"})
+        raise DesktopRequestError({**failure, "reason": "freshness-unavailable",
+                                   "error": "Capture freshness is unavailable; capture and inspect again"})
     if image_coordinates and view_origin is not None:
         raise ValueError("Image coordinates do not use viewer margins")
     origin = [0, 0] if view_origin is None else view_origin

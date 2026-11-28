@@ -40,9 +40,11 @@ Inspect its individual checks. Add every other required file to this selection
 Keep additional preflight manifests if the assignment requires more files.
 Omit `--native` for Debian; qualify its actual backend independently.
 
-Start with one page per reply. Batch pages once the total fits the outer
-tool's measured budget. End each displayed body with its page number, half-open
-range and character count. Acknowledge only bodies whose end markers arrived:
+Start with one page per reply. `desktop instructions` returns at most 4000
+Unicode characters per call. Batch pages once their combined output fits the
+outer tool's measured budget. End each displayed body with its page number,
+half-open range and character count. Acknowledge only bodies whose end markers
+arrived:
 
 ```bash
 basaltw desktop instructions /absolute/game/AGENTS.md --characters 2000 --json \
@@ -52,7 +54,8 @@ cat "$PLAYTEST_EVIDENCE/reads/001.json"
 
 After reading that page, record its receipt path, digest and exact half-open
 Unicode range in the caller-owned acknowledgment ledger. Continue from its
-returned end offset, keeping the digest and the chosen page size:
+returned `next_argv`, which carries the digest and chosen page size. The
+equivalent explicit command is:
 
 ```bash
 basaltw desktop instructions /absolute/game/AGENTS.md \
@@ -163,6 +166,14 @@ basaltw desktop evidence run context /private/match/run.json --context recovery 
 Use the last available delivery receipt for a confirmed dispatch, or an
 intent/checkpoint when delivery is unknown. The orchestration host supplies
 worker state. Loss of a response alone leaves that state unknown.
+
+For a bare provider error such as `Bad Request`, use `opaque` unless the host
+supplies a cause. If the last input receipt confirms delivery, record
+`--worker-failure opaque stopped completed` once the host confirms the worker
+stopped. Link the recovered frame alongside the retained receipt in the same
+ledger. Inspect that fresh frame for the action's effect and current phase
+before continuing the original match. Record a routine context rollover as a
+separate checkpoint.
 
 The controller first records outcome/partial state, observed findings with
 evidence IDs and uncertainty, actual route/settings, coverage gaps and timing.
