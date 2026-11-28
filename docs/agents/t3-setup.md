@@ -108,8 +108,8 @@ otherwise KDE login startup remains enabled. Native Windows uses a same-session
 scheduled task after successful setup receipts and reports when manual reopening
 is needed. See [Windows setup](../workstations/windows.md).
 
-Debian `sudo basaltw refresh` runs in an independent system service, including
-when invoked from a local T3 terminal or over SSH from another environment.
+On Debian, `sudo /opt/basaltwater/basaltwater.py refresh` runs in an independent
+system service, including from a local T3 terminal or an SSH session.
 The caller's exit 0 confirms dispatch. Inspect the printed private refresh log,
 refresh unit result, and final T3 completion receipt and journal. The transient
 completion unit unloads on success. Failed units remain visible in systemd.

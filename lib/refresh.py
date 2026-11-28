@@ -400,7 +400,11 @@ def run_refresh_command(args: argparse.Namespace) -> int:
         if read_os_release().get("ID") != "debian":
             raise ValueError("refresh supports local Debian and CachyOS setups")
         if os.geteuid() != 0:
-            raise ValueError("Debian refresh requires root; run `sudo basaltw refresh` (also for --dry-run)")
+            dry_run = " --dry-run" if args.dry_run else ""
+            raise ValueError(
+                "Debian refresh requires root, including for --dry-run. "
+                f"Run `sudo /opt/basaltwater/basaltwater.py refresh{dry_run}` on the managed target"
+            )
         if not Path(SETUP_CONFIG_FILE).exists():
             raise ValueError("No successful local Debian setup is saved; run setup on this machine first")
         expected_revision = saved_setup_revision()

@@ -1363,8 +1363,8 @@ def _render_certificate_trust(
             recovery = '''<p>The gateway's public CA file is missing or inaccessible. This is a VM configuration problem; installing a certificate on this device will not repair it.</p>
 <details><summary>Repair an older VM</summary>
 <p>Shared gateway setup in older versions could omit the public CA copy. On a Debian VM with a saved setup, review and run a refresh over SSH or the VM console:</p>
-<pre><code>sudo basaltw refresh --dry-run
-sudo basaltw refresh
+<pre><code>sudo /opt/basaltwater/basaltwater.py refresh --dry-run
+sudo /opt/basaltwater/basaltwater.py refresh
 basaltwater-web ca --json</code></pre>
 <p>Refresh updates Basaltwater and repeats the saved setup, including package and service updates. Gateway setup republishes the existing public CA without replacing its private key. If the diagnostic persists, check the configured CA path and permissions on the VM.</p></details>'''
         return f'''<section aria-labelledby="trust-heading">

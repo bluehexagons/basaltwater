@@ -254,7 +254,7 @@ touch "$db/cert9.db"'''),
         rendered = _render_certificate_trust(trust)
         self.assertIn("configured CA certificate is missing", rendered)
         self.assertIn("Repair an older VM", rendered)
-        self.assertIn("sudo basaltw refresh --dry-run", rendered)
+        self.assertIn("sudo /opt/basaltwater/basaltwater.py refresh --dry-run", rendered)
         self.assertIn("without replacing its private key", rendered)
         self.assertNotIn("sudo install", rendered)
         self.assertNotIn("trust-download", rendered)

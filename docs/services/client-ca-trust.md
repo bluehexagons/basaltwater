@@ -66,8 +66,8 @@ root.
 On a Debian VM with a saved setup, use SSH or the VM console to review and run:
 
 ```bash
-sudo basaltw refresh --dry-run
-sudo basaltw refresh
+sudo /opt/basaltwater/basaltwater.py refresh --dry-run
+sudo /opt/basaltwater/basaltwater.py refresh
 basaltwater-web ca --json
 ```
 

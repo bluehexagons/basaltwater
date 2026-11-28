@@ -249,11 +249,11 @@ otherwise `~/.config/basaltwater`.
 
 ### Refresh this machine
 
-On Debian, run:
+On a managed Debian target, use the installed entrypoint by its absolute path.
 
 ```bash
-sudo basaltw refresh --dry-run
-sudo basaltw refresh
+sudo /opt/basaltwater/basaltwater.py refresh --dry-run
+sudo /opt/basaltwater/basaltwater.py refresh
 ```
 
 Refresh reads the successful target configuration from

@@ -121,11 +121,12 @@ ships in the existing project-development bundle on Debian, CachyOS, native
 Windows, and Ubuntu WSL. The shared scheduling reference also covers 0.1.7's
 one-time triggers and 0.1.8's fresh-session mode. No additional skill catalog entry is needed.
 
-On Debian, rerun the saved setup or use `sudo basaltw refresh` to reconcile
-stable T3 and deliver updated skills; inspect the independent refresh and
+On Debian, rerun the saved setup or use the installed refresh command to
+reconcile stable T3 and deliver updated skills. Inspect the refresh and
 completion results, then run the T3/host doctor and verify a provider turn and
 terminal. The upstream unit supplies 0.1.6's resource priorities. Service
 protection remains an explicit host-tuning operation, separate from refresh.
+[Debian refresh](../reference/command-line.md#refresh-this-machine)
 
 Native Windows refresh delivers the same shared workflows through its existing
 bundle catalog; WinGet availability and the running desktop version must be

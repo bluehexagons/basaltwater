@@ -248,10 +248,11 @@ custom base directories and migration compatibility blocks. Source:
 
 ## Refresh from a T3 terminal
 
-On Debian with systemd service management, `sudo basaltw refresh` queues a root-owned system service before
-upgrading source or applying setup. It survives closure of a local T3 terminal
-or an SSH connection from another T3 environment. Exit 0 confirms dispatch,
-not successful refresh. The command prints its private log under
+On Debian with systemd service management, run
+`sudo /opt/basaltwater/basaltwater.py refresh`. It queues a root-owned service
+before upgrading source or applying setup. The job survives closure of a local
+T3 terminal or an SSH connection from another T3 environment. Exit 0 confirms
+dispatch. The command prints its private log under
 `/var/log/basaltwater-refresh/` and a `systemctl show` command for the final
 `Result` and `ExecMainStatus`. The final T3 reload is a separate completion
 job. Use the receipt path and journal command printed in that log, then run

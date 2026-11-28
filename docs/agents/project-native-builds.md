@@ -43,8 +43,9 @@ packages; an invalid selection record is reported for explicit repair.
 The non-secret selection lives in
 `/var/lib/basaltwater-development/game-development.json`, readable by coding
 users while the main `/var/lib/basaltwater` runtime state remains private to
-root. Rerun saved setup with `sudo basaltw refresh` to reconcile installations
-that previously stored this flag inside the private runtime directory.
+root. Refresh the saved setup to reconcile installations that previously stored
+this flag inside the private runtime directory.
+[Debian refresh](../reference/command-line.md#refresh-this-machine)
 
 Bundle `selected` records the explicit setup choice; `installed` indicates that
 managed bundle selection, while `commands` records individual tool presence.
