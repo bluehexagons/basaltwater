@@ -21,7 +21,7 @@ import zlib
 
 from desktop import client, control_state, native_session as native, portal_capture
 from desktop.coordinates import map_capture_points, map_observation_points
-from desktop.observations import compact_capture
+from desktop.observations import capture_freshness, compact_capture
 from desktop.receipts import DesktopRequestError
 from desktop.evidence import Recorder, verify
 from lib import desktop_cli
@@ -190,8 +190,10 @@ class CaptureCoordinateTests(unittest.TestCase):
                        {**receipt, "error": "failed observation"}):
             with self.subTest(failed=failed), self.assertRaisesRegex(ValueError, "never replay"):
                 map_observation_points(failed, current, [400, 300], 1, 1)
-        with self.assertRaisesRegex(ValueError, "expired"):
-            map_observation_points(receipt, {**current, "capture_freshness": {"fresh": False}}, [400, 300], 1, 1)
+        expired = capture_freshness(time.monotonic() - 61)
+        with self.assertRaises(DesktopRequestError) as refused:
+            map_observation_points(receipt, {**current, "capture_freshness": expired}, [400, 300], 1, 1)
+        self.assertEqual(refused.exception.receipt["reason"], "observation-expired")
 
     def test_crop_origin_scaling_rounding_and_edges(self) -> None:
         for point, expected in (((0, 0), (100, 200)), ((200, 150), (500, 500)), ((399, 299), (898, 798))):
