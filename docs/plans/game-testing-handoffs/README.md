@@ -1,6 +1,11 @@
 # Game-testing implementation handoffs
 
-For the current NC-01–08 follow-up, start with the
+For desktop-team workflows, use the [team operator guide](../../workstations/desktop-teams.md)
+and the consuming project's [coordinator handoff](https://github.com/bluehexagons/game-testing/blob/main/common/testing-handoff.md).
+The consuming project records current game results, installed revisions and
+remaining live acceptance.
+
+For the NC-01–08 follow-up, start with the
 [next-cycle implementation and CachyOS qualification handoff](next-cycle.md).
 The GL assignments below describe earlier delivered contracts, not the remaining
 next-cycle native/adoption work.
@@ -14,7 +19,7 @@ scope/acceptance references, not running jobs. Read the repository's `AGENTS.md`
 contributor guide, this page and the assigned brief; follow links as needed rather
 than loading every work package. The [architecture plan](../game-testing-learning.md)
 owns the overall design. The consuming project's
-[handoffs](https://github.com/bluehexagons/game-testing/blob/main/common/handoffs/README.md)
+[handoffs](https://github.com/bluehexagons/game-testing/blob/main/docs/maintenance/handoffs/README.md)
 use the same GL milestone IDs.
 
 See the [acceptance and adoption handoff](acceptance.md) and

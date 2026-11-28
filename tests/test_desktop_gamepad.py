@@ -152,9 +152,14 @@ class GamepadTests(unittest.TestCase):
         observation.write_text(json.dumps(self.current))
         args = parser.parse_args(["desktop", "gamepad", "press", "--observation", str(observation),
                                   "--button", "west", "--axis", "dpad-x=-1", "--hold-ms", "120"])
-        with patch.object(qa, "call", return_value={"delivery": "completed", "neutralized": True}) as call:
+        dispatched = {"at": "2026-11-28T12:00:00+00:00", "monotonic_ns": 123456}
+        with patch.object(qa, "call", return_value={"delivery": "completed", "neutralized": True,
+                                                  "dispatched": dispatched}) as call:
             result = qa.run_command(args, native=False)
         self.assertEqual((result["input_delivery"], result["dispatch_stage"]), ("completed", "input-completed"))
+        self.assertEqual(result["input_dispatch_at"], dispatched["at"])
+        self.assertEqual(result["input_dispatch_monotonic_ns"], dispatched["monotonic_ns"])
+        self.assertEqual(result["dispatched"], dispatched)
         self.assertEqual(call.call_args.args[0], {"action": "press", "backend": "debian-desktop",
             "buttons": ["west"], "axes": {"dpad-x": -1}, "hold_ms": 120, "observation": self.current})
         args.axis.append("dpad-x=1")
@@ -167,13 +172,16 @@ class GamepadTests(unittest.TestCase):
         reply = json.loads(output.getvalue())
         self.assertIn("never replay", reply["error"])
         self.assertEqual((reply["input_delivery"], reply["effect"]), ("unknown", "unknown"))
+        self.assertNotIn("input_dispatch_at", reply)
+        self.assertNotIn("input_dispatch_monotonic_ns", reply)
         with patch.object(qa, "call", return_value={"delivery": "completed", "neutralized": False,
-                                                   "release_error": "release failed"}), \
+                                                   "release_error": "release failed", "dispatched": dispatched}), \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             self.assertEqual(run_desktop_command(args), 1)
         reply = json.loads(output.getvalue())
         self.assertEqual((reply["delivery"], reply["input_delivery"], reply["effect"]),
                          ("completed", "unknown", "unknown"))
+        self.assertEqual(reply["input_dispatch_at"], dispatched["at"])
 
     def test_press_cli_distinguishes_unavailable_socket_and_lost_reply(self):
         from lib.desktop_cli import add_desktop_subparser, run_desktop_command

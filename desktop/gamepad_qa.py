@@ -510,7 +510,14 @@ def _press(args: argparse.Namespace, payload: dict) -> dict:
         delivery, stage = "unknown", result.get("dispatch_stage", "input-dispatch")
         result.setdefault("issue", "gamepad_delivery_unknown")
         result.setdefault("error", "Gamepad delivery or release is uncertain; inspect before further input, never replay")
-    return {**result, "input_delivery": delivery, "dispatch_stage": stage}
+    reply = {**result, "input_delivery": delivery, "dispatch_stage": stage}
+    dispatched = result.get("dispatched")
+    if isinstance(dispatched, dict):
+        if isinstance(dispatched.get("at"), str):
+            reply["input_dispatch_at"] = dispatched["at"]
+        if type(dispatched.get("monotonic_ns")) is int:
+            reply["input_dispatch_monotonic_ns"] = dispatched["monotonic_ns"]
+    return reply
 
 
 def run_command(args: argparse.Namespace, *, native: bool) -> dict:

@@ -99,7 +99,10 @@ Restore the original override on exit. In the
 [split-screen setup check](https://github.com/bluehexagons/game-testing/blob/4be3535/games/mythic-battle/runs/MB-R069/bugs.md),
 the first process had the pad ID on its SDL ignore list. A second process
 launched with those two changes opened the event device and assigned it to
-the guest. Which change was sufficient remains open.
+the guest. In a [later comparison](https://github.com/bluehexagons/game-testing/blob/0ac12d5/games/mythic-battle/runs/MB-RT007/bugs.md#mb-r069-f02--steam-input-enabled-blocked-guest-assignment),
+the pad stayed connected across both launches. Controller 1 was offered with
+Steam Input disabled. With Steam Input enabled, that route stopped at device
+assignment.
 The source entry point `python3 -m desktop.gamepad_qa` uses native by default;
 its top-level `--debian` flag selects Debian. Prefer the public CLI for run briefs.
 
@@ -171,7 +174,10 @@ Private JSON receipts retain backend, requested events, dispatch/release times,
 observation provenance and delivery/neutralization. Link the pad receipts and
 the desktop recorder inventory in the handoff. The public `press` reply names
 the retained `input_receipt` artifact when available and uses the same
-`input_delivery` and `dispatch_stage` fields as keyboard and pointer. Legacy
+`input_delivery` and `dispatch_stage` fields as keyboard and pointer. The
+reply also exposes the server's dispatch timestamp as `input_dispatch_at`
+and `input_dispatch_monotonic_ns` when that timestamp was retained. A
+dispatch timestamp can coexist with uncertain release. Legacy
 `delivery` is also retained. Use `input_delivery` when combining routes:
 
 | `input_delivery` | Evidence |
