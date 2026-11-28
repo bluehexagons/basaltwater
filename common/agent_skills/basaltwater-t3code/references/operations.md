@@ -58,6 +58,10 @@ boot log before retrying; migration readiness can take 30 minutes. Follow
 [updates](updates.md) for recovery without starting a second server or editing
 migration state.
 
+When local HTTP is ready and T3 Connect is slow, check the first registration
+and any preceding QUIC timeouts in `~/.t3/userdata/logs/relay-client.ndjson`.
+See [relay transport diagnosis and the HTTP/2 setting](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#diagnose-repeated-relay-transport-stalls).
+
 ## Provider updates and records
 
 Managed Debian headless setup exposes `t3` through `~/.local/bin/t3`; it follows

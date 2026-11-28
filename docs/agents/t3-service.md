@@ -148,6 +148,24 @@ reconnection from the desktop client.
 [Tunnel shutdown](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/cloud/CloudLink.ts#L1231-L1293),
 [tunnel startup](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/server.ts#L1292-L1364)
 
+#### Diagnose repeated relay transport stalls
+
+If `relay-client.ndjson` records QUIC dial timeouts before tunnel registration,
+check outbound connectivity to the Cloudflare Tunnel edge. QUIC uses UDP port
+7844 and HTTP/2 uses TCP port 7844. A later successful QUIC registration is
+evidence of an intermittent failure on that path. Keep raw relay logs private.
+[Cloudflare connectivity checks](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/troubleshoot-tunnels/connectivity-prechecks/)
+
+For a host with recurring QUIC stalls and verified TCP reachability, set
+`TUNNEL_TRANSPORT_PROTOCOL=http2` in the T3 service account's `~/.t3/service.env`.
+Keep other entries intact and keep the file private. T3 0.1.13 passes the
+setting to its managed tunnel client on the next service start. After an
+arranged native restart, check first tunnel registration, `t3 connect status`,
+and reconnection from the desktop client. Remove the entry and restart to
+restore automatic transport selection.
+[T3 transport selection](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/cloud/ManagedEndpointRuntime.ts#L253-L269),
+[Cloudflare transport setting](https://developers.cloudflare.com/tunnel/reference/run-parameters/#protocol)
+
 ### Runtime updates and recovery
 
 Basaltwater targets stable T3 Code releases. When T3 Code is selected, every
