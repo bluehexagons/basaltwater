@@ -49,7 +49,9 @@ def ensure_source_directory(path: Path, mode: int) -> None:
     require_source_parent(path)
 
 
-def require_runtime_source(path: Path, *, owner_uid: int | None = None) -> None:
+def require_runtime_source(
+    path: Path, *, owner_uid: int | None = None, allow_unreadable_bytecode: bool = False,
+) -> None:
     """Reject writable code, symlinks and special files throughout a runtime."""
     owner = os.geteuid() if owner_uid is None else owner_uid
     require_source_parent(path, owner_uid=owner)
@@ -61,6 +63,14 @@ def require_runtime_source(path: Path, *, owner_uid: int | None = None) -> None:
         raise ValueError(f"Privileged source requires a standalone Git checkout: {git_dir}")
 
     def raise_walk_error(error: OSError) -> None:
+        if allow_unreadable_bytecode and isinstance(error, PermissionError) and error.filename:
+            candidate = Path(error.filename)
+            if candidate.name == "__pycache__" and git_dir not in candidate.parents:
+                info = candidate.lstat()
+                # Private caches left by root jobs are inaccessible to readers.
+                # Privileged operations still inspect every entry below them.
+                if info.st_uid == owner and stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700:
+                    return
         raise error
 
     for directory, dirs, files in os.walk(path, onerror=raise_walk_error):

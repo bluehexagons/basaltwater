@@ -40,7 +40,7 @@ def queue_refresh(repository: str) -> int:
         "--property=StandardOutput=append:" + log,
         "--property=StandardError=inherit", "--working-directory=/",
         "--setenv=" + WORKER_ENV + "=1", "--setenv=HOME=/root",
-        "--", sys.executable, "-I", entry, "refresh",
+        "--", sys.executable, "-I", "-B", entry, "refresh",
     ], capture_output=True, check=False, timeout=30)
     if result.returncode:
         raise RuntimeError("Could not confirm independent refresh dispatch. Inspect the job before retrying.")

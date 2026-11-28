@@ -808,7 +808,7 @@ class IndependentRefreshJobTests(unittest.TestCase):
                     patch("sys.stdout", new_callable=io.StringIO) as output:
                 self.assertEqual(refresh_job.queue_refresh(str(root)), 0)
             command = run.call_args.args[0]
-            self.assertEqual(command[-4:], [refresh_job.sys.executable, "-I", str(root / "basaltwater.py"), "refresh"])
+            self.assertEqual(command[-5:], [refresh_job.sys.executable, "-I", "-B", str(root / "basaltwater.py"), "refresh"])
             self.assertIn("--property=StandardInput=null", command)
             self.assertIn("--property=StandardError=inherit", command)
             log = next(logs.iterdir())
@@ -906,6 +906,7 @@ class DebianT3CompletionTests(unittest.TestCase):
         self.assertIn("--property=StandardInput=null", command)
         self.assertIn("--property=StandardOutput=null", command)
         self.assertIn("--property=Type=exec", command)
+        self.assertEqual(command[-7:-3], [self.completion.sys.executable, "-I", "-B", self.completion.WORKER])
         self.assertFalse(any(arg.startswith(("--on-active=", "--timer-property=")) for arg in command))
         self.assertEqual(command[-3:-1], [current, str(os.getpid())])
         self.assertNotIn("--property=RemainAfterExit=yes", command)

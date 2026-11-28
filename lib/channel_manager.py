@@ -348,10 +348,11 @@ def _system_source(repo_path: str) -> bool:
 def _require_system_source(repo_path: str, *, mutation: bool = False) -> None:
     if not _system_source(repo_path):
         return
-    if mutation and os.geteuid() != 0:
+    is_root = os.geteuid() == 0
+    if mutation and not is_root:
         raise ChannelError("Changing a system channel requires root. Use the system basaltw launcher with sudo.")
     try:
-        require_runtime_source(Path(repo_path), owner_uid=0)
+        require_runtime_source(Path(repo_path), owner_uid=0, allow_unreadable_bytecode=not is_root)
     except (OSError, ValueError) as exc:
         raise ChannelError(
             "Unsafe system checkout. Reinstall from a reviewed installer or rerun setup from a trusted controller."

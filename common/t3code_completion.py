@@ -109,7 +109,7 @@ def queue_completion(config: SetupConfig) -> None:
             "/usr/bin/systemd-run", "--quiet", "--unit=" + unit,
             "--property=Type=exec", "--property=UMask=0077", "--property=StandardInput=null",
             "--property=StandardOutput=null", "--property=StandardError=journal",
-            "--working-directory=/", "--", sys.executable, "-I", WORKER,
+            "--working-directory=/", "--", sys.executable, "-I", "-B", WORKER,
             request, str(os.getpid()), started,
         ], check=False, capture_output=True, timeout=30)
     except Exception:

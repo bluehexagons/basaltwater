@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import os
+from pathlib import Path
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +13,7 @@ from unittest.mock import patch
 from lib import channel_manager
 from lib.remote_utils import CommandTimeoutError
 from lib.channel_manager import ChannelError, get_channel_info, switch_channel, upgrade_channel
+from lib.runtime_source import require_runtime_source
 from lib.validation import validate_channel
 
 
@@ -28,6 +31,37 @@ def _git(cwd: str, *arguments: str) -> str:
 
 
 class TestChannelValidation(unittest.TestCase):
+    def test_read_only_validation_tolerates_only_unreadable_private_bytecode(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            cache = root / "lib" / "__pycache__"
+            cache.parent.mkdir(mode=0o755)
+            cache.mkdir(mode=0o700)
+            other = root / "other"
+            other.mkdir(mode=0o700)
+            scandir = os.scandir
+            denied = {str(cache)}
+
+            def scan(path):
+                if path in denied:
+                    raise PermissionError(errno.EACCES, "permission denied", path)
+                return scandir(path)
+
+            with patch("lib.runtime_source.os.scandir", side_effect=scan):
+                require_runtime_source(root, allow_unreadable_bytecode=True)
+                with self.assertRaises(PermissionError):
+                    require_runtime_source(root)
+                denied.add(str(other))
+                with self.assertRaises(PermissionError):
+                    require_runtime_source(root, allow_unreadable_bytecode=True)
+                denied.remove(str(other))
+                cache.chmod(0o750)
+                with self.assertRaises(PermissionError):
+                    require_runtime_source(root, allow_unreadable_bytecode=True)
+                cache.chmod(0o722)
+                with self.assertRaisesRegex(ValueError, "Unsafe privileged source entry"):
+                    require_runtime_source(root, allow_unreadable_bytecode=True)
+
     def test_git_timeout_is_bounded_and_reported(self) -> None:
         with patch.object(channel_manager, 'run', side_effect=CommandTimeoutError('git fetch', 300)) as run:
             with self.assertRaisesRegex(ChannelError, 'saved channel state is unchanged'):
