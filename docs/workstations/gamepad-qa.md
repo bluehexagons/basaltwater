@@ -140,16 +140,20 @@ For relative mouse, side buttons and true multitouch testing through the native
 portal, use [pointer and touch QA](pointer-touch-qa.md). Those events have a
 different transport, permission and qualification boundary from this controller.
 
-Inspect a fresh screenshot from the selected backend and save its JSON receipt.
+Inspect a fresh screenshot from the selected backend. Open the named
+`screenshot` image and pass `artifacts[].path` for the `capture_receipt` entry
+to `gamepad press --capture` (also accepted as `--observation`). This is the
+same receipt accepted by
+`map-point --capture` and [desktop team publish](desktop-teams.md#claim-hand-off-and-recover-input).
 Each action consumes that observation within this bridge. Capture and inspect
 again after each action, a restart or a switch to keyboard/pointer input:
 
 ```sh
-basaltw desktop --native screenshot --compact --json > /private/capture.json
-# Open the PNG named by the receipt and inspect focus, scene and intended action.
-basaltw desktop --native gamepad press --observation /private/capture.json --button south --hold-ms 120
+basaltw desktop --native screenshot --compact
+# Inspect the PNG and substitute the returned capture_receipt path below.
+basaltw desktop --native gamepad press --capture /private/capture.json --button south --hold-ms 120
 # Take and inspect another capture before the next action.
-basaltw desktop --native gamepad press --observation /private/next-capture.json --axis dpad-y=1 --hold-ms 120
+basaltw desktop --native gamepad press --capture /private/next-capture.json --axis dpad-y=1 --hold-ms 120
 basaltw desktop --native gamepad stop --json
 ```
 
@@ -164,13 +168,21 @@ they do not provide emergency compositor isolation. Reconcile changed/lost
 supervisors before starting again. See the [kernel uinput lifecycle](https://docs.kernel.org/input/uinput.html).
 
 Private JSON receipts retain backend, requested events, dispatch/release times,
-observation provenance and delivery/neutralization. The desktop screenshot
-recorder does **not** record these pad events: link both inventories in the
-handoff. `completed` proves injection/release, not a game's response. An uncertain
-result requires inspection and reconciliation; never replay it automatically.
-Pre-dispatch invalid/stale captures return `delivery: not-sent`, `rejected: true`
-and a retained rejection receipt, leaving the neutral device connected for a
-fresh-capture recovery. Device/persistence failures end the bridge. Stop/status
+observation provenance and delivery/neutralization. Link the pad receipts and
+the desktop recorder inventory in the handoff. The public `press` reply names
+the retained `input_receipt` artifact when available and uses the same
+`input_delivery` and `dispatch_stage` fields as keyboard and pointer. Legacy
+`delivery` is also retained. Use `input_delivery` when combining routes:
+
+| `input_delivery` | Evidence |
+| --- | --- |
+| `completed` | The bridge reports completed input and confirmed neutralization. Check the game effect separately. |
+| `not-sent` | The client failed before sending or the bridge rejected the request before device writes. A bridge validation rejection carries `rejected: true` and a retained receipt. |
+| `unknown` | Dispatch or release is uncertain. After a failed send or missing reply, `dispatch_stage: transport` marks the gap. Inspect the screen and bridge receipts before further input. |
+
+The retained server JSON has its original `delivery` and `neutralized` fields.
+A validation rejection leaves the neutral pad connected for a fresh capture.
+Device or persistence failures end the bridge. Stop/status
 need no screenshot; the watchdog also closes the device after blocked control.
 When no socket exists, status returns `running: false` and stop is idempotent;
 unsafe sockets and failed connections still report errors. Idle lifetime expiry

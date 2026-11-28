@@ -15,11 +15,14 @@ import tempfile
 from desktop.preflight import instruction_page
 from desktop.qa_artifacts import clock, file_digest, new_bundle, snapshot, stamp
 from lib.atomic_io import fsync_tree, read_json_file, rename_path_durable, write_json_atomic
+from lib.tool_results import artifact, exception_issue, failure
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 
 BACKENDS = ("cachyos-native", "debian-desktop")
 MAX_RECORDS = 2048
 MAX_JSON = 256 * 1024
+RESULT_MEDIA_TYPES = {".png": "image/png", ".json": "application/json", ".md": "text/markdown",
+                      ".txt": "text/plain"}
 
 
 def identifier(value, label="Identifier"):
@@ -72,6 +75,12 @@ def locked(folder, name, *, nonblocking=False):
 
 class TeamBusy(RuntimeError):
     pass
+
+
+class ObservationConflict(ValueError):
+    def __init__(self, head):
+        super().__init__(f"Observation head changed to {head}; reconcile events before publishing")
+        self.receipt = failure("observation_conflict", str(self), head=head, stage="validation", effect="none")
 
 
 def _selection(value, allowed, label, maximum=16):
@@ -148,6 +157,7 @@ def prepare(spec_path, output):
                           "assignment": assignment, "team": str(root), "worker": name,
                           "objective": objective, "evidence_directory": str(folder / "evidence"),
                           "checkpoint": str(folder / "checkpoint.md"),
+                          "view_argv": ["basaltw", "desktop", "team", "view", str(root), name, "--json"],
                           "result_argv": ["basaltw", "desktop", "team", "result", str(root), name,
                                           "--spec", str(folder / "result-spec.json"), "--json"]})
     artifact = root / "team.json"
@@ -185,7 +195,8 @@ def _record(folder, identity):
     return object_file(folder / identity / "record.json")
 
 
-def _publish(root, lane, team, payload, attachments=None):
+@contextmanager
+def _staged_record(root, lane, team, payload, attachments=None):
     folder = root / lane
     existing = _ids(folder)
     index = int(existing[-1]) + 1 if existing else 1
@@ -213,8 +224,17 @@ def _publish(root, lane, team, payload, attachments=None):
                 "files": files}
         write_json_atomic(str(build / "record.json"), data)
         fsync_tree(str(build))
-        rename_path_durable(str(build), str(destination))
-    return {"artifact": str(destination / "record.json"), **data}
+        yield build, {"artifact": str(destination / "record.json"), **data}
+
+
+def _commit_record(build, receipt):
+    rename_path_durable(str(build), str(Path(receipt["artifact"]).parent))
+
+
+def _publish(root, lane, team, payload, attachments=None):
+    with _staged_record(root, lane, team, payload, attachments) as (build, receipt):
+        _commit_record(build, receipt)
+        return receipt
 
 
 def _files(sources, *, label, suffixes, maximum):
@@ -247,16 +267,18 @@ def _validate_view(path, size):
 def _capture_source(path):
     receipt = object_file(path, max_bytes=65536)
     fields = ("observation_id", "captured_at", "artifact_sha256", "geometry", "image_geometry", "image_origin")
-    if (not isinstance(receipt.get("observation_id"), str)
+    if (receipt.get("ok") is False or receipt.get("error")
+            or not isinstance(receipt.get("observation_id"), str)
             or not isinstance(receipt.get("captured_at"), str)
             or not re.fullmatch(r"[0-9a-f]{64}", str(receipt.get("artifact_sha256", "")))):
         raise ValueError("Expected a retained helper capture receipt")
     return {key: receipt[key] for key in fields if key in receipt}
 
 
-def observe(path, worker, after, spec):
-    root, team = load_team(path)
-    require_worker(team, worker)
+def _observation_fields(root, team, worker, after, spec):
+    head = _head(root)
+    if head["id"] != after:
+        raise ObservationConflict(head["id"])
     updates, views = spec.get("updates"), spec.get("views", {})
     if not isinstance(updates, dict) or not updates or set(updates) - set(team["scopes"]):
         raise ValueError("Supply changes for one or more declared scopes")
@@ -265,17 +287,23 @@ def observe(path, worker, after, spec):
         raise ValueError("Views must be assigned to known workers")
     views = {recipient: _files(sources, label=f"View list for {recipient}", suffixes=(".png",), maximum=4)
              for recipient, sources in views.items()}
+    if spec.get("capture") is not None and not isinstance(spec["capture"], str):
+        raise ValueError("Capture receipt must be a file path")
     source = _capture_source(spec["capture"]) if spec.get("capture") is not None else None
+    version = int(after) + 1 if after != "initial" else 1
+    revisions = {**head["revisions"], **dict.fromkeys(updates, version)}
+    if "shared" not in revisions:
+        raise ValueError("The first observation must initialize shared state")
+    return {"worker": worker, "after": after, "updates": updates,
+            "revisions": revisions, "capture": source}, views
+
+
+def observe(path, worker, after, spec):
+    root, team = load_team(path)
+    require_worker(team, worker)
     with locked(root, "records.lock"):
-        head = _head(root)
-        if head["id"] != after:
-            raise ValueError(f"Observation head changed to {head['id']}; reconcile events before publishing")
-        version = int(after) + 1 if after != "initial" else 1
-        revisions = {**head["revisions"], **dict.fromkeys(updates, version)}
-        if "shared" not in revisions:
-            raise ValueError("The first observation must initialize shared state")
-        return _publish(root, "observations", team, {"worker": worker, "after": after, "updates": updates,
-                        "revisions": revisions, "capture": source}, attachments=views)
+        payload, views = _observation_fields(root, team, worker, after, spec)
+        return _publish(root, "observations", team, payload, views)
 
 
 def view(path, worker, identity=None):
@@ -287,10 +315,12 @@ def view(path, worker, identity=None):
     revisions = {scope: version for scope, version in observation["revisions"].items() if scope in watches}
     views = []
     summaries = {}
-    for version in dict.fromkeys(revisions.values()):
-        origin = f"{version:06d}"
-        source = _record(root / "observations", origin)
-        summaries.update({scope: text for scope, text in source["updates"].items() if revisions.get(scope) == version})
+    origins = dict.fromkeys(f"{version:06d}" for version in revisions.values())
+    if identity != "initial":
+        origins.setdefault(identity)
+    for origin in origins:
+        source = observation if origin == identity else _record(root / "observations", origin)
+        summaries.update({scope: text for scope, text in source["updates"].items() if revisions.get(scope) == int(origin)})
         for item in source["files"].get(worker, []):
             image = root / "observations" / origin / item["artifact"]
             if file_digest(image) != item["sha256"]:
@@ -334,26 +364,106 @@ def check(path, decision):
             **({"error": "Decision needs a new observation for changed scopes", "issue": "stale_decision"} if stale else {})}
 
 
-def result(path, worker, spec):
-    root, team = load_team(path)
-    require_worker(team, worker)
+def _result_fields(root, worker, spec):
     state, delivery = spec.get("state"), spec.get("delivery", "none")
     if state not in ("ready", "finished", "blocked", "interrupted") or delivery not in (
             "none", "not-sent", "completed", "partial", "unknown"):
         raise ValueError("Invalid worker state or action delivery")
     summary = message(spec.get("summary"), "Worker result")
     next_step = message(spec.get("next"), "Next step")
-    evidence = _files(spec.get("evidence", []), label="Result evidence", suffixes=(".png", ".json", ".md", ".txt"),
+    evidence = _files(spec.get("evidence", []), label="Result evidence", suffixes=tuple(RESULT_MEDIA_TYPES),
                       maximum=8)
-    observation, decision = spec.get("observation"), spec.get("decision")
-    if observation is not None:
-        _record(root / "observations", observation)
+    decision = spec.get("decision")
     if decision is not None and _record(root / "decisions", decision)["worker"] != worker:
         raise ValueError("Decision belongs to another worker")
+    return {"worker": worker, "state": state, "delivery": delivery, "summary": summary,
+            "next": next_step, "decision": decision}, {"evidence": evidence} if evidence else {}
+
+
+def result(path, worker, spec):
+    root, team = load_team(path)
+    require_worker(team, worker)
+    payload, files = _result_fields(root, worker, spec)
+    observation = spec.get("observation")
+    if observation is not None:
+        _record(root / "observations", observation)
     with locked(root, "records.lock"):
-        return _publish(root, "results", team, {"worker": worker, "state": state, "delivery": delivery,
-                        "summary": summary, "next": next_step, "observation": observation, "decision": decision},
-                        attachments={"evidence": evidence} if evidence else None)
+        return _publish(root, "results", team, {**payload, "observation": observation}, files)
+
+
+def _publish_reply(receipts):
+    return {**receipts, "artifacts": [
+        artifact(f"team_{kind}", receipt["artifact"], "application/json") for kind, receipt in receipts.items()
+    ]}
+
+
+def publish(path, worker, after, spec_path):
+    """Stage both records before exposing either, with an observation-first commit."""
+    stage, receipts = "validation", {}
+    try:
+        if after != "initial" and not re.fullmatch(r"[0-9]{6}", after):
+            raise ValueError("Expected a six-digit observation head ID or initial")
+        spec = object_file(spec_path)
+        observation, result_spec = spec.get("observation"), spec.get("result")
+        if (set(spec) != {"observation", "result"} or not isinstance(observation, dict)
+                or not isinstance(result_spec, dict)):
+            raise ValueError("Publish spec requires observation and result objects")
+        if set(observation) - {"updates", "views", "capture"}:
+            raise ValueError("Unknown observation field; use updates, views, or capture")
+        if observation.get("capture") is not None and (not isinstance(observation["capture"], str)
+                or not Path(observation["capture"]).is_absolute()):
+            raise ValueError("Capture receipt must be an absolute file path")
+        if set(result_spec) - {"state", "delivery", "summary", "next", "decision", "evidence"}:
+            raise ValueError("Use state, delivery, summary, next, decision, or evidence in result; "
+                             "publish links its observation automatically")
+        root, team = load_team(path)
+        require_worker(team, worker)
+        with locked(root, "records.lock"):
+            observed, views = _observation_fields(root, team, worker, after, observation)
+            report, files = _result_fields(root, worker, result_spec)
+            stage = "stage_observation"
+            with _staged_record(root, "observations", team, observed, views) as (frame, observation_receipt):
+                stage = "stage_result"
+                payload = {**report, "observation": observation_receipt["id"]}
+                with _staged_record(root, "results", team, payload, files) as (record, result_receipt):
+                    for kind, build, receipt in (("observation", frame, observation_receipt),
+                                                 ("result", record, result_receipt)):
+                        stage = f"publish_{kind}"
+                        reference = {key: receipt[key] for key in ("id", "artifact")}
+                        try:
+                            _commit_record(build, receipt)
+                        except OSError as exc:
+                            # Check visibility under the lock: a rename can precede a failed sync.
+                            effect = "partial" if receipts else "none"
+                            if Path(receipt["artifact"]).is_file():
+                                receipts[kind] = reference
+                                effect = "unknown"
+                            return failure(exception_issue(exc), str(exc), stage=stage, effect=effect,
+                                           **_publish_reply(receipts))
+                        receipts[kind] = reference
+                    stage = "cleanup"
+    except ObservationConflict as exc:
+        return exc.receipt
+    except (OSError, ValueError, RuntimeError) as exc:
+        effect = "applied" if stage == "cleanup" else "unknown" if receipts else "none"
+        return failure(exception_issue(exc), str(exc), stage=stage, effect=effect, **_publish_reply(receipts))
+    return _publish_reply(receipts)
+
+
+def result_show(path, identity):
+    root, _team = load_team(path)
+    try:
+        item = _record(root / "results", identity)
+    except FileNotFoundError:
+        return failure("result_not_found", "No published result has that ID in this assignment")
+    directory = root / "results" / identity
+    record = str(directory / "record.json")
+    files = [artifact("team_result", record, "application/json")]
+    for entry in item["files"].get("evidence", []):
+        relative = Path(entry["artifact"])
+        files.append({**artifact("team_evidence", directory / relative, RESULT_MEDIA_TYPES[relative.suffix]),
+                      "sha256": entry["sha256"], "bytes": entry["bytes"]})
+    return {"result": {**item, "artifact": record}, "artifacts": files}
 
 
 def results(path, after, worker=None):
@@ -371,5 +481,6 @@ def results(path, after, worker=None):
             rows.append({"artifact": str(folder / identity / "record.json"),
                          **{key: item[key] for key in ("id", "worker", "state", "delivery", "created",
                                                      "observation", "decision")}})
+    remaining = max(0, len(entries) - 20)
     return {"results": rows, "cursor": entries[min(20, len(entries)) - 1] if entries else after,
-            "remaining": max(0, len(entries) - 20)}
+            "remaining": remaining, "output_truncated": remaining > 0}

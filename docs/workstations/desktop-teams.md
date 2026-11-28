@@ -56,7 +56,8 @@ basaltw desktop team prepare --spec /private/assignment.json --output /private/m
 
 Give each worker its own `brief.json` and verify access from its actual
 environment. The brief includes its evidence directory, checkpoint path, scope
-dependencies, and digest-pinned `desktop instructions` reads. Use the
+dependencies, literal `view_argv` and `result_argv` arguments, and digest-pinned
+`desktop instructions` reads. Use the
 [controller preparation guide](playtest-preparation.md) to track reading and
 qualify observation. Workspace paths describe the intended location. Your
 orchestrator provisions workspaces and owns model settings, worker lifecycle,
@@ -112,10 +113,13 @@ A card that reopens the guest shop invalidates its old Ready decision. Check
 changed scope names in `stale_scopes` and replan when needed.
 
 `view` displays the worker's watched summaries and supplied images, each with
-its own observation ID. Specify `--observation` to revisit a prior packet.
-Revision checks cover published updates. The acting worker still verifies the
-actual current screen and uses a fresh helper capture for input. Observation
-records and recipient filtering are for cooperating workers in one account.
+its own observation ID. It includes images explicitly addressed to that worker
+on the selected observation, even when only unwatched scopes changed. This
+lets a specialist receive an image without invalidating decisions on other
+scopes. Specify `--observation` to revisit a prior packet. Include every affected
+dependency in the scope updates. The acting worker verifies the current screen
+and uses a fresh helper capture for input. Observation records and recipient
+filtering are for cooperating workers in one account.
 
 ## Claim, hand off and recover input
 
@@ -158,14 +162,61 @@ last input:
 `evidence` accepts up to eight absolute `.png`, `.json`, `.md` or `.txt`
 paths per result. Include the decisive action and after-frame receipts. If
 more files are relevant, include a private evidence index as one attachment
-and retain the underlying files in the run directory. Count automatically
-included files before publishing the observation and result. If result
-validation fails after an observation was published, check the observation
-head and lease before correcting the result. The published observation remains
-available for the corrected result.
+and retain the underlying files in the run directory.
+
+When the observation and result describe the same handoff, combine them in
+`team publish` using the spec below. The optional `observation.capture` field
+takes the absolute path of the named `capture_receipt` artifact emitted by
+`screenshot` or post-input capture. Give observers reviewed PNGs in
+`observation.views`. Use the latest `team view` reply's `id` as `--after`.
+
+```json
+{
+  "observation": {
+    "capture": "/private/run/capture.json",
+    "updates": {"host": "Host Ready", "guest": "Guest shop open"},
+    "views": {"guest": ["/private/crops/guest.png"]}
+  },
+  "result": {
+    "state": "ready",
+    "delivery": "completed",
+    "summary": "Host Ready and inputs released",
+    "next": "Guest inspects its shop",
+    "evidence": ["/private/run/host-input.json", "/private/run/capture.json"]
+  }
+}
+```
 
 ```sh
-basaltw desktop team result /private/match-team host --spec /private/host-result.json --json
+basaltw desktop team publish /private/match-team host --after 000011 --spec /private/handoff.json
+basaltw desktop team result-show /private/match-team 000001
+```
+
+`publish` links the result to the new observation automatically. Pass the
+returned `result.id` verbatim to `lease handoff --result` or `team result-show`.
+Pass `observation.id` to `team view --observation`. The two IDs are independently
+assigned. The reply names both retained JSON artifacts and changes no lease or
+run ledger state. On a confirmed input receipt from keyboard, pointer or gamepad,
+`input_delivery` supplies the delivery state for the worker to report. Verify
+the visible outcome separately before writing the result.
+
+Specs are strict UTF-8 JSON objects up to 256 KiB. The spec filename is relative
+to the working directory when given without a leading slash. Attachment and
+capture-receipt paths inside a publish spec are absolute. Both records and all
+attachments are staged before either record is published. An
+`observation_conflict` reply supplies the current `head` for reconciliation.
+If a filesystem failure interrupts the two commits, inspect the returned
+`stage`, `effect` and visible record references. With `effect: partial` and only
+an observation committed, publish just the result with `team result`, linking
+that observation. For `effect: unknown` or a lost reply, inspect `team view`,
+`team results` and `team result-show` before attempting another publication.
+These recovery steps need no repeated application input.
+
+Use standalone `observe` and `result` when the records are written at different
+times or a result links an already published observation. Then transfer the
+lease using whichever command published the result:
+
+```sh
 basaltw desktop --native team lease handoff --epoch 1 --credential "$BASALTW_DESKTOP_LEASE_FILE" \
   --worker guest --result 000001 --note "Host Ready and controls released" --json
 ```
@@ -219,7 +270,11 @@ context. A delayed return can be genuine history from before another player
 resumed. When ownership moves to the coordinator to clear a blocker, notify
 the coordinator through the orchestrator with the durable result ID and epoch
 promptly so recovery can begin. `team results TEAM --after CURSOR --json` reads
-up to 20 new entries per page and returns the next cursor and number remaining.
+up to 20 new entries per page and returns the next cursor and number remaining
+with `output_truncated`. With `--worker`, the cursor still advances past the
+scanned entries even when none match. `team result-show TEAM RESULT_ID` returns
+the full result in `result` and absolute `team_evidence` paths with the hashes
+recorded at publication in `artifacts`. Use the hashes when verifying copies.
 Basaltwater records the result. The orchestration host delivers notifications.
 
 ## Qualification

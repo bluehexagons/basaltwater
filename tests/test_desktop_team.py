@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -9,6 +13,7 @@ from unittest.mock import Mock, patch
 
 from desktop import team_lease as lease, team_records as records
 from lib.atomic_io import write_json_atomic
+from lib.desktop_cli import add_desktop_subparser, run_desktop_command
 
 
 class DesktopTeamTests(unittest.TestCase):
@@ -48,6 +53,27 @@ class DesktopTeamTests(unittest.TestCase):
             "next": "Inspect the next player's board",
         })["id"]
 
+    def cli(self, *args):
+        parser = argparse.ArgumentParser()
+        add_desktop_subparser(parser.add_subparsers())
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = run_desktop_command(parser.parse_args(["desktop", "team", *map(str, args)]))
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(len(stdout.getvalue().splitlines()), 1)
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report["schema_version"], 1)
+        return code, report
+
+    def packet_spec(self, **result_fields):
+        path = self.parent / "packet.json"
+        write_json_atomic(str(path), {
+            "observation": {"updates": {"shared": "Round 11", "p1": "Host Ready", "p2": "Guest unready"}},
+            "result": {"state": "ready", "delivery": "completed", "summary": "Host Ready",
+                       "next": "Inspect the guest shop", **result_fields},
+        })
+        return path
+
     def claim(self, worker="p1", **options):
         return lease.claim(self.root, options.get("resource", "couch"), worker,
                            native=options.get("native", True), backend=self.backend)
@@ -70,6 +96,7 @@ class DesktopTeamTests(unittest.TestCase):
     def test_worker_brief_and_seat_scoped_pending_decisions(self):
         brief = records.object_file(self.briefs["p1"])
         self.assertEqual(brief["watches"], ["shared", "p1"])
+        self.assertEqual(brief["view_argv"], ["basaltw", "desktop", "team", "view", str(self.root), "p1", "--json"])
         self.assertEqual(brief["instructions"][0]["total_characters"], 14)
         self.assertEqual(records.object_file(self.briefs["observer"])["resource"], None)
         image = self.parent / "pane.png"
@@ -101,6 +128,88 @@ class DesktopTeamTests(unittest.TestCase):
         result = self.worker_result("p2")
         self.assertEqual(records.results(self.root, "000000", "p2")["results"][0]["id"], result)
         self.assertEqual(records.results(self.root, result)["results"], [])
+
+    def test_addressed_view_is_visible_without_changing_the_readers_dependencies(self):
+        first = records.observe(self.root, "coordinator", "initial", {
+            "updates": {"shared": "Round 11", "p2": "Guest Ready"},
+        })
+        decision = records.decide(self.root, "observer", first["id"], {"proposal": "Guest stays Ready"})
+        image = self.parent / "pane.png"
+        image.write_bytes(bytes.fromhex("89504e470d0a1a0a0000000d494844520000000100000001"))
+        host = records.observe(self.root, "p1", first["id"], {
+            "updates": {"p1": "Host bought a card"}, "views": {"observer": [str(image)]},
+        })
+        observer = records.view(self.root, "observer")
+        self.assertEqual(observer["summaries"], first["updates"])
+        self.assertEqual(observer["views"][0]["observation"], host["id"])
+        self.assertEqual(records.view(self.root, "p2")["views"], [])
+        self.assertEqual(records.view(self.root, "observer", first["id"])["views"], [])
+        self.assertTrue(records.check(self.root, decision["id"])["current"])
+
+    def test_publish_cli_links_a_view_and_result_usable_for_handoff(self):
+        owner = self.claim()
+        attachment = self.parent / "action receipt.json"
+        attachment.write_text('{"delivery": "completed"}', encoding="utf-8")
+        packet = self.packet_spec(evidence=[str(attachment)])
+        code, published = self.cli("publish", self.root, "p1", "--after", "initial", "--spec", packet)
+        self.assertEqual(code, 0, published)
+        self.assertTrue(published["ok"])
+        self.assertEqual({item["kind"] for item in published["artifacts"]}, {"team_observation", "team_result"})
+        observation, result_id = published["observation"]["id"], published["result"]["id"]
+        code, shown = self.cli("result-show", self.root, result_id, "--json")
+        self.assertEqual(code, 0, shown)
+        self.assertEqual(shown["result"]["observation"], observation)
+        self.assertEqual(shown["result"]["artifact"], published["result"]["artifact"])
+        attached = shown["artifacts"][1]
+        self.assertEqual((attached["kind"], attached["media_type"]), ("team_evidence", "application/json"))
+        attachment.unlink()
+        self.assertEqual(attached["sha256"], records.file_digest(Path(attached["path"])))
+        code, view = self.cli("view", self.root, "p2", "--observation", observation)
+        self.assertEqual((code, view["id"]), (0, observation))
+        self.assertEqual(self.transfer("handoff", owner, "p2", result_id)["epoch"], 2)
+
+    def test_publish_cli_rejects_attachment_before_either_record_is_visible(self):
+        owner = self.claim()
+        packet = self.packet_spec(evidence=[str(self.parent / "$literal.json")])
+        code, report = self.cli("publish", self.root, "p1", "--after", "initial", "--spec", packet, "--json")
+        self.assertEqual((code, report["issue"], report["stage"], report["effect"]),
+                         (2, "invalid_input", "stage_result", "none"))
+        self.assertEqual(report["artifacts"], [])
+        self.assertEqual(records.view(self.root, "p2")["id"], "initial")
+        self.assertEqual(records.results(self.root, "000000")["results"], [])
+        self.assertEqual(lease.status(native=True)["epoch"], owner["epoch"])
+        code, missing = self.cli("result-show", self.root, "000001")
+        self.assertEqual((code, missing["issue"]), (1, "result_not_found"))
+
+    def test_publish_cli_reports_current_head_on_conflict(self):
+        first = records.observe(self.root, "coordinator", "initial", {"updates": {"shared": "Round 11"}})
+        packet = self.packet_spec()
+        code, conflict = self.cli("publish", self.root, "p1", "--after", "initial", "--spec", packet)
+        self.assertEqual((code, conflict["issue"], conflict["effect"], conflict["head"]),
+                         (1, "observation_conflict", "none", first["id"]))
+        self.assertEqual(records.results(self.root, "000000")["results"], [])
+
+    def test_publish_cli_retains_visible_records_after_failed_commit(self):
+        commit = records.rename_path_durable
+        for index, after_rename in enumerate((False, True), start=1):
+            def fail_result(source, destination):
+                if Path(destination).parent.name != "results" or after_rename:
+                    commit(source, destination)
+                if Path(destination).parent.name == "results":
+                    raise OSError("simulated durable publication failure")
+
+            with self.subTest(after_rename=after_rename), patch.object(records, "rename_path_durable", fail_result):
+                after = "initial" if index == 1 else "000001"
+                code, partial = self.cli("publish", self.root, "p1", "--after", after, "--spec", self.packet_spec())
+                self.assertEqual((code, partial["stage"], partial["effect"]),
+                                 (1, "publish_result", "unknown" if after_rename else "partial"))
+                self.assertEqual(records.view(self.root, "p2")["id"], partial["observation"]["id"])
+                self.assertEqual("result" in partial, after_rename)
+                if after_rename:
+                    _, shown = self.cli("result-show", self.root, partial["result"]["id"])
+                    self.assertEqual(shown["result"]["observation"], partial["observation"]["id"])
+                else:
+                    self.assertEqual(records.results(self.root, "000000")["results"], [])
 
     def test_keyboard_gamepad_and_handoff_share_one_boundary(self):
         p1 = self.claim()

@@ -53,7 +53,9 @@ unresolved issues, job handles and validation rather than copying full histories
 Do not relaunch a mutation after timeout without checking its state.
 
 Follow project-development and active orchestration guidance for delegation and
-handoffs. Only one worker controls the shared desktop.
+handoffs. Use [desktop team records and leases](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/desktop-teams.md)
+to send scoped observations and linked worker results. Only one worker controls
+the shared desktop.
 
 ## Native control
 
@@ -63,10 +65,10 @@ session with owner-approved monitor/keyboard/pointer access; background scripts
 and exports can work without capture/input. Never create XRDP, guess another
 session's bus/display, switch KDE to X11, or install global input daemons.
 
-When `status.agent_control` is `enabled`, use authorized desktop software without
-asking to unpause or acquiring a lease. `human-override` and `disabled` block
-agent mutations. The operator can change these states in the KDE control
-window opened with `basaltw desktop --native handoff`.
+When `status.agent_control` is `enabled`, proceed with authorized desktop work.
+If a team lease is active, use the current owner's credential. `human-override`
+and `disabled` block agent mutations. The operator can change these states in
+the KDE control window opened with `basaltw desktop --native handoff`.
 Timed override returns automatically at its human-approved deadline.
 If the monitor is asleep or captures are black/frozen, try
 `basaltw desktop --native wake` while enabled, then recapture before input.

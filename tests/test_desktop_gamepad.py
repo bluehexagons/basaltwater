@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -151,8 +152,9 @@ class GamepadTests(unittest.TestCase):
         observation.write_text(json.dumps(self.current))
         args = parser.parse_args(["desktop", "gamepad", "press", "--observation", str(observation),
                                   "--button", "west", "--axis", "dpad-x=-1", "--hold-ms", "120"])
-        with patch.object(qa, "call", return_value={"delivery": "completed"}) as call:
-            qa.run_command(args, native=False)
+        with patch.object(qa, "call", return_value={"delivery": "completed", "neutralized": True}) as call:
+            result = qa.run_command(args, native=False)
+        self.assertEqual((result["input_delivery"], result["dispatch_stage"]), ("completed", "input-completed"))
         self.assertEqual(call.call_args.args[0], {"action": "press", "backend": "debian-desktop",
             "buttons": ["west"], "axes": {"dpad-x": -1}, "hold_ms": 120, "observation": self.current})
         args.axis.append("dpad-x=1")
@@ -162,7 +164,62 @@ class GamepadTests(unittest.TestCase):
         with patch.object(qa, "call", return_value={"delivery": "unknown"}), \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             self.assertEqual(run_desktop_command(args), 1)
-        self.assertIn("never replay", output.getvalue())
+        reply = json.loads(output.getvalue())
+        self.assertIn("never replay", reply["error"])
+        self.assertEqual((reply["input_delivery"], reply["effect"]), ("unknown", "unknown"))
+        with patch.object(qa, "call", return_value={"delivery": "completed", "neutralized": False,
+                                                   "release_error": "release failed"}), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(run_desktop_command(args), 1)
+        reply = json.loads(output.getvalue())
+        self.assertEqual((reply["delivery"], reply["input_delivery"], reply["effect"]),
+                         ("completed", "unknown", "unknown"))
+
+    def test_press_cli_distinguishes_unavailable_socket_and_lost_reply(self):
+        from lib.desktop_cli import add_desktop_subparser, run_desktop_command
+
+        parser = argparse.ArgumentParser()
+        add_desktop_subparser(parser.add_subparsers())
+        capture = self.folder / "capture.json"
+        capture.write_text(json.dumps(self.current))
+        args = parser.parse_args(["desktop", "--native", "gamepad", "press", "--capture",
+                                  str(capture), "--button", "south", "--json"])
+        path = self.folder / "pad.sock"
+
+        def press():
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                self.assertEqual(run_desktop_command(args), 1)
+            self.assertEqual(stderr.getvalue(), "")
+            self.assertEqual(len(stdout.getvalue().splitlines()), 1)
+            return json.loads(stdout.getvalue())
+
+        with patch.object(qa, "socket_path", return_value=path):
+            missing = press()
+            self.assertEqual((missing["input_delivery"], missing["dispatch_stage"], missing["effect"]),
+                             ("not-sent", "before-input", "none"))
+            requests = []
+            with socket.socket(socket.AF_UNIX) as server:
+                server.bind(str(path))
+                path.chmod(0o600)
+                server.listen()
+                server.settimeout(2)
+
+                def drop_reply():
+                    peer, _ = server.accept()
+                    with peer:
+                        peer.settimeout(2)
+                        requests.append(qa.receive(peer))
+
+                worker = threading.Thread(target=drop_reply, daemon=True)
+                worker.start()
+                lost = press()
+                worker.join(2)
+                self.assertFalse(worker.is_alive())
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(requests[0]["action"], "press")
+            self.assertEqual((lost["issue"], lost["input_delivery"], lost["dispatch_stage"], lost["effect"]),
+                             ("gamepad_transport_failed", "unknown", "transport", "unknown"))
 
     def test_revision_change_stops_idle_bridge(self):
         self.status.return_value = {**self.current, "control_revision": "new"}

@@ -23,7 +23,9 @@ import uuid
 
 from desktop import control_state, native_session, session_runtime, team_lease
 from desktop.qa_artifacts import new_bundle, stamp
+from desktop.receipts import DesktopRequestError
 from lib.atomic_io import read_json_file, write_json_atomic
+from lib.tool_results import exception_issue
 from lib.validation import validate_filesystem_path
 
 BUTTONS = {
@@ -435,14 +437,23 @@ def call(payload: dict) -> dict:
         raise
     if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise RuntimeError("Unsafe pad socket")
-    with socket.socket(socket.AF_UNIX) as connection:
-        connection.settimeout(7)
-        connection.connect(str(path))
-        _, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-        if uid != os.getuid():
-            raise PermissionError("Pad server belongs to another account")
-        connection.sendall(json.dumps(team_lease.wire_request(payload)).encode() + b"\n")
-        return receive(connection)
+    send_attempted = False
+    try:
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(7)
+            connection.connect(str(path))
+            _, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            if uid != os.getuid():
+                raise PermissionError("Pad server belongs to another account")
+            request = json.dumps(team_lease.wire_request(payload)).encode() + b"\n"
+            send_attempted = True
+            connection.sendall(request)
+            return receive(connection)
+    except (OSError, ValueError, RuntimeError) as exc:
+        if not send_attempted or payload["action"] != "press":
+            raise
+        return {"error": f"Gamepad reply unconfirmed: {exc}; inspect before further input, never replay",
+                "issue": "gamepad_transport_failed", "delivery": "unknown", "dispatch_stage": "transport"}
 
 
 def add_actions(parser: argparse.ArgumentParser) -> None:
@@ -454,7 +465,8 @@ def add_actions(parser: argparse.ArgumentParser) -> None:
     for name in ("status", "stop", "doctor"):
         commands.add_parser(name)
     press = commands.add_parser("press")
-    press.add_argument("--observation", required=True, help="Inspected screenshot JSON receipt from the selected desktop backend")
+    press.add_argument("--capture", "--observation", dest="observation", required=True, metavar="CAPTURE_RECEIPT.json",
+                       help="Path to the inspected capture receipt from the selected desktop backend")
     press.add_argument("--button", action="append", choices=BUTTONS, default=[],
                        help="Physical control. Use select for View/Back, start for Menu. Guide is the system button.")
     press.add_argument("--axis", action="append", default=[], metavar="NAME=INTEGER")
@@ -468,14 +480,8 @@ def add_gamepad_parser(commands: argparse._SubParsersAction) -> None:
     add_actions(commands.add_parser("gamepad", help="Bounded Linux virtual controller for the selected desktop"))
 
 
-def run_command(args: argparse.Namespace, *, native: bool) -> dict:
-    action = args.gamepad_command
-    if action == "doctor":
-        return doctor(native)
-    if action == "serve":
-        return serve(args.output, args.lifetime, native)
-    payload = {"action": action, "backend": backend_name(native)}
-    if action == "press":
+def _press(args: argparse.Namespace, payload: dict) -> dict:
+    try:
         validate_filesystem_path(args.observation, must_exist=True)
         axes = {}
         for item in args.axis:
@@ -488,10 +494,33 @@ def run_command(args: argparse.Namespace, *, native: bool) -> dict:
             raise ValueError("Expected a screenshot JSON object")
         payload.update(hold_ms=args.hold_ms, buttons=args.button, axes=axes, observation=observation)
         validate_action(payload)
-    result = call(payload)
-    if result.get("delivery") == "unknown" or result.get("release_error") is not None:
+        result = call(payload)
+    except (OSError, ValueError, RuntimeError) as exc:
+        # The transport reports errors from the first send attempt onward itself.
+        raise DesktopRequestError({"error": str(exc), "issue": exception_issue(exc), "delivery": "not-sent",
+                                   "input_delivery": "not-sent", "dispatch_stage": "before-input"}) from exc
+    legacy_delivery = result.get("delivery")
+    if legacy_delivery == "not-sent":
+        delivery, stage = "not-sent", "before-input"
+        result.setdefault("issue", "gamepad_input_rejected")
+        result.setdefault("error", "Gamepad input was not sent; inspect status and capture again")
+    elif legacy_delivery == "completed" and result.get("neutralized") is True and not result.get("release_error"):
+        delivery, stage = "completed", "input-completed"
+    else:
+        delivery, stage = "unknown", result.get("dispatch_stage", "input-dispatch")
+        result.setdefault("issue", "gamepad_delivery_unknown")
         result.setdefault("error", "Gamepad delivery or release is uncertain; inspect before further input, never replay")
-    return result
+    return {**result, "input_delivery": delivery, "dispatch_stage": stage}
+
+
+def run_command(args: argparse.Namespace, *, native: bool) -> dict:
+    action = args.gamepad_command
+    if action == "doctor":
+        return doctor(native)
+    if action == "serve":
+        return serve(args.output, args.lifetime, native)
+    payload = {"action": action, "backend": backend_name(native)}
+    return _press(args, payload) if action == "press" else call(payload)
 
 
 def main() -> int:

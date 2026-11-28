@@ -14,6 +14,8 @@ def add_team_parser(commands):
     prepare.add_argument("--output")
     observe = sub.add_parser("observe", help="Publish changed scopes and worker-specific image copies")
     observe.add_argument("--after", required=True, help="Expected observation head ID or initial")
+    publish = sub.add_parser("publish", help="Stage and publish a scoped observation with its linked worker result")
+    publish.add_argument("--after", required=True, help="Expected observation head ID or initial")
     view = sub.add_parser("view", help="Return a worker's scoped view and applicable revisions")
     view.add_argument("--observation", help="Historical observation ID; defaults to latest")
     decision = sub.add_parser("decide", help="Record a proposal against one scoped observation")
@@ -22,15 +24,18 @@ def add_team_parser(commands):
     check.add_argument("team")
     check.add_argument("decision")
     result = sub.add_parser("result", help="Publish a structured worker update and optional evidence")
+    result_show = sub.add_parser("result-show", help="Read one published worker result and its evidence references")
+    result_show.add_argument("team", metavar="TEAM")
+    result_show.add_argument("result", metavar="RESULT_ID")
     results = sub.add_parser("results", help="Read structured worker updates since a cursor")
     results.add_argument("team")
     results.add_argument("--after", default="000000")
     results.add_argument("--worker")
-    for command in (observe, view, decision, result):
-        command.add_argument("team")
-        command.add_argument("worker")
+    for command in (observe, publish, view, decision, result):
+        command.add_argument("team", metavar="TEAM")
+        command.add_argument("worker", metavar="WORKER")
         if command is not view:
-            command.add_argument("--spec", required=True)
+            command.add_argument("--spec", required=True, metavar="SPEC.json", help="Path to a UTF-8 JSON object (up to 256 KiB)")
     lease = sub.add_parser("lease", help="Inspect or change owner of the selected physical desktop")
     actions = lease.add_subparsers(dest="lease_command", required=True)
     actions.add_parser("status")
@@ -50,7 +55,7 @@ def add_team_parser(commands):
         action.add_argument("--note", required=True)
         if name != "release":
             action.add_argument("--worker", required=True)
-    add_json_to_leaves(parser)
+    add_json_to_leaves(parser, default=True)
 
 
 def run_team_command(args, *, backend, native):
@@ -73,6 +78,10 @@ def run_team_command(args, *, backend, native):
         return team_records.check(args.team, args.decision)
     if operation == "results":
         return team_records.results(args.team, args.after, args.worker)
+    if operation == "result-show":
+        return team_records.result_show(args.team, args.result)
+    if operation == "publish":
+        return team_records.publish(args.team, args.worker, args.after, args.spec)
     spec = team_records.object_file(args.spec)
     if operation == "observe":
         return team_records.observe(args.team, args.worker, args.after, spec)
