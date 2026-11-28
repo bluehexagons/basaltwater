@@ -259,12 +259,12 @@ job. Use the receipt path and journal command printed in that log, then run
 service management stay in the foreground; OCI does not host managed T3.
 
 The final T3 completion worker records `status` and `issue` in a private
-per-request JSON receipt. The timer and successful service unload after the
-worker exits. The journal records its outcome, and failed services remain
-visible in systemd. A `ready` receipt confirms the worker's readiness checks.
-Verify an authenticated provider turn separately. If the worker has exited
-and the receipt is still nonterminal, check the journal before starting a
-replacement refresh.
+per-request JSON receipt. The transient unit unloads on success and remains
+visible in systemd on failure. A `ready` receipt confirms local service
+readiness. Check reconnection from the desktop client and verify an
+authenticated provider turn. If the worker has exited and the receipt is still
+nonterminal, check the journal before starting a replacement refresh. See
+[Restart and reconnect](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#restart-and-reconnect).
 
 CachyOS retains interactive package/sudo prompts and defers disruptive T3
 activation until all steps, saved state and notifications finish. Its queued

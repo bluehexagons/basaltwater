@@ -97,8 +97,9 @@ so host-side migration instructions remain available outside this repository.
 Successful setup queues selected T3 startup/reload after provider configuration,
 skills, saved state and notifications. Debian's completion worker waits until
 the setup process exits, then starts/reloads the shared service and checks
-stable HTTP readiness. Its upstream updater can also start a newer runtime
-during installation; the final reload picks up providers installed later.
+stable HTTP readiness. The upstream updater can also start a newer runtime
+during installation. The final reload picks up providers installed later.
+See [Restart and reconnect](t3-service.md#restart-and-reconnect).
 Internal non-refresh service checks reuse a healthy running service. CachyOS
 stages its web runtime without stopping the terminal's service, then queues
 activation/readiness after setup. Its desktop worker gracefully reloads a
@@ -111,8 +112,7 @@ Debian `sudo basaltw refresh` runs in an independent system service, including
 when invoked from a local T3 terminal or over SSH from another environment.
 The caller's exit 0 confirms dispatch. Inspect the printed private refresh log,
 refresh unit result, and final T3 completion receipt and journal. The transient
-completion timer and successful service unload when the worker finishes.
-Failed services remain visible in systemd.
+completion unit unloads on success. Failed units remain visible in systemd.
 CachyOS keeps package and sudo prompts interactive until the completion handoff.
 Check the printed unit status on CachyOS. Verify an authenticated provider turn
 and terminal after completion. See
