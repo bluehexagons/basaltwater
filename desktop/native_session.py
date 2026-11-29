@@ -24,7 +24,7 @@ from desktop.observations import (
 )
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.validation import validate_filesystem_path
-from desktop.receipts import DesktopRequestError, input_failure, input_snapshot
+from desktop.receipts import DesktopRequestError, input_failure, input_request_failure, input_snapshot
 
 MAX_MESSAGE = 65536
 SESSION_SECONDS = 0
@@ -62,37 +62,48 @@ def runtime_directory(*, create=False):
 
 
 def request(payload):
-    deadline = client.bounded_deadline(payload, seconds=20 if payload.get("delay_ms") is not None else 14)
-    client.remaining_seconds(deadline)
-    path = runtime_directory() / "control.sock"
-    info = path.lstat()
-    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise RuntimeError("Unsafe Wayland control socket")
-    with socket.socket(socket.AF_UNIX) as connection:
-        connection.settimeout(client.remaining_seconds(deadline))
-        connection.connect(str(path))
-        _, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-        if uid != os.getuid():
-            raise PermissionError("Wayland helper belongs to another user")
-        message = json.dumps(team_lease.wire_request({**payload, "deadline": deadline})).encode() + b"\n"
-        if len(message) > MAX_MESSAGE:
-            raise ValueError("Wayland request exceeds its size limit")
-        connection.settimeout(client.remaining_seconds(deadline))
-        connection.sendall(message)
-        data = bytearray()
-        while not data.endswith(b"\n"):
-            connection.settimeout(client.remaining_seconds(deadline))
-            part = connection.recv(4096)
-            if not part:
-                raise ValueError("Incomplete desktop response")
-            data.extend(part)
-            if len(data) > MAX_MESSAGE:
-                raise ValueError("Desktop response is too large")
-        result = json.loads(data)
-        if not isinstance(result, dict):
-            raise ValueError("Desktop response must be an object")
+    is_input = payload.get("action") == "input"
+    attempted = False
+    try:
+        deadline = client.bounded_deadline(payload, seconds=20 if payload.get("delay_ms") is not None else 14)
         client.remaining_seconds(deadline)
-    if "error" in result:
+        path = runtime_directory() / "control.sock"
+        info = path.lstat()
+        if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise RuntimeError("Unsafe Wayland control socket")
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(client.remaining_seconds(deadline))
+            connection.connect(str(path))
+            _, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            if uid != os.getuid():
+                raise PermissionError("Wayland helper belongs to another user")
+            message = json.dumps(team_lease.wire_request({**payload, "deadline": deadline})).encode() + b"\n"
+            if len(message) > MAX_MESSAGE:
+                raise ValueError("Wayland request exceeds its size limit")
+            connection.settimeout(client.remaining_seconds(deadline))
+            attempted = True
+            connection.sendall(message)
+            data = bytearray()
+            while not data.endswith(b"\n"):
+                connection.settimeout(client.remaining_seconds(deadline))
+                part = connection.recv(4096)
+                if not part:
+                    raise ValueError("Incomplete desktop response")
+                data.extend(part)
+                if len(data) > MAX_MESSAGE:
+                    raise ValueError("Desktop response is too large")
+            result = json.loads(data)
+            if not isinstance(result, dict):
+                raise ValueError("Desktop response must be an object")
+            # Once received, input delivery evidence is useful even after the deadline.
+            if not is_input:
+                client.remaining_seconds(deadline)
+    except (ValueError, RuntimeError, OSError) as exc:
+        if is_input:
+            context = {key: payload[key] for key in ("generation", "observation_id") if key in payload}
+            exc.receipt = input_request_failure(exc, context) if attempted else input_failure(exc, context)
+        raise
+    if result.get("error"):
         raise DesktopRequestError(result)
     return result
 

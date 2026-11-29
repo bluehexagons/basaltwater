@@ -8,6 +8,8 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import stat
+import struct
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -250,6 +252,54 @@ class DesktopHandoffCLITests(unittest.TestCase):
                     code, _ = self.run_cli("--native", *argv, *options)
                     self.assertEqual(code, 0)
                     self.assertEqual(observe.call_args.kwargs["settle_ms"], expected)
+
+    def test_native_input_classifies_socket_failure_at_the_send_boundary(self):
+        current = {**self.current, "input_capabilities": ["observation-input"]}
+        observation_id = "a" * 32
+        refusal = {"error": "Capture expired", "reason": "observation-expired", "input_id": "refused",
+                   "dispatch_stage": "before-input", "input_delivery": "not-sent"}
+        completed = {"error": None, "ok": True, "input_delivery": "completed", "input_id": "delivered"}
+        argv = ("--native", "input", "key", "--key", "a", "--generation", "g",
+                "--geometry", "20", "30", "--observation", observation_id)
+        for case, code, delivery, stage, effect, reason in (
+            ("connect", 1, "not-sent", "before-input", "none", "request-refused"),
+            ("send", 1, "unknown", "transport", "unknown", "transport-failed"),
+            ("read", 1, "unknown", "transport", "unknown", "transport-failed"),
+            ("refused", 1, "not-sent", "before-input", "none", "observation-expired"),
+            ("completed", 0, "completed", None, None, None),
+        ):
+            with self.subTest(case=case), \
+                    patch.object(native_session, "status", return_value=current), \
+                    patch.object(native_session, "runtime_directory", return_value=self.home), \
+                    patch.object(Path, "lstat", return_value=SimpleNamespace(st_mode=stat.S_IFSOCK | 0o600,
+                                                                            st_uid=os.getuid())), \
+                    patch.object(native_session.socket, "socket") as socket, \
+                    patch.object(client, "remaining_seconds", wraps=client.remaining_seconds) as remaining:
+                connection = socket.return_value.__enter__.return_value
+                connection.getsockopt.return_value = struct.pack("3i", 1, os.getuid(), 1)
+                if case == "connect":
+                    connection.connect.side_effect = ConnectionRefusedError("Helper stopped before connect")
+                elif case == "send":
+                    connection.sendall.side_effect = BrokenPipeError("Connection lost while sending")
+                elif case == "read":
+                    connection.recv.return_value = b""
+                else:
+                    worker_result = refusal if case == "refused" else completed
+
+                    def receive(_size):
+                        remaining.side_effect = TimeoutError("Deadline elapsed after receipt arrived")
+                        return json.dumps(worker_result).encode() + b"\n"
+
+                    connection.recv.side_effect = receive
+                actual, result = self.run_cli(*argv)
+                self.assertEqual((actual, result["input_delivery"], result.get("dispatch_stage"),
+                                  result.get("effect"), result.get("reason")), (code, delivery, stage, effect, reason))
+                self.assertEqual(connection.sendall.call_count, 0 if case == "connect" else 1)
+                if case in ("connect", "send", "read"):
+                    self.assertEqual(result["observation_id"], observation_id)
+                    self.assertNotIn("input_id", result)
+                else:
+                    self.assertEqual(result["input_id"], worker_result["input_id"])
 
     def test_followup_and_sequence_stop_on_unconfirmed_delivery(self):
         plan = self.home / "steps.json"

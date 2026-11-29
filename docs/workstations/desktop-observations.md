@@ -332,9 +332,10 @@ failures retain the observed `capture_freshness` in both CLI and journal.
 | `post-input-task-observation` | `completed` | Input retained, task exit check failed or timed out. Recheck the same task. |
 | `post-input-process-observation` | `completed` | Input retained, one or more original process identities could not be resolved by the deadline. |
 
-On Debian, local failures before attempting to send the socket request also
-prove `not-sent`. Once sending is attempted, a transport failure remains
-`unknown`, even if only part of the request may have reached the worker.
+On Linux, local failures before attempting to send the socket request also
+prove `not-sent`. Once sending is attempted, a lost or incomplete response
+leaves delivery `unknown`, even if only part of the request may have reached the
+worker. A complete worker receipt preserves its delivery evidence.
 Helper-owned input IDs and receive/first-dispatch UTC and monotonic timestamps
 survive structured failures. Completion adds its own timestamps only after all
 input calls return. These times describe helper operations, not game effect or
