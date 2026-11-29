@@ -321,6 +321,7 @@ def closeout(path: str, *, extras: list[str], derivatives: list[str], output: st
         except (OSError, ValueError) as exc:
             extra_rows.append({"path": name, "state": "unavailable", "detail": str(exc)[:300], "already_recorded": name in originals})
     derived_rows = []
+    derivative_media_states = {"verified": 0, "mismatched": 0, "unavailable": 0}
     for name in dict.fromkeys(derivatives):
         validate_filesystem_path(name, must_exist=True)
         manifest = read_json_file(name, max_bytes=65536)
@@ -348,7 +349,9 @@ def closeout(path: str, *, extras: list[str], derivatives: list[str], output: st
                 state = "verified" if digest == entry.get("sha256") else "mismatched"
                 media.append({"path": str(media_path), "role": key, "state": state, "sha256": digest})
             except (OSError, ValueError) as exc:
-                media.append({"path": str(media_path), "role": key, "state": "unavailable", "detail": str(exc)[:300]})
+                state = "unavailable"
+                media.append({"path": str(media_path), "role": key, "state": state, "detail": str(exc)[:300]})
+            derivative_media_states[state] += 1
         derived_rows.append({"artifact": name, "kind": kind, "media": media})
     previous_receipt = None
     if previous is not None:
@@ -363,6 +366,7 @@ def closeout(path: str, *, extras: list[str], derivatives: list[str], output: st
                "previous_receipt": previous_receipt, "verification": checked,
                "recording_finished": data.get("finished_at") is not None, "finalized": data.get("finalized") is True,
                "canonical_capture_paths": originals, "extra_captures": extra_rows, "derivatives": derived_rows,
+               "derivative_media_states": derivative_media_states,
                "resources": resources,
                "counts": {"recorded_png_paths": len(originals), "capture_events": checked["checked"],
                           "image_less_events": checked["counts"]["image_less"],
@@ -375,6 +379,7 @@ def closeout(path: str, *, extras: list[str], derivatives: list[str], output: st
     folder = new_bundle(output)
     write_json_atomic(str(folder / "closeout.json"), receipt, mode=0o600)
     return {"artifact": str(folder / "closeout.json"), "counts": receipt["counts"],
+            "derivative_media_states": derivative_media_states,
             "verification": checked, "resources": resources,
             "resource_state": receipt["resource_state"], "previous_receipt": previous_receipt}
 

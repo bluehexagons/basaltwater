@@ -259,13 +259,18 @@ crop bundles and image-less failures separately. `--derived` accepts a literal
 crop or a reviewed `--crop-only` export. The latter verifies `crop.png` against
 its manifest even after the whole bundle moves to a new private location.
 `counts.source_copies` counts the source references in paired exports.
-Verification details stay in the private receipt. Inspect verification,
-recording and finalization state, derivative media and resources before treating
-closeout as complete. Verification checks recorded captures at their original
-paths. After a separately reviewed, hash-verified
-restoration of the original path, `--previous` links the later check to the
-original failed receipt without editing either receipt or the journal. No old
-uncertain/image-less event is erased by a later successful check.
+The compact reply and saved receipt include `derivative_media_states`, with
+`verified`, `mismatched` and `unavailable` totals across all bundle media,
+including source copies in paired exports. Check these totals before relying
+on a bundle, and read `derivatives[].media[]` in the private receipt for the
+affected files. `verification.healthy` reports recorder health independently,
+and exit status zero confirms the receipt was saved. Before treating closeout
+as complete, also inspect recording and finalization state and resources.
+Recorder verification checks captures at their original paths. After a
+separately reviewed, hash-verified restoration of the original path,
+`--previous` links the later check to the original failed receipt without
+editing either receipt or the journal. A later successful check preserves
+earlier uncertain and image-less events.
 
 `--process PID START_TICKS` takes a prior observed Linux process identity and
 reports `running-preserve`, `identity-exited`, `identity-replaced`,

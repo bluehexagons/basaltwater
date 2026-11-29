@@ -62,29 +62,55 @@ class ShareCropTest(unittest.TestCase):
         for file in moved.iterdir():
             self.assertNotIn(str(self.root).encode(), file.read_bytes())
 
-    def test_closeout_verifies_moved_reviewed_crop_and_counts_paired_sources(self):
+    def test_cli_closeout_reports_bundle_media_states_independently_of_recorder_health(self):
         output = self.root / "share"
         evidence_media.export_reviewed(self.literal["artifact"], str(output), "QA reviewer", crop_only=True)
         moved = output.rename(self.root / "received")
-        manifest = str(moved / "manifest.json")
         self.enterContext(patch.object(evidence, "_directory", return_value=self.root))
         with patch.object(evidence, "revision", return_value={}):
             recorder = evidence.Recorder(str(self.root), "g")
-        first = evidence.closeout(str(recorder.path), extras=[], derivatives=[manifest],
-                                  output=str(self.root / "reviewed-closeout"))
-        self.assertEqual((first["counts"]["source_copies"], first["counts"]["derived_media"]), (0, 1))
-        receipt = json.loads(Path(first["artifact"]).read_text())
-        image = moved / "crop.png"
-        self.assertEqual(receipt["derivatives"][0]["media"],
-                         [{"path": str(image), "role": "derivative", "state": "verified",
-                           "sha256": hashlib.sha256(image.read_bytes()).hexdigest()}])
-        image.write_bytes(image.read_bytes() + b"x")
-        second = evidence.closeout(str(recorder.path), extras=[], derivatives=[self.literal["artifact"], manifest],
-                                   output=str(self.root / "mixed-closeout"))
-        self.assertEqual((second["counts"]["source_copies"], second["counts"]["derived_media"]), (1, 2))
-        receipt = json.loads(Path(second["artifact"]).read_text())
-        self.assertEqual([[row["state"] for row in bundle["media"]] for bundle in receipt["derivatives"]],
-                         [["verified", "verified"], ["mismatched"]])
+        self.source.chmod(0o600)
+        recorder.event({"action": "screenshot"}, {"output": str(self.source),
+                       "artifact_sha256": hashlib.sha256(self.source.read_bytes()).hexdigest()})
+        recorder.finish({})
+        changed = self.root / "changed"
+        shutil.copytree(moved, changed)
+        changed_png = changed / "crop.png"
+        changed_png.write_bytes(changed_png.read_bytes() + b"x")
+        missing = self.root / "missing"
+        shutil.copytree(moved, missing, ignore=shutil.ignore_patterns("crop.png"))
+
+        parser = argparse.ArgumentParser()
+        desktop_cli.add_desktop_subparser(parser.add_subparsers())
+        for name, manifests, detail_states, counts in (
+            ("empty", [], [], (0, 0)),
+            ("reviewed", [moved / "manifest.json"], [["verified"]], (0, 1)),
+            ("mixed", [Path(self.literal["artifact"]), changed / "manifest.json", missing / "manifest.json"],
+             [["verified", "verified"], ["mismatched"], ["unavailable"]], (1, 3)),
+        ):
+            with self.subTest(case=name):
+                argv = ["desktop", "--native", "evidence", "closeout", str(recorder.path),
+                        "--output", str(self.root / f"{name}-closeout"), "--json"]
+                for manifest in manifests:
+                    argv.extend(("--derived", str(manifest)))
+                with redirect_stdout(reply := StringIO()):
+                    self.assertEqual(desktop_cli.run_desktop_command(parser.parse_args(argv)), 0)
+                result = json.loads(reply.getvalue())
+                receipt = json.loads(Path(result["artifact"]).read_text())
+                self.assertTrue(result["ok"])
+                self.assertTrue(result["verification"]["healthy"])
+                self.assertEqual((result["counts"]["source_copies"], result["counts"]["derived_media"]), counts)
+                self.assertEqual([[row["state"] for row in bundle["media"]] for bundle in receipt["derivatives"]],
+                                 detail_states)
+                expected = {state: sum(bundle.count(state) for bundle in detail_states)
+                            for state in ("verified", "mismatched", "unavailable")}
+                self.assertEqual(result["derivative_media_states"], expected)
+                self.assertEqual(receipt["derivative_media_states"], expected)
+                if name == "reviewed":
+                    image = moved / "crop.png"
+                    self.assertEqual(receipt["derivatives"][0]["media"],
+                                     [{"path": str(image), "role": "derivative", "state": "verified",
+                                       "sha256": hashlib.sha256(image.read_bytes()).hexdigest()}])
         self.assertEqual({item.name for item in moved.iterdir()}, {"crop.png", "report.md", "manifest.json"})
 
     def test_rejects_tampering_private_caption_and_embedded_png_text(self):
