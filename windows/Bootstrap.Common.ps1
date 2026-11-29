@@ -38,7 +38,62 @@ function ConvertTo-WingetOverride([string]$value) {
     return $value
 }
 
+function Test-WingetDownloadDirectory([IO.DirectoryInfo]$Directory) {
+    for ($current = $Directory; $current; $current = $current.Parent) {
+        $current.Refresh()
+        if (-not $current.Exists -or ($current.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            return $false
+        }
+    }
+    return $true
+}
+
+function Test-WingetDownloadInUse {
+    return [bool](Get-Process -Name winget, AppInstaller, WindowsPackageManagerServer -ErrorAction SilentlyContinue)
+}
+
+function Clear-StaleWingetDownloads([string]$TempRoot = [IO.Path]::GetTempPath(),
+                                   [DateTime]$Cutoff = [DateTime]::UtcNow.AddDays(-14)) {
+    # WinGet's pre-verification installer filename is the bare SHA-256.
+    # Successful installs manage their own files. Leave named installers,
+    # extracted directories and other account/system caches alone.
+    try {
+        $temp = [IO.DirectoryInfo]::new($TempRoot)
+        if (-not $temp.Parent -or $temp.FullName.StartsWith('\\')) { return }
+        $cache = [IO.DirectoryInfo]::new([IO.Path]::Combine($temp.FullName, 'WinGet'))
+        if (-not (Test-WingetDownloadDirectory $cache)) { return }
+        if (Test-WingetDownloadInUse) {
+            Write-Host '  WinGet download cleanup deferred while Windows Package Manager is running.'
+            return
+        }
+        $count = 0
+        $bytes = [long]0
+        foreach ($directory in $cache.EnumerateDirectories()) {
+            if (-not (Test-WingetDownloadDirectory $directory)) { continue }
+            foreach ($file in $directory.EnumerateFiles()) {
+                if ($file.Name -notmatch '\A[A-Fa-f0-9]{64}\z') { continue }
+                $file.Refresh()
+                if (-not $file.Exists -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                    $file.CreationTimeUtc -ge $cutoff -or $file.LastWriteTimeUtc -ge $cutoff) { continue }
+                if (Test-WingetDownloadInUse) {
+                    Write-Host "  WinGet download cleanup removed $count stale files ($bytes bytes) before deferring to Windows Package Manager."
+                    return
+                }
+                if (-not (Test-WingetDownloadDirectory $directory)) { break }
+                $size = $file.Length
+                Remove-Item -LiteralPath $file.FullName -ErrorAction Stop
+                $count++
+                $bytes += $size
+            }
+        }
+        Write-Host "  WinGet download cleanup removed $count stale files ($bytes bytes)."
+    } catch {
+        Write-Host "  [WARNING] WinGet download cleanup was incomplete: $($_.Exception.Message)"
+    }
+}
+
 function Update-WingetPackages {
+    Clear-StaleWingetDownloads
     Write-Host 'Upgrading installed packages from configured WinGet sources.'
     # Let the explicit exit-code handling below work under PowerShell 7 too.
     $PSNativeCommandUseErrorActionPreference = $false

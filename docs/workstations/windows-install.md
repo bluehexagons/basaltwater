@@ -29,7 +29,13 @@ Rerun the same command to update an existing workstation. Setup automatically
 retains saved selections, resolves current Basaltwater source and installs
 or updates selected tools, then starts or gracefully restarts T3 Code.
 It also runs `winget upgrade --all`, which can update other installed Windows
-packages managed by WinGet.
+packages managed by WinGet. Before that upgrade, native and WSL setup prune
+stale WinGet downloads left before verification, identified by their bare
+SHA-256 filenames. Cleanup uses the current account's temp
+directory, keeps files created or changed in the past 14 days, and defers
+while WinGet or App Installer is active. Named installers, extracted packages
+and the Windows Installer repair cache stay in place.
+[WinGet download workflow](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCLICore/Workflows/DownloadFlow.cpp)
 Setup shows numbered phases with elapsed times. Package and installer output
 appears under the phase that ran it. `-Plan` lists the selected phases before
 anything is applied.

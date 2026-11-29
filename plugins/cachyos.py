@@ -30,6 +30,7 @@ PLUGIN = PluginDefinition(
 
 def build_cachyos_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
     from common.cachyos_cleanup import (
+        KEEP_VERSIONS, MIN_AGE_DAYS,
         cleanup_cachyos_packages, recover_cachyos_package_space, report_pending_package_configs,
     )
     from common.cachyos_steps import (
@@ -87,7 +88,8 @@ def build_cachyos_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
         steps.append(("Enabling Sunshine at KDE login and starting streaming host", configure_sunshine))
     steps.append(("Checking for pending pacman configuration review", report_pending_package_configs))
     steps.append(("Checking local coding tool readiness", report_cachyos_readiness))
-    steps.append(("Pruning old CachyOS package downloads (keeps three versions and 30 days)", cleanup_cachyos_packages))
+    steps.append((f"Pruning old CachyOS package downloads (keeps {KEEP_VERSIONS} versions and {MIN_AGE_DAYS} days)",
+                  cleanup_cachyos_packages))
     steps.append(("Reconciling developer-tool caches", reconcile_cachyos_user_cache))
     # Start an enrollment deadline after potentially lengthy tool installation,
     # leaving the caller the requested window when setup returns.

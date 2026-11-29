@@ -16,6 +16,8 @@ $savedProfile = $env:USERPROFILE
 $savedLocal = $env:LOCALAPPDATA
 $savedAppData = $env:APPDATA
 $savedPath = $env:PATH
+$savedTemp = $env:TEMP
+$savedTmp = $env:TMP
 New-Item -ItemType Directory -Path $temporary | Out-Null
 try {
     foreach ($file in @('install.ps1', 'windows\Bootstrap.Common.ps1', 'windows\AgentWorkstation.Common.ps1', 'windows\SetupOutput.Common.ps1',
@@ -41,10 +43,13 @@ try {
     $testShell=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
     foreach($suite in @('GameDevelopment','Cli','NativeCli','WorkstationHealth',
         'T3Completion','WindowsRestart','Sunshine','InstallerEntry','PowerShell',
-        'ShellIntegration','Refresh','Desktop','Development','SkillInventory')){
+        'ShellIntegration','Refresh','Desktop','Development','SkillInventory','WingetDownloadCache')){
         & $testShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot ('Run-'+$suite+'Tests.ps1'))
         if($LASTEXITCODE -ne 0){throw "Native $suite fixture failed"}
     }
+    $env:TEMP = Join-Path $temporary 'temp'
+    $env:TMP = $env:TEMP
+    New-Item -ItemType Directory -Path $env:TEMP | Out-Null
     . (Join-Path $repo 'windows\Bootstrap.Common.ps1')
     . (Join-Path $repo 'windows\AgentWorkstation.Common.ps1')
     # Cross a real native argv boundary: function mocks do not model PS 5.1 quoting.
@@ -820,6 +825,7 @@ function Invoke-NativeAgentSetup {
 } finally {
     $env:USERPROFILE = $savedProfile; $env:LOCALAPPDATA = $savedLocal
     $env:APPDATA = $savedAppData; $env:PATH = $savedPath
+    $env:TEMP = $savedTemp; $env:TMP = $savedTmp
     $resolvedTemporary = [IO.Path]::GetFullPath($temporary)
     $tempRoot = [IO.Path]::GetFullPath($fixtureRoot).TrimEnd('\') + '\'
     if (-not $resolvedTemporary.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe test cleanup path' }

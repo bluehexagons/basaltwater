@@ -44,7 +44,8 @@ class PackageCleanupTests(unittest.TestCase):
             info = actual_lstat(path)
             # Simulate pacman's root-owned archives without chown or sudo.
             return SimpleNamespace(**{key: 0 if key == "st_uid" else getattr(info, key)
-                                      for key in ("st_uid", "st_mode", "st_dev", "st_ino", "st_atime", "st_mtime", "st_atime_ns", "st_mtime_ns")})
+                                      for key in ("st_uid", "st_mode", "st_dev", "st_ino", "st_size",
+                                                  "st_atime", "st_mtime", "st_atime_ns", "st_mtime_ns")})
 
         stack.enter_context(patch.object(Path, "lstat", root_owned))
 
@@ -67,9 +68,9 @@ class PackageCleanupTests(unittest.TestCase):
         return subprocess.CompletedProcess(argv, 0, output, self.error)
 
     def test_removes_only_old_completed_surplus_archives_and_their_signatures(self):
-        old = self.archive("example-1.0-1-x86_64.pkg.tar.zst")
-        signature = self.archive(old.name + ".sig")
-        recent = self.archive("recent-1.0-1-x86_64.pkg.tar.zst", age=1)
+        old = self.archive("example-1.0-1-x86_64.pkg.tar.zst", age=15)
+        signature = self.archive(old.name + ".sig", age=15)
+        recent = self.archive("recent-1.0-1-x86_64.pkg.tar.zst", age=13)
         partial = self.archive("partial-1.0-1-x86_64.pkg.tar.zst.part")
         installed = self.archive("installed-1.0-1-x86_64.pkg.tar.zst")
         self.installed = "installed 2:1.0-1\n"
@@ -86,7 +87,7 @@ class PackageCleanupTests(unittest.TestCase):
         self.assertIn("--dryrun", command)
         self.assertNotIn("--remove", command)
         self.assertNotIn("--min-mtime", command)
-        self.assertEqual(command[-2:], ["--keep", "3"])
+        self.assertEqual(command[-2:], ["--keep", "2"])
 
     def test_preview_never_deletes_or_requests_sudo(self):
         old = self.archive("example-1.0-1-x86_64.pkg.tar.zst")

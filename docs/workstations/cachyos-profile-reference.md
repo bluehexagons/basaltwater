@@ -42,9 +42,9 @@ Current CachyOS already offers cache cleanup in Shelly's Utilities page, and
 conservative retention rules below; it does not replace or reconfigure existing
 distro cleanup or update tools. AUR build caches, including Shelly's, stay intact.
 
-- **Package downloads:** retain the newest three cached versions of each
+- **Package downloads:** retain the newest two cached versions of each
   package, the currently installed version, and any archive accessed or
-  modified within 30 days. Only recognized, root-owned regular archives and
+  modified within 14 days. Only recognized, root-owned regular archives and
   their signatures directly in `/var/cache/pacman/pkg` are eligible. Setup
   previews without sudo, then rechecks candidates before removal if needed.
   Package transaction locks defer cleanup. Private download directories,
@@ -73,12 +73,13 @@ Preview or apply package-cache cleanup from this checkout:
 
 ```fish
 python3 common/cachyos_cleanup.py --dry-run
+sudo python3 common/cachyos_cleanup.py --apply
 python3 common/cachyos_cleanup.py --pressure --dry-run
 # Apply the pressure policy only while the cache filesystem is low:
 sudo python3 common/cachyos_cleanup.py --pressure --apply
 ```
 
-The helper reports candidate archive/signature counts. Setup's `--dry-run`
+The helper reports archive/signature counts and file bytes. Setup's `--dry-run`
 shows the cleanup steps without inventorying or changing the machine. Cleanup
 errors make setup incomplete and request a rerun; installed tools remain in
 place. Deferred cleanup can run on a later setup invocation.

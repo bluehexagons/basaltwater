@@ -25,8 +25,8 @@ from lib.validation import validate_arch_package_name, validate_filesystem_path
 PACKAGE_CACHE = Path("/var/cache/pacman/pkg")
 PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
 PACCACHE = "/usr/bin/paccache"
-KEEP_VERSIONS = 3
-MIN_AGE_DAYS = 30
+KEEP_VERSIONS = 2
+MIN_AGE_DAYS = 14
 PRESSURE_KEEP_VERSIONS = 1
 PRESSURE_MIN_AGE_DAYS = 7
 PRESSURE_TARGET_BYTES = 2 * 1024**3
@@ -135,6 +135,7 @@ def prune_package_cache(*, dry_run: bool, pressure: bool = False) -> int:
     eligible = {path: archive for path, archive in eligible.items()
                 if not path.name.endswith(".sig") or path.with_suffix("") in eligible}
     removed = 0
+    removed_bytes = 0
     removed_archives: set[Path] = set()
     for archive in sorted(eligible.values(), key=lambda entry: (entry.path.name.endswith(".sig"), str(entry.path))):
         if dry_run:
@@ -159,9 +160,12 @@ def prune_package_cache(*, dry_run: bool, pressure: bool = False) -> int:
         archive.path.unlink()
         removed_archives.add(archive.path)
         removed += 1
-    print(f"  Pacman cache: {'would remove ' + str(len(eligible)) if dry_run else 'removed ' + str(removed)} "
-          f"old archive/signature files; keeping {keep} versions and {age} days (plus installed versions)")
-    return len(eligible) if dry_run else removed
+        removed_bytes += current.st_size
+    count = len(eligible) if dry_run else removed
+    size = sum(archive.info.st_size for archive in eligible.values()) if dry_run else removed_bytes
+    print(f"  Pacman cache: {'would remove' if dry_run else 'removed'} {count} old archive/signature files "
+          f"({size:,} bytes); keeping {keep} versions and {age} days (plus installed versions)")
+    return count
 
 
 def cleanup_cachyos_packages(config: SetupConfig) -> None:
