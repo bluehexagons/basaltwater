@@ -137,10 +137,17 @@ basaltw desktop --native map-point --capture /absolute/private/frame.json \
 Open `preview.output` for that view. Scaling maps preview coordinates to original
 image coordinates by integer division, then adds the original image origin.
 For a viewer that further resizes the preview, use the displayed content's actual
-`--view-geometry` and any margins. `preview_error` means the derivative failed
-and the command exits nonzero. Use the original `screenshot` and its
-`capture_receipt` to map while the token remains valid. Keep needed previews in
-durable private storage. Preview rendering and mapping do not renew the
+`--view-geometry` and any margins. A derivative failure exits nonzero with
+`stage: capture_preview` and a `preview_error`. Use the original `screenshot`
+and its `capture_receipt` to map while the token remains valid.
+
+A mapping receipt write failure returns `receipt_save_error` and keeps
+the available PNG artifact entries and hashes. If this was the primary failure,
+it returns `issue: artifact_save_failed` and `stage: retain_capture`.
+For `input --observe`, either failure preserves the completed input receipt
+and reports `effect: applied`. Inspect the retained images as evidence and
+take a fresh screenshot if you need another mapping receipt. Keep needed previews
+in durable private storage. Preview rendering and mapping do not renew the
 observation lifetime.
 
 ### Observe a supervised task's exit after input

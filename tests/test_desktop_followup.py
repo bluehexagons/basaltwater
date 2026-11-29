@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 from desktop import client, native_session, observations, png_regions, qa_artifacts, session_runtime
 from desktop.receipts import DesktopRequestError
-from lib import desktop_cli
+from lib import atomic_io, desktop_cli
 
 
 class DesktopFollowupTests(unittest.TestCase):
@@ -253,6 +253,69 @@ class DesktopHandoffCLITests(unittest.TestCase):
                     code, _ = self.run_cli("--native", *argv, *options)
                     self.assertEqual(code, 0)
                     self.assertEqual(observe.call_args.kwargs["settle_ms"], expected)
+
+    def test_followup_output_failure_preserves_completed_input_and_available_images(self):
+        completed = {"dispatch_stage": "input-completed", "input_delivery": "completed", "input_id": "one"}
+        for preview_fails, receipt_fails in ((False, True), (True, False), (True, True)):
+            with self.subTest(preview_fails=preview_fails, receipt_fails=receipt_fails):
+                output = self.home / f"capture-{preview_fails}-{receipt_fails}"
+                output.mkdir()
+                image = output / "frame.png"
+                preview = output / "preview.png"
+
+                def capture(payload):
+                    if payload["action"] == "input":
+                        return completed
+                    self.assertEqual(payload["output"], str(image))
+                    image.write_bytes(png_regions.encode(20, 30, bytes(20 * 30 * 3)))
+                    return {"generation": "g", "control_revision": "r", "initial_frame_skipped": True,
+                            "last_input": {"input_id": "one"}, "observation_id": "a" * 32,
+                            "output": str(image), "geometry": [20, 30],
+                            "artifact_sha256": qa_artifacts.file_digest(image)}
+
+                def render_preview(_capture, _width):
+                    if preview_fails:
+                        raise OSError("Preview disk full")
+                    preview.write_bytes(png_regions.encode(10, 15, bytes(10 * 15 * 3)))
+                    return {"output": str(preview), "geometry": [10, 15],
+                            "artifact_sha256": qa_artifacts.file_digest(preview)}
+
+                write_failure = OSError("Receipt disk full") if receipt_fails else None
+                with (
+                    patch.object(native_session, "status", return_value=self.current),
+                    patch.object(native_session, "request", side_effect=capture) as request,
+                    patch("desktop.capture_preview.make_preview", side_effect=render_preview),
+                    patch.object(atomic_io, "write_json_atomic", wraps=atomic_io.write_json_atomic,
+                                 side_effect=write_failure) as write_receipt,
+                ):
+                    code, result = self.run_cli(
+                        "--native", "input", "key", "--key", "a", "--generation", "g", "--geometry", "20", "30",
+                        "--observe", "--settle-ms", "0", "--output", str(image), "--preview-width", "10",
+                    )
+                stage = "capture_preview" if preview_fails else "retain_capture"
+                self.assertEqual((code, result["stage"], result["effect"]), (1, stage, "applied"))
+                for key, value in completed.items():
+                    self.assertEqual(result[key], value)
+                self.assertEqual([call.args[0]["action"] for call in request.call_args_list], ["input", "screenshot"])
+                write_receipt.assert_called_once()
+                artifacts = {artifact["kind"]: artifact for artifact in result["artifacts"]}
+                self.assertEqual(artifacts["screenshot"]["path"], str(image))
+                self.assertEqual(artifacts["screenshot"]["sha256"], qa_artifacts.file_digest(image))
+                receipt_path = Path(write_receipt.call_args.args[0])
+                if preview_fails:
+                    self.assertEqual(result["observation"]["preview_error"], "Preview disk full")
+                    self.assertEqual(result["error"], "Preview disk full")
+                else:
+                    self.assertEqual(result["issue"], "artifact_save_failed")
+                    self.assertEqual(artifacts["screenshot_preview"]["path"], str(preview))
+                    self.assertEqual(artifacts["screenshot_preview"]["sha256"], qa_artifacts.file_digest(preview))
+                if receipt_fails:
+                    self.assertEqual(result["receipt_save_error"], "Receipt disk full")
+                    self.assertNotIn("capture_receipt", artifacts)
+                    self.assertFalse(receipt_path.parent.exists())
+                else:
+                    self.assertEqual(artifacts["capture_receipt"]["path"], str(receipt_path))
+                    self.assertTrue(receipt_path.is_file())
 
     def test_native_input_classifies_socket_failure_at_the_send_boundary(self):
         current = {**self.current, "input_capabilities": ["observation-input"]}

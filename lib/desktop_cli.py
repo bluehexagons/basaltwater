@@ -241,7 +241,8 @@ def _desktop_result(command: str, result: dict, *, issue: str = "desktop_operati
     observation = result.get("observation")
     if not isinstance(observation, dict):
         observation = {}
-    error = result.get("error") or result.get("preview_error") or observation.get("preview_error")
+    preview_error = result.get("preview_error") or observation.get("preview_error")
+    error = result.get("error") or preview_error
     ok = not (error or result.get("ok") is False or result.get("healthy") is False or
               result.get("state") == "failed" or result.get("state") == "stopped" and result.get("last_failure"))
     if ok:
@@ -253,16 +254,16 @@ def _desktop_result(command: str, result: dict, *, issue: str = "desktop_operati
         stage = receipt.get("stage") or receipt.get("dispatch_stage", command).replace("-", "_")
         if command == "sequence" and result.get("completed") and effect != "unknown":
             effect = "partial"
-        if result.get("launch") or observation.get("preview_error"):
+        if result.get("launch"):
             effect = "applied"
-        if command == "screenshot" and result.get("preview_error"):
+        if preview_error and not result.get("error") and result.get("ok") is not False:
             stage, effect = "capture_preview", "applied"
         result = {**result, "stage": result.get("stage") or stage, "effect": result.get("effect") or effect}
     return from_report(result, ok=False, issue=issue, error=error or f"Desktop {command} failed. Inspect the returned details.")
 
 
 def _capture_artifacts(command: str, result: dict) -> dict:
-    from desktop.observations import retain_capture
+    from desktop.observations import capture_image_artifacts, retain_capture_receipt
 
     observations = []
     failed_capture = None
@@ -279,16 +280,19 @@ def _capture_artifacts(command: str, result: dict) -> dict:
         observations.append({**failed_capture, "ok": False})
     files = []
     for observation in observations:
+        images = capture_image_artifacts(observation)
+        files.extend(images)
+        if (not images or observation.get("error") or observation.get("ok") is False
+                or not observation.get("observation_id")):
+            continue
         try:
-            files.extend(retain_capture(observation))
+            files.append(retain_capture_receipt(observation))
         except (OSError, RuntimeError, ValueError) as exc:
             primary_failure = (result.get("error") or result.get("preview_error") or
                                observation.get("preview_error") or result.get("ok") is False)
             result = {**result, "receipt_save_error": str(exc)}
             if not primary_failure:
                 result.update(error=str(exc), issue="artifact_save_failed", stage="retain_capture", effect="applied")
-            if Path(observation["output"]).is_file():
-                files.append(artifact("screenshot", observation["output"], "image/png"))
     return {**result, "artifacts": files} if files else result
 
 
