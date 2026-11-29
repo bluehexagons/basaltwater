@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import tempfile
 import threading
 import sys
 import unittest
@@ -14,7 +15,11 @@ from desktop.blocking_check import run_check
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Linux desktop browser check")
 class BrowserFilterTests(unittest.TestCase):
-    def probe(self, routes):
+    def probe(self, routes, *, flatpak=False):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        disk_scratch = directory / "var-tmp"
+        disk_scratch.mkdir()
+        parent = directory / ".var/app/org.mozilla.firefox/cache" if flatpak else disk_scratch
         threads = []
         profiles = []
         failures = []
@@ -34,13 +39,17 @@ class BrowserFilterTests(unittest.TestCase):
             return Mock(pid=1234, poll=Mock(return_value=None))
 
         with (patch("desktop.blocking_check.os.geteuid", return_value=1000, create=True),
+              patch("desktop.blocking_check.DEFAULT_SETUP_TMPDIR", disk_scratch),
+              patch.object(Path, "home", return_value=directory),
               patch("desktop.blocking_check.shutil.which", return_value="/usr/bin/firefox-esr"),
               patch("desktop.blocking_check.subprocess.Popen", side_effect=browser),
               patch("desktop.blocking_check.os.killpg", create=True)):
-            result = run_check("firefox", flatpak=False, timeout=2)
+            result = run_check("firefox", flatpak=flatpak, timeout=2)
         for thread in threads:
             thread.join(3)
         self.assertFalse(failures)
+        self.assertEqual(profiles[0].parent, parent)
+        self.assertTrue(profiles[0].name.startswith("basaltwater-blocking-profile-"))
         self.assertFalse(profiles[0].exists())
         return result
 
@@ -54,6 +63,10 @@ class BrowserFilterTests(unittest.TestCase):
         result = self.probe(["control.js?1", "ads/custom_ads.js?1", "result/1/loaded/blocked"])
         self.assertFalse(result["ok"])
         self.assertEqual(result["issue"], "ad_loaded")
+
+    def test_flatpak_uses_its_accessible_cache_directory(self):
+        result = self.probe(["control.js?1", "result/1/loaded/blocked"], flatpak=True)
+        self.assertTrue(result["ok"])
 
     def test_callback_without_control_cannot_report_protection(self):
         result = self.probe(["result/1/loaded/blocked"])

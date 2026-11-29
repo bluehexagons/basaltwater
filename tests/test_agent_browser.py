@@ -144,20 +144,23 @@ class TestAgentBrowser(unittest.TestCase):
         for source in source_files:
             source.write_text("unchanged source")
         self.execute.side_effect = [subprocess.CompletedProcess([], 0, "download complete", ""), self.smoke()]
-        result = agent_browser.check_browser("firefox", "project", str(self.project), install=True)
+        with patch.dict(os.environ, {"TMPDIR": ""}), patch.object(agent_browser.sys, "platform", "linux"):
+            result = agent_browser.check_browser("firefox", "project", str(self.project), install=True)
         self.assertTrue(result["ok"])
         self.assertTrue(result["payload_install_completed"])
         calls = self.execute.call_args_list
         self.assertEqual(calls[0].args[0], [str(self.node), str(module / "cli.js"), "install", "firefox"])
         self.assertEqual(calls[0].kwargs["env"]["PLAYWRIGHT_SKIP_BROWSER_GC"], "1")
         self.assertEqual(calls[1].args[0][-1], "firefox")
+        self.assertEqual([step.kwargs["env"]["TMPDIR"] for step in calls], ["/var/tmp", "/var/tmp"])
         self.assertTrue(all(source.read_text() == "unchanged source" for source in source_files))
 
     def test_managed_environment_uses_fixed_cache_without_changing_project_cache(self) -> None:
-        with patch.dict(os.environ, {"PLAYWRIGHT_BROWSERS_PATH": "/project/cache"}):
+        with patch.dict(os.environ, {"PLAYWRIGHT_BROWSERS_PATH": "/project/cache", "TMPDIR": "/private/scratch"}):
             result = agent_browser._environment("managed")
             self.assertEqual(os.environ["PLAYWRIGHT_BROWSERS_PATH"], "/project/cache")
         self.assertEqual(result["PLAYWRIGHT_BROWSERS_PATH"], os.path.expanduser("~/.cache/ms-playwright"))
+        self.assertEqual(result["TMPDIR"], "/private/scratch")
 
     def test_managed_version_mismatch_never_installs_or_launches(self) -> None:
         self.package(self.managed, "1.60.0")

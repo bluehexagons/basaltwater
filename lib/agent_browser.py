@@ -17,6 +17,7 @@ from desktop.browser_session import BROWSER_APPLICATIONS, FLATPAK_BROWSER_IDS, s
 from lib.atomic_io import read_json_file
 from lib.browser_registration import browser_registrations, register_browser_agent, registration_status
 from lib.cachyos import is_cachyos
+from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.remote_utils import CommandTimeoutError, get_os_id, run as run_command
 from lib.node_toolchain import select_node
 from lib.service_node import SERVICE_NODE, verify_service_node
@@ -169,6 +170,8 @@ def _desktop_inventory(engine: str) -> list[dict[str, object]]:
 
 def _environment(context: str) -> dict[str, str]:
     environment = {key: value for key, value in os.environ.items() if key not in ("NODE_OPTIONS", "NODE_PATH")}
+    if sys.platform.startswith("linux") and not environment.get("TMPDIR"):
+        environment["TMPDIR"] = DEFAULT_SETUP_TMPDIR
     if context in ("managed", "managed-mcp"):
         environment["PLAYWRIGHT_BROWSERS_PATH"] = os.path.expanduser("~/.cache/ms-playwright")
     # An optional engine installation must not garbage-collect other projects'

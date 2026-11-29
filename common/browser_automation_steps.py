@@ -11,6 +11,7 @@ from typing import cast
 
 from lib.atomic_io import write_json_atomic, write_text_atomic
 from lib.config import SetupConfig
+from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.remote_utils import is_dry_run, run
 from lib.service_node import SERVICE_NODE, SERVICE_NPM_CLI, install_service_node, node_environment, verify_service_node
 from lib.types import JSONDict
@@ -97,6 +98,7 @@ _FIREFOX_EXECUTABLE_COMMAND = (
     f"{SYSTEM_NODE} -e "
     + shlex.quote(f'const {{ firefox }} = require("{PLAYWRIGHT_MODULE}"); process.stdout.write(firefox.executablePath());')
 )
+_BROWSER_TMPDIR_EXPORT = f'export TMPDIR="${{TMPDIR:-{DEFAULT_SETUP_TMPDIR}}}"'
 
 
 _MCP_WRAPPER_CONTENT = (
@@ -104,6 +106,7 @@ _MCP_WRAPPER_CONTENT = (
     "set -eu\n"
     "umask 077\n"
     "unset NODE_OPTIONS NODE_PATH\n"
+    f"{_BROWSER_TMPDIR_EXPORT}\n"
     'export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"\n'
     'export PLAYWRIGHT_SKIP_BROWSER_GC=1\n'
     'engine="chromium"\n'
@@ -144,6 +147,7 @@ _DOCTOR_WRAPPER_CONTENT = (
     "#!/bin/sh\n"
     "set -eu\n"
     "unset NODE_OPTIONS NODE_PATH\n"
+    f"{_BROWSER_TMPDIR_EXPORT}\n"
     'export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"\n'
     f"exec {SYSTEM_TIMEOUT} --signal=TERM --kill-after=10s "
     f"{PLAYWRIGHT_SMOKE_PROCESS_TIMEOUT_SECONDS}s "
@@ -493,7 +497,8 @@ def _install_browser(config: SetupConfig, *, stable: bool = False) -> bool:
     _run_as_login_user(
         config.username,
         user_home,
-        "export PLAYWRIGHT_BROWSERS_PATH=\"$HOME/.cache/ms-playwright\" && "
+        f"{_BROWSER_TMPDIR_EXPORT} && "
+        'export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" && '
         'export PLAYWRIGHT_SKIP_BROWSER_GC=1 && unset NODE_OPTIONS NODE_PATH && '
         f"{SYSTEM_NODE} {shlex.quote(cli)} install chromium && "
         f'test -f "$({executable_command})" && '

@@ -30,6 +30,16 @@ removing the directory.
 Managed terminal-agent installs and updates set their child processes'
 `TMPDIR` to `/var/tmp` for vendor download and extraction scratch.
 
+The installed-browser filtering check removes its disposable profile when it
+exits. It creates native profiles under `/var/tmp` and Flatpak profiles under
+the browser's cache. After a hard kill, confirm that the browser using the
+`basaltwater-blocking-profile-*` directory has stopped before removing it.
+
+Basaltwater's managed Playwright launchers and Linux `basaltw agent browser`
+commands default browser profiles and download scratch to `/var/tmp`. They
+honor a nonempty `TMPDIR` in the browser process's environment. Existing
+managed launchers pick up the change when saved setup reconciles them.
+
 Store artifacts returned to another command, worker, or reviewer under the
 owning account's private state or in an explicit private output directory.
 Use cache directories for reproducible downloads and build data. Keep

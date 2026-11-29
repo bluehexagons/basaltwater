@@ -15,6 +15,7 @@ import time
 from urllib.parse import urlsplit
 
 from desktop.browser_session import FLATPAK_BROWSER_IDS
+from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 
 
 _PAGE = b"""<!doctype html><title>Local content-blocking check</title>
@@ -49,7 +50,6 @@ def run_check(browser: str, *, flatpak: bool, timeout: int) -> dict:
         raise ValueError("Choose a check timeout between 1 and 300 seconds")
     if os.geteuid() == 0:
         raise ValueError("Run the browser check as the desktop user")
-    parent = None
     if flatpak:
         if browser not in FLATPAK_BROWSER_IDS:
             raise ValueError("Choose Firefox or LibreWolf for a system Flatpak check")
@@ -63,6 +63,7 @@ def run_check(browser: str, *, flatpak: bool, timeout: int) -> dict:
         if not executable:
             raise ValueError(f"Desktop browser is unavailable: {browser}")
         launcher = [executable]
+        parent = Path(DEFAULT_SETUP_TMPDIR)
     prefix = "/" + secrets.token_hex(16) + "/"
     observed = {"control": set(), "ad": set()}
     outcome = {"schema_version": 1, "ok": False, "browser": browser, "flatpak": flatpak,
@@ -103,7 +104,10 @@ def run_check(browser: str, *, flatpak: bool, timeout: int) -> dict:
             self.end_headers()
             self.wfile.write(body)
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory(dir=parent) as profile:
+    with (
+        ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
+        tempfile.TemporaryDirectory(prefix="basaltwater-blocking-profile-", dir=parent) as profile,
+    ):
         server.timeout = 0.5
         host = f"127.0.0.1:{server.server_port}"
         url = f"http://{host}{prefix}"
