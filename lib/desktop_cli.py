@@ -364,6 +364,8 @@ def _read_capture_context(path: str) -> dict:
         raise ValueError(message)
     try:
         capture = read_json_file(path, max_bytes=65536)
+    except FileNotFoundError as exc:
+        raise ValueError(f"Capture receipt disappeared before it could be read: {path}") from exc
     except ValueError as exc:
         raise ValueError(message) from exc
     if not isinstance(capture, dict):
@@ -394,8 +396,11 @@ def run_desktop_command(args: argparse.Namespace) -> int:
         backend = native_session
     try:
         command = args.desktop_command
+        input_capture = None
         if command == "input":
             _validate_input_observation_options(args)
+            if args.capture is not None:
+                input_capture = _read_capture_context(args.capture)
         control_command = "basaltw desktop --native" if backend is not runtime else "basaltw desktop"
         if command == "gamepad":
             from desktop.gamepad_qa import run_command
@@ -424,7 +429,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
             result = run_qa_command(args)
         elif command == "map-point":
             from desktop.coordinates import map_capture_points, map_observation_points
-            if args.capture:
+            if args.capture is not None:
                 if args.geometry is not None or args.crop is not None:
                     raise ValueError("--capture supplies geometry/crop; omit --geometry and --crop. Pass the saved JSON receipt, not its PNG")
                 capture = _read_capture_context(args.capture)
@@ -634,13 +639,9 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                                     ("generation", "operation", "ref", "action_name", "text")})
                 elif command == "input":
                     generation, geometry, observation_id = args.generation, args.geometry, args.observation
-                    if args.capture is not None:
+                    if input_capture is not None:
                         from desktop.coordinates import validate_capture_context
-                        try:
-                            capture = _read_capture_context(args.capture)
-                        except FileNotFoundError as exc:
-                            raise ValueError(str(exc)) from exc
-                        capture, _, _ = validate_capture_context(capture, current, stage="bind_observation")
+                        capture, _, _ = validate_capture_context(input_capture, current, stage="bind_observation")
                         generation = capture["generation"]
                         geometry = capture["geometry"]
                         observation_id = capture["observation_id"]

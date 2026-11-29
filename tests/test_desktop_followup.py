@@ -299,10 +299,14 @@ class DesktopHandoffCLITests(unittest.TestCase):
 
     def test_keyboard_context_option_errors_preserve_a_structured_refusal(self):
         argv = ("--native", "input", "key", "--key", "a")
+        broken = self.home / "broken.json"
+        broken.write_text("invalid JSON", encoding="utf-8")
         with patch.object(native_session, "status") as status, patch.object(native_session, "request") as request:
             for command, message in (
                 (argv, "Input requires --generation"),
                 ((*argv, "--capture", "frame.json", "--geometry", "20", "30"), "Choose the capture receipt"),
+                ((*argv, "--capture", str(broken)), "Use the saved JSON receipt"),
+                ((*argv, "--capture", str(self.home / "missing.json")), "Path does not exist"),
                 (("--native", "input", "click", "--capture", "frame.json"), "use map-point"),
             ):
                 with self.subTest(command=command):
@@ -311,6 +315,14 @@ class DesktopHandoffCLITests(unittest.TestCase):
                     self.assertIn(message, result["error"])
             status.assert_not_called()
             request.assert_not_called()
+
+    def test_empty_mapping_receipt_cannot_fall_back_to_offline_geometry(self):
+        with patch.object(native_session, "status") as status:
+            code, result = self.run_cli("--native", "map-point", "--capture", "",
+                                        "--geometry", "20", "30", "--image-coordinates", "--x", "2", "--y", "3")
+            self.assertEqual((code, result["issue"]), (2, "invalid_input"))
+            self.assertNotIn("input_argv", result)
+            status.assert_not_called()
 
     def test_invalid_observer_options_return_bounded_json_before_accessing_helper(self):
         argv = ("input", "key", "--key", "a", "--generation", "g", "--geometry", "20", "30")

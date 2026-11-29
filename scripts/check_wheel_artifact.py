@@ -215,6 +215,11 @@ def _smoke_desktop_cli(launcher: Path, work_dir: Path, environment: dict[str, st
                           "--observe", "--observe-process", str(observation), "--json", expected=2)
         if refused.get("issue") != "invalid_input" or refused.get("input_delivery") != "not-sent":
             raise RuntimeError("Installed desktop CLI did not reject conflicting observers before input")
+        refused = request("desktop", *selection, "input", "key", "--key", "Escape",
+                          "--capture", str(folder / "missing-capture.json"), expected=2)
+        if (refused.get("issue") != "invalid_input" or refused.get("stage") != "validation"
+                or refused.get("input_delivery") != "not-sent" or "missing-capture.json" not in refused.get("error", "")):
+            raise RuntimeError("Installed desktop CLI did not validate the keyboard capture receipt before input")
 
     plan = folder / "conditional.json"
     plan.write_bytes((ROOT / "docs/examples/learning-records/conditional.json").read_bytes())
