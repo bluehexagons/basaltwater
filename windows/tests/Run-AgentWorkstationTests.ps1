@@ -289,7 +289,8 @@ try {
     try {
         Assert-Throws { & (Join-Path $repo 'install.ps1') -Profile agent_windows -Plan } 'requires -AgentTool'
         $wslPlan = & (Join-Path $repo 'install.ps1') -Profile server_wsl -Plan 6>&1 | Out-String
-        Assert-True ($wslPlan -match '01\. Enable WSL.*winget upgrade --all') 'WSL plan omitted Windows package upgrades'
+        Assert-True ($wslPlan -match '01\. Updating installed Windows packages \(winget upgrade --all\)') 'WSL plan omitted Windows package upgrades'
+        Assert-Throws { & (Join-Path $repo 'install.ps1') -Profile server_wsl -Resume -Plan } 'No saved server_wsl setup is available to resume'
         $splitPlan = & (Join-Path $repo 'install.ps1') -Profile agent_windows -AgentTool codex -StorageDrive f: -Plan 6>&1 | Out-String
         Assert-True ($splitPlan -match '02\. Updating installed Windows packages \(winget upgrade --all\)') 'Native plan omitted Windows package upgrades after storage preparation'
         Assert-True ($splitPlan -match 'F:\\Basaltwater\\cache\\npm') 'Checkout setup did not resolve the drive-based layout'
@@ -586,11 +587,18 @@ function Invoke-NativeAgentSetup {
             $wslPreview = & $wslInstaller -Profile server_wsl -Resume -Plan -NoRestartT3 6>&1 | Out-String
             Assert-True ($wslPreview -match 'Linux user: fixture' -and $wslPreview -match 'Distribution: Ubuntu-24.04' -and
                 $wslPreview -match 'Ubuntu runtimes: Node\.js, Python' -and $wslPreview -match 'Agent tools: gh, codex' -and
-                $wslPreview -match '04\. Configure selected Windows-side integrations' -and
+                $wslPreview -match '04\. Configuring Windows-side tools' -and
                 $wslPreview -match 'WSL build worker at Windows login' -and $wslPreview -match 'T3 Code desktop' -and
                 $wslPreview -match 'GitHub Actions runner' -and $wslPreview -match 'T3 Code restart: disabled') 'WSL resume plan omitted saved selections'
             Assert-Throws { & $wslInstaller -Profile server_wsl -Resume -Plan -DistroName Ubuntu-22.04 } 'must match the saved distribution'
             Assert-True ((Get-FileHash -LiteralPath $wslStatePath).Hash -eq $before) 'WSL preview changed saved setup'
+            $wslEnabled = $false
+            function Start-Process {
+                param($FilePath, $ArgumentList, $Verb, [switch]$Wait, [switch]$PassThru)
+                Assert-True ($FilePath -eq 'wsl.exe' -and ($ArgumentList -join ' ') -eq '--install --no-distribution' -and
+                    $Verb -eq 'RunAs' -and $Wait -and $PassThru) 'Unexpected WSL enablement command'
+                return [pscustomobject]@{ ExitCode = 3010 }
+            }
             function Get-Command {
                 [CmdletBinding()]
                 param([string]$Name, $CommandType)
@@ -602,7 +610,7 @@ function Invoke-NativeAgentSetup {
                     throw 'Fixture reached WSL update after a partial WinGet failure'
                 }
                 Assert-True (($args -join ' ') -eq '--status') 'Ubuntu preparation ran after a failed Windows upgrade'
-                $global:LASTEXITCODE = 0
+                $global:LASTEXITCODE = if ($wslEnabled) { 0 } else { 1 }
             }
             function winget.exe {
                 if ($args[0] -eq '--version') {
@@ -612,6 +620,13 @@ function Invoke-NativeAgentSetup {
                 Assert-True ($args[0] -eq 'upgrade' -and $args -contains '--all') 'WSL setup skipped the bulk upgrade'
                 $global:LASTEXITCODE = $wslUpgradeExit
             }
+            $wslState | ConvertTo-Json | Set-Content -LiteralPath $wslStatePath -Encoding UTF8
+            $resumeCommand = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File '$wslInstaller' -Resume"
+            $restartTranscript = & $wslInstaller -Profile server_wsl -Resume 6>&1 | Out-String
+            Assert-True ($restartTranscript -match '\[RESTART REQUIRED\] Finish enabling WSL' -and
+                $restartTranscript.Contains($resumeCommand) -and $restartTranscript -notmatch '\[1/3\]|setup complete' -and
+                (Get-Content -LiteralPath $wslStatePath -Raw | ConvertFrom-Json).Phase -eq 'restart-required') 'WSL enablement did not pause before the numbered phases'
+            $wslEnabled = $true
             foreach ($case in @(@{ Code = -1978335188; Phase = 'applying'; Error = 'Fixture reached WSL update' },
                                 @{ Code = 17; Phase = 'applying'; Error = 'WinGet package upgrade failed \(exit code 17\)' },
                                 @{ Code = 3010; Phase = 'restart-required'; Error = 'requires a Windows restart' })) {
@@ -623,10 +638,10 @@ function Invoke-NativeAgentSetup {
                 } $case.Error
                 $phase = (Get-Content -LiteralPath $wslStatePath -Raw | ConvertFrom-Json).Phase
                 Assert-True ($phase -eq $case.Phase) "WSL setup recorded $phase after WinGet exit $($case.Code)"
-                $resumeCommand = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File '$wslInstaller' -Resume"
                 Assert-True (($resumeCommand -in $setupOutput) -eq ($case.Phase -eq 'restart-required')) 'WSL setup did not report the matching restart instructions'
                 $transcript = $setupOutput -join "`n"
-                Assert-True ($transcript -match '33% \[1/3\] Updating installed WinGet packages' -and
+                Assert-True ($transcript -match '\[OK\] WSL is enabled' -and
+                    $transcript -match '33% \[1/3\] Updating installed Windows packages' -and
                     $transcript -notmatch 'Ubuntu WSL setup complete') 'Interrupted WSL setup lost progress or reported completion'
                 Assert-True (($transcript -match '\[RESTART REQUIRED\]') -eq ($case.Phase -eq 'restart-required')) 'WSL step output misrepresented the restart outcome'
             }

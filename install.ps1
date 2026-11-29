@@ -81,6 +81,13 @@ if (Test-Path -LiteralPath $runnerHelpers) { . $runnerHelpers }
 $bootstrapHelpers = Join-Path $PSScriptRoot 'windows\Bootstrap.Common.ps1'
 if (Test-Path -LiteralPath $bootstrapHelpers) { . $bootstrapHelpers }
 
+$wslStepNames = @{
+    Packages = 'Updating installed Windows packages (winget upgrade --all)'
+    Distribution = 'Updating WSL and preparing Ubuntu'
+    Ubuntu = 'Applying the Basaltwater Ubuntu profile'
+    Tools = 'Configuring Windows-side tools'
+}
+
 function Write-WindowsSetupBanner([string]$message) {
     Write-Host ('=' * 60)
     Write-Host $message
@@ -472,6 +479,9 @@ try {
         }
     }
     if ($Plan) {
+        if ($Resume -and -not (Test-Path -LiteralPath $statePath)) {
+            throw "No saved $Profile setup is available to resume"
+        }
         Write-WindowsSetupBanner 'DRY-RUN MODE ENABLED (-Plan)'
         Write-Host "Profile: $Profile"
         if ($NoRestartT3) { Write-Host 'T3 Code restart: disabled for this run.' }
@@ -517,7 +527,7 @@ try {
             return
         }
         $hasRunner = [bool]$runnerConfig
-        if ($Resume -and (Test-Path -LiteralPath $statePath)) {
+        if ($Resume) {
             $preview = Read-State
             $LinuxUser = $preview.LinuxUser
             if ($DistroName -and $preview.Distro -and $DistroName -ne $preview.Distro) {
@@ -541,17 +551,19 @@ try {
         )
         if ($runtimes.Count) { Write-Host "Ubuntu runtimes: $($runtimes -join ', ')" }
         if ($agentTools.Count) { Write-Host "Agent tools: $($agentTools -join ', ')" }
+        Write-Host 'Prerequisite: enable WSL if needed, then restart Windows and resume setup.'
         Write-Host "`nSetup plan:"
-        Write-Host '  01. Enable WSL and update installed Windows packages (winget upgrade --all)'
-        Write-Host '  02. Update WSL and prepare a stable Ubuntu distribution'
-        Write-Host '  03. Apply Ubuntu setup, refresh selected tools and prune obsolete APT downloads'
-        if ($BuildServer -or $T3CodeDesktop -or $hasRunner) {
-            Write-Host '  04. Configure selected Windows-side integrations'
+        Write-Host "  01. $($wslStepNames.Packages)"
+        Write-Host "  02. $($wslStepNames.Distribution)"
+        Write-Host "  03. $($wslStepNames.Ubuntu)"
+        Write-Host '      Refresh selected tools and prune obsolete APT downloads.'
+        if ($BuildServer -or $T3CodeDesktop) {
+            Write-Host "  04. $($wslStepNames.Tools)"
             if ($BuildServer) { Write-Host '      WSL build worker at Windows login' }
             if ($T3CodeDesktop) { Write-Host '      T3 Code desktop' }
-            if ($hasRunner) { Write-Host '      GitHub Actions runner' }
         }
-        Write-Host "`n[DRY-RUN] No setup steps were applied. A reboot and interactive login may be required during setup."
+        if ($hasRunner) { Write-Host 'After the numbered phases: configure the GitHub Actions runner.' }
+        Write-Host "`n[DRY-RUN] No setup steps were applied."
         return
     }
     New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
@@ -700,20 +712,23 @@ try {
         Assert-RunnerArguments @($ci.Repository) $ci.Organization @($ci.AllowedUser) @($ci.Label) $ci.RunnerGroup `
             $CIRegisterWithGh $CIRegistrationTokenFile $CIPromptToken
     }
+    Write-Host "`nChecking Windows Subsystem for Linux..."
     if (-not (Ensure-Wsl)) {
         $state.Phase = "restart-required"
         Save-State $state
+        Write-Host '  [RESTART REQUIRED] Finish enabling WSL before continuing setup.'
         Write-WslWindowsRestartInstructions $state.Source
         return
     }
+    Write-Host '  [OK] WSL is enabled.'
     $state.Phase = 'applying'
     Save-State $state
     $wslSteps = [ordered]@{
-        'Updating installed WinGet packages' = {
+        $wslStepNames.Packages = {
             Ensure-Winget
             Update-WingetPackages
         }
-        'Updating WSL and preparing Ubuntu' = {
+        $wslStepNames.Distribution = {
             Invoke-Checked "WSL update" { & wsl.exe --update }
             Select-Distro
             Write-Host "  Distribution: $($state.Distro)"
@@ -731,7 +746,7 @@ try {
                 & wsl.exe --distribution $state.Distro --user root --exec /usr/bin/python3 $prepare stage --source $sourcePath --revision $state.Revision
             }
         }
-        'Applying the Basaltwater Ubuntu profile' = {
+        $wslStepNames.Ubuntu = {
             $linuxSource = "/opt/basaltwater/releases/" + $state.Revision
             $setupArgs = @(Get-UbuntuSetupArguments $state)
             Invoke-Checked "Ubuntu WSL setup" {
@@ -740,7 +755,7 @@ try {
         }
     }
     if ($state.BuildServer -or $state.T3CodeDesktop) {
-        $wslSteps['Configuring Windows-side tools'] = {
+        $wslSteps[$wslStepNames.Tools] = {
             if ($state.BuildServer) { Ensure-WingetPackage 'Git.Git' 'Git for Windows installation' }
             if ($state.T3CodeDesktop) { Ensure-WingetPackage 'T3Tools.T3Code' 'T3 Code desktop installation' }
             Ensure-WorkerTask
