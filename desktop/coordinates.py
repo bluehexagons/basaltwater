@@ -2,20 +2,14 @@
 
 from __future__ import annotations
 
+import re
+
 from desktop.portal_capture import validate_crop
 from desktop.receipts import DesktopRequestError
 
 
-def map_observation_points(capture: dict, current: dict, view_geometry: list[int] | None, x: int, y: int, *,
-                           view_origin: list[int] | None = None,
-                           image_coordinates: bool = False,
-                           to_x: int | None = None, to_y: int | None = None) -> dict:
-    """Bind an explicit coordinate basis to an existing, still-current capture.
-
-    Only the helper's current freshness is authoritative. This read-only check
-    never captures, consumes a token or promises that a semantic target stayed put.
-    """
-    import re
+def validate_capture_context(capture: dict, current: dict, *, stage: str) -> tuple[dict, dict, str]:
+    """Check a receipt against the helper's current observation without consuming it."""
     source = "capture"
     if capture.get("error") or capture.get("ok") is False:
         raise ValueError("Observation receipt failed; capture and inspect again, never replay input")
@@ -31,27 +25,37 @@ def map_observation_points(capture: dict, current: dict, view_geometry: list[int
     observation = capture.get("observation_id")
     if not isinstance(observation, str) or not re.fullmatch(r"[0-9a-f]{32}", observation):
         raise ValueError("Capture has no usable observation ID; capture and inspect again")
-    failure = {"issue": "stale_observation", "stage": "map_observation", "effect": "none"}
+    failure = {"issue": "stale_observation", "stage": stage, "effect": "none"}
+    retry = "remapping" if stage == "map_observation" else "sending input"
     state = current.get("state")
     if state != "running":
         if state == "stopped":
             raise DesktopRequestError({**failure, "reason": "helper-stopped", "helper_state": state,
                                        "error": "Desktop helper is stopped; start it and capture again"})
         raise DesktopRequestError({**failure, "reason": "helper-unavailable", "helper_state": state,
-                                   "error": "Capture mapping requires a running desktop helper; check desktop status"})
+                                   "error": "Using a capture receipt requires a running desktop helper; check desktop status"})
     for key in ("observation_id", "generation", "control_revision", "geometry", "image_origin", "image_geometry"):
         if capture.get(key) is None or capture[key] != current.get(key):
             raise DesktopRequestError({**failure, "reason": "observation-mismatch", "mismatched_field": key,
                                        "next_step": "capture_and_inspect",
-                                       "error": f"Capture {key} changed or is unavailable. Take and inspect a fresh frame before remapping."})
+                                       "error": f"Capture {key} changed or is unavailable. Take and inspect a fresh frame before {retry}."})
     freshness = current.get("capture_freshness")
     if not isinstance(freshness, dict) or freshness.get("fresh") is not True:
         if isinstance(freshness, dict) and freshness.get("fresh") is False and freshness.get("age_seconds") is not None:
             raise DesktopRequestError({**failure, "reason": "observation-expired", "capture_freshness": freshness,
                                        "next_step": "capture_and_inspect",
-                                       "error": "Capture expired. Take and inspect a fresh frame before remapping."})
+                                       "error": f"Capture expired. Take and inspect a fresh frame before {retry}."})
         raise DesktopRequestError({**failure, "reason": "freshness-unavailable", "next_step": "capture_and_inspect",
-                                   "error": "Capture freshness is unavailable. Take and inspect a fresh frame before remapping."})
+                                   "error": f"Capture freshness is unavailable. Take and inspect a fresh frame before {retry}."})
+    return capture, freshness, source
+
+
+def map_observation_points(capture: dict, current: dict, view_geometry: list[int] | None, x: int, y: int, *,
+                           view_origin: list[int] | None = None,
+                           image_coordinates: bool = False,
+                           to_x: int | None = None, to_y: int | None = None) -> dict:
+    """Bind a coordinate basis to a current capture without sending input."""
+    capture, freshness, source = validate_capture_context(capture, current, stage="map_observation")
     if image_coordinates and view_origin is not None:
         raise ValueError("Image coordinates do not use viewer margins")
     origin = [0, 0] if view_origin is None else view_origin
@@ -67,7 +71,7 @@ def map_observation_points(capture: dict, current: dict, view_geometry: list[int
         to_y=to_y - origin[1] if to_y is not None else None)
     context = {key: capture[key] for key in ("observation_id", "generation", "control_revision")}
     context_argv = ["--generation", str(context["generation"]), "--geometry",
-                    *map(str, capture["geometry"]), "--observation", observation]
+                    *map(str, capture["geometry"]), "--observation", capture["observation_id"]]
     return {**result, **context, "capture_source": source,
             "view_origin": None if image_coordinates else origin, "capture_freshness": freshness,
             "input_context_args": " ".join(context_argv), "input_context_argv": context_argv,

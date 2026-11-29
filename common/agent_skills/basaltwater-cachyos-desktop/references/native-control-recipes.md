@@ -110,6 +110,12 @@ basaltw desktop --native input drag --generation GEN --geometry 2560 1440 \
 ```
 
 Keys use XKB names such as `Return`, `Shift_L`, `F4`, `ctrl+s`.
+For an inspected capture, use `input key --key Return --capture
+/absolute/private/frame.json --observe` with the returned `capture_receipt`
+path. The CLI reads the full monitor geometry and observation ID from that
+receipt. After an expired or mismatched receipt, take and inspect a fresh frame
+before sending input.
+
 For a game's physical bindings use `input keycode --codes 26` (left bracket),
 `--codes 27` (right bracket), or `--codes 29 30` (left Ctrl+A). Codes are Linux
 evdev keyboard codes, with no XKB +8 offset; they are not Godot key constants.

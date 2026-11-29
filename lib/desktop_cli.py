@@ -199,10 +199,13 @@ def add_desktop_subparser(subparsers: argparse._SubParsersAction) -> None:
     semantic_wait.add_argument("--timeout", type=float, default=15)
     semantic_wait.add_argument("--generation", required=True)
     semantic_wait.add_argument("--save-output", action="store_true", help="Save full JSON privately and print a bounded preview")
-    action = commands.add_parser("input", help="Apply a bounded input using screenshot generation/geometry")
-    action.add_argument("--generation", required=True)
+    action = commands.add_parser("input", help="Apply bounded input; bind keyboard input directly to a capture receipt")
+    action.add_argument("--generation", help="Required with --geometry unless using --capture")
     action.add_argument("--observation", help="Bind input to the latest screenshot's single-use observation_id")
-    action.add_argument("--geometry", required=True, nargs=2, type=int, metavar=("WIDTH", "HEIGHT"))
+    action.add_argument("--geometry", nargs=2, type=int, metavar=("WIDTH", "HEIGHT"),
+                        help="Full desktop or monitor dimensions; required with --generation unless using --capture")
+    action.add_argument("--capture", metavar="CAPTURE_RECEIPT.json",
+                        help="For key, keycode or text, use this saved JSON receipt (maximum 64 KiB) instead of explicit context flags")
     action.add_argument("kind", choices=client.INPUT_KINDS)
     action.add_argument("--key")
     action.add_argument("--codes", nargs="+", type=int, help="Native physical chord: 1–8 distinct Linux evdev keyboard codes (1–255), e.g. 29 30 for Ctrl+A; no XKB +8 offset")
@@ -332,6 +335,13 @@ def _evidence_artifacts(args: argparse.Namespace, result: dict) -> dict:
 
 
 def _validate_input_observation_options(args: argparse.Namespace) -> None:
+    if args.capture is not None:
+        if args.kind not in ("key", "keycode", "text"):
+            raise ValueError("--capture on input is for key, keycode or text; use map-point for pointer targets")
+        if any(value is not None for value in (args.generation, args.geometry, args.observation)):
+            raise ValueError("--capture supplies --generation, --geometry and --observation. Choose the capture receipt or explicit flags.")
+    elif args.generation is None or args.geometry is None:
+        raise ValueError("Input requires --generation and full --geometry from the inspected capture. For keyboard input, use --capture CAPTURE_RECEIPT.json.")
     if sum((args.observe, args.observe_task is not None, args.observe_process is not None)) > 1:
         raise ValueError("Choose only one of --observe, --observe-task or --observe-process")
     if args.settle_ms is not None and not 0 <= args.settle_ms <= 5000:
@@ -343,6 +353,22 @@ def _validate_input_observation_options(args: argparse.Namespace) -> None:
         raise ValueError("--task-timeout requires --observe-task")
     if args.process_timeout is not None and args.observe_process is None:
         raise ValueError("--process-timeout requires --observe-process")
+
+
+def _read_capture_context(path: str) -> dict:
+    from lib.atomic_io import read_json_file
+
+    validate_filesystem_path(path, must_exist=True)
+    message = "Use the saved JSON receipt (frame.json), not the PNG or a directory"
+    if Path(path).is_dir() or Path(path).suffix.lower() == ".png":
+        raise ValueError(message)
+    try:
+        capture = read_json_file(path, max_bytes=65536)
+    except ValueError as exc:
+        raise ValueError(message) from exc
+    if not isinstance(capture, dict):
+        raise ValueError("Expected a screenshot JSON receipt")
+    return capture
 
 
 def run_desktop_command(args: argparse.Namespace) -> int:
@@ -401,16 +427,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
             if args.capture:
                 if args.geometry is not None or args.crop is not None:
                     raise ValueError("--capture supplies geometry/crop; omit --geometry and --crop. Pass the saved JSON receipt, not its PNG")
-                from lib.atomic_io import read_json_file
-                validate_filesystem_path(args.capture, must_exist=True)
-                if Path(args.capture).is_dir() or Path(args.capture).suffix.lower() == ".png":
-                    raise ValueError("map-point --capture needs the saved JSON receipt (frame.json), not the PNG or a directory")
-                try:
-                    capture = read_json_file(args.capture, max_bytes=65536)
-                except ValueError as exc:
-                    raise ValueError("map-point --capture needs the saved JSON receipt (frame.json), not the PNG or a directory") from exc
-                if not isinstance(capture, dict):
-                    raise ValueError("Expected a screenshot JSON receipt")
+                capture = _read_capture_context(args.capture)
                 view_geometry = args.view_geometry
                 if args.preview_coordinates:
                     if args.view_origin is not None:
@@ -616,13 +633,24 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                     payload.update({name: getattr(args, name) for name in
                                     ("generation", "operation", "ref", "action_name", "text")})
                 elif command == "input":
-                    if args.observation is not None:
+                    generation, geometry, observation_id = args.generation, args.geometry, args.observation
+                    if args.capture is not None:
+                        from desktop.coordinates import validate_capture_context
+                        try:
+                            capture = _read_capture_context(args.capture)
+                        except FileNotFoundError as exc:
+                            raise ValueError(str(exc)) from exc
+                        capture, _, _ = validate_capture_context(capture, current, stage="bind_observation")
+                        generation = capture["generation"]
+                        geometry = capture["geometry"]
+                        observation_id = capture["observation_id"]
+                    if observation_id is not None:
                         if "observation-input" not in current.get("input_capabilities", []):
                             raise RuntimeError("Helper does not support observation-bound input; refresh and restart the helper")
-                        payload["observation_id"] = args.observation
+                        payload["observation_id"] = observation_id
                     if args.observe_task is not None:
                         task_timeout = 10 if args.task_timeout is None else args.task_timeout
-                        client.validate_followup_task(args.observe_task, task_timeout, args.generation, backend=backend)
+                        client.validate_followup_task(args.observe_task, task_timeout, generation, backend=backend)
                     if args.observe_process is not None:
                         process_timeout = 10 if args.process_timeout is None else args.process_timeout
                         processes = client.validate_followup_processes(args.observe_process, process_timeout)
@@ -634,7 +662,8 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                             validate_width(args.preview_width)
                         observation_output = str(Path(args.output).absolute()) if args.output else client.artifact_path()
                         client.validate_capture_output(observation_output, backend=backend)
-                    payload.update({name: getattr(args, name) for name in ("generation", "geometry", "kind", "key", "text", "x", "y", "button")})
+                    payload.update(generation=generation, geometry=geometry,
+                                   **{name: getattr(args, name) for name in ("kind", "key", "text", "x", "y", "button")})
                     if args.dx is not None:
                         payload["dx"] = args.dx
                     if args.dy is not None:
@@ -716,7 +745,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                 result["hint"] = "This XRDP supervisor predates the dedicated handoff action. Use the Shared Desktop Control launcher; refresh the supervisor at a safe logout checkpoint."
         if args.desktop_command == "input" and "input_delivery" not in result:
             from desktop.receipts import input_failure
-            result = input_failure(exc, {"generation": args.generation}, stage="before-input")
+            result = {**input_failure(exc, {"generation": args.generation}, stage="before-input"), **result}
         issue = "invalid_input" if isinstance(exc, FileNotFoundError) and args.desktop_command in {"map-point", "sequence"} else exception_issue(exc)
         if isinstance(exc, DesktopRequestError):
             issue = result.get("issue", "desktop_operation_failed")

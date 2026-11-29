@@ -40,8 +40,21 @@ basaltw desktop input --generation GENERATION --geometry WIDTH HEIGHT \
   --observation OBSERVATION_ID click --x X --y Y --observe
 ```
 
-Add `--native` before the subcommand on CachyOS. Windows retains its explicit
-window selectors:
+Add `--native` before the subcommand on CachyOS. For Linux keyboard input, pass
+the `capture_receipt` path from the frame you inspected:
+
+```bash
+basaltw desktop --native input key --key Escape --capture /absolute/private/frame.json --observe
+```
+
+`--capture` supplies generation, full input geometry and the observation ID
+for `key`, `keycode` or `text`, including when the inspected image was a crop
+or preview. Use the receipt alone for binding. If it is expired or superseded,
+the CLI returns `input_delivery: not-sent` and asks for a fresh capture and
+inspection. Keep the exit status and stderr alongside stdout to preserve
+diagnostics when argument parsing or process startup leaves stdout empty.
+
+Windows retains its explicit window selectors:
 
 ```powershell
 basaltw desktop screenshot --window HWND --identity IDENTITY --generation GEN --max-age-seconds 180

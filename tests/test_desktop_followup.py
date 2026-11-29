@@ -266,6 +266,52 @@ class DesktopHandoffCLITests(unittest.TestCase):
                 self.assertNotIn("input_argv", result)
             request.assert_called_once()
 
+    def test_keyboard_binds_the_inspected_receipt_using_full_geometry(self):
+        capture = {"generation": "g", "control_revision": "r", "observation_id": "a" * 32,
+                   "geometry": [800, 600], "image_origin": [20, 30], "image_geometry": [200, 100]}
+        current = {**self.current, **capture, "capture_freshness": {"fresh": True},
+                   "input_capabilities": ["observation-input"]}
+        path = self.home / "frame.json"
+        path.write_text(json.dumps({"observation": capture}), encoding="utf-8")
+        argv = ("--native", "input", "key", "--key", "Return", "--capture", str(path))
+        with patch.object(native_session, "status", return_value=current) as status, \
+                patch.object(native_session, "request", return_value={"input_delivery": "completed"}) as request:
+            code, result = self.run_cli(*argv)
+            self.assertEqual((code, result["input_delivery"]), (0, "completed"))
+            request.assert_called_once()
+            (payload,) = request.call_args.args
+            self.assertEqual(payload["action"], "input")
+            self.assertEqual({key: payload[key] for key in ("generation", "geometry", "observation_id", "key")},
+                             {"generation": "g", "geometry": [800, 600],
+                              "observation_id": "a" * 32, "key": "Return"})
+            request.reset_mock()
+            for changes, reason in (
+                ({"observation_id": "b" * 32}, "observation-mismatch"),
+                ({"capture_freshness": {"fresh": False, "age_seconds": 61}}, "observation-expired"),
+            ):
+                with self.subTest(reason=reason):
+                    status.return_value = {**current, **changes}
+                    code, result = self.run_cli(*argv)
+                    self.assertEqual((code, result["issue"], result["reason"]), (1, "stale_observation", reason))
+                    self.assertEqual((result["stage"], result["effect"], result["input_delivery"], result["next_step"]),
+                                     ("bind_observation", "none", "not-sent", "capture_and_inspect"))
+            request.assert_not_called()
+
+    def test_keyboard_context_option_errors_preserve_a_structured_refusal(self):
+        argv = ("--native", "input", "key", "--key", "a")
+        with patch.object(native_session, "status") as status, patch.object(native_session, "request") as request:
+            for command, message in (
+                (argv, "Input requires --generation"),
+                ((*argv, "--capture", "frame.json", "--geometry", "20", "30"), "Choose the capture receipt"),
+                (("--native", "input", "click", "--capture", "frame.json"), "use map-point"),
+            ):
+                with self.subTest(command=command):
+                    code, result = self.run_cli(*command)
+                    self.assertEqual((code, result["issue"], result["input_delivery"]), (2, "invalid_input", "not-sent"))
+                    self.assertIn(message, result["error"])
+            status.assert_not_called()
+            request.assert_not_called()
+
     def test_invalid_observer_options_return_bounded_json_before_accessing_helper(self):
         argv = ("input", "key", "--key", "a", "--generation", "g", "--geometry", "20", "30")
         cases = (
