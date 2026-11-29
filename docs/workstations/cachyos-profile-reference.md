@@ -35,28 +35,32 @@
 
 Every setup run checks for package-cache pressure before installing tools and
 performs ordinary cleanup after tool readiness. It installs
-`pacman-contrib` for the distro's [paccache version selection](https://man.archlinux.org/man/paccache.8),
-but does not enable `paccache.timer` or install another scheduled service.
+`pacman-contrib` to order package versions with `pacsort`. Setup leaves
+cleanup scheduling to the workstation. [pacsort manual](https://man.archlinux.org/man/pacsort.8.en)
+
 Current CachyOS already offers cache cleanup in Shelly's Utilities page, and
 `paccache` is available through its repositories. This setup pass adds the
 conservative retention rules below; it does not replace or reconfigure existing
 distro cleanup or update tools. AUR build caches, including Shelly's, stay intact.
 
-- **Package downloads:** retain the newest two cached versions of each
-  package, the currently installed version, and any archive accessed or
-  modified within 14 days. Only recognized, root-owned regular archives and
-  their signatures directly in `/var/cache/pacman/pkg` are eligible. Setup
-  previews without sudo, then rechecks candidates before removal if needed.
+- **Package downloads:** retain the newest two complete cached versions per
+  package and architecture, the currently installed version, and any archive
+  accessed or modified within 14 days. Only recognized, root-owned regular
+  archives and their signatures directly in `/var/cache/pacman/pkg` are
+  eligible. Setup previews without sudo, then rechecks candidates before removal.
   Package transaction locks defer cleanup. Private download directories,
   partial downloads, symlinks, custom cache locations, and AUR build trees are
-  preserved. Packages are never uninstalled, including orphaned packages.
+  preserved. Partial files do not count toward retention. Multiple archive
+  formats of the same package version count as one version. Packages are never
+  uninstalled, including orphaned packages.
 - **Low-space package recovery:** when `/var/cache/pacman/pkg` has less than
   2 GiB available or fewer than 10,000 free inodes, the early pass retains one
-  cached version per package and seven days of accesses/modifications, plus
-  every currently installed version. It uses the same path, ownership,
-  transaction-lock and identity checks and stops selecting archives when
-  capacity recovers. Already selected signatures finish with their archives.
-  If `paccache` is not installed yet, the early pass reports that limitation;
+  complete cached version per package and architecture, any archive accessed
+  or modified within seven days, and every currently installed version. It uses
+  the same path, ownership, transaction-lock and identity checks and stops
+  selecting archives when capacity recovers. Already selected signatures
+  finish with their archives.
+  If `pacsort` is not installed yet, the early pass reports that limitation;
   the later ordinary cleanup follows installation of `pacman-contrib`.
 - **Developer caches:** reuse the shared user-cache policies for npm/npx, pip,
   uv, Go, Codex, and Electron downloads. Only known rebuildable caches are

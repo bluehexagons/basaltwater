@@ -24,13 +24,14 @@ from lib.validation import validate_arch_package_name, validate_filesystem_path
 
 PACKAGE_CACHE = Path("/var/cache/pacman/pkg")
 PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
-PACCACHE = "/usr/bin/paccache"
+PACSORT = "/usr/bin/pacsort"
 KEEP_VERSIONS = 2
 MIN_AGE_DAYS = 14
 PRESSURE_KEEP_VERSIONS = 1
 PRESSURE_MIN_AGE_DAYS = 7
 PRESSURE_TARGET_BYTES = 2 * 1024**3
 PRESSURE_MIN_INODES = 10000
+_INVENTORY_LIMIT = 1024 * 1024
 _ARCHIVE = re.compile(r"([A-Za-z0-9@_+.-]+)\.pkg\.tar(?:\.(?:zst|xz|gz|bz2|lrz|lzo|lz4|lz|Z))?")
 _ENVIRONMENT = {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}
 
@@ -39,6 +40,13 @@ _ENVIRONMENT = {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}
 class Archive:
     path: Path
     info: os.stat_result
+
+
+@dataclass(frozen=True)
+class PackageArchive(Archive):
+    package: str
+    version: str
+    architecture: str
 
 
 def _cache_available() -> bool:
@@ -65,8 +73,57 @@ def _under_pressure() -> bool:
             or (capacity.f_files > 0 and capacity.f_favail < PRESSURE_MIN_INODES))
 
 
+def _surplus_archives(keep: int) -> list[PackageArchive]:
+    # Feed only completed files to the native version sorter. paccache's
+    # filename glob includes .part files and counts duplicate formats as versions.
+    archives: dict[str, PackageArchive] = {}
+    inventory_size = 0
+    for path in PACKAGE_CACHE.iterdir():
+        match = _ARCHIVE.fullmatch(path.name)
+        if match is None:
+            continue
+        parts = match[1].rsplit("-", 3)
+        if len(parts) != 4 or not all(parts):
+            continue
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
+            continue
+        package, version, release, architecture = parts
+        archives[path.name] = PackageArchive(path, info, package, f"{version}-{release}", architecture)
+        inventory_size += len(path.name) + 1  # The archive pattern permits only ASCII.
+        if inventory_size > _INVENTORY_LIMIT:
+            raise RuntimeError("Pacman cache inventory exceeded its limits; no archives were removed")
+    if not archives:
+        return []
+    try:
+        ordered = run_captured([PACSORT, "--files", "--reverse", "--null"], env=_ENVIRONMENT,
+                               input_data=("\0".join(archives) + "\0").encode("ascii"),
+                               max_bytes=_INVENTORY_LIMIT, timeout=CLEANUP_COMMAND_TIMEOUT_SECONDS)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("Pacman cache inventory failed or exceeded its limits; no archives were removed") from exc
+    if ordered.returncode or (ordered.stderr or "").strip():
+        raise RuntimeError("Pacman cache inventory failed; inspect pacsort locally and rerun setup")
+    output = ordered.stdout or ""
+    names = output.removesuffix("\0").split("\0")
+    if not output.endswith("\0") or len(names) != len(archives) or set(names) != archives.keys():
+        raise RuntimeError("Unrecognized pacsort inventory; no package archives were removed")
+    retained: dict[tuple[str, str], set[str]] = {}
+    surplus = []
+    for name in names:
+        archive = archives[name]
+        versions = retained.setdefault((archive.package, archive.architecture), set())
+        if len(versions) < keep:
+            versions.add(archive.version)
+        elif archive.version not in versions:
+            surplus.append(archive)
+    return surplus
+
+
 def prune_package_cache(*, dry_run: bool, pressure: bool = False) -> int:
-    """Use paccache's version ordering, then prune only old top-level files."""
+    """Prune old top-level archives after retaining complete cached versions."""
     if not dry_run and os.geteuid() != 0:
         raise RuntimeError("Package-cache removal must run as root through the setup step")
     if not _cache_available():
@@ -80,28 +137,12 @@ def prune_package_cache(*, dry_run: bool, pressure: bool = False) -> int:
         return 0
     keep = PRESSURE_KEEP_VERSIONS if pressure else KEEP_VERSIONS
     age = PRESSURE_MIN_AGE_DAYS if pressure else MIN_AGE_DAYS
-    # Age options make paccache recurse into download-* directories. Select
-    # surplus top-level archives without them and apply our own age checks.
-    try:
-        preview = run_captured([
-            PACCACHE, "--dryrun", "--verbose", "--verbose", "--null", "--nocolor",
-            "--cachedir", str(PACKAGE_CACHE), "--keep", str(keep),
-        ], env=_ENVIRONMENT, max_bytes=1024 * 1024, timeout=CLEANUP_COMMAND_TIMEOUT_SECONDS)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError("Pacman cache inventory failed or exceeded its limits; no archives were removed") from exc
-    if preview.returncode or (preview.stderr or "").strip():
-        raise RuntimeError("Pacman cache inventory failed; inspect paccache locally and rerun setup")
-    output = preview.stdout or ""
-    if output.strip() == "==> no candidate packages found for pruning":
+    surplus = _surplus_archives(keep)
+    if not surplus:
         print("  Pacman cache: no old surplus downloads to prune")
         return 0
-    header, separator, body = output.partition("\n")
-    paths, delimiter, summary = body.rpartition("\0")
-    if (header != "==> Candidate packages:" or not separator or not delimiter
-            or not re.fullmatch(r"\s*==> finished dry run: [0-9]+ candidates \(disk space saved: [^\n]+\)\s*", summary)):
-        raise RuntimeError("Unrecognized paccache inventory; no package archives were removed")
     try:
-        query = run_captured(["/usr/bin/pacman", "-Q"], env=_ENVIRONMENT, timeout=30, max_bytes=1024 * 1024)
+        query = run_captured(["/usr/bin/pacman", "-Q"], env=_ENVIRONMENT, timeout=30, max_bytes=_INVENTORY_LIMIT)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError("Installed package inventory failed or exceeded its limits; no archives were removed") from exc
     if query.returncode or (query.stderr or "").strip():
@@ -114,26 +155,20 @@ def prune_package_cache(*, dry_run: bool, pressure: bool = False) -> int:
         installed[validate_arch_package_name(fields[0])] = fields[1].split(":", 1)[-1]
     cutoff = time.time() - age * 86400
     eligible: dict[Path, Archive] = {}
-    for raw in paths.split("\0"):
-        path = Path(raw)
-        validate_filesystem_path(str(path))
-        if path.parent != PACKAGE_CACHE:
-            raise RuntimeError("paccache returned a path outside the selected cache; nothing removed")
-        match = _ARCHIVE.fullmatch(path.name.removesuffix(".sig"))
-        if match is None:
-            continue
-        parts = match[1].rsplit("-", 3)
-        if len(parts) != 4 or installed.get(parts[0]) == f"{parts[1]}-{parts[2]}":
+    for archive in surplus:
+        if installed.get(archive.package) == archive.version:
             continue  # Retain the installed version even after a downgrade.
+        if max(archive.info.st_atime, archive.info.st_mtime) >= cutoff:
+            continue
+        eligible[archive.path] = archive
+        signature = archive.path.with_suffix(archive.path.suffix + ".sig")
         try:
-            info = path.lstat()
+            info = signature.lstat()
         except FileNotFoundError:
             continue
         if (stat.S_ISREG(info.st_mode) and info.st_uid == 0
                 and max(info.st_atime, info.st_mtime) < cutoff):
-            eligible[path] = Archive(path, info)
-    eligible = {path: archive for path, archive in eligible.items()
-                if not path.name.endswith(".sig") or path.with_suffix("") in eligible}
+            eligible[signature] = Archive(signature, info)
     removed = 0
     removed_bytes = 0
     removed_archives: set[Path] = set()
@@ -195,7 +230,7 @@ def report_pending_package_configs(config: SetupConfig) -> None:
 
 def recover_cachyos_package_space(config: SetupConfig) -> None:
     """Recover old downloads before installing tools on a low-capacity host."""
-    if not config.dry_run and not is_dry_run() and not Path(PACCACHE).is_file():
+    if not config.dry_run and not is_dry_run() and not Path(PACSORT).is_file():
         print("  Pacman pressure cleanup unavailable until pacman-contrib is installed")
         return
     _cleanup_packages(config, pressure=True)

@@ -49,7 +49,7 @@ function Test-WingetDownloadDirectory([IO.DirectoryInfo]$Directory) {
 }
 
 function Test-WingetDownloadInUse {
-    return [bool](Get-Process -Name winget, AppInstaller, WindowsPackageManagerServer -ErrorAction SilentlyContinue)
+    return [bool](Get-Process -Name winget, wingetdev, AppInstaller, WindowsPackageManagerServer -ErrorAction SilentlyContinue)
 }
 
 function Clear-StaleWingetDownloads([string]$TempRoot = [IO.Path]::GetTempPath(),
@@ -57,6 +57,11 @@ function Clear-StaleWingetDownloads([string]$TempRoot = [IO.Path]::GetTempPath()
     # WinGet's pre-verification installer filename is the bare SHA-256.
     # Successful installs manage their own files. Leave named installers,
     # extracted directories and other account/system caches alone.
+    $count = 0
+    $bytes = [long]0
+    $failed = 0
+    $firstError = $null
+    $deferred = $false
     try {
         $temp = [IO.DirectoryInfo]::new($TempRoot)
         if (-not $temp.Parent -or $temp.FullName.StartsWith('\\')) { return }
@@ -66,29 +71,43 @@ function Clear-StaleWingetDownloads([string]$TempRoot = [IO.Path]::GetTempPath()
             Write-Host '  WinGet download cleanup deferred while Windows Package Manager is running.'
             return
         }
-        $count = 0
-        $bytes = [long]0
-        foreach ($directory in $cache.EnumerateDirectories()) {
-            if (-not (Test-WingetDownloadDirectory $directory)) { continue }
-            foreach ($file in $directory.EnumerateFiles()) {
-                if ($file.Name -notmatch '\A[A-Fa-f0-9]{64}\z') { continue }
-                $file.Refresh()
-                if (-not $file.Exists -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                    $file.CreationTimeUtc -ge $cutoff -or $file.LastWriteTimeUtc -ge $cutoff) { continue }
-                if (Test-WingetDownloadInUse) {
-                    Write-Host "  WinGet download cleanup removed $count stale files ($bytes bytes) before deferring to Windows Package Manager."
-                    return
+        # Packaged WinGet uses the base directly. Standalone WinGet adds defaultState.
+        $standalone = [IO.DirectoryInfo]::new([IO.Path]::Combine($cache.FullName, 'defaultState'))
+        :roots foreach ($root in @($cache, $standalone)) {
+            if (-not (Test-WingetDownloadDirectory $root)) { continue }
+            foreach ($directory in $root.EnumerateDirectories()) {
+                if ($directory.Name -eq 'defaultState' -or -not (Test-WingetDownloadDirectory $directory)) { continue }
+                foreach ($file in $directory.EnumerateFiles()) {
+                    if ($file.Name -notmatch '\A[A-Fa-f0-9]{64}\z') { continue }
+                    $file.Refresh()
+                    if (-not $file.Exists -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                        $file.CreationTimeUtc -ge $cutoff -or $file.LastWriteTimeUtc -ge $cutoff) { continue }
+                    if (Test-WingetDownloadInUse) {
+                        $deferred = $true
+                        break roots
+                    }
+                    if (-not (Test-WingetDownloadDirectory $directory)) { break }
+                    try {
+                        $size = $file.Length
+                        Remove-Item -LiteralPath $file.FullName -ErrorAction Stop
+                        $count++
+                        $bytes += $size
+                    } catch {
+                        $failed++
+                        if (-not $firstError) { $firstError = $_.Exception.Message }
+                    }
                 }
-                if (-not (Test-WingetDownloadDirectory $directory)) { break }
-                $size = $file.Length
-                Remove-Item -LiteralPath $file.FullName -ErrorAction Stop
-                $count++
-                $bytes += $size
             }
         }
-        Write-Host "  WinGet download cleanup removed $count stale files ($bytes bytes)."
     } catch {
+        Write-Host "  WinGet download cleanup removed $count stale files ($bytes bytes)."
         Write-Host "  [WARNING] WinGet download cleanup was incomplete: $($_.Exception.Message)"
+        return
+    }
+    Write-Host "  WinGet download cleanup removed $count stale files ($bytes bytes)."
+    if ($deferred) { Write-Host '  Remaining WinGet download cleanup deferred while Windows Package Manager is running.' }
+    if ($failed) {
+        Write-Host "  [WARNING] WinGet download cleanup could not remove $failed stale files. First error: $firstError"
     }
 }
 

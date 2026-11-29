@@ -28,7 +28,7 @@ class PackageCleanupTests(unittest.TestCase):
         self.cache = self.home / "pkg"
         self.cache.mkdir()
         self.lock = self.home / "db.lck"
-        self.candidates = []
+        self.sorted_names = None
         self.installed = ""
         self.error = ""
         stack.enter_context(patch.object(cleanup, "PACKAGE_CACHE", self.cache))
@@ -36,7 +36,7 @@ class PackageCleanupTests(unittest.TestCase):
         self.available = stack.enter_context(patch.object(cleanup, "_cache_available", return_value=True))
         stack.enter_context(patch.object(cleanup.os, "geteuid", return_value=0))
         stack.enter_context(patch.object(cleanup, "is_dry_run", return_value=False))
-        self.run = stack.enter_context(patch.object(cleanup, "run", side_effect=self.command))
+        self.run = stack.enter_context(patch.object(cleanup, "run", return_value=SimpleNamespace(returncode=0)))
         self.capture = stack.enter_context(patch.object(cleanup, "run_captured", side_effect=self.command))
         actual_lstat = Path.lstat
 
@@ -49,23 +49,23 @@ class PackageCleanupTests(unittest.TestCase):
 
         stack.enter_context(patch.object(Path, "lstat", root_owned))
 
-    def archive(self, name, *, age=40):
+    def archive(self, name, *, age=40, surplus=True):
         path = self.cache / name
         path.write_text("archive fixture")
         timestamp = time.time() - age * 86400
         os.utime(path, (timestamp, timestamp))
-        self.candidates.append(path)
+        if surplus and (match := cleanup._ARCHIVE.fullmatch(name)):
+            package, _, _, architecture = match[1].rsplit("-", 3)
+            for newer in ("9900", "9901"):
+                (self.cache / f"{package}-{newer}-1-{architecture}.pkg.tar.zst").touch()
         return path
 
     def command(self, argv, **kwargs):
         if argv[0] == "/usr/bin/pacman":
             return subprocess.CompletedProcess(argv, 0, self.installed, "")
-        if not self.candidates:
-            output = "==> no candidate packages found for pruning\n"
-        else:
-            output = "==> Candidate packages:\n" + "\0".join(str(path) for path in self.candidates)
-            output += f"\0\n==> finished dry run: {len(self.candidates)} candidates (disk space saved: 1 MiB)\n"
-        return subprocess.CompletedProcess(argv, 0, output, self.error)
+        names = kwargs["input_data"].decode("ascii").rstrip("\0").split("\0")
+        ordered = sorted(names, reverse=True) if self.sorted_names is None else self.sorted_names
+        return subprocess.CompletedProcess(argv, 0, "\0".join(ordered) + "\0", self.error)
 
     def test_removes_only_old_completed_surplus_archives_and_their_signatures(self):
         old = self.archive("example-1.0-1-x86_64.pkg.tar.zst", age=15)
@@ -83,11 +83,20 @@ class PackageCleanupTests(unittest.TestCase):
         self.assertFalse(signature.exists())
         for path in (recent, partial, installed, active, unrelated):
             self.assertTrue(path.exists())
-        command = self.capture.call_args_list[0].args[0]
-        self.assertIn("--dryrun", command)
-        self.assertNotIn("--remove", command)
-        self.assertNotIn("--min-mtime", command)
-        self.assertEqual(command[-2:], ["--keep", "2"])
+        sorter = self.capture.call_args_list[0]
+        self.assertEqual(sorter.args[0], [cleanup.PACSORT, "--files", "--reverse", "--null"])
+        self.assertNotIn(partial.name.encode(), sorter.kwargs["input_data"])
+
+    def test_retains_two_distinct_complete_versions_per_architecture(self):
+        old = self.archive("example-1.0-1-x86_64.pkg.tar.zst", surplus=False)
+        retained = [self.archive(name, surplus=False) for name in (
+            "example-2.0-1-x86_64.pkg.tar.zst", "example-3.0-1-x86_64.pkg.tar.zst",
+            "example-3.0-1-x86_64.pkg.tar.xz", "example-4.0-1-x86_64.pkg.tar.zst.part",
+            "example-5.0-1-x86_64.pkg.tar.zst.part", "example-1.0-1-aarch64.pkg.tar.zst",
+        )]
+        self.assertEqual(cleanup.prune_package_cache(dry_run=False), 1)
+        self.assertFalse(old.exists())
+        self.assertTrue(all(path.exists() for path in retained))
 
     def test_preview_never_deletes_or_requests_sudo(self):
         old = self.archive("example-1.0-1-x86_64.pkg.tar.zst")
@@ -97,7 +106,8 @@ class PackageCleanupTests(unittest.TestCase):
         self.run.assert_not_called()
 
     def test_pressure_retains_recent_and_installed_versions_and_stops_at_target(self):
-        old = self.archive("example-1.0-1-x86_64.pkg.tar.zst", age=10)
+        old = self.archive("example-1.0-1-x86_64.pkg.tar.zst", age=10, surplus=False)
+        retained = self.archive("example-2.0-1-x86_64.pkg.tar.zst", age=10, surplus=False)
         signature = self.archive(old.name + ".sig", age=10)
         later = self.archive("second-1.0-1-x86_64.pkg.tar.zst", age=10)
         recent = self.archive("recent-1.0-1-x86_64.pkg.tar.zst", age=2)
@@ -107,8 +117,7 @@ class PackageCleanupTests(unittest.TestCase):
             self.assertEqual(cleanup.prune_package_cache(dry_run=False, pressure=True), 2)
         self.assertFalse(old.exists())
         self.assertFalse(signature.exists())
-        self.assertTrue(all(path.exists() for path in (later, recent, installed)))
-        self.assertEqual(self.capture.call_args_list[0].args[0][-2:], ["--keep", "1"])
+        self.assertTrue(all(path.exists() for path in (later, recent, installed, retained)))
 
     def test_pressure_threshold_uses_available_bytes_and_inodes(self):
         for free, inodes, supported, expected in ((2 * 1024**3, 10000, True, False),
@@ -177,10 +186,11 @@ class PackageCleanupTests(unittest.TestCase):
         self.assertTrue(old.exists())
         self.assertTrue(signature.exists())
 
-    def test_nested_or_outside_candidate_stops_before_removing_any_files(self):
+    def test_sorter_cannot_add_an_uninventoried_path(self):
         old = self.archive("example-1.0-1-x86_64.pkg.tar.zst")
-        self.candidates.append(self.cache / "download-private/example-0.1-1-x86_64.pkg.tar.zst")
-        with self.assertRaisesRegex(RuntimeError, "outside"):
+        self.sorted_names = [path.name for path in self.cache.iterdir()]
+        self.sorted_names[-1] = "download-private/example-0.1-1-x86_64.pkg.tar.zst"
+        with self.assertRaisesRegex(RuntimeError, "Unrecognized pacsort inventory"):
             cleanup.prune_package_cache(dry_run=False)
         self.assertTrue(old.exists())
 
@@ -189,8 +199,8 @@ class PackageCleanupTests(unittest.TestCase):
         target.write_text("keep")
         link = self.cache / "example-1.0-1-x86_64.pkg.tar.zst"
         link.symlink_to(target)
-        self.candidates.append(link)
         self.assertEqual(cleanup.prune_package_cache(dry_run=False), 0)
+        self.archive("example-0.9-1-x86_64.pkg.tar.zst")
         self.capture.side_effect = None
         self.capture.return_value = subprocess.CompletedProcess([], 0, "unknown format", "")
         with self.assertRaisesRegex(RuntimeError, "Unrecognized"):
