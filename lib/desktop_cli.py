@@ -36,6 +36,7 @@ def add_desktop_subparser(subparsers: argparse._SubParsersAction) -> None:
     preflight = commands.add_parser("preflight", help="Read-only compact manifest/provenance/status bundle with explicit gaps")
     preflight.add_argument("--repository", default=".")
     preflight.add_argument("--managed-source")
+    preflight.add_argument("--expect-revision", help="Compare source to a full Basaltwater commit ID")
     preflight.add_argument("--instruction", action="append", default=[], help="Relevant required file; repeat up to 16, return retrievable range checklist")
     preflight.add_argument("--output", help="New private evidence directory outside Git")
     instructions = commands.add_parser("instructions", help="Read at most 4000 Unicode characters with explicit remaining ranges")
@@ -373,7 +374,8 @@ def run_desktop_command(args: argparse.Namespace) -> int:
         elif command == "preflight":
             from desktop.preflight import preflight
             result = preflight(args.repository, backend=backend, native=backend is not runtime,
-                               managed_source=args.managed_source, instructions=args.instruction, output=args.output)
+                               managed_source=args.managed_source, expected_revision=args.expect_revision,
+                               instructions=args.instruction, output=args.output)
         elif command == "instructions":
             from desktop.preflight import instruction_page
             result = instruction_page(args.path, start=args.start, characters=args.characters, sha256=args.sha256)

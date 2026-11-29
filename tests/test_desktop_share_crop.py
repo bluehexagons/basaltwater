@@ -12,9 +12,10 @@ import shutil
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
 
-from desktop import evidence_media, png_regions
+from desktop import evidence, evidence_media, png_regions
 from lib import desktop_cli
 
 
@@ -60,6 +61,31 @@ class ShareCropTest(unittest.TestCase):
         self.assertNotIn("source.png", report)
         for file in moved.iterdir():
             self.assertNotIn(str(self.root).encode(), file.read_bytes())
+
+    def test_closeout_verifies_moved_reviewed_crop_and_counts_paired_sources(self):
+        output = self.root / "share"
+        evidence_media.export_reviewed(self.literal["artifact"], str(output), "QA reviewer", crop_only=True)
+        moved = output.rename(self.root / "received")
+        manifest = str(moved / "manifest.json")
+        self.enterContext(patch.object(evidence, "_directory", return_value=self.root))
+        with patch.object(evidence, "revision", return_value={}):
+            recorder = evidence.Recorder(str(self.root), "g")
+        first = evidence.closeout(str(recorder.path), extras=[], derivatives=[manifest],
+                                  output=str(self.root / "reviewed-closeout"))
+        self.assertEqual((first["counts"]["source_copies"], first["counts"]["derived_media"]), (0, 1))
+        receipt = json.loads(Path(first["artifact"]).read_text())
+        image = moved / "crop.png"
+        self.assertEqual(receipt["derivatives"][0]["media"],
+                         [{"path": str(image), "role": "derivative", "state": "verified",
+                           "sha256": hashlib.sha256(image.read_bytes()).hexdigest()}])
+        image.write_bytes(image.read_bytes() + b"x")
+        second = evidence.closeout(str(recorder.path), extras=[], derivatives=[self.literal["artifact"], manifest],
+                                   output=str(self.root / "mixed-closeout"))
+        self.assertEqual((second["counts"]["source_copies"], second["counts"]["derived_media"]), (1, 2))
+        receipt = json.loads(Path(second["artifact"]).read_text())
+        self.assertEqual([[row["state"] for row in bundle["media"]] for bundle in receipt["derivatives"]],
+                         [["verified", "verified"], ["mismatched"]])
+        self.assertEqual({item.name for item in moved.iterdir()}, {"crop.png", "report.md", "manifest.json"})
 
     def test_rejects_tampering_private_caption_and_embedded_png_text(self):
         manifest_path = Path(self.literal["artifact"])

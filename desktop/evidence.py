@@ -325,11 +325,15 @@ def closeout(path: str, *, extras: list[str], derivatives: list[str], output: st
         validate_filesystem_path(name, must_exist=True)
         manifest = read_json_file(name, max_bytes=65536)
         kind = manifest.get("kind") if isinstance(manifest, dict) else None
-        names = ("source.png", "crop.png") if kind == "literal-crop" else None
-        if names is None:
-            raise ValueError("Expected a literal-crop manifest; optional audio remains separate")
+        if kind == "literal-crop":
+            entries = (("source", "source.png"), ("derivative", "crop.png"))
+        elif (kind == "reviewed-crop" and type(manifest.get("schema_version")) is int
+              and manifest["schema_version"] == 1 and manifest.get("review") == "operator-reviewed"):
+            entries = (("derivative", "crop.png"),)
+        else:
+            raise ValueError("Expected a literal-crop or reviewed-crop manifest; optional audio remains separate")
         media = []
-        for key, filename in zip(("source", "derivative"), names):
+        for key, filename in entries:
             entry = manifest.get(key)
             if not isinstance(entry, dict) or entry.get("artifact") != filename:
                 raise ValueError("Invalid derivative media reference")
@@ -364,7 +368,8 @@ def closeout(path: str, *, extras: list[str], derivatives: list[str], output: st
                           "image_less_events": checked["counts"]["image_less"],
                           "extra_png_paths": sum(not row.get("already_recorded", False) for row in extra_rows),
                           "derivative_bundles": len(derived_rows),
-                          "source_copies": len(derived_rows), "derived_media": len(derived_rows)},
+                          "source_copies": sum(row["kind"] == "literal-crop" for row in derived_rows),
+                          "derived_media": len(derived_rows)},
                "resource_state": "selected-identities-only" if resources else "not-observed; finalization snapshots do not prove current process exit",
                "limit": "No media moved/deleted, process stopped, game outcome or normal exit inferred. Inspect exact live process/start identities separately."}
     folder = new_bundle(output)

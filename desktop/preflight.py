@@ -5,11 +5,15 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import re
 import stat
 
 from desktop.qa_artifacts import new_bundle, stamp
 from lib.atomic_io import write_json_atomic
+from lib.installation_info import _source_drift
 from lib.validation import validate_filesystem_path
+
+_FULL_REVISION = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
 def instruction_page(path: str, *, start: int = 0, characters: int = 4000, sha256: str | None = None) -> dict:
@@ -48,14 +52,26 @@ def instruction_page(path: str, *, start: int = 0, characters: int = 4000, sha25
             "model_comprehension": "unknown"}
 
 
+def _expected_revision_check(expected: str, source: object) -> dict:
+    commit = source.get("commit") if isinstance(source, dict) else None
+    if not isinstance(commit, str) or not _FULL_REVISION.fullmatch(commit):
+        return {"state": "unavailable", "commit": None}
+    drift = _source_drift({"commit": expected, "dirty": False}, source)
+    return {"state": "mismatched" if drift is True else "observed" if drift is False else "unavailable",
+            "commit": commit}
+
+
 def preflight(repository: str, *, backend, native: bool, managed_source: str | None = None,
-              instructions: list[str] | None = None, output: str | None = None) -> dict:
+              expected_revision: str | None = None, instructions: list[str] | None = None,
+              output: str | None = None) -> dict:
     """Summarize existing observations; never capture, start or alter permission."""
     from lib.agent_environment import inspect_environment, scoped_environment
 
     paths = instructions or []
     if len(paths) > 16:
         raise ValueError("Select at most 16 relevant instruction files")
+    if expected_revision is not None and not _FULL_REVISION.fullmatch(expected_revision):
+        raise ValueError("--expect-revision requires a full 40- or 64-character lowercase Git commit ID")
     checks, raw = {}, {"created": stamp()}
     try:
         capabilities = ["installation", "desktop", "skills"]
@@ -86,6 +102,7 @@ def preflight(repository: str, *, backend, native: bool, managed_source: str | N
                                     "value": power["state"], "observed_at": power["observed_at"]}
         if power.get("reason"):
             checks["display_power"]["detail"] = power["reason"]
+    native_source = None
     try:
         current = backend.status()
         raw["desktop_status"] = current
@@ -95,23 +112,30 @@ def preflight(repository: str, *, backend, native: bool, managed_source: str | N
         checks["capture"] = {"state": "observed" if current.get("state") == "running" and current.get("observation_id") else "unavailable",
                              "freshness": current.get("capture_freshness"), "observation_id": current.get("observation_id")}
         if native:
-            from lib.installation_info import _source_drift
             startup = current.get("worker_provenance") or {}
             source = (startup.get("source") if isinstance(startup, dict)
                       and type(startup.get("schema_version")) is int and startup["schema_version"] == 1
                       and startup.get("evidence_source") in ("running-git", "refresh-receipt", "setup-receipt", "unrecorded") else None)
-            for name, left in (("managed_native_worker", context.get("managed")),
-                               ("invoked_native_worker", context.get("invoked"))):
-                drift = _source_drift(left, source)
-                checks[name] = {"state": "mismatched" if drift is True else "observed" if drift is False else "unavailable",
-                                "detail": "Worker startup source comparison; loaded code is not immutable attestation"}
-        if native and (current.get("state") != "running" or current.get("helper_running") is not True):
-            for name in ("managed_native_worker", "invoked_native_worker"):
-                checks[name] = {"state": "unavailable", "detail": "Worker is not running; retained startup receipt is historical"}
+            if current.get("state") == "running" and current.get("helper_running") is True:
+                native_source = source
+                for name, left in (("managed_native_worker", context.get("managed")),
+                                   ("invoked_native_worker", context.get("invoked"))):
+                    drift = _source_drift(left, source)
+                    checks[name] = {"state": "mismatched" if drift is True else "observed" if drift is False else "unavailable",
+                                    "detail": "Worker startup source comparison; loaded code is not immutable attestation"}
+            else:
+                for name in ("managed_native_worker", "invoked_native_worker"):
+                    checks[name] = {"state": "unavailable", "detail": "Worker is not running; retained startup receipt is historical"}
     except (OSError, ValueError, RuntimeError) as exc:
         raw["desktop_error"] = str(exc)
         for name in ("helper", "human_control", "capture", "managed_native_worker", "invoked_native_worker"):
             checks[name] = {"state": "unavailable", "detail": str(exc)[:300]}
+    if expected_revision is not None:
+        raw["expected_revision"] = expected_revision
+        for name in ("invoked", "managed"):
+            checks[f"expected_{name}_revision"] = _expected_revision_check(expected_revision, context.get(name))
+        if native:
+            checks["expected_native_worker_revision"] = _expected_revision_check(expected_revision, native_source)
     raw["instructions"] = []
     for path in paths:
         try:
@@ -123,5 +147,6 @@ def preflight(repository: str, *, backend, native: bool, managed_source: str | N
     folder = new_bundle(output)
     write_json_atomic(str(folder / "preflight.json"), {**raw, "checks": checks}, mode=0o600)
     return {"artifact": str(folder / "preflight.json"), "checks": checks,
+            **({"expected_revision": expected_revision} if expected_revision is not None else {}),
             "instructions": raw["instructions"], "aggregate_readiness": "not-asserted",
             "limit": "Point-in-time discovery only; no capture/input, instruction delivery or live qualification performed"}

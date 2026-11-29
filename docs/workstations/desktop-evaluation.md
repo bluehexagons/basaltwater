@@ -10,6 +10,7 @@ qualification, original clocks and normal process cleanup.
 
 ```bash
 basaltw desktop --native preflight --repository /absolute/project \
+  --expect-revision FULL_BASALTWATER_COMMIT_FROM_BRIEF \
   --instruction /absolute/skills/desktop/SKILL.md \
   --instruction /absolute/project/AGENTS.md --output /absolute/private/preflight --json
 basaltw desktop instructions /absolute/skills/desktop/SKILL.md --json
@@ -32,6 +33,14 @@ value marks the check unavailable. See the [playtest preflight recipe](playtest-
 for recovery before capture.
 
 Only clean, comparable source evidence can report an observed source match.
+For an evaluation pinned to one Basaltwater revision, pass its full Git commit
+ID with `--expect-revision`. Both the reply and the saved receipt include
+`expected_revision` and individual checks for the invoked CLI and managed
+installation, plus the running worker on native KDE. A different known commit
+is `mismatched`. Matching dirty source, unknown cleanliness, and missing
+source evidence are `unavailable`. A successful command exit means the receipt
+was saved. The pairwise comparisons still report whether local components agree
+with each other, which can hold when every component is behind the target.
 Missing worker startup evidence and stopped-worker receipts remain unavailable;
 the current on-disk HEAD cannot substitute for startup provenance. Matching
 startup metadata is not immutable loaded-code attestation. Delivered skill
@@ -246,11 +255,14 @@ basaltw desktop --native evidence closeout /absolute/private/recording-segment.j
 ```
 
 The new receipt inventories canonical recorded PNG paths, extra captures,
-literal crop/source copies and image-less failures separately. It uses existing
-verification and saves full private details. A saved receipt is not an aggregate
-cleanup success: inspect its verification, recording/finalization state, derivative
-media and resources. Missing/moved paths fail verification; bytes are never moved,
-deleted or repaired automatically. After a separately reviewed, hash-verified
+crop bundles and image-less failures separately. `--derived` accepts a literal
+crop or a reviewed `--crop-only` export. The latter verifies `crop.png` against
+its manifest even after the whole bundle moves to a new private location.
+`counts.source_copies` counts the source references in paired exports.
+Verification details stay in the private receipt. Inspect verification,
+recording and finalization state, derivative media and resources before treating
+closeout as complete. Verification checks recorded captures at their original
+paths. After a separately reviewed, hash-verified
 restoration of the original path, `--previous` links the later check to the
 original failed receipt without editing either receipt or the journal. No old
 uncertain/image-less event is erased by a later successful check.
@@ -264,9 +276,10 @@ or ownership-uncertain resources remain outside the receipt's coverage. Preserve
 active matches. Closing shared launchers, Steam, T3 or the helper, force-killing,
 revoking grants and deleting referenced media are never default closeout actions.
 
-Reviewed crop exports now explicitly list included originals, derivatives and
-all files. The full `source.png` travels with `crop.png`; review both for privacy.
-Closeout does not export media. Optional audio/video inventory remains separate.
+Reviewed crop exports list included originals, derivatives and all files. The
+default export includes both `source.png` and `crop.png`. Use `--crop-only` to
+share the reviewed crop, caption and hash. Closeout verifies the PNG in place.
+Optional audio/video inventory remains separate.
 
 ## Compatibility and qualification
 
@@ -289,18 +302,19 @@ audio and video qualification remains separate.
 After saving active work, follow the existing [CachyOS refresh procedure](cachyos-refresh.md#upgrade-and-repeat-your-last-setup).
 `basaltw refresh --dry-run` previews the saved selection; `basaltw refresh` applies
 it and can reload T3 after setup. A development channel follows `main`; a pinned
-channel remains pinned. The unchanged `2.0.0rc1` version string cannot identify
-this batch: retain the exact source revisions from preflight.
+channel remains pinned. Keep the exact source revisions from preflight since
+multiple commits can share the same version string.
 
 At a safe desktop checkpoint after installation, inspect native status and its
 running-worker startup provenance. A stale running helper needs a normal, explicit
 stop/start before testing updated input behavior; this closes its portal session
 and may require renewed user consent. Do not restart during an active match or
-change human control merely to make a preflight look ready. Rerun the compact
-preflight into a NEW private directory, retrieve required instruction ranges,
-and preserve unavailable/mismatched checks for review. Confirm invoked, managed
-and running source separately. An observed startup match is still subject to
-the loaded-code limits above.
+change human control merely to make a preflight look ready. CLI-only changes
+take effect with the first invocation of the refreshed install. Rerun the
+compact preflight into a new private directory with the evaluation's
+`--expect-revision`, retrieve required instruction ranges, and preserve
+unavailable or mismatched checks for review. An observed startup match is still
+subject to the loaded-code limits above.
 
 Freeze the comparison condition only after that review and an independently
 authorized native pointer check in a disposable application. Start a new run

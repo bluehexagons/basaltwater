@@ -155,6 +155,53 @@ class DesktopHandoffCLITests(unittest.TestCase):
             probe.assert_not_called()
             request.assert_not_called()
 
+    def test_preflight_compares_each_source_to_the_evaluation_revision(self):
+        expected = "a" * 40
+        older = {"commit": "b" * 40, "dirty": False}
+        clean = {"commit": expected, "dirty": False}
+        dirty = {**clean, "dirty": True}
+        with patch("lib.agent_environment.inspect_environment") as inspect, \
+                patch("lib.agent_environment.scoped_environment", return_value={}), \
+                patch("desktop.display_power.display_power", return_value={"state": "on", "observed_at": "now"}), \
+                patch.object(native_session, "status") as status, \
+                patch.object(native_session, "request") as request, \
+                patch.object(session_runtime, "status", return_value=self.current):
+            for name, invoked, managed, worker, running, wanted in (
+                ("all-older", older, older, older, True, ("mismatched", "mismatched", "mismatched")),
+                ("clean", clean, clean, clean, True, ("observed", "observed", "observed")),
+                ("stopped", clean, dirty, clean, False, ("observed", "unavailable", "unavailable")),
+                ("debian", clean, dirty, None, False, ("observed", "unavailable")),
+            ):
+                with self.subTest(case=name):
+                    inspect.return_value = {"installation_context": {"invoked": invoked, "managed": managed,
+                                                                     "drift": {"invoked_managed": False}}}
+                    startup = {"schema_version": 1, "evidence_source": "running-git", "source": worker}
+                    status.return_value = {**self.current, "helper_running": running, "worker_provenance": startup,
+                                           "state": "running" if running else "stopped"}
+                    selector = () if name == "debian" else ("--native",)
+                    code, result = self.run_cli(*selector, "preflight", "--repository", str(self.home),
+                                                "--expect-revision", expected, "--output", str(self.home / name))
+                    self.assertEqual((code, result["expected_revision"], result["aggregate_readiness"]),
+                                     (0, expected, "not-asserted"))
+                    checks = result["checks"]
+                    if name == "all-older":
+                        for pair in ("invoked_managed", "managed_native_worker", "invoked_native_worker"):
+                            self.assertEqual(checks[pair]["state"], "observed")
+                    saved = json.loads(Path(result["artifact"]).read_text())
+                    self.assertEqual((saved["expected_revision"], saved["checks"]), (expected, checks))
+                    revision_checks = {"expected_invoked_revision": invoked["commit"],
+                                       "expected_managed_revision": managed["commit"]}
+                    if selector:
+                        revision_checks["expected_native_worker_revision"] = worker["commit"] if running else None
+                    self.assertEqual({key: row for key, row in checks.items() if key.startswith("expected_")},
+                                     {key: {"state": state, "commit": commit}
+                                      for (key, commit), state in zip(revision_checks.items(), wanted, strict=True)})
+            inspect.reset_mock()
+            code, result = self.run_cli("--native", "preflight", "--expect-revision", "a" * 41)
+            self.assertEqual((code, result["issue"]), (2, "invalid_input"))
+            inspect.assert_not_called()
+            request.assert_not_called()
+
     def test_instruction_continuation_preserves_page_size(self):
         source = self.home / "instructions.md"
         source.write_text("abcédefg", encoding="utf-8")

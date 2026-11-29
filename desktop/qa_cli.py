@@ -109,7 +109,7 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
     closeout.add_argument("--retention", nargs=2, action="append", default=[], metavar=("RECEIPT", "SHA256"),
                           help="Explicitly pinned wait receipt for intentional ring evictions; repeat up to 16")
     closeout.add_argument("--extra", action="append", default=[], help="Extra PNG capture outside the recorder; repeat up to 50")
-    closeout.add_argument("--derived", action="append", default=[], help="Literal crop manifest; repeat up to 16")
+    closeout.add_argument("--derived", action="append", default=[], help="Literal or reviewed crop-only manifest; repeat up to 16")
     closeout.add_argument("--previous", help="Prior closeout.json for the SAME recording; different recording segments belong in evidence run checkpoint --artifact")
     closeout.add_argument("--process", nargs=2, action="append", default=[], metavar=("PID", "START_TICKS"),
                           help="Read-only exact process identity check; never claims normal exit or stops an active match")
