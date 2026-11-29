@@ -30,6 +30,12 @@ removing the directory.
 Managed terminal-agent installs and updates set their child processes'
 `TMPDIR` to `/var/tmp` for vendor download and extraction scratch.
 
+On Linux, `make artifact-check` uses a private `basaltw-wheel-*` directory
+under `/var/tmp` by default or under an explicit `TMPDIR`. The source copy,
+wheel, build and installation scratch, logs and test environment are scoped
+to that directory and removed on exit. If interrupted by a hard kill,
+confirm the build and its children have stopped before removing leftovers.
+
 The installed-browser filtering check removes its disposable profile when it
 exits. It creates native profiles under `/var/tmp` and Flatpak profiles under
 the browser's cache. After a hard kill, confirm that the browser using the

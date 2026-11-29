@@ -124,7 +124,7 @@ SOURCE_COPY_IGNORE = shutil.ignore_patterns(
 
 def _run_quietly(command: list[str], *, cwd: Path, env: dict[str, str] | None = None) -> None:
     """Keep successful build/install chatter out of check output; replay failures."""
-    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as output:
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace", dir=cwd) as output:
         try:
             subprocess.run(command, check=True, cwd=cwd, env=env,
                            stdout=output, stderr=subprocess.STDOUT)
@@ -137,6 +137,9 @@ def _run_quietly(command: list[str], *, cwd: Path, env: dict[str, str] | None = 
 def _build_wheel(output_dir: Path) -> Path:
     source_dir = output_dir.parent / "source"
     shutil.copytree(ROOT, source_dir, ignore=SOURCE_COPY_IGNORE, symlinks=True)
+    environment = os.environ.copy()
+    if sys.platform == "linux":
+        environment["TMPDIR"] = str(output_dir.parent)
     _run_quietly(
         [
             sys.executable,
@@ -148,6 +151,7 @@ def _build_wheel(output_dir: Path) -> Path:
             str(source_dir),
         ],
         cwd=source_dir,
+        env=environment,
     )
     wheels = list(output_dir.glob("*.whl"))
     if len(wheels) != 1:
@@ -327,6 +331,8 @@ def _smoke_installed_wheel(
     environment = os.environ.copy()
     environment.pop("PYTHONPATH", None)
     environment.pop("PYTHONHOME", None)
+    if sys.platform == "linux":
+        environment["TMPDIR"] = str(work_dir)
     _run_quietly(
         [str(pip), "install", "--no-deps", str(wheel)],
         cwd=work_dir,
@@ -415,8 +421,9 @@ def main() -> int:
     )
 
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="basaltw-wheel-") as temp_dir:
-        work_dir = Path(temp_dir)
+    scratch = (os.environ.get("TMPDIR") or "/var/tmp") if sys.platform == "linux" else None
+    with tempfile.TemporaryDirectory(prefix="basaltw-wheel-", dir=scratch) as temp_dir:
+        work_dir = Path(temp_dir).resolve()
         wheel = args.wheel.resolve() if args.wheel else _build_wheel(work_dir / "dist")
         if not wheel.is_file():
             parser.error(f"wheel does not exist: {wheel}")

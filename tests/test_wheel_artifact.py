@@ -7,6 +7,7 @@ import os
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -121,6 +122,8 @@ class WheelArtifactTest(unittest.TestCase):
                 nonlocal observed_source
                 observed_source = Path(command[-1])
                 self.assertEqual(Path(str(kwargs["cwd"])), observed_source)
+                if sys.platform == "linux":
+                    self.assertEqual(kwargs["env"]["TMPDIR"], str(work))
                 output_dir = Path(command[command.index("--outdir") + 1])
                 output_dir.mkdir(parents=True)
                 self._write_wheel(output_dir / "basaltwater.whl")
@@ -139,6 +142,26 @@ class WheelArtifactTest(unittest.TestCase):
             self.assertFalse((observed_source / "common" / "__pycache__").exists())
             self.assertEqual(list(observed_source.glob(".coverage*")), [observed_source / ".coveragerc"])
             self.assertNotEqual(os.path.realpath(observed_source), os.path.realpath(root))
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux wheel scratch default")
+    def test_main_uses_and_cleans_scoped_linux_scratch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            wheel = root / "basaltwater.whl"
+            self._write_wheel(wheel)
+            for override in ("", str(root)):
+                with self.subTest(override=override):
+                    expected = override or "/var/tmp"
+                    with (
+                        patch.dict(os.environ, {"TMPDIR": override}),
+                        patch.object(sys, "argv", ["check_wheel_artifact", str(wheel)]),
+                        patch.object(check_wheel_artifact, "_smoke_installed_wheel") as smoke,
+                        patch.object(tempfile, "TemporaryDirectory", wraps=tempfile.TemporaryDirectory) as scratch,
+                        redirect_stdout(io.StringIO()),
+                    ):
+                        self.assertEqual(check_wheel_artifact.main(), 0)
+                    scratch.assert_called_once_with(prefix="basaltw-wheel-", dir=expected)
+                    self.assertFalse(smoke.call_args.args[1].exists())
 
 
 if __name__ == "__main__":
