@@ -40,6 +40,13 @@ Inspect its individual checks. Add every other required file to this selection
 Keep additional preflight manifests if the assignment requires more files.
 Omit `--native` for Debian; qualify its actual backend independently.
 
+Native preflight samples `checks.display_power` independently of the helper,
+including when it is stopped. The sample covers outputs reported by KDE. If
+the display is asleep and `checks.human_control.value` is `enabled`, use
+`basaltw desktop --native wake`. Start the helper if needed, then inspect a
+fresh capture before input. If the power check is unavailable, inspect the
+local KDE session. [Sleeping displays](../../common/agent_skills/basaltwater-cachyos-desktop/references/native-control.md#sleeping-displays)
+
 Start with one page per reply. `desktop instructions` returns at most 4000
 Unicode characters per call. Batch pages once their combined output fits the
 outer tool's measured budget. End each displayed body with its page number,
@@ -183,6 +190,12 @@ stopped. Link the recovered frame alongside the retained receipt in the same
 ledger. Inspect that fresh frame for the action's effect and current phase
 before continuing the original match. Record a routine context rollover as a
 separate checkpoint.
+
+Apply the same recovery during launcher or settings cleanup. If normal Quit
+and exit checks are already recorded, retain those receipts. Inspect the
+current launcher and affected settings against the saved baseline, record any
+restoration already visible, and continue from the first unfinished cleanup
+step. Finalize and verify each retained recorder segment under the original run.
 
 The controller first records outcome/partial state, observed findings with
 evidence IDs and uncertainty, actual route/settings, coverage gaps and timing.

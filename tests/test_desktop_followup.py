@@ -6,7 +6,9 @@ import argparse
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -111,6 +113,45 @@ class DesktopHandoffCLITests(unittest.TestCase):
         with redirect_stdout(out := StringIO()):
             status = desktop_cli.run_desktop_command(self.parser.parse_args(["desktop", *argv]))
         return status, json.loads(out.getvalue())
+
+    def test_preflight_reports_power_independently_of_helper_state(self):
+        stopped = {"state": "stopped", "helper_running": False, "agent_control": "enabled"}
+        with patch("lib.agent_environment.inspect_environment", return_value={}), \
+                patch("lib.agent_environment.scoped_environment", return_value={}), \
+                patch.object(native_session, "status", return_value=stopped), \
+                patch.object(native_session, "request") as request, \
+                patch.object(session_runtime, "status", return_value=stopped), \
+                patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-0"}), \
+                patch("desktop.display_power.run_captured") as probe:
+            read_argv = ["/usr/bin/kscreen-doctor", "--dpms", "show"]
+            probe.return_value = subprocess.CompletedProcess(read_argv, 0, "dpms mode for screen DP-1: off\n", "")
+            code, result = self.run_cli("--native", "preflight", "--repository", str(self.home),
+                                        "--output", str(self.home / "asleep"))
+            self.assertEqual(code, 0)
+            checks = result["checks"]
+            self.assertEqual(checks["helper"]["value"], "stopped")
+            self.assertEqual(checks["display_power"]["state"], "observed")
+            self.assertEqual(checks["display_power"]["value"], "off")
+            saved = json.loads(Path(result["artifact"]).read_text())
+            self.assertEqual(saved["display_power"]["observed_at"], checks["display_power"]["observed_at"])
+            self.assertEqual(saved["display_power"]["outputs"], [{"name": "DP-1", "power": "off"}])
+            self.assertEqual(probe.call_args.args[0], read_argv)
+
+            probe.side_effect = subprocess.TimeoutExpired(read_argv, 3)
+            code, result = self.run_cli("--native", "preflight", "--repository", str(self.home),
+                                        "--output", str(self.home / "unavailable"))
+            self.assertEqual(code, 0)
+            self.assertEqual(result["checks"]["display_power"]["state"], "unavailable")
+            self.assertEqual(result["checks"]["display_power"]["value"], "unknown")
+            self.assertEqual(result["checks"]["helper"]["value"], "stopped")
+
+            probe.reset_mock()
+            code, result = self.run_cli("preflight", "--repository", str(self.home),
+                                        "--output", str(self.home / "debian"))
+            self.assertEqual(code, 0)
+            self.assertNotIn("display_power", result["checks"])
+            probe.assert_not_called()
+            request.assert_not_called()
 
     def test_instruction_continuation_preserves_page_size(self):
         source = self.home / "instructions.md"

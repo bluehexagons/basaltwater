@@ -25,6 +25,12 @@ private `preflight.json`; checks individually report `observed`, `unavailable`,
 observed helper state of `stopped` or control state of `human-override` is an
 observation, not permission to proceed. Inspect capture freshness separately.
 
+On native KDE, `checks.display_power` reports a timestamped `on`, `off`,
+`mixed`, or `unknown` value independently of helper status. The private
+`display_power` record includes the outputs reported by KDE. An `unknown`
+value marks the check unavailable. See the [playtest preflight recipe](playtest-preparation.md#bound-the-reading-before-launch)
+for recovery before capture.
+
 Only clean, comparable source evidence can report an observed source match.
 Missing worker startup evidence and stopped-worker receipts remain unavailable;
 the current on-disk HEAD cannot substitute for startup provenance. Matching

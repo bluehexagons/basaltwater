@@ -77,6 +77,15 @@ def preflight(repository: str, *, backend, native: bool, managed_source: str | N
     checks["delivered_skills"] = {"state": "mismatched" if any(s.get("drift") is True for s in skills) else
         "observed" if skills and all(s.get("drift") is False for s in skills) else "unavailable",
         "count": len(skills), "unknown_count": sum(s.get("drift") is None for s in skills)}
+    if native:
+        from desktop.display_power import display_power
+
+        power = display_power()
+        raw["display_power"] = power
+        checks["display_power"] = {"state": "unavailable" if power["state"] == "unknown" else "observed",
+                                    "value": power["state"], "observed_at": power["observed_at"]}
+        if power.get("reason"):
+            checks["display_power"]["detail"] = power["reason"]
     try:
         current = backend.status()
         raw["desktop_status"] = current
