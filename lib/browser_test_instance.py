@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import ExitStack, closing
 import http.client
 import os
 from pathlib import Path
@@ -19,11 +19,16 @@ from urllib.parse import urlsplit
 
 from lib.agent_probe import run_probe
 from lib.local_http import open_loopback
+from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.tool_results import success, write_result
 from lib.validation import validate_filesystem_path, validate_network_port, validate_no_control_characters
 
 
 _PODMAN_CUTOFF_GRACE_SECONDS = 30
+
+
+class _InstanceCleanupError(RuntimeError):
+    """Cleanup stopped before Podman resources could be confirmed gone."""
 
 
 def add_test_instance_parser(commands: argparse._SubParsersAction) -> None:
@@ -145,14 +150,23 @@ def _run_instance(args: argparse.Namespace, podman: list[str], data: Path) -> in
     finally:
         # A timed-out start can still have created the container. Remove by
         # our unique name and tear down the network only after it is gone.
-        if start_attempted:
-            _podman(podman, ["rm", "--force", "--ignore", name], f"Cleanup of container {name}")
-        # A failed network create may also have committed before Podman exited.
-        if network_created or _podman(
-            podman, ["network", "ls", "--filter", f"name=^{name}$", "--format", "{{.Name}}"],
-            f"Lookup of test network {name}",
-        ) == name:
-            _podman(podman, ["network", "rm", name], f"Cleanup of network {name}")
+        operation_error = sys.exception()
+        try:
+            if start_attempted:
+                _podman(podman, ["rm", "--force", "--ignore", name], f"Cleanup of container {name}")
+            # A failed network create may also have committed before Podman exited.
+            if network_created or _podman(
+                podman, ["network", "ls", "--filter", f"name=^{name}$", "--format", "{{.Name}}"],
+                f"Lookup of test network {name}",
+            ) == name:
+                _podman(podman, ["network", "rm", name], f"Cleanup of network {name}")
+        except (OSError, RuntimeError, ValueError, KeyboardInterrupt) as exc:
+            detail = str(exc) or "interrupted"
+            original = f"Test instance failed ({operation_error}). " if operation_error and str(operation_error) else ""
+            raise _InstanceCleanupError(
+                f"{original}Test instance cleanup incomplete ({detail}). "
+                f"Remove {data} after confirming the container and network {name} are gone."
+            ) from exc
 
 
 def run_test_instance(args: argparse.Namespace) -> int:
@@ -182,12 +196,18 @@ def run_test_instance(args: argparse.Namespace) -> int:
             raise RuntimeError("Podman did not confirm rootless mode")
         previous_handler = signal.signal(signal.SIGTERM, _terminate)
         try:
-            with tempfile.TemporaryDirectory(prefix="bw-test-", dir="/var/tmp") as directory:
-                data = Path(directory)
+            with ExitStack() as staging:
+                data = Path(tempfile.mkdtemp(prefix="bw-test-", dir=DEFAULT_SETUP_TMPDIR))
+                staging.callback(shutil.rmtree, data)
                 print(f"Preparing test instance {data.name}", file=sys.stderr, flush=True)
                 if args.sqlite_snapshot:
                     _copy_snapshot(args.sqlite_snapshot, data / "fixture.sqlite3")
-                return _run_instance(args, podman, data)
+                try:
+                    return _run_instance(args, podman, data)
+                except _InstanceCleanupError:
+                    # The container may still have the fixture mounted.
+                    staging.pop_all()
+                    raise
         finally:
             signal.signal(signal.SIGTERM, previous_handler)
     except KeyboardInterrupt:
