@@ -3,21 +3,22 @@ from __future__ import annotations
 import json
 import base64
 import os
-import shutil
 import sys
 import tempfile
 from typing import Any, Optional
 
 from lib.config import SetupConfig
 from lib.command_display import redacted_setup_parts
+from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.setup_common import copy_project_files, create_tar_from_dir
 from lib.remote_utils import CommandTimeoutError, run
 from lib.ssh_utils import build_ssh_command as _build_ssh_command, shell_join, ssh_batch_mode, ssh_process_timeout
 
 REMOTE_BASALTWATER_PATH = "/opt/basaltwater/basaltwater.py"
-REMOTE_RECONSTRUCT_SCRIPT = '''set -eu
+REMOTE_RECONSTRUCT_STAGE = f"{DEFAULT_SETUP_TMPDIR}/basaltwater-recall"
+REMOTE_RECONSTRUCT_SCRIPT = f'''set -eu
 umask 077
-recall_stage=$(mktemp -d /tmp/basaltwater-recall.XXXXXXXX)
+recall_stage=$(mktemp -d {REMOTE_RECONSTRUCT_STAGE}.XXXXXXXX)
 trap 'rm -rf -- "$recall_stage"' EXIT
 trap 'exit 1' HUP INT TERM
 base64 -d > "$recall_stage/source.tgz"
@@ -84,8 +85,7 @@ def reconstruct_remote_config(
             return None
         if check_result.returncode == 1:
             print("Note: remote tool missing; reconstructing from a temporary source directory...", file=sys.stderr)
-            build_dir = tempfile.mkdtemp(prefix="basaltwater_recall_")
-            try:
+            with tempfile.TemporaryDirectory(prefix="basaltwater_recall_", dir=DEFAULT_SETUP_TMPDIR) as build_dir:
                 copy_project_files(build_dir)
                 tar_data = create_tar_from_dir(build_dir)
                 result = run(
@@ -98,9 +98,6 @@ def reconstruct_remote_config(
                     check=False,
                     preserve_terminal=not batch_mode,
                 )
-            finally:
-                if os.path.exists(build_dir):
-                    shutil.rmtree(build_dir)
 
         else:
             result = run(
@@ -133,7 +130,9 @@ def reconstruct_remote_config(
             return config, extras
 
         if result.returncode in (124, 137):
-            print('Remote reconstruction timed out or was killed; inspect /tmp/basaltwater-recall.* for leftover temporary source', file=sys.stderr)
+            print("Remote reconstruction timed out or was killed", file=sys.stderr)
+            if check_result.returncode == 1:
+                print(f"Inspect {REMOTE_RECONSTRUCT_STAGE}.* for leftover temporary source", file=sys.stderr)
         else:
             print(f"Error running reconstruct command: {result.stderr}", file=sys.stderr)
     except (CommandTimeoutError, OSError, ValueError) as exc:

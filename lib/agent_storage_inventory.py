@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import pwd
 import re
-import shutil
 import stat
 import time
 
@@ -30,6 +29,9 @@ _ROOTS = (
     (".local/share/godot/export_templates", "godot-templates", "Preserve versions required by project toolchain locks and exports; these are installed templates, not redundant download archives."),
     (".local/share/basaltwater/t3code", "t3-launcher", "Managed T3 launcher dependencies; preserve active process/service references and use managed updates rather than deleting node_modules."),
     (".local/share/basaltwater/evidence", "development-evidence", "Review and curate project evidence with provenance before selecting removals; preserve milestone captures and verification records."),
+    (".local/state/basaltwater/development-artifacts", "development-artifacts", "Retained command logs and screenshot derivatives; review completed bundles and preserve active handoffs before removal."),
+    (".local/state/basaltwater/desktop-artifacts", "desktop-artifacts", "Review completed bundles and preserve observations, receipts and media referenced by run ledgers or reports."),
+    (".local/state/basaltwater/desktop-evidence", "desktop-recorders", "Preserve active recorders and completed evidence still needed by a run ledger or report."),
     (".local/state/basaltwater/playwright-mcp", "browser-evidence", "Browser captures can document project history; inspect retention and active browser output paths before curating exact old evidence."),
     (".local/share/Trash/files", "trash", "User-discarded files may still be valuable; review retention before permanently deleting selected old items."),
     (".codex/packages/standalone/releases", "codex-releases", "Preserve the active release and rollback; use managed retention, never delete the whole Codex directory."),
@@ -129,9 +131,14 @@ def _mounts() -> dict[str, str]:
     return mounts
 
 
-def _local(path: str, mounts: dict[str, str]) -> bool:
+def _mount_for(path: str, mounts: dict[str, str]) -> str | None:
     ancestors = [mount for mount in mounts if path == mount or path.startswith(mount.rstrip("/") + "/")]
-    return bool(ancestors) and mounts[max(ancestors, key=len)] in _LOCAL_TYPES
+    return max(ancestors, key=len, default=None)
+
+
+def _local(path: str, mounts: dict[str, str]) -> bool:
+    mount = _mount_for(path, mounts)
+    return mount is not None and mounts[mount] in _LOCAL_TYPES
 
 
 def _open_directory(path: str) -> int:
@@ -328,14 +335,25 @@ def inspect_storage(*, home: str | None = None, paths: list[str] | None = None,
         result["session_state"] = _session_state_files(home, mounts)
     targets = [(path, "selected", "Operator-selected path; inspect retention and active users before cleanup.") for path in dict.fromkeys(paths)] if paths else [
         (path if path.startswith("/") else os.path.join(home, path), category, caution) for path, category, caution in _ROOTS]
-    for path in dict.fromkeys(("/", home)):
-        if _local(path, mounts):
+    for path in dict.fromkeys(("/", home, "/tmp", "/var/tmp")):
+        mount = _mount_for(path, mounts)
+        if mount is None or mounts[mount] not in _LOCAL_TYPES:
+            continue
+        try:
+            descriptor = _open_directory(path)
             try:
-                usage, inodes = shutil.disk_usage(path), os.statvfs(path)
-                result["filesystems"].append({"path": path, "total_bytes": usage.total, "used_bytes": usage.used,
-                    "free_bytes": usage.free, "free_inodes": inodes.f_favail, "total_inodes": inodes.f_files})
-            except OSError:
+                usage = os.fstatvfs(descriptor)
+            finally:
+                os.close(descriptor)
+        except OSError:
+            if path in ("/", home):
                 result["issues"].append("filesystem_capacity_unavailable")
+            continue
+        result["filesystems"].append({"path": path, "mount": mount, "filesystem_type": mounts[mount],
+            "total_bytes": usage.f_blocks * usage.f_frsize,
+            "used_bytes": (usage.f_blocks - usage.f_bfree) * usage.f_frsize,
+            "free_bytes": usage.f_bavail * usage.f_frsize,
+            "free_inodes": usage.f_favail, "total_inodes": usage.f_files})
     now = time.time()
     for path, category, caution in targets:
         record = _scan(path, mounts, budget, entry_limit=max_entries if paths else min(max_entries, 50000), now=now)

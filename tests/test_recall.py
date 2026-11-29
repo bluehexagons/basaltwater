@@ -101,12 +101,14 @@ class TestReconstructRemoteConfig(unittest.TestCase):
 
     def test_reconstruct_uses_temporary_remote_source_when_tool_is_missing(self) -> None:
         reconstructed = {"install_python": True}
-        with tempfile.TemporaryDirectory() as temp_root, patch.object(recall.tempfile, "mkdtemp", return_value=os.path.join(temp_root, "build")), patch.object(recall, "copy_project_files") as copy_files, patch.object(recall, "create_tar_from_dir", return_value=b"tar data") as create_tar, patch.object(recall, "build_ssh_command", return_value=["ssh"]), patch.object(recall, "run", side_effect=[completed(1), completed(stdout=json.dumps(reconstructed))]) as run:
+        with tempfile.TemporaryDirectory() as temp_root, patch.object(recall.tempfile, "mkdtemp", return_value=os.path.join(temp_root, "build")) as allocate, patch.object(recall, "copy_project_files") as copy_files, patch.object(recall, "create_tar_from_dir", return_value=b"tar data") as create_tar, patch.object(recall, "build_ssh_command", return_value=["ssh"]), patch.object(recall, "run", side_effect=[completed(1), completed(stdout=json.dumps(reconstructed))]) as run:
             os.mkdir(os.path.join(temp_root, "build"))
             result = recall.reconstruct_remote_config("server", "remote")
+            self.assertFalse(os.path.exists(os.path.join(temp_root, "build")))
 
         self.assertIsNotNone(result)
         self.assertTrue(result[0].install_python)
+        allocate.assert_called_once_with(None, "basaltwater_recall_", "/var/tmp")
         copy_files.assert_called_once_with(os.path.join(temp_root, "build"))
         create_tar.assert_called_once_with(os.path.join(temp_root, "build"))
         self.assertEqual(run.call_count, 2)
@@ -115,7 +117,7 @@ class TestReconstructRemoteConfig(unittest.TestCase):
         self.assertEqual(invocation.kwargs['timeout'], 120)
         self.assertIn('timeout --kill-after=5s 60s', invocation.args[0][-1])
         self.assertNotIn('/opt/basaltwater', invocation.args[0][-1])
-        self.assertFalse(os.path.exists(os.path.join(temp_root, "build")))
+        self.assertIn('mktemp -d /var/tmp/basaltwater-recall.XXXXXXXX', invocation.args[0][-1])
 
     def test_reconstruct_cleans_local_source_after_remote_failure_or_timeout(self) -> None:
         for result in (completed(1), CommandTimeoutError('ssh', 120)):

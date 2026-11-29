@@ -22,6 +22,10 @@ class CachyosRemoteTests(unittest.TestCase):
         super().setUpClass()
         cls.parser, _, _ = basaltwater.create_basaltwater_parser()
 
+    def setUp(self):
+        self.scratch = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(remote, "DEFAULT_SETUP_TMPDIR", self.scratch))
+
     def args(self, *options: str):
         return self.parser.parse_args([
             "setup", "agent_cachyos", "desktop.lan", "alice", "--agent-tool", "codex", *options,
@@ -157,7 +161,7 @@ class CachyosRemoteTests(unittest.TestCase):
             (0, 0, 0, 0), (0, 7, 0, 7), (6, 0, 0, 6), (0, 255, 1, 255),
         ):
             with self.subTest(upload=upload_status, setup=setup_status, cleanup=cleanup_status), \
-                    patch.object(remote, "_source_archive", return_value=b"private payload"), \
+                    patch.object(remote, "_source_archive", return_value=b"private payload") as archive, \
                     patch.object(remote, "run_streamed", return_value=upload_status) as upload, \
                     patch.object(remote, "build_ssh_command", side_effect=lambda host, user, key, **kw: ["ssh", f"{user}@{host}", kw["remote_command"]]), \
                     patch.object(remote.sys.stdin, "isatty", return_value=True), \
@@ -170,7 +174,11 @@ class CachyosRemoteTests(unittest.TestCase):
             self.assertIn("alice@desktop.lan", upload_command)
             self.assertIn("ForwardAgent=no", upload_command)
             self.assertIn("mkdir -m 700", upload_command[-1])
+            self.assertIn(f"{self.scratch}/.basaltwater-cachyos-", upload_command[-1])
             self.assertNotIn("private payload", str(upload_command))
+            build = Path(archive.call_args.args[1])
+            self.assertEqual(build.parent, Path(self.scratch))
+            self.assertFalse(build.exists())
             self.assertIn("rm -rf", process.call_args.args[0][-1])
             self.assertEqual(process.call_count, 2 if not upload_status and setup_status == 255 else 1)
             if not upload_status:

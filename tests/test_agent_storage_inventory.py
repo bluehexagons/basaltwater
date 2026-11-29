@@ -24,8 +24,8 @@ class StorageInventoryTests(unittest.TestCase):
         self.enterContext(patch.object(inventory.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(self.home))))
         self.mounts = self.enterContext(patch.object(inventory, "_mounts", return_value={"/": "ext4"}))
         self.enterContext(patch.object(inventory, "_ROOTS", tuple(row for row in inventory._ROOTS if not row[0].startswith("/"))))
-        self.enterContext(patch.object(inventory.shutil, "disk_usage", return_value=SimpleNamespace(total=1000000, used=900000, free=100000)))
-        self.enterContext(patch.object(inventory.os, "statvfs", return_value=SimpleNamespace(f_favail=100, f_files=1000)))
+        self.enterContext(patch.object(inventory.os, "fstatvfs", return_value=SimpleNamespace(
+            f_blocks=1000, f_bfree=100, f_bavail=50, f_frsize=1024, f_favail=100, f_files=1000)))
         self.context = {"ownership_scope": "observer_user_namespace", "effective_uid": os.geteuid()}
         self.enterContext(patch.object(inventory, "_inspection_context", return_value=self.context))
 
@@ -99,6 +99,9 @@ class StorageInventoryTests(unittest.TestCase):
             ".local/share/godot/export_templates": "godot-templates",
             ".local/share/basaltwater/t3code": "t3-launcher",
             ".local/share/basaltwater/evidence": "development-evidence",
+            ".local/state/basaltwater/development-artifacts": "development-artifacts",
+            ".local/state/basaltwater/desktop-artifacts": "desktop-artifacts",
+            ".local/state/basaltwater/desktop-evidence": "desktop-recorders",
             ".local/state/basaltwater/playwright-mcp": "browser-evidence",
         }
         for relative in roots:
@@ -116,6 +119,19 @@ class StorageInventoryTests(unittest.TestCase):
             self.assertTrue(row["retention"])
         self.assertLessEqual(report["limits"]["entries_examined"], 64)
         self.assertNotIn("private payload", json.dumps(report))
+
+    def test_capacity_distinguishes_ram_scratch_from_disk_and_shows_available_inodes(self) -> None:
+        self.mounts.return_value.update({"/tmp": "tmpfs", "/var": "xfs"})
+        real_open = inventory._open_directory
+        with patch.object(inventory, "_open_directory", side_effect=lambda path: real_open(
+            str(self.home) if path in ("/tmp", "/var/tmp") else path,
+        )):
+            report = self.inspect()
+        filesystems = {row["path"]: row for row in report["filesystems"]}
+        ram, disk = filesystems["/tmp"], filesystems["/var/tmp"]
+        self.assertEqual((ram["mount"], ram["filesystem_type"]), ("/tmp", "tmpfs"))
+        self.assertEqual((disk["mount"], disk["filesystem_type"]), ("/var", "xfs"))
+        self.assertEqual((ram["free_bytes"], ram["free_inodes"]), (50 * 1024, 100))
 
     def test_session_state_entry_failures_continue_with_ordered_metadata_only_listing(self) -> None:
         directory = self.home / ".t3/userdata"
@@ -324,7 +340,13 @@ class StorageInventoryTests(unittest.TestCase):
         self.assertIn("nested_mounts_skipped", row["issues"])
         self.assertTrue(self.inspect(nested)["candidates"][0]["is_mountpoint"])
         self.mounts.return_value[str(nested)] = "nfs4"
-        with patch.object(inventory, "_open_directory", side_effect=AssertionError("Do not touch remote paths")):
+        real_open = inventory._open_directory
+
+        def open_local(path):
+            self.assertNotEqual(path, str(nested), "Do not touch remote paths")
+            return real_open(path)
+
+        with patch.object(inventory, "_open_directory", side_effect=open_local):
             row = self.inspect(nested)["candidates"][0]
         self.assertEqual(row["status"], "unavailable")
         link = self.home / "link"

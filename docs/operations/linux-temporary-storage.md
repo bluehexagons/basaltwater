@@ -20,6 +20,13 @@ df -h /tmp /var/tmp "$HOME"
 df -i /tmp /var/tmp "$HOME"
 ```
 
+Remote CachyOS setup uploads, recall source staging and rootless browser test
+instances use private directories in `/var/tmp` and clean them up when they
+finish. If a hard kill leaves one behind, use the reported stage path or test
+instance name to identify the directory. Confirm setup or reconstruction has
+stopped, or that the test container and network have been removed, before
+removing the directory.
+
 Store artifacts returned to another command, worker, or reviewer under the
 owning account's private state or in an explicit private output directory.
 Use cache directories for reproducible downloads and build data. Keep

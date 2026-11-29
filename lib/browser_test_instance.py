@@ -182,7 +182,7 @@ def run_test_instance(args: argparse.Namespace) -> int:
             raise RuntimeError("Podman did not confirm rootless mode")
         previous_handler = signal.signal(signal.SIGTERM, _terminate)
         try:
-            with tempfile.TemporaryDirectory(prefix="bw-test-", dir="/tmp") as directory:
+            with tempfile.TemporaryDirectory(prefix="bw-test-", dir="/var/tmp") as directory:
                 data = Path(directory)
                 print(f"Preparing test instance {data.name}", file=sys.stderr, flush=True)
                 if args.sqlite_snapshot:

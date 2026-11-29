@@ -77,14 +77,19 @@ reclamation operation.
 Default roots also cover Basaltwater-owned worktrees and agent recovery backups,
 Node installations/download archives, Go modules (including downloaded toolchains),
 rootless container storage, Godot export templates, the managed T3 launcher,
-and shared browser/development evidence. Each carries owner-specific retention
-guidance. Workspaces below `~/.local/share/basaltwater/worktrees` are separate
+desktop artifacts and recorders, and browser and development evidence. Each
+carries owner-specific retention guidance. Workspaces below `~/.local/share/basaltwater/worktrees` are separate
 from T3's `~/.t3/worktrees`; use `agent workspace status` and `workspace remove
 --dry-run` for Basaltwater ownership/ancestry checks. Keep T3 cleanup with T3.
 Neither a clean worktree nor a merged branch proves ignored evidence disposable.
 Use `--path` for custom locations such as a nondefault `NVM_DIR`, `GOMODCACHE`,
 `XDG_DATA_HOME` or managed workspace root; inspection does not execute shell
 configuration or query tools to discover overrides.
+
+The `filesystems` section reports the backing mount, filesystem type, free
+bytes and available inodes for the root filesystem, account home, `/tmp` and
+`/var/tmp` when accessible. Match `mount` values before comparing capacity
+rows. [Linux temporary storage](../operations/linux-temporary-storage.md)
 
 `--summary` is a compact JSON view of the same scan: it omits absent default roots and
 detailed per-candidate metrics, keeps up to three of each root's eight ranked

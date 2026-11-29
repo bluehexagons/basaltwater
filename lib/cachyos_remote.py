@@ -21,6 +21,7 @@ import tempfile
 import uuid
 
 from lib.config import SetupConfig
+from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.ssh_utils import build_ssh_command, ssh_batch_mode
 from lib.streamed_process import run_streamed
 from lib.validation import validate_filesystem_path, validate_positive_integer
@@ -112,13 +113,13 @@ def run_cachyos_remote_command(args: argparse.Namespace) -> int:
                   "CachyOS x86_64, account/HOME, and selected GUI session checks run on apply")
             print("[DRY-RUN] No SSH connection or target mutation was performed")
             return 0
-        with tempfile.TemporaryDirectory(prefix="basaltwater-cachyos-build-") as build:
+        with tempfile.TemporaryDirectory(prefix="basaltwater-cachyos-build-", dir=DEFAULT_SETUP_TMPDIR) as build:
             data = _source_archive(config, build)
-        stage = "/tmp/.basaltwater-cachyos-" + uuid.uuid4().hex
+        stage = f"{DEFAULT_SETUP_TMPDIR}/.basaltwater-cachyos-{uuid.uuid4().hex}"
         quoted = shlex.quote(stage)
         lease = shlex.quote(stage + "/.lease-" + uuid.uuid4().hex)
         cleanup = f"if [ -f {lease} ] && [ ! -L {quoted} ]; then rm -rf -- {quoted}; fi"
-        # Exclusive creation in /tmp avoids trusting target stdout or $TMPDIR.
+        # Exclusive creation at a known path avoids trusting target stdout or $TMPDIR.
         # A failed upload owns its cleanup; the controller also retries below.
         upload = (
             f"set -eu; umask 077; mkdir -m 700 -- {quoted}; "

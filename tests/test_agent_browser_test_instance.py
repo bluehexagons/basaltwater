@@ -15,6 +15,24 @@ from lib.agent_probe import ProbeResult
 
 
 class BrowserTestInstanceTest(unittest.TestCase):
+    def test_instance_stages_fixture_in_disk_scratch_and_cleans_up_after_error(self) -> None:
+        args = argparse.Namespace(port=8080, health_path="/", image="localhost/fixture:test",
+                                  database_env="APP_DB", seconds=15, argv=[], sqlite_snapshot="source.sqlite3")
+        allocate = tempfile.TemporaryDirectory
+        with (
+            tempfile.TemporaryDirectory() as scratch,
+            patch.object(instance.os, "geteuid", return_value=1000),
+            patch.object(instance.shutil, "which", return_value="/usr/bin/podman"),
+            patch.object(instance, "_podman", return_value="true"),
+            patch.object(instance.tempfile, "TemporaryDirectory", side_effect=lambda **kw: allocate(dir=scratch)) as root,
+            patch.object(instance, "_copy_snapshot") as copy,
+            patch.object(instance, "_run_instance", side_effect=RuntimeError("fixture failed")),
+        ):
+            self.assertEqual(instance.run_test_instance(args), 1)
+            root.assert_called_once_with(prefix="bw-test-", dir="/var/tmp")
+            self.assertEqual(copy.call_args.args[1].parent.parent, Path(scratch))
+            self.assertEqual(list(Path(scratch).iterdir()), [])
+
     def test_private_sqlite_copy_can_be_modified_independently(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory, "offline source.sqlite3")
