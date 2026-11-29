@@ -221,6 +221,34 @@ class ProxmoxDetailsTest(unittest.TestCase):
                 firsts.append(rows[0]["vmid"])
         self.assertEqual(set(firsts), {row["vmid"] for row in guests})
 
+    def test_running_guest_details_survive_rotation_of_a_large_stopped_fleet(self) -> None:
+        running_ids = (120, 140)
+        guests = [guest(vmid, status="running" if vmid in running_ids else "stopped")
+                  for vmid in range(100, 155)]
+        configs = {f"/nodes/pve1/qemu/{vmid}/config": {"agent": 1} for vmid in running_ids}
+        interfaces = {f"/nodes/pve1/qemu/{vmid}/agent/network-get-interfaces": {"result": []}
+                      for vmid in running_ids}
+        self.responses(configs | interfaces)
+        stopped_ids = set()
+        for minute in (0, 23, 46):
+            with patch.object(details.time, "time", return_value=minute * 60):
+                rows = self.collect(guests)["guest_details"]
+            self.assertEqual(len(rows), details.MAX_GUESTS)
+            self.assertEqual({row["vmid"] for row in rows if row["address_status"] == "available"},
+                             set(running_ids))
+            stopped_ids.update(row["vmid"] for row in rows if row["address_status"] == "not_running")
+        self.assertGreater(len(stopped_ids), details.MAX_GUESTS)
+
+    def test_oversubscribed_running_group_leaves_a_rotating_slot_for_other_guests(self) -> None:
+        guests = [guest(vmid) for vmid in range(100, 119)]
+        guests.extend([guest(119, status="paused"), guest(120, status="stopped")])
+        for minute, expected in enumerate((119, 120)):
+            with patch.object(details.time, "time", return_value=minute * 60):
+                rows = self.collect(guests)["guest_details"]
+            self.assertEqual(len(rows), details.MAX_GUESTS)
+            self.assertEqual(rows[0]["vmid"], 100 + minute)
+            self.assertEqual((rows[-1]["vmid"], rows[-1]["address_status"]), (expected, "not_running"))
+
     def test_zfs_detail_uses_pool_vdev_counters_and_normalizes_scrub(self) -> None:
         self.responses({"/nodes/pve1/disks/zfs": [{"name": "rpool", "health": "ONLINE"}],
                         "/nodes/pve1/disks/zfs/rpool": {"name": "rpool", "state": "DEGRADED",

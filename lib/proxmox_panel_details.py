@@ -103,6 +103,22 @@ def _locals(guests: object, node: str) -> list[dict]:
     return sorted(result, key=lambda row: row["vmid"])
 
 
+def _guest_candidates(guests: list[dict], node: str) -> list[dict]:
+    running, other = [], []
+    for guest in _locals(guests, node):
+        (running if guest["status"] == "running" else other).append(guest)
+
+    minute = int(time.time() // 60)
+    # Reserve a slot for other guests' Notes even when running guests fill the cap.
+    running_limit = min(len(running), MAX_GUESTS - (1 if other else 0))
+    result = []
+    for group, limit in ((running, running_limit), (other, MAX_GUESTS - running_limit)):
+        if group:
+            offset = minute % len(group)
+            result.extend((group[offset:] + group[:offset])[:limit])
+    return result
+
+
 def _address(value: object) -> str | None:
     if _text(value, 64) is None or "%" in value:
         return None
@@ -359,8 +375,9 @@ def collect_details(
     """Probe fixed local read APIs with <=3s per call and one absolute deadline.
 
     At most 48 operations, eight ZFS pools and 16 local guests per invocation.
-    Rotate the first guest every wall-clock minute, including when the deadline
-    permits fewer than 16 probes. No previous snapshot is retained here.
+    Probe running guests first and rotate within each group every minute,
+    including when the deadline permits fewer than 16 probes. No previous
+    snapshot is retained here.
     """
     if not _node(node):
         raise ValueError("Invalid Proxmox local node")
@@ -426,11 +443,7 @@ def collect_details(
                 else:
                     zfs["status"] = "unavailable"
                 zfs["pools"].append(record)
-    candidates = _locals(guests, node)
-    if candidates:
-        offset = int(time.time() // 60) % len(candidates)
-        candidates = (candidates[offset:] + candidates[:offset])[:MAX_GUESTS]
-    for guest in candidates:
+    for guest in _guest_candidates(guests, node):
         record = {key: guest[key] for key in ("node", "type", "vmid")}
         record.update(addresses=[], address_status="unavailable", links=[])
         base = f"/nodes/{node}/{guest['type']}/{guest['vmid']}"

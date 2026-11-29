@@ -162,9 +162,11 @@ The overview controls use bounded GET fields `pve_q`, `pve_node`, `pve_type`,
 reset link clears them.
 
 Guest addresses and application links are best-effort details from a bounded
-probe of up to 16 local-node guests per collector run, rotated each minute to
-cover larger inventories. Guest configuration, QEMU guest-agent and interface
-probes are only made for guests on the collector's own node; remote-node
+probe of up to 16 local-node guests per collector run. The collector probes
+running guests first and advances each group's starting point every minute.
+When other guests are present, it reserves at least one slot for their Notes.
+Guest configuration, QEMU guest-agent and interface probes are only made for
+guests on the collector's own node; remote-node
 addresses and Notes links are not fetched automatically. QEMU addresses require
 the guest agent to be enabled and running; LXC addresses come from its
 interfaces. Loopback, link-local and multicast addresses are omitted. A

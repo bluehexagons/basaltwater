@@ -47,6 +47,18 @@ qualification may continue. No driver or hardware fault has been established.
 Retained evidence supports paired endpoint captures and a controlled
 keepalive/connection-close comparison when investigation resumes.
 
+**2026-11-29 UTC, running-guest detail rotation.** A standalone Proxmox 9.3
+test node supplied live inventory and guest-agent responses to temporary
+collector copies. The fleet exceeded the 16-detail limit. At the same
+rotation offset, `0b1cb2b4` omitted every running guest's address details and
+the updated collector reported them for every running guest. A second
+candidate offset also reported all running-guest address details. Both
+candidate runs produced complete inventories and stayed within the 16-detail
+limit. The extra interface queries increased collector CPU time in this
+comparison. The existing exporter, timer and published snapshot were outside
+the test, and guest configuration checksums and the host boot ID matched
+before and after it.
+
 ## USB storage
 
 | Date / source | Check level and observed result | Qualification boundary |
