@@ -30,6 +30,9 @@ retains saved selections, resolves current Basaltwater source and installs
 or updates selected tools, then starts or gracefully restarts T3 Code.
 It also runs `winget upgrade --all`, which can update other installed Windows
 packages managed by WinGet.
+Setup shows numbered phases with elapsed times. Package and installer output
+appears under the phase that ran it. `-Plan` lists the selected phases before
+anything is applied.
 When Windows requires a reboot, setup queues it automatically instead of
 restarting T3 immediately; desktop startup uses the next account login.
 No resume, source-update or desktop-restart flag is needed. These opt-outs apply

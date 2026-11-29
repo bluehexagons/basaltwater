@@ -18,7 +18,7 @@ $savedAppData = $env:APPDATA
 $savedPath = $env:PATH
 New-Item -ItemType Directory -Path $temporary | Out-Null
 try {
-    foreach ($file in @('install.ps1', 'windows\Bootstrap.Common.ps1', 'windows\AgentWorkstation.Common.ps1',
+    foreach ($file in @('install.ps1', 'windows\Bootstrap.Common.ps1', 'windows\AgentWorkstation.Common.ps1', 'windows\SetupOutput.Common.ps1',
                         'windows\GameDevelopment.Common.ps1', 'windows\tests\Run-InstallerEntryTests.ps1',
                         'windows\DevelopmentStorage.Common.ps1', 'windows\Invoke-Basaltw.ps1',
                         'windows\Cli.Common.ps1', 'windows\Godot.Common.ps1', 'windows\tests\Run-CliTests.ps1',
@@ -289,9 +289,9 @@ try {
     try {
         Assert-Throws { & (Join-Path $repo 'install.ps1') -Profile agent_windows -Plan } 'requires -AgentTool'
         $wslPlan = & (Join-Path $repo 'install.ps1') -Profile server_wsl -Plan 6>&1 | Out-String
-        Assert-True ($wslPlan -match 'winget upgrade --all\.') 'WSL plan omitted Windows package upgrades'
+        Assert-True ($wslPlan -match '01\. Enable WSL.*winget upgrade --all') 'WSL plan omitted Windows package upgrades'
         $splitPlan = & (Join-Path $repo 'install.ps1') -Profile agent_windows -AgentTool codex -StorageDrive f: -Plan 6>&1 | Out-String
-        Assert-True ($splitPlan -match 'winget upgrade --all\.') 'Native plan omitted Windows package upgrades'
+        Assert-True ($splitPlan -match '02\. Updating installed Windows packages \(winget upgrade --all\)') 'Native plan omitted Windows package upgrades after storage preparation'
         Assert-True ($splitPlan -match 'F:\\Basaltwater\\cache\\npm') 'Checkout setup did not resolve the drive-based layout'
         Assert-Throws { & (Join-Path $repo 'install.ps1') -Profile agent_windows -StorageDrive F -StorageRoot 'F:\custom' -Plan } 'Choose StorageDrive or StorageRoot'
         foreach ($revision in @(('a' * 40), ('b' * 40), ('c' * 40), ('d' * 40))) {
@@ -569,10 +569,12 @@ function Invoke-NativeAgentSetup {
             New-Item -ItemType Directory -Path (Join-Path $source 'windows') -Force | Out-Null
             Copy-Item -LiteralPath (Join-Path $repo 'install.ps1') -Destination $source
             Copy-Item -LiteralPath (Join-Path $repo 'windows\Bootstrap.Common.ps1') -Destination (Join-Path $source 'windows')
+            Copy-Item -LiteralPath (Join-Path $repo 'windows\SetupOutput.Common.ps1') -Destination (Join-Path $source 'windows')
             New-Item -ItemType File -Path (Join-Path $source 'windows\wsl_prepare.py') | Out-Null
             $wslStatePath = Join-Path $env:LOCALAPPDATA 'Basaltwater\wsl-setup.json'
             $wslState = @{ Version = 1; Profile = 'server_wsl'; OwnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value;
-                Revision = 'e' * 40; Source = $source; Phase = 'complete'; Distro = 'Ubuntu-24.04'; DistroSelection = 'explicit' }
+                Revision = 'e' * 40; Source = $source; Phase = 'complete'; Distro = 'Ubuntu-24.04'; DistroSelection = 'explicit';
+                LinuxUser = 'fixture'; BuildServer = $false; T3CodeDesktop = $false }
             $wslInstaller = Join-Path $source 'install.ps1'
             function Get-Command {
                 [CmdletBinding()]
@@ -608,6 +610,10 @@ function Invoke-NativeAgentSetup {
                 Assert-True ($phase -eq $case.Phase) "WSL setup recorded $phase after WinGet exit $($case.Code)"
                 $resumeCommand = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File '$wslInstaller' -Resume"
                 Assert-True (($resumeCommand -in $setupOutput) -eq ($case.Phase -eq 'restart-required')) 'WSL setup did not report the matching restart instructions'
+                $transcript = $setupOutput -join "`n"
+                Assert-True ($transcript -match '33% \[1/3\] Updating installed WinGet packages' -and
+                    $transcript -notmatch 'Ubuntu WSL setup complete') 'Interrupted WSL setup lost progress or reported completion'
+                Assert-True (($transcript -match '\[RESTART REQUIRED\]') -eq ($case.Phase -eq 'restart-required')) 'WSL step output misrepresented the restart outcome'
             }
         }
     } finally {
@@ -736,7 +742,10 @@ function Invoke-NativeAgentSetup {
     Invoke-NativeAgentSetup -Source $setupSource -AgentTool 'gh,codex,claude,opencode' -Node -Python -Go -NodeVersions -T3CodeDesktop -Sunshine -Plan
     Assert-True ($script:EnsureCalls -eq 0 -and $script:UpgradeCalls -eq 0 -and $script:Packages.Count -eq 0) 'Plan invoked a package manager'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.claude'))) 'Plan changed the fake home'
-    Invoke-NativeAgentSetup -Source $setupSource -AgentTool 'gh,codex,claude,opencode' -Node -Python -Go -NodeVersions -T3CodeDesktop
+    $transcript = Invoke-NativeAgentSetup -Source $setupSource -AgentTool 'gh,codex,claude,opencode' -Node -Python -Go -NodeVersions -T3CodeDesktop 6>&1 | Out-String
+    Assert-True ($transcript -match '\[1/10\] Updating installed Windows packages' -and
+        $transcript -match '100% \[10/10\] Installing basaltw and shell integration' -and
+        $transcript -match '\[OK\] Step completed in \d+\.\d+s' -and $transcript -match 'test version') 'Native setup lost progress, timings or tool output'
     Assert-True ($script:Packages.Count -eq 8) 'Fresh setup missed a selected native package'
     Assert-True ($script:NpmCalls.Count -eq 2) 'Fresh setup missed npm providers'
     Invoke-NativeAgentSetup -Source $setupSource -AgentTool claude

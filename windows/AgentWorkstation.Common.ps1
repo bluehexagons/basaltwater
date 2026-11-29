@@ -2,6 +2,7 @@
 . (Join-Path $PSScriptRoot 'PowerShell.Common.ps1')
 . (Join-Path $PSScriptRoot 'ShellIntegration.Common.ps1')
 . (Join-Path $PSScriptRoot 'SkillInventory.Common.ps1')
+. (Join-Path $PSScriptRoot 'SetupOutput.Common.ps1')
 function Merge-NativePath([string[]]$paths) {
     $seen = @{}
     $entries = @(foreach ($path in $paths) {
@@ -77,7 +78,7 @@ function Get-NativeGitBash {
 }
 
 function Enable-NativeGitBash([switch]$Plan) {
-    Write-Host 'Git Bash: included with required Git for Windows; expose git-bash.exe on the account PATH.'
+    Write-Host '  Git Bash: expose git-bash.exe on the account PATH.'
     if ($Plan) { return }
     $bash = Get-NativeGitBash
     if (-not $bash) { throw 'Git Bash is missing from Git for Windows. Repair the Git.Git installation and rerun setup.' }
@@ -89,7 +90,7 @@ function Enable-NativeGitBash([switch]$Plan) {
 function Ensure-NativeTool([string]$name, [string]$packageId, [switch]$Plan) {
     $command = Get-NativeCommand $name
     if ($Plan) {
-        Write-Host "Install/update $name via WinGet: $packageId"
+        Write-Host "      WinGet package: $packageId"
     } else {
         Ensure-WingetPackage $packageId "$name installation"
         Update-NativePath
@@ -106,20 +107,20 @@ function Ensure-NativeTool([string]$name, [string]$packageId, [switch]$Plan) {
 function Ensure-NativeGitSettings([switch]$Plan) {
     $git = Get-NativeCommand git
     if (-not $git) {
-        if ($Plan) { Write-Host 'Enable Git core.longpaths after Git installation'; return }
+        if ($Plan) { Write-Host '      Enable Git core.longpaths after Git installation.'; return }
         throw 'Git is unavailable for long-path configuration'
     }
     $configured = & $git config --global --get core.longpaths
     $queryExit = $LASTEXITCODE
     if ($queryExit -eq 0) {
-        Write-Host "Preserve Git core.longpaths: $configured"
+        Write-Host "  Git core.longpaths: keep $configured"
         return
     }
     if ($queryExit -ne 1) { throw "Could not read Git long-path configuration (exit code $queryExit)" }
-    if ($Plan) { Write-Host 'Enable Git core.longpaths for the current Windows account'; return }
+    if ($Plan) { Write-Host '      Enable Git core.longpaths for the current Windows account.'; return }
     & $git config --global core.longpaths true
     if ($LASTEXITCODE -ne 0) { throw "Could not enable Git long-path support (exit code $LASTEXITCODE)" }
-    Write-Host 'Enabled Git core.longpaths for the current Windows account'
+    Write-Host '  Enabled Git core.longpaths for the current Windows account.'
 }
 
 function Assert-NativeSkillPath([string]$path) {
@@ -174,7 +175,7 @@ function Install-NativeSkill([string]$source, [string]$destination, [switch]$Pla
         }
         $pending[$relative] = @(@($recorded[$relative]) + @($files[$relative]) | Where-Object { $_ } | Select-Object -Unique)
     }
-    if ($Plan) { Write-Host "Skills: $destination"; return }
+    if ($Plan) { return }
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     # Checkpoint both old and new hashes so an interrupted copy can be resumed.
     Write-NativeSkillInventory $inventoryPath $pending
@@ -263,44 +264,51 @@ function Invoke-NativeAgentSetup {
             }
         }
     }
-    if ($StorageRoot) { Set-NativeDevelopmentStorage $StorageRoot -Plan:$Plan }
     if ($GameDev) { $Python = $true; $Go = $true; $NodeVersions = $true }
-    Write-Host 'Native Windows coding account (WSL is not required).'
-    if (-not $Plan) {
+    $npmAgents = @($AgentTool | Where-Object { $_ -in @('codex', 'opencode') })
+    $catalogs = @('.agents\skills')
+    if ('claude' -in $AgentTool) { $catalogs += '.claude\skills' }
+    $steps = [ordered]@{}
+    if ($StorageRoot) {
+        $steps['Preparing development storage'] = { Set-NativeDevelopmentStorage $StorageRoot -Plan:$Plan }
+    }
+    $steps['Updating installed Windows packages (winget upgrade --all)'] = {
+        if ($Plan) { return }
         Ensure-Winget
         Update-WingetPackages
         Update-NativePath
     }
-    Ensure-NativeTool git Git.Git -Plan:$Plan
-    Enable-NativeGitBash -Plan:$Plan
-    Ensure-NativeGitSettings -Plan:$Plan
-    Ensure-NativeTool gh GitHub.cli -Plan:$Plan
-    $npmAgents = @($AgentTool | Where-Object { $_ -in @('codex', 'opencode') })
-    if ($Node -or $npmAgents.Count) { Ensure-NativeTool node OpenJS.NodeJS.LTS -Plan:$Plan }
-    foreach ($tool in $AgentTool | Where-Object { $_ -in @('codex', 'opencode') }) {
-        $command = Get-NativeCommand $tool
-        $package = if ($tool -eq 'codex') { '@openai/codex' } else { 'opencode-ai' }
-        $prefix = Join-Path $env:APPDATA 'npm'
-        Write-Host "Install/update $tool via npm: $package (current user)"
-        if (-not $Plan) {
+    $steps['Configuring Git, Git Bash and GitHub CLI'] = {
+        Ensure-NativeTool git Git.Git -Plan:$Plan
+        Enable-NativeGitBash -Plan:$Plan
+        Ensure-NativeGitSettings -Plan:$Plan
+        Ensure-NativeTool gh GitHub.cli -Plan:$Plan
+    }
+    if ($Node -or $npmAgents.Count) {
+        $steps['Installing Node.js LTS'] = { Ensure-NativeTool node OpenJS.NodeJS.LTS -Plan:$Plan }
+    }
+    $steps['Installing selected coding agents'] = {
+        foreach ($tool in $npmAgents) {
+            $package = if ($tool -eq 'codex') { '@openai/codex' } else { 'opencode-ai' }
+            Write-Host "  $tool via npm: $package (current user)"
+            if ($Plan) { continue }
+            $prefix = Join-Path $env:APPDATA 'npm'
             $npm = Get-NativeCommand npm
             if (-not $npm) { throw 'npm.cmd is unavailable after Node installation; repair Node.js and rerun setup.' }
             & $npm install --global --prefix $prefix $package
             if ($LASTEXITCODE -ne 0) { throw "$tool npm installation failed (exit code $LASTEXITCODE)" }
             Add-NativeUserPath $prefix
-        }
-        if (-not $Plan) {
             $command = Get-NativeCommand $tool
             if (-not $command) { throw "$tool is unavailable after installation" }
             & $command --version
             if ($LASTEXITCODE -ne 0) { throw "$tool version check failed (exit code $LASTEXITCODE)" }
-        } elseif ($command) { Write-Host "Detected $tool`: $command" }
+        }
+        if ('claude' -in $AgentTool) { Ensure-NativeTool claude Anthropic.ClaudeCode -Plan:$Plan }
     }
-    if ('claude' -in $AgentTool) { Ensure-NativeTool claude Anthropic.ClaudeCode -Plan:$Plan }
     if ($Python) {
-        Ensure-NativeTool uv astral-sh.uv -Plan:$Plan
-        Write-Host 'Python: reuse/install managed host Python, ignoring project version requests'
-        if (-not $Plan) {
+        $steps['Installing host Python and uv'] = {
+            Ensure-NativeTool uv astral-sh.uv -Plan:$Plan
+            if ($Plan) { return }
             $uv = Get-NativeCommand uv
             $projectPython = $env:UV_PYTHON
             try {
@@ -313,44 +321,59 @@ function Invoke-NativeAgentSetup {
             Add-NativeUserPath ($bin | Select-Object -Last 1)
         }
     }
-    if ($Go) { Ensure-NativeTool go GoLang.Go -Plan:$Plan }
+    if ($Go) { $steps['Installing Go'] = { Ensure-NativeTool go GoLang.Go -Plan:$Plan } }
     if ($NodeVersions) {
-        Ensure-NativeTool fnm Schniz.fnm -Plan:$Plan
-        Write-Host 'Node versions: fnm prepared; select/install the project pin explicitly. Shell profiles and default Node are unchanged.'
+        $steps['Preparing fnm for project Node.js versions'] = {
+            Ensure-NativeTool fnm Schniz.fnm -Plan:$Plan
+            Write-Host '  Use fnm to install and select the version for your project.'
+        }
     }
     if ($GameDev -or $ShaderTools) {
-        Install-NativeGameTools -GameDev:$GameDev -ShaderTools:$ShaderTools -Plan:$Plan -StorageRoot $StorageRoot
+        $steps['Installing selected game development and shader tools'] = {
+            Install-NativeGameTools -GameDev:$GameDev -ShaderTools:$ShaderTools -Plan:$Plan -StorageRoot $StorageRoot
+        }
     }
     if ($Godot) {
-        . (Join-Path $Source 'windows\Godot.Common.ps1')
-        Install-NativeGodot -Plan:$Plan
+        $steps['Installing Godot'] = {
+            . (Join-Path $Source 'windows\Godot.Common.ps1')
+            Install-NativeGodot -Plan:$Plan
+        }
     }
     if ($AvTools) {
-        . (Join-Path $Source 'windows\Media.Common.ps1')
-        Install-NativeAvTools -Plan:$Plan
+        $steps['Installing audio and video tools'] = {
+            . (Join-Path $Source 'windows\Media.Common.ps1')
+            Install-NativeAvTools -Plan:$Plan
+        }
     }
     if ($Sunshine) {
-        . (Join-Path $Source 'windows\Sunshine.Common.ps1')
-        Install-NativeSunshine -Plan:$Plan
+        $steps['Installing and configuring Sunshine'] = {
+            . (Join-Path $Source 'windows\Sunshine.Common.ps1')
+            Install-NativeSunshine -Plan:$Plan
+        }
     }
     if ($T3CodeDesktop) {
-        if ($Plan) { Write-Host 'T3 Code: configure current-user login startup and queue start/restart with a hidden PowerShell helper' }
-        if ($Plan) { Write-Host 'Install/update T3 Code desktop via WinGet: T3Tools.T3Code' }
-        else {
+        $steps['Installing T3 Code desktop'] = {
+            if ($Plan) {
+                Write-Host '      WinGet package: T3Tools.T3Code. Configure startup at login.'
+                return
+            }
             Ensure-WingetPackage T3Tools.T3Code 'T3 Code desktop installation'
             if (-not (Get-NativeT3Desktop)) { throw 'T3 Code desktop was not detected after installation' }
         }
     }
-    $catalogs = @('.agents\skills')
-    if ('claude' -in $AgentTool) { $catalogs += '.claude\skills' }
-    foreach ($catalog in $catalogs) {
-        foreach ($skill in $skillNames) {
-            Install-NativeSkill (Join-Path $Source "common\agent_skills\$skill") `
-                (Join-Path $env:USERPROFILE "$catalog\$skill") -Plan:$Plan
+    $steps['Installing managed agent skills'] = {
+        foreach ($catalog in $catalogs) {
+            foreach ($skill in $skillNames) {
+                Install-NativeSkill (Join-Path $Source "common\agent_skills\$skill") `
+                    (Join-Path $env:USERPROFILE "$catalog\$skill") -Plan:$Plan
+            }
+            Write-Host "  $($skillNames.Count) managed skills in $(Join-Path $env:USERPROFILE $catalog)"
         }
     }
-    Install-NativeCli -Source $Source -Plan:$Plan
-    Install-NativeShellIntegration -Source $Source -StorageRoot $StorageRoot -Plan:$Plan
-    Write-Host 'Verify in a new terminal: basaltw --help; git --version; gh auth status. Authenticate each selected provider separately.'
-    Write-Host 'Set your Git user.name/user.email if missing; select the local Windows connection in T3 Code.'
+    $steps['Installing basaltw and shell integration'] = {
+        Install-NativeCli -Source $Source -Plan:$Plan
+        Install-NativeShellIntegration -Source $Source -StorageRoot $StorageRoot -Plan:$Plan
+    }
+    Write-Host "Agent tools: $($AgentTool -join ', ')"
+    Invoke-WindowsSetupSteps $steps -Plan:$Plan
 }

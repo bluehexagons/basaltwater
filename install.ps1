@@ -81,6 +81,12 @@ if (Test-Path -LiteralPath $runnerHelpers) { . $runnerHelpers }
 $bootstrapHelpers = Join-Path $PSScriptRoot 'windows\Bootstrap.Common.ps1'
 if (Test-Path -LiteralPath $bootstrapHelpers) { . $bootstrapHelpers }
 
+function Write-WindowsSetupBanner([string]$message) {
+    Write-Host ('=' * 60)
+    Write-Host $message
+    Write-Host ('=' * 60)
+}
+
 function Save-State($value) {
     if (-not (Test-Path -LiteralPath $stateDirectory)) {
         New-Item -ItemType Directory -Path $stateDirectory | Out-Null
@@ -223,6 +229,7 @@ function Resolve-Source([string]$reference) {
     if ($reference -notmatch '\A[A-Za-z0-9._-]+\z') {
         throw "Invalid release reference"
     }
+    Write-Host "Resolving Basaltwater source ($reference)..."
     $commit = Invoke-RestMethod -UseBasicParsing -Uri ("https://api.github.com/repos/bluehexagons/basaltwater/commits/" + $reference)
     $sha = [string]$commit.sha
     if ($sha -notmatch '\A[0-9a-f]{40}\z') {
@@ -465,13 +472,14 @@ try {
         }
     }
     if ($Plan) {
-        Write-Host 'Plan: upgrade installed Windows packages with winget upgrade --all.'
+        Write-WindowsSetupBanner 'DRY-RUN MODE ENABLED (-Plan)'
+        Write-Host "Profile: $Profile"
         if ($Profile -eq 'agent_windows') {
-            Write-Host 'Plan: install stable PowerShell 7 if missing, then run native setup in PowerShell 7.'
-            if ($updateSourceSelected) { Write-Host 'Plan: resolve current Basaltwater source when applying; preview uses local source without downloads.' }
-            if ($NoRestartT3) { Write-Host 'Plan: skip the T3 Code start/restart after setup.' }
-            if ($NoReboot) { Write-Host 'Plan: report required Windows reboots without restarting Windows.' }
-            else { Write-Host 'Plan: restart Windows when required; continue interrupted setup once after boot and login.' }
+            Write-Host 'PowerShell: install stable PowerShell 7 if needed.'
+            if ($updateSourceSelected) { Write-Host 'Source: resolve the selected revision during setup. This plan uses local source when available.' }
+            if ($NoRestartT3) { Write-Host 'T3 Code restart: disabled for this run.' }
+            if ($NoReboot) { Write-Host 'Windows restart: report only.' }
+            else { Write-Host 'Windows restart: restart when required and resume interrupted setup at the next login.' }
             $planSource = $PSScriptRoot
             if ($Resume) {
                 $preview = Read-State
@@ -493,15 +501,28 @@ try {
                 Invoke-NativeAgentSetup -Source $planSource -AgentTool $agentTools -Node:$Node `
                     -Python:$Python -Go:$Go -T3CodeDesktop:$T3CodeDesktop -Plan @nativeOptions
             } else {
-                Write-Host "Plan: native Windows Git, basaltw, agents $($agentTools -join ', '), shared skills; Node: $Node; Python: $Python; Go: $Go; Node versions: $NodeVersions; Game dev: $GameDev; Shader tools: $ShaderTools; Godot: $Godot; AV tools: $AvTools; Sunshine: $Sunshine; T3 desktop: $T3CodeDesktop."
-                if ($StorageRoot) { Write-Host "Development storage: $StorageRoot (mounted NTFS directory; existing data is not moved)" }
+                Write-Host "Agent tools: $($agentTools -join ', ')"
+                if ($StorageRoot) { Write-Host "Development storage: $StorageRoot (mounted NTFS directory)" }
+                Write-Host "`nSetup plan:"
+                Write-Host '  01. Update installed Windows packages (winget upgrade --all)'
+                Write-Host '  02. Configure Git, Git Bash and GitHub CLI'
+                Write-Host '  03. Install selected agents and development tools'
+                Write-Host "      Runtimes: Node.js: $([bool]$Node), Python: $([bool]$Python), Go: $([bool]$Go), Node versions: $([bool]$NodeVersions)"
+                Write-Host "      Optional tools: Game dev: $([bool]$GameDev), Shader tools: $([bool]$ShaderTools), Godot: $([bool]$Godot)"
+                Write-Host "      Desktop: AV tools: $([bool]$AvTools), Sunshine: $([bool]$Sunshine), T3 Code: $([bool]$T3CodeDesktop)"
+                Write-Host '  04. Install managed skills, basaltw and shell integration'
             }
+            Write-Host "`n[DRY-RUN] No setup steps were applied."
             return
         }
-        Write-Host "Plan: install WinGet/WSL and stable Ubuntu, configure $Profile, selected runtimes/agents, and optional T3 desktop/worker."
-        Write-Host 'Plan: refresh Ubuntu packages and selected runtimes, and prune obsolete APT downloads.'
-        Write-Host "A reboot and interactive Ubuntu/provider login may be required."
-        if ($runnerConfig) { Write-Host 'GitHub Actions: native Windows login tasks with WSL access; registration may be completed later.' }
+        Write-Host "`nSetup plan:"
+        Write-Host '  01. Enable WSL and update installed Windows packages (winget upgrade --all)'
+        Write-Host '  02. Update WSL and prepare a stable Ubuntu distribution'
+        Write-Host '  03. Apply Ubuntu setup, refresh selected tools and prune obsolete APT downloads'
+        if ($BuildServer -or $T3CodeDesktop -or $runnerConfig) {
+            Write-Host '  04. Configure selected Windows-side integrations (build worker, T3 Code or GitHub runner)'
+        }
+        Write-Host "`n[DRY-RUN] No setup steps were applied. A reboot and interactive login may be required during setup."
         return
     }
     New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
@@ -618,6 +639,7 @@ try {
         $state.Phase = 'applying'
         Save-State $state
         if (-not (Test-NativePowerShell7Host)) {
+            Write-Host 'Preparing PowerShell 7 for native Windows setup...'
             $shell = Ensure-NativePowerShell7
             Write-Host 'Continuing native Windows setup in PowerShell 7.'
             $handoff = Get-InstallerResumeOptions $state.Source
@@ -625,15 +647,25 @@ try {
             Invoke-NativePowerShell7Installer -Shell $shell -Installer (Join-Path $state.Source 'install.ps1') -Options $handoff
             return
         }
+        Write-WindowsSetupBanner "Native Windows Setup ($Profile)"
+        Write-Host "User: $($owner.Name)"
         Invoke-NativeAgentSetup -Source $state.Source -AgentTool @($state.AgentTool) -Node:$state.Node `
             -Python:$state.Python -Go:$state.Go -T3CodeDesktop:$state.T3CodeDesktop @nativeOptions
         $state.Phase = 'complete'
         Save-State $state
-        Write-Host 'Basaltwater native Windows coding setup complete.'
+        Write-Host "`nFinalizing Windows setup..."
         Invoke-NativeSetupCompletion -Source $state.Source -T3CodeDesktop:$state.T3CodeDesktop `
             -SetupState $state -NoReboot:$NoReboot @completionOptions
+        Write-Host ''
+        Write-WindowsSetupBanner '[OK] Basaltwater native Windows coding setup complete.'
+        Write-Host '  Open a new terminal and run basaltw doctor. Authenticate each selected provider.'
+        Write-Host '  Configure your Git name and email if needed.'
+        if ($state.T3CodeDesktop) { Write-Host '  Select the local Windows connection in T3 Code.' }
         return
     }
+    . (Join-Path $PSScriptRoot 'windows\SetupOutput.Common.ps1')
+    Write-WindowsSetupBanner "Ubuntu WSL Setup ($Profile)"
+    Write-Host "Linux user: $($state.LinuxUser)"
     if ($state.GitHubRunner) {
         $ci = $state.GitHubRunner
         Assert-RunnerArguments @($ci.Repository) $ci.Organization @($ci.AllowedUser) @($ci.Label) $ci.RunnerGroup `
@@ -647,38 +679,49 @@ try {
     }
     $state.Phase = 'applying'
     Save-State $state
-    Ensure-Winget
-    Update-WingetPackages
-    Invoke-Checked "WSL update" { & wsl.exe --update }
-    Select-Distro
-    Ensure-Distro
-    $osRelease = & wsl.exe --distribution $state.Distro --user root --exec /usr/bin/cat /etc/os-release
-    if ($LASTEXITCODE -ne 0 -or -not @($osRelease | Where-Object { $_ -match '^ID="?ubuntu"?\s*$' })) {
-        throw "Selected WSL distribution is not Ubuntu"
+    $wslSteps = [ordered]@{
+        'Updating installed WinGet packages' = {
+            Ensure-Winget
+            Update-WingetPackages
+        }
+        'Updating WSL and preparing Ubuntu' = {
+            Invoke-Checked "WSL update" { & wsl.exe --update }
+            Select-Distro
+            Write-Host "  Distribution: $($state.Distro)"
+            Ensure-Distro
+            $osRelease = & wsl.exe --distribution $state.Distro --user root --exec /usr/bin/cat /etc/os-release
+            if ($LASTEXITCODE -ne 0 -or -not @($osRelease | Where-Object { $_ -match '^ID="?ubuntu"?\s*$' })) {
+                throw "Selected WSL distribution is not Ubuntu"
+            }
+            Invoke-Checked "WSL 2 selection" { & wsl.exe --set-version $state.Distro 2 }
+            Ensure-UbuntuPython
+            $prepare = Wsl-Path (Join-Path $state.Source "windows\wsl_prepare.py")
+            $sourcePath = Wsl-Path $state.Source
+            Ensure-UbuntuConfiguration $prepare
+            Invoke-Checked "source staging" {
+                & wsl.exe --distribution $state.Distro --user root --exec /usr/bin/python3 $prepare stage --source $sourcePath --revision $state.Revision
+            }
+        }
+        'Applying the Basaltwater Ubuntu profile' = {
+            $linuxSource = "/opt/basaltwater/releases/" + $state.Revision
+            $setupArgs = @(Get-UbuntuSetupArguments $state)
+            Invoke-Checked "Ubuntu WSL setup" {
+                & wsl.exe --distribution $state.Distro --user root --exec /usr/bin/python3 ($linuxSource + "/remote_setup.py") @setupArgs
+            }
+        }
     }
-    Invoke-Checked "WSL 2 selection" { & wsl.exe --set-version $state.Distro 2 }
-    Ensure-UbuntuPython
-    $prepare = Wsl-Path (Join-Path $state.Source "windows\wsl_prepare.py")
-    $sourcePath = Wsl-Path $state.Source
-    Ensure-UbuntuConfiguration $prepare
-    Invoke-Checked "source staging" {
-        & wsl.exe --distribution $state.Distro --user root --exec /usr/bin/python3 $prepare stage --source $sourcePath --revision $state.Revision
+    if ($state.BuildServer -or $state.T3CodeDesktop) {
+        $wslSteps['Configuring Windows-side tools'] = {
+            if ($state.BuildServer) { Ensure-WingetPackage 'Git.Git' 'Git for Windows installation' }
+            if ($state.T3CodeDesktop) { Ensure-WingetPackage 'T3Tools.T3Code' 'T3 Code desktop installation' }
+            Ensure-WorkerTask
+        }
     }
-    $linuxSource = "/opt/basaltwater/releases/" + $state.Revision
-    $setupArgs = @(Get-UbuntuSetupArguments $state)
-    Invoke-Checked "Ubuntu WSL setup" {
-        & wsl.exe --distribution $state.Distro --user root --exec /usr/bin/python3 ($linuxSource + "/remote_setup.py") @setupArgs
-    }
-    if ($state.BuildServer) {
-        Ensure-WingetPackage 'Git.Git' 'Git for Windows installation'
-    }
-    if ($state.T3CodeDesktop) {
-        Ensure-WingetPackage 'T3Tools.T3Code' 'T3 Code desktop installation'
-    }
-    Ensure-WorkerTask
+    Invoke-WindowsSetupSteps $wslSteps
     $state.Phase = "complete"
     Save-State $state
     if ($state.GitHubRunner) {
+        Write-Host "`nConfiguring the GitHub Actions runner..."
         try {
             Ensure-WingetPackage 'Git.Git' 'Git for Windows installation'
             Ensure-WingetPackage 'Microsoft.PowerShell' 'PowerShell installation'
@@ -694,14 +737,16 @@ try {
             Write-Warning ('GitHub runner setup remains incomplete. Other setup completed; retry windows\Setup-GitHubRunner.ps1. ' + $_.Exception.Message)
         }
     }
-    Write-Host "Basaltwater Ubuntu WSL setup complete. Authenticate selected agents in Ubuntu as $($state.LinuxUser)."
+    . (Join-Path $state.Source 'windows\AgentWorkstation.Common.ps1')
+    . (Join-Path $state.Source 'windows\T3Completion.Common.ps1')
+    Invoke-NativeSetupCompletion -Source $state.Source -T3CodeDesktop:$state.T3CodeDesktop -NoRestartT3:$NoRestartT3
+    Write-Host ''
+    Write-WindowsSetupBanner '[OK] Basaltwater Ubuntu WSL setup complete.'
+    Write-Host "  Authenticate selected agents in Ubuntu as $($state.LinuxUser)."
     if ($state.T3CodeDesktop) {
         Write-Host "On an unmanaged Windows machine, select $($state.Distro) in T3 Code Settings > Sharing & access (Connections in older clients)."
         Write-Host 'Windows managed policy disables desktop WSL environments. If unavailable, preserve policy and ask the administrator to review the intended environment.'
     }
-    . (Join-Path $state.Source 'windows\AgentWorkstation.Common.ps1')
-    . (Join-Path $state.Source 'windows\T3Completion.Common.ps1')
-    Invoke-NativeSetupCompletion -Source $state.Source -T3CodeDesktop:$state.T3CodeDesktop -NoRestartT3:$NoRestartT3
 } catch {
     $setupError = $_
     if ($setupLock -and $setupError.Exception.Data['Basaltwater.WindowsRestartRequired']) {
