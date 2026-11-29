@@ -2091,7 +2091,11 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             except ValueError:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid administration view\n", "text/plain")
                 return
-            self._send(HTTPStatus.OK, render_admin(self.state, _PAGE_STYLE, query), "text/html")
+            notices = None
+            if query.get("view", "actions") == "actions":
+                from lib.setup_release_notice import release_notices
+                notices = release_notices()
+            self._send(HTTPStatus.OK, render_admin(self.state, _PAGE_STYLE, query, release_notices=notices), "text/html")
             return
         if path == "/credentials":
             try:

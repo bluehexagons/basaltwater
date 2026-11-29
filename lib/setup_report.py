@@ -180,6 +180,9 @@ class SetupReport:
                 print("\nAvailable releases:")
                 for notice in notices:
                     print(f"  {notice}")
+                print("  Debian VM upgrade instructions: https://www.debian.org/releases/stable/release-notes/upgrading.en.html")
+                print("  Proxmox VE 8 to 9 upgrade instructions: https://pve.proxmox.com/wiki/Upgrade_from_8_to_9")
+                print("  For point updates on saved targets, see: basaltw rolling-update --help")
         if not self._notes:
             return
         errors = [note for note in self._notes if note.severity == "error"]

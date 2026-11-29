@@ -50,8 +50,17 @@ class AdminScreenTests(unittest.TestCase):
             exchange.assert_called_once_with({"action": "admin-status"})
         self.assertIn('href="/admin" aria-current="page"', document)
         self.assertIn('href="https://vm.example:9444/approvals/admin/reboot"', document)
+        self.assertIn('href="https://vm.example:9444/approvals/admin/update-packages"', document)
+        self.assertIn('Debian upgrade instructions', document)
         self.assertNotIn('action="/actions/admin"', document)
         self.assertEqual([href for href, _, _ in panel_navigation(current="admin")], [href for href, _, _ in panel_navigation(current="agents")])
+
+    def test_release_notice_is_escaped_and_shows_upgrade_action(self):
+        with patch("common.service_tools.web_panel_admin.exchange", return_value=status()):
+            document = render_admin(self.state, _PAGE_STYLE, {}, release_notices=["Debian 13.8 <available>"])
+        self.assertIn("Debian 13.8 &lt;available&gt;", document)
+        self.assertIn("Update system packages", document)
+        self.assertIn("Proxmox VE 8 to 9 upgrade instructions", document)
 
     def test_no_broker_still_renders_tools_without_privileged_actions(self):
         self.state.admin = PanelAdmin({"host": "vm.example", "services": []})

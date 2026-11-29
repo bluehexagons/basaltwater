@@ -200,7 +200,8 @@ def _privilege_requests(snapshot: dict, csrf: str, approval_url: str | None) -> 
     return content + '</section>'
 
 
-def render_admin(state: Any, style: str, query: dict[str, str], *, error: str = "") -> str:
+def render_admin(state: Any, style: str, query: dict[str, str], *, error: str = "",
+                 release_notices: list[str] | None = None) -> str:
     manager = state.admin
     snapshot = manager.snapshot()
     escape = html.escape
@@ -257,6 +258,21 @@ def render_admin(state: Any, style: str, query: dict[str, str], *, error: str = 
             body += _request_history(snapshot, csrf, integrated=manager.integrated)
         if manager.approval_url:
             body += _privilege_requests(snapshot, csrf, manager.approval_url)
+    if view == "actions":
+        body += '<section aria-labelledby="release-information">' + render_heading(
+            "System releases", "maintenance", heading_id="release-information")
+        if release_notices:
+            body += '<ul>' + ''.join(f'<li>{escape(notice)}</li>' for notice in release_notices) + '</ul>'
+        elif release_notices is None:
+            body += '<p class="endpoint">Release information is unavailable in this view.</p>'
+        else:
+            body += '<p class="endpoint">No newer release was reported. Release checks depend on access to the Debian and Proxmox websites.</p>'
+        body += ('<p class="endpoint">Use Update system packages below for this host’s configured APT repositories. '
+                 'The action runs after approval and reports its result under Activity &amp; diagnostics. '
+                 'Review the configured repositories before starting; this action does not check their release. '
+                 'For major release changes, follow the vendor instructions for the system being upgraded.</p>'
+                 '<p class="admin-tools"><a class="refresh-link" href="https://www.debian.org/releases/stable/release-notes/upgrading.en.html">Debian upgrade instructions ↗</a>'
+                 '<a class="refresh-link" href="https://pve.proxmox.com/wiki/Upgrade_from_8_to_9">Proxmox VE 8 to 9 upgrade instructions ↗</a></p></section>')
     for group in ("Updates", "Services", "Power"):
         if view != "actions":
             break

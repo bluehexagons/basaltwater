@@ -21,6 +21,22 @@ On Debian systems, the final summary checks the official Debian stable release
 metadata and, on Proxmox hosts, the published Proxmox VE installer index. It
 lists newer releases when available. These checks use HTTPS and are best effort.
 An unavailable source leaves setup completion unaffected.
+The setup summary links to the Debian VM and Proxmox host upgrade procedures.
+In the web panel, **Admin controls** shows release notices, links to the vendor
+upgrade procedures, and provides **Update system packages** for the local host.
+The action requires approval and reports its result under **Activity & diagnostics**.
+It runs `apt-get upgrade` against the configured APT sources, retains existing
+configuration files, and does not automatically reboot. It does not install
+new dependencies needed by held-back packages. Check the configured sources
+before running it: this action does not verify that they match the installed
+release. For coordinated same-release updates of saved Debian VMs and Proxmox
+hosts, use `basaltw rolling-update --help` and review its preflight results.
+
+For a major release transition, first verify backups and follow the applicable
+[Debian release notes](https://www.debian.org/releases/stable/release-notes/upgrading.en.html)
+or [Proxmox VE 8 to 9 upgrade guide](https://pve.proxmox.com/wiki/Upgrade_from_8_to_9),
+including their preparation, repository changes, checks, and reboot steps.
+The panel does not automate major release transitions.
 
 Select coding providers with `--codex`, `--claude`, and/or `--opencode`.
 The general `--agent-tool` selector also accepts repeatable or comma-separated

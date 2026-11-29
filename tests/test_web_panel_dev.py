@@ -59,6 +59,7 @@ class PanelDevelopmentTests(unittest.TestCase):
         self.stack = self.enterContext(ExitStack())
         self.stack.enter_context(patch.object(subprocess, "run", side_effect=AssertionError("Unexpected host command")))
         self.stack.enter_context(patch.object(subprocess, "Popen", side_effect=AssertionError("Unexpected host process")))
+        self.stack.enter_context(patch("lib.setup_release_notice.release_notices", return_value=[]))
         self.stack.enter_context(patch("lib.agent_tasks.AgentTasks.available", return_value=True))
 
     def serve(self, scenario: str = "full") -> None:
@@ -107,6 +108,14 @@ class PanelDevelopmentTests(unittest.TestCase):
                 self.assertIn('id="panel-development"', body)
                 self.assertIn("connect-src 'self'", headers["Content-Security-Policy"])
         self.assertFalse(self.state.credential_transport_available())
+
+    def test_admin_displays_release_information_from_check(self) -> None:
+        self.serve()
+        with patch("lib.setup_release_notice.release_notices", return_value=["Debian 13.8 available"]):
+            status, _, body = self.request("/admin")
+        self.assertEqual(status, 200)
+        self.assertIn("Debian 13.8 available", body)
+        self.assertIn("/approvals/admin/update-packages", body)
 
     def test_browser_disconnect_during_request_read_is_quiet_without_hiding_handler_errors(self) -> None:
         self.serve()
