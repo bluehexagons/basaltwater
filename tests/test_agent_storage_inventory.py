@@ -133,6 +133,38 @@ class StorageInventoryTests(unittest.TestCase):
         self.assertEqual((disk["mount"], disk["filesystem_type"]), ("/var", "xfs"))
         self.assertEqual((ram["free_bytes"], ram["free_inodes"]), (50 * 1024, 100))
 
+    def test_tmp_groups_legacy_desktop_bundles_beyond_the_child_ranking(self) -> None:
+        self.mounts.return_value["/tmp"] = "tmpfs"
+        blocks = 0
+        for index in range(10):
+            bundle = self.home / f"basaltwater-qa-{index:08d}"
+            bundle.mkdir()
+            preview = bundle / "preview.png"
+            preview.write_bytes(b"fixture" * 4096)
+            blocks += bundle.stat().st_blocks + preview.stat().st_blocks
+        (self.home / "basaltwater-qa-00000010").symlink_to(bundle, target_is_directory=True)
+        (self.home / "basaltwater-qa-00000011").write_text("A file, not a bundle")
+        other = self.home / "unrelated"
+        other.mkdir()
+        external = other / "large"
+        external.write_bytes(b"x" * 524288)
+        real_open = inventory._open_directory
+        with patch.object(inventory, "_open_directory", side_effect=lambda path: real_open(
+            str(self.home) if path == "/tmp" else path,
+        )):
+            report = self.inspect(Path("/tmp"))
+            partial = self.inspect(Path("/tmp"), max_entries=1)["candidates"][0]
+            with patch.object(inventory.os, "geteuid", return_value=os.geteuid() + 1):
+                other_account = self.inspect(Path("/tmp"))["candidates"][0]
+        row = report["candidates"][0]
+        group = row["legacy_desktop_artifacts"]
+        self.assertEqual(group["directories"], 10)
+        self.assertEqual(group["allocated_bytes"], blocks * 512)
+        self.assertEqual(other_account["legacy_desktop_artifacts"]["directories"], 0)
+        self.assertEqual(inventory._summarize_inventory(report)["candidates"][0]["legacy_desktop_artifacts"], group)
+        self.assertEqual(partial["status"], "partial")
+        self.assertLess(partial["legacy_desktop_artifacts"]["directories"], 10)
+
     def test_session_state_entry_failures_continue_with_ordered_metadata_only_listing(self) -> None:
         directory = self.home / ".t3/userdata"
         directory.mkdir(parents=True)

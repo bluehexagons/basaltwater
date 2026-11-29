@@ -48,6 +48,7 @@ _ROOTS = (
     ("/tmp", "temporary", "Temporary names and old timestamps do not prove abandonment; inspect owner and live references."),
     ("/var/tmp", "temporary", "Persistent temporary data can belong to running jobs; prefer existing retention policies."),
     ("/var/cache/apt/archives", "apt-downloads", "Downloaded package archives only; package cleanup requires separate administrator authorization."),
+    ("/var/cache/pacman/pkg", "pacman-downloads", "Use the CachyOS package-cache preview to distinguish protected rollback versions, recent downloads and transaction-owned entries from eligible archives."),
     ("/var/log/journal", "journal", "Evidence retention requires an operator decision; do not truncate active logs."),
 )
 
@@ -218,6 +219,7 @@ def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, 
         return result
     seen = set()
     children: dict[str, int] = {}
+    legacy_desktop_bundles: set[str] = set()
     visited = 0
 
     def issue(code: str) -> None:
@@ -251,6 +253,9 @@ def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, 
                     seen.add(key)
                     bucket = group or (target if stat.S_ISDIR(info.st_mode) else path)
                     allocated = info.st_blocks * 512
+                    if (path == "/tmp" and depth == 0 and stat.S_ISDIR(info.st_mode)
+                            and info.st_uid == os.geteuid() and re.fullmatch(r"basaltwater-qa-[a-z0-9_]{8}", entry.name)):
+                        legacy_desktop_bundles.add(target)
                     result["allocated_bytes"] += allocated
                     result["apparent_bytes"] += info.st_size
                     children[bucket] = children.get(bucket, 0) + allocated
@@ -299,6 +304,12 @@ def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, 
         result["status"] = "partial" if incomplete.intersection(result["issues"]) else "measured"
         result["largest_children"] = [{"path": key, "allocated_bytes": size}
             for key, size in sorted(children.items(), key=lambda item: (-item[1], item[0]))[:8]]
+        if path == "/tmp":
+            result["legacy_desktop_artifacts"] = {
+                "directories": len(legacy_desktop_bundles),
+                "allocated_bytes": sum(children[bundle] for bundle in legacy_desktop_bundles),
+                "retention": "Legacy bundle names may serve saved run reports. Check references and preserve needed evidence on durable storage before reviewed cleanup.",
+            }
         return result
     finally:
         os.close(descriptor)
@@ -374,7 +385,8 @@ def _summarize_inventory(result: dict) -> dict:
     """Reduce presentation only, retaining incomplete coverage and retention guidance."""
     summary = {**result, "view": "summary", "candidates": []}
     summary["absent_candidates_omitted"] = sum(row["status"] == "absent" and row["category"] != "selected" for row in result["candidates"])
-    fields = ("path", "category", "status", "allocated_bytes", "issues", "retention", "cleanup_convention")
+    fields = ("path", "category", "status", "allocated_bytes", "issues", "retention", "cleanup_convention",
+              "legacy_desktop_artifacts")
     for row in result["candidates"]:
         if row["status"] == "absent" and row["category"] != "selected":
             continue

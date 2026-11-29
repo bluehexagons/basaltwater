@@ -58,6 +58,7 @@ Run as the account whose caches and projects need inspection:
 basaltw agent storage inspect --json
 basaltw agent storage inspect --summary --json
 basaltw agent storage inspect --path /home/agent/.cache/go-build --json
+basaltw agent storage inspect --path /tmp --summary --json
 ```
 
 The inventory uses filesystem metadata: allocated and apparent bytes, file
@@ -90,6 +91,16 @@ The `filesystems` section reports the backing mount, filesystem type, free
 bytes and available inodes for the root filesystem, account home, `/tmp` and
 `/var/tmp` when accessible. Match `mount` values before comparing capacity
 rows. [Linux temporary storage](../operations/linux-temporary-storage.md)
+
+The `/tmp` row groups current-account directories named like older desktop
+bundles under `legacy_desktop_artifacts`, even when individual previews fall
+below the ranked child list. Its bytes are part of the parent measurement.
+Counts and bytes are lower bounds when the scan is partial. Review run
+references and preserve needed files on durable storage before removing
+selected bundles. New default desktop bundles use persistent user state.
+The Pacman download cache also has a default inventory row. Use the
+[CachyOS package-cache preview](../workstations/cachyos-profile-reference.md#cleanup-during-setup)
+to determine which archived packages qualify for pruning.
 
 `--summary` is a compact JSON view of the same scan: it omits absent default roots and
 detailed per-candidate metrics, keeps up to three of each root's eight ranked
