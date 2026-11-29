@@ -17,6 +17,11 @@ Setup step output remains live while it runs. Marked warnings and errors are
 also deduplicated into a final `Run notes:` section so important non-fatal
 issues are easy to find without scanning the full transcript.
 
+On Debian systems, the final summary checks the official Debian stable release
+metadata and, on Proxmox hosts, the published Proxmox VE installer index. It
+lists newer releases when available. These checks use HTTPS and are best effort.
+An unavailable source leaves setup completion unaffected.
+
 Select coding providers with `--codex`, `--claude`, and/or `--opencode`.
 The general `--agent-tool` selector also accepts repeatable or comma-separated
 values. The agent profiles default to `gh` only; coding providers are explicit;

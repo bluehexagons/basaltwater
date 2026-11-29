@@ -173,6 +173,13 @@ class SetupReport:
 
         if self._disk_usage_username is not None:
             self._render_disk_usage(self._disk_usage_username)
+            from lib.setup_release_notice import release_notices
+
+            notices = release_notices()
+            if notices:
+                print("\nAvailable releases:")
+                for notice in notices:
+                    print(f"  {notice}")
         if not self._notes:
             return
         errors = [note for note in self._notes if note.severity == "error"]

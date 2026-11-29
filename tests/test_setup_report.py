@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import io
 import os
+import subprocess
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 from lib.managed_storage import BUILD_HOMES
 from lib.setup_report import SetupReport, get_setup_report
@@ -25,7 +26,7 @@ class SetupReportTest(unittest.TestCase):
                                     f_bavail=256 * 1024**2, f_files=0, f_favail=0)
         def filesystem(path):
             return {"mount": {"/tmp": "/tmp", "/scratch": "/scratch", BUILD_HOMES: "/build"}.get(path, "/")}
-        with patch("lib.managed_storage.filesystem", side_effect=filesystem), patch("pwd.getpwnam", return_value=SimpleNamespace(
+        with patch("lib.setup_release_notice.release_notices", return_value=[]), patch("lib.managed_storage.filesystem", side_effect=filesystem), patch("pwd.getpwnam", return_value=SimpleNamespace(
                 pw_dir="/home/fixture")), patch("os.statvfs", side_effect=lambda path: temporary if path == "/tmp" else usage) as statvfs, \
                 patch.dict(os.environ, {"TMPDIR": "/scratch"}), redirect_stdout(output):
             report.render()
@@ -41,7 +42,7 @@ class SetupReportTest(unittest.TestCase):
         report.include_disk_usage("fixture")
         report.warning("existing setup warning")
         output = io.StringIO()
-        with patch("lib.managed_storage.filesystem", side_effect=OSError("filesystem inaccessible")), patch(
+        with patch("lib.setup_release_notice.release_notices", return_value=[]), patch("lib.managed_storage.filesystem", side_effect=OSError("filesystem inaccessible")), patch(
                 "pwd.getpwnam", side_effect=KeyError), patch("os.statvfs") as statvfs, redirect_stdout(output):
             report.render()
         self.assertIn("Disk usage:\n  Unavailable", output.getvalue())
@@ -111,6 +112,45 @@ class SetupReportTest(unittest.TestCase):
         with report.activate():
             self.assertIs(get_setup_report(), report)
         self.assertIsNone(get_setup_report())
+
+    def test_completion_includes_available_release_notice(self) -> None:
+        report = SetupReport()
+        report.include_disk_usage("fixture")
+        output = io.StringIO()
+        with patch.object(report, "_render_disk_usage"), patch(
+                "lib.setup_release_notice.release_notices", return_value=["Debian 13 is available"]), redirect_stdout(output):
+            report.render()
+        self.assertIn("Available releases:\n  Debian 13 is available", output.getvalue())
+
+    def test_release_notices_compare_official_metadata(self) -> None:
+        from lib.setup_release_notice import release_notices
+
+        with patch("lib.setup_release_notice.read_os_release", return_value={"ID": "debian"}), \
+             patch("builtins.open", mock_open(read_data="12.11\n")), \
+             patch("lib.setup_release_notice._fetch", side_effect=["Version: 13.8\n", "proxmox-ve_9.3-1.iso"]), \
+             patch("lib.setup_release_notice.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "pve-manager/8.4.1/x")):
+            notices = release_notices()
+        self.assertEqual(len(notices), 2)
+        self.assertIn("Debian 13.8", notices[0])
+        self.assertIn("Proxmox VE 9.3", notices[1])
+
+    def test_unavailable_metadata_does_not_fail_setup(self) -> None:
+        from lib.setup_release_notice import release_notices
+
+        with patch("lib.setup_release_notice.read_os_release", return_value={"ID": "debian"}), \
+             patch("builtins.open", mock_open(read_data="13.0\n")), \
+             patch("lib.setup_release_notice._fetch", side_effect=OSError("offline")), \
+             patch("lib.setup_release_notice.subprocess.run", side_effect=FileNotFoundError):
+            self.assertEqual(release_notices(), [])
+
+    def test_equivalent_versions_do_not_create_notice(self) -> None:
+        from lib.setup_release_notice import release_notices
+
+        with patch("lib.setup_release_notice.read_os_release", return_value={"ID": "debian"}), \
+             patch("builtins.open", mock_open(read_data="13\n")), \
+             patch("lib.setup_release_notice._fetch", return_value="Version: 13.0\n"), \
+             patch("lib.setup_release_notice.subprocess.run", side_effect=FileNotFoundError):
+            self.assertEqual(release_notices(), [])
 
 
 if __name__ == "__main__":
