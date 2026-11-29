@@ -17,13 +17,32 @@ from lib.desktop_cli import add_desktop_subparser, run_desktop_command
 
 
 class SeatHandoffTest(unittest.TestCase):
-    def run_cli(self, *args):
+    def run_cli(self, *args, expected_status=0):
         parser = argparse.ArgumentParser()
         add_desktop_subparser(parser.add_subparsers())
         with redirect_stdout(stdout := StringIO()):
             status = run_desktop_command(parser.parse_args(["desktop", "evidence", "run", *args]))
-        self.assertEqual(status, 0, stdout.getvalue())
+        self.assertEqual(status, expected_status, stdout.getvalue())
         return json.loads(stdout.getvalue())
+
+    def test_routine_context_refusal_points_to_artifact_without_appending(self):
+        with tempfile.TemporaryDirectory() as directory:
+            started = run_checkpoint.start("run", "match", "play", output=str(Path(directory) / "run"))
+            ledger = Path(started["artifact"])
+            receipt = ledger.with_name("action.json")
+            write_json_atomic(str(receipt), {"input_id": "earlier", "input_delivery": "completed"})
+            before = ledger.read_bytes()
+            command = ("context", str(ledger), "--context", "compacted", "--expect-events", "1")
+            refused = self.run_cli(*command, "--last-action", str(receipt), expected_status=2)
+            self.assertEqual((refused["issue"], refused["stage"], refused["effect"]),
+                             ("invalid_input", "validation", "none"))
+            self.assertIn("--artifact PATH", refused["error"])
+            self.assertEqual(ledger.read_bytes(), before)
+            result = self.run_cli(*command, "--artifact", str(receipt))
+            self.assertEqual(result["events"], 2)
+            self.assertEqual(result["started"], started["started"])
+            self.assertEqual(result["last_context"]["artifacts"], [str(receipt)])
+            self.assertIsNone(result["last_recovery"])
 
     def test_recovery_keeps_original_clocks_and_durable_result(self):
         with tempfile.TemporaryDirectory() as directory:

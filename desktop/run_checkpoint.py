@@ -308,7 +308,8 @@ def update(artifact: str, event: str = "show", *, phase: str | None = None, note
     references = artifacts or []
     failure = None
     if (worker_checkpoint is not None or last_action is not None) and worker_failure is None:
-        raise ValueError("Worker checkpoint or action receipt requires a reported worker failure")
+        raise ValueError("--worker-checkpoint and --last-action require --worker-failure. "
+                         "For routine context changes, attach the checkpoint or input receipt with --artifact PATH.")
     if worker_failure is not None:
         failure = dict(zip(("category", "worker_state", "input_delivery"), worker_failure, strict=True))
         if worker_checkpoint is not None:

@@ -78,7 +78,10 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
     start.add_argument("--phase", required=True)
     start.add_argument("--output", help=_OPTIONAL_BUNDLE_OUTPUT_HELP)
     for name in ("show", "checkpoint", "suspend", "resume", "context", "policy", "finish"):
-        operation = operations.add_parser(name)
+        operation = operations.add_parser(name, description=(
+            "Record a routine context change with --context ID --expect-events COUNT. "
+            "Use --artifact PATH for each checkpoint or input receipt. Use --worker-failure only to record a reported interruption."
+            if name == "context" else None))
         operation.add_argument("artifact", help="Private run.json returned by start; continue the same match")
         if name != "show":
             operation.add_argument("--phase")
@@ -91,8 +94,8 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
         if name == "context":
             operation.add_argument("--worker-failure", nargs=3, metavar=("CATEGORY", "WORKER_STATE", "DELIVERY"),
                                    help="Record a reported interruption, stopped/running/unknown state and last input delivery")
-            operation.add_argument("--worker-checkpoint", help="Pin the interrupted worker's private checkpoint JSON")
-            operation.add_argument("--last-action", help="Pin the last durable private input receipt JSON")
+            operation.add_argument("--worker-checkpoint", help="Pin the interrupted worker's private checkpoint JSON (requires --worker-failure)")
+            operation.add_argument("--last-action", help="Pin the last durable private input receipt JSON (requires --worker-failure)")
             operation.add_argument("--expect-events", type=int,
                                    help="Transfer only if the ledger still has the observed event count")
         operation.add_argument("--json", action="store_true")

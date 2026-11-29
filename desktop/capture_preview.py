@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import time
 
 from desktop.evidence_media import media_command
 from desktop.qa_artifacts import file_digest, new_bundle, snapshot
@@ -65,8 +66,11 @@ def with_preview(result: dict, width: int, *, followup: bool = False) -> dict:
     if result.get("error") or result.get("ok") is False:
         return result
     capture = result["observation"] if followup else result
+    started = time.monotonic_ns()
     try:
         capture["preview"] = make_preview(capture, width)
     except (OSError, KeyError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         capture["preview_error"] = str(exc)
+    finally:
+        result["timing"] = {**result.get("timing", {}), "preview_render_ms": (time.monotonic_ns() - started) / 1e6}
     return result

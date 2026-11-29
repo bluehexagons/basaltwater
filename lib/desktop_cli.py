@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import subprocess
+import time
 
 from desktop import session_runtime as runtime
 from desktop import client
@@ -279,6 +280,7 @@ def _capture_artifacts(command: str, result: dict) -> dict:
         failed_capture = result.get("failed_action")
     if isinstance(failed_capture, dict) and failed_capture.get("output"):
         observations.append({**failed_capture, "ok": False})
+    started = time.monotonic_ns()
     files = []
     for observation in observations:
         images = capture_image_artifacts(observation)
@@ -294,6 +296,10 @@ def _capture_artifacts(command: str, result: dict) -> dict:
             result = {**result, "receipt_save_error": str(exc)}
             if not primary_failure:
                 result.update(error=str(exc), issue="artifact_save_failed", stage="retain_capture", effect="applied")
+    if files and command != "sequence":
+        finished = time.monotonic_ns()
+        result = {**result, "timing": {**result.get("timing", {}),
+                  "capture_artifacts_ms": (finished - started) / 1e6, "capture_result_ready_monotonic_ns": finished}}
     return {**result, "artifacts": files} if files else result
 
 
@@ -586,10 +592,13 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                 payload["active_window"] = args.active_window
                 if args.next_frame:
                     payload["next_frame"] = True
+                capture_started = time.monotonic_ns()
                 result = client.send_action(payload, backend=backend)
+                capture_ms = (time.monotonic_ns() - capture_started) / 1e6
                 if args.compact:
                     from desktop.observations import compact_capture
                     result = compact_capture(result)
+                result = {**result, "timing": {"capture_round_trip_ms": capture_ms}}
                 if args.preview_width is not None:
                     result = with_preview(result, args.preview_width)
             else:

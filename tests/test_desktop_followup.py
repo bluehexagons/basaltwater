@@ -12,6 +12,7 @@ import stat
 import struct
 import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -318,6 +319,7 @@ class DesktopHandoffCLITests(unittest.TestCase):
                     return {"generation": "g", "control_revision": "r", "initial_frame_skipped": True,
                             "last_input": {"input_id": "one"}, "observation_id": "a" * 32,
                             "output": str(image), "geometry": [20, 30],
+                            "frame_received_monotonic_ns": time.monotonic_ns(),
                             "artifact_sha256": qa_artifacts.file_digest(image)}
 
                 def render_preview(_capture, _width):
@@ -341,6 +343,11 @@ class DesktopHandoffCLITests(unittest.TestCase):
                     )
                 stage = "capture_preview" if preview_fails else "retain_capture"
                 self.assertEqual((code, result["stage"], result["effect"]), (1, stage, "applied"))
+                timing = result["timing"]
+                for field in ("input_round_trip_ms", "capture_round_trip_ms", "preview_render_ms", "capture_artifacts_ms"):
+                    self.assertGreaterEqual(timing[field], 0)
+                self.assertGreaterEqual(timing["capture_result_ready_monotonic_ns"],
+                                        result["observation"]["frame_received_monotonic_ns"])
                 for key, value in completed.items():
                     self.assertEqual(result[key], value)
                 self.assertEqual([call.args[0]["action"] for call in request.call_args_list], ["input", "screenshot"])

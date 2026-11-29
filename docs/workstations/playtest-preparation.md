@@ -152,6 +152,34 @@ claim, but cannot replace visual inspection of layout, focus or pointer targets.
 If no qualified visual route remains, stop dependent input and report the gap;
 do not widen freshness limits or blindly replay an action.
 
+### Measure a fixed input and preview
+
+Use the [disposable observation probe](short-observation-sequences.md#disposable-native-qualification)
+to compare preview timing in a short controller context and after a long working
+context. Start a fresh probe for each sample. Keep the monitor, controller route,
+preview width, settling delay and viewer fixed. Inspect a fresh capture, map
+**Advance**, and dispatch it once with `input --observe --preview-width WIDTH`.
+Keep both the input result and the preview it names. Stop if delivery or
+capture is uncertain.
+
+On Linux, the result's `timing` breaks out the capture request round trip
+(`capture_round_trip_ms`), preview generation including the image copy and
+hashes (`preview_render_ms`), and capture artifact handling including the mapping
+receipt (`capture_artifacts_ms`). `capture_result_ready_monotonic_ns` timestamps
+the end of artifact handling before the CLI serializes its reply. These fields
+also apply to a standalone `screenshot`, where there is no preceding input.
+Completed measurements can accompany a partial or failed result.
+
+In the controller, time receipt of the command result, then time the actual
+image-viewer call from invocation through its returned image or refusal. Use a
+monotonic clock for the controller durations. On the same Linux boot and clock,
+compare the CLI ready timestamp with the helper's
+`observation.frame_received_monotonic_ns` when available. Keep any later
+time before another input separate, and identify known waits or decisions.
+When the viewer or controller lacks a comparable clock, record its measured
+duration separately. The CLI has no visibility into the viewer or the
+controller's interpretation of the returned image.
+
 ## Return facts before prose
 
 ### Transfer a shared screen between local players
@@ -179,6 +207,13 @@ inspect the ledger before taking another action. `last_context` survives
 ordinary checkpoints. The recipient verifies the named seat, current desktop
 permission, fresh frame, device mapping and phase. This is coordination between
 cooperating players. The desktop supervisor still enforces human control.
+
+For routine compaction, use the same `run context` form with the new context ID
+and attach any checkpoint or input receipt with repeatable `--artifact PATH`.
+This appends one event and leaves `last_recovery` unchanged. Reserve
+`--worker-checkpoint` and `--last-action` for a reported `--worker-failure`.
+Save each command reply under a new name, including a rejected first attempt
+and its corrected retry.
 
 Before a consequential action, leave a private dispatch intent and checkpoint
 at a path the coordinator can read. Save the input reply to a new file before
