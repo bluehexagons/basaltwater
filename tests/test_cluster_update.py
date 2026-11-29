@@ -61,6 +61,17 @@ class TestClusterUpdate(unittest.TestCase):
         policy.start()
         self.addCleanup(policy.stop)
 
+    def test_managed_guest_ssh_uses_workspace_pin(self) -> None:
+        config = _config("192.0.2.20", "server_dev")
+        config.hosted_node = "pve1"
+        with patch("lib.cluster_update.workspace_pinned_ssh", return_value=nullcontext()) as pin, \
+             patch("lib.cluster_update.run", return_value=subprocess.CompletedProcess([], 0)):
+            cluster_update._ssh_result(config, "true")
+        pin.assert_called_once_with("192.0.2.20")
+
+    def test_proxmox_release_preflight_checks_candidate(self) -> None:
+        self.assertIn("    check_proxmox_upgrade_candidate()", cluster_update._PROXMOX_RELEASE_CHECK)
+
     def test_dry_run_reports_cached_package_versions_without_checkpointing(self) -> None:
         configs = {"pve1": _config("192.0.2.10"), "pve2": _config("192.0.2.11")}
         with patch("lib.cluster_update.load_setup_command", side_effect=configs.get), \

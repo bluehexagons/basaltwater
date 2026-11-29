@@ -12,7 +12,7 @@ ADMIN_TIMEOUT = 6 * 60 * 60
 ADMIN_ACTIONS = {
     "update-packages": {
         "title": "Update system packages", "group": "Updates",
-        "effect": "Refresh APT indexes and install available Debian package upgrades. Keep existing configuration files. Package hooks can restart services; no distribution upgrade, autoremove, or automatic reboot.",
+        "effect": "Refresh APT indexes and install available package upgrades from configured repositories. Check that repositories match the installed release: an upgrade can partially change releases. Keep existing configuration files. Package hooks can restart services; no autoremove or automatic reboot.",
     },
     "refresh-preview": {
         "title": "Check Basaltwater refresh", "group": "Updates",

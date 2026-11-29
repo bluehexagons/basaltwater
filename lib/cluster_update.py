@@ -24,7 +24,7 @@ from lib.proxmox_preflight import PROXMOX_PACKAGE_POLICY_COMMAND, parse_proxmox_
 from lib.remote_utils import run
 from lib.setup_common import prepare_validated_runtime_config
 from lib.setup_reboot import _REMOTE_HOST_RESTART, _validated_boot_id
-from lib.ssh_utils import build_ssh_command, ssh_batch_mode, ssh_process_timeout
+from lib.ssh_utils import build_ssh_command, ssh_batch_mode, ssh_process_timeout, workspace_pinned_ssh
 from lib.workspace import get_workspace_dir, set_workspace_dir
 
 
@@ -36,10 +36,11 @@ _DEBIAN_INSTALL_TIMEOUT = 3600
 _BOOT_ID_COMMAND = "systemctl is-system-running --wait >/dev/null; cat /proc/sys/kernel/random/boot_id"
 _PROXMOX_RELEASE_CHECK = """import sys
 sys.path.insert(0, '/opt/basaltwater')
-from lib.proxmox_preflight import check_proxmox_installation, check_proxmox_package_state
+from lib.proxmox_preflight import check_proxmox_installation, check_proxmox_package_state, check_proxmox_upgrade_candidate
 try:
     check_proxmox_installation()
     check_proxmox_package_state()
+    check_proxmox_upgrade_candidate()
 except (OSError, RuntimeError, ValueError) as exc:
     sys.exit(str(exc))
 """
@@ -72,22 +73,23 @@ def _ssh_result(
 ) -> subprocess.CompletedProcess[str]:
     batch_mode = ssh_batch_mode()
     process_timeout = timeout if timeout is not None else ssh_process_timeout(30, batch_mode=batch_mode)
-    return run(
-        build_ssh_command(
-            config.host,
-            "root",
-            config.ssh_key,
-            remote_command=remote_command,
-            batch_mode=batch_mode,
-            connect_timeout=connect_timeout,
-            server_alive_interval=connect_timeout,
-        ),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=process_timeout,
-        preserve_terminal=not batch_mode,
-    )
+    with workspace_pinned_ssh(config.host if config.hosted_node else None):
+        return run(
+            build_ssh_command(
+                config.host,
+                "root",
+                config.ssh_key,
+                remote_command=remote_command,
+                batch_mode=batch_mode,
+                connect_timeout=connect_timeout,
+                server_alive_interval=connect_timeout,
+            ),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=process_timeout,
+            preserve_terminal=not batch_mode,
+        )
 
 
 def _maintenance_report(target: str, config: SetupConfig) -> ProxmoxMaintenanceReport:
