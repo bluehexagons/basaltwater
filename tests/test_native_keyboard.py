@@ -146,7 +146,8 @@ class NativeKeyboardTests(unittest.TestCase):
         args = parser.parse_args(["desktop", "--native", "input", "keycode", "--codes", "26", "27",
                                   "--generation", "g", "--geometry", "2560", "1440", "--hold-ms", "120"])
         with patch.object(native, "status", return_value={"state": "running", "generation": "g", "control_revision": "r"}), \
-                patch.object(native, "request", return_value={"generation": "g"}) as request, redirect_stdout(StringIO()):
+                patch.object(native, "request", return_value={"generation": "g", "input_delivery": "completed"}) as request, \
+                redirect_stdout(StringIO()):
             self.assertEqual(desktop_cli.run_desktop_command(args), 0)
         self.assertEqual(request.call_args.args[0]["codes"], [26, 27])
         self.assertEqual(request.call_args.args[0]["hold_ms"], 120)

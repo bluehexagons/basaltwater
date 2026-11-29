@@ -306,6 +306,7 @@ class DesktopHandoffCLITests(unittest.TestCase):
         plan.write_text(json.dumps([{"action": "input", "kind": "key", "key": "a", "geometry": [20, 30]},
                                     {"action": "screenshot", "output": str(self.home / "after.png")}]), encoding="utf-8")
         commands = [
+            ("input", "key", "--key", "a", "--generation", "g", "--geometry", "20", "30"),
             ("input", "key", "--key", "a", "--generation", "g", "--geometry", "20", "30",
              "--observe", "--output", str(self.home / "after.png"), "--settle-ms", "0"),
             ("sequence", str(plan), "--generation", "g"),
@@ -324,6 +325,20 @@ class DesktopHandoffCLITests(unittest.TestCase):
                     self.assertNotIn("observation", result)
                     request.assert_called_once()
                     self.assertEqual(request.call_args.args[0]["action"], "input")
+
+    def test_plain_input_requires_a_delivery_acknowledgement(self):
+        argv = ("input", "key", "--key", "a", "--generation", "g", "--geometry", "20", "30")
+        for backend, route in ((session_runtime, ()), (native_session, ("--native",))):
+            with patch.object(backend, "status", return_value=self.current), \
+                    patch.object(backend, "request", side_effect=[{}, {"input_completed_at": "timestamp"}]) as request:
+                code, result = self.run_cli(*route, *argv)
+                self.assertEqual((code, result["reason"], result["input_delivery"], result["effect"]),
+                                 (1, "input-completion-unverified", "unknown", "unknown"))
+                request.assert_called_once()
+                code, result = self.run_cli(*route, *argv)
+                self.assertEqual((code, result["input_delivery"], result["input_completed_at"]),
+                                 (0, "completed", "timestamp"))
+                self.assertEqual(request.call_count, 2)
 
     def test_save_output_failure_retains_the_full_result_with_nonzero_exit(self):
         plan = self.home / "steps.json"

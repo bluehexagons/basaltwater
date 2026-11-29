@@ -336,6 +336,9 @@ On Linux, local failures before attempting to send the socket request also
 prove `not-sent`. Once sending is attempted, a lost or incomplete response
 leaves delivery `unknown`, even if only part of the request may have reached the
 worker. A complete worker receipt preserves its delivery evidence.
+The Linux input command requires a completion acknowledgement even when no
+follow-up observation is requested. Legacy receipts with a completion timestamp
+still count as acknowledged.
 Helper-owned input IDs and receive/first-dispatch UTC and monotonic timestamps
 survive structured failures. Completion adds its own timestamps only after all
 input calls return. These times describe helper operations, not game effect or

@@ -641,7 +641,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                     if args.hold_ms is not None and backend is runtime:
                         raise ValueError("Hold duration requires --native")
                 result = client.send_action(payload, backend=backend)
-                if command == "input" and (args.observe or args.observe_task is not None or args.observe_process is not None):
+                if command == "input":
                     result = confirm_input_completion(result)
                     if not result.get("error") and result.get("ok") is not False:
                         if args.observe:
@@ -653,7 +653,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                                 result = with_preview(result, args.preview_width, followup=True)
                         elif args.observe_task is not None:
                             result = client.observe_task_after_input(result, args.observe_task, timeout=task_timeout)
-                        else:
+                        elif args.observe_process is not None:
                             result = client.observe_processes_after_input(result, processes, timeout=process_timeout)
                 if wait_title:
                     result["window_baseline"] = baseline
