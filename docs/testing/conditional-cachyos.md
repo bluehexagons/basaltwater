@@ -156,3 +156,27 @@ reported backend failure. Probe source, event log, captures, during/after status
 and interrupted-client results remain private outside Git. No game was launched
 and no Basaltwater runtime defect was established by this run. See the
 [repeatable release-check procedure](../workstations/native-input-qa.md#client-disconnect-release-checks).
+
+## Human takeover and seat recovery
+
+On 2026-11-29, the desktop owner used Basaltwater's **Desktop Control** in KDE
+for two disposable Qt checks. The running native helper remained at `f7396ea4`.
+The controller used the updated checkout for lease management. The changed
+server-side admission checks were exercised in the offline desktop suite.
+
+The first F8 hold completed before takeover arrived. In a separate trial, the
+probe turned its square blue after logging F8 down. The helper reported a held
+key before the owner selected **Take control**. The interrupted CLI receipt
+preserved `input-dispatch` and `input_delivery: unknown`. Helper status then
+reported zero pending injected keys and no active input. The probe recorded
+F8 down and had no matching release event. After handback, the old frame
+refused input. A new capture preceded one F9 with a press and release in the
+refocused probe.
+
+With a seat transfer staged, takeover refused handoff and left Seat A at the
+original epoch. Handback still required coordinator recovery. Recovery rotated
+to Seat B. The old credential and the pre-recovery frame both returned
+`input_delivery: not-sent`. Seat B captured a fresh frame and completed one
+F9. The lease was released, the probes exited normally and agent control was
+restored to enabled. This check used symbolic keyboard input. Raw evidence
+remains private. [Repeatable takeover procedure](../workstations/native-input-qa.md#human-takeover-checks)

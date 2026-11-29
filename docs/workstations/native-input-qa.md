@@ -104,6 +104,29 @@ qualify client disconnection and within-app widget focus only. Testing human
 takeover, session expiry or helper shutdown needs its own explicitly authorized
 setup and restoration; these checks do not change persistent permission state.
 
+## Human takeover checks
+
+Use the [disposable Qt fixture](../../scripts/conditional_fixture.py) and have
+the desktop owner open **Desktop Control** beside it. Confirm focus with the
+owner. Use a fresh capture for one bounded F8 hold. Cue **Take control** while
+the fixture has recorded the press and the helper still reports a held key.
+Retain the input receipt and helper status after takeover. If the input
+completed before takeover arrived, arrange a new trial with a visible cue. The
+fixture counts actual presses and releases without filling its log with repeat
+events. Record whether the original app received a release. Keep the helper's
+reported release outcome, if available, alongside its pending-key counts.
+
+For a [team lease](desktop-teams.md#qualification), stage a result and attempt
+the transfer while the owner holds control. Check that the owner and epoch
+stay in place. Have the desktop owner select **Enable agents**. Verify that
+the old transfer still refuses, reconcile the state, and rotate through
+coordinator recovery. Verify that the old credential and pre-recovery frame
+refuse input. Only then inspect a new frame under the restored owner and check
+one bounded action. Release the test lease, close the owned fixture and
+confirm the original permission mode.
+
+See the [dated takeover checks](../testing/conditional-cachyos.md#human-takeover-and-seat-recovery).
+
 ## Evidence, advice and closeout
 
 Use the existing evidence recorder and offline hash verification. Inspect a

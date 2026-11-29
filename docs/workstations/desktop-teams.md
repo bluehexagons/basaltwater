@@ -291,6 +291,7 @@ consumption, worker interruption, and revision checks when a card reopens a
 Ready seat's shop. Qualify each live route in a disposable application with
 the actual client and serving helper. Check that a former owner and an offline
 worker are rejected, the receiver needs a fresh capture, a gamepad hold
-releases before transfer, and human override remains available. Then run a
-representative team task and record handoff latency, stale decisions, any
-advice that arrived in time, and the final outcome.
+releases before transfer, and a takeover requires recovery. Use the
+[human takeover procedure](native-input-qa.md#human-takeover-checks) to test a
+held key and a staged handoff. Run a representative team task and record
+handoff latency, stale decisions, advice that arrived in time, and the outcome.

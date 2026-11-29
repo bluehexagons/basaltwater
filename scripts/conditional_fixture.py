@@ -129,11 +129,13 @@ def run(folder: Path, seconds: int, scene: str) -> int:
                 self.update()
 
         def keyPressEvent(self, event):
-            self.keys += 1
-            self.record("key-press", key=event.key(), repeat=event.isAutoRepeat())
+            if not event.isAutoRepeat():
+                self.keys += 1
+                self.record("key-press", key=event.key())
 
         def keyReleaseEvent(self, event):
-            self.record("key-release", key=event.key(), repeat=event.isAutoRepeat())
+            if not event.isAutoRepeat():
+                self.record("key-release", key=event.key())
 
         def focusOutEvent(self, event):
             self.record("focus-out")
