@@ -11,6 +11,8 @@ import signal
 import socket
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -409,12 +411,45 @@ def _resolve_cli_args(argv: list[str]) -> list[str]:
     return _load_args_file(parsed.args_file) + remaining
 
 
+def _print_setup_banner(message: str) -> None:
+    print("=" * 60)
+    print(message)
+    print("=" * 60, flush=True)
+
+
 def _print_dry_run_plan(steps: list[tuple[str, StepFunc]]) -> None:
     """Print the setup plan without invoking mutating step functions."""
     print("\nSetup plan:")
     for index, (name, _function) in enumerate(steps, 1):
         print(f"  {index:02d}. {name}")
     print("\n[DRY-RUN] No setup steps were executed and no target files were changed.")
+
+
+@contextmanager
+def _show_setup_step(index: int, total: int, name: str) -> Iterator[None]:
+    report = get_setup_report()
+    if report is not None:
+        report.set_step(name)
+    print(f"\n{progress_bar(index, total)} [{index}/{total}] {name}", flush=True)
+    started = time.monotonic()
+    try:
+        yield
+    except Exception as exc:
+        elapsed = time.monotonic() - started
+        # Keep the report to one line while preserving the original exception.
+        summary = " ".join(str(exc).split())
+        print(f"  ✗ Step '{name}' failed: {summary} ({elapsed:.1f}s)", flush=True)
+        raise
+    else:
+        print(f"  ✓ Step completed in {time.monotonic() - started:.1f}s", flush=True)
+    finally:
+        if report is not None:
+            report.set_step(None)
+
+
+def _print_setup_complete(total_steps: int, message: str) -> None:
+    print(f"\n{progress_bar(total_steps, total_steps)} Complete!\n")
+    _print_setup_banner(f"✓ {message}")
 
 
 def _save_setup_state(config: SetupConfig) -> None:
@@ -518,9 +553,7 @@ def _run_main() -> int:
         os.environ["BASALTWATER_DEPENDENCY_MIN_AGE_DAYS"] = "0"
 
     if args.dry_run:
-        print("=" * 60)
-        print("DRY-RUN MODE ENABLED")
-        print("=" * 60)
+        _print_setup_banner("DRY-RUN MODE ENABLED")
     
     try:
         config = config_from_remote_args(
@@ -662,9 +695,8 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
 
     if args.dry_run:
         _print_dry_run_plan(steps)
-        print("\n" + "=" * 60)
-        print("✓ Remote setup dry-run complete!")
-        print("=" * 60)
+        print()
+        _print_setup_banner("✓ Remote setup dry-run complete!")
         return 0
 
     if expected_revision := getattr(args, "expected_setup_revision", None):
@@ -683,8 +715,6 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
     
     total_steps = len(steps)
     for i, (name, func) in enumerate(steps, 1):
-        if report is not None:
-            report.set_step(name)
         _transition_setup_operation(
             "applying",
             {
@@ -696,22 +726,11 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
                 "step_count": total_steps,
             },
         )
-        bar = progress_bar(i, total_steps)
-        print(f"\n{bar} [{i}/{total_steps}] {name}")
-        sys.stdout.flush()
-        step_started = time.monotonic()
         try:
-            with machine_type_context(config.machine_type):
+            with _show_setup_step(i, total_steps, name), machine_type_context(config.machine_type):
                 func(config)
         except Exception as e:
             error_msg = f"Step '{name}' failed: {e}"
-            elapsed = time.monotonic() - step_started
-            # SetupReport observes this progress line. Keep the summary on one
-            # line so a multiline exception does not become several run notes;
-            # the original exception is still retained for the traceback and
-            # setup notification below.
-            summary_error = " ".join(error_msg.split())
-            print(f"  ✗ {summary_error} ({elapsed:.1f}s)")
             setup_errors.append(error_msg)
             if config.notify_specs:
                 _send_setup_notification(
@@ -726,17 +745,8 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
                     ca_file=config.notification_ca_file,
                 )
             raise
-        elapsed = time.monotonic() - step_started
-        print(f"  ✓ Step completed in {elapsed:.1f}s")
-        if report is not None:
-            report.set_step(None)
-    
-    bar = progress_bar(total_steps, total_steps)
-    print(f"\n{bar} Complete!")
-    
-    print("\n" + "=" * 60)
-    print("✓ Remote setup complete!")
-    print("=" * 60)
+
+    _print_setup_complete(total_steps, "Remote setup complete!")
     if report is not None:
         report.include_disk_usage(config.username)
     
@@ -784,21 +794,36 @@ def run_cachyos_setup(config: SetupConfig) -> int:
     from common.cachyos_t3 import setup_completion_lock
 
     previous_dry_run = is_dry_run()
+    local_report = SetupReport() if not config.dry_run and get_setup_report() is None else None
     set_dry_run(config.dry_run)
     try:
-        validate_cachyos_config(config)
-        with setup_completion_lock(config):
+        with ExitStack() as stack:
+            if local_report is not None:
+                stack.enter_context(local_report.activate())
+                stack.enter_context(local_report.capture())
+            validate_cachyos_config(config)
+            stack.enter_context(setup_completion_lock(config))
             return _run_cachyos_setup_locked(config)
     finally:
         set_dry_run(previous_dry_run)
+        if local_report is not None:
+            local_report.render()
 
 
 def _run_cachyos_setup_locked(config: SetupConfig) -> int:
     """Retain completion exclusion through the final notifications and queue."""
     from lib.cachyos import preflight_cachyos
 
+    if config.dry_run:
+        _print_setup_banner("DRY-RUN MODE ENABLED")
+    _print_setup_banner(f"CachyOS Workstation Setup ({config.system_type})")
+    print(f"User: {config.username}")
+    print(f"Agent tools: {', '.join(config.selected_agent_tools())}", flush=True)
+
     current_step = "Checking workstation prerequisites"
     try:
+        if not config.dry_run:
+            print(f"\n{current_step}...", flush=True)
         preflight_cachyos(config)
         steps = get_steps_for_system_type(config)
         if config.dry_run:
@@ -806,11 +831,13 @@ def _run_cachyos_setup_locked(config: SetupConfig) -> int:
             _print_dry_run_plan(steps)
             if config.notify_specs:
                 print("[DRY-RUN] Would send the setup result to configured webhooks, subject to notification level")
+            print()
+            _print_setup_banner("✓ CachyOS setup dry-run complete!")
             return 0
-        for name, function in steps:
+        for index, (name, function) in enumerate(steps, 1):
             current_step = name
-            print(f"\n{name}", flush=True)
-            function(config)
+            with _show_setup_step(index, len(steps), name):
+                function(config)
     except Exception as exc:
         if config.notify_specs and not config.dry_run:
             _send_cachyos_setup_notification(
@@ -827,7 +854,8 @@ def _run_cachyos_setup_locked(config: SetupConfig) -> int:
 
     report_reboot_notice(config)
     finalize_setup(config)
-    print("\nCachyOS coding setup complete. Authenticate providers locally before starting work.")
+    _print_setup_complete(len(steps), "CachyOS coding setup complete!")
+    print("  Authenticate providers locally before starting work.")
     if report := get_setup_report():
         report.include_disk_usage(config.username)
     return 0

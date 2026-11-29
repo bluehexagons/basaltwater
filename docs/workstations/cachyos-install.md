@@ -26,9 +26,11 @@ sh -c '
 ```
 
 The package step may ask for your desktop user's sudo password. Keep the
-terminal attached until setup finishes. This example installs the default Git,
-ripgrep, Vim, ShellCheck, build tools, GitHub CLI, and Codex plus Node.js, Python,
-and Git LFS. Setup uses existing Vim and ShellCheck executables when available.
+terminal attached until setup finishes. Setup shows numbered steps with elapsed
+times and repeats warnings and errors under **Run notes**. This example installs
+the default Git, ripgrep, Vim, ShellCheck, build tools, GitHub CLI, and Codex plus
+Node.js, Python, and Git LFS. Setup uses existing Vim and ShellCheck executables
+when available.
 The installer defaults to the `dev` channel while this profile is new.
 The temporary download is removed when the command exits, including on failure.
 

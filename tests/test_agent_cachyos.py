@@ -146,10 +146,50 @@ class CachyOSSetupTests(unittest.TestCase):
     def test_dry_run_never_invokes_steps_or_system_probes(self):
         from lib.remote_utils import is_dry_run, set_dry_run
         set_dry_run(False)
-        with patch("lib.cachyos.is_cachyos", return_value=False), patch.object(steps, "run") as run:
+        with patch("lib.cachyos.is_cachyos", return_value=False), patch.object(steps, "run") as run, \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
             self.assertEqual(remote_setup.run_cachyos_setup(self.config("--dry-run")), 0)
         self.assertFalse(is_dry_run())
         run.assert_not_called()
+        self.assertIn("DRY-RUN MODE ENABLED", output.getvalue())
+        self.assertIn("  01. Observing workstation health", output.getvalue())
+        self.assertNotIn("Step completed in", output.getvalue())
+
+    def test_apply_reports_step_outcomes_for_local_setup(self):
+        def check_packages(_config):
+            print("  ⚠ Package check needs attention")
+
+        for fails in (False, True):
+            with self.subTest(fails=fails), \
+                    patch("lib.cachyos.preflight_cachyos"), \
+                    patch("common.cachyos_t3.setup_completion_lock", return_value=nullcontext()), \
+                    patch("common.cachyos_t3.finalize_setup"), \
+                    patch("common.cachyos_reboot.report_reboot_notice"), \
+                    patch.object(remote_setup.SetupReport, "include_disk_usage"), \
+                    patch("sys.stdout", new_callable=io.StringIO) as output:
+                def install_tools(_config):
+                    if fails:
+                        raise RuntimeError("Install interrupted\nRetry setup")
+
+                with patch.object(remote_setup, "get_steps_for_system_type", return_value=[
+                    ("Checking packages", check_packages), ("Installing tools", install_tools),
+                ]):
+                    if fails:
+                        with self.assertRaisesRegex(RuntimeError, "Install interrupted"):
+                            remote_setup.run_cachyos_setup(self.config())
+                    else:
+                        self.assertEqual(remote_setup.run_cachyos_setup(self.config()), 0)
+
+                transcript = output.getvalue()
+                self.assertIn("50% [1/2] Checking packages", transcript)
+                self.assertIn("100% [2/2] Installing tools", transcript)
+                self.assertIn("✓ Step completed in", transcript)
+                self.assertIn("[Checking packages] Package check needs attention", transcript)
+                if fails:
+                    self.assertIn("✗ Step 'Installing tools' failed: Install interrupted Retry setup", transcript)
+                    self.assertNotIn("CachyOS coding setup complete!", transcript)
+                else:
+                    self.assertIn("✓ CachyOS coding setup complete!", transcript)
 
     def test_apply_rejects_non_cachyos_before_steps(self):
         with patch("lib.cachyos.is_cachyos", return_value=False), \
