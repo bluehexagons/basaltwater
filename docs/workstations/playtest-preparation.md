@@ -114,6 +114,15 @@ observation or authorize input. Keep original images, receipts and crop provenan
 See [observation mapping](desktop-observations.md) and
 [literal evidence crops](native-qa-evidence.md).
 
+Keep the complete mapper or input result when an action fails. A mapping
+refusal with `effect: none` permits a fresh capture and a new mapping based
+on the current view. In a saved sequence reply, inspect the top-level
+`effect`, the completed count, and the nested `failed_action` separately.
+For example, earlier actions can make the sequence's effect `partial`
+while the failed step reports `input_delivery: not-sent`. Use the
+`full_result` artifact to recover earlier action receipts and complete
+diagnostics before deciding how to continue.
+
 If the viewer refuses more images, preserve the failed presentation and try a
 supported smaller view only when the viewer still accepts it. A smaller PNG
 cannot guarantee recovery from a cumulative image limit. OCR may support a text

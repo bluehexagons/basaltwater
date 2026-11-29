@@ -130,6 +130,13 @@ def save_observation(result: dict) -> dict:
     Output shortening is independent of scan completeness. In particular,
     a truncated accessibility scan stays truncated in the summary.
     """
+    def bounded_fields(receipt: dict, keys: tuple[str, ...]) -> dict:
+        return {key: value[:512] if isinstance(value, str) else value
+                for key in keys if key in receipt
+                and isinstance((value := receipt[key]), (str, int, float, bool, type(None)))}
+
+    diagnostics = ("ok", "issue", "error", "reason", "stage", "effect", "dispatch_stage",
+                   "input_delivery", "input_id", "observation_id")
     directory = Path(tempfile.mkdtemp(prefix="basaltwater-desktop-"))
     try:
         os.chmod(directory, 0o700)
@@ -143,11 +150,10 @@ def save_observation(result: dict) -> dict:
             "bytes": path.stat().st_size,
             "counts": {},
             "preview": {},
+            **bounded_fields(result, (*diagnostics, "schema_version", "generation", "pid", "root",
+                                      "truncated", "coverage", "condition", "state", "completed",
+                                      "failed_action_index")),
         }
-        for key in ("generation", "pid", "root", "truncated", "coverage", "condition", "state", "error", "completed", "failed_action_index"):
-            value = result.get(key)
-            if key in result and isinstance(value, (str, int, float, bool, type(None))):
-                summary[key] = value[:512] if isinstance(value, str) else value
         for key in ("elements", "windows"):
             items = result.get(key)
             if not isinstance(items, list):
@@ -162,8 +168,7 @@ def save_observation(result: dict) -> dict:
         if isinstance(result.get("results"), list):
             summary["counts"]["results"] = len(result["results"])
         if isinstance(result.get("failed_action"), dict):
-            summary["failed_action"] = {key: result["failed_action"][key] for key in
-                ("reason", "dispatch_stage", "input_delivery", "input_id") if key in result["failed_action"]}
+            summary["failed_action"] = bounded_fields(result["failed_action"], diagnostics)
         receipts = [result, *result.get("results", [])] if isinstance(result.get("results", []), list) else [result]
         receipts.append(result.get("failed_action"))
         for receipt in receipts:

@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from desktop import client, native_session, observations, png_regions, session_runtime
+from desktop.receipts import DesktopRequestError
 from lib import desktop_cli
 
 
@@ -252,6 +253,29 @@ class DesktopHandoffCLITests(unittest.TestCase):
             code, result = self.run_cli("--native", "windows", "--save-output")
         self.assertEqual((code, result["issue"]), (1, "artifact_save_failed"))
         self.assertEqual(result["windows"], [])
+
+    def test_saved_sequence_distinguishes_failed_action_from_overall_effect(self):
+        plan = self.home / "steps.json"
+        step = {"action": "input", "kind": "key", "key": "a", "geometry": [20, 30]}
+        plan.write_text(json.dumps([step, {**step, "observation_id": "a" * 32}, step]), encoding="utf-8")
+        current = {**self.current, "input_capabilities": ["observation-input"]}
+        completed = {"input_delivery": "completed", "input_id": "first"}
+        refusal = {"error": "Capture expired. " + "details " * 100, "reason": "observation-expired",
+                   "issue": "stale_observation", "stage": "observation_guard", "effect": "none",
+                   "dispatch_stage": "before-input", "input_delivery": "not-sent", "input_id": "second",
+                   "observation_id": "a" * 32}
+        with patch.object(native_session, "status", return_value=current), \
+                patch.object(native_session, "request", side_effect=[completed, DesktopRequestError(refusal)]) as request, \
+                patch.object(tempfile, "tempdir", str(self.home)):
+            code, result = self.run_cli("--native", "sequence", str(plan), "--generation", "g", "--save-output")
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual((code, result["effect"], result["completed"]), (1, "partial", 1))
+        self.assertEqual(result["failed_action_index"], 1)
+        self.assertEqual(result["failed_action"], {**refusal, "error": refusal["error"][:512]})
+        self.assertEqual(result["error"], refusal["error"][:512])
+        saved = json.loads(Path(result["artifacts"][0]["path"]).read_text())
+        self.assertEqual(saved["results"][0]["input_id"], "first")
+        self.assertEqual(saved["failed_action"]["error"], refusal["error"])
 
     def test_invalid_later_actions_are_rejected_before_the_first_input(self):
         plan = self.home / "steps.json"

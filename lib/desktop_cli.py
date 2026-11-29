@@ -679,8 +679,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
             from desktop.observations import save_observation
             try:
                 summary = save_observation(result)
-                fields = {key: result[key] for key in ("schema_version", "ok", "issue", "error", "stage", "effect") if key in result}
-                result = {**summary, **fields, "output_truncated": True, "artifacts": [
+                result = {**summary, "output_truncated": True, "artifacts": [
                     artifact("full_result", summary["artifact"], "application/json"), *result.get("artifacts", [])]}
             except (OSError, ValueError, RuntimeError) as exc:
                 result = {**result, "output_save_error": str(exc)}
