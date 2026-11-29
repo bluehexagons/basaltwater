@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import os
 import io
 import shlex
@@ -156,26 +156,33 @@ class CachyOSSetupTests(unittest.TestCase):
         self.assertNotIn("Step completed in", output.getvalue())
 
     def test_apply_reports_step_outcomes_for_local_setup(self):
-        def check_packages(_config):
-            print("  ⚠ Package check needs attention")
+        @contextmanager
+        def lock(_config):
+            try:
+                yield
+            finally:
+                self.assertIn("Run notes:", output.getvalue())
 
-        for fails in (False, True):
-            with self.subTest(fails=fails), \
+        def check_packages(_config):
+            print("  ⚠ Package check failed; review the configuration")
+
+        for failure in (None, "Installing tools", "Finalizing workstation setup"):
+            def fail_stage(stage):
+                if failure == stage:
+                    raise RuntimeError("Setup interrupted\nRetry setup")
+
+            with self.subTest(failure=failure), \
                     patch("lib.cachyos.preflight_cachyos"), \
-                    patch("common.cachyos_t3.setup_completion_lock", return_value=nullcontext()), \
-                    patch("common.cachyos_t3.finalize_setup"), \
+                    patch("common.cachyos_t3.setup_completion_lock", side_effect=lock), \
+                    patch("common.cachyos_t3.finalize_setup", side_effect=lambda _: fail_stage("Finalizing workstation setup")), \
                     patch("common.cachyos_reboot.report_reboot_notice"), \
                     patch.object(remote_setup.SetupReport, "include_disk_usage"), \
                     patch("sys.stdout", new_callable=io.StringIO) as output:
-                def install_tools(_config):
-                    if fails:
-                        raise RuntimeError("Install interrupted\nRetry setup")
-
                 with patch.object(remote_setup, "get_steps_for_system_type", return_value=[
-                    ("Checking packages", check_packages), ("Installing tools", install_tools),
+                    ("Checking packages", check_packages), ("Installing tools", lambda _: fail_stage("Installing tools")),
                 ]):
-                    if fails:
-                        with self.assertRaisesRegex(RuntimeError, "Install interrupted"):
+                    if failure:
+                        with self.assertRaisesRegex(RuntimeError, "Setup interrupted"):
                             remote_setup.run_cachyos_setup(self.config())
                     else:
                         self.assertEqual(remote_setup.run_cachyos_setup(self.config()), 0)
@@ -184,9 +191,9 @@ class CachyOSSetupTests(unittest.TestCase):
                 self.assertIn("50% [1/2] Checking packages", transcript)
                 self.assertIn("100% [2/2] Installing tools", transcript)
                 self.assertIn("✓ Step completed in", transcript)
-                self.assertIn("[Checking packages] Package check needs attention", transcript)
-                if fails:
-                    self.assertIn("✗ Step 'Installing tools' failed: Install interrupted Retry setup", transcript)
+                self.assertIn("⚠ [Checking packages] Package check failed; review the configuration", transcript)
+                if failure:
+                    self.assertIn(f"✗ Step '{failure}' failed: Setup interrupted Retry setup", transcript)
                     self.assertNotIn("CachyOS coding setup complete!", transcript)
                 else:
                     self.assertIn("✓ CachyOS coding setup complete!", transcript)
@@ -194,10 +201,11 @@ class CachyOSSetupTests(unittest.TestCase):
     def test_apply_rejects_non_cachyos_before_steps(self):
         with patch("lib.cachyos.is_cachyos", return_value=False), \
                 patch("common.cachyos_t3.setup_completion_lock", side_effect=lambda config: nullcontext()), \
-                patch.object(steps, "run") as run:
+                patch.object(steps, "run") as run, patch("sys.stdout", new_callable=io.StringIO) as output:
             with self.assertRaisesRegex(ValueError, "requires CachyOS"):
                 remote_setup.run_cachyos_setup(self.config())
         run.assert_not_called()
+        self.assertIn("✗ Step 'Checking workstation prerequisites' failed:", output.getvalue())
 
     def test_preflight_rejects_different_user_and_virtual_machine(self):
         account = SimpleNamespace(pw_uid=1000, pw_dir="/home/human")

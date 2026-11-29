@@ -282,7 +282,8 @@ def report_cachyos_host_health(config: SetupConfig) -> None:
     from lib.cachyos_health import collect_host_health
 
     for name, state, reason in collect_host_health(_probe, os.getuid(), home=_home(config)):
-        print(f"  {name}: {state} — {reason}")
+        marker = "⚠ " if state == "failed" else ""
+        print(f"  {marker}{name}: {state} — {reason}")
 
 
 def upgrade_cachyos_packages(config: SetupConfig) -> None:

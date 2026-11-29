@@ -132,10 +132,10 @@ class SetupReport:
         if message.startswith("✓"):
             return
         lowered = message.lower()
-        if any(marker in lowered for marker in self._ERROR_MARKERS):
-            self.error(message)
-        elif any(marker in lowered for marker in self._WARNING_MARKERS):
+        if lowered.startswith(self._WARNING_MARKERS):
             self.warning(message)
+        elif lowered.startswith(self._ERROR_MARKERS) or " failed:" in lowered:
+            self.error(message)
 
     @staticmethod
     def _normalize_message(message: str) -> str:

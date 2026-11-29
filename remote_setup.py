@@ -426,11 +426,15 @@ def _print_dry_run_plan(steps: list[tuple[str, StepFunc]]) -> None:
 
 
 @contextmanager
-def _show_setup_step(index: int, total: int, name: str) -> Iterator[None]:
+def _show_setup_step(name: str, position: tuple[int, int] | None = None) -> Iterator[None]:
     report = get_setup_report()
     if report is not None:
         report.set_step(name)
-    print(f"\n{progress_bar(index, total)} [{index}/{total}] {name}", flush=True)
+    prefix = ""
+    if position is not None:
+        index, total = position
+        prefix = f"{progress_bar(index, total)} [{index}/{total}] "
+    print(f"\n{prefix}{name}", flush=True)
     started = time.monotonic()
     try:
         yield
@@ -727,7 +731,7 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
             },
         )
         try:
-            with _show_setup_step(i, total_steps, name), machine_type_context(config.machine_type):
+            with _show_setup_step(name, (i, total_steps)), machine_type_context(config.machine_type):
                 func(config)
         except Exception as e:
             error_msg = f"Step '{name}' failed: {e}"
@@ -798,16 +802,16 @@ def run_cachyos_setup(config: SetupConfig) -> int:
     set_dry_run(config.dry_run)
     try:
         with ExitStack() as stack:
-            if local_report is not None:
-                stack.enter_context(local_report.activate())
-                stack.enter_context(local_report.capture())
             validate_cachyos_config(config)
             stack.enter_context(setup_completion_lock(config))
+            if local_report is not None:
+                # Keep T3 completion excluded until the terminal report is printed.
+                stack.callback(local_report.render)
+                stack.enter_context(local_report.activate())
+                stack.enter_context(local_report.capture())
             return _run_cachyos_setup_locked(config)
     finally:
         set_dry_run(previous_dry_run)
-        if local_report is not None:
-            local_report.render()
 
 
 def _run_cachyos_setup_locked(config: SetupConfig) -> int:
@@ -816,30 +820,33 @@ def _run_cachyos_setup_locked(config: SetupConfig) -> int:
 
     if config.dry_run:
         _print_setup_banner("DRY-RUN MODE ENABLED")
+        print()
     _print_setup_banner(f"CachyOS Workstation Setup ({config.system_type})")
     print(f"User: {config.username}")
     print(f"Agent tools: {', '.join(config.selected_agent_tools())}", flush=True)
 
-    current_step = "Checking workstation prerequisites"
-    try:
-        if not config.dry_run:
-            print(f"\n{current_step}...", flush=True)
+    if config.dry_run:
         preflight_cachyos(config)
         steps = get_steps_for_system_type(config)
-        if config.dry_run:
-            print("CachyOS local workstation plan (hardware checks deferred until apply)")
-            _print_dry_run_plan(steps)
-            if config.notify_specs:
-                print("[DRY-RUN] Would send the setup result to configured webhooks, subject to notification level")
-            print()
-            _print_setup_banner("✓ CachyOS setup dry-run complete!")
-            return 0
+        print("Hardware checks: run during setup")
+        _print_dry_run_plan(steps)
+        if config.notify_specs:
+            print("[DRY-RUN] Would send the setup result to configured webhooks, subject to notification level")
+        print()
+        _print_setup_banner("✓ CachyOS setup dry-run complete!")
+        return 0
+
+    current_step = "Checking workstation prerequisites"
+    try:
+        with _show_setup_step(current_step):
+            preflight_cachyos(config)
+            steps = get_steps_for_system_type(config)
         for index, (name, function) in enumerate(steps, 1):
             current_step = name
-            with _show_setup_step(index, len(steps), name):
+            with _show_setup_step(name, (index, len(steps))):
                 function(config)
     except Exception as exc:
-        if config.notify_specs and not config.dry_run:
+        if config.notify_specs:
             _send_cachyos_setup_notification(
                 config, success=False,
                 # Do not forward arbitrary command output or personal
@@ -852,8 +859,9 @@ def _run_cachyos_setup_locked(config: SetupConfig) -> int:
     from common.cachyos_reboot import report_reboot_notice
     from common.cachyos_t3 import finalize_setup
 
-    report_reboot_notice(config)
-    finalize_setup(config)
+    with _show_setup_step("Finalizing workstation setup"):
+        report_reboot_notice(config)
+        finalize_setup(config)
     _print_setup_complete(len(steps), "CachyOS coding setup complete!")
     print("  Authenticate providers locally before starting work.")
     if report := get_setup_report():

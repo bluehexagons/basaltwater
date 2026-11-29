@@ -474,10 +474,10 @@ try {
     if ($Plan) {
         Write-WindowsSetupBanner 'DRY-RUN MODE ENABLED (-Plan)'
         Write-Host "Profile: $Profile"
+        if ($NoRestartT3) { Write-Host 'T3 Code restart: disabled for this run.' }
+        if ($updateSourceSelected) { Write-Host 'Source: resolve the selected revision during setup. This plan uses local source when available.' }
         if ($Profile -eq 'agent_windows') {
             Write-Host 'PowerShell: install stable PowerShell 7 if needed.'
-            if ($updateSourceSelected) { Write-Host 'Source: resolve the selected revision during setup. This plan uses local source when available.' }
-            if ($NoRestartT3) { Write-Host 'T3 Code restart: disabled for this run.' }
             if ($NoReboot) { Write-Host 'Windows restart: report only.' }
             else { Write-Host 'Windows restart: restart when required and resume interrupted setup at the next login.' }
             $planSource = $PSScriptRoot
@@ -507,7 +507,8 @@ try {
                 Write-Host '  01. Update installed Windows packages (winget upgrade --all)'
                 Write-Host '  02. Configure Git, Git Bash and GitHub CLI'
                 Write-Host '  03. Install selected agents and development tools'
-                Write-Host "      Runtimes: Node.js: $([bool]$Node), Python: $([bool]$Python), Go: $([bool]$Go), Node versions: $([bool]$NodeVersions)"
+                $nodeSelected = $Node -or 'codex' -in $agentTools -or 'opencode' -in $agentTools
+                Write-Host "      Runtimes: Node.js: $nodeSelected, Python: $($Python -or $GameDev), Go: $($Go -or $GameDev), Node versions: $($NodeVersions -or $GameDev)"
                 Write-Host "      Optional tools: Game dev: $([bool]$GameDev), Shader tools: $([bool]$ShaderTools), Godot: $([bool]$Godot)"
                 Write-Host "      Desktop: AV tools: $([bool]$AvTools), Sunshine: $([bool]$Sunshine), T3 Code: $([bool]$T3CodeDesktop)"
                 Write-Host '  04. Install managed skills, basaltw and shell integration'
@@ -515,12 +516,40 @@ try {
             Write-Host "`n[DRY-RUN] No setup steps were applied."
             return
         }
+        $hasRunner = [bool]$runnerConfig
+        if ($Resume -and (Test-Path -LiteralPath $statePath)) {
+            $preview = Read-State
+            $LinuxUser = $preview.LinuxUser
+            if ($DistroName -and $preview.Distro -and $DistroName -ne $preview.Distro) {
+                throw 'Resume -DistroName must match the saved distribution'
+            }
+            if (-not $DistroName) { $DistroName = $preview.Distro }
+            $Node = $preview.Node
+            $Python = $preview.Python
+            $Go = $preview.Go
+            $agentTools = @($preview.AgentTool)
+            $BuildServer = $preview.BuildServer
+            $T3CodeDesktop = $preview.T3CodeDesktop
+            if ($preview.PSObject.Properties['GitHubRunner'] -and $preview.GitHubRunner) { $hasRunner = $true }
+        }
+        if ($LinuxUser) { Write-Host "Linux user: $LinuxUser" }
+        if ($DistroName) { Write-Host "Distribution: $DistroName" }
+        $runtimes = @(
+            if ($Node) { 'Node.js' }
+            if ($Python) { 'Python' }
+            if ($Go) { 'Go' }
+        )
+        if ($runtimes.Count) { Write-Host "Ubuntu runtimes: $($runtimes -join ', ')" }
+        if ($agentTools.Count) { Write-Host "Agent tools: $($agentTools -join ', ')" }
         Write-Host "`nSetup plan:"
         Write-Host '  01. Enable WSL and update installed Windows packages (winget upgrade --all)'
         Write-Host '  02. Update WSL and prepare a stable Ubuntu distribution'
         Write-Host '  03. Apply Ubuntu setup, refresh selected tools and prune obsolete APT downloads'
-        if ($BuildServer -or $T3CodeDesktop -or $runnerConfig) {
-            Write-Host '  04. Configure selected Windows-side integrations (build worker, T3 Code or GitHub runner)'
+        if ($BuildServer -or $T3CodeDesktop -or $hasRunner) {
+            Write-Host '  04. Configure selected Windows-side integrations'
+            if ($BuildServer) { Write-Host '      WSL build worker at Windows login' }
+            if ($T3CodeDesktop) { Write-Host '      T3 Code desktop' }
+            if ($hasRunner) { Write-Host '      GitHub Actions runner' }
         }
         Write-Host "`n[DRY-RUN] No setup steps were applied. A reboot and interactive login may be required during setup."
         return
@@ -737,6 +766,7 @@ try {
             Write-Warning ('GitHub runner setup remains incomplete. Other setup completed; retry windows\Setup-GitHubRunner.ps1. ' + $_.Exception.Message)
         }
     }
+    Write-Host "`nFinalizing Windows setup..."
     . (Join-Path $state.Source 'windows\AgentWorkstation.Common.ps1')
     . (Join-Path $state.Source 'windows\T3Completion.Common.ps1')
     Invoke-NativeSetupCompletion -Source $state.Source -T3CodeDesktop:$state.T3CodeDesktop -NoRestartT3:$NoRestartT3

@@ -574,8 +574,23 @@ function Invoke-NativeAgentSetup {
             $wslStatePath = Join-Path $env:LOCALAPPDATA 'Basaltwater\wsl-setup.json'
             $wslState = @{ Version = 1; Profile = 'server_wsl'; OwnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value;
                 Revision = 'e' * 40; Source = $source; Phase = 'complete'; Distro = 'Ubuntu-24.04'; DistroSelection = 'explicit';
-                LinuxUser = 'fixture'; BuildServer = $false; T3CodeDesktop = $false }
+                LinuxUser = 'fixture'; BuildServer = $false; T3CodeDesktop = $false;
+                Node = $true; Python = $true; Go = $false; AgentTool = @('gh', 'codex') }
             $wslInstaller = Join-Path $source 'install.ps1'
+            $previewState = $wslState.Clone()
+            $previewState.BuildServer = $true
+            $previewState.T3CodeDesktop = $true
+            $previewState.GitHubRunner = @{ Repository = @('example/project') }
+            $previewState | ConvertTo-Json | Set-Content -LiteralPath $wslStatePath -Encoding UTF8
+            $before = (Get-FileHash -LiteralPath $wslStatePath).Hash
+            $wslPreview = & $wslInstaller -Profile server_wsl -Resume -Plan -NoRestartT3 6>&1 | Out-String
+            Assert-True ($wslPreview -match 'Linux user: fixture' -and $wslPreview -match 'Distribution: Ubuntu-24.04' -and
+                $wslPreview -match 'Ubuntu runtimes: Node\.js, Python' -and $wslPreview -match 'Agent tools: gh, codex' -and
+                $wslPreview -match '04\. Configure selected Windows-side integrations' -and
+                $wslPreview -match 'WSL build worker at Windows login' -and $wslPreview -match 'T3 Code desktop' -and
+                $wslPreview -match 'GitHub Actions runner' -and $wslPreview -match 'T3 Code restart: disabled') 'WSL resume plan omitted saved selections'
+            Assert-Throws { & $wslInstaller -Profile server_wsl -Resume -Plan -DistroName Ubuntu-22.04 } 'must match the saved distribution'
+            Assert-True ((Get-FileHash -LiteralPath $wslStatePath).Hash -eq $before) 'WSL preview changed saved setup'
             function Get-Command {
                 [CmdletBinding()]
                 param([string]$Name, $CommandType)

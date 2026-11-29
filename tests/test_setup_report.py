@@ -81,6 +81,16 @@ class SetupReportTest(unittest.TestCase):
 
         self.assertEqual(report.notes, ())
 
+    def test_severity_uses_explicit_markers_and_ignores_healthy_counts(self) -> None:
+        report = SetupReport()
+        report.observe("  health.system-units: available — 0 failed units")
+        report.observe("  \x1b[33mWARNING:\x1b[0m Codex login check failed; retry locally")
+        report.observe("  ⚠ Could not read the service journal")
+        report.observe("  ✗ Setup failed: warning threshold exceeded")
+        report.observe("Network transition failed: address unavailable")
+
+        self.assertEqual([note.severity for note in report.notes], ["warning", "warning", "error", "error"])
+
     def test_render_groups_notes_for_skimming(self) -> None:
         report = SetupReport()
         report.error("service failed", step="Web")
