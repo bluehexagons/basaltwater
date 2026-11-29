@@ -75,6 +75,13 @@ Client idle-disconnect and channel controls:
 --rdp-audio
 ```
 
+File copy and paste uses the clipboard channel, including when drive redirection
+is disabled. `--no-rdp-clipboard` disables clipboard transfer, including file
+copy and paste. `--rdp-drive-redirection` separately mounts drives or directories
+shared by the client. Setup installs `fuse3` when either channel is enabled.
+Receiving clipboard files and exposing redirected drives require a working
+FUSE mount on the desktop host.
+
 Session-count and disconnect-cleanup flags are removed. Old saved values are
 migrated to the fixed policy, with warnings for nondefault behavior changes.
 Idle timeout only disconnects a viewer. Logout ends desktop applications;

@@ -407,7 +407,7 @@ class TestInstallXrdp(unittest.TestCase):
         mock_exists.return_value = True
         mock_is_active.return_value = True
         mock_run.return_value = Mock(returncode=0, stdout="", stderr="")
-        package_states = iter([False, True] + [False] * 7 + [True] * 7)
+        package_states = iter([False, True] + [False] * 8 + [True] * 8)
 
         with patch('desktop.xrdp_steps.is_package_installed', side_effect=package_states):
             config = SetupConfig(
@@ -425,6 +425,26 @@ class TestInstallXrdp(unittest.TestCase):
         self.assertIn("xrdp", str(install_calls[1]))
         self.assertIn("xorgxrdp", str(install_calls[1]))
         self.assertIn("dbus-x11", str(install_calls[1]))
+        self.assertIn("fuse3", str(install_calls[1]))
+
+    def test_adds_missing_fuse3_when_either_file_transfer_channel_is_enabled(self):
+        for clipboard, drives, packages in (
+            (True, False, ("fuse3",)),
+            (False, True, ("fuse3",)),
+            (False, False, ("xrdp", "xorgxrdp")),
+        ):
+            with (
+                self.subTest(clipboard=clipboard, drives=drives),
+                patch("desktop.xrdp_steps.get_os_id", return_value="debian"),
+                patch("desktop.xrdp_steps.is_package_installed", side_effect=lambda package: package != "fuse3"),
+                patch("desktop.xrdp_steps._install_xrdp_packages",
+                      side_effect=RuntimeError("reached XRDP transaction")) as install,
+            ):
+                config = SetupConfig(host="vm", username="testuser", system_type="workstation_dev",
+                                     rdp_clipboard=clipboard, rdp_drive_redirection=drives)
+                with self.assertRaisesRegex(RuntimeError, "reached XRDP transaction"):
+                    install_xrdp(config)
+                install.assert_called_once_with(packages)
 
     @patch("desktop.xrdp_steps._install_xrdp_packages", side_effect=RuntimeError("reached XRDP transaction"))
     @patch("desktop.xrdp_steps.run")

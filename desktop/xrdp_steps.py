@@ -515,6 +515,9 @@ def install_xrdp(config: SetupConfig) -> None:
         "xdotool",
         "scrot",
     )
+    if config.rdp_clipboard or config.rdp_drive_redirection:
+        # XRDP depends on the FUSE library, but its file mount also needs fusermount3.
+        required_packages += ("fuse3",)
     missing_packages = [
         package for package in required_packages if not is_package_installed(package)
     ]
