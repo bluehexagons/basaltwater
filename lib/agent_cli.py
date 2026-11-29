@@ -24,6 +24,7 @@ from lib.browser_registration import browser_registrations
 from lib.agent_containers import inspect_container_storage
 from lib.agent_resources import inspect_service_memory, inspect_workload_limits, sanitize_t3_resources
 from lib.local_http import open_loopback
+from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.vendor_installer import POLICIES, download_installer
 from lib.agent_maintenance import (
     DEFAULT_HOLD_HOURS,
@@ -143,6 +144,8 @@ _UPDATE_ENVIRONMENT_REDIRECTS = {
     "nvm_dir",
     "oldpwd",
     "pwd",
+    "temp",
+    "tmp",
     "tmpdir",
     "xdg_cache_home",
     "xdg_config_home",
@@ -681,7 +684,7 @@ def _agent_update_environment(home: str, owner: pwd.struct_passwd) -> dict[str, 
                 )
             ),
             "PWD": home,
-            "TMPDIR": "/tmp",
+            "TMPDIR": DEFAULT_SETUP_TMPDIR,
             "USER": owner.pw_name,
             "XDG_CACHE_HOME": os.path.join(home, ".cache"),
             "XDG_CONFIG_HOME": os.path.join(home, ".config"),

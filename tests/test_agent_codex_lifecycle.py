@@ -472,9 +472,12 @@ class CodexLifecycleTests(unittest.TestCase):
             "CODEX_INSTALL_DIR": "/elsewhere", "CODEX_INSTALL_DAEMON_ONLY": "1",
             "CODEX_INSTALL_DEFER_SELECTION": "1", "CODEX_RELEASE": "old",
             "CODEX_UPDATE_FROM_RELEASE": "old", "CODEX_HOME": "/another-home",
+            "TMPDIR": "/tmp", "TEMP": "/caller/temp", "TMP": "/caller/tmp",
         }):
             environment = agent_cli._agent_update_environment(str(self.home), owner)
         self.assertEqual(environment["CODEX_HOME"], str(self.home / ".codex"))
+        self.assertEqual(environment["TMPDIR"], "/var/tmp")
+        self.assertTrue({"TEMP", "TMP"}.isdisjoint(environment))
         self.assertFalse(any(key.startswith(("CODEX_INSTALL", "CODEX_UPDATE")) for key in environment))
         self.assertNotIn("CODEX_RELEASE", environment)
 

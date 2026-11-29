@@ -27,6 +27,9 @@ instance name to identify the directory. Confirm setup or reconstruction has
 stopped, or that the test container and network have been removed, before
 removing the directory.
 
+Managed terminal-agent installs and updates set their child processes'
+`TMPDIR` to `/var/tmp` for vendor download and extraction scratch.
+
 Store artifacts returned to another command, worker, or reviewer under the
 owning account's private state or in an explicit private output directory.
 Use cache directories for reproducible downloads and build data. Keep
