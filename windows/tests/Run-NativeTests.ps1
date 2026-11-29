@@ -268,7 +268,9 @@ try {
     }
     try {
         $plan = & (Join-Path $repo 'install.ps1') -Plan -BuildServer -AgentTool gh,codex 6>&1 | Out-String
-        Assert-True ($plan -match 'Plan: install WinGet/WSL') 'Installer plan did not complete'
+        Assert-True ($plan -match '01\. Enable WSL and update installed Windows packages' -and
+            $plan -match '\[DRY-RUN\] No setup steps were applied') 'Installer did not display the numbered WSL dry run'
+        Assert-True ($plan -match 'WSL build worker at Windows login') 'Installer plan did not show the selected build worker'
         Assert-True ($plan -match 'prune obsolete APT downloads') 'The WSL plan did not show Ubuntu package maintenance'
         Assert-Throws {
             & (Join-Path $repo 'install.ps1') -Plan -DistroName Debian
@@ -280,7 +282,8 @@ try {
             & (Join-Path $repo 'install.ps1') -Plan -DistroLocation 'C:relative'
         } 'absolute Windows drive path'
         $runnerPlan = & (Join-Path $repo 'install.ps1') -Plan -CIRepository owner/repo -CIAllowedUser owner 6>&1 | Out-String
-        Assert-True ($runnerPlan -match 'native Windows login tasks') 'Runner plan did not include Windows tasks'
+        Assert-True ($runnerPlan -match '04\. Configure selected Windows-side integrations' -and
+            $runnerPlan -match 'GitHub Actions runner') 'Runner plan did not show the selected GitHub Actions runner'
         Assert-Throws {
             & (Join-Path $repo 'install.ps1') -Plan -CIRepository owner/repo -CIAllowedUser owner -CIRegisterWithGh -CIPromptToken
         } 'Choose RegisterWithGh'
@@ -513,6 +516,8 @@ New-Item -ItemType Junction -Path (Join-Path (Split-Path -Parent $PSScriptRoot) 
     if (-not $?) { throw 'Native job process-tree tests failed' }
     & (Join-Path $PSScriptRoot 'Run-DevelopmentProcessTests.ps1')
     if (-not $?) { throw 'Native development process-tree tests failed' }
+    & (Join-Path $PSScriptRoot 'Run-InstallerEntryTests.ps1')
+    if (-not $?) { throw 'Windows downloaded installer entry tests failed' }
     & (Join-Path $PSScriptRoot 'Run-AgentWorkstationTests.ps1')
     if (-not $?) { throw 'Native agent workstation tests failed' }
     & (Join-Path $PSScriptRoot 'Run-StorageTests.ps1')
