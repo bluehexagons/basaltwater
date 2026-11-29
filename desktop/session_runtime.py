@@ -790,12 +790,13 @@ class DesktopSession:
     def input(self, payload: dict[str, Any], deadline: float, *, observation: CaptureObservation | None = None) -> dict[str, Any]:
         """Admit each injection again after probes; never replay uncertain input."""
         attempted = False
+        focused_window = None
 
         def remaining(maximum: float = INPUT_TIMEOUT) -> float:
             return input_remaining(deadline, maximum)
 
-        def inject(argv: list[str]) -> str:
-            nonlocal attempted
+        def inject(argv: list[str], *, paced_text: bool = False) -> str:
+            nonlocal attempted, focused_window
             control_state.require_enabled(payload)
             if self.maintenance or self.process.poll() is not None:
                 raise RuntimeError("Desktop is stopping")
@@ -804,10 +805,24 @@ class DesktopSession:
                 if payload.get("geometry") != geometry(timeout=remaining(3)):
                     raise ValueError("Desktop geometry changed; capture and inspect again")
                 if observation.window is not None:
-                    if window_details(observation.window["id"]) != observation.window:
+                    observed_window = observation.window
+                    current_window = window_details(observed_window["id"])
+                    if focused_window is not None:
+                        # Text can add an unsaved marker to the title. After the
+                        # first character, use the stable window fields and X focus.
+                        current_window = current_window | {"title": observed_window["title"],
+                                                           "identity": observed_window["identity"]}
+                    if current_window != observed_window:
                         raise ValueError("Observed window changed; capture and inspect again")
-                    if window_ids("_NET_ACTIVE_WINDOW") != [observation.window["id"]]:
+                    if window_ids("_NET_ACTIVE_WINDOW") != [observed_window["id"]]:
                         raise ValueError("Observed window must remain active before input")
+                    if paced_text and observed_window.get("pid") and observed_window.get("class"):
+                        focus = run_tool(["xdotool", "getwindowfocus", "-f"], timeout=remaining(3))
+                        if not focus.isascii() or not focus.isdecimal() or int(focus) <= 1:
+                            raise ValueError("Could not verify X keyboard focus; capture and inspect again")
+                        if focused_window is not None and focus != focused_window:
+                            raise ValueError("X keyboard focus changed; capture and inspect again")
+                        focused_window = focus
                 observation.validate(payload)
                 control_state.require_enabled(payload)
                 if self.maintenance or self.process.poll() is not None:
@@ -849,7 +864,7 @@ class DesktopSession:
                         # Even without a token, recheck resize between characters.
                         if payload.get("geometry") != geometry(timeout=remaining(3)):
                             raise ValueError("Desktop geometry changed; capture and inspect again")
-                        inject(["xdotool", "type", "--delay", "1", "--", character])
+                        inject(["xdotool", "type", "--delay", "1", "--", character], paced_text=True)
                         payload["_submitted_characters"] += 1
                         payload["_dispatch_stage"] = "between-characters"
             elif kind == "key":

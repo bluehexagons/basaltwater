@@ -437,15 +437,16 @@ rechecks the latest input ID and control state after the settle delay. Held
 input carries capture deadlines through watchdog startup to the first down.
 PrintWindow captures reflect the application's Win32 capture support. A capture
 failure does not replay input.
-Debian observation-bound ASCII text uses one unpaced request; `--delay-ms`
-requires server-paced text support for a single-use token. Non-ASCII text
-defaults to separate character requests with 10 ms pacing because rapid X11
-keymap changes can lose characters in native clients. This paced route is
-available without a token, with its existing generation/control/geometry
-checks. Token-bound non-ASCII text is refused before dispatch on Debian until
-server-paced text is implemented. Use accessible `element set-text` and verify
-its result when a control supports it; otherwise inspect a fresh capture and
-use paced text without `--observation`, then verify the delivered text.
+Debian observation-bound ASCII text uses one unpaced request by default.
+Non-ASCII text defaults to 10 ms pacing because rapid X11 keymap changes can
+lose characters in native clients. Binding paced text to a capture requires a
+helper that advertises `server-paced-text`. The helper checks the full window
+identity before the first character. With an observed PID and window class,
+subsequent characters allow a title-only change, such as an unsaved marker,
+while the window's other properties, active state and X keyboard focus match.
+These checks operate at the X window level. Verify the delivered text in the
+application, or use accessible `element set-text` and read it back when the
+control supports it.
 
 ## Compare input and capture timing
 
