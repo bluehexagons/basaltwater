@@ -79,13 +79,16 @@ class ShareCropTest(unittest.TestCase):
         changed_png.write_bytes(changed_png.read_bytes() + b"x")
         missing = self.root / "missing"
         shutil.copytree(moved, missing, ignore=shutil.ignore_patterns("crop.png"))
+        missing_manifest = self.root / "lost" / "manifest.json"
+        missing_extra = self.root / "lost.png"
 
         parser = argparse.ArgumentParser()
         desktop_cli.add_desktop_subparser(parser.add_subparsers())
         for name, manifests, detail_states, counts in (
             ("empty", [], [], (0, 0)),
             ("reviewed", [moved / "manifest.json"], [["verified"]], (0, 1)),
-            ("mixed", [Path(self.literal["artifact"]), changed / "manifest.json", missing / "manifest.json"],
+            ("mixed", [Path(self.literal["artifact"]), changed / "manifest.json",
+                       missing_manifest, missing / "manifest.json", missing_manifest],
              [["verified", "verified"], ["mismatched"], ["unavailable"]], (1, 3)),
         ):
             with self.subTest(case=name):
@@ -93,12 +96,16 @@ class ShareCropTest(unittest.TestCase):
                         "--output", str(self.root / f"{name}-closeout"), "--json"]
                 for manifest in manifests:
                     argv.extend(("--derived", str(manifest)))
+                if name == "mixed":
+                    argv.extend(("--extra", str(self.source), "--extra", str(missing_extra)))
                 with redirect_stdout(reply := StringIO()):
                     self.assertEqual(desktop_cli.run_desktop_command(parser.parse_args(argv)), 0)
                 result = json.loads(reply.getvalue())
                 receipt = json.loads(Path(result["artifact"]).read_text())
                 self.assertTrue(result["ok"])
                 self.assertTrue(result["verification"]["healthy"])
+                self.assertTrue(result["recording_finished"])
+                self.assertFalse(result["finalized"])
                 self.assertEqual((result["counts"]["source_copies"], result["counts"]["derived_media"]), counts)
                 self.assertEqual([[row["state"] for row in bundle["media"]] for bundle in receipt["derivatives"]],
                                  detail_states)
@@ -106,12 +113,37 @@ class ShareCropTest(unittest.TestCase):
                             for state in ("verified", "mismatched", "unavailable")}
                 self.assertEqual(result["derivative_media_states"], expected)
                 self.assertEqual(receipt["derivative_media_states"], expected)
+                unavailable = [str(missing_manifest)] if name == "mixed" else []
+                self.assertEqual(result["counts"]["unavailable_derivative_manifests"], len(unavailable))
+                self.assertEqual([item["path"] for item in receipt["unavailable_derivative_manifests"]], unavailable)
+                extra_states = {"observed": int(name == "mixed"), "unavailable": int(name == "mixed")}
+                self.assertEqual(result["extra_capture_states"], extra_states)
+                self.assertEqual(receipt["extra_capture_states"], extra_states)
                 if name == "reviewed":
                     image = moved / "crop.png"
                     self.assertEqual(receipt["derivatives"][0]["media"],
                                      [{"path": str(image), "role": "derivative", "state": "verified",
                                        "sha256": hashlib.sha256(image.read_bytes()).hexdigest()}])
         self.assertEqual({item.name for item in moved.iterdir()}, {"crop.png", "report.md", "manifest.json"})
+
+    def test_failed_media_operations_allow_retry_at_the_same_output_path(self):
+        crop_output = self.root / "crop-retry"
+        with self.assertRaisesRegex(ValueError, "outside"):
+            evidence_media.crop(str(self.source), [31, 0, 2, 1], "Synthetic shop", str(crop_output))
+        self.assertFalse(crop_output.exists())
+        literal = evidence_media.crop(str(self.source), [0, 0, 16, 16], "Synthetic shop", str(crop_output))
+
+        crop = crop_output / "crop.png"
+        original = crop.read_bytes()
+        crop.write_bytes(original + b"x")
+        export_output = self.root / "export-retry"
+        with self.assertRaisesRegex(ValueError, "matches its manifest"):
+            evidence_media.export_reviewed(literal["artifact"], str(export_output), "QA reviewer")
+        self.assertFalse(export_output.exists())
+        self.assertTrue((crop_output / "source.png").is_file())
+        crop.write_bytes(original)
+        result = evidence_media.export_reviewed(literal["artifact"], str(export_output), "QA reviewer")
+        self.assertEqual({item.name for item in export_output.iterdir()}, set(result["included_files"]))
 
     def test_rejects_tampering_private_caption_and_embedded_png_text(self):
         manifest_path = Path(self.literal["artifact"])

@@ -263,9 +263,14 @@ The compact reply and saved receipt include `derivative_media_states`, with
 `verified`, `mismatched` and `unavailable` totals across all bundle media,
 including source copies in paired exports. Check these totals before relying
 on a bundle, and read `derivatives[].media[]` in the private receipt for the
-affected files. `verification.healthy` reports recorder health independently,
-and exit status zero confirms the receipt was saved. Before treating closeout
-as complete, also inspect recording and finalization state and resources.
+affected files. Missing or unreadable manifests are counted in
+`counts.unavailable_derivative_manifests` and listed with their paths in the
+private receipt. Closeout still checks the other bundles. Invalid manifest data
+is a validation error. `extra_capture_states` reports `observed` and
+`unavailable` totals for the distinct paths supplied with `--extra`.
+`verification.healthy` reports recorder health independently, and exit status
+zero confirms the receipt was saved. Inspect `recording_finished`, `finalized`
+and resource state before treating closeout as complete.
 Recorder verification checks captures at their original paths. After a
 separately reviewed, hash-verified restoration of the original path,
 `--previous` links the later check to the original failed receipt without
@@ -284,6 +289,8 @@ revoking grants and deleting referenced media are never default closeout actions
 Reviewed crop exports list included originals, derivatives and all files. The
 default export includes both `source.png` and `crop.png`. Use `--crop-only` to
 share the reviewed crop, caption and hash. Closeout verifies the PNG in place.
+Failed crops, audio excerpts and reviewed exports clean up their partial output
+so the same destination can be used for a corrected retry.
 Optional audio/video inventory remains separate.
 
 ## Compatibility and qualification

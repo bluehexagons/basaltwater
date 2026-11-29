@@ -307,6 +307,7 @@ def closeout(path: str, *, extras: list[str], derivatives: list[str], output: st
                 if row.get("action") == "screenshot" and isinstance(row.get("result"), dict)]
     originals = sorted({name for name in captures if isinstance(name, str)})
     extra_rows = []
+    extra_capture_states = {"observed": 0, "unavailable": 0}
     for name in dict.fromkeys(extras):
         validate_filesystem_path(name)
         if not Path(name).is_absolute() or Path(name).suffix.lower() != ".png":
@@ -318,13 +319,19 @@ def closeout(path: str, *, extras: list[str], derivatives: list[str], output: st
             finally:
                 os.close(fd)
             extra_rows.append({"path": name, "sha256": digest, "state": "observed", "already_recorded": name in originals})
+            extra_capture_states["observed"] += 1
         except (OSError, ValueError) as exc:
             extra_rows.append({"path": name, "state": "unavailable", "detail": str(exc)[:300], "already_recorded": name in originals})
+            extra_capture_states["unavailable"] += 1
     derived_rows = []
+    unavailable_manifests = []
     derivative_media_states = {"verified": 0, "mismatched": 0, "unavailable": 0}
     for name in dict.fromkeys(derivatives):
-        validate_filesystem_path(name, must_exist=True)
-        manifest = read_json_file(name, max_bytes=65536)
+        try:
+            manifest = read_json_file(name, max_bytes=65536)
+        except OSError as exc:
+            unavailable_manifests.append({"path": name, "detail": str(exc)[:300]})
+            continue
         kind = manifest.get("kind") if isinstance(manifest, dict) else None
         if kind == "literal-crop":
             entries = (("source", "source.png"), ("derivative", "crop.png"))
@@ -366,12 +373,14 @@ def closeout(path: str, *, extras: list[str], derivatives: list[str], output: st
                "previous_receipt": previous_receipt, "verification": checked,
                "recording_finished": data.get("finished_at") is not None, "finalized": data.get("finalized") is True,
                "canonical_capture_paths": originals, "extra_captures": extra_rows, "derivatives": derived_rows,
+               "extra_capture_states": extra_capture_states, "unavailable_derivative_manifests": unavailable_manifests,
                "derivative_media_states": derivative_media_states,
                "resources": resources,
                "counts": {"recorded_png_paths": len(originals), "capture_events": checked["checked"],
                           "image_less_events": checked["counts"]["image_less"],
                           "extra_png_paths": sum(not row.get("already_recorded", False) for row in extra_rows),
                           "derivative_bundles": len(derived_rows),
+                          "unavailable_derivative_manifests": len(unavailable_manifests),
                           "source_copies": sum(row["kind"] == "literal-crop" for row in derived_rows),
                           "derived_media": len(derived_rows)},
                "resource_state": "selected-identities-only" if resources else "not-observed; finalization snapshots do not prove current process exit",
@@ -379,7 +388,8 @@ def closeout(path: str, *, extras: list[str], derivatives: list[str], output: st
     folder = new_bundle(output)
     write_json_atomic(str(folder / "closeout.json"), receipt, mode=0o600)
     return {"artifact": str(folder / "closeout.json"), "counts": receipt["counts"],
-            "derivative_media_states": derivative_media_states,
+            "derivative_media_states": derivative_media_states, "extra_capture_states": extra_capture_states,
+            "recording_finished": receipt["recording_finished"], "finalized": receipt["finalized"],
             "verification": checked, "resources": resources,
             "resource_state": receipt["resource_state"], "previous_receipt": previous_receipt}
 
