@@ -72,9 +72,10 @@ basaltw desktop inspect --pid PID --save-output
 basaltw desktop wait-element --pid PID --role dialog --generation GENERATION --save-output
 ```
 
-The command saves the full JSON result in a private temporary `observation.json`
-and prints its `artifact` path, byte size, returned row counts, and at most three
-preview rows per collection. Read only needed fields or excerpts from that file.
+The command saves the full JSON result in a private `observation.json` under
+`~/.local/state/basaltwater/desktop-artifacts` and prints its `artifact` path,
+byte size, returned row counts, and at most three preview rows per collection.
+Read only needed fields or excerpts from that file.
 The summary retains available generation, root, coverage, truncation and error
 fields; the exit status is unchanged. Counts describe returned rows, not all
 controls or windows. Shortening output does not make a partial scan complete,
@@ -269,12 +270,13 @@ command rather than entering the entire script through the UI.
 Debian supports receipt-bound coordinate mapping without input:
 
 ```bash
-basaltw desktop screenshot --output /tmp/desktop-check-1.png > /tmp/frame.json
-basaltw desktop map-point --capture /tmp/frame.json --image-coordinates --x 400 --y 300 --json
+basaltw desktop screenshot --compact
+basaltw desktop map-point --capture CAPTURE_RECEIPT_PATH --image-coordinates --x 400 --y 300 --json
 ```
 
-Inspect the image first. Mapping adds a window image's origin once and checks
-the current generation, control revision, observation identity, geometry and
+Inspect the image first and use the returned `capture_receipt` artifact path.
+Mapping adds a window image's origin once and checks the current generation,
+control revision, observation identity, geometry and
 freshness. It neither consumes nor renews the token. Input still revalidates the
 window and token. For resized previews, use `--view-geometry WIDTH HEIGHT` with
 the actual displayed image dimensions; viewer margins require `--view-origin`.
@@ -313,7 +315,7 @@ that the instance has no remaining windows, and removes its temporary files.
 The shared desktop stays running. No packages are installed by this command.
 
 JSON output lists completed stages. Failure returns a nonzero exit code with the
-failed stage, temporary directory and launch/PID/window identities when known.
+failed stage, artifact directory and launch/PID/window identities when known.
 It retains the test instance and files for inspection; it does not retry actions,
 force-close applications, or change agent permission. Inspect and close that test
 instance before rerunning. Waits are bounded individually, not by a single overall

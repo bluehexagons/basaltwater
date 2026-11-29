@@ -12,6 +12,7 @@ import tempfile
 import time
 
 from desktop.qa_artifacts import retained_directory
+from desktop.receipts import DesktopRequestError
 from lib.tool_results import artifact, success
 
 DEFAULT_CAPTURE_MAX_AGE_SECONDS = 60
@@ -55,13 +56,14 @@ class CaptureObservation:
     def validate(self, payload: dict) -> None:
         validate_observation_option(payload)
         if payload.get("observation_id") != self.id:
-            raise ValueError("Observation is consumed or superseded; capture and inspect again")
+            raise DesktopRequestError({"error": "Observation is consumed or superseded; capture and inspect again",
+                                       "reason": "observation-mismatch"})
         geometry = payload.get("geometry")
         if not isinstance(geometry, list) or any(type(n) is not int for n in geometry) or geometry != self.geometry:
-            raise ValueError("Observation geometry changed; capture and inspect again")
+            raise DesktopRequestError({"error": "Observation geometry changed; capture and inspect again",
+                                       "reason": "capture-geometry-changed"})
         freshness = self.freshness()
         if not freshness["fresh"]:
-            from desktop.receipts import DesktopRequestError
             raise DesktopRequestError({"error": "Observation expired; capture and inspect again",
                                        "reason": "observation-expired", "capture_freshness": freshness})
         if payload.get("kind") in ("click", "move", "drag"):
@@ -83,6 +85,13 @@ class CaptureObservation:
 
     def freshness(self) -> dict:
         return capture_freshness(self.started, self.max_age)
+
+
+def validate_active_observation(observation: CaptureObservation | None, payload: dict) -> None:
+    if observation is None:
+        raise DesktopRequestError({"error": "Observation is consumed or invalidated; capture and inspect again",
+                                   "reason": "observation-unavailable"})
+    observation.validate(payload)
 
 
 def compact_capture(result: dict) -> dict:

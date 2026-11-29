@@ -10,7 +10,7 @@ As the configured account, without sudo:
 basaltw desktop status
 basaltw desktop start
 basaltw desktop exec -- thunar
-basaltw desktop screenshot --output /tmp/desktop-1.png
+basaltw desktop screenshot
 basaltw desktop logout
 ```
 
@@ -202,7 +202,7 @@ file can contain:
 ```json
 [
   {"action": "input", "geometry": [1280, 720], "kind": "key", "key": "ctrl+s"},
-  {"action": "screenshot", "active_window": true, "output": "/tmp/save-check-1.png"}
+  {"action": "screenshot", "active_window": true}
 ]
 ```
 

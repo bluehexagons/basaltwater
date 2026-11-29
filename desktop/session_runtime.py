@@ -28,7 +28,7 @@ from typing import Any, Iterator
 from desktop import accessibility, control_state, team_lease
 from desktop.observations import (
     CaptureObservation, DEFAULT_CAPTURE_MAX_AGE_SECONDS, capture_freshness,
-    validate_capture_max_age, validate_observation_option,
+    validate_active_observation, validate_capture_max_age, validate_observation_option,
 )
 from desktop.receipts import DesktopRequestError, input_failure, input_snapshot
 from lib.validation import validate_filesystem_path
@@ -190,7 +190,7 @@ def request(payload: dict[str, Any]) -> dict[str, Any]:
             receipt["error"] = "\n".join([str(exc), *getattr(exc, "__notes__", [])])
             exc.receipt = receipt
         raise
-    if "error" in result:
+    if result.get("error"):
         raise DesktopRequestError(result)
     return result
 
@@ -749,9 +749,7 @@ class DesktopSession:
             raise RuntimeError("Desktop is logging out for setup; finish logout and restart the session")
         observation = self.observation if payload.get("observation_id") is not None else None
         if payload.get("observation_id") is not None:
-            if observation is None:
-                raise ValueError("Observation is consumed or invalidated; capture and inspect again")
-            observation.validate(payload)
+            validate_active_observation(observation, payload)
         # Retire before dispatch: even a failed mutation may have changed the UI.
         self.observation = None
         if action == "element":

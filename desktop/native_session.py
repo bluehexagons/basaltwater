@@ -20,7 +20,7 @@ import time
 from desktop import accessibility, client, control_state, native_grants, session_runtime, team_lease
 from desktop.observations import (
     CaptureObservation, DEFAULT_CAPTURE_MAX_AGE_SECONDS, capture_freshness,
-    validate_capture_max_age, validate_observation_option,
+    validate_active_observation, validate_capture_max_age, validate_observation_option,
 )
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.validation import validate_filesystem_path
@@ -551,9 +551,7 @@ class NativeSession:
             raise ValueError("Native session changed; observe again")
         control_state.require_enabled(payload)
         if payload.get("observation_id") is not None:
-            if self.observation is None:
-                raise ValueError("Observation is consumed or invalidated; capture and inspect again")
-            self.observation.validate(payload)
+            validate_active_observation(self.observation, payload)
 
     def handle(self, payload):
         is_input = payload.get("action") == "input"

@@ -302,6 +302,44 @@ class DesktopHandoffCLITests(unittest.TestCase):
                 else:
                     self.assertEqual(result["input_id"], worker_result["input_id"])
 
+    def test_workers_distinguish_invalidated_and_superseded_captures_before_dispatch(self):
+        with patch.object(session_runtime.control_state, "status", return_value={"control_revision": "r"}), \
+                patch.object(session_runtime.control_state, "require_enabled"):
+            debian = session_runtime.DesktopSession({}, SimpleNamespace(poll=lambda: None))
+            native = native_session.NativeSession(None)
+            native.state = "running"
+            with patch.object(observations.secrets, "token_hex", return_value="a" * 32):
+                current = observations.CaptureObservation(0, 60, [20, 30])
+            for session in (debian, native):
+                for selected, token, size, reason in (
+                    (None, current.id, [20, 30], "observation-unavailable"),
+                    (current, "0" * 32, [20, 30], "observation-mismatch"),
+                    (current, current.id, [21, 30], "capture-geometry-changed"),
+                ):
+                    session.observation = selected
+                    with self.subTest(worker=type(session).__name__, reason=reason), \
+                            patch.object(session, "input") as inject, \
+                            self.assertRaises(DesktopRequestError) as failure:
+                        session.handle({"action": "input", "kind": "key", "key": "a",
+                                        "generation": session.generation, "observation_id": token, "geometry": size})
+                    receipt = failure.exception.receipt
+                    self.assertEqual((receipt["reason"], receipt["dispatch_stage"], receipt["input_delivery"]),
+                                     (reason, "before-input", "not-sent"))
+                    self.assertIs(session.observation, selected)
+                    inject.assert_not_called()
+
+    def test_debian_wire_completion_with_null_error(self):
+        worker_reply = {"ok": True, "error": None, "input_delivery": "completed", "input_id": "delivered"}
+        with patch.object(session_runtime, "status", return_value=self.current), \
+                patch.object(session_runtime, "configuration"), \
+                patch.object(session_runtime, "runtime_directory", return_value=self.home), \
+                patch.object(session_runtime.socket, "socket") as socket:
+            connection = socket.return_value.__enter__.return_value
+            connection.recv.return_value = json.dumps(worker_reply).encode() + b"\n"
+            code, result = self.run_cli("input", "key", "--key", "a", "--generation", "g", "--geometry", "20", "30")
+            self.assertEqual((code, result["input_delivery"], result["input_id"]), (0, "completed", "delivered"))
+            connection.sendall.assert_called_once()
+
     def test_followup_and_sequence_stop_on_unconfirmed_delivery(self):
         plan = self.home / "steps.json"
         plan.write_text(json.dumps([{"action": "input", "kind": "key", "key": "a", "geometry": [20, 30]},

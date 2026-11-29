@@ -319,7 +319,9 @@ Updated CachyOS and Debian helpers and clients preserve `reason`, `dispatch_stag
 and, on CachyOS, native recorder events:
 
 Capture guard reasons include `capture-unavailable`, `capture-expired`,
-`capture-geometry-changed` and `observation-expired`. Legacy capture guard
+`capture-geometry-changed` and `observation-expired`. A superseded token reports
+`observation-mismatch` at dispatch. A consumed or invalidated token with no
+active observation reports `observation-unavailable`. Legacy capture guard
 failures retain the observed `capture_freshness` in both CLI and journal.
 
 | Stage | Delivery | Meaning |

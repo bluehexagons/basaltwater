@@ -244,8 +244,8 @@ python3 ~/.agents/skills/basaltwater-project-development/scripts/css_screenshot.
 
 Open the `css_viewport_screenshot` artifact from the JSON result. Its image
 pixel coordinates are viewport CSS coordinates. If the viewer scales or
-letterboxes the image, measure against the PNG itself. The original stays
-intact, and the derivative lives in the account's temporary directory. The
+letterboxes the image, measure against the PNG itself. On Linux, the derivative
+is retained under `~/.local/state/basaltwater/development-artifacts`. The
 helper accepts a regular PNG up to 32 MiB and 16 megapixels, with CSS dimensions
 from 1 through 4096 per axis. It does not attach to, scroll, or click the page.
 [CSS screenshot helper](../../common/agent_skills/basaltwater-project-development/scripts/css_screenshot.py)
