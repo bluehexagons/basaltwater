@@ -180,7 +180,11 @@ maximize, minimize, restore, and close. Desktop/panel windows are rejected.
 it never destroys the X client. Verify completion with a fresh observation.
 
 `wait` supports present, visible, active, and absent conditions. Window ID, title,
-and PID selectors combine with AND. Absence requires a complete inventory.
+and PID selectors combine with AND. Absence requires a complete inventory or,
+for a Debian window ID, an X11 response confirming that the ID is gone. The
+direct check covers the case where XFWM removes its inventory after the last
+window closes. Title and PID waits without a window ID require a complete
+inventory.
 Polling takes place outside the supervisor; human override remains available.
 Timeout defaults to 15 seconds (maximum 120),
 plus any in-flight bounded request. A timeout does not kill or relaunch the app.

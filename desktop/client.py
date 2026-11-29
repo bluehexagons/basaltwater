@@ -87,6 +87,9 @@ def wait_for_window(generation: str, *, window: str | None = None,
         raise ValueError("Window PID must be positive")
     if window is None and title is None and pid is None:
         raise ValueError("Select a window ID, title substring, or PID to wait for")
+    query = {"action": "windows", "generation": generation}
+    if backend is runtime and condition == "absent" and window is not None:
+        query["verify_absent_window"] = window
     deadline = time.monotonic() + timeout
     poll_interval = 0.25
     stable_since = None
@@ -108,7 +111,7 @@ def wait_for_window(generation: str, *, window: str | None = None,
                 raise RuntimeError(f"Application exited with {reason} before the requested window condition")
             if time.monotonic() >= deadline:
                 break
-        result = backend.request({"action": "windows", "generation": generation})
+        result = backend.request(query)
         if result["generation"] != generation:
             raise RuntimeError("Desktop session changed while waiting")
         inventory_detail = result.get("detail") if result.get("coverage") == "unavailable" else None
@@ -117,8 +120,11 @@ def wait_for_window(generation: str, *, window: str | None = None,
                    and (title is None or title in item["title"])
                    and not any(text in item["title"] for text in excluded)
                    and (pid is None or item.get("pid") == pid)]
+        complete = not result.get("truncated", False)
         if condition == "absent":
-            ready = not matches and not result.get("truncated", False)
+            exact_absence = "verify_absent_window" in query and result.get("absent_window") == window
+            complete = complete or exact_absence
+            ready = not matches and complete
         else:
             if condition == "visible":
                 matches = [item for item in matches if item["visible"]]
@@ -130,11 +136,10 @@ def wait_for_window(generation: str, *, window: str | None = None,
             stable_since = None
             stable_identity = None
         elif stable_seconds:
-            # A title/identity change, disappearance, or incomplete inventory
-            # restarts the stability interval. Never retain control while polling.
+            # Restart stability when the selection changes or cannot be verified.
             identity = tuple(sorted((item["id"], item.get("identity"), item["title"], item.get("pid"))
                                     for item in matches))
-            if result.get("truncated", False):
+            if not complete:
                 ready = False
                 stable_since = None
                 stable_identity = None

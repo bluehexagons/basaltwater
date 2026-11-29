@@ -6,8 +6,9 @@ from contextlib import redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
+import subprocess
 import tempfile
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 import unittest
 
 from desktop import client, native_session, session_runtime as runtime
@@ -139,6 +140,22 @@ class WaitPollingTests(unittest.TestCase):
         self.assertEqual(self.clock.now, 1)
         self.assertEqual(self.backend.request.call_count, 3)
 
+    def test_runtime_wait_requires_matching_absence_throughout_stability_interval(self):
+        unknown = observation(truncated=True)
+        gone = {**unknown, "absent_window": "0x123"}
+        wrong_id = {**unknown, "absent_window": "0x456"}
+        with patch.object(runtime, "request", side_effect=[gone, wrong_id, gone, gone, gone]) as request:
+            result = client.wait_for_window("g", window="291", condition="absent", stable_seconds=0.5)
+        self.assertEqual(result["windows"], [])
+        query = {"action": "windows", "generation": "g", "verify_absent_window": "0x123"}
+        self.assertEqual(request.call_args_list, [call(query)] * 5)
+
+    def test_runtime_does_not_request_exact_absence_for_a_visible_wait(self):
+        with patch.object(runtime, "request", return_value=observation(window())) as request:
+            result = client.wait_for_window("g", window="0x123")
+        self.assertEqual(result["windows"], [window()])
+        request.assert_called_once_with({"action": "windows", "generation": "g"})
+
     def test_incomplete_element_wait_backs_off_without_claiming_absence(self):
         root = "0:" + "a" * 32
         self.backend.request.return_value = {"generation": "g", "elements": [], "truncated": True, "root": root}
@@ -202,6 +219,50 @@ class WaitPollingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Timed out"):
             client.wait_for_window("g", title="MuseScore", timeout=1, launch="token", backend=self.backend)
         self.backend.request.assert_called_once_with({"action": "launch-status", "generation": "g", "launch": "token"})
+
+
+class ExactWindowAbsenceTests(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(runtime.control_state, "status", return_value={"control_revision": "r"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.session = runtime.DesktopSession({}, Mock(poll=Mock(return_value=None)))
+        self.query = {"action": "windows", "generation": self.session.generation}
+        self.missing_id = RuntimeError(
+            "env failed: X Error: 9: Bad Drawable\n"
+            "  Request Major code: 14\n"
+            "  ResourceID in failed request: 0x123\n"
+            "  Serial number of failed request: 3\n"
+            "xwininfo: error: No such window with id 0x123."
+        )
+
+    def test_missing_exact_window_keeps_inventory_unavailable(self):
+        with patch.object(runtime, "window_ids", side_effect=RuntimeError("metadata unavailable")), patch.object(
+            runtime, "run_tool", side_effect=self.missing_id,
+        ) as tool:
+            result = self.session.handle({**self.query, "verify_absent_window": "291"})
+            inventory = self.session.handle(self.query)
+        self.assertEqual(result, {**inventory, "absent_window": "0x123"})
+        self.assertEqual(inventory["coverage"], "unavailable")
+        self.assertTrue(inventory["truncated"])
+        tool.assert_called_once_with(["env", "LC_ALL=C", "xwininfo", "-id", "0x123"], timeout=3)
+
+    def test_unrelated_failures_and_live_windows_leave_absence_unknown(self):
+        outcomes = (
+            "xwininfo: Window id: 0x123",
+            RuntimeError("env failed: xwininfo: error: unable to open display"),
+            RuntimeError(str(self.missing_id).replace("ResourceID in failed request: 0x123",
+                                                      "ResourceID in failed request: 0x456")),
+            subprocess.TimeoutExpired("xwininfo", 3),
+        )
+        with patch.object(runtime, "window_ids", side_effect=RuntimeError("metadata unavailable")), patch.object(
+            runtime, "run_tool", side_effect=outcomes,
+        ):
+            for outcome in outcomes:
+                with self.subTest(outcome=outcome):
+                    result = self.session.handle({**self.query, "verify_absent_window": "0x123"})
+                    self.assertNotIn("absent_window", result, result)
+                    self.assertEqual(result["coverage"], "unavailable")
 
 
 class WindowWaitCliTests(unittest.TestCase):

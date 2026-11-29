@@ -334,6 +334,22 @@ def normalize_window_id(selected: Any) -> str:
     return hex(int(selected, 16 if selected.startswith("0x") else 10))
 
 
+def window_is_gone(window_id: str) -> bool:
+    """Only a missing-resource error from X11 proves exact window absence."""
+    try:
+        run_tool(["env", "LC_ALL=C", "xwininfo", "-id", window_id], timeout=3)
+    except RuntimeError as exc:
+        detail = str(exc)
+        return (
+            re.match(r"env failed: X Error: (?:9: Bad Drawable|3: Bad Window)\n", detail) is not None
+            and f"  ResourceID in failed request: {window_id}" in detail.splitlines()
+            and detail.endswith(f"xwininfo: error: No such window with id {window_id}.")
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return False
+
+
 def change_window(payload: dict[str, Any]) -> dict[str, Any]:
     """Request normal WM operations, never destroy an X client or its process."""
     selected = normalize_window_id(payload.get("window"))
@@ -645,8 +661,14 @@ class DesktopSession:
             try:
                 ids = window_ids()
             except RuntimeError as exc:
-                return {"generation": self.generation, "windows": [], "truncated": True,
-                        "active_window": None, "coverage": "unavailable", "detail": str(exc)}
+                result = {"generation": self.generation, "windows": [], "truncated": True,
+                          "active_window": None, "coverage": "unavailable", "detail": str(exc)}
+                # XFWM can remove both client lists when its last window closes.
+                if "verify_absent_window" in payload:
+                    window_id = normalize_window_id(payload["verify_absent_window"])
+                    if window_is_gone(window_id):
+                        result["absent_window"] = window_id
+                return result
             deadline = time.monotonic() + 10
             inspected = 0
             incomplete = False
