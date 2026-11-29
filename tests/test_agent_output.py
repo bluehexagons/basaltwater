@@ -10,6 +10,7 @@ from pathlib import Path
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -20,7 +21,8 @@ SCRIPT = (Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("capture_output", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 capture_output = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(capture_output)
+with patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+    SPEC.loader.exec_module(capture_output)
 READER_SPEC = importlib.util.spec_from_file_location("read_output", SCRIPT.with_name("read_output.py"))
 assert READER_SPEC is not None and READER_SPEC.loader is not None
 read_output = importlib.util.module_from_spec(READER_SPEC)
@@ -28,7 +30,8 @@ READER_SPEC.loader.exec_module(read_output)
 CSS_SPEC = importlib.util.spec_from_file_location("css_screenshot", SCRIPT.with_name("css_screenshot.py"))
 assert CSS_SPEC is not None and CSS_SPEC.loader is not None
 css_screenshot = importlib.util.module_from_spec(CSS_SPEC)
-CSS_SPEC.loader.exec_module(css_screenshot)
+with patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+    CSS_SPEC.loader.exec_module(css_screenshot)
 
 
 class CssScreenshotTests(unittest.TestCase):
@@ -39,7 +42,7 @@ class CssScreenshotTests(unittest.TestCase):
         self.output_dir = self.root / "private output"
         self.output_dir.mkdir(mode=0o700)
         self.which = self.enterContext(patch.object(css_screenshot.shutil, "which", return_value="ffmpeg"))
-        self.allocate = self.enterContext(patch.object(css_screenshot.tempfile, "mkdtemp", return_value=str(self.output_dir)))
+        self.allocate = self.enterContext(patch.object(css_screenshot, "new_artifact_directory", return_value=self.output_dir))
         self.run = self.enterContext(patch.object(css_screenshot.subprocess, "run"))
 
     @staticmethod
@@ -92,8 +95,21 @@ class AgentOutputTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.addCleanup(patch.stopall)
-        patch.object(capture_output.tempfile, "mkdtemp", return_value=str(self.root / "artifacts")).start()
+        patch.object(Path, "home", return_value=self.root).start()
+        self.allocate = patch.object(capture_output.tempfile, "mkdtemp", return_value=str(self.root / "artifacts"))
+        self.allocate.start()
         (self.root / "artifacts").mkdir(mode=0o700)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux retained storage policy")
+    def test_default_directory_uses_private_user_state(self):
+        self.allocate.stop()
+        root = self.root / ".local/state/basaltwater/development-artifacts"
+        first = capture_output.new_artifact_directory("fixture-")
+        self.assertEqual(first.parent, root)
+        self.assertEqual(first.stat().st_mode & 0o777, 0o700)
+        root.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "Unsafe retained artifact directory"):
+            capture_output.new_artifact_directory("fixture-")
 
     def summary(self, output: str) -> dict[str, object]:
         lines = output.splitlines()

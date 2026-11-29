@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from desktop import client, native_session, observations, png_regions, session_runtime
+from desktop import client, native_session, observations, png_regions, qa_artifacts, session_runtime
 from desktop.receipts import DesktopRequestError
 from lib import desktop_cli
 
@@ -187,6 +187,7 @@ class DesktopHandoffCLITests(unittest.TestCase):
             code, result = self.run_cli("--native", "screenshot", "--output", str(image), "--compact")
             self.assertEqual(code, 0)
             path = next(item["path"] for item in result["artifacts"] if item["kind"] == "capture_receipt")
+            self.assertEqual(Path(path).parents[1], self.home / ".local/state/basaltwater/desktop-artifacts")
             argv = ("--native", "map-point", "--capture", path, "--x", "1", "--y", "2", "--image-coordinates")
             code, result = self.run_cli(*argv)
             self.assertEqual(code, 0)
@@ -382,6 +383,17 @@ class DesktopHandoffCLITests(unittest.TestCase):
         saved = json.loads(Path(result["artifacts"][0]["path"]).read_text())
         self.assertEqual(saved["results"][0]["input_id"], "first")
         self.assertEqual(saved["failed_action"]["error"], refusal["error"])
+        self.assertEqual(Path(result["artifact"]).parents[1], self.home / ".local/state/basaltwater/desktop-artifacts")
+
+    def test_default_qa_bundle_refuses_unsafe_storage_without_falling_back(self):
+        root = self.home / ".local/state/basaltwater/desktop-artifacts"
+        first = qa_artifacts.new_bundle()
+        self.assertEqual(first.parent, root)
+        self.assertEqual(first.stat().st_mode & 0o777, 0o700)
+        root.chmod(0o755)
+        with self.assertRaisesRegex(RuntimeError, "Unsafe desktop evidence directory"):
+            qa_artifacts.new_bundle()
+        self.assertEqual(list(root.iterdir()), [first])
 
     def test_invalid_later_actions_are_rejected_before_the_first_input(self):
         plan = self.home / "steps.json"

@@ -6,11 +6,11 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
-import tempfile
 import time
 from typing import Any
 
 from desktop import client, session_runtime as runtime
+from desktop.qa_artifacts import new_bundle
 from lib.validation import validate_filesystem_path
 
 
@@ -36,7 +36,7 @@ def run_smoke_check(generation: str) -> dict[str, Any]:
         mutate("element", operation="invoke", ref=row["ref"], action_name="click")
 
     try:
-        directory = Path(tempfile.mkdtemp(prefix="basaltwater-desktop-smoke-"))
+        directory = new_bundle()
         report["directory"] = str(directory)
         document = directory / "check.txt"
         validate_filesystem_path(str(document))

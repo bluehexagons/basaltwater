@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 
 _BUNDLE_OUTPUT_HELP = "New directory beneath an existing parent owned by you with mode 0700, outside Git"
-_OPTIONAL_BUNDLE_OUTPUT_HELP = _BUNDLE_OUTPUT_HELP + "; omit for a private temporary bundle"
+_OPTIONAL_BUNDLE_OUTPUT_HELP = (
+    _BUNDLE_OUTPUT_HELP + ". The default is a private bundle under ~/.local/state/basaltwater/desktop-artifacts"
+)
 
 
 def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubParsersAction) -> None:

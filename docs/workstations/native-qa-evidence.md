@@ -7,8 +7,11 @@ it; inspect [source provenance](cachyos-provenance.md) when comparing runs.
 
 ## Choose an evidence output directory
 
-Omit optional `--output` to create a private temporary bundle automatically. For
-an explicit path, the final directory must be new and its immediate parent must
+Omit optional `--output` to retain a private bundle in
+`~/.local/state/basaltwater/desktop-artifacts`. This directory also holds saved
+observations, capture receipts and generated previews. Keep the returned paths
+until the run and evidence review finish. For an explicit path, the final
+directory must be new and its immediate parent must
 already exist, belong to the current account, and have no group or other access
 (normally mode 0700). Both must be outside Git worktrees and must not traverse
 symlinks. For example, create a dedicated parent first, then use a new child for

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a command and retain its output in private temporary files."""
+"""Run a command and retain its output in private files."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ import sys
 import tempfile
 import time
 from typing import Sequence
+
+from artifact_directory import new_artifact_directory
 
 
 _CLEANUP_SECONDS = 2.0
@@ -137,15 +139,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.output_directory is None:
-            artifact_dir = Path(tempfile.mkdtemp(prefix="basaltwater-output-"))
+            artifact_dir = new_artifact_directory("basaltwater-output-")
         else:
             artifact_dir = args.output_directory.expanduser().absolute()
             artifact_dir.mkdir(mode=0o700)
         os.chmod(artifact_dir, 0o700)
     except (OSError, ValueError):
         issue = "invalid_input" if args.output_directory else "artifact_save_failed"
+        error = ("Capture needs a new private directory under an existing writable parent" if args.output_directory
+                 else "Could not allocate retained logs. Check account state storage or pass --output-directory.")
         _emit({"schema_version": 1, "ok": False, "issue": issue, "stage": "allocate", "effect": "none",
-               "error": "Capture needs a new private directory under an existing writable parent"})
+               "error": error})
         return 2 if args.output_directory else 1
     stdout_path = artifact_dir / "stdout.log"
     stderr_path = artifact_dir / "stderr.log"

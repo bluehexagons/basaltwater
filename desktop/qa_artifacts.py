@@ -35,9 +35,23 @@ def clock() -> dict:
             "monotonic_scope": "linux-boot"}
 
 
+def retained_directory(name: str = "desktop-artifacts") -> Path:
+    """Create an account-owned desktop evidence root under persistent user state."""
+    folder = Path.home()
+    for component in (".local", "state", "basaltwater", name):
+        folder /= component
+        validate_filesystem_path(str(folder))
+        folder.mkdir(mode=0o700, exist_ok=True)
+        info = folder.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & (0o077 if component == name else 0o022)):
+            raise RuntimeError("Unsafe desktop evidence directory")
+    return folder
+
+
 def new_bundle(output: str | None = None) -> Path:
     if output is None:
-        return Path(tempfile.mkdtemp(prefix="basaltwater-qa-", dir="/tmp"))
+        return Path(tempfile.mkdtemp(prefix="basaltwater-qa-", dir=retained_directory()))
     validate_filesystem_path(output)
     path = Path(output).absolute()
     if path.exists() or path.is_symlink():
@@ -47,7 +61,7 @@ def new_bundle(output: str | None = None) -> Path:
     if any((parent / ".git").exists() for parent in (path.parent, *path.parents)):
         raise ValueError("Keep evidence outside Git worktrees")
     remedy = ("Create a dedicated parent directory owned by you with mode 0700 outside Git, "
-              "or omit --output when optional for a private temporary bundle")
+              "or omit --output when optional to retain the bundle in your desktop artifact directory")
     try:
         parent = path.parent.stat()
     except FileNotFoundError as exc:

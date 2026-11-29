@@ -25,7 +25,10 @@ controller or third-party packages. Native supervised-task `status/logs` remain
 the route when Python is unavailable; this adds no launcher dependency.
 
 Capture runs literal argv with closed stdin and keeps stdout/stderr in private
-temporary files. It saves `summary.json` atomically and prints one JSON object
+files. On Linux, logs and CSS screenshot derivatives default to
+`~/.local/state/basaltwater/development-artifacts`. Keep the returned bundle
+through review and remove disposable bundles when finished.
+Capture saves `summary.json` atomically and prints one JSON object
 on stdout. Pass the `command_summary` artifact's `path` to `read_output.py`.
 `--output-directory NEW_PATH` selects a new directory under an existing
 private parent; existing paths are refused. Retain its location before launching

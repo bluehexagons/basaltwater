@@ -85,6 +85,8 @@ history. Follow [project cleanup conventions](project-cleanup.md), preserving
 existing layouts when useful. Reuse the shared generated-output remover instead
 of copying deletion logic; existing native cleanup tools remain valid. Policies
 and guidance describe scope rather than granting standing deletion permission.
+Use the [Linux temporary storage policy](../operations/linux-temporary-storage.md)
+when selecting scratch, cache and retained output paths.
 
 When a project exposes a recurring environment gap, improve the owning shared
 Basaltwater tool or skill and keep only the project-specific configuration in

@@ -25,7 +25,7 @@ class SmokeTests(unittest.TestCase):
         self.save = True
         self.window = {"id": "0x42", "pid": 42, "identity": "fresh"}
         for target, kwargs in (
-            ("tempfile.mkdtemp", {"return_value": str(self.directory)}),
+            ("new_bundle", {"return_value": self.directory}),
             ("runtime.request", {"side_effect": self.handle_request}),
             ("client.wait_for_window", {"return_value": {"windows": [self.window]}}),
             ("client.wait_for_element", {"side_effect": self.observe}),

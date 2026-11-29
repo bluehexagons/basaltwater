@@ -11,7 +11,8 @@ import shutil
 import stat
 import struct
 import subprocess
-import tempfile
+
+from artifact_directory import new_artifact_directory
 
 
 _PNG_HEADER = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
@@ -61,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
             result.update(issue="dependency_unavailable", error="CSS screenshot conversion requires FFmpeg on PATH")
         else:
             result["stage"] = "convert"
-            folder = Path(tempfile.mkdtemp(prefix="basaltwater-css-screenshot-"))
+            folder = new_artifact_directory("basaltwater-css-screenshot-")
             output = folder / "viewport.png"
             try:
                 subprocess.run([

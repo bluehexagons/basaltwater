@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import time
 
+from desktop.qa_artifacts import retained_directory
 from lib.tool_results import artifact, success
 
 DEFAULT_CAPTURE_MAX_AGE_SECONDS = 60
@@ -137,7 +138,7 @@ def save_observation(result: dict) -> dict:
 
     diagnostics = ("ok", "issue", "error", "reason", "stage", "effect", "dispatch_stage",
                    "input_delivery", "input_id", "observation_id")
-    directory = Path(tempfile.mkdtemp(prefix="basaltwater-desktop-"))
+    directory = Path(tempfile.mkdtemp(prefix="basaltwater-desktop-", dir=retained_directory()))
     try:
         os.chmod(directory, 0o700)
         path = directory / "observation.json"

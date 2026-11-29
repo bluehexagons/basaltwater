@@ -12,7 +12,7 @@ import stat
 import subprocess
 
 from desktop.observations import compact_capture
-from desktop.qa_artifacts import clock, stamp
+from desktop.qa_artifacts import clock, retained_directory, stamp
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.streamed_process import run_captured
 from lib.validation import validate_filesystem_path, validate_no_control_characters
@@ -46,16 +46,7 @@ def _now() -> str:
 
 
 def _directory() -> Path:
-    folder = Path.home()
-    for component in (".local", "state", "basaltwater", "desktop-evidence"):
-        folder /= component
-        validate_filesystem_path(str(folder))
-        folder.mkdir(mode=0o700, exist_ok=True)
-        info = folder.lstat()
-        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
-                or info.st_mode & (0o077 if component == "desktop-evidence" else 0o022)):
-            raise RuntimeError("Unsafe desktop evidence directory")
-    return folder
+    return retained_directory("desktop-evidence")
 
 
 def revision(project: str) -> dict:
