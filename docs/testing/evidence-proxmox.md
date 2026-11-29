@@ -59,6 +59,25 @@ comparison. The existing exporter, timer and published snapshot were outside
 the test, and guest configuration checksums and the host boot ID matched
 before and after it.
 
+## Live guest lifecycle follow-up
+
+**2026-11-29 UTC, Proxmox VE 9.3 and a disposable Debian 13 LXC.** The
+opt-in lifecycle test passed native create, inventory, start, health,
+graceful shutdown and destroy. The first run exposed a stale health-check
+keyword and still removed its fixture. The corrected run also verified that
+the guest disappeared from inventory after cleanup. Offline regressions
+cover refusal of occupied names and IDs, changed identity at cleanup, and
+the VM fixture's CIDR and SSH inputs.
+
+A separate QEMU clone with its network adapter removed passed native clone,
+start and provider status checks. Its guest agent remained unavailable and
+native graceful shutdown timed out. After the task ended, the clone was
+stopped and removed. Guest configurations, existing QEMU process IDs,
+logical-volume inventory and the host boot ID matched the baseline after
+cleanup. The VM lifecycle test now waits for guest SSH after start before
+testing graceful shutdown. End-to-end cloud-image provisioning with a reserved
+static address remains unverified in this batch.
+
 ## USB storage
 
 | Date / source | Check level and observed result | Qualification boundary |

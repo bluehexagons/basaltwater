@@ -14,7 +14,7 @@ To run it manually::
     PROXMOX_TEST_GUEST_TYPE=vm \
     PROXMOX_TEST_USER=root \
     PROXMOX_TEST_SSH_KEY=~/.ssh/proxmox_ed25519 \
-    PROXMOX_TEST_IP=10.0.0.50 \
+    PROXMOX_TEST_IP=10.0.0.50/24 \
     PROXMOX_TEST_STORAGE=local-lvm \
     python3 -m unittest tests.test_proxmox_live
 
@@ -34,28 +34,34 @@ To run it manually::
     # or via the runner:
     ./run_tests.py --expensive live_proxmox tests.test_proxmox_live
 
-All ``PROXMOX_TEST_*`` env vars except ``PROXMOX_TEST_HOST`` and the
-guest-type-specific requirements are optional and have sensible defaults.
+The VM address must be reserved for the test and include its prefix length.
+VM provisioning uses an SSH keypair from ``PROXMOX_TEST_SSH_KEY`` or the
+controller's default identities. Pin the node in the active workspace first.
 
-The test always tries to destroy the guest in tearDown, even if the test
-body fails, so a failing run shouldn't leave debris behind.
+The test refuses pre-existing guest names and IDs. It cleans up a successfully
+created guest and reports cleanup failures. Inspect the lab after an uncertain
+create or destroy result before retrying.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import shlex
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from lib.config import SetupConfig
+from lib.proxmox_guest import _ssh_opts, _wait_for_guest_ssh, resolve_guest_ssh_key
 from lib.proxmox_vm import provision_vm
 from lib.proxmox_hosts import ProxmoxHost
 from lib.proxmox_manage import (
-    ProxmoxManageError,
+    ContainerInfo,
     _run_on_host,
     destroy_container,
     get_container_status,
@@ -63,6 +69,12 @@ from lib.proxmox_manage import (
     list_containers,
     start_container,
     stop_container,
+)
+from lib.validation import (
+    validate_network_interface_name,
+    validate_network_setup_settings,
+    validate_proxmox_storage_name,
+    validate_system_hostname,
 )
 from tests.expensive_support import expensive
 
@@ -88,14 +100,6 @@ def _guest_type_from_env() -> str:
     return "vm"
 
 
-def _default_hostname(guest_type: str) -> str:
-    if guest_type == "vm":
-        guest_ip = (_env("PROXMOX_TEST_IP") or "vm").replace(".", "-")
-        return f"basaltwater-live-vm-{guest_ip}"
-    vmid = _env("PROXMOX_TEST_VMID", "9999") or "9999"
-    return f"basaltwater-live-lxc-{vmid}"
-
-
 def _required_env_missing() -> list[str]:
     missing: list[str] = []
     guest_type = _guest_type_from_env()
@@ -117,6 +121,40 @@ def _live_host_from_env() -> ProxmoxHost:
         user=_env("PROXMOX_TEST_USER", "root") or "root",
         ssh_key=_env("PROXMOX_TEST_SSH_KEY"),
     )
+
+
+def _vm_config(host: ProxmoxHost, hostname: str, storage: str) -> SetupConfig:
+    cidr = _env("PROXMOX_TEST_IP") or ""
+    if "/" not in cidr:
+        raise ValueError("PROXMOX_TEST_IP requires an IPv4 address with a CIDR prefix")
+    bridge = _env("PROXMOX_TEST_BRIDGE")
+    if bridge is not None:
+        validate_network_interface_name(bridge)
+    config = SetupConfig(
+        host=str(ipaddress.IPv4Interface(cidr).ip),
+        static_ipv4=cidr,
+        username="root",
+        system_type="server_web",
+        machine_type="vm",
+        system_hostname=hostname,
+        hosted_node=host.address,
+        hosted_user=host.user,
+        hosted_key=host.ssh_key,
+        hosted_bridge=bridge,
+        ssh_key=resolve_guest_ssh_key(host.ssh_key),
+        guest_autostart=False,
+        container_memory="2G",
+        container_storage=[["root", storage, "10G"]],
+        container_cores=1,
+        container_base="debian",
+        vm_image=_env("PROXMOX_TEST_IMAGE"),
+    )
+    validate_network_setup_settings(config)
+    if not config.ssh_key:
+        raise ValueError("VM fixture requires a readable SSH private key and matching .pub file")
+    if config.host == host.address:
+        raise ValueError("The VM fixture and Proxmox host must use different addresses")
+    return config
 
 
 def check_live_proxmox_prereqs() -> list[str]:
@@ -142,11 +180,16 @@ def check_live_proxmox_prereqs() -> list[str]:
         except ValueError:
             errors.append(f"PROXMOX_TEST_VMID must be an integer: {vmid_raw!r}")
         else:
-            if vmid < 100:
-                errors.append("PROXMOX_TEST_VMID must be >= 100")
+            if not 100 <= vmid <= 999999999:
+                errors.append("PROXMOX_TEST_VMID must be between 100 and 999999999")
     else:
         from lib.cloud_images import parse_image_argument
 
+        if _env("PROXMOX_TEST_IP"):
+            try:
+                _vm_config(_live_host_from_env(), "basaltwater-live-vm", "local-lvm")
+            except ValueError as exc:
+                errors.append(f"Invalid VM fixture configuration: {exc}")
         vm_image = _env("PROXMOX_TEST_IMAGE")
         if vm_image:
             try:
@@ -154,7 +197,7 @@ def check_live_proxmox_prereqs() -> list[str]:
             except ValueError as exc:
                 errors.append(f"Invalid PROXMOX_TEST_IMAGE: {exc}")
 
-    if _env("PROXMOX_TEST_HOST"):
+    if not errors:
         host = _live_host_from_env()
         command_name = "qm" if guest_type == "vm" else "pct"
         result = _run_on_host(host, f"command -v {command_name} >/dev/null")
@@ -188,32 +231,28 @@ class TestProxmoxLiveLifecycle(unittest.TestCase):
             )
         cls.host = _live_host_from_env()
         cls.storage = _env("PROXMOX_TEST_STORAGE", "local-lvm") or "local-lvm"
-        cls.hostname = _env(
-            "PROXMOX_TEST_HOSTNAME", _default_hostname(cls.guest_type)
-        ) or _default_hostname(cls.guest_type)
-        cls.password = _env("PROXMOX_TEST_PASSWORD", "basaltwater-live") or "basaltwater-live"
-        cls.active_vmid: int | None = None
+        validate_proxmox_storage_name(cls.storage, "PROXMOX_TEST_STORAGE")
+        cls.hostname = validate_system_hostname(
+            _env("PROXMOX_TEST_HOSTNAME") or f"basaltwater-live-{cls.guest_type}-{uuid4().hex[:12]}"
+        )
+        cls.password = _env("PROXMOX_TEST_PASSWORD")
 
         if cls.guest_type == "vm":
-            cls.target_ip = _env("PROXMOX_TEST_IP") or ""
-            cls.vm_image = _env("PROXMOX_TEST_IMAGE")
+            cls.vm_config = _vm_config(cls.host, cls.hostname, cls.storage)
             cls.template = None
             cls.bridge = None
             cls.vmid = None
         else:
-            cls.target_ip = None
-            cls.vm_image = None
             cls.template = _env("PROXMOX_TEST_TEMPLATE") or ""
-            cls.bridge = _env("PROXMOX_TEST_BRIDGE", "vmbr0") or "vmbr0"
+            cls.bridge = validate_network_interface_name(_env("PROXMOX_TEST_BRIDGE") or "vmbr0")
             cls.vmid = int(_env("PROXMOX_TEST_VMID", "9999") or "9999")
+            if not 100 <= cls.vmid <= 999999999:
+                raise ValueError("PROXMOX_TEST_VMID must be between 100 and 999999999")
 
     def setUp(self) -> None:
-        self.active_vmid = None
-        # Ensure a clean slate: destroy any leftover guest from a prior run.
-        self._safe_destroy()
-
-    def tearDown(self) -> None:
-        self._safe_destroy()
+        for guest in list_containers(self.host):
+            if guest.vmid == self.vmid or guest.name.lower() == self.hostname.lower():
+                self.fail(f"Live test fixture conflicts with existing guest {guest.vmid}; choose a new name or ID")
 
     def _find_vm_vmid(self) -> int | None:
         matches = [
@@ -227,34 +266,27 @@ class TestProxmoxLiveLifecycle(unittest.TestCase):
             return None
         return matches[0]
 
-    def _safe_destroy(self) -> None:
-        vmids: list[int] = []
-        if self.guest_type == "vm":
-            vmid = self.active_vmid or self._find_vm_vmid()
-            if vmid is not None:
-                vmids.append(vmid)
-        elif self.vmid is not None:
-            vmids.append(self.vmid)
-
-        for vmid in vmids:
-            try:
-                destroy_container(self.host, vmid, force=True, purge=True)
-            except ProxmoxManageError:
-                # Guest probably didn't exist; that's fine.
-                continue
+    def _destroy_owned_guest(self, vmid: int) -> None:
+        guest = next((row for row in list_containers(self.host) if row.vmid == vmid), None)
+        if guest is None or guest.name != self.hostname or guest.guest_type != self.guest_type:
+            self.fail(f"Live test guest {vmid} no longer matches the created fixture; inspect before cleanup")
+        destroy_container(self.host, vmid, purge=True)
+        self.assertNotIn(vmid, {row.vmid for row in list_containers(self.host)},
+                         "Guest still present after destroy")
 
     def _create_lxc(self) -> int:
         assert self.template is not None
         assert self.bridge is not None
         assert self.vmid is not None
+        password = f" --password {shlex.quote(self.password)}" if self.password else ""
         cmd = (
             f"pct create {self.vmid} {shlex.quote(self.template)} "
             f"--hostname {shlex.quote(self.hostname)} "
             f"--memory 256 --cores 1 --rootfs {shlex.quote(f'{self.storage}:1')} "
             f"--net0 {shlex.quote(f'name=eth0,bridge={self.bridge},ip=dhcp,type=veth')} "
-            f"--password {shlex.quote(self.password)} --unprivileged 1 --start 0"
+            f"--unprivileged 1 --start 0{password}"
         )
-        result = _run_on_host(self.host, cmd)
+        result = _run_on_host(self.host, cmd, log_cmd=f"pct create {self.vmid}")
         if result.returncode != 0:
             self.fail(
                 f"pct create failed (rc={result.returncode}): "
@@ -263,23 +295,8 @@ class TestProxmoxLiveLifecycle(unittest.TestCase):
         return self.vmid
 
     def _create_vm(self) -> int:
-        assert self.target_ip is not None
-        config = SetupConfig(
-            host=self.target_ip,
-            username="root",
-            system_type="server_web",
-            machine_type="vm",
-            friendly_name=self.hostname,
-            hosted_node=self.host.address,
-            hosted_user=self.host.user,
-            hosted_key=self.host.ssh_key,
-            container_memory="2G",
-            container_storage=[["root", self.storage, "10G"]],
-            container_cores=1,
-            container_base="debian",
-            vm_image=self.vm_image,
-        )
-        provision_vm(config, image=self.vm_image)
+        config = self.vm_config
+        provision_vm(config, image=config.vm_image)
         vmid = self._find_vm_vmid()
         if vmid is None:
             self.fail(f"Provisioned VM {self.hostname!r} was not found in qm list output")
@@ -292,45 +309,86 @@ class TestProxmoxLiveLifecycle(unittest.TestCase):
 
     def test_full_lifecycle(self) -> None:
         # Create
-        self.active_vmid = self._create()
+        vmid = self._create()
+        self.addCleanup(self._destroy_owned_guest, vmid)
 
         # List should include our VMID
         containers = list_containers(self.host)
         guests = {c.vmid: c for c in containers}
         self.assertIn(
-            self.active_vmid, guests,
-            f"VMID {self.active_vmid} not in list: {sorted(guests)}",
+            vmid, guests,
+            f"VMID {vmid} not in list: {sorted(guests)}",
         )
-        self.assertEqual(guests[self.active_vmid].guest_type, self.guest_type)
+        self.assertEqual(guests[vmid].guest_type, self.guest_type)
 
-        # Status should be 'stopped' right after creation (we passed --start 0)
-        status = get_container_status(self.host, self.active_vmid)
+        status = get_container_status(self.host, vmid)
         expected_initial_status = "running" if self.guest_type == "vm" else "stopped"
         self.assertEqual(status, expected_initial_status)
+        if status == "running":
+            stop_container(self.host, vmid)
+            self.assertEqual(get_container_status(self.host, vmid), "stopped")
 
         # Start it
-        start_container(self.host, self.active_vmid)
-        self.assertEqual(get_container_status(self.host, self.active_vmid), "running")
+        start_container(self.host, vmid)
+        self.assertEqual(get_container_status(self.host, vmid), "running")
+        if self.guest_type == "vm":
+            # QEMU can report running before the guest can handle a shutdown.
+            _wait_for_guest_ssh(
+                self.vm_config.host, self.host.address, self.host.user,
+                _ssh_opts(self.host.ssh_key), timeout=120, label="VM",
+            )
 
         # Health check (best-effort - we don't require the guest to be
         # pingable from the test runner since networking varies wildly).
-        report = health_check(self.host, self.active_vmid, ssh_probe=False)
+        report = health_check(self.host, vmid, probe_ssh=False)
         self.assertEqual(report.status, "running")
         self.assertEqual(report.guest_type, self.guest_type)
 
         # Stop it gracefully
-        stop_container(self.host, self.active_vmid)
-        self.assertEqual(get_container_status(self.host, self.active_vmid), "stopped")
+        stop_container(self.host, vmid)
+        self.assertEqual(get_container_status(self.host, vmid), "stopped")
 
-        # Destroy it
-        destroyed_vmid = self.active_vmid
-        destroy_container(self.host, destroyed_vmid, purge=True)
-        self.active_vmid = None
-        containers_after = list_containers(self.host)
-        self.assertNotIn(
-            destroyed_vmid, {c.vmid for c in containers_after},
-            "Guest still present after destroy",
-        )
+
+class TestLiveProxmoxSafety(unittest.TestCase):
+    def setUp(self) -> None:
+        self.fixture = TestProxmoxLiveLifecycle("test_full_lifecycle")
+        self.fixture.host = ProxmoxHost(name="lab", address="192.0.2.10", user="root")
+        self.fixture.hostname = "owned-lxc"
+        self.fixture.guest_type = "lxc"
+        self.fixture.vmid = 9999
+
+    def test_existing_fixture_id_or_name_is_refused_before_create(self) -> None:
+        for vmid, name in ((9999, "other"), (100, "OWNED-LXC")):
+            with self.subTest(vmid=vmid), \
+                 patch(f"{__name__}.list_containers", return_value=[ContainerInfo(vmid, "stopped", name)]), \
+                 patch(f"{__name__}.destroy_container") as destroy:
+                with self.assertRaisesRegex(AssertionError, "conflicts with existing guest"):
+                    self.fixture.setUp()
+                destroy.assert_not_called()
+
+    def test_changed_fixture_identity_is_refused_at_cleanup(self) -> None:
+        guest = ContainerInfo(9999, "stopped", "replacement")
+        with patch(f"{__name__}.list_containers", return_value=[guest]), \
+             patch(f"{__name__}.destroy_container") as destroy:
+            with self.assertRaisesRegex(AssertionError, "no longer matches"):
+                self.fixture._destroy_owned_guest(9999)
+        destroy.assert_not_called()
+
+    def test_vm_fixture_passes_cidr_and_key_to_provisioning(self) -> None:
+        with patch.dict(os.environ, {"PROXMOX_TEST_IP": "192.0.2.21/24"}, clear=True), \
+             patch(f"{__name__}.resolve_guest_ssh_key", return_value="/keys/fixture"):
+            config = _vm_config(self.fixture.host, "owned-vm", "local-lvm")
+        self.assertEqual(config.host, "192.0.2.21")
+        self.assertEqual(config.static_ipv4, "192.0.2.21/24")
+        self.assertEqual(config.ssh_key, "/keys/fixture")
+        self.assertFalse(config.guest_autostart)
+
+    def test_vm_preflight_rejects_a_bare_address_before_ssh(self) -> None:
+        env = {"PROXMOX_TEST_HOST": "192.0.2.10", "PROXMOX_TEST_IP": "192.0.2.21"}
+        with patch.dict(os.environ, env, clear=True), \
+             patch(f"{__name__}._run_on_host") as run:
+            self.assertIn("CIDR prefix", " ".join(check_live_proxmox_prereqs()))
+        run.assert_not_called()
 
 
 if __name__ == "__main__":
