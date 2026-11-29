@@ -622,10 +622,13 @@ function Invoke-NativeAgentSetup {
             }
             $wslState | ConvertTo-Json | Set-Content -LiteralPath $wslStatePath -Encoding UTF8
             $resumeCommand = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File '$wslInstaller' -Resume"
-            $restartTranscript = & $wslInstaller -Profile server_wsl -Resume 6>&1 | Out-String
+            $restartLines = @(& $wslInstaller -Profile server_wsl -Resume 6>&1 | ForEach-Object { [string]$_ })
+            $restartTranscript = $restartLines -join "`n"
             Assert-True ($restartTranscript -match '\[RESTART REQUIRED\] Finish enabling WSL' -and
-                $restartTranscript.Contains($resumeCommand) -and $restartTranscript -notmatch '\[1/3\]|setup complete' -and
-                (Get-Content -LiteralPath $wslStatePath -Raw | ConvertFrom-Json).Phase -eq 'restart-required') 'WSL enablement did not pause before the numbered phases'
+                $restartTranscript -notmatch '\[1/3\]|setup complete') "WSL enablement did not pause before the numbered phases: $restartTranscript"
+            Assert-True ($resumeCommand -in $restartLines) 'WSL enablement did not print the exact resume command'
+            $phase = (Get-Content -LiteralPath $wslStatePath -Raw | ConvertFrom-Json).Phase
+            Assert-True ($phase -eq 'restart-required') "WSL enablement recorded $phase instead of restart-required"
             $wslEnabled = $true
             foreach ($case in @(@{ Code = -1978335188; Phase = 'applying'; Error = 'Fixture reached WSL update' },
                                 @{ Code = 17; Phase = 'applying'; Error = 'WinGet package upgrade failed \(exit code 17\)' },
