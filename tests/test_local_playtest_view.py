@@ -67,6 +67,22 @@ class LocalViewTest(unittest.TestCase):
             self.assertEqual(resized["preview"]["source_sha256"], receipt["artifact_sha256"])
             self.assertEqual({key: resized[key] for key in receipt}, receipt)
             self.assertEqual(json.loads(capture.read_text()), receipt)
+            failure = {"ok": False, "error": "Resize failed", "stage": "capture_preview", "effect": "applied",
+                       "artifacts": [{"kind": "capture_receipt", "path": str(capture)}]}
+            failed_capture = {**receipt, "preview_error": failure["error"]}
+            for failed_result in ({**failed_capture, **failure},
+                                  {**failure, "input_delivery": "completed", "observation": failed_capture}):
+                with self.subTest(post_input="observation" in failed_result):
+                    result.write_text(json.dumps(failed_result))
+                    recovered = local_view(str(result), "refused", preview_width=8)
+                    self.assertEqual(recovered["observation_id"], receipt["observation_id"])
+                    self.assertEqual(recovered["capture_freshness"], freshness)
+                    self.assertFalse(recovered["input_authority"])
+                    for changed in ({"stage": "capture"}, {"error": "Capture failed"}):
+                        result.write_text(json.dumps({**failed_result, **changed}))
+                        with self.assertRaisesRegex(ValueError, "no successful capture"):
+                            local_view(str(result), "refused", preview_width=8)
+            result.write_text(json.dumps({**receipt, "artifacts": failure["artifacts"]}))
             for status, reason in (
                 ({"capture_freshness": {"age_seconds": 61, "fresh": False}}, "observation-expired"),
                 ({"observation_id": "b" * 32}, "observation-mismatch"),

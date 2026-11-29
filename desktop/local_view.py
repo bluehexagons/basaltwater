@@ -15,6 +15,13 @@ from desktop.record_bundles import _frame, _read
 def local_view(result: str, presentation: str = "unattempted", *, preview_width: int | None = None) -> dict:
     response, _ = _load_receipt(result)
     observed = _capture(response)
+    if (not observed and preview_width is not None and response.get("ok") is False
+            and response.get("stage") == "capture_preview" and response.get("effect") == "applied"):
+        candidate = response.get("observation", response)
+        error = response.get("error")
+        if (isinstance(candidate, dict) and isinstance(error, str) and error
+                and candidate.get("preview_error") == error and (candidate is response or _capture(candidate))):
+            observed = candidate
     if not observed.get("observation_id"):
         raise ValueError("Result has no successful capture observation")
     artifacts = response.get("artifacts")

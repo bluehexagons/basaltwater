@@ -180,3 +180,34 @@ to Seat B. The old credential and the pre-recovery frame both returned
 F9. The lease was released, the probes exited normally and agent control was
 restored to enabled. This check used symbolic keyboard input. Raw evidence
 remains private. [Repeatable takeover procedure](../workstations/native-input-qa.md#human-takeover-checks)
+
+## Autonomous retest after the workstation refresh
+
+Later on 2026-11-29, the installed CLI restored the existing KDE grant and
+started a clean `8f22e90f` helper. Two supervised
+[synthetic shop runs](../workstations/synthetic-shop-playtest.md) used distinct
+profiles. Each started at five coins and zero relics, recorded one purchase,
+and saved two coins and one relic. The copied seeds matched the unchanged
+source seeds before closeout. Both tasks exited successfully, and both
+recorders verified all four captures in their respective segments.
+
+The mapper refused superseded and expired observations before dispatch. In the
+second run, the controller transferred the lease and retrieved its durable
+receipt. The helper refused the former owner's credential and the receiver's
+pre-transfer frame. The receiver's fresh observation preceded the single
+purchase. An exported crop from the first run decoded and matched its hash
+after relocation. The export held only the crop, caption report and manifest.
+
+A deliberately failed preview renderer exposed a gap in the installed local
+viewer command. The failed result retained the screenshot and its capture
+receipt, but the command rejected the result before reading them. The source
+fix rendered a 500-pixel preview from those same files, preserving the
+observation ID and saved age. Offline recovery also used a real completed
+action receipt to rehearse confirmed and unknown delivery without another
+dispatch or a reset of the run clock.
+
+In a separate disposable fixture, the controller disconnected the client after
+observing the press for a requested five-second pointer hold. The app recorded
+one press and one release 19 ms apart, with no purchase. The probe exited
+normally and the helper remained enabled with no active lease or recorder.
+No human takeover or handback was requested during this retest.

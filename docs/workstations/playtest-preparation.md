@@ -101,7 +101,9 @@ basaltw desktop evidence records view /private/run/frame-result.json \
 
 Keep the saved result, original PNG and both mapping receipts. Open the new
 preview with its newly returned receipt. The resizer verifies the original
-PNG hash and preserves the existing observation ID and age. If live
+PNG hash and preserves the existing observation ID and age. Use the same
+`--preview-width` option on a result with `stage: capture_preview` if it
+retained the original PNG and its matching receipt. If live
 `map-point` returns `next_step: capture_and_inspect`, take a new screenshot,
 inspect it for the intended target, then map with the new receipt. Use a
 [reviewed crop-only export](native-qa-evidence.md#literal-crops-and-reviewed-portable-reports)
