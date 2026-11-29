@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import hashlib
 import os
 import json
 from pathlib import Path
@@ -10,13 +11,14 @@ import stat
 from statistics import median
 
 from desktop.qa_artifacts import clock, new_bundle, stamp
-from lib.atomic_io import read_json_file, write_json_atomic
+from lib.atomic_io import parse_json, read_json_file, write_json_atomic
 from lib.operation_state import OperationStateStore
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 
 EVENT_LIMIT = 1000
 MAX_BYTES = 4 * 1024 * 1024
 EVENTS = ("checkpoint", "suspend", "resume", "context", "policy", "finish")
+DELIVERIES = ("not-sent", "completed", "partial", "unknown")
 
 
 def _label(value: str, label: str, maximum: int = 128) -> str:
@@ -34,9 +36,42 @@ def _seconds(value: int | None) -> None:
 def _worker_failure(event: str, failure: dict) -> None:
     if (event != "context" or not isinstance(failure, dict)
             or failure.get("worker_state") not in ("stopped", "running", "unknown")
-            or failure.get("input_delivery") not in ("not-sent", "completed", "partial", "unknown")):
+            or failure.get("input_delivery") not in DELIVERIES):
         raise ValueError("Worker failure requires a context, a reported worker state and input delivery")
     _label(failure.get("category"), "Provider failure category")
+    for key in ("checkpoint", "last_action"):
+        if key not in failure:
+            continue
+        record = failure[key]
+        if not isinstance(record, dict):
+            raise ValueError("Invalid worker recovery reference")
+        validate_filesystem_path(record.get("path"))
+        digest = record.get("sha256")
+        if (not Path(record["path"]).is_absolute() or not isinstance(digest, str) or len(digest) != 64
+                or any(char not in "0123456789abcdef" for char in digest)):
+            raise ValueError("Worker recovery references need an absolute path and SHA-256")
+        if key == "last_action":
+            delivery = record.get("input_delivery")
+            if delivery not in DELIVERIES or failure["input_delivery"] not in (delivery, "unknown"):
+                raise ValueError("Action receipt disagrees with the reported delivery")
+
+
+def _recovery_record(filename: str, *, action: bool = False) -> dict:
+    from desktop.decision_audit import _input
+    from desktop.record_bundles import _read
+
+    content = _read(filename, MAX_BYTES, private=True)
+    data = parse_json(content)
+    if not isinstance(data, dict):
+        raise ValueError("Worker recovery references require a private JSON object")
+    path = Path(filename).absolute()
+    if any((parent / ".git").exists() for parent in path.parents):
+        raise ValueError("Keep worker recovery records outside Git")
+    reference = {"path": str(path), "sha256": hashlib.sha256(content).hexdigest()}
+    if action:
+        explicit = _input(data)
+        reference["input_delivery"] = explicit.get("input_delivery")
+    return reference
 
 
 def _path(artifact: str) -> Path:
@@ -171,9 +206,14 @@ def _interval_summary(rows: list[dict], end: int) -> dict:
 
 def _summary(data: dict, observed: dict) -> dict:
     rows = data["events"]
+    recovery = next(({"event_index": index, "phase": row["phase"],
+                      "worker_failure": row["worker_failure"], "artifacts": row.get("artifacts", []),
+                      "fresh_observation_required": True, "input_authority": False}
+                     for index, row in reversed(list(enumerate(rows))) if "worker_failure" in row), None)
     comparable = bool(data["clock"].get("boot_id")) and data["clock"] == clock()
     if not comparable:
         return {"run_id": data["run_id"], "match_id": data["match_id"], "timing": "unsupported-clock",
+                "last_recovery": recovery,
                 "detail": "No comparable boot clock; original history preserved, no alignment or clock reset"}
     end = rows[-1]["monotonic_ns"] if rows[-1]["event"] == "finish" else observed["monotonic_ns"]
     if end < rows[-1]["monotonic_ns"]:
@@ -201,6 +241,7 @@ def _summary(data: dict, observed: dict) -> dict:
             "started": {key: rows[0][key] for key in ("at", "monotonic_ns")}, "observed": observed,
             "events": len(rows), "remaining_events": EVENT_LIMIT - len(rows), "timing": "comparable-boot",
             "last_context": next((row for row in reversed(rows) if row["event"] == "context"), None),
+            "last_recovery": recovery,
             "finished": rows[-1]["event"] == "finish", "owner_wait_suspended": suspended_at is not None,
             "wall_seconds": wall, "owner_wait_seconds": suspension / 10**9,
             "declared_active_wall_seconds": wall - suspension / 10**9,
@@ -240,7 +281,8 @@ def start(run_id: str, match_id: str, phase: str, *, output: str | None = None,
 def update(artifact: str, event: str = "show", *, phase: str | None = None, note: str | None = None,
            context: str | None = None, review_seconds: int | None = None, hard_seconds: int | None = None,
            artifacts: list[str] | None = None, game_clock: str | None = None, clear_hard_limit: bool = False,
-           expect_events: int | None = None, worker_failure: list[str] | None = None) -> dict:
+           expect_events: int | None = None, worker_failure: list[str] | None = None,
+           worker_checkpoint: str | None = None, last_action: str | None = None) -> dict:
     path = _path(artifact)
     if event not in ("show", *EVENTS):
         raise ValueError("Unknown run event")
@@ -265,8 +307,14 @@ def update(artifact: str, event: str = "show", *, phase: str | None = None, note
         raise ValueError("Timing changes require an explicit policy event")
     references = artifacts or []
     failure = None
+    if (worker_checkpoint is not None or last_action is not None) and worker_failure is None:
+        raise ValueError("Worker checkpoint or action receipt requires a reported worker failure")
     if worker_failure is not None:
         failure = dict(zip(("category", "worker_state", "input_delivery"), worker_failure, strict=True))
+        if worker_checkpoint is not None:
+            failure["checkpoint"] = _recovery_record(worker_checkpoint)
+        if last_action is not None:
+            failure["last_action"] = _recovery_record(last_action, action=True)
         _worker_failure(event, failure)
     if len(references) > 16:
         raise ValueError("Attach at most 16 artifact references per checkpoint")

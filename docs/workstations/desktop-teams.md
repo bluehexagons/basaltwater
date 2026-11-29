@@ -255,7 +255,13 @@ result and calls `lease release --epoch E --credential LEASE_FILE --result ID
 --note CLOSEOUT`. The archived lease journal stays in the team directory.
 
 The lease covers Basaltwater helper operations and pad action admission.
-It preserves human override, helper stop, and pad stop. It shares the existing
+New leases pin both the running helper generation and the human control
+revision. Claim, handoff and recovery require enabled control. If the owner
+takes control, keep the same run and lease evidence. After handback, inspect
+the screen and use coordinator recovery to rotate the lease. The restored
+owner takes a fresh capture in the new epoch before input. An older active
+lease starts pinning the revision at its next successful handoff or recovery.
+The lease preserves human override, helper stop, and pad stop. It shares the existing
 desktop account's trust model. Direct shell tools, other clients with their own
 desktop access, and independent desktop automations are outside this route.
 

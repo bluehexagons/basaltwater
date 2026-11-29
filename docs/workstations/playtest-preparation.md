@@ -90,14 +90,22 @@ basaltw desktop evidence records view /private/run/frame-result.json --json
 ```
 
 Open the returned `screenshot_preview` by path in the controller context.
-If the host refuses the image, repeat the offline command with
-`--presentation refused` and retain its JSON in the private checkpoint.
-It verifies the preview bytes and geometry and records the caller's viewer
-report. Its success says the pair can be resolved on disk.
-Keep each capture result and paired `capture_receipt`. Record a viewer
-refusal against the same paths even when capture succeeded. Use a reviewed
-offline crop when a finding needs a progress attachment. Map new input only
-from a freshly presented live capture with verified geometry.
+The same reply identifies its `capture_receipt`, exact PNG dimensions, and
+freshness as saved at capture time. If the viewer refuses it, retain the
+reported refusal and generate a smaller view from the same saved capture:
+
+```sh
+basaltw desktop evidence records view /private/run/frame-result.json \
+  --presentation refused --preview-width 800 --json
+```
+
+Keep the saved result, original PNG and both mapping receipts. Open the new
+preview with its newly returned receipt. The resizer verifies the original
+PNG hash and preserves the existing observation ID and age. If live
+`map-point` returns `next_step: capture_and_inspect`, take a new screenshot,
+inspect it for the intended target, then map with the new receipt. Use a
+[reviewed crop-only export](native-qa-evidence.md#literal-crops-and-reviewed-portable-reports)
+when a finding needs a progress attachment.
 
 Before play, take and inspect one context image using the session's image viewer.
 Save the JSON receipt and returned PNG path; do not print PNG/base64 data as text.
@@ -120,6 +128,11 @@ presented dimensions; never reuse full-image coordinates on a crop. Offline
 observation or authorize input. Keep original images, receipts and crop provenance.
 See [observation mapping](desktop-observations.md) and
 [literal evidence crops](native-qa-evidence.md).
+
+For a repeatable source-driven example, use the
+[synthetic shop playtest](synthetic-shop-playtest.md). It seeds a new profile,
+observes where the fixture writes its save, and checks one purchase with both
+images and saved state.
 
 Keep the complete mapper or input result when an action fails. A mapping
 refusal with `effect: none` permits a fresh capture and a new mapping based
@@ -165,23 +178,31 @@ ordinary checkpoints. The recipient verifies the named seat, current desktop
 permission, fresh frame, device mapping and phase. This is coordination between
 cooperating players. The desktop supervisor still enforces human control.
 
-If a worker disappears, the coordinator records the provider's observed
-failure category (including opaque), stopped/running/unknown state, last
-input delivery and available result/checkpoint paths. Preserve the original
-run, match and clocks. Until the orchestration owner confirms the old worker
+Before a consequential action, leave a private dispatch intent and checkpoint
+at a path the coordinator can read. Save the input reply to a new file before
+moving on. During settings restoration, include the saved baseline and the
+next setting to inspect. If a worker disappears, the coordinator collects
+these files and records what the orchestration host actually reports.
+Preserve the original run, match and clocks. Until the orchestration owner confirms the old worker
 stopped and fresh evidence resolves any pending action, use a non-playing
 `recovery` context and keep input idle. Record this even when the child
 cannot send a final response. Recovery sends no input and performs no retry.
 
 ```sh
 basaltw desktop evidence run context /private/match/run.json --context recovery \
-  --expect-events 13 --worker-failure opaque stopped unknown \
+  --expect-events 13 --worker-failure opaque unknown unknown \
+  --worker-checkpoint /private/match/checkpoint.json \
+  --last-action /private/match/last-durable-input.json \
   --artifact /private/match/dispatch-intent.json --json
 ```
 
-Use the last available delivery receipt for a confirmed dispatch, or an
-intent/checkpoint when delivery is unknown. The orchestration host supplies
-worker state. Loss of a response alone leaves that state unknown.
+Use whichever files exist. The two named options pin paths and SHA-256 hashes
+of existing private JSON. The coordinator can find these in `run show` under
+`last_recovery` even after later checkpoints or context changes. The cited
+receipt's delivery is recorded separately from the interrupted action's
+reported delivery. For example, a completed earlier input cannot resolve a
+newer intent with a missing reply. Loss of a response alone leaves worker
+state and delivery unknown.
 
 For a bare provider error such as `Bad Request`, use `opaque` unless the host
 supplies a cause. If the last input receipt confirms delivery, record

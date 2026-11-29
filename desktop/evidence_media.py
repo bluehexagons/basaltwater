@@ -5,6 +5,8 @@ from __future__ import annotations
 import html
 import os
 from pathlib import Path
+import re
+import shutil
 import struct
 
 from desktop.portal_capture import validate_crop
@@ -82,18 +84,91 @@ def excerpt(source: str, start: float, seconds: float, output: str | None = None
     return {"artifact": str(folder / "manifest.json"), "review": "unreviewed"}
 
 
-def export_reviewed(source: str, output: str, reviewer: str) -> dict:
+def _shareable_crop_geometry(path: Path) -> list[int]:
+    """Allow image data and rendering chunks without copying text or source metadata."""
+    allowed_chunks = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM",
+                      b"sRGB", b"pHYs", b"sBIT", b"bKGD"}
+    with path.open("rb") as image:
+        header = image.read(24)
+        if len(header) != 24 or header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
+            raise ValueError("Expected a literal PNG crop")
+        geometry = list(struct.unpack(">II", header[16:24]))
+        image.seek(8)
+        has_pixels = False
+        while chunk := image.read(8):
+            if len(chunk) != 8:
+                break
+            length, kind = struct.unpack(">I4s", chunk)
+            if kind not in allowed_chunks:
+                raise ValueError("Crop contains PNG metadata outside the shareable format")
+            has_pixels |= kind == b"IDAT"
+            image.seek(length, os.SEEK_CUR)
+            if len(image.read(4)) != 4:
+                break
+            if kind == b"IEND" and length == 0 and has_pixels and not image.read(1):
+                return geometry
+    raise ValueError("Crop PNG is incomplete or contains trailing data")
+
+
+def _export_crop_only(manifest: dict, origin: Path, output: str, reviewer: str) -> dict:
+    if manifest["kind"] != "literal-crop":
+        raise ValueError("--crop-only requires a literal-crop manifest")
+    caption = manifest.get("caption", "")
+    rendered_caption = caption_text(caption)
+    path_pattern = r"(?i)file:|(?:^|[\s(\[={>\"'`])(?:[a-z]:[\\/]|\\\\|~?/[^\s])"
+    if any(re.search(path_pattern, field) for field in (caption, reviewer)):
+        raise ValueError("Remove absolute paths from the caption and reviewer before sharing")
+    source_size = manifest.get("source_geometry")
+    rectangle = manifest.get("rectangle")
+    if (not isinstance(source_size, list) or len(source_size) != 2
+            or any(type(side) is not int or not 0 < side <= 16384 for side in source_size)):
+        raise ValueError("Invalid crop source geometry")
+    validate_crop(rectangle, source_size)
+    if rectangle is None or rectangle[2:] == source_size:
+        raise ValueError("--crop-only requires a region smaller than the full screenshot")
+    entry = manifest.get("derivative")
+    if not isinstance(entry, dict) or entry.get("artifact") != "crop.png":
+        raise ValueError("Invalid portable crop reference")
+    folder = new_bundle(output)
+    try:
+        copied = snapshot(str(origin / "crop.png"), folder / "crop.png")
+        if copied["sha256"] != entry.get("sha256"):
+            raise ValueError("Crop no longer matches its manifest")
+        geometry = _shareable_crop_geometry(folder / "crop.png")
+        if geometry != rectangle[2:]:
+            raise ValueError("Crop PNG dimensions do not match its manifest")
+        digest = copied["sha256"]
+        exported = {"schema_version": 1, "kind": "reviewed-crop", "review": "operator-reviewed",
+                    "reviewer": reviewer, "caption": caption, "geometry": geometry,
+                    "derivative": {"artifact": "crop.png", "sha256": digest}}
+        write_json_atomic(str(folder / "manifest.json"), exported, mode=0o600)
+        with (folder / "report.md").open("x", encoding="utf-8") as report:
+            os.fchmod(report.fileno(), 0o600)
+            report.write(f"{rendered_caption}\n\n![Reviewed crop](crop.png)\n\n"
+                         f"SHA-256: `{digest}` · [Manifest](manifest.json)\n")
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    return {"artifact": str(folder / "manifest.json"), "report": str(folder / "report.md"),
+            "review": "operator-reviewed", "included_originals": [], "included_derivatives": ["crop.png"],
+            "included_files": ["crop.png", "manifest.json", "report.md"]}
+
+
+def export_reviewed(source: str, output: str, reviewer: str, *, crop_only: bool = False) -> dict:
     """Export known derivative files only after explicit human/operator review."""
     caption_text(reviewer)
     manifest = read_json_file(source, max_bytes=65536)
     kind = manifest.get("kind") if isinstance(manifest, dict) else None
     if not isinstance(kind, str) or type(manifest.get("schema_version")) is not int or manifest["schema_version"] != 1:
         raise ValueError("Expected a supported derivative manifest")
+    origin = Path(source).absolute().parent
+    if crop_only:
+        return _export_crop_only(manifest, origin, output, reviewer)
     names = {"literal-crop": ("source.png", "crop.png", "report.md"),
              "audio-excerpt": ("source.wav", "excerpt.wav")}.get(kind)
     if names is None:
         raise ValueError("Expected a supported derivative manifest")
-    folder, origin = new_bundle(output), Path(source).absolute().parent
+    folder = new_bundle(output)
     for key, name in (("source", names[0]), ("derivative", names[1])):
         entry = manifest.get(key)
         if not isinstance(entry, dict) or entry.get("artifact") != name:

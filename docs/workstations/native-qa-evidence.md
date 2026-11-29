@@ -139,7 +139,7 @@ basaltw desktop --native evidence crop /absolute/private/frame.png \
   --rectangle 100 80 640 360 --caption 'Pause menu after the second action' \
   --output /absolute/private/new-crop --json
 basaltw desktop --native evidence export /absolute/private/new-crop/manifest.json \
-  --reviewed-by 'QA reviewer' --output /absolute/private/reviewed-crop --json
+  --crop-only --reviewed-by 'QA reviewer' --output /absolute/private/reviewed-crop --json
 ```
 
 Crops use literal source pixels, retain a source copy, and record source/derivative
@@ -148,12 +148,17 @@ at most 32 megapixels. Coordinates refer to the supplied PNG; an earlier capture
 crop's monitor origin must be applied separately when describing monitor pixels.
 Originals are never rewritten. Inspect source and crop pixels before export.
 
-`export` is an explicit operator affirmation that media, caption and private
-content have been reviewed. It verifies hashes and copies only known crop or
-excerpt media, regenerates Markdown from the bounded caption, and emits relative
-portable references with reviewer attribution. It neither publishes nor uploads
-anything. Application audio and accessibility records can contain private data;
-their raw bundles are not automatically included in a portable export.
+`--crop-only` creates `crop.png`, `report.md` and `manifest.json`. It verifies
+the literal crop hash and dimensions, excludes the full screenshot and its
+provenance, and uses relative links. Move the entire directory and open
+`report.md`. Compare `sha256sum crop.png` with the SHA-256 shown in the report
+or manifest. The crop must be smaller than the source PNG. Textual PNG metadata,
+trailing data and absolute paths in the caption or reviewer are refused. Review
+the visible pixels and caption for private content before sharing.
+
+For private evidence review, omit `--crop-only` to include the original media
+with the verified crop or audio excerpt. Both modes require explicit reviewer
+affirmation and write locally.
 
 ## Offline point previews
 

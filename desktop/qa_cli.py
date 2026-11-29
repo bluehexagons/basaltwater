@@ -67,6 +67,7 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
     view.add_argument("result", help="Saved screenshot or input-with-observation result JSON")
     view.add_argument("--presentation", choices=("unattempted", "seen", "refused"), default="unattempted",
                       help="What the caller observed in its own image viewer")
+    view.add_argument("--preview-width", type=int, help="Render a view of the same saved capture at this maximum width (1–2048)")
     for operation in (create, validate, audit, view):
         operation.add_argument("--json", action="store_true")
     run = evidence.add_parser("run", help="Offline controller-written match clocks/checkpoints; no watcher or input")
@@ -90,6 +91,8 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
         if name == "context":
             operation.add_argument("--worker-failure", nargs=3, metavar=("CATEGORY", "WORKER_STATE", "DELIVERY"),
                                    help="Record a reported interruption, stopped/running/unknown state and last input delivery")
+            operation.add_argument("--worker-checkpoint", help="Pin the interrupted worker's private checkpoint JSON")
+            operation.add_argument("--last-action", help="Pin the last durable private input receipt JSON")
             operation.add_argument("--expect-events", type=int,
                                    help="Transfer only if the ledger still has the observed event count")
         operation.add_argument("--json", action="store_true")
@@ -139,6 +142,7 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
     export = evidence.add_parser("export", help="Copy a reviewed derivative bundle with portable references")
     export.add_argument("path", help="Derivative manifest.json")
     export.add_argument("--reviewed-by", required=True, help="Affirm pixels/audio, caption and privacy have been reviewed")
+    export.add_argument("--crop-only", action="store_true", help="Share only the reviewed crop, caption and verification hash")
     export.add_argument("--output", required=True, help=_BUNDLE_OUTPUT_HELP)
     timeline = evidence.add_parser("timeline", help="Join action, accessibility and audio receipts from the same Linux boot")
     timeline.add_argument("--artifact", action="append", required=True)
@@ -202,7 +206,7 @@ def run_qa_command(args: argparse.Namespace, *, backend=None) -> dict:
         try:
             if args.records_command == "view":
                 from desktop.local_view import local_view
-                return local_view(args.result, args.presentation)
+                return local_view(args.result, args.presentation, preview_width=args.preview_width)
             if args.records_command == "create":
                 media = dict(args.media)
                 if len(media) != len(args.media):
@@ -221,7 +225,7 @@ def run_qa_command(args: argparse.Namespace, *, backend=None) -> dict:
             return run_checkpoint.start(args.run_id, args.match_id, args.phase, output=args.output,
                                         review_seconds=args.review_seconds, hard_seconds=args.hard_seconds)
         fields = ("phase", "note", "context", "review_seconds", "hard_seconds", "clear_hard_limit",
-                  "artifacts", "game_clock", "expect_events", "worker_failure")
+                  "artifacts", "game_clock", "expect_events", "worker_failure", "worker_checkpoint", "last_action")
         return run_checkpoint.update(args.artifact, args.run_command,
                                      **{key: getattr(args, key) for key in fields if hasattr(args, key)})
     if args.desktop_command == "evidence" and args.evidence_command == "closeout":
@@ -244,5 +248,5 @@ def run_qa_command(args: argparse.Namespace, *, backend=None) -> dict:
     if args.evidence_command == "excerpt":
         return evidence_media.excerpt(args.path, args.start, args.seconds, args.output)
     if args.evidence_command == "export":
-        return evidence_media.export_reviewed(args.path, args.output, args.reviewed_by)
+        return evidence_media.export_reviewed(args.path, args.output, args.reviewed_by, crop_only=args.crop_only)
     return qa_timeline.timeline(args.artifact, args.output)

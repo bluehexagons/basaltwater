@@ -10,6 +10,7 @@ import re
 import secrets
 import stat
 
+from desktop import control_state
 from desktop.qa_artifacts import clock, stamp
 from desktop.team_records import (
     TeamBusy, _record, identifier, load_team, locked, message, object_file, private_directory, require_worker,
@@ -20,6 +21,7 @@ CAPABILITY = "team-lease-v1"
 LEASE_ENV = "BASALTW_DESKTOP_LEASE_FILE"
 PASSTHROUGH = {"status", "stop", "revoke", "control", "handoff", "browser-take", "browser-release",
                "browser-refresh", "browser-logout", "maintenance-logout", "launch-status"}
+OBSERVATIONS = {"screenshot", "inspect", "windows"}
 
 
 class LeaseRejected(PermissionError):
@@ -108,8 +110,12 @@ def admission(folder, payload, *, channel, generation):
             raise LeaseRejected("This desktop is assigned to another worker; inspect team lease status")
         if state["generation"] != generation:
             raise LeaseRejected("Desktop helper changed; coordinator recovery and fresh observations are required")
-        if state["pending_input"] and action not in {"screenshot", "inspect", "windows"}:
-            raise LeaseRejected("Prior input delivery or release is uncertain; inspect and request coordinator recovery")
+        if action not in OBSERVATIONS:
+            if state["pending_input"]:
+                raise LeaseRejected("Prior input delivery or release is uncertain; inspect and request coordinator recovery")
+            revision = state.get("control_revision")
+            if revision is not None and _enabled_revision(control_state.status()) != revision:
+                raise LeaseRejected("Human control changed; coordinator recovery and a fresh observation are required")
         if channel == "pad" and action == "press":
             source = payload.get("observation")
             identity = source.get("observation_id") if isinstance(source, dict) else None
@@ -189,7 +195,14 @@ def _issue(root, resource, worker, epoch, purpose):
     return str(path), _digest(token)
 
 
-def _live_generation(backend, native):
+def _enabled_revision(current):
+    revision = current.get("control_revision")
+    if current.get("agent_control") != "enabled" or not isinstance(revision, str) or not revision:
+        raise LeaseRejected("Team input assignment requires enabled agent control; wait for human handback")
+    return revision
+
+
+def _live_control(backend, native):
     from desktop.gamepad_qa import backend_name, call
 
     current = backend.status()
@@ -197,12 +210,13 @@ def _live_generation(backend, native):
     if (current.get("state") != "running" or not isinstance(generation, str)
             or CAPABILITY not in current.get("capabilities", [])):
         raise LeaseRejected("A running desktop helper with team-lease-v1 is required")
+    revision = _enabled_revision(current)
     # The pad socket is shared across backends. A mismatched running pad refuses
     # this status request, so do not activate while its input route is unknown.
     pad = call({"action": "status", "backend": backend_name(native)})
     if pad.get("error") or pad.get("running") and pad.get("team_lease") != CAPABILITY:
         raise LeaseRejected("Confirm the running gamepad supports team-lease-v1, or stop it normally before activation")
-    return generation
+    return generation, revision
 
 
 def _journal(state, action, *, actor, evidence=None, delivery=None, note=None):
@@ -229,12 +243,13 @@ def claim(path, resource, worker, *, native, backend):
         statefile = root / "leases" / f"{resource}.json"
         if statefile.exists():
             raise ValueError("Resource already has a lease history; use a new assignment")
-        generation = _live_generation(backend, native)
+        generation, revision = _live_control(backend, native)
         epoch = 1
         credential, owner_digest = _issue(root, resource, worker, epoch, "owner")
         recovery, recovery_digest = _issue(root, resource, "coordinator", epoch, "recovery")
         state = {"schema_version": 1, "kind": "desktop-team-lease", "state": "active", "team": str(root),
-                 "resource": resource, "backend": name, "epoch": epoch, "generation": generation, "owner": worker,
+                 "resource": resource, "backend": name, "epoch": epoch, "generation": generation,
+                 "control_revision": revision, "owner": worker,
                  "owner_digest": owner_digest, "recovery_digest": recovery_digest, "lease_file": credential,
                  "observation": None, "references": [], "pending_input": None, "last_input": None, "events": []}
         _journal(state, "claim", actor="coordinator")
@@ -306,6 +321,10 @@ def transition(action, *, native, backend, epoch, worker, credential, result, no
             current = backend.status()
             if current.get("generation") != state["generation"] or current.get("state") != "running":
                 raise LeaseRejected("Desktop helper changed; use coordinator recovery")
+            revision = _enabled_revision(current)
+            if state.get("control_revision", revision) != revision:
+                raise LeaseRejected("Human control changed; inspect the desktop and use coordinator recovery")
+            state["control_revision"] = revision
         state.update(observation=None, references=[], pending_input=None, last_input=None, epoch=epoch + 1)
         lease_file = None
         if action == "release":
@@ -315,7 +334,7 @@ def transition(action, *, native, backend, epoch, worker, credential, result, no
             if worker != "coordinator" and selected["resource"] != state["resource"]:
                 raise ValueError("Next worker is not assigned to this resource")
             if action == "recover":
-                state["generation"] = _live_generation(backend, native)
+                state["generation"], state["control_revision"] = _live_control(backend, native)
             lease_file, state["owner_digest"] = _issue(root, state["resource"], worker, state["epoch"], "owner")
             state.update(owner=worker, lease_file=lease_file)
         _journal(state, action, actor=actor, evidence=result, delivery=row["delivery"], note=explanation)

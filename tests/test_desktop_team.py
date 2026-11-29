@@ -44,7 +44,9 @@ class DesktopTeamTests(unittest.TestCase):
         self.enterContext(patch.object(lease, "resource_directory", lambda native: self.native if native else self.debian))
         self.backend = Mock()
         self.backend.status.return_value = {"generation": "fixture-native", "state": "running",
-                                            "capabilities": [lease.CAPABILITY]}
+                                            "capabilities": [lease.CAPABILITY], "agent_control": "enabled",
+                                            "control_revision": "original"}
+        self.enterContext(patch.object(lease.control_state, "status", side_effect=self.backend.status))
         self.pad = self.enterContext(patch("desktop.gamepad_qa.call", return_value={"running": False}))
 
     def worker_result(self, worker, delivery="completed"):
@@ -271,6 +273,37 @@ class DesktopTeamTests(unittest.TestCase):
         self.assertIsNone(current["pending_input"])
         with self.assertRaisesRegex(lease.LeaseRejected, "epoch changed"):
             self.transfer("handoff", current, "p2", self.worker_result("coordinator"), epoch=1)
+
+    def test_human_takeover_blocks_transfer_and_requires_recovery_after_handback(self):
+        host = self.claim()
+        handoff = self.worker_result("p1")
+        self.backend.status.return_value.update(agent_control="human-override", control_revision="takeover")
+        with self.assertRaisesRegex(lease.LeaseRejected, "wait for human handback"):
+            self.transfer("handoff", host, "p2", handoff)
+        with self.assertRaisesRegex(lease.LeaseRejected, "wait for human handback"):
+            self.transfer("recover", host, "p2", self.worker_result("coordinator"), credential=host["recovery_file"])
+        self.assertEqual(lease.status(native=True)["epoch"], host["epoch"])
+
+        self.backend.status.return_value.update(agent_control="enabled", control_revision="handback")
+        with self.assertRaisesRegex(lease.LeaseRejected, "coordinator recovery"):
+            self.transfer("handoff", host, "p2", handoff)
+        self.request("screenshot", host, callback=lambda payload: {"observation_id": "reconciled"})
+        inject = Mock(return_value={"input_delivery": "completed"})
+        with self.assertRaisesRegex(lease.LeaseRejected, "coordinator recovery"):
+            self.request("input", host, observation_id="reconciled", callback=inject)
+        inject.assert_not_called()
+
+        guest = self.transfer("recover", host, "p2", self.worker_result("coordinator"),
+                              credential=host["recovery_file"])
+        self.assertEqual((guest["owner"], guest["epoch"]), ("p2", host["epoch"] + 1))
+        with self.assertRaisesRegex(lease.LeaseRejected, "another worker"):
+            self.request("input", host, observation_id="reconciled", callback=inject)
+        with self.assertRaisesRegex(lease.LeaseRejected, "fresh frame"):
+            self.request("input", guest, observation_id="reconciled", callback=inject)
+        inject.assert_not_called()
+        self.request("screenshot", guest, callback=lambda payload: {"observation_id": "new-epoch"})
+        self.request("input", guest, observation_id="new-epoch", callback=inject)
+        inject.assert_called_once()
 
     def test_coordinator_recovers_lost_reply_only_for_current_completed_transfer(self):
         host = self.claim()

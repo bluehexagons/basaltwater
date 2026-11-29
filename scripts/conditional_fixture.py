@@ -16,7 +16,8 @@ from desktop.qa_artifacts import new_bundle, stamp
 from desktop.record_bundles import _read
 from lib.atomic_io import parse_json, write_json_atomic
 
-COLORS = {"red": "#ef3030", "blue": "#3060ef", "gray": "#888888"}
+COLORS = {"red": "#ef3030", "blue": "#3060ef", "gray": "#888888", "shop": "#e4af4a"}
+SHOP_DATA = "basaltwater-fixture"
 
 
 def read_control(folder: Path) -> dict:
@@ -39,7 +40,7 @@ def read_control(folder: Path) -> dict:
 def run(folder: Path, seconds: int, scene: str) -> int:
     # Help and imports need no Qt installation. Native qualification uses the
     # existing workstation's Qt; this script installs nothing and injects no input.
-    from PySide6.QtCore import QTimer, Qt
+    from PySide6.QtCore import QRect, QTimer, Qt
     from PySide6.QtGui import QColor, QPainter
     from PySide6.QtWidgets import QApplication, QWidget
 
@@ -51,6 +52,8 @@ def run(folder: Path, seconds: int, scene: str) -> int:
             self.setFixedSize(640, 360)
             self.scene, self.serial, self.ticks = scene, -1, 0
             self.presses = self.releases = self.keys = 0
+            self.coins, self.inventory = 5, 0
+            self.buy = QRect(400, 100, 120, 120)
             self.started, self.reason = time.monotonic(), "normal-close"
             self.events, self.truncated, self.closed = [], False, False
             self.timer = QTimer(self)
@@ -62,6 +65,7 @@ def run(folder: Path, seconds: int, scene: str) -> int:
             write_json_atomic(str(folder / "state.json"), {
                 "schema_version": 1, "kind": "conditional-fixture-state", "pid": os.getpid(),
                 "state": "closed" if self.closed else "running", "scene": self.scene, "serial": self.serial,
+                **({"coins": self.coins, "inventory": self.inventory} if self.scene == "shop" else {}),
                 "presses": self.presses, "releases": self.releases, "keys": self.keys,
                 "elapsed_seconds": time.monotonic() - self.started, "reason": self.reason,
                 "events": self.events, "events_truncated": self.truncated}, mode=0o600)
@@ -102,9 +106,13 @@ def run(folder: Path, seconds: int, scene: str) -> int:
             painter.drawText(30, 35, "Basaltwater disposable conditional fixture")
             painter.drawText(30, 65, f"Presses {self.presses}   Releases {self.releases}   Keys {self.keys}")
             painter.fillRect(40, 100, 180, 180, QColor(COLORS[self.scene]))
-            painter.fillRect(400, 100, 120, 120, QColor("#20e060"))
+            painter.fillRect(self.buy, QColor("#20e060"))
             painter.fillRect(600, 320, 20, 20, QColor("#ffffff" if self.ticks % 2 else "#303030"))
             painter.drawText(30, 325, "Scene setup is separate from input events")
+            if self.scene == "shop":
+                painter.drawText(260, 65, f"Synthetic shop · Coins {self.coins} · Relics {self.inventory}")
+                painter.setPen(QColor("#14241b"))
+                painter.drawText(self.buy, Qt.AlignmentFlag.AlignCenter, "Buy relic (3)")
 
         def mousePressEvent(self, event):
             self.presses += 1
@@ -113,10 +121,22 @@ def run(folder: Path, seconds: int, scene: str) -> int:
         def mouseReleaseEvent(self, event):
             self.releases += 1
             self.record("mouse-release")
+            if (self.scene == "shop" and self.buy.contains(event.position().toPoint())
+                    and event.button() == Qt.MouseButton.LeftButton and self.coins >= 3):
+                self.coins -= 3
+                self.inventory += 1
+                self.record("purchase", coins=self.coins, inventory=self.inventory)
+                self.update()
 
         def keyPressEvent(self, event):
             self.keys += 1
-            self.record("key-press")
+            self.record("key-press", key=event.key(), repeat=event.isAutoRepeat())
+
+        def keyReleaseEvent(self, event):
+            self.record("key-release", key=event.key(), repeat=event.isAutoRepeat())
+
+        def focusOutEvent(self, event):
+            self.record("focus-out")
 
         def closeEvent(self, event):
             self.timer.stop()
@@ -134,13 +154,24 @@ def run(folder: Path, seconds: int, scene: str) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", required=True, help="New directory outside Git beneath a private owned parent")
+    storage = parser.add_mutually_exclusive_group(required=True)
+    storage.add_argument("--output", help="New directory outside Git beneath a private owned parent")
+    storage.add_argument("--playtest-profile", action="store_true",
+                         help="Read the seeded shop and save state in the disposable playtest profile")
     parser.add_argument("--seconds", type=int, default=600, help="Cooperative lifetime, 1–600 seconds")
     parser.add_argument("--scene", choices=tuple(COLORS), default="red")
     args = parser.parse_args()
     if not 1 <= args.seconds <= 600:
         parser.error("--seconds must be in 1–600")
-    return run(new_bundle(args.output), args.seconds, args.scene)
+    if not args.playtest_profile:
+        return run(new_bundle(args.output), args.seconds, args.scene)
+    profile = Path(os.environ.get("BASALTWATER_PLAYTEST_PROFILE", ""))
+    data = Path(os.environ.get("XDG_DATA_HOME", ""))
+    folder = data / SHOP_DATA
+    if (not profile.is_absolute() or data != profile / "data" or folder.resolve() != folder
+            or read_control(folder) != {"scene": "shop", "serial": 1}):
+        parser.error("The recorded playtest profile must seed data/basaltwater-fixture/control.json with the shop scene")
+    return run(folder, args.seconds, "shop")
 
 
 if __name__ == "__main__":

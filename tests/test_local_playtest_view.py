@@ -8,8 +8,11 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from desktop import coordinates, png_regions
 from desktop.local_view import local_view
+from desktop.receipts import DesktopRequestError
 
 
 class LocalViewTest(unittest.TestCase):
@@ -37,3 +40,42 @@ class LocalViewTest(unittest.TestCase):
             png.write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "hash/size"):
                 local_view(str(result))
+
+    @unittest.skipUnless(Path("/usr/bin/ffmpeg").is_file(), "requires FFmpeg")
+    def test_smaller_view_uses_saved_capture_and_keeps_its_original_age(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(Path, "home", return_value=Path(directory)):
+            root = Path(directory)
+            png = root / "original.png"
+            png.write_bytes(png_regions.encode(32, 16, bytes(32 * 16 * 3)))
+            freshness = {"age_seconds": 3, "max_age_seconds": 60, "remaining_seconds": 57, "fresh": True}
+            receipt = {"ok": True, "observation_id": "a" * 32, "generation": "g", "control_revision": "r",
+                       "geometry": [64, 64], "image_geometry": [32, 16], "image_origin": [4, 8],
+                       "output": str(png), "artifact_sha256": hashlib.sha256(png.read_bytes()).hexdigest(),
+                       "capture_freshness": freshness}
+            capture = root / "capture.json"
+            capture.write_text(json.dumps(receipt))
+            result = root / "result.json"
+            result.write_text(json.dumps({**receipt, "artifacts": [{"kind": "capture_receipt", "path": str(capture)}]}))
+            view = local_view(str(result), "refused", preview_width=8)
+            self.assertEqual((view["presentation_reported"], view["geometry"]), ("refused", [8, 4]))
+            self.assertEqual(view["capture_freshness"], freshness)
+            self.assertEqual(view["freshness_scope"], "saved-capture")
+            self.assertFalse(view["input_authority"])
+            files = {entry["kind"]: Path(entry["path"]) for entry in view["artifacts"]}
+            resized = json.loads(files["capture_receipt"].read_text())
+            self.assertEqual(resized["preview"]["output"], str(files["screenshot_preview"]))
+            self.assertEqual(resized["preview"]["source_sha256"], receipt["artifact_sha256"])
+            self.assertEqual({key: resized[key] for key in receipt}, receipt)
+            self.assertEqual(json.loads(capture.read_text()), receipt)
+            for status, reason in (
+                ({"capture_freshness": {"age_seconds": 61, "fresh": False}}, "observation-expired"),
+                ({"observation_id": "b" * 32}, "observation-mismatch"),
+            ):
+                with self.subTest(reason=reason), self.assertRaises(DesktopRequestError) as error:
+                    coordinates.map_observation_points(resized, {**receipt, "state": "running", **status}, [8, 4], 2, 2)
+                self.assertEqual(error.exception.receipt["reason"], reason)
+                self.assertEqual(error.exception.receipt["next_step"], "capture_and_inspect")
+                self.assertEqual(error.exception.receipt["effect"], "none")
+            png.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "no longer matches"):
+                local_view(str(result), "refused", preview_width=8)
