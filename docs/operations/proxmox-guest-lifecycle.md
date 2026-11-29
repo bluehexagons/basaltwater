@@ -161,10 +161,22 @@ Missing pool measurements and disabled `dmeventd` monitoring produce warnings.
 Monitoring alone does not prove automatic extension is configured or that the
 volume group has free space. This check never extends, repairs, or fills a pool.
 
-The audit also checks pool accessibility. It does not check ZFS pool or scrub
-health, SMART/NVMe condition, detailed backup storage, certificate expiry, or
-timer delivery. It does not prove that a backup is fresh, intact, stored
-off-host, or restorable in isolation.
+The audit samples up to 100 of the most recent `smartd` journal entries from
+the last 24 hours. Entries at warning severity or higher add an advisory
+warning even when Proxmox reports the storage as accessible. JSON exposes
+`smartd_warning_count`, which is `null` when the journal has no matching
+entries or the sample cannot be read or interpreted. The audit reads existing
+records without polling disks. To see the messages behind the count, run this
+on the Proxmox node:
+
+```bash
+journalctl -u smartmontools.service -t smartd --since '24 hours ago' -p warning
+```
+
+Use dedicated checks for current SMART/NVMe condition, ZFS pool and scrub
+health, detailed backup storage, certificate expiry, and timer delivery.
+Backup freshness, integrity, off-host storage and isolated restore each
+require independent verification.
 
 Proxmox SSH inspection commands reuse a short-lived OpenSSH control connection.
 With an encrypted key, the first connection prompts for its passphrase and the

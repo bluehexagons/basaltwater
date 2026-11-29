@@ -78,6 +78,14 @@ cleanup. The VM lifecycle test now waits for guest SSH after start before
 testing graceful shutdown. End-to-end cloud-image provisioning with a reserved
 static address remains unverified in this batch.
 
+## Maintenance audit disk observations
+
+**2026-11-29 UTC, Proxmox VE 9.3.** Both audit formats matched a direct
+count of warning-or-higher entries in the bounded `smartd` journal sample.
+Proxmox reported the storage pools as accessible, and both audits exited
+successfully with an advisory warning. The test used read-only journal and
+node queries. Drive condition and disk-to-pool mapping require separate checks.
+
 ## USB storage
 
 | Date / source | Check level and observed result | Qualification boundary |

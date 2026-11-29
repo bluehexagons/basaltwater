@@ -41,8 +41,9 @@ def _filesystem_capacity(root: str = "5000000 100000 50000", boot: str | None = 
     return f"Avail Inodes IFree\n{root}\n{boot or root}\n"
 
 
-def _healthy_memory_diagnostics() -> list[subprocess.CompletedProcess[str]]:
+def _healthy_host_diagnostics() -> list[subprocess.CompletedProcess[str]]:
     return [
+        _result('{"PRIORITY":"6"}\n'),
         _result(
             json.dumps(
                 {
@@ -83,7 +84,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
             _result(_storage_status()),
             _result(_filesystem_capacity()),
             _result(returncode=1),
-        ] + _healthy_memory_diagnostics()
+        ] + _healthy_host_diagnostics()
 
         report = collect_maintenance_report(self.host)
 
@@ -91,6 +92,9 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertTrue(report.reboot_safe)
         self.assertFalse(report.clustered)
         self.assertEqual(report.storage_states, {"local": "active"})
+        self.assertEqual(report.to_dict()["smartd_warning_count"], 0)
+        self.assertIn("0 warning/error records", format_maintenance_report(report))
+        self.assertEqual(report.warnings, [])
         self.assertFalse(report.reboot_required)
         self.assertEqual(report.boot_free_bytes, 5000000 * 1024)
         self.assertEqual(report.root_free_inodes, 50000)
@@ -135,7 +139,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
             _result(_storage_status()),
             _result(_filesystem_capacity()),
             _result(),
-        ] + _healthy_memory_diagnostics()
+        ] + _healthy_host_diagnostics()
 
         report = collect_maintenance_report(self.host)
 
@@ -159,7 +163,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
             _result(_storage_status("backup", active=0)),
             _result(_filesystem_capacity("1000 100000 50000")),
             _result(returncode=1),
-        ] + _healthy_memory_diagnostics()
+        ] + _healthy_host_diagnostics()
 
         report = collect_maintenance_report(self.host)
 
@@ -170,6 +174,48 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertTrue(any("locked guest" in error for error in report.errors))
         self.assertTrue(any("Storage backup" in error for error in report.errors))
         self.assertTrue(any("less than 4 GiB" in error for error in report.errors))
+
+    @patch("lib.proxmox_maintenance._run")
+    def test_reports_smartd_warnings_when_storage_is_active(self, command) -> None:
+        results = self._inventory_results("[]")
+        results[9] = _result('\n'.join((
+            '{"_CURSOR":"cursor","PRIORITY":"2"}',
+            '{"PRIORITY":"4"}',
+            '{"PRIORITY":"5"}',
+            '{"PRIORITY":"6"}',
+        )))
+        command.side_effect = results
+        report = collect_maintenance_report(self.host)
+
+        self.assertTrue(report.reboot_safe)
+        self.assertEqual(report.storage_states, {"local": "active"})
+        self.assertEqual(report.to_dict()["smartd_warning_count"], 2)
+        self.assertIn("2 warning/error records", format_maintenance_report(report))
+        self.assertTrue(any("smartd journal" in item for item in report.warnings))
+        self.assertEqual(
+            [call.args[1] for call in command.call_args_list if "--identifier=smartd" in call.args[1]],
+            ["timeout 5s journalctl --no-pager --quiet --unit=smartmontools.service "
+             "--identifier=smartd --since='24 hours ago' --lines=100 "
+             "--output=json --output-fields=PRIORITY"],
+        )
+
+    @patch("lib.proxmox_maintenance._run")
+    def test_unavailable_smartd_journal_is_advisory(self, command) -> None:
+        for result in (
+            _result(), _result('{"PRIORITY":"6"}\ninvalid'), _result('{"PRIORITY":null}'),
+            _result('{"PRIORITY":["2","6"]}'), _result('{"PRIORITY":"9"}'),
+            _result('{"PRIORITY":"2"}\n' * 101), _result(returncode=1),
+            OSError("journal unavailable"), subprocess.TimeoutExpired("journalctl", 5),
+        ):
+            with self.subTest(result=result):
+                results = self._inventory_results("[]")
+                command.side_effect = [*results[:9], result, *results[10:]]
+                report = collect_maintenance_report(self.host)
+
+                self.assertTrue(report.reboot_safe)
+                self.assertTrue(report.previous_boot_available)
+                self.assertIsNone(report.to_dict()["smartd_warning_count"])
+                self.assertIn("smartd journal: unavailable", format_maintenance_report(report))
 
     @patch("lib.proxmox_maintenance._run")
     def test_reports_memory_and_previous_boot_risks(self, mock_run) -> None:
@@ -183,6 +229,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
             _result(_storage_status()),
             _result(_filesystem_capacity()),
             _result(returncode=1),
+            _result('{"PRIORITY":"6"}\n'),
             _result(
                 json.dumps(
                     {
@@ -559,7 +606,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
             _result("[]"), _result("[]"), _result(vm_inventory),
             _result(_storage_status()), _result(_filesystem_capacity()),
             _result(returncode=1),
-        ] + _healthy_memory_diagnostics()
+        ] + _healthy_host_diagnostics()
 
 
 class TestFormatMaintenanceReport(unittest.TestCase):

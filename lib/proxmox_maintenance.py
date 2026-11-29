@@ -26,6 +26,12 @@ MIN_ROOT_FREE_INODES = 1024
 MIN_BOOT_FREE_INODES = 128
 THIN_POOL_WARNING_PERCENT = 80
 THIN_POOL_CRITICAL_PERCENT = 95
+_SMARTD_JOURNAL_LIMIT = 100
+_SMARTD_JOURNAL_COMMAND = (
+    "timeout 5s journalctl --no-pager --quiet --unit=smartmontools.service "
+    "--identifier=smartd --since='24 hours ago' "
+    f"--lines={_SMARTD_JOURNAL_LIMIT} --output=json --output-fields=PRIORITY"
+)
 CORE_SERVICES = (
     "pve-cluster",
     "pvedaemon",
@@ -90,6 +96,7 @@ class ProxmoxMaintenanceReport:
     previous_boot_findings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    smartd_warning_count: Optional[int] = None
 
     @property
     def healthy(self) -> bool:
@@ -128,6 +135,7 @@ class ProxmoxMaintenanceReport:
             "locked_guests": [asdict(guest) for guest in self.locked_guests],
             "storage_states": dict(self.storage_states),
             "thin_pools": [asdict(pool) for pool in self.thin_pools],
+            "smartd_warning_count": self.smartd_warning_count,
             "root_free_bytes": self.root_free_bytes,
             "boot_free_bytes": self.boot_free_bytes,
             "root_total_inodes": self.root_total_inodes,
@@ -374,6 +382,38 @@ def _collect_filesystem_capacity(
         report.errors.append("Root filesystem has fewer than 1024 free inodes")
     if report.boot_total_inodes and report.boot_free_inodes < MIN_BOOT_FREE_INODES:
         report.errors.append("Boot filesystem has fewer than 128 free inodes")
+
+
+def _collect_smartd_diagnostics(
+    host: ProxmoxHost,
+    report: ProxmoxMaintenanceReport,
+    run_command: CommandRunner,
+) -> None:
+    """Count warnings in a recent smartd journal sample without polling disks."""
+    try:
+        result = run_command(host, _SMARTD_JOURNAL_COMMAND)
+        if result.returncode != 0:
+            return
+        entries = result.stdout.strip().splitlines()
+        if not entries or len(entries) > _SMARTD_JOURNAL_LIMIT:
+            return
+        warning_count = 0
+        for line in entries:
+            record = json.loads(line)
+            priority = record.get("PRIORITY") if isinstance(record, dict) else None
+            if priority not in ("0", "1", "2", "3", "4", "5", "6", "7"):
+                return
+            if int(priority) <= 4:
+                warning_count += 1
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return
+
+    report.smartd_warning_count = warning_count
+    if warning_count:
+        report.warnings.append(
+            "The smartd journal recorded warnings or errors. "
+            "Review the smartmontools service journal on the node."
+        )
 
 
 def _collect_memory_diagnostics(
@@ -642,6 +682,7 @@ def collect_maintenance_report(
             report.errors.append(
                 f"Could not check reboot-required state: {_failure_detail(reboot_required)}"
             )
+        _collect_smartd_diagnostics(host, report, run_command)
         _collect_memory_diagnostics(host, report, run_command)
     except (OSError, TimeoutError, subprocess.TimeoutExpired) as exc:
         report.errors.append(f"Maintenance probe failed: {exc}")
@@ -688,6 +729,11 @@ def format_maintenance_report(report: ProxmoxMaintenanceReport) -> str:
     storage_text = ", ".join(
         f"{name}={state}" for name, state in report.storage_states.items()
     ) or "unknown"
+    smartd_text = (
+        "unavailable" if report.smartd_warning_count is None else
+        f"{report.smartd_warning_count} warning/error records "
+        f"(up to {_SMARTD_JOURNAL_LIMIT} entries, last 24 hours)"
+    )
     lines = [
         f"Proxmox maintenance audit: {report.host_name} ({report.address})",
         f"  node:           {report.node_name or 'unknown'}",
@@ -699,6 +745,7 @@ def format_maintenance_report(report: ProxmoxMaintenanceReport) -> str:
         f"  running guests: {len(report.running_guests)}",
         f"  locked guests:  {len(report.locked_guests)}",
         f"  storage:        {storage_text}",
+        f"  smartd journal: {smartd_text}",
         f"  root free:      {_format_bytes(report.root_free_bytes)}",
         f"  boot free:      {_format_bytes(report.boot_free_bytes)}",
         f"  root inodes:    {_format_free_inodes(report.root_free_inodes, report.root_total_inodes)}",
