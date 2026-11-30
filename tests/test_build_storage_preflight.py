@@ -72,10 +72,16 @@ class StoragePreflightTests(unittest.TestCase):
     def test_probe_is_pinned_read_only_ssh_and_refuses_shortfall(self):
         endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
         requests = [["/var/www", 1024, 20]]
+        row = dict(self.row(*requests[0], free=1), free_inodes=5)
         with patch("lib.build_storage_preflight.subprocess.run", return_value=SimpleNamespace(
-                stdout=json.dumps([self.row(*requests[0], free=1)]).encode())) as run:
-            with self.assertRaisesRegex(ValueError, "target delivery"):
-                probe(endpoint, requests, phase="target delivery")
+                stdout=json.dumps([row]).encode())) as run:
+            with self.assertRaisesRegex(ValueError, "target delivery") as refusal:
+                probe(endpoint, requests, phase="target delivery", role="target")
+            message = str(refusal.exception)
+            self.assertIn("/ needs 512.00 MB free and has 1 B", message)
+            self.assertIn("/ needs 10,020 free inodes and has 5", message)
+            self.assertIn("--build-target-auto --build-limit artifact_bytes BYTES", message)
+            self.assertIn("--build-limit artifact_entries COUNT --dry-run", message)
             command = run.call_args.args[0]
             self.assertIn("IdentityAgent=none", command)
             self.assertIn("StrictHostKeyChecking=yes", command)

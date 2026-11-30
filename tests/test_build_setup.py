@@ -10,8 +10,10 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+import shlex
 import signal
 import subprocess
+import sys
 import tempfile
 import traceback
 from types import SimpleNamespace
@@ -395,6 +397,36 @@ class BuildSetupTests(unittest.TestCase):
                 run.return_value.stdout = json.dumps(dict(value, **{key: wrong})).encode()
                 with self.subTest(key=key), self.assertRaises(ValueError):
                     _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
+
+    def test_cloudflare_probe_checks_saved_selection_without_exposing_tunnel_state(self):
+        state = self.root / "tunnel-state.json"
+        real_run = subprocess.run
+
+        def run_probe(argv, **_kwargs):
+            command = shlex.split(argv[-1])
+            command[0] = sys.executable
+            command[3] = command[3].replace("'/etc/cloudflared/tunnel-state.json'", repr(str(state)))
+            command[3] = command[3].replace("/etc/basaltwater/", str(self.root / "etc") + "/")
+            command[3] = command[3].replace("/var/lib/basaltwater/", str(self.root / "lib") + "/")
+            result = real_run(command, capture_output=True, timeout=10, check=True)
+            self.assertNotIn(b"private-tunnel-state", result.stdout)
+            value = json.loads(result.stdout)
+            value.update(uid=0, os="debian", version="13", architecture="x86_64", ssh_peer=["192.0.2.10"])
+            return SimpleNamespace(stdout=json.dumps(value).encode())
+
+        self.config.enable_cloudflare = True
+        with patch.object(build_setup.subprocess, "run", side_effect=run_probe):
+            _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)  # A fresh target can create a tunnel.
+            state.write_text('{"sites": [], "tunnel": "private-tunnel-state"}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "legacy Cloudflare.*--hostname DOMAIN"):
+                _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
+            state.write_text('{"managed_hostnames": ["www.example.com"], "hostnames": []}', encoding="utf-8")
+            _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
+            state.write_text('{"managed_hostnames": false}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Cannot read the target's Cloudflare hostname selection"):
+                _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
+            self.config.enable_cloudflare = False
+            _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
 
 
 @unittest.skipUnless("fork" in multiprocessing.get_all_start_methods(), "Requires POSIX fork and SIGKILL")

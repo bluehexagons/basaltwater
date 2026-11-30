@@ -110,26 +110,58 @@ def validate_build_setup_selection(config: SetupConfig, *, require_enrollment: b
 
 
 def _preflight_target(config: SetupConfig, endpoint: SSHEndpoint) -> None:
-    """Read platform and unfinished-operation state without bootstrapping code."""
-    script = (
-        "import json,os,platform; "
-        "v=platform.freedesktop_os_release(); "
-        "m='/etc/basaltwater/build-target/.managed.json'; "
-        "p='/var/lib/basaltwater/build-conversion.json'; "
-        "print(json.dumps({'uid':os.geteuid(),'os':v.get('ID'),'version':v.get('VERSION_ID'),"
-        "'architecture':platform.machine(),'ssh_peer':os.environ.get('SSH_CONNECTION','').split()[:1],"
-        "'conversion_pending':json.load(open(p)).get('state')!='completed' if os.path.lexists(p) else False,"
-        "'setup_pending':os.path.lexists("
-        "'/var/lib/basaltwater/setup-operation.json'),'legacy_ssh':os.path.lexists("
-        "'/var/lib/basaltwater/build-target-ssh'),'enrollment_schema':"
-        "json.load(open(m)).get('schema') if os.path.lexists(m) else None}))"
-    )
+    """Read platform and migration prerequisites without bootstrapping code."""
+    # The target may predate managed builders. Only return a status for the
+    # existing tunnel state, never its routes or credentials metadata.
+    script = """
+import json, os, platform, stat, sys
+
+def tunnel_selection():
+    if sys.argv[1] != 'cloudflare':
+        return None
+    limit = 1024 * 1024
+    try:
+        descriptor = os.open('/etc/cloudflared/tunnel-state.json',
+                             os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, 'rb') as stream:
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                return 'invalid'
+            raw = stream.read(limit + 1)
+        state = json.loads(raw) if len(raw) <= limit else None
+    except FileNotFoundError:
+        return 'new'
+    except (OSError, ValueError):
+        return 'invalid'
+    if not isinstance(state, dict):
+        return 'invalid'
+    keys = {'hostnames', 'managed_hostnames'}
+    if keys.isdisjoint(state):
+        return 'legacy'
+    if any(not isinstance(state.get(key), list) for key in keys):
+        return 'invalid'
+    return 'selected'
+
+os_release = platform.freedesktop_os_release()
+enrollment = '/etc/basaltwater/build-target/.managed.json'
+conversion = '/var/lib/basaltwater/build-conversion.json'
+print(json.dumps({
+    'uid': os.geteuid(), 'os': os_release.get('ID'), 'version': os_release.get('VERSION_ID'),
+    'architecture': platform.machine(), 'ssh_peer': os.environ.get('SSH_CONNECTION', '').split()[:1],
+    'conversion_pending': json.load(open(conversion)).get('state') != 'completed' if os.path.lexists(conversion) else False,
+    'setup_pending': os.path.lexists('/var/lib/basaltwater/setup-operation.json'),
+    'legacy_ssh': os.path.lexists('/var/lib/basaltwater/build-target-ssh'),
+    'enrollment_schema': json.load(open(enrollment)).get('schema') if os.path.lexists(enrollment) else None,
+    'cloudflare_selection': tunnel_selection(),
+}))
+"""
     with strict_ssh_transport(
         endpoint.host, identity_file=endpoint.identity_file,
         known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
     ):
         command = build_ssh_command(
-            config.host, "root", remote_command=shlex.join(["python3", "-I", "-c", script]),
+            config.host, "root", remote_command=shlex.join([
+                "python3", "-I", "-c", script, "cloudflare" if config.enable_cloudflare else "disabled",
+            ]),
         )
     try:
         result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
@@ -144,6 +176,17 @@ def _preflight_target(config: SetupConfig, endpoint: SSHEndpoint) -> None:
             or value.get("conversion_pending") is not False
             or value.get("enrollment_schema") not in {None, 2}):
         raise ValueError("Target must be Debian 13 x86-64 with no unfinished setup or legacy enrollment")
+    if config.enable_cloudflare:
+        selection = value.get("cloudflare_selection")
+        if selection == "legacy":
+            raise ValueError(
+                "The target's legacy Cloudflare tunnel has no saved hostname selection. "
+                "On the target, run sudo setup-cloudflare-tunnel --non-interactive --hostname DOMAIN "
+                "with every intended hostname before converting."
+            )
+        if selection not in ("new", "selected"):
+            raise ValueError("Cannot read the target's Cloudflare hostname selection. "
+                             "Check /etc/cloudflared/tunnel-state.json before converting.")
     sources = config.effective_ssh_sources()
     if sources:
         observed = value.get("ssh_peer")

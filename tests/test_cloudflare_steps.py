@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import sys
 import unittest
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from unittest.mock import call, patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from lib.config import SetupConfig
+from plugins.post_setup import build_post_setup_steps
 from web import cloudflare_steps
 from web.cloudflare_steps import (
     configure_cloudflare_firewall,
@@ -19,6 +21,7 @@ from web.cloudflare_steps import (
     install_cloudflared_service_helper,
     run_cloudflare_tunnel_setup,
 )
+from web.service_tools import setup_cloudflare_tunnel as tunnel_setup
 
 
 def _make_config(antistatic_server: str | None = None) -> SetupConfig:
@@ -242,6 +245,72 @@ class TestRunCloudflareTunnelSetup(unittest.TestCase):
             [argv[index + 1] for index, argument in enumerate(argv) if argument == "--managed-hostname"],
             ["api.example.com", "git.example.com", "intake.example.com", "lobby.example.com", "site.example.com"],
         )
+        self.assertNotIn("--preserve-managed-hostnames", argv)
+
+    @patch("web.cloudflare_steps.os.path.exists", return_value=True)
+    @patch("web.cloudflare_steps.configure_cloudflare_firewall")
+    @patch("web.cloudflare_steps.run", return_value=SimpleNamespace(returncode=0))
+    def test_artifact_profile_passes_preserve_flag_to_tunnel_helper(self, run, firewall, _exists):
+        config = _make_config()
+        config.artifact_deployments = True
+        config.cloudflare_allow_direct = True
+        config.gogs = ["git.example.com:3000"]
+        config.deploy_specs = [["new.example.com", "https://example.com/source.git"]]
+        steps = dict(build_post_setup_steps(config, lambda *_: ("", "")))
+
+        steps["Verifying Cloudflare tunnel activation"](config)
+
+        self.assertEqual(run.call_args.args[0][3:], [
+            "--non-interactive", "--allow-direct", "--clear-access-sources",
+            "--preserve-managed-hostnames", "--managed-hostname", "git.example.com",
+        ])
+        firewall.assert_called_once_with(config)
+
+    def test_artifact_update_retains_approved_http_origins_and_skips_unselected_sites(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            credentials = root / "credentials.json"
+            credentials.write_text("{}", encoding="utf-8")
+            nginx = root / "sites-enabled"
+            nginx.mkdir()
+            (nginx / "example.conf").write_text(
+                "server { listen 80; server_name site.example.com alias.example.com; }\n"
+                "server { listen 80; server_name manual.example.com git.example.com unselected.example.com; }\n"
+                "server { listen 443 ssl; server_name retired.example.com; }\n",
+                encoding="utf-8",
+            )
+            tunnel = {"name": "example", "id": "tunnel-id", "credentials_file": str(credentials)}
+            managed = ["site.example.com", "alias.example.com", "retired.example.com"]
+            manual = ["manual.example.com"]
+            sites = [{"hostname": name, "service": tunnel_setup.ORIGIN_SERVICE} for name in managed + manual]
+            with patch.object(tunnel_setup, "CONFIG_DIR", tmp), \
+                    patch.object(tunnel_setup, "STATE_FILE", root / "tunnel-state.json"), \
+                    patch.object(tunnel_setup, "NGINX_SITES_DIR", nginx), \
+                    patch.object(tunnel_setup, "check_root"), \
+                    patch.object(tunnel_setup, "install_cloudflared"), \
+                    patch.object(tunnel_setup, "_configure_firewall"), \
+                    patch.object(tunnel_setup, "run_command", return_value=SimpleNamespace(returncode=0)), \
+                    patch.object(tunnel_setup, "install_and_start_service", return_value=True) as service:
+                tunnel_setup.save_state(tunnel, sites)
+                with self.assertRaisesRegex(ValueError, "Review the legacy tunnel routes"):
+                    tunnel_setup.main(interactive=False, preserve_managed_hostnames=True,
+                                      managed_hostnames=["git.example.com"])
+                service.assert_not_called()
+                tunnel_setup.save_state(tunnel, sites, managed_hostnames=managed, hostnames=manual)
+                for _ in range(2):
+                    self.assertTrue(tunnel_setup.main(
+                        interactive=False, preserve_managed_hostnames=True,
+                        managed_hostnames=["git.example.com"],
+                    ))
+                saved = tunnel_setup.load_state()
+                self.assertEqual(saved["managed_hostnames"], [
+                    "alias.example.com", "git.example.com", "site.example.com",
+                ])
+                self.assertEqual(saved["hostnames"], manual)
+                self.assertEqual([site["hostname"] for site in saved["sites"]], [
+                    "alias.example.com", "git.example.com", "manual.example.com", "site.example.com",
+                ])
+                self.assertEqual(service.call_args_list, [call(restart=True), call(restart=False)])
 
 
 if __name__ == "__main__":

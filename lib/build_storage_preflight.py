@@ -9,6 +9,7 @@ import subprocess
 
 from lib.build_protocol import MAX_DESCRIPTOR_BYTES
 from lib.maintenance_defaults import BASALTWATER_TMP_DIRS, DEFAULT_SETUP_TMPDIR
+from lib.progress_utils import format_bytes
 from lib.ssh_utils import build_ssh_command, strict_ssh_transport
 from lib.validation import validate_filesystem_path
 
@@ -108,9 +109,27 @@ def probe(endpoint, requests: list[list], *, phase: str, role: str = "") -> list
         raise ValueError("Storage probe response is oversized")
     rows = check_observations(json.loads(response.stdout), requests)
     print(f"  Storage preflight {phase}: {json.dumps(rows)}")
-    if any(row["shortfall_bytes"] or row["shortfall_inodes"] for row in rows):
-        raise ValueError(f"Insufficient storage during {phase}: {json.dumps(rows)}; "
-                         "preview managed cleanup, lower reviewed request ceilings or increase capacity")
+    shortfalls = []
+    for row in rows:
+        if row["shortfall_bytes"]:
+            shortfalls.append(
+                f"{row['mount']} needs {format_bytes(row['required_bytes'])} free "
+                f"and has {format_bytes(row['free_bytes'])}"
+            )
+        if row["shortfall_inodes"]:
+            shortfalls.append(
+                f"{row['mount']} needs {row['required_inodes']:,} free inodes "
+                f"and has {row['free_inodes']:,}"
+            )
+    if shortfalls:
+        guidance = "Preview managed cleanup or increase filesystem capacity."
+        if role == "target":
+            guidance += (
+                " For generated target policy, review the release sizes and file counts, then rerun "
+                "with --build-target-auto --build-limit artifact_bytes BYTES "
+                "--build-limit artifact_entries COUNT --dry-run."
+            )
+        raise ValueError(f"Insufficient storage during {phase}. " + ". ".join(shortfalls) + ". " + guidance)
     return rows
 
 

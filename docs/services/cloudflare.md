@@ -131,9 +131,10 @@ saved direct-access policy. Tunnel credentials and state are stored under
 
 Setup selects hostnames from deployments completed by the current profile, its
 configured signed webhook domain, and its named Gogs and Antistatic services.
-Select artifact-target hostnames and manually configured Nginx origins with the
-helper. This keeps retained releases and unrelated virtual hosts out of the
-automatic selection.
+Artifact setup and refresh carry over the saved managed tunnel hostnames with
+enabled Nginx HTTP origins, including when converting an existing source-built
+host with `--build-on`. Use the helper to select additional artifact hostnames
+and manually configured Nginx origins.
 
 ```bash
 sudo setup-cloudflare-tunnel --non-interactive \
@@ -152,11 +153,10 @@ Each ingress entry sends its selected hostname to Nginx using Cloudflare's
 `httpHostHeader` origin setting. [Cloudflare origin parameters](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#httphostheader)
 
 Older tunnel state contains only the last discovered routes. Rerun the saved
-Basaltwater setup to migrate to its configured hostnames, or invoke the helper
-with a reviewed `--hostname` list. A standalone unattended refresh of legacy
-state without a selection stops for review. Managed setup also stops for review
-when it has no hostname selection for a legacy tunnel. Review Cloudflare DNS and
-Access policies for any retired hostname after migration.
+source-built setup to migrate to its configured hostnames, or invoke the helper
+with a reviewed `--hostname` list. Do this before a selected-builder conversion.
+Review Cloudflare DNS and Access policies for any retired hostname after
+migration.
 
 Generated tunnel and Nginx configurations are validated before activation. A
 non-interactive refresh compares complete hostname/origin entries, repairs a

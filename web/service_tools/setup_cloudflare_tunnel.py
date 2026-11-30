@@ -600,12 +600,15 @@ def main(
     interactive: bool = True, auto_update: bool = False, tunnel_name: Optional[str] = None,
     *, allow_direct: bool | None = None, access_sources: list[str] | None = None,
     managed_hostnames: list[str] | None = None, hostnames: list[str] | None = None,
+    preserve_managed_hostnames: bool = False,
 ) -> bool:
     """Create or refresh a tunnel using only operator-selected origin hostnames."""
     check_root()
     state = load_state()
     if not state and not interactive:
         return False
+    if preserve_managed_hostnames and state is not None and "managed_hostnames" in state:
+        managed_hostnames = [*state["managed_hostnames"], *(managed_hostnames or [])]
 
     old_policy = {
         "allow_direct": state.get("allow_direct", False) if state else False,
@@ -637,7 +640,8 @@ def main(
 
     if hostnames is None and (
         (state is None and not managed_hostnames)
-        or (state is not None and "hostnames" not in state and not managed_hostnames)
+        or (state is not None and "hostnames" not in state
+            and (preserve_managed_hostnames or not managed_hostnames))
     ):
         if not interactive or auto_update:
             raise ValueError(
@@ -742,6 +746,7 @@ if __name__ == "__main__":
     managed_group.add_argument('--managed-hostname', dest='managed_hostnames', action='append', help=argparse.SUPPRESS)
     managed_group.add_argument('--clear-managed-hostnames', dest='managed_hostnames', action='store_const',
                                const=[], help=argparse.SUPPRESS)
+    parser.add_argument('--preserve-managed-hostnames', action='store_true', help=argparse.SUPPRESS)
     
     args = parser.parse_args()
     
@@ -759,6 +764,7 @@ if __name__ == "__main__":
                 interactive=not args.non_interactive, auto_update=args.auto_update, tunnel_name=args.tunnel_name,
                 allow_direct=args.allow_direct, access_sources=args.access_sources,
                 managed_hostnames=args.managed_hostnames, hostnames=args.hostnames,
+                preserve_managed_hostnames=args.preserve_managed_hostnames,
             )
         sys.exit(0 if success else 1)
     except KeyboardInterrupt:

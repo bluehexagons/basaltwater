@@ -191,11 +191,14 @@ def run_cloudflare_tunnel_setup(
         policy_args.append('--clear-access-sources')
     if allow_create:
         selected = _managed_hostnames(config, deployed_hostnames)
-        if selected:
-            for hostname in selected:
-                policy_args.extend(["--managed-hostname", hostname])
-        else:
+        if config.artifact_deployments:
+            # Artifact replay does not report source-built sites. Let the
+            # helper retain approved names under its tunnel-state lock.
+            policy_args.append("--preserve-managed-hostnames")
+        elif not selected:
             policy_args.append("--clear-managed-hostnames")
+        for hostname in selected:
+            policy_args.extend(["--managed-hostname", hostname])
     
     if not os.path.exists(helper_script):
         raise RuntimeError(f"Cloudflare setup script not found: {helper_script}")

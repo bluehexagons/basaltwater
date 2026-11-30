@@ -59,27 +59,25 @@ Before converting the target:
   Selected-builder preflight observes bytes and inodes on all three hosts,
   grouping overlapping allocations by filesystem, including temporary mounts
   and installed custom role roots. It budgets the complete stage-all cohort
-  using declared ceilings. These observations are not reservations and do not
+  using declared ceilings. If the target is short on space or inodes, the
+  refusal reports the affected filesystems and the required and available
+  amounts. For generated grants, review the release sizes and file counts,
+  then use `--build-target-auto` with `--build-limit artifact_bytes BYTES`
+  and `--build-limit artifact_entries COUNT` in another dry run.
+  These observations are not reservations and do not
   qualify a live conversion. See [capacity limits](#choose-maintenance-by-the-exhausted-resource).
 
-If the target uses Cloudflare Tunnel, review `managed_hostnames` and `hostnames`
-in `/etc/cloudflared/tunnel-state.json` before applying the patch. The artifact
-profile clears the automatic tunnel selection for source-built sites. On the
-web target, preserve every intended hostname by adding it to the explicit
-selection while its current Nginx HTTP origin is still enabled. Include
-manifest aliases and all existing explicit hostnames you intend to keep,
-since the helper replaces the explicit list.
+With `--cloudflare`, conversion carries over the tunnel's saved managed and
+manual hostname selections for enabled Nginx HTTP origins. Choose additional
+artifact hostnames through the tunnel helper. If a legacy tunnel state only
+records discovered routes, preflight stops before enrollment and prints
+instructions for setting an explicit `--hostname` list. Verify public HTTPS
+before and after conversion. See the
+[tunnel guide](cloudflare.md#create-or-update-a-tunnel).
 
-```bash
-sudo setup-cloudflare-tunnel --non-interactive \
-  --hostname web.example.com --hostname docs.example.com
-```
-
-Verify the Cloudflare routes before and after conversion. The controller dry
-run checks build and delivery prerequisites. See the [tunnel guide](cloudflare.md#create-or-update-a-tunnel)
-for hostname selection and checking the tunnel service.
-
-Use `patch` to retain the saved target profile and its complete deployment set:
+To reuse your full setup script, add `--build-on`, a trusted
+`--ssh-access-source` for the controller, and `--dry-run`. Use `patch` to reuse
+the saved target profile and its complete deployment set:
 
 ```bash
 basaltw patch web.example.com deploy --machine vm \
