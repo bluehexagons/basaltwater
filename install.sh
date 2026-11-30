@@ -488,10 +488,25 @@ managed_path="$source_dir/basaltwater-debian.sources"
 
 mkdir -p "$source_dir"
 
+# Only read simple lists from the APT tree with protected ownership and modes.
+mirror_paths=""
+mirror_dir="$apt_dir/mirrors"
+if [ -d "$mirror_dir" ]; then
+    apt_owner=$(stat -c %u -- "$apt_dir")
+    if [ -n "$(find -P "$mirror_dir" -maxdepth 0 -type d -uid "$apt_owner" ! -perm /022 -print)" ]; then
+        mirror_paths=$(find -P "$mirror_dir" -maxdepth 1 -type f -uid "$apt_owner" ! -perm /022 \
+            -size -16385c ! -name '*[!A-Za-z0-9._-]*' -print)
+    fi
+fi
+
 # Inspect complete entries rather than matching unrelated lines in a file.
 # Python is not yet available here; keep the parser compatible with POSIX awk.
 inspect_source_file() {
-    awk -v action="$1" -v format="$2" -v codename="$codename" '
+    awk -v action="$1" -v format="$2" -v codename="$codename" -v mirror_paths="$mirror_paths" '
+        BEGIN {
+            count=split(mirror_paths, paths, "\n")
+            for (i=1; i<=count; i++) allowed_mirror[paths[i]]=1
+        }
         function trim(value) {
             sub(/^[[:space:]]+/, "", value)
             sub(/[[:space:]]+$/, "", value)
@@ -502,18 +517,39 @@ inspect_source_file() {
             for (i=1; i<=count; i++) if (words[i] == word) return 1
             return 0
         }
-        function inspect_entry(uris, suites, components, words, count, i, uri) {
+        function mirror_origin(uri, path, line, origin, result) {
+            if (uri !~ /^mirror[+]file:/) return uri
+            path=uri
+            sub(/^mirror[+]file:(\/\/)?/, "", path)
+            if (!(path in allowed_mirror)) return ""
+            while ((result=(getline line < path)) > 0) {
+                if (line ~ /^#/) continue
+                line=trim(line)
+                if (line == "") continue
+                if (origin != "" || line ~ /[[:space:]]/) break
+                origin=line
+            }
+            close(path)
+            # Metadata or multiple entries can limit what the mirror serves.
+            return result == 0 ? origin : ""
+        }
+        function inspect_entry(uris, suites, components, words, count, i, uri, local_mirror) {
             if (!has_word(components, "main")) return
             count=split(trim(uris), words, /[[:space:]]+/)
             for (i=1; i<=count; i++) {
-                uri=words[i]
+                uri=mirror_origin(words[i])
+                local_mirror=(uri != words[i] && uri != "")
                 # URL paths are case-sensitive; normalize only the origin.
                 if (match(uri, /^[^:]+:\/\/[^/]+/))
                     uri=tolower(substr(uri, 1, RLENGTH)) substr(uri, RLENGTH+1)
-                if (uri ~ /^https?:\/\/deb[.]debian[.]org\/debian\/?$/ && has_word(suites, codename))
+                if (uri ~ /^https?:\/\/deb[.]debian[.]org\/debian\/?$/ && has_word(suites, codename)) {
                     base=1
-                if (uri ~ /^https?:\/\/(security[.]debian[.]org(\/debian-security)?|deb[.]debian[.]org\/debian-security)\/?$/ && has_word(suites, codename "-security"))
+                    if (local_mirror) mirror=1
+                }
+                if (uri ~ /^https?:\/\/(security[.]debian[.]org(\/debian-security)?|deb[.]debian[.]org\/debian-security)\/?$/ && has_word(suites, codename "-security")) {
                     security=1
+                    if (local_mirror) mirror=1
+                }
             }
         }
         function finish_stanza(disable, lines, count, i) {
@@ -572,6 +608,7 @@ inspect_source_file() {
             if (action == "coverage") {
                 if (base) print "base"
                 if (security) print "security"
+                if (mirror) print "mirror"
             }
             if (action == "cdrom" && cdrom) print "cdrom"
         }
@@ -606,6 +643,16 @@ done
 
 has_current_base=0
 has_current_security=0
+has_local_mirror=0
+record_coverage() {
+    for suite in $1; do
+        case "$suite" in
+            base) has_current_base=1 ;;
+            security) has_current_security=1 ;;
+            mirror) has_local_mirror=1 ;;
+        esac
+    done
+}
 for source_path in "$apt_dir/sources.list" "$source_dir"/*.list "$source_dir"/*.sources; do
     [ -f "$source_path" ] || continue
     [ "$source_path" = "$managed_path" ] && continue
@@ -614,15 +661,23 @@ for source_path in "$apt_dir/sources.list" "$source_dir"/*.list "$source_dir"/*.
         *) source_format=list ;;
     esac
     coverage=$(inspect_source_file coverage "$source_format" "$source_path")
-    for suite in $coverage; do
-        case "$suite" in
-            base) has_current_base=1 ;;
-            security) has_current_security=1 ;;
-        esac
-    done
+    record_coverage "$coverage"
 done
 
+preserve_managed=0
+if [ "$has_local_mirror" -eq 1 ] && [ -e "$managed_path" ]; then
+    grep -q '^# Managed by basaltwater' "$managed_path" || {
+        printf '%s\n' "Basaltwater installer: refusing to overwrite unmanaged APT source $managed_path" >&2
+        exit 1
+    }
+    # Setup checks the full suite and component coverage before removing this file.
+    coverage=$(inspect_source_file coverage sources "$managed_path")
+    record_coverage "$coverage"
+    preserve_managed=1
+fi
+
 if [ "$has_current_base" -eq 1 ] && [ "$has_current_security" -eq 1 ]; then
+    [ "$preserve_managed" -eq 0 ] || exit 0
     if [ -e "$managed_path" ]; then
         grep -q '^# Managed by basaltwater' "$managed_path" || {
             printf '%s\n' "Basaltwater installer: refusing to remove unmanaged APT source $managed_path" >&2
@@ -637,7 +692,12 @@ if [ "$has_current_base" -eq 1 ] && [ "$has_current_security" -eq 1 ]; then
 fi
 
 temporary_path="$managed_path.new.$$"
-printf '%s\n' '# Managed by basaltwater. Do not edit; rerun basaltw after a Debian release change.' > "$temporary_path"
+if [ "$preserve_managed" -eq 1 ]; then
+    cat "$managed_path" > "$temporary_path"
+    printf '\n' >> "$temporary_path"
+else
+    printf '%s\n' '# Managed by basaltwater. Do not edit; rerun basaltw after a Debian release change.' > "$temporary_path"
+fi
 if [ "$has_current_base" -eq 0 ]; then
     cat >> "$temporary_path" <<SOURCE
 

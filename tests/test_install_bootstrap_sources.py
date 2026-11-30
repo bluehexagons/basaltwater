@@ -149,6 +149,64 @@ class InstallerBootstrapSourcesTests(unittest.TestCase):
         self.assert_covered()
         self.assertFalse(self.managed.exists())
 
+    def test_reuses_debian_image_mirrors_and_preserves_existing_source_for_setup(self) -> None:
+        mirrors = self.apt / "mirrors"
+        mirrors.mkdir(mode=0o755)
+        base = mirrors / "debian.list"
+        security = mirrors / "debian-security.list"
+        base.write_text("https://deb.debian.org/debian\n")
+        security.write_text("# Debian security\n\nhttps://deb.debian.org/debian-security\n")
+        base.chmod(0o644)
+        security.chmod(0o644)
+        source = self.sources / "debian.sources"
+        stock = (
+            f"Types: deb deb-src\nURIs: mirror+file://{base}\n"
+            "Suites: trixie trixie-updates trixie-backports\nComponents: main\n\n"
+            f"Types: deb deb-src\nURIs: mirror+file:{security}\n"
+            "Suites: trixie-security\nComponents: main\n"
+        )
+        source.write_text(stock)
+        self.repair()
+        self.assertFalse(self.managed.exists())
+        self.assert_covered()
+        existing = (
+            "# Managed by basaltwater\nTypes: deb\nURIs: https://deb.debian.org/debian\n"
+            "Suites: trixie trixie-updates\nComponents: main non-free-firmware\n"
+        )
+        self.managed.write_text(existing)
+        self.repair()
+        self.assertEqual(self.managed.read_text(), existing)
+        self.assertEqual(source.read_text(), stock)
+
+    def test_restricted_or_writable_mirror_needs_fallback_without_duplicating_base(self) -> None:
+        mirrors = self.apt / "mirrors"
+        mirrors.mkdir(mode=0o755)
+        base = mirrors / "debian.list"
+        security = mirrors / "debian-security.list"
+        base.write_text("https://deb.debian.org/debian\n")
+        base.chmod(0o644)
+        (self.apt / "sources.list").write_text(
+            f"deb mirror+file:{base} trixie main\n"
+            f"deb mirror+file:{security} trixie-security main\n"
+        )
+        for mode, ending in ((0o644, "\tarch:arm64\n"), (0o666, "\n")):
+            with self.subTest(mode=mode):
+                existing = (
+                    "# Managed by basaltwater\nTypes: deb\nURIs: https://deb.debian.org/debian\n"
+                    "Suites: trixie-updates\nComponents: non-free-firmware"
+                )
+                self.managed.write_text(existing)
+                security.write_text("https://deb.debian.org/debian-security" + ending)
+                security.chmod(mode)
+                self.repair()
+                repaired = self.managed.read_text()
+                self.assertTrue(repaired.startswith(existing + "\n\n"))
+                self.assertNotIn("Suites: trixie trixie-updates", repaired)
+                self.assertIn("Suites: trixie-security", repaired)
+                self.assert_covered()
+                self.repair()
+                self.assertEqual(self.managed.read_text(), repaired)
+
     def test_uppercase_components_do_not_cover_binary_main(self) -> None:
         for filename, content in (
             (

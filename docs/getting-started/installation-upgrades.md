@@ -158,9 +158,11 @@ missing suite. Setup backs up and removes a redundant managed file once other
 official entries cover its suites and components. An existing entry must be
 enabled, include binary packages and the case-sensitive `main` component,
 and associate the official mirror with the current suite in the same line
-or deb822 stanza. Setup also recognizes a plain `mirror+file` list under
-`/etc/apt/mirrors/` that names a single official Debian URL. CD-ROM cleanup
-affects only its active entry. Other stanzas in the same source file are retained.
+or deb822 stanza. The installer and setup recognize plain `mirror+file` lists
+under `/etc/apt/mirrors/` that name a single official Debian URL. When bootstrap
+uses a local mirror list, setup handles removal of any existing fallback after
+checking its suites and components. CD-ROM cleanup affects only its active
+entry. Other stanzas in the same source file are retained.
 
 The installer and setup print APT progress directly. Setup package operations
 wait up to five minutes while another package operation releases the APT lock,
