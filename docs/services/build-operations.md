@@ -72,10 +72,10 @@ With `--cloudflare`, conversion carries over the tunnel's saved managed and
 manual hostname selections for enabled Nginx HTTP origins. Choose additional
 artifact hostnames through the tunnel helper. If a legacy tunnel state only
 records discovered routes, preflight stops before enrollment and prints
-instructions for setting an explicit `--hostname` list. It also checks that the
-saved credentials file exists on the target. Creating a first tunnel during
-conversion requires an interactive terminal. Verify public HTTPS before and
-after conversion. See the
+instructions for setting an explicit `--hostname` list. Preflight also checks
+the saved tunnel's origin records, firewall policy and credentials file.
+Creating a first tunnel during conversion requires an interactive terminal.
+Verify public HTTPS before and after conversion. See the
 [tunnel guide](cloudflare.md#create-or-update-a-tunnel).
 
 To reuse your full setup script, add `--build-on`, a trusted

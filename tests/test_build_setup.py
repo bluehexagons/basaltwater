@@ -417,9 +417,10 @@ class BuildSetupTests(unittest.TestCase):
         def run_probe(argv, **_kwargs):
             command = shlex.split(argv[-1])
             command[0] = sys.executable
-            command[3] = command[3].replace("'/etc/cloudflared/tunnel-state.json'", repr(str(state)))
-            command[3] = command[3].replace("/etc/basaltwater/", str(self.root / "etc") + "/")
-            command[3] = command[3].replace("/var/lib/basaltwater/", str(self.root / "lib") + "/")
+            script = command.index("-c") + 1
+            command[script] = command[script].replace("'/etc/cloudflared/tunnel-state.json'", repr(str(state)))
+            command[script] = command[script].replace("/etc/basaltwater/", str(self.root / "etc") + "/")
+            command[script] = command[script].replace("/var/lib/basaltwater/", str(self.root / "lib") + "/")
             result = real_run(command, capture_output=True, timeout=10, check=True)
             self.assertNotIn(b"private-tunnel-state", result.stdout)
             value = json.loads(result.stdout)
@@ -428,27 +429,44 @@ class BuildSetupTests(unittest.TestCase):
 
         self.config.enable_cloudflare = True
         credentials = self.root / "private-tunnel-state-credentials.json"
+        legacy = {
+            "sites": [{"hostname": "www.example.com", "service": "http://localhost:80"}],
+            "tunnel": {"name": "example", "id": "private-tunnel-state", "credentials_file": str(credentials)},
+        }
+        selected = dict(legacy, managed_hostnames=["www.example.com"], hostnames=[], allow_direct=True,
+                        pending_activation=True, access_sources=["192.0.2.0/24", "2001:db8::1"])
         with patch.object(build_setup.subprocess, "run", side_effect=run_probe):
             with patch("sys.stdin.isatty", return_value=False), self.assertRaisesRegex(ValueError, "interactive terminal"):
                 _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
             self.config.dry_run = True
             _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
             self.config.dry_run = False
-            state.write_text('{"sites": [], "tunnel": "private-tunnel-state"}', encoding="utf-8")
+            state.write_text(json.dumps(legacy), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "legacy Cloudflare.*--hostname DOMAIN"):
                 _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
-            state.write_text(json.dumps({
-                "managed_hostnames": ["www.example.com"], "hostnames": [], "sites": [],
-                "tunnel": {"name": "example", "id": "private-tunnel-state",
-                           "credentials_file": str(credentials)},
-            }), encoding="utf-8")
+            state.write_text(json.dumps(selected), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "tunnel credentials file is unavailable"):
                 _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
             credentials.write_text("{}", encoding="utf-8")
             _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
-            state.write_text('{"managed_hostnames": false}', encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "Cannot read the target's Cloudflare hostname selection"):
-                _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
+            self.probe.side_effect = _REAL_PREFLIGHT_TARGET
+            for changes in (
+                {"managed_hostnames": False}, {"tunnel": "private-tunnel-state"}, {"sites": None},
+                {"sites": [{}]}, {"sites": [{"hostname": "www.example.com", "service": "https://localhost:443"}]},
+                {"allow_direct": "true"}, {"pending_activation": 1}, {"access_sources": None},
+                {"access_sources": ["192.0.2.0/33"]}, {"access_sources": [1]},
+            ):
+                state.write_text(json.dumps(selected | changes), encoding="utf-8")
+                for dry_run in (True, False):
+                    self.config.dry_run = dry_run
+                    with self.subTest(keys=list(changes), dry_run=dry_run), self.assertRaisesRegex(
+                        ValueError, "Cannot validate the target's saved Cloudflare tunnel state",
+                    ):
+                        build_setup.run_build_setup(self.config, apply_setup=self.apply)
+            self.source.assert_not_called()
+            self.apply.assert_not_called()
+            self.deliver.assert_not_called()
+            self.assertFalse((self.root / "build-setups").exists())
             self.config.enable_cloudflare = False
             _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
 

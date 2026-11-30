@@ -116,7 +116,7 @@ def _preflight_target(config: SetupConfig, endpoint: SSHEndpoint) -> None:
     # The target may predate managed builders. Only return a status for the
     # existing tunnel state, never its routes or credentials metadata.
     script = """
-import json, os, platform, stat, sys
+import ipaddress, json, os, platform, stat, sys
 
 def tunnel_selection():
     if sys.argv[1] != 'cloudflare':
@@ -136,17 +136,35 @@ def tunnel_selection():
         return 'invalid'
     if not isinstance(state, dict):
         return 'invalid'
-    keys = {'hostnames', 'managed_hostnames'}
-    if keys.isdisjoint(state):
-        return 'legacy'
-    if any(not isinstance(state.get(key), list)
-           or any(not isinstance(name, str) or not name for name in state[key]) for key in keys):
+    # The final tunnel update loads these fields before it can reconcile routes.
+    if any(not isinstance(state.get(key, False), bool) for key in ('pending_activation', 'allow_direct')):
+        return 'invalid'
+    sources = state.get('access_sources', [])
+    if not isinstance(sources, list) or any(not isinstance(source, str) for source in sources):
+        return 'invalid'
+    try:
+        for source in sources:
+            ipaddress.ip_network(source, strict=False)
+    except ValueError:
+        return 'invalid'
+    sites = state.get('sites')
+    if not isinstance(sites, list) or any(
+        not isinstance(site, dict) or not isinstance(site.get('hostname'), str)
+        or not site['hostname'] or site.get('service') != 'http://localhost:80'
+        for site in sites
+    ):
         return 'invalid'
     tunnel = state.get('tunnel')
     if (not isinstance(tunnel, dict)
             or any(not isinstance(tunnel.get(key), str) or not tunnel[key]
                    for key in ('name', 'id', 'credentials_file'))
             or not os.path.isabs(tunnel['credentials_file'])):
+        return 'invalid'
+    keys = {'hostnames', 'managed_hostnames'}
+    if keys.isdisjoint(state):
+        return 'legacy'
+    if any(not isinstance(state.get(key), list)
+           or any(not isinstance(name, str) or not name for name in state[key]) for key in keys):
         return 'invalid'
     if not os.path.isfile(tunnel['credentials_file']):
         return 'credentials_unavailable'
@@ -171,7 +189,7 @@ print(json.dumps({
     ):
         command = build_ssh_command(
             config.host, "root", remote_command=shlex.join([
-                "python3", "-I", "-c", script, "cloudflare" if config.enable_cloudflare else "disabled",
+                "python3", "-I", "-B", "-c", script, "cloudflare" if config.enable_cloudflare else "disabled",
             ]),
         )
     try:
@@ -202,7 +220,7 @@ print(json.dumps({
             raise ValueError("Initial Cloudflare tunnel setup needs an interactive terminal. "
                              "Rerun conversion from a terminal or configure the tunnel on the target first.")
         if selection not in ("new", "selected"):
-            raise ValueError("Cannot read the target's Cloudflare hostname selection. "
+            raise ValueError("Cannot validate the target's saved Cloudflare tunnel state. "
                              "Check /etc/cloudflared/tunnel-state.json before converting.")
     sources = config.effective_ssh_sources()
     if sources:
