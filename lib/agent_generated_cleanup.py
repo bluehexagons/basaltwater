@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import stat
@@ -59,9 +61,7 @@ def _in_use(path: Path, root: Path, uid: int, coverage: set[str]) -> bool:
 
     def incomplete() -> None:
         message = "Open-file inspection is incomplete for non-dumpable account processes; stop builds and reviews before applying cleanup."
-        if message not in coverage:
-            coverage.add(message)
-            print(message, file=sys.stderr)
+        coverage.add(message)
 
     return cleanup_paths.process_uses_path(str(path), uid=uid, include_open_files=True,
                                           on_incomplete=incomplete)
@@ -72,7 +72,7 @@ def _git_untracked_by_index(root: Path, names: list[str]) -> None:
     env = os.environ.copy()
     env["GIT_OPTIONAL_LOCKS"] = "0"
     for name in names:
-        command = ["git", "-C", str(root), "--no-optional-locks", "ls-files",
+        command = ["git", "-C", str(root), "--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files",
                    "--error-unmatch", "--", f":(literal){name}"]
         try:
             result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -113,10 +113,11 @@ def _inventory_by_path(root: Path, paths: list[Path]) -> dict[str, dict]:
     return by_path
 
 
-def _reject_protected_content(paths: list[Path]) -> None:
+def _reject_protected_content(paths: list[Path]) -> str:
     """Inspect names without following links, sharing bounded work across targets."""
     remaining = _INVENTORY_MAX_ENTRIES
     deadline = time.monotonic() + _INVENTORY_TIMEOUT
+    revision = hashlib.sha256()
     try:
         mounts = agent_storage_inventory._mounts()
     except (OSError, ValueError, IndexError) as exc:
@@ -137,6 +138,9 @@ def _reject_protected_content(paths: list[Path]) -> None:
                 if (str(target) in mounts or info.st_dev != before.st_dev
                         or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))):
                     raise CleanupRefused(f"Protected-content inspection cannot safely inspect: {target}")
+                observation = [str(target), _identity(info), info.st_ctime_ns,
+                               info.st_size, info.st_blocks, info.st_nlink]
+                revision.update(json.dumps(observation).encode("ascii") + b"\n")
                 if stat.S_ISDIR(info.st_mode):
                     if depth >= 24:
                         raise CleanupRefused("Protected-content inspection depth limit reached")
@@ -156,9 +160,10 @@ def _reject_protected_content(paths: list[Path]) -> None:
             walk(descriptor, path, 0)
         finally:
             os.close(descriptor)
+    return revision.hexdigest()
 
 
-def _preflight(root: Path, names: list[str]) -> list[tuple[Path, os.stat_result | None, dict]]:
+def _preflight(root: Path, names: list[str]) -> tuple[list[tuple[Path, os.stat_result | None, dict]], str]:
     _reject_symlink_components(root)
     if not root.is_dir():
         raise CleanupRefused(f"Repository root is unavailable: {root}")
@@ -178,7 +183,7 @@ def _preflight(root: Path, names: list[str]) -> list[tuple[Path, os.stat_result 
         before_inventory[str(path)] = info
     _git_untracked_by_index(root, names)
     inventory = _inventory_by_path(root, paths)
-    _reject_protected_content([path for path in paths if before_inventory[str(path)] is not None])
+    revision = _reject_protected_content([path for path in paths if before_inventory[str(path)] is not None])
     _reject_symlink_components(root)
     if _identity(root.lstat()) != _identity(root_identity):
         raise CleanupRefused("Repository root changed during preflight")
@@ -205,15 +210,16 @@ def _preflight(root: Path, names: list[str]) -> list[tuple[Path, os.stat_result 
         if record["status"] != "measured":
             raise CleanupRefused(f"Target changed during inventory: {path}")
         result.append((path, info, record))
-    return result
+    return result, revision
 
 
-def clean_generated(repository: str, rule_name: str, *, policy_path: str = ".basaltwater/cleanup.json",
-                    apply: bool = False, as_json: bool = False) -> int:
-    """Preview one declared generated rule; apply only after every target passes."""
+def generated_cleanup(repository: str, rule_name: str, *, policy_path: str = ".basaltwater/cleanup.json",
+                      apply: bool = False, expected_revision: str | None = None) -> dict:
+    """Preflight and optionally remove one rule, checking a reviewed revision when supplied."""
     stage = "preflight"
     results = []
     completed = []
+    coverage: set[str] = set()
     try:
         _reject_symlink_components(Path(repository))
         policy = read_cleanup_policy(repository, policy_path=policy_path)
@@ -221,9 +227,13 @@ def clean_generated(repository: str, rule_name: str, *, policy_path: str = ".bas
         if rule is None or rule["strategy"] != "generated":
             raise CleanupRefused("Select an existing generated rule; script and agent rules require their own reviewed workflow")
         root = Path(repository)
-        targets = _preflight(root, rule["paths"])
+        targets, contents_revision = _preflight(root, rule["paths"])
+        plan = [policy, _identity(root.lstat()), contents_revision,
+                [(str(path), _identity(info)) for path, info, _ in targets]]
+        revision = hashlib.sha256(json.dumps(plan, sort_keys=True).encode("ascii")).hexdigest()
+        if expected_revision is not None and revision != expected_revision:
+            raise CleanupRefused("The cleanup policy or files changed. Preview the rule again.")
         uid = os.getuid()
-        coverage: set[str] = set()
         for path, expected, record in targets:
             byte_count = record.get("allocated_bytes", 0)
             status = record["status"]
@@ -233,11 +243,8 @@ def clean_generated(repository: str, rule_name: str, *, policy_path: str = ".bas
                     dry_run=True):
                 raise CleanupRefused(f"Target is in use: {path}")
             results.append({"path": str(path), "allocated_bytes": byte_count, "status": status})
-            if not as_json:
-                mode = ("; apply" if apply else "; dry-run") if expected is not None else ""
-                print(f"{path}: {byte_count} allocated bytes ({status}{mode})")
         if not apply:
-            return write_result(success(status="preview", items=results)) if as_json else 0
+            return success(status="preview", items=results, revision=revision, coverage=sorted(coverage))
         stage = "remove"
         for path, expected, _record in targets:
             if expected is None:
@@ -249,15 +256,29 @@ def clean_generated(repository: str, rule_name: str, *, policy_path: str = ".bas
             if not removed:
                 raise CleanupRefused(f"Target became active before removal: {path}")
             completed.append(str(path))
-        return write_result(success(status="cleaned", items=results, removed=completed)) if as_json else 0
+        return success(status="cleaned", items=results, removed=completed, coverage=sorted(coverage))
     except (CleanupRefused, OSError, ValueError) as exc:
-        if not as_json:
-            print(f"clean-generated: {exc}", file=sys.stderr)
-            if isinstance(exc, cleanup_paths.CleanupPathError):
-                print(f"Retained for recovery: {exc.recovery_path}", file=sys.stderr)
-            return 1
-        details = {"items": results, "removed": completed, "stage": stage}
+        details = {"items": results, "removed": completed, "stage": stage, "coverage": sorted(coverage)}
         details["effect"] = "partial" if completed else "none" if stage == "preflight" else "unknown"
         if isinstance(exc, cleanup_paths.CleanupPathError):
             details["recovery_path"] = exc.recovery_path
-        return write_result(failure(exception_issue(exc), str(exc), **details))
+        return failure(exception_issue(exc), str(exc), **details)
+
+
+def clean_generated(repository: str, rule_name: str, *, policy_path: str = ".basaltwater/cleanup.json",
+                    apply: bool = False, as_json: bool = False) -> int:
+    result = generated_cleanup(repository, rule_name, policy_path=policy_path, apply=apply)
+    for warning in result.pop("coverage"):
+        print(warning, file=sys.stderr)
+    result.pop("revision", None)
+    if as_json:
+        return write_result(result)
+    for item in result["items"]:
+        mode = ("; apply" if apply else "; dry-run") if item["status"] != "absent" else ""
+        print(f"{item['path']}: {item['allocated_bytes']} allocated bytes ({item['status']}{mode})")
+    if result["ok"]:
+        return 0
+    print(f"clean-generated: {result['error']}", file=sys.stderr)
+    if "recovery_path" in result:
+        print(f"Retained for recovery: {result['recovery_path']}", file=sys.stderr)
+    return 1

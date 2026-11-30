@@ -60,7 +60,7 @@ def parse_storage_query(query: str) -> str:
         raise ValueError("Invalid storage view")
     values = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
     view = values.get("view", ["areas"])[0]
-    if set(values) - {"view"} or view not in VIEWS:
+    if set(values) - {"view"} or view not in {*VIEWS, "cleanup"}:
         raise ValueError("Invalid storage view")
     return view
 
@@ -92,6 +92,12 @@ def _size(value: int) -> str:
 
 def _metric(label: str, value: str, note: str) -> str:
     return f'<div class="storage-metric"><small>{_escape(label)}</small><strong>{_escape(value)}</strong><span>{_escape(note)}</span></div>'
+
+
+def storage_sections(*, cleanup: bool = False) -> str:
+    return ('<nav class="storage-tabs" aria-label="Storage sections"><a href="/storage"'
+            + ('' if cleanup else ' aria-current="page"') + '>Usage</a><a href="/storage?view=cleanup"'
+            + (' aria-current="page"' if cleanup else '') + '>Cleanup</a></nav>')
 
 
 def _capacity(report: dict) -> str:
@@ -149,7 +155,7 @@ def render_storage_usage(state, base_style: str, view: str = "areas") -> str:
     mode = snapshot.get("scan_mode", "quick")
     options = "".join(f'<option value="{key}"{" selected" if key == mode else ""}>{key.capitalize()} · {limits["duration_seconds"]:g}s / {limits["entry_limit"]:,} entries</option>' for key, limits in SCAN_LIMITS.items())
     actions = f'''<div class="storage-actions"><a href="/storage?view={view}">Refresh status</a><form method="post" action="/actions/storage-scan"><input type="hidden" name="csrf" value="{_escape(state.csrf_token)}"><label>Scan depth<select name="mode"{" disabled" if running else ""}>{options}</select></label><button type="submit"{" disabled" if running else ""}>{button}</button></form></div>'''
-    content = f'''<div class="storage-heading"><div><p class="eyebrow">On-demand diagnostic</p><h2>Understand this host’s storage</h2></div>{actions}</div>
+    content = f'''{storage_sections()}<div class="storage-heading"><div><p class="eyebrow">On-demand diagnostic</p><h2>Understand this host’s storage</h2></div>{actions}</div>
 {state_region(state, "storage", "Storage diagnostic", '<p class="panel-summary" data-panel-summary>' + title + '</p><span data-panel-elapsed hidden></span><p class="storage-footnote">State updates automatically. Existing results and scan controls stay as loaded.</p><a data-panel-results href="/storage?view=' + view + '"' + (' hidden' if running or status == 'idle' else '') + '>Load latest scan results</a>')}
 <div class="storage-status {status}" role="status"><strong>{title} at page load</strong><p>{_escape(snapshot.get("message", ""))}</p><noscript><p>Use Refresh status to check progress.</p></noscript></div>'''
     if report:

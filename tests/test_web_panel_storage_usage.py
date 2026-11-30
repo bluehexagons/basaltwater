@@ -5,18 +5,22 @@ from __future__ import annotations
 from contextlib import ExitStack
 import http.client
 import io
+import os
 from pathlib import Path
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
 from common.service_tools.web_panel_features import PanelFeatures
+from common.service_tools import web_panel_storage_cleanup as cleanup
 from common.service_tools.web_panel_service import WebPanelHandler, WebPanelState, _PAGE_STYLE
 from common.service_tools.web_panel_storage_usage import parse_storage_query, parse_storage_scan, render_storage_usage
 from common.service_tools.web_panel_templates import panel_navigation
 from common.service_tools.web_panel_status import PanelStatus, StatusCache
+from lib.agent_storage_inventory import inspect_session_storage
 from scripts.panel_scenarios import Scenario
 from scripts.panel_storage_samples import storage_snapshot
 
@@ -31,7 +35,8 @@ class StorageDashboardTests(unittest.TestCase):
             if key in {"state", "scan_mode", "started_at", "finished_at"}
         }
         self.state = SimpleNamespace(storage_diagnostics=self.manager, manifest={"host": "vm.example.test"},
-                                     csrf_token="test-csrf", navigation=lambda current: panel_navigation(current=current))
+                                     csrf_token="test-csrf", navigation=lambda current: panel_navigation(current=current),
+                                     features=lambda: PanelFeatures())
         self.state.status_cache = StatusCache()
         self.state.status = PanelStatus(self.state)
 
@@ -56,6 +61,7 @@ class StorageDashboardTests(unittest.TestCase):
     def test_query_only_selects_a_single_known_view(self) -> None:
         self.assertEqual(parse_storage_query(""), "areas")
         self.assertEqual(parse_storage_query("view=projects"), "projects")
+        self.assertEqual(parse_storage_query("view=cleanup"), "cleanup")
         for query in ("view=", "view=all", "path=/root", "view=areas&view=projects", "view=areas&x=1", "view", "x=" + "a" * 65):
             with self.subTest(query=query), self.assertRaises(ValueError):
                 parse_storage_query(query)
@@ -195,3 +201,93 @@ class StorageDashboardTests(unittest.TestCase):
         document = self.render("projects")
         self.assertIn("project-\\udcff", document)
         document.encode("utf-8")
+
+    def test_cleanup_get_does_not_inspect_and_post_rejects_invalid_requests(self) -> None:
+        self.state.storage_cleanup = Mock()
+        self.state.storage_cleanup.snapshot.return_value = {"running": None, "inventory": None, "result": None}
+        page = self.handler("/storage?view=cleanup")
+        page.do_GET()
+        self.assertEqual(page._send.call_args.args[0], 200)
+        self.assertIn("Inspect cleanup candidates", page._send.call_args.args[1])
+        self.assertIn("Managed housekeeping is unavailable", page._send.call_args.args[1])
+        for fields, status in (
+            ({"csrf": "wrong", "command": "inspect"}, 403),
+            ({"csrf": "test-csrf", "command": "inspect", "path": "/"}, 400),
+            ({"csrf": "test-csrf", "command": ["inspect", "managed"]}, 400),
+            ({"csrf": "test-csrf", "command": "preview", "selection": "/tmp"}, 400),
+            ({"csrf": "test-csrf", "command": "apply", "ticket": "a" * 32, "confirmation": "wrong"}, 400),
+        ):
+            with self.subTest(fields=fields):
+                post = self.handler(cleanup.ACTION, fields)
+                post.do_POST()
+                self.assertEqual(post._send.call_args.args[0], status)
+        self.state.storage_cleanup.start.assert_not_called()
+
+    def test_session_inspection_measures_cutoffs_and_database_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            transcripts = home / ".codex/sessions"
+            transcripts.mkdir(parents=True)
+            now = time.time()
+            blocks = {}
+            for days in (2, 8, 16, 32):
+                path = transcripts / f"transcript-{days}.jsonl"
+                path.write_bytes(b"Fixture content does not need to be valid JSON.")
+                modified = now - days * 86400
+                os.utime(path, (modified, modified))
+                blocks[days] = path.stat().st_blocks * 512
+            database = home / ".t3/userdata/state.sqlite"
+            database.parent.mkdir(parents=True)
+            database.write_bytes(b"Fixture content does not need to be a database.")
+            (transcripts / "skip-link.jsonl").symlink_to(database)
+            with patch("lib.agent_storage_inventory._mounts", return_value={"/": "ext4"}):
+                report = inspect_session_storage(directory)
+            saved, archived = report["transcripts"]
+            self.assertEqual(saved["age_bytes"], {7: blocks[8] + blocks[16] + blocks[32],
+                                                  14: blocks[16] + blocks[32], 30: blocks[32]})
+            self.assertEqual(archived["status"], "absent")
+            self.assertEqual(report["state_bytes"], database.stat().st_blocks * 512)
+            self.assertTrue(report["partial"])
+
+    def test_cleanup_review_apply_replay_and_managed_dispatch_in_development(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            state = WebPanelState({"host": "example.test", "username": "operator", "services": [], "features": {}},
+                                  agent_home=directory)
+            stack.enter_context(patch.object(state.agent_tasks, "available", return_value=True))
+            scenario = Scenario(state, "full", stack)
+            self.state = state
+            self.state.storage_diagnostics.start()
+
+            def post(command: str, status: int = 303, **extra: str) -> dict:
+                handler = self.handler(cleanup.ACTION, {"csrf": state.csrf_token, "command": command, **extra})
+                handler.do_POST()
+                self.assertEqual(handler._send.call_args.args[0], status)
+                deadline = time.monotonic() + 2
+                while True:
+                    snapshot = state.storage_cleanup.snapshot()
+                    if not snapshot["running"]:
+                        return snapshot
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.01)
+
+            snapshot = post("inspect")
+            self.assertEqual(snapshot["inventory"]["report_at"], state.storage_diagnostics.snapshot()["report"]["generated_at"])
+            page = self.handler(cleanup.URL)
+            page.do_GET()
+            for element in ("Over 14 days", "sample-game", "Preview removal", "Run managed cleanup once"):
+                self.assertIn(element, page._send.call_args.args[1])
+            rule = snapshot["inventory"]["projects"][0]["rules"][0]
+            post("preview", 409, selection="a" * 64)
+            review = post("preview", selection=rule["id"])["result"]
+            ticket = review["ticket"]
+            self.assertFalse(scenario.data.get("output_removed"))
+            post("apply", 400, ticket=ticket, confirmation="wrong")
+            post("apply", ticket=ticket, confirmation=cleanup.CONFIRMATION)
+            self.assertTrue(scenario.data["output_removed"])
+            post("apply", 409, ticket=ticket, confirmation=cleanup.CONFIRMATION)
+            with patch.object(state, "features", return_value=PanelFeatures()):
+                post("managed", 409)
+                self.assertFalse(scenario.data.get("cleanup_requested"))
+            result = post("managed")["result"]
+            self.assertEqual(result["kind"], "managed")
+            self.assertTrue(scenario.data["cleanup_requested"])

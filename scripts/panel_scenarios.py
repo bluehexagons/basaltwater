@@ -24,6 +24,7 @@ from common.service_tools import web_panel_jobs as jobs
 from common.service_tools import web_panel_maintenance as maintenance
 from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_storage as storage
+from common.service_tools import web_panel_storage_cleanup as cleanup
 from common.service_tools import web_panel_shares_data as shares_data
 from common.service_tools.web_panel_features import PanelFeatures
 from lib import agent_tasks
@@ -183,6 +184,8 @@ class Scenario:
             if key in {"state", "scan_mode", "started_at", "finished_at"}
         })
         self.replace(state.storage_diagnostics, "start", side_effect=self.collect_storage)
+        self.replace(cleanup, "inspect_cleanup", side_effect=self.inspect_cleanup)
+        self.replace(cleanup, "generated_cleanup", side_effect=self.generated_cleanup)
         self.replace(state.git_settings, "snapshot", side_effect=self.identity)
         self.replace(state.git_settings, "set_identity", side_effect=self.set_identity)
         self.replace(state.git_settings, "set_github_token", side_effect=self.set_token)
@@ -415,6 +418,37 @@ class Scenario:
             self.save()
         return True
 
+    def inspect_cleanup(self, home: str, report: dict | None) -> dict:
+        project = report["projects"][1] if report and self.name != "empty" else None
+        rule = {"name": "test-exports", "paths": ["out"], "instructions": "Recreate with the project build.",
+                "id": cleanup._selection(project["path"], "test-exports")} if project else None
+        return {
+            "projects": [{"path": project["path"], "label": project["label"], "bytes": project["allocated_bytes"],
+                          "complete": True, "rules": [rule]}] if project else [],
+            "report_at": report["generated_at"] if report else None,
+            "inspected_at": "2026-01-01T09:05:00+00:00",
+            "sessions": {"state_bytes": 3 * 1024 ** 3, "partial": self.name == "degraded", "transcripts": [
+                {"label": "Saved Codex sessions", "status": "measured", "issues": [], "allocated_bytes": 5 * 1024 ** 3,
+                 "age_bytes": {7: 4 * 1024 ** 3, 14: 3 * 1024 ** 3, 30: 2 * 1024 ** 3}},
+                {"label": "Archived Codex sessions", "status": "absent", "issues": [], "allocated_bytes": 0,
+                 "age_bytes": dict.fromkeys((7, 14, 30), 0)},
+            ]},
+        }
+
+    def generated_cleanup(self, project: str, rule: str, *, apply: bool, expected_revision: str | None) -> dict:
+        with self.lock:
+            path = project + "/out"
+            absent = bool(self.data.get("output_removed"))
+            result = {"ok": True, "items": [{"path": path, "status": "absent" if absent else "measured",
+                                             "allocated_bytes": 0 if absent else 256 * 1024 ** 2}]}
+            if apply:
+                if expected_revision != "fixture":
+                    raise ValueError("Review the synthetic target again")
+                self.data["output_removed"] = True
+                self.save()
+                return {**result, "removed": [] if absent else [path]}
+            return {**result, "revision": "fixture"}
+
     def agent_diagnostics(self) -> dict:
         return {"status": "loaded" if self.data.get("diagnostics") else "not_loaded", "checked_at": 1767258000,
                 "tools": [{"tool": tool, "installed": True, "version": "synthetic development runtime",
@@ -423,10 +457,13 @@ class Scenario:
                                              "expires_at": "synthetic expiry"},
                 "record": None, "record_error": "Synthetic diagnostics only; no host tools were inspected"}
 
-    def check(self) -> None:
+    def check(self, *, cleanup: bool = False) -> str:
         with self.lock:
             self.data["checked"] = True
+            if cleanup:
+                self.data["cleanup_requested"] = True
             self.save()
+        return "synthetic-maintenance-request"
 
     def hold(self, active: bool) -> None:
         with self.lock:

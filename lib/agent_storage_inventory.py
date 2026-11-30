@@ -16,6 +16,7 @@ from lib.validation import validate_filesystem_path
 
 _LOCAL_TYPES = frozenset(("ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "zfs", "tmpfs", "overlay"))
 _OPEN_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+SESSION_AGE_DAYS = (7, 14, 30)
 _ROOTS = (
     (".cache", "tool-caches", "Rebuildable caches; inspect the largest child and check active tools before choosing a native cleanup command."),
     (".npm", "npm-cache", "Downloaded packages, npx installs and logs; cleaning costs future downloads. Preserve npm configuration."),
@@ -208,12 +209,15 @@ def _session_state_files(home: str, mounts: dict[str, str]) -> dict:
     return result
 
 
-def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, now: float) -> dict:
+def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, now: float,
+          age_days: tuple[int, ...] = ()) -> dict:
     result = {"path": path, "status": "unavailable", "allocated_bytes": 0, "apparent_bytes": 0,
               "files": 0, "older_than_30_days_bytes": 0, "newest_file_mtime": None,
               "owner_uid": None, "other_owner_entries": 0, "hardlinked_files": 0,
               "is_mountpoint": path in mounts,
               "issues": [], "largest_children": []}
+    if age_days:
+        result["age_bytes"] = dict.fromkeys(age_days, 0)
     if not _local(path, mounts):
         result["issues"] = ["nonlocal_or_unknown_filesystem"]
         return result
@@ -267,6 +271,9 @@ def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, 
                         result["newest_file_mtime"] = max(result["newest_file_mtime"] or 0, info.st_mtime)
                         if info.st_mtime < now - 30 * 86400:
                             result["older_than_30_days_bytes"] += allocated
+                        for days in age_days:
+                            if info.st_mtime < now - days * 86400:
+                                result["age_bytes"][days] += allocated
                     elif depth >= 24:
                         issue("depth_limit_reached")
                     else:
@@ -313,6 +320,26 @@ def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, 
         return result
     finally:
         os.close(descriptor)
+
+
+def inspect_session_storage(home: str) -> dict:
+    """Measure fixed Codex transcript roots and app state, without reading their contents."""
+    try:
+        mounts = _mounts()
+    except (OSError, ValueError, IndexError):
+        return {"transcripts": [], "state_bytes": None, "partial": True}
+    now = time.time()
+    budget = {"entries": 20_000, "deadline": time.monotonic() + 5}
+    transcripts = []
+    for label, relative in (("Saved Codex sessions", ".codex/sessions"),
+                            ("Archived Codex sessions", ".codex/archived_sessions")):
+        row = _scan(os.path.join(home, relative), mounts, budget, entry_limit=10_000,
+                    now=now, age_days=SESSION_AGE_DAYS)
+        transcripts.append({**row, "label": label})
+    state = _session_state_files(home, mounts)
+    return {"transcripts": transcripts,
+            "state_bytes": sum(row["allocated_bytes"] for row in state["files"]),
+            "partial": bool(state["issues"] or any(row["issues"] for row in transcripts))}
 
 
 def inspect_storage(*, home: str | None = None, paths: list[str] | None = None,

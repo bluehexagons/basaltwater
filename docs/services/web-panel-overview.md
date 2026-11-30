@@ -13,6 +13,7 @@ native workspace; independent host tasks do not require T3.
 | Check host health | Overview | Uptime, load average, memory, swap, resource pressure, kernel, reboot state, and update timers |
 | Check storage capacity | Mounted storage | Mounted local filesystems, available space, inode use, device/type, and read-only state |
 | Estimate disk usage | Storage | An on-demand diagnostic with visual capacity, ranked host areas, services and projects, file counts and coverage notes |
+| Review and reclaim disk space | Storage → Cleanup | Session age estimates, guarded removal of generated project output, and a run-once request for installed maintenance jobs |
 | Find a managed endpoint | Services | Configured and discovered web, SSH, RDP, Samba, Gogs, HomeBox, and Antistatic access |
 | Observe or control an agent desktop | Desktop | Optional browser access, mobile input, zoom and read-only readiness checks for the shared XRDP desktop |
 | Open a shell without starting a desktop | Console, or Desktop → Open browser console | Guacamole SSH terminal with the Unix password; Desktop also offers an SSH command for an existing client |
@@ -226,3 +227,31 @@ open can make directory estimates differ from filesystem capacity usage.
 
 For UI development, the local panel's diagnostic returns synthetic results;
 the degraded scenario demonstrates incomplete coverage without inspecting the host.
+
+### Storage cleanup
+
+Open **Storage → Cleanup** and choose **Inspect cleanup candidates**. The
+inspection measures the panel account's saved and archived Codex directories
+at 7-, 14-, and 30-day modification-time cutoffs. It also measures Codex and T3
+database and sidecar allocations. It reads file metadata without opening
+transcripts or databases. Counts at different cutoffs overlap, and age estimates
+cannot establish that a session can be retired. Use the owning app for session
+retention. See [agent session retention](../agents/session-retention.md).
+
+Run the Storage usage diagnostic before inspecting cleanup candidates for
+projects. The Cleanup view uses that report to find owned checkouts under the
+panel account's `repos` directory. It reads their standard Basaltwater cleanup
+policies and displays built-in generated-output rules. Select **Preview removal**
+to check the exact paths and measured allocation, then confirm the reviewed
+plan within five minutes. Applying runs the same guarded remover as the CLI,
+rechecks the policy, paths, file metadata and active use, and refuses stale
+reviews. Loading the page and previewing leave output intact. Close any builds
+and reviews that need the selected output before confirming. Script and
+agent-curated rules use their project's own review process.
+
+Where the maintenance agent is installed, **Run managed cleanup once** requests
+its existing installed housekeeping jobs under the current policy. Follow
+**Scheduled jobs** for execution results and rerun the Storage diagnostic to
+measure available space. A one-off request leaves regular schedules in place.
+The Cleanup view also links to the read-only storage review task template on
+hosts with Codex and prompt tasks available.

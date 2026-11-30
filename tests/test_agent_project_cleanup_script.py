@@ -89,6 +89,7 @@ class GeneratedOutputCleanupScriptTests(unittest.TestCase):
         self.git.assert_called()
         command = self.git.call_args.args[0]
         self.assertIn("--error-unmatch", command)
+        self.assertIn("core.fsmonitor=false", command)
         self.assertEqual({call.args[0][-1] for call in self.git.call_args_list}, {":(literal)build", ":(literal)dist", ":(literal)htmlcov"})
         self.assertEqual(self.git.call_args.kwargs["stdout"], subprocess.DEVNULL)
         self.assertEqual(self.git.call_args.kwargs["timeout"], 10)
@@ -104,6 +105,28 @@ class GeneratedOutputCleanupScriptTests(unittest.TestCase):
         self.assertTrue((self.root / ".git" / "HEAD").exists())
         self.assertTrue((self.root / "src" / "module.py").exists())
         self.assertTrue((self.root / "docs" / "brand" / "logo.svg").exists())
+
+    def test_review_refuses_changed_content_or_policy_before_removal(self):
+        for change in ("content", "policy"):
+            with self.subTest(change=change):
+                preview = clean_generated.generated_cleanup(str(self.root), "build")
+                self.assertTrue(preview["ok"])
+                if change == "content":
+                    (self.targets[0] / "output.bin").write_bytes(b"different")
+                else:
+                    self.policy["rules"][0]["instructions"] = "New project instructions."
+                    self.write_policy()
+                result = clean_generated.generated_cleanup(str(self.root), "build", apply=True,
+                                                           expected_revision=preview["revision"])
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["effect"], "none")
+                self.assertIn("changed", result["error"])
+                self.assertTrue(all(target.exists() for target in self.targets))
+        preview = clean_generated.generated_cleanup(str(self.root), "build")
+        result = clean_generated.generated_cleanup(str(self.root), "build", apply=True,
+                                                   expected_revision=preview["revision"])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["removed"], [str(path) for path in self.targets])
 
     def test_active_target_blocks_the_whole_apply_before_first_removal(self):
         self.process_use.side_effect = lambda path, **kwargs: path.endswith("/dist")

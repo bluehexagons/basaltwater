@@ -40,6 +40,7 @@ from common.service_tools.web_panel_diagnostics import (
 )
 from common.service_tools.web_panel_jobs import parse_job_query, render_jobs
 from common.service_tools.web_panel_storage_usage import parse_storage_query, parse_storage_scan, render_storage_usage
+from common.service_tools import web_panel_storage_cleanup as storage_cleanup
 from common.service_tools.web_panel_shares_data import parse_shares_data_query, render_shares_data
 from common.service_tools.web_panel_data_actions import (
     PanelData, render_review as render_data_review, render_failed_review as render_data_inputs,
@@ -750,6 +751,7 @@ class WebPanelState:
         self.routines = routine_actions.PanelRoutines(self.admin)
         self.agent_diagnostics = AgentDiagnostics(self.agent_tasks.home, features=self.features)
         self.storage_diagnostics = StorageDiagnostics(self.agent_tasks.home)
+        self.storage_cleanup = storage_cleanup.StorageCleanup(self.agent_tasks.home)
 
     def notification_ingest_enabled(self) -> bool:
         return self.manifest["features"].get("notification_ingest") is True
@@ -2049,7 +2051,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             except ValueError:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid storage view\n", "text/plain")
                 return
-            self._send(HTTPStatus.OK, render_storage_usage(self.state, _PAGE_STYLE, view), "text/html")
+            body = (storage_cleanup.render_storage_cleanup(self.state, _PAGE_STYLE) if view == "cleanup"
+                    else render_storage_usage(self.state, _PAGE_STYLE, view))
+            self._send(HTTPStatus.OK, body, "text/html")
             return
         if path == "/maintenance-agent":
             if parsed.query:
@@ -2204,7 +2208,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         credential_paths = {"/actions/credentials/identity", "/actions/credentials/github", "/actions/credentials/github-remove"}
         publishing_paths = {"/actions/publishing/" + action for action in PUBLISHING_FIELDS}
         maintenance_paths = {"/actions/maintenance-agent", "/actions/agent-inbox"}
-        if path not in {"/actions/storage-scan"} and path not in agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths:
+        storage_paths = {"/actions/storage-scan", storage_cleanup.ACTION}
+        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths:
             self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
             return
         if parsed.query:
@@ -2268,6 +2273,23 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 return
             self.state.storage_diagnostics.start(mode=mode)
             self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/storage"})
+            return
+        if path == storage_cleanup.ACTION:
+            try:
+                fields = storage_cleanup.parse_cleanup_action(values)
+            except ValueError as exc:
+                body = storage_cleanup.render_storage_cleanup(self.state, _PAGE_STYLE, error=str(exc))
+                self._send(HTTPStatus.BAD_REQUEST, body, "text/html")
+                return
+            try:
+                self.state.storage_cleanup.start(fields, diagnostics=self.state.storage_diagnostics,
+                    managed=fields["command"] == "managed" and self.state.features().maintenance)
+            except (ValueError, RuntimeError) as exc:
+                message = str(exc) if isinstance(exc, ValueError) else "Could not start cleanup. Refresh status and try again."
+                body = storage_cleanup.render_storage_cleanup(self.state, _PAGE_STYLE, error=message)
+                self._send(HTTPStatus.CONFLICT, body, "text/html")
+                return
+            self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": storage_cleanup.URL})
             return
         if path in agent_paths:
             self._handle_agent_action(path, values)
