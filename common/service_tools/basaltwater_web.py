@@ -211,6 +211,8 @@ def _parser() -> argparse.ArgumentParser:
         help="Loopback HTTP upstream, such as 127.0.0.1:3000",
     )
     forward_add.add_argument("--profile", choices=_PROFILES, default="general")
+    forward_add.add_argument("--create-only", action="store_true", help="Refuse to replace or duplicate an existing route")
+    forward_add.add_argument("--client", action="store_true", help="Require a gateway URL eligible for client access")
     forward_add.add_argument(
         "--wait",
         type=float,
@@ -664,18 +666,29 @@ def _forward_route_url(
     return _forward_url(base_url, listen)
 
 
+def _local_url_host(host: str) -> bool:
+    host = host.rstrip(".").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            # Browsers accept short and numeric IPv4 forms such as 127.1.
+            address = ipaddress.IPv4Address(socket.inet_aton(host))
+        except (OSError, ValueError):
+            return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_loopback or address.is_unspecified
+
+
 def _client_route_url(url: str | None, sources: list[str] | None) -> str | None:
     if url is None:
         return None
     parsed = urllib.parse.urlsplit(url)
-    host = (parsed.hostname or "").rstrip(".")
-    if parsed.scheme != "https" or not host or host == "localhost" or host.endswith(".localhost"):
+    if parsed.scheme != "https" or not parsed.hostname or _local_url_host(parsed.hostname):
         return None
-    try:
-        if ipaddress.ip_address(host).is_loopback:
-            return None
-    except ValueError:
-        pass  # DNS names are valid gateway hosts.
     if sources is not None and all(
         ipaddress.ip_network(source, strict=False).is_loopback for source in sources
     ):
@@ -1421,6 +1434,12 @@ def _verify_live_tls(hostname: str, port: int, ca_path: str | None) -> None:
             pass
 
 
+def _serves_upstream(route: dict[str, object], owner: str, host: str, port: int, profile: str) -> bool:
+    return (route["owner"], route["target_host"], route["target_port"], route["profile"]) == (
+        owner, host, port, profile,
+    )
+
+
 @_serialized_mutation
 def _forward_add(args: argparse.Namespace) -> int:
     name = _validate_name(args.name, "forward name")
@@ -1428,14 +1447,21 @@ def _forward_add(args: argparse.Namespace) -> int:
     owner = _requesting_username(policy)
     routes = _load_forwards(policy)
     existing = next((route for route in routes if route["name"] == name), None)
+    target_host, target_port = _parse_upstream(args.to)
+    if args.create_only and (
+        existing is not None
+        or any(_serves_upstream(route, owner, target_host, target_port, args.profile) for route in routes)
+        or any(preview["name"] == name for preview in _load_previews(policy))
+    ):
+        error = "The forward name is already reserved or a matching forward exists. Resolve the route again."
+        if args.json:
+            return write_result(failure("forward_conflict", error, stage="add", effect="none"))
+        raise RuntimeError(error)
     if existing is not None and existing["owner"] != owner:
         raise RuntimeError(f"HTTPS forward is owned by another user: {name}")
-    target_host, target_port = _parse_upstream(args.to)
     if args.wait < 0 or args.wait > 300:
         raise ValueError("--wait must be from 0 through 300 seconds")
     _validate_health_path(args.health)
-    if args.wait:
-        _wait_for_upstream(target_host, target_port, args.health, args.wait)
     max_body_size = _validate_body_size(args.max_body_size, "--max-body-size")
     listen = _select_listen_port(args.listen, routes, policy, existing)
     route = {
@@ -1450,9 +1476,16 @@ def _forward_add(args: argparse.Namespace) -> int:
     updated = [item for item in routes if item["name"] != name]
     updated.append(route)
     updated.sort(key=lambda item: (int(item["listen"]), str(item["name"])))
+    url, client_url = _live_route_urls(policy, listen, _forward_access_sources(updated, policy)[listen])
+    if args.client and client_url is None:
+        error = "Saved gateway policy does not provide a client URL for this forward."
+        if args.json:
+            return write_result(failure("forward_host_only", error, stage="add", effect="none"))
+        raise RuntimeError(error)
+    if args.wait:
+        _wait_for_upstream(target_host, target_port, args.health, args.wait)
     _apply_forwards(updated, policy)
-    url = _forward_route_url(policy, listen, _forward_access_sources(updated, policy)[listen])
-    result = {**route, "url": url}
+    result = {**route, "url": url, "client_url": client_url}
     if args.json:
         write_result(success(**result))
     else:
@@ -1495,23 +1528,26 @@ def _forward_list(as_json: bool) -> int:
     except (OSError, RuntimeError, ValueError):
         # A bad preview record must not hide the independently managed forwards.
         previews = {}
-    routes = [
-        {
+    routes = []
+    for route in forwards:
+        if os.geteuid() != 0 and route["owner"] != username:
+            continue
+        listen = int(route["listen"])
+        url, client_url = _live_route_urls(policy, listen, sources_by_listener[listen])
+        record = {
             **route,
             "ready": _tcp_ready(str(route["target_host"]), int(route["target_port"])),
             "readiness_origin": "vm",
             "readiness_check": "upstream_tcp",
             "client_device_checked": False,
-            "host_only": sources_by_listener[int(route["listen"])] == [],
-            "url": _forward_route_url(policy, int(route["listen"]), sources_by_listener[int(route["listen"])]),
+            "host_only": client_url is None,
+            "url": url,
+            "client_url": client_url,
         }
-        for route in forwards
-        if os.geteuid() == 0 or route["owner"] == username
-    ]
-    for route in routes:
         preview = previews.get(str(route["name"]))
         if preview and _preview_matches_route(preview, route):
-            route.update(project_name=os.path.basename(str(preview["project"])), unit=preview["unit"])
+            record.update(project_name=os.path.basename(str(preview["project"])), unit=preview["unit"])
+        routes.append(record)
     if as_json:
         return write_result(success(forwards=routes))
     elif not routes:
@@ -2428,6 +2464,23 @@ def _preview_upstream_headers(url: str) -> tuple[int, dict[str, str]]:
             return exc.code, {key.lower(): value for key, value in exc.headers.items()}
 
 
+def _redirects_to_local_host(url: str, status: int, headers: dict[str, str]) -> bool:
+    location = headers.get("location")
+    if status not in (301, 302, 303, 307, 308) or not location:
+        return False
+    # Match browser separators for redirects from the HTTPS gateway.
+    location = re.sub(r"[\t\r\n]", "", location).strip().replace("\\", "/")
+    if location.lower().startswith("http:"):
+        location = "http://" + location[5:].lstrip("/")
+    else:
+        location = re.sub(r"^((?:https:)?)/{2,}", r"\1//", location, flags=re.IGNORECASE)
+    try:
+        target = urllib.parse.urlsplit(urllib.parse.urljoin(url, location))
+    except ValueError:
+        return False
+    return target.scheme in ("http", "https") and _local_url_host(urllib.parse.unquote(target.hostname or ""))
+
+
 def _preview_resolve(args: argparse.Namespace) -> int:
     """Check native T3 navigation or resolve an owned HTTPS route without mutation."""
     if args.route == "t3":
@@ -2469,56 +2522,58 @@ def _preview_resolve(args: argparse.Namespace) -> int:
         sources = _forward_access_sources(routes, policy)
         candidates = []
         for route in routes:
-            if (route["owner"], route["target_host"], route["target_port"], route["profile"]) != (
-                owner, host, port, args.profile,
-            ) or (name is not None and route["name"] != name):
+            if not _serves_upstream(route, owner, host, port, args.profile) or (
+                name is not None and route["name"] != name
+            ):
                 continue
             listen = int(route["listen"])
             url, client_url = _live_route_urls(policy, listen, sources[listen])
             candidates.append((route["name"], url, client_url))
         matches = [candidate for candidate in candidates if not args.client or candidate[2] is not None]
-        result["component"] = "upstream"
-        result["remediation"] = "Start or repair the loopback HTTP server, then retry resolution."
         try:
-            status, headers = _preview_upstream_headers(upstream_url)
-            result["upstream_status"] = status
-            if not http_status_is_healthy(status, headers):
-                result.update(issue="http_error", error=f"Loopback HTTP endpoint returned {status}")
-            elif not matches and candidates:
+            if not matches and candidates:
                 result.update(
-                    component="gateway", issue="forward_host_only",
+                    issue="forward_host_only",
                     error="The matching HTTPS forward is available only on the gateway host.",
                     remediation="Use a client-accessible route authorized for this service.",
                 )
             elif not matches and name is not None:
                 result.update(
-                    component="gateway", issue="forward_not_matched",
+                    issue="forward_not_matched",
                     error="The named forward does not match the requested owner, upstream and profile.",
                     remediation="Inspect basaltwater-web routes and select a matching forward.",
                 )
             elif not matches:
-                name_base = f"preview-{owner}-{'v6-' if ':' in host else ''}{port}"
-                name = name_base
-                suffix = 2
-                names = {item["name"] for item in routes}
-                while name in names:
-                    name = f"{name_base}-{suffix}"
-                    suffix += 1
-                command = [
-                    "basaltwater-web", "forward", "add", name,
-                    "--listen", "auto", "--to", f"{url_host}:{port}",
-                    "--profile", args.profile, "--wait", "30", "--json",
-                ]
-                if request_path != "/":
-                    command.extend(["--health", request_path])
-                result.update(
-                    component="gateway", issue="forward_missing", remediation_argv=command,
-                    error="No owned HTTPS forward matches the loopback service and profile.",
-                    remediation="Run the supplied arguments within the requested preview scope, then retry resolution.",
-                )
+                reserved = {item["name"] for item in routes + _load_previews(policy)}
+                result.update(component="upstream", remediation="Start or repair the loopback HTTP server, then retry resolution.")
+                status, headers = _preview_upstream_headers(upstream_url)
+                result["upstream_status"] = status
+                if not http_status_is_healthy(status, headers):
+                    result.update(issue="http_error", error=f"Loopback HTTP endpoint returned {status}")
+                else:
+                    name_base = f"preview-{owner}-{'v6-' if ':' in host else ''}{port}"
+                    name = name_base
+                    suffix = 2
+                    while name in reserved:
+                        name = f"{name_base}-{suffix}"
+                        suffix += 1
+                    command = [
+                        "basaltwater-web", "forward", "add", name, "--create-only",
+                        "--listen", "auto", "--to", f"{url_host}:{port}",
+                        "--profile", args.profile, "--wait", "30", "--json",
+                    ]
+                    if args.client:
+                        command.append("--client")
+                    if request_path != "/":
+                        command.extend(["--health", request_path])
+                    result.update(
+                        component="gateway", issue="forward_missing", remediation_argv=command,
+                        error="No owned HTTPS forward matches the loopback service and profile.",
+                        remediation="Run the supplied arguments within the requested preview scope, then retry resolution.",
+                    )
             elif len(matches) > 1:
                 result.update(
-                    component="gateway", issue="forward_ambiguous",
+                    issue="forward_ambiguous",
                     error="More than one owned HTTPS forward matches the loopback service and profile.",
                     forwards=[match[0] for match in matches],
                     remediation="Select the intended listener with --forward NAME.",
@@ -2527,7 +2582,7 @@ def _preview_resolve(args: argparse.Namespace) -> int:
                 name, base_url, client_base = matches[0]
                 url = base_url.rstrip("/") + path
                 result.update(
-                    component="gateway", url=url, name=name,
+                    url=url, name=name,
                     remediation=(
                         "Check the HTTPS listener, VM routing and saved access-source policy. "
                         f"Run basaltwater-web forward doctor {name}."
@@ -2540,11 +2595,19 @@ def _preview_resolve(args: argparse.Namespace) -> int:
                 elif args.profile == "godot" and not has_corp_isolation_headers(headers):
                     result.update(issue="isolation_headers_missing", error="Gateway is missing Godot cross-origin isolation headers")
                 else:
-                    result.update(
-                        ok=True, navigation={"url": url}, client_url=url if client_base is not None else None,
-                        remediation=None,
-                    )
-        except (OSError, RuntimeError, http.client.HTTPException) as exc:
+                    local_redirect = _redirects_to_local_host(url, status, headers)
+                    if args.client and local_redirect:
+                        result.update(
+                            issue="forward_redirect_local", error="The gateway response redirects to a loopback address.",
+                            remediation="Configure the application to use a relative redirect or the managed HTTPS origin.",
+                        )
+                    else:
+                        result.update(
+                            ok=True, navigation={"url": url},
+                            client_url=url if client_base is not None and not local_redirect else None,
+                            remediation=None,
+                        )
+        except (OSError, RuntimeError, http.client.HTTPException, ValueError) as exc:
             issue = http_transport_issue(exc)
             result.update(issue=issue, error=str(exc))
             if issue == "certificate_untrusted":

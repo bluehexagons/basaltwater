@@ -430,15 +430,19 @@ user-facing handoff, include its path and require a client URL:
 basaltwater-web preview resolve --route gateway --port 8080 --client --path '/app/?view=details#summary' --json
 ```
 
-Resolution is read-only. It probes the loopback HTTP endpoint, finds a forward
-owned by the requesting account with the same host, port, and profile, and
-verifies that route's HTTPS endpoint with normal TLS validation. On success,
+Resolution is read-only. It looks for a forward owned by the requesting
+account with the same host, port, and profile. When one listener matches, it
+probes that HTTPS route with normal TLS validation and the gateway's forwarded
+request headers. With no matching listener and no explicit name, it checks the
+loopback HTTP endpoint before offering creation. On success,
 `navigation` contains the exact `{ "url": "https://..." }` argument for T3's
 `preview_navigate`. Supply the retained tab ID as well. `--path` defaults to
-`/`. The checks send its path and query to both endpoints. The returned URL
-also preserves the fragment for browser navigation. The result's `client_url`
-holds the verified candidate to share. Without `--client`, the resolver can
-succeed on a VM-only route and return `client_url: null`. Default output and
+`/`. The probe uses the requested path and query. The returned URL preserves
+the fragment for browser navigation. The result's `client_url` holds the
+verified candidate to share. A first-response redirect to loopback yields
+`forward_redirect_local` with `--client`. Without `--client`, a VM-only route
+or loopback redirect can return `navigation.url` with `client_url: null`.
+The probe checks the first response without following redirects. Default output and
 `--json` return the same result object. Use `forward url NAME` for URL-only output.
 
 If multiple listeners match, `forward_ambiguous` lists their names. Use
@@ -447,10 +451,15 @@ requested owner, upstream, and profile. `--client` considers only routes that
 permit client access. If all matching routes are VM-only, it reports
 `forward_host_only` without suggesting a new listener.
 
-If no matching route exists, `issue: forward_missing` includes literal
-`remediation_argv` arguments to allocate a managed listener, wait for upstream readiness, and
-retains the saved access policy. Run it within the requested preview scope and
-resolve again. The suggested name avoids replacing any existing forward.
+If no matching route exists, `forward_missing` includes literal
+`remediation_argv` arguments to wait for upstream readiness and create a managed
+listener under the saved access policy. Run it within the requested preview
+scope and resolve again. The command uses `--create-only`. It refuses a name
+reserved by another route or supervised preview, or an equivalent owned
+listener created since resolution. If it returns `forward_conflict`, resolve
+again. When resolution requires `--client`, the creation command also requires
+a client URL and aborts before applying changes if the saved policy only allows
+VM access.
 `--host ::1` selects IPv6 loopback; `--profile godot` requires the matching
 profile and verifies its cross-origin isolation headers.
 

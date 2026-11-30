@@ -268,6 +268,27 @@ class TestInfraWebForwarding(unittest.TestCase):
         self.assertEqual(result, 0)
         wait.assert_called_once_with("127.0.0.1", 3000, "/ready", 10.0)
 
+    def test_client_forward_rejects_saved_host_only_policy_before_apply(self) -> None:
+        policy = {**_policy(), "upstream_access_sources": {"3000": []}}
+        with (
+            patch.object(basaltwater_web, "_load_policy", return_value=policy),
+            patch.object(basaltwater_web, "_load_forwards", return_value=[]),
+            patch.object(basaltwater_web, "_load_previews", return_value=[]),
+            patch.object(basaltwater_web, "_requesting_username", return_value="agent"),
+            patch.object(basaltwater_web, "_port_available", return_value=True),
+            patch.object(basaltwater_web, "_wait_for_upstream") as wait,
+            patch.object(basaltwater_web, "_apply_forwards") as apply,
+            redirect_stdout(StringIO()) as output,
+        ):
+            status = basaltwater_web.main([
+                "forward", "add", "demo", "--to", "127.0.0.1:3000", "--wait", "30",
+                "--client", "--create-only", "--json",
+            ])
+        result = json.loads(output.getvalue())
+        self.assertEqual((status, result["issue"], result["effect"]), (1, "forward_host_only", "none"))
+        wait.assert_not_called()
+        apply.assert_not_called()
+
     def test_forward_prune_preserves_managed_preview_routes(self) -> None:
         route = {
             "listen": 8444,
@@ -299,18 +320,21 @@ class TestInfraWebForwarding(unittest.TestCase):
             "listen": 8444, "name": "protected", "owner": "agent", "profile": "general",
             "target_host": "127.0.0.1", "target_port": 3000,
         }
-        policy = {**_policy(), "ca_certificate": None, "route_access_sources": {"protected": []}}
-        with (
-            patch.object(basaltwater_web, "_load_policy", return_value=policy),
-            patch.object(basaltwater_web, "_load_forwards", return_value=[route]),
-            patch.object(basaltwater_web, "_load_previews", return_value=[]),
-            patch.object(basaltwater_web, "_tcp_ready", return_value=True),
-            redirect_stdout(StringIO()) as output,
-        ):
-            self.assertEqual(basaltwater_web.main(["forward", "list", "--json"]), 0)
-        result = json.loads(output.getvalue())["forwards"][0]
-        self.assertEqual(result["url"], "https://games.example:8444/")
-        self.assertIs(result["host_only"], True)
+        for access_policy in ({"route_access_sources": {"protected": []}}, {"access_sources": ["127.0.0.0/8", "::1"]}):
+            policy = {**_policy(), "ca_certificate": None, **access_policy}
+            with (
+                self.subTest(access_policy=access_policy),
+                patch.object(basaltwater_web, "_load_policy", return_value=policy),
+                patch.object(basaltwater_web, "_load_forwards", return_value=[route]),
+                patch.object(basaltwater_web, "_load_previews", return_value=[]),
+                patch.object(basaltwater_web, "_tcp_ready", return_value=True),
+                redirect_stdout(StringIO()) as output,
+            ):
+                self.assertEqual(basaltwater_web.main(["forward", "list", "--json"]), 0)
+                result = json.loads(output.getvalue())["forwards"][0]
+                self.assertEqual(result["url"], "https://games.example:8444/")
+                self.assertIs(result["host_only"], True)
+                self.assertIsNone(result["client_url"])
 
     def test_doctor_accepts_authenticated_forward_challenge(self) -> None:
         route = {
@@ -1067,6 +1091,7 @@ class TestPreviewResolution(unittest.TestCase):
         self.routes = self.enterContext(patch.object(
             basaltwater_web, "_load_forwards", return_value=[self.route],
         ))
+        self.previews = self.enterContext(patch.object(basaltwater_web, "_load_previews", return_value=[]))
         self.loopback = self.enterContext(patch.object(basaltwater_web, "open_loopback"))
         response = self.loopback.return_value.__enter__.return_value
         response.status = 200
@@ -1093,7 +1118,7 @@ class TestPreviewResolution(unittest.TestCase):
         self.assertEqual(result["upstream_url"], "http://127.0.0.1:8080/")
         self.assertEqual(result["network_origin"], "command_host")
         self.assertIsNone(result["remediation_argv"])
-        self.assertEqual(self.loopback.call_args.kwargs["timeout"], 3)
+        self.loopback.assert_not_called()
 
     def test_t3_environment_port_resolves_without_gateway_policy(self) -> None:
         with (
@@ -1131,8 +1156,32 @@ class TestPreviewResolution(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(result["navigation"], {"url": address + "#step-2"})
         self.assertEqual(result["client_url"], result["navigation"]["url"])
-        self.assertEqual(self.loopback.call_args.args[0].full_url, f"http://127.0.0.1:8080{path}")
+        self.loopback.assert_not_called()
         self.https.assert_called_once_with(address)
+
+    def test_gateway_probe_allows_apps_that_require_the_forwarded_host(self) -> None:
+        self.loopback.side_effect = urllib.error.HTTPError("http://127.0.0.1:8080/", 400, "Wrong host", {}, None)
+        status, result = self.resolve("--client")
+        self.assertEqual((status, result["client_url"]), (0, "https://games.example:8444/"))
+        self.loopback.assert_not_called()
+
+    def test_gateway_will_not_share_a_redirect_to_localhost(self) -> None:
+        for location in (
+            "https://localhost./sign-in", "http://127.1/sign-in", "http://[::ffff:127.0.0.1]/sign-in",
+            "//[::1]:8080/sign-in", "http://0.0.0.0/sign-in", "//%6cocalhost/sign-in",
+            r"\\localhost\sign-in", "https:////localhost/sign-in", "http:localhost/sign-in", "http:/127.1/sign-in",
+        ):
+            with self.subTest(location=location):
+                self.https.return_value = (302, {"location": location})
+                status, result = self.resolve("--client")
+                self.assertEqual((status, result["issue"]), (1, "forward_redirect_local"))
+                self.assertIsNone(result["client_url"])
+                self.assertIsNone(result["navigation"])
+        self.assertEqual(self.resolve()[0], 0)
+        self.assertIsNone(self.resolve()[1]["client_url"])
+        for location in ("/sign-in", "https:/localhost", "https://login.example/sign-in"):
+            self.https.return_value = (302, {"location": location})
+            self.assertEqual(self.resolve("--client")[0], 0)
 
     def test_missing_route_readiness_command_uses_same_path_without_fragment(self) -> None:
         self.routes.return_value = []
@@ -1140,6 +1189,7 @@ class TestPreviewResolution(unittest.TestCase):
         self.assertEqual((status, result["issue"]), (1, "forward_missing"))
         parsed = basaltwater_web._parser().parse_args(result["remediation_argv"][1:])
         self.assertEqual(parsed.health, "/health?check=1")
+        self.assertEqual(self.loopback.call_args.args[0].full_url, "http://127.0.0.1:8080/health?check=1")
 
     def test_duplicate_listeners_require_a_name_or_an_unambiguous_client_route(self) -> None:
         self.routes.return_value = [self.route, {**self.route, "name": "other-route", "listen": 8445}]
@@ -1188,8 +1238,35 @@ class TestPreviewResolution(unittest.TestCase):
             {**self.route, "name": "preview-agent-8080", "owner": "other"},
             {**self.route, "name": "preview-agent-8080-2", "target_port": 8081},
         ]
+        self.previews.return_value = [{"name": "preview-agent-8080-3"}]
         _, result = self.resolve()
-        self.assertEqual(result["remediation_argv"][:4], ["basaltwater-web", "forward", "add", "preview-agent-8080-3"])
+        self.assertEqual(result["remediation_argv"][:4], ["basaltwater-web", "forward", "add", "preview-agent-8080-4"])
+
+    def test_stale_remediation_cannot_replace_or_duplicate_routes(self) -> None:
+        self.routes.return_value = []
+        _, result = self.resolve("--client")
+        command = result["remediation_argv"]
+        self.assertIn("--client", command)
+        self.assertIn("--create-only", command)
+        with (
+            patch.object(basaltwater_web.os, "geteuid", return_value=0),
+            patch.object(basaltwater_web, "_gateway_lock", side_effect=nullcontext) as lock,
+            patch.object(basaltwater_web, "_wait_for_upstream") as wait,
+        ):
+            for routes, previews in (
+                ([{**self.route, "name": command[3], "target_port": 8081}], []),
+                ([self.route], []),
+                ([], [{"name": command[3]}]),
+            ):
+                with self.subTest(routes=routes, previews=previews), redirect_stdout(StringIO()) as output:
+                    self.routes.return_value = routes
+                    self.previews.return_value = previews
+                    status = basaltwater_web.main(command[1:])
+                    failure = json.loads(output.getvalue())
+                    self.assertEqual((status, failure["issue"], failure["effect"]), (1, "forward_conflict", "none"))
+        self.assertEqual(lock.call_count, 3)
+        wait.assert_not_called()
+        self.apply.assert_not_called()
 
     def test_ipv6_route_and_command_use_bracketed_upstream(self) -> None:
         self.routes.return_value = []
@@ -1210,6 +1287,7 @@ class TestPreviewResolution(unittest.TestCase):
                 (OSError("no route"), "transport_failure"),
             ):
                 with self.subTest(component=component, error=expected):
+                    self.routes.return_value = [self.route] if component == "gateway" else []
                     self.loopback.side_effect = None
                     self.https.side_effect = None
                     failure = urllib.error.URLError(error)
@@ -1235,6 +1313,7 @@ class TestPreviewResolution(unittest.TestCase):
         self.assertIn("basaltwater-web ca", result["remediation"])
 
     def test_upstream_http_error_does_not_suggest_exposure(self) -> None:
+        self.routes.return_value = []
         self.loopback.side_effect = urllib.error.HTTPError(
             "http://127.0.0.1:8080/", 503, "Unavailable", {}, None,
         )

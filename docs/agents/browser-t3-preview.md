@@ -106,10 +106,11 @@ development site when available. For a VM loopback service that needs a
 forward, resolve the gateway route:
 
 ```bash
-basaltwater-web preview resolve --route gateway --port 8080 --json
+basaltwater-web preview resolve --route gateway --port 8080 --client --path '/app/' --json
 ```
 
-Open the returned `navigation.url` in the desktop browser, using
+Supply the path needed for review or omit `--path` for `/`. Share the returned
+`client_url`. Open it in the desktop browser, using
 `preview_navigate` only when its tools support that runtime. If `issue` is
 `forward_missing`, run the returned `remediation_argv` as literal arguments when
 client-visible preview is in scope, then resolve again. The read-only resolver
@@ -117,7 +118,7 @@ checks owned HTTPS forwards without changing bindings or access policy.
 Failures identify the upstream or gateway, distinguish refused connections,
 timeouts, HTTP errors and certificate failures, and include recovery advice.
 Use `--host ::1` for IPv6 or `--profile godot` for cross-origin isolation.
-See [preview resolution](../services/internal-web.md#forward-an-existing-loopback-service).
+See [preview resolution](../services/internal-web-publishing.md#forward-an-existing-loopback-service).
 VM-side success does not verify the client's network or certificate trust.
 
 An internal gateway URL can pass VM checks yet fail on a desktop with no LAN

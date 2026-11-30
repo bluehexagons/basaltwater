@@ -65,12 +65,15 @@ development site when available. For an existing loopback service that
 needs a forward, resolve its development port:
 
 ```bash
-basaltwater-web preview resolve --route gateway --port PORT --json
+basaltwater-web preview resolve --route gateway --port PORT --client --path '/app/' --json
 ```
 
-Use the returned `navigation.url`. For `forward_missing`, execute the
-returned `remediation_argv` as literal arguments when client-visible access is within scope, then resolve
+Substitute the path needed for review or omit `--path` for `/`. Share the
+returned `client_url`. For `forward_missing`, execute `remediation_argv` as
+literal arguments when client-visible access is within scope, then resolve
 again. Add `--host ::1` for IPv6 or `--profile godot` for threaded Godot.
+On older gateways, inspect `forward list --json` for `host_only` and verify
+the exact HTTPS page and any redirect before sharing it.
 The resolver is read-only and reports `component`, `issue`, and
 `remediation`. Report an unprovisioned gateway if that route needs the CLI
 and it is absent. Keep loopback bindings and saved access policy intact.
