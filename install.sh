@@ -563,7 +563,27 @@ inspect_source_file() {
                 }
             }
         }
-        function finish_stanza(disable, lines, count, i) {
+        function print_without_cdrom(uris, words, count, i, kept, lines, replacing, line, separator) {
+            count=split(trim(uris), words, /[[:space:]]+/)
+            for (i=1; i<=count; i++)
+                if (words[i] ~ /:/ && tolower(words[i]) !~ /^cdrom:/)
+                    kept=kept (kept == "" ? "" : " ") words[i]
+            count=split(stanza, lines, "\n")
+            for (i=1; i<count; i++) {
+                line=lines[i]
+                if (line ~ /^[[:space:]]*#/) print line
+                else if (kept == "") print "# Disabled by basaltwater: " line
+                else if (line ~ /^[[:space:]]/) {
+                    if (!replacing) print line
+                } else {
+                    separator=index(line, ":")
+                    replacing=separator && tolower(trim(substr(line, 1, separator-1))) == "uris"
+                    if (replacing) print substr(line, 1, separator) " " kept
+                    else print line
+                }
+            }
+        }
+        function finish_stanza(disable, i) {
             disable=0
             if (tolower(trim(fields["enabled"])) !~ /^(no|false|without|off|disable|[+-]?(0+|0x0+))$/) {
                 if (action == "coverage") {
@@ -574,10 +594,8 @@ inspect_source_file() {
             }
             if (disable) cdrom=1
             if (action == "disable-cdrom") {
-                if (disable) {
-                    count=split(stanza, lines, "\n")
-                    for (i=1; i<count; i++) print "# Disabled by basaltwater: " lines[i]
-                } else printf "%s", stanza
+                if (disable) print_without_cdrom(fields["uris"])
+                else printf "%s", stanza
             }
             for (i in fields) delete fields[i]
             stanza=""

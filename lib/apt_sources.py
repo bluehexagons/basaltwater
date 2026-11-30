@@ -9,6 +9,7 @@ import shutil
 import stat
 import tempfile
 from dataclasses import dataclass, replace
+from itertools import groupby
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -184,6 +185,24 @@ def _deb822_fields(stanza: list[str]) -> dict[str, list[str]]:
 def _deb822_enabled(fields: dict[str, list[str]]) -> bool:
     value = " ".join(fields.get("enabled", [])).lower()
     return _DISABLED_DEB822_VALUE.fullmatch(value) is None
+
+
+def _replace_deb822_fields(stanza: list[str], replacements: dict[str, list[str]]) -> list[str]:
+    """Rewrite selected fields, including continuations, while retaining other lines."""
+    output: list[str] = []
+    replacing = False
+    for line in stanza:
+        if line.lstrip().startswith("#"):
+            output.append(line)
+        elif line[0].isspace():
+            if not replacing:
+                output.append(line)
+        else:
+            key, separator, _ = line.partition(":")
+            values = replacements.get(key.strip().lower()) if separator else None
+            replacing = values is not None
+            output.append(line if values is None else f"{key}: {' '.join(values)}\n")
+    return output
 
 
 def _parse_deb822_stanza(stanza: list[str], path: str) -> list[AptSourceEntry]:
@@ -397,8 +416,31 @@ def debian_security_source() -> str | None:
     )
 
 
+def _without_stale_deb822_entries(stanza: list[str], path: str, codename: str) -> list[str]:
+    entries = _parse_deb822_stanza(stanza, path)
+    retained = [entry for entry in entries if not _is_stale_official_entry(entry, codename)]
+    if len(retained) == len(entries):
+        return stanza
+    if not retained:
+        return _comment_lines(stanza)
+
+    # APT applies every suite to every URI in a stanza. Split adjacent URIs
+    # only where their retained suites differ, preserving repository order.
+    suites_by_uri: dict[str, list[str]] = {}
+    for entry in retained:
+        suites_by_uri.setdefault(entry.uri, []).append(entry.suite)
+    output: list[str] = []
+    for suites, group in groupby(suites_by_uri.items(), key=lambda item: item[1]):
+        if output:
+            output[-1] = output[-1].rstrip("\n") + "\n"
+            output.append("\n")
+        uris = [uri for uri, _ in group]
+        output.extend(_replace_deb822_fields(stanza, {"uris": uris, "suites": suites}))
+    return output
+
+
 def _disable_stale_official_sources(apt_dir: str, codename: str) -> list[str]:
-    """Comment active official Debian entries for older or alias suites."""
+    """Disable active official Debian entries for older or alias suites."""
 
     changed_paths: list[str] = []
     for path in _source_files(apt_dir):
@@ -426,12 +468,9 @@ def _disable_stale_official_sources(apt_dir: str, codename: str) -> list[str]:
             output: list[str] = []
             changed = False
             for stanza in _deb822_stanzas(content):
-                entries = _parse_deb822_stanza(stanza, path)
-                if any(_is_stale_official_entry(entry, codename) for entry in entries):
-                    output.extend(_comment_lines(stanza))
-                    changed = True
-                else:
-                    output.extend(stanza)
+                replacement = _without_stale_deb822_entries(stanza, path, codename)
+                changed |= replacement != stanza
+                output.extend(replacement)
                 output.append("\n")
             new_content = "".join(output)
         else:
@@ -484,7 +523,7 @@ def _comment_lines(lines: list[str]) -> list[str]:
 
 
 def _disable_cdrom_sources(apt_dir: str) -> list[str]:
-    """Comment active CD-ROM source entries and return changed file paths."""
+    """Disable active CD-ROM source entries and return changed file paths."""
 
     changed_paths: list[str] = []
     for path in _source_files(apt_dir):
@@ -496,14 +535,16 @@ def _disable_cdrom_sources(apt_dir: str) -> list[str]:
             changed = False
             for stanza in _deb822_stanzas(content):
                 fields = _deb822_fields(stanza)
+                uris = fields.get("uris", [])
                 has_active_cdrom = (
                     _deb822_enabled(fields)
                     and any(source_type.lower() in {"deb", "deb-src"}
                             for source_type in fields.get("types", []))
-                    and any(_is_cdrom_uri(uri) for uri in fields.get("uris", []))
+                    and any(_is_cdrom_uri(uri) for uri in uris)
                 )
                 if has_active_cdrom:
-                    output.extend(_comment_lines(stanza))
+                    kept = [uri for uri in uris if ":" in uri and not _is_cdrom_uri(uri)]
+                    output.extend(_replace_deb822_fields(stanza, {"uris": kept}) if kept else _comment_lines(stanza))
                     changed = True
                 else:
                     output.extend(stanza)
@@ -673,7 +714,7 @@ def ensure_debian_package_sources(
 
     if status.cdrom_sources:
         raise RuntimeError(
-            "Active CD-ROM-only APT sources remain in: "
+            "Active CD-ROM APT sources remain in: "
             + ", ".join(status.cdrom_sources)
         )
     if not status.has_official_base or not status.has_official_security:
@@ -682,7 +723,7 @@ def ensure_debian_package_sources(
         )
 
     if disabled_paths:
-        print("  ✓ Disabled CD-ROM-only APT sources")
+        print("  ✓ Disabled CD-ROM APT sources")
     if stale_paths:
         print("  ✓ Disabled stale official Debian APT sources")
     if removed_redundant_managed_source:

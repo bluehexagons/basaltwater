@@ -339,9 +339,40 @@ class TestAptSources(unittest.TestCase):
             self.assertFalse(status.cdrom_sources)
             with open(sources_path, encoding="utf-8") as file_obj:
                 content = file_obj.read()
-            self.assertIn("# Disabled by basaltwater:  cdrom:[Debian]/", content)
+            self.assertNotIn("cdrom:", content)
+            self.assertIn("URIs: https://deb.debian.org/debian", content)
+            self.assertIn(" cdrom:[Debian]/", Path(sources_path + ".basaltwater.bak").read_text())
         finally:
             shutil.rmtree(root)
+
+    def test_stale_suite_cleanup_keeps_other_uri_and_suite_pairs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sources = Path(directory) / "sources.list.d"
+            sources.mkdir()
+            source = sources / "mixed.sources"
+            original = (
+                "Types: deb deb-src\nURIs: https://deb.debian.org/debian\n"
+                " https://packages.example.test/repo\nSuites: bookworm\n trixie\n"
+                "Components: main non-free-firmware\nSigned-By: /usr/share/keyrings/example.gpg\n"
+            )
+            source.write_text(original)
+            self.assertEqual(_disable_stale_official_sources(directory, "trixie"), [str(source)])
+            self.assertEqual(
+                [(entry.uri, entry.suite) for entry in parse_apt_sources(directory)],
+                [
+                    ("https://deb.debian.org/debian", "trixie"),
+                    ("https://packages.example.test/repo", "bookworm"),
+                    ("https://packages.example.test/repo", "trixie"),
+                ],
+            )
+            updated = source.read_text()
+            for stanza in updated.strip().split("\n\n"):
+                self.assertIn("Types: deb deb-src\n", stanza)
+                self.assertIn("Components: main non-free-firmware\n", stanza)
+                self.assertIn("Signed-By: /usr/share/keyrings/example.gpg", stanza)
+            self.assertEqual(source.with_suffix(".sources.basaltwater.bak").read_text(), original)
+            self.assertEqual(_disable_stale_official_sources(directory, "trixie"), [])
+            self.assertEqual(source.read_text(), updated)
 
     def test_removes_redundant_managed_source_when_official_sources_exist(self):
         root, apt_dir = self._layout(

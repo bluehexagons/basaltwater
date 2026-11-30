@@ -295,6 +295,29 @@ class InstallerBootstrapSourcesTests(unittest.TestCase):
                 self.assertFalse(Path(str(source) + ".basaltwater.bak").exists())
                 self.assert_covered()
 
+    def test_cdrom_cleanup_keeps_other_uris_in_the_same_stanza(self) -> None:
+        source = self.sources / "debian.sources"
+        original = (
+            "Types: deb deb-src\nURIs: cdrom:[Debian%20Disc]/ https://deb.debian.org/debian\n"
+            "# Keep this comment\n https://packages.example.test/repo\n"
+            " cdrom:[Another]/\nSuites: trixie\nComponents: main\n"
+            "Signed-By: /usr/share/keyrings/example.gpg\n"
+        )
+        source.write_text(original)
+        self.repair()
+        repaired = source.read_text()
+        self.assertEqual(
+            repaired,
+            "Types: deb deb-src\nURIs: https://deb.debian.org/debian https://packages.example.test/repo\n"
+            "# Keep this comment\nSuites: trixie\nComponents: main\n"
+            "Signed-By: /usr/share/keyrings/example.gpg\n",
+        )
+        self.assertEqual(source.with_suffix(".sources.basaltwater.bak").read_text(), original)
+        self.assertNotIn("Suites: trixie trixie-updates", self.managed.read_text())
+        self.assert_covered()
+        self.repair()
+        self.assertEqual(source.read_text(), repaired)
+
     def test_source_only_cdrom_entries_are_disabled(self) -> None:
         for filename, original in (
             (

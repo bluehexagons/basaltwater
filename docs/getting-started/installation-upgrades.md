@@ -142,7 +142,7 @@ Remote setup profiles and target-side package operations remain Debian-oriented.
 ## Debian package sources
 
 The installer and setup need network access to APT. On Debian, they check the
-release codename and archive keyring, disable active CD-ROM-only entries, and
+release codename and archive keyring, disable active CD-ROM entries, and
 ensure the current release uses the official mirrors:
 
 - `https://deb.debian.org/debian` for the base and updates suites;
@@ -163,8 +163,10 @@ filenames containing spaces, and leave disabled deb822 stanzas untouched.
 The installer and setup recognize plain `mirror+file` lists under
 `/etc/apt/mirrors/` that name a single official Debian URL. When bootstrap uses
 a local mirror list, setup handles removal of any existing fallback after
-checking its suites and components. CD-ROM cleanup affects only its active
-entry. Other stanzas in the same source file are retained.
+checking its suites and components. CD-ROM cleanup keeps other URIs in a
+mixed deb822 stanza. When setup removes an old official Debian suite from a
+stanza, it keeps the current Debian suites and any third-party URI and suite
+combinations, along with their source options.
 
 The installer and setup print APT progress directly. Setup package operations
 wait up to five minutes while another package operation releases the APT lock,
