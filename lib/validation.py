@@ -2849,3 +2849,7 @@ def _validate_rdp_network_policy(config: Any) -> None:
     idle_timeout = getattr(config, "rdp_idle_timeout", 0)
     if type(idle_timeout) is not int or idle_timeout < 0:
         raise ValueError("--rdp-idle-timeout must be a non-negative integer")
+    # xorgxrdp converts seconds to signed 32-bit milliseconds for the Xorg timer.
+    max_idle_seconds = (2**31 - 1) // 1000
+    if idle_timeout > max_idle_seconds:
+        raise ValueError(f"--rdp-idle-timeout cannot exceed {max_idle_seconds} seconds")

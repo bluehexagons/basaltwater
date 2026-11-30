@@ -213,22 +213,29 @@ class TestValidateRdpSettings(unittest.TestCase):
             system_type="workstation_dev",
             enable_rdp=True,
             password="correct-horse-battery-staple",
-            rdp_idle_timeout=14400,
         )
 
-        validate_rdp_settings(config)
+        for seconds in (0, 14_400, 2_147_483):
+            with self.subTest(seconds=seconds):
+                config.rdp_idle_timeout = seconds
+                validate_rdp_settings(config)
 
     def test_rdp_rejects_unsafe_session_limits(self) -> None:
-        negative_idle = SetupConfig(
+        config = SetupConfig(
             host="agent-vm",
             username="agent",
             system_type="workstation_dev",
             enable_rdp=True,
             password="correct-horse-battery-staple",
-            rdp_idle_timeout=-1,
         )
-        with self.assertRaisesRegex(ValueError, "non-negative integer"):
-            validate_rdp_settings(negative_idle)
+        for seconds, error in (
+            (-1, "non-negative integer"),
+            (2_147_484, "cannot exceed 2147483 seconds"),
+            (4_294_968, "cannot exceed 2147483 seconds"),
+        ):
+            with self.subTest(seconds=seconds), self.assertRaisesRegex(ValueError, error):
+                config.rdp_idle_timeout = seconds
+                validate_rdp_settings(config)
 
 
 

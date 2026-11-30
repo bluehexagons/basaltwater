@@ -84,5 +84,8 @@ FUSE mount on the desktop host.
 
 Session-count and disconnect-cleanup flags are removed. Old saved values are
 migrated to the fixed policy, with warnings for nondefault behavior changes.
-Idle timeout only disconnects a viewer. Logout ends desktop applications;
-keep independent long-running work in SSH, tmux, or supervised agent services.
+The viewer's keyboard and pointer input reset its idle timer. Agent input in the
+shared desktop leaves the viewer's timer running. A viewer can reconnect to the
+same desktop and applications after an idle disconnect. Logout ends desktop
+applications. Keep independent long-running work in SSH, tmux, or supervised
+agent services.

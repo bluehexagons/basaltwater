@@ -29,7 +29,7 @@ The target-address inference and server-service scope below apply to Debian.
 | `--rdp-clipboard` / `--no-rdp-clipboard` | Control clipboard redirection; enabled by default |
 | `--rdp-drive-redirection` / `--no-rdp-drive-redirection` | Control drive, printer, and device redirection; disabled by default |
 | `--rdp-audio` / `--no-rdp-audio` | Control audio redirection; disabled by default |
-| `--rdp-idle-timeout SECONDS` | Disconnect an idle session after this interval; 0 disables |
+| `--rdp-idle-timeout SECONDS` | Disconnect the RDP viewer after that many seconds without keyboard or pointer input. Accepts 0 through 2,147,483. Zero disables the timer. |
 | `--desktop [xfce\|i3\|cinnamon\|lxqt]` | Configure one shared XRDP desktop; explicitly enables desktop capability on headless profiles |
 | `--kiosk {web,cli}` / `--no-kiosk` | On `server_proxmox` only, enable the local browser kiosk in web or CLI startup mode, or disable its managed session; mutually exclusive |
 | `--kiosk-url URL` | On `server_proxmox` only, set the kiosk's direct HTTP(S) homepage; must not contain credentials, whitespace, or control characters |
