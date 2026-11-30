@@ -26,6 +26,7 @@ def _make_config(**kwargs) -> SetupConfig:
 def _make_setup_args() -> MagicMock:
     """Create parsed-argument mocks with the real parser's relevant defaults."""
     args = MagicMock()
+    args.workspace = None
     args.browser = None
     args.browsers = None
     args.install_jupyterlab = None
@@ -53,6 +54,10 @@ def _make_setup_args() -> MagicMock:
 
 class TestSetupMainTimingPersistence(unittest.TestCase):
     """Verify setup_main always saves last_start_time/end_time/success."""
+
+    def setUp(self):
+        workspace = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"BASALTWATER_WORKSPACE": workspace}))
 
     def test_remote_setup_records_generated_access_details(self):
         from lib import setup_common

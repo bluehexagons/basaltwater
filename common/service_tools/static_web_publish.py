@@ -32,6 +32,7 @@ from lib.static_publication import (
     RECEIPT_FILE,
     RESERVED_FILES,
     ReceiptLimitError,
+    artifact_hashes,
     read_receipt,
     source_state,
     verify_receipt,
@@ -211,19 +212,27 @@ def _resolve_output(project_dir: str, value: str | None) -> str:
     return output_dir
 
 
-def _validate_output_tree(output_dir: str) -> None:
+def _validate_output_tree(output_dir: str, *, published: bool = False) -> None:
     def scan_failed(error: OSError) -> None:
         raise RuntimeError(f"Could not validate static output: {error.filename}") from error
 
     for current_dir, directory_names, file_names in os.walk(output_dir, onerror=scan_failed):
         if os.path.islink(current_dir):
             raise ValueError(f"Static output contains a symlink: {current_dir}")
+        if published and stat.S_IMODE(os.stat(current_dir).st_mode) != 0o755:
+            raise ValueError(f"Unexpected publication directory mode: {current_dir}")
         for name in [*directory_names, *file_names]:
             path = os.path.join(current_dir, name)
             if os.path.islink(path):
                 raise ValueError(f"Static output contains a symlink: {path}")
             if not os.path.isdir(path) and not os.path.isfile(path):
                 raise ValueError(f"Static output contains an unsupported file: {path}")
+        if published:
+            for name in file_names:
+                path = os.path.join(current_dir, name)
+                mode = 0o600 if current_dir == output_dir and name == RECEIPT_FILE else 0o644
+                if stat.S_IMODE(os.stat(path).st_mode) != mode:
+                    raise ValueError(f"Unexpected publication file mode: {path}")
 
 
 def _make_tree_readable(root: str) -> None:
@@ -398,6 +407,50 @@ def _publication_time() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def _unchanged_publication(
+    destination: str, output_dir: str, project: str, metadata: dict[str, object],
+    *, godot: bool, precompress: bool,
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]] | None:
+    """Reuse an owned snapshot only when its recorded inputs and bytes agree."""
+    try:
+        existing = _metadata(destination)
+        if any(existing.get(key) != value for key, value in metadata.items()):
+            return None
+        receipt = read_receipt(destination)
+        if (receipt["output"] != metadata["output"] or receipt["build_performed"] is not False
+                or receipt["published_at"] != existing.get("published_at")
+                or receipt["source"] != source_state(project)):
+            return None
+        _validate_output_tree(destination, published=True)
+        output = artifact_hashes(output_dir)
+        generated = sorted(path + ".gz" for path in output if path.endswith((".wasm", ".pck"))) if (
+            godot and precompress
+        ) else []
+        godot_result = {}
+        profile_file = Path(destination, GODOT_PROFILE_FILE)
+        if godot:
+            if (profile_file.read_text(encoding="utf-8") != "godot\n"
+                    or existing.get("precompressed") != generated):
+                return None
+            godot_result = {key: existing[key] for key in (
+                "artifact_count", "artifact_bytes", "compressed_artifact_count",
+                "compressed_artifact_bytes", "precompressed",
+            )}
+        elif profile_file.exists():
+            return None
+        expected = receipt["artifacts"]
+        if not all(path in expected for path in generated):
+            return None
+        if {key: value for key, value in output.items() if key not in generated} != {
+            key: value for key, value in expected.items() if key not in generated
+        } or artifact_hashes(destination) != expected:
+            return None
+        return existing, receipt, godot_result
+    except (KeyError, OSError, ValueError, RuntimeError):
+        # A stale, legacy or damaged publication can be replaced normally.
+        return None
+
+
 def publish(args: argparse.Namespace) -> dict[str, object]:
     """Build and publish one site, returning its structured publication record."""
 
@@ -459,78 +512,86 @@ def publish(args: argparse.Namespace) -> dict[str, object]:
         if not godot or args.no_build:
             output_dir = _resolve_output(project_dir, args.output)
             _validate_publication_files(output_dir, godot)
-        staging_dir = tempfile.mkdtemp(prefix=f".{site}-", dir=user_root)
-        try:
-            output = None
-            if output_dir is None:
-                godot_web_publish.export_site(args, project_dir, staging_dir)
-            else:
-                shutil.copytree(output_dir, staging_dir, dirs_exist_ok=True, symlinks=True)
-                output = os.path.relpath(output_dir, project_dir)
-            _validate_publication_files(staging_dir, godot)
-            published_at = _publication_time()
-            url = published_url(account.pw_name, site)
-            metadata: dict[str, object] = {
-                "output": output,
-                "profile": args.profile,
-                "published_at": published_at,
-                "site": site,
-                "title": title,
-                "url": url,
-            }
-            godot_result = {}
             if godot:
-                if args.no_build:
-                    validate_godot_export(staging_dir, staging_dir)
-                else:
-                    validate_godot_web_entrypoint(Path(staging_dir))
-                godot_result = godot_web_publish.prepare_site(
-                    staging_dir, precompress=not args.no_precompress,
-                )
-                metadata.update(godot_result, preset=None if args.no_build else args.preset or "Web",
-                                debug=None if args.no_build else args.debug, replaced=replaced)
-                _write_godot_profile(staging_dir)
-            write_json_atomic(os.path.join(staging_dir, METADATA_FILE), metadata, mode=0o644)
-            receipt = write_receipt(
-                staging_dir, project_dir, output=output, published_at=published_at,
-                built=not args.no_build, source_before_build=source_before_build,
+                validate_godot_export(output_dir, output_dir)
+        output = os.path.relpath(output_dir, project_dir) if output_dir is not None else None
+        url = published_url(account.pw_name, site)
+        metadata: dict[str, object] = {
+            "output": output,
+            "profile": args.profile,
+            "site": site,
+            "title": title,
+            "url": url,
+        }
+        unchanged = None
+        if replaced and args.no_build and output_dir is not None:
+            unchanged = _unchanged_publication(
+                destination_dir, output_dir, project_dir, metadata,
+                godot=godot, precompress=not args.no_precompress,
             )
-            _make_tree_readable(staging_dir)
-            _replace_site(staging_dir, destination_dir)
-            try:
-                write_user_catalog(user_root, account.pw_name)
-            except (OSError, RuntimeError, ValueError) as exc:
-                if not verify:
-                    raise
-                catalog_error = str(exc)
-            if verify:
-                if not url:
-                    verification = {
-                        "ok": False, "issue": "publication_url_unavailable",
-                        "remediation": "Configure the internal-web base URL, then run site verify.",
-                    }
+        if unchanged is not None:
+            metadata, receipt, godot_result = unchanged
+        else:
+            published_at = _publication_time()
+            metadata["published_at"] = published_at
+            godot_result = {}
+            with tempfile.TemporaryDirectory(prefix=f".{site}-", dir=user_root) as staging_dir:
+                if output_dir is None:
+                    godot_web_publish.export_site(args, project_dir, staging_dir)
                 else:
-                    try:
-                        # Hold the same lock so the verifier reads the snapshot just activated.
-                        verification = verify_receipt(
-                            destination_dir, url=url, local_output=output_dir, project=project_dir,
-                            timeout=verify_timeout, generated_gzip=tuple(godot_result.get("precompressed", [])),
-                        )
-                    except (OSError, ValueError, RuntimeError) as exc:
-                        verification = {
-                            "ok": False, "issue": "verification_failed", "error": str(exc),
-                            "remediation": "Inspect the publication and run site verify.",
-                        }
-                verification.setdefault("source", receipt["source"])
-                verification.setdefault("build_performed", receipt["build_performed"])
-        finally:
-            shutil.rmtree(staging_dir, ignore_errors=True)
+                    shutil.copytree(output_dir, staging_dir, dirs_exist_ok=True, symlinks=True)
+                _validate_publication_files(staging_dir, godot)
+                if godot:
+                    if args.no_build:
+                        validate_godot_export(staging_dir, staging_dir)
+                    else:
+                        validate_godot_web_entrypoint(Path(staging_dir))
+                    godot_result = godot_web_publish.prepare_site(
+                        staging_dir, precompress=not args.no_precompress,
+                    )
+                    metadata.update(godot_result, preset=None if args.no_build else args.preset or "Web",
+                                    debug=None if args.no_build else args.debug, replaced=replaced)
+                    _write_godot_profile(staging_dir)
+                write_json_atomic(os.path.join(staging_dir, METADATA_FILE), metadata, mode=0o644)
+                receipt = write_receipt(
+                    staging_dir, project_dir, output=output, published_at=published_at,
+                    built=not args.no_build, source_before_build=source_before_build,
+                )
+                _make_tree_readable(staging_dir)
+                _replace_site(staging_dir, destination_dir)
+        try:
+            write_user_catalog(user_root, account.pw_name)
+        except (OSError, RuntimeError, ValueError) as exc:
+            if not verify:
+                raise
+            catalog_error = str(exc)
+        if verify:
+            if not url:
+                verification = {
+                    "ok": False, "issue": "publication_url_unavailable",
+                    "remediation": "Configure the internal-web base URL, then run site verify.",
+                }
+            else:
+                try:
+                    # Verify under the lock against the selected snapshot.
+                    verification = verify_receipt(
+                        destination_dir, url=url, local_output=output_dir, project=project_dir,
+                        timeout=verify_timeout, generated_gzip=tuple(godot_result.get("precompressed", [])),
+                    )
+                except (OSError, ValueError, RuntimeError) as exc:
+                    verification = {
+                        "ok": False, "issue": "verification_failed", "error": str(exc),
+                        "remediation": "Inspect the publication and run site verify.",
+                    }
+            verification.setdefault("source", receipt["source"])
+            verification.setdefault("build_performed", receipt["build_performed"])
     result = {
         "metadata": metadata,
         "ok": True,
         "site": site,
         "url": url or destination_dir,
-        "replaced": replaced,
+        "replaced": replaced and unchanged is None,
+        "unchanged": unchanged is not None,
         "elapsed_seconds": round(time.monotonic() - started_at, 3),
         **godot_result,
     }
@@ -544,11 +605,15 @@ def publish(args: argparse.Namespace) -> dict[str, object]:
 def print_publish_result(result: dict[str, object], *, as_json: bool) -> None:
     if as_json:
         if not result["ok"]:
-            result = {**result, "stage": "verification", "effect": "applied"}
+            result = {**result, "stage": "verification",
+                      "effect": "none" if result.get("unchanged") else "applied"}
         write_result(from_report(result, ok=bool(result["ok"]), issue="publication_unverified",
-                                 error="Site was published but verification failed. Inspect the publication receipt."))
+                                 error="Site verification failed. Inspect the publication receipt."))
         return
-    print(f"Published {result['site']} to {result['url']}")
+    if result.get("unchanged"):
+        print(f"Kept unchanged publication {result['site']} at {result['url']}")
+    else:
+        print(f"Published {result['site']} to {result['url']}")
     if "catalog_error" in result:
         print(f"Catalog update failed ({result['catalog_error']})")
     verification = result.get("verification")

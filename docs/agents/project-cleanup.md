@@ -104,6 +104,12 @@ custom path). It never executes policy commands or accepts arbitrary path target
 Read-only `storage project` inspection includes the concrete preview/apply argv.
 The policy belongs to the project, so review it before granting cleanup access.
 
+For scheduled or repeated cleanup, select a named generated rule for an exact
+checkout. Run its preview first and schedule apply only for a reviewed rule
+in a build-idle window. Keep temporary maker output or interrupted build
+staging in dedicated directories so the rule can leave release packages,
+active publication sources and review evidence outside its targets.
+
 This repository's [policy](../../.basaltwater/cleanup.json) selects only root
 `build/`, `dist/` and `htmlcov/`. The [shared remover](../../lib/agent_generated_cleanup.py)
 checks every selected directory before deleting any: bounded inventory, Git,

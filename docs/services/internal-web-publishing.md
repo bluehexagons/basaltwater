@@ -98,6 +98,11 @@ automatic dependency installation but still runs the build. Static output must
 contain `index.html`, remain inside the project, and contain no symbolic links
 or special files. An unreadable output directory or other scan error stops
 publication before activation and leaves the previous site intact.
+Repeating a `--no-build` publication reuses the active snapshot when its
+receipt, source revision, options, and artifact hashes match the existing
+output. This also applies to prebuilt Godot exports. The command skips staging
+and keeps the original publication time, reports `unchanged: true` in JSON,
+and still checks HTTPS when requested with `--verify`.
 `--build-script NAME` selects an existing package script; it defaults to `build`.
 Projects can keep separate web and desktop commands such as `build:web` without
 adding aliases for the gateway.

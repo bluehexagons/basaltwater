@@ -43,9 +43,8 @@ def _args(project: str, **overrides: object) -> argparse.Namespace:
 
 class TestStaticWebPublish(unittest.TestCase):
     def setUp(self) -> None:
-        source = patch("lib.static_publication.source_state", return_value={"commit": "a" * 40, "dirty": False})
-        source.start()
-        self.addCleanup(source.stop)
+        for module in (static_publication, static_web_publish):
+            self.enterContext(patch.object(module, "source_state", return_value={"commit": "a" * 40, "dirty": False}))
         self.https_worker = self.enterContext(patch.object(
             static_publication, "run_streamed", side_effect=self._run_https_worker,
         ))
@@ -122,13 +121,19 @@ class TestStaticWebPublish(unittest.TestCase):
                     self.assertEqual(status, expected_status, stdout.getvalue())
                     return json.loads(stdout.getvalue())
 
-                result = invoke(
+                publish_args = (
                     "publish", "site", "demo", "--profile", "godot", "--project",
                     str(output.parent), "--no-build", "--output", "web",
                 )
+                result = invoke(*publish_args)
                 self.assertEqual(result["url"], "https://vm.test:8443/sites/agent/demo/")
                 self.assertEqual(result["metadata"]["profile"], "godot")
                 self.assertEqual(result["precompressed"], ["index.pck.gz", "index.wasm.gz"])
+                with patch.object(static_web_publish.tempfile, "mkdtemp", side_effect=AssertionError("staging allocated")):
+                    repeated = invoke(*publish_args)
+                self.assertTrue(repeated["unchanged"])
+                self.assertFalse(repeated["replaced"])
+                self.assertEqual(repeated["metadata"], result["metadata"])
                 self.assertEqual(invoke("site", "list")["sites"][0]["profile"], "godot")
                 verify_args = ("site", "verify", "demo", "--local-only",
                                "--project", str(output.parent))
@@ -143,6 +148,10 @@ class TestStaticWebPublish(unittest.TestCase):
                 (user_sites / "demo" / "index.wasm.gz").write_bytes(b"damaged gzip")
                 mismatch = invoke(*verify_args, expected_status=1)
                 self.assertEqual([issue["component"] for issue in mismatch["issues"]], ["publication"])
+                self.assertTrue(invoke(*publish_args)["replaced"])
+                self.assertTrue(invoke(*verify_args)["ok"])
+                self.assertTrue(invoke(*publish_args, "--no-precompress")["replaced"])
+                self.assertFalse((user_sites / "demo" / "index.wasm.gz").exists())
                 self.assertTrue(invoke("site", "remove", "demo", "--yes")["removed"])
                 self.assertFalse((user_sites / "demo").exists())
                 export.assert_not_called()
