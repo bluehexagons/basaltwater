@@ -15,6 +15,7 @@ from lib.state_read import StateReadError, read_state_object
 from lib.config import RetiredSetupConfigError, SetupConfig, _normalize_nested_specs
 from lib.concurrency import resource_lock
 from lib.atomic_io import write_json_atomic
+from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
 from lib.nginx_validation import validate_nginx_path
 from lib.deploy_utils import parse_deploy_spec
 from lib.validators import validate_host, validate_username
@@ -236,47 +237,60 @@ def save_setup_command(
     success: Optional[bool] = None,
     *,
     operation: str = "setup",
+    checkpoint: bool = False,
 ) -> None:
+    """Save a profile or record the result of an attempted setup."""
     cache_path = get_cache_path_for_host(config.host)
     with resource_lock("setup-cache", cache_path, wait=True):
-        _load_cache_file(cache_path, config.host)
+        previous_config = _load_cache_file(cache_path, config.host)
+        preserve = False
+        if checkpoint or success is False:
+            # Keep an existing profile across a builder conversion or switch.
+            # A first setup can still checkpoint the newly provisioned guest.
+            preserve = previous_config is not None and (
+                config.build_on is not None or previous_config.build_on is not None
+            )
+            if not preserve:
+                try:
+                    require_no_pending_build_setup(config.host)
+                except BuildSetupRecoveryRequired:
+                    preserve = True
 
-        cache_data: dict[str, Any] = {
-            "host": config.host,
-            "system_type": config.system_type,
-            "args": config.to_dict(),
-        }
-        cache_data.update(_get_entrypoint_metadata(operation))
-        # The target lock is released before a finished setup writes its run
-        # metadata. Preserve controller approvals saved since that run started.
-        if start_time is not None:
-            previous = _cache_record(cache_path)
-            if (previous and previous["system_type"] == config.system_type
-                    and previous["args"].get("username") == config.username):
-                from lib.software_requests import save_selection
-                for key, recorded in previous.get("software_additions", {}).items():
-                    if recorded >= start_time:
-                        kind, name = key.split(":", 1)
-                        updated = save_selection({**cache_data["args"], "system_type": config.system_type},
-                                                 {"kind": kind, "name": name, "scope": "saved"})
-                        updated.pop("system_type")
-                        cache_data["args"] = updated
-                        cache_data.setdefault("software_additions", {})[key] = recorded
+        if not preserve:
+            cache_data: dict[str, Any] = {
+                "host": config.host,
+                "system_type": config.system_type,
+                "args": config.to_dict(),
+            }
+            cache_data.update(_get_entrypoint_metadata(operation))
+            # Preserve controller approvals saved since this run started.
+            if start_time is not None:
+                previous = _cache_record(cache_path)
+                if (previous and previous["system_type"] == config.system_type
+                        and previous["args"].get("username") == config.username):
+                    from lib.software_requests import save_selection
+                    for key, recorded in previous.get("software_additions", {}).items():
+                        if recorded >= start_time:
+                            kind, name = key.split(":", 1)
+                            updated = save_selection({**cache_data["args"], "system_type": config.system_type},
+                                                     {"kind": kind, "name": name, "scope": "saved"})
+                            updated.pop("system_type")
+                            cache_data["args"] = updated
+                            cache_data.setdefault("software_additions", {})[key] = recorded
 
-        if config.friendly_name:
-            cache_data["name"] = config.friendly_name
-        if config.tags:
-            cache_data["tags"] = config.tags
+            if config.friendly_name:
+                cache_data["name"] = config.friendly_name
+            if config.tags:
+                cache_data["tags"] = config.tags
 
-        # Add metadata if provided
-        if start_time is not None:
-            cache_data["last_start_time"] = start_time
-        if end_time is not None:
-            cache_data["last_end_time"] = end_time
-        if success is not None:
-            cache_data["last_success"] = success
+            if start_time is not None:
+                cache_data["last_start_time"] = start_time
+            if end_time is not None:
+                cache_data["last_end_time"] = end_time
+            if success is not None:
+                cache_data["last_success"] = success
 
-        write_json_atomic(cache_path, cache_data)
+            write_json_atomic(cache_path, cache_data)
 
         if start_time is not None and end_time is not None and success is not None:
             _write_history_entry(

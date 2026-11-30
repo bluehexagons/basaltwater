@@ -80,13 +80,16 @@ def prepare_cli_build_enrollments(
         config.build_host_enrollment is None or options.get("build_limit")
         or options.get("build_max_bytes") is not None or options.get("build_max_records") is not None
     ))
-    explicit_target = options.get("build_target_auto", False)
-    target = explicit_target or (config.build_on is not None
-                                and config.build_target_enrollment is None
-                                and not config.disable_build_target)
     raw_limits = options.get("build_limit") or []
     capacity = any(options.get("build_" + field) is not None
                    for field in ("max_bytes", "max_records"))
+    explicit_target = options.get("build_target_auto", False)
+    explicit_target_policy = options.get("build_target_policy") or options.get("build_target_enrollment_json")
+    update_selected_limits = (
+        options.get("build_on") is not None and (raw_limits or capacity) and not explicit_target_policy
+    )
+    target = explicit_target or (config.build_on is not None and not config.disable_build_target
+                                 and (config.build_target_enrollment is None or update_selected_limits))
     if not builder and not target:
         if raw_limits or capacity:
             raise ValueError("Build policy limits require builder enrollment or --build-target-auto")
@@ -105,7 +108,7 @@ def prepare_cli_build_enrollments(
         if projects and (options.get("build_host_policy") or options.get("build_host_enrollment_json")):
             raise ValueError("Choose --build-project or explicit builder enrollment")
     if target:
-        if options.get("build_target_policy") or options.get("build_target_enrollment_json"):
+        if explicit_target_policy:
             raise ValueError("Choose --build-target-auto or explicit target enrollment")
         if explicit_target and options.get("disable_build_target"):
             raise ValueError("Choose --build-target-auto or --no-build-target")

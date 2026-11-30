@@ -26,6 +26,7 @@ from lib.build_selection import SSHEndpoint, resolve_saved_builder, resolve_targ
 from lib.build_setup_plan import prepare_delivery_plan
 from lib.build_setup_routes import preflight_conversion_routes
 from lib.build_setup_history import count_retained_attempts, record_setup_success
+from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
 from lib.build_storage_preflight import preflight_delivery_storage
 from lib.build_target_client import BuildTargetClient
 from lib.config import SetupConfig
@@ -37,21 +38,6 @@ from lib.workspace import get_workspace_dir
 
 MAX_RETAINED_ATTEMPTS = 32
 MAX_PREPARED_BYTES = 32 * 1024**2
-
-
-class BuildSetupRecoveryRequired(RuntimeError):
-    """An unfinished controller setup must be inspected before another attempt."""
-
-    def __init__(self, journal_path: str, *, phase: str | None = None, failure: str | None = None) -> None:
-        self.journal_path = journal_path
-        self.phase, self.failure = phase, failure
-        super().__init__(
-            f"Remote-build setup needs reconciliation (phase={phase or 'retained'}, "
-            f"failure={failure or 'unfinished_operation'}); preserve {journal_path} and its "
-            "attempt directory, pinned sources, prepared inputs and delivery receipts. "
-            "Inspect the recorded request/operation IDs and target setup/enrollment "
-            "markers before explicit recovery. Do not retry with replacement IDs."
-        )
 
 
 def _prepare_sources(specs: list[list[str]], destination: str) -> list[Any]:
@@ -330,13 +316,16 @@ def _prepare_attempt(config: SetupConfig, attempt: str, capabilities: object,
         raise
 
 
-def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int]) -> int:
+def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
+                    publish_profile: Callable[[], None] | None = None) -> int:
     """Run under the caller's setup-target lock; selected builders never fall back.
 
     Preparation and read-only probes precede bootstrap. Any uncertain mutating
     outcome retains a host-scoped durable guard, sources and all exact inputs.
     """
     validate_build_setup_selection(config)
+    workspace = get_workspace_dir()
+    journal = require_no_pending_build_setup(config.host, workspace=workspace)
     selected = resolve_saved_builder(config.build_on)
     endpoint = resolve_target_endpoint(config)
     with ExitStack() as stack:
@@ -352,7 +341,6 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int]) -> 
         ))
         capabilities = builder.capabilities()
         _preflight_target(config, endpoint)
-        workspace = get_workspace_dir()
         _private_directory(workspace)
         if config.dry_run:
             with tempfile.TemporaryDirectory(prefix="basaltwater-build-preflight-", dir=workspace) as temporary:
@@ -371,12 +359,9 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int]) -> 
                 print("  [DRY-RUN] Would bootstrap enrollment, reserve all, build/stage all, then apply saved profile")
             return 0
 
-        root = os.path.join(workspace, "build-setups")
-        _private_directory(root)
-        name = hashlib.sha256(config.host.lower().rstrip(".").encode()).hexdigest()
-        host_root = os.path.join(root, name)
+        host_root = os.path.dirname(journal)
+        _private_directory(os.path.dirname(host_root))
         _private_directory(host_root)
-        journal = os.path.join(host_root, "setup.json")
         with OperationStateStore(journal).ownership() as store:
             if store.load() is not None:
                 raise BuildSetupRecoveryRequired(journal)
@@ -426,6 +411,11 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int]) -> 
                 if profile_result != 0:
                     raise RuntimeError("Final artifact profile setup did not finish")
                 record_setup_success(attempt, profile_operation)
+                if publish_profile is not None:
+                    # Never expose the prior controller profile for replay
+                    # after clearing the guard for a completed conversion.
+                    phase = "profile_saving"
+                    publish_profile()
                 store.complete(operation.operation_id)
                 print(f"  Remote-build setup complete; retained evidence: {attempt}")
                 return 0

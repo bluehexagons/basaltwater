@@ -74,6 +74,7 @@ from lib.validation import (
     validate_positive_integer,
 )
 from lib.cache import get_cache_path_for_host, save_setup_command
+from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
 from lib.concurrency import ResourceBusyError, resource_lock
 from lib.arg_parser import create_setup_argument_parser
 from lib.display import print_setup_summary
@@ -1351,6 +1352,8 @@ def prepare_validated_runtime_config(
     """Apply saved-host defaults, resolve credentials, and validate a setup."""
     validate_kiosk_settings(config)
     _apply_hosted_proxmox_defaults(config, workspace)
+    if not config.dry_run:
+        require_no_pending_build_setup(config.host, workspace=workspace)
     if config.build_on is not None:
         from lib.build_setup import validate_build_setup_selection
 
@@ -1439,19 +1442,23 @@ def remove_replaced_setup_cache(previous_host: Optional[str], current_host: str)
         )
 
 
-def run_remote_setup(config: SetupConfig, *, after_setup: Callable[[SetupConfig], int] | None = None) -> int:
+def run_remote_setup(config: SetupConfig, *, after_setup: Callable[[SetupConfig], int] | None = None,
+                     publish_build_profile: Callable[[], None] | None = None) -> int:
     """Run one setup while preventing overlapping mutation of the same target."""
     validate_kiosk_settings(config)
     def profile(config: SetupConfig) -> int:
         if config.build_on is not None:
             from lib.build_setup import run_build_setup
 
-            return run_build_setup(config, apply_setup=_run_remote_setup_locked)
+            return run_build_setup(config, apply_setup=_run_remote_setup_locked,
+                                   publish_profile=publish_build_profile)
         return _run_remote_setup_locked(config)
 
     def execute() -> int:
         from lib.headscale_setup import automated_setup, run_setup
 
+        if not config.dry_run:
+            require_no_pending_build_setup(config.host)
         with workspace_pinned_ssh(config.host if config.hosted_node else None):
             if automated_setup(config):
                 result = run_setup(config, apply_setup=_run_remote_setup_locked, apply_profile=profile)
@@ -1460,17 +1467,17 @@ def run_remote_setup(config: SetupConfig, *, after_setup: Callable[[SetupConfig]
                 return result
             return profile(config)
 
-    if config.dry_run:
-        return execute()
     lock_target = (
         "local"
         if config.host in {"localhost", "127.0.0.1", "::1"}
         else config.host.lower().rstrip(".")
     )
     try:
+        if config.dry_run:
+            return execute()
         with resource_lock("setup-target", lock_target):
             return execute()
-    except ResourceBusyError as exc:
+    except (BuildSetupRecoveryRequired, ResourceBusyError) as exc:
         print(f"Error: {exc}")
         return 1
 
@@ -1894,14 +1901,19 @@ def setup_main(system_type: str, description: str, success_msg_fn: Callable[[Set
     
     if not config.dry_run:
         store_cli_credentials(config)
-        save_setup_command(config, operation="setup")
+        save_setup_command(config, operation="setup", checkpoint=True)
     
     previous_host = config.host
     replaced_cache_host: Optional[str] = None
     start_time = time.time()
     returncode = 1
+    build_options = {}
+    if config.build_on and not config.dry_run:
+        build_options["publish_build_profile"] = lambda: save_setup_command(
+            config, start_time=start_time, success=True, operation="setup",
+        )
     try:
-        returncode = run_remote_setup(runtime_config)
+        returncode = run_remote_setup(runtime_config, **build_options)
         if returncode == 0:
             replaced_cache_host = adopt_verified_network_host(
                 config,

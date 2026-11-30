@@ -46,6 +46,7 @@ from lib.headscale_management_cli import add_headscale_management_parser, run_he
 from lib.headscale_dns_cli import add_headscale_dns_parser, run_headscale_dns_command
 from lib.headscale_maintenance_cli import add_headscale_maintenance_parser, run_headscale_maintenance_command
 from lib.concurrency import ResourceBusyError, ResourceLockSafetyError
+from lib.build_setup_state import require_no_pending_build_setup
 from lib.scrub_cli import add_scrub_subparser, run_scrub_command
 from lib.homebox_config import validate_homebox_settings
 from lib.kiosk_config import validate_kiosk_settings
@@ -1142,10 +1143,15 @@ def _execute_patch_config(config: SetupConfig) -> int:
     replaced_cache_host: Optional[str] = None
     start_time = time.time()
     returncode = 1
+    build_options = {}
+    if config.build_on and not config.dry_run:
+        build_options["publish_build_profile"] = lambda: save_setup_command(
+            config, start_time=start_time, success=True, operation="patch",
+        )
     try:
         if not config.dry_run:
             store_cli_credentials(config)
-        returncode = run_remote_setup(runtime_config)
+        returncode = run_remote_setup(runtime_config, **build_options)
         if returncode == 0:
             replaced_cache_host = adopt_verified_network_host(
                 config,
@@ -1848,6 +1854,8 @@ def _prepare_runtime_config_for_cli(config: SetupConfig) -> SetupConfig:
     if config.privilege_broker_auth and config.privilege_broker_port is None:
         raise ValueError("--approval-panel-password requires a standalone --approval-panel")
     _apply_hosted_proxmox_defaults(config, None)
+    if not config.dry_run:
+        require_no_pending_build_setup(config.host)
     if config.build_on is not None:
         from lib.build_setup import validate_build_setup_selection
 
@@ -2308,7 +2316,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
     if not config.dry_run:
         store_cli_credentials(config)
         if not provider_rebind and not additive_storage_disks:
-            save_setup_command(config, operation="setup")
+            save_setup_command(config, operation="setup", checkpoint=True)
 
     if not os.path.exists(REMOTE_SCRIPT_PATH):
         print(f"Error: Remote setup script not found: {REMOTE_SCRIPT_PATH}")
@@ -2318,6 +2326,12 @@ def run_setup_command(args: argparse.Namespace) -> int:
     replaced_cache_host: Optional[str] = None
     start_time = time.time()
     returncode = 1
+    build_options = {}
+    if config.build_on and not config.dry_run:
+        build_options["publish_build_profile"] = lambda: save_setup_command(
+            config, start_time=start_time, success=True, operation="setup",
+        )
+
     def finish_automated_setup(verified: SetupConfig) -> int:
         if shutdown:
             return shutdown_after_setup(verified)
@@ -2327,9 +2341,9 @@ def run_setup_command(args: argparse.Namespace) -> int:
 
     try:
         if automated_setup(config):
-            returncode = run_remote_setup(runtime_config, after_setup=finish_automated_setup)
+            returncode = run_remote_setup(runtime_config, after_setup=finish_automated_setup, **build_options)
         else:
-            returncode = run_remote_setup(runtime_config)
+            returncode = run_remote_setup(runtime_config, **build_options)
         if returncode == 0:
             replaced_cache_host = adopt_verified_network_host(
                 config,

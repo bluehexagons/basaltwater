@@ -689,9 +689,8 @@ class BuildSetupControllerCrashTests(BuildDeliveryFixture, unittest.TestCase):
             self.assertEqual(caught.exception.journal_path, str(setup_journal))
             apply.assert_not_called()
             prepare.assert_not_called()
-            self.builder.capabilities.assert_called_once()  # Read-only setup preflight.
-            probe.assert_called_once()
-            self.assertEqual(self.builder.mock_calls, [call.capabilities()])
+            probe.assert_not_called()
+            self.assertEqual(self.builder.mock_calls, [])
             self.assertEqual(self.target.mock_calls, [])
             self.builder.reset_mock()
             fresh_controller = BuildDeliveryController(

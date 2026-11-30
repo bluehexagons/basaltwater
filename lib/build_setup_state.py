@@ -1,0 +1,36 @@
+"""Controller-side guard for a target's unfinished selected-build setup."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+
+from lib.workspace import normalize_workspace_dir
+
+
+class BuildSetupRecoveryRequired(ValueError):
+    """An unfinished controller setup must be inspected before another attempt."""
+
+    def __init__(self, journal_path: str, *, phase: str | None = None, failure: str | None = None) -> None:
+        self.journal_path = journal_path
+        self.phase, self.failure = phase, failure
+        super().__init__(
+            f"Remote-build setup needs reconciliation (phase={phase or 'retained'}, "
+            f"failure={failure or 'unfinished_operation'}); preserve {journal_path} and its "
+            "attempt directory, pinned sources, prepared inputs and delivery receipts. "
+            "Inspect the recorded request/operation IDs and target setup/enrollment "
+            "markers before explicit recovery. Do not retry with replacement IDs."
+        )
+
+
+def require_no_pending_build_setup(host: str, *, workspace: str | None = None) -> str:
+    """Return the journal path if absent, without creating controller state."""
+    host_hash = hashlib.sha256(host.lower().rstrip(".").encode()).hexdigest()
+    journal = os.path.join(normalize_workspace_dir(workspace), "build-setups", host_hash, "setup.json")
+    try:
+        os.lstat(journal)
+    except FileNotFoundError:
+        return journal
+    except OSError as exc:
+        raise BuildSetupRecoveryRequired(journal, failure="journal_unreadable") from exc
+    raise BuildSetupRecoveryRequired(journal)

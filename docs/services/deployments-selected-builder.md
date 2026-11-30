@@ -52,9 +52,11 @@ Preflight checks that the selected access policy includes the controller.
 Both endpoints require managed Debian 13 x86_64 enrollment and an explicit VM or
 hardware machine type. The target must be remote and use `server_lite` or
 `server_web`. Initial target enrollment is generated unless an explicit policy
-or saved enrollment is present. Later deployments reuse that saved snapshot;
-`--build-target-auto` explicitly updates it from the complete merged deployment
-set. Builder and target project IDs derive from the same destination, so use
+or saved enrollment is present. Repeating the same profile with `--build-on`
+and replaying a saved deployment both reuse that enrollment. Use
+`--build-target-auto` to update it from the complete deployment set. Explicit
+resource limits alongside `--build-on` also update the generated grants. Builder
+and target project IDs derive from the same destination, so use
 matching domains and paths in `--build-project` and `--deploy`. The controller needs
 existing private SSH identity files, their Ed25519 public companions and its
 workspace `known_hosts`. Each selected public key must match an enrollment
@@ -210,7 +212,12 @@ response, preserve the durable guard, pinned sources, prepared inputs, delivery
 receipts and exact request/operation IDs. Inspect actual target/enrollment state
 before explicit operator reconciliation. There are no automatic retries,
 replacement IDs, fallback or cancellation, including when delivery completed but
-the final profile failed. See [controller setup](../agents/contributing/build-setup.md),
+the final profile failed. An existing saved profile is replaced only after a
+successful conversion, builder switch or return to target builds. The controller
+saves the applied selection before clearing the build journal. Failed runs
+are recorded in history. While the controller journal is unfinished, `setup`,
+`patch` and `deploy` from that workspace refuse to apply changes to that target,
+including `patch --no-build-on`. See [controller setup](../agents/contributing/build-setup.md),
 [source preparation](../agents/contributing/build-setup-sources.md) and
 [planning](../agents/contributing/build-setup-plan.md) for detailed contracts.
 

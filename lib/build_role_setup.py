@@ -50,6 +50,13 @@ def setup_config_with_saved_build_roles(
             and cached.build_host_enrollment is not None):
         selected.build_host_enrollment_json = json.dumps(cached.build_host_enrollment)
 
+    if (getattr(selected, "build_on", None) is not None
+            and getattr(selected, "build_target_policy", None) is None
+            and getattr(selected, "build_target_enrollment_json", None) is None
+            and not getattr(selected, "disable_build_target", False)
+            and cached.build_target_enrollment is not None):
+        selected.build_target_enrollment_json = json.dumps(cached.build_target_enrollment)
+
     if getattr(selected, "enable_github_runner", None) is True or args.system_type == PROFILE:
         if (getattr(selected, "ci_repository", None) is None
                 and getattr(selected, "ci_organization", None) is None):

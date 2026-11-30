@@ -18,7 +18,8 @@ from lib import build_enrollment_cli, build_selection, build_setup, setup_common
 from lib.build_delivery import ApplicationDeliveryReceipt, DeliveryReceipt
 from lib.build_selection import SSHEndpoint
 from lib.build_setup_sources import PreparedSource, _plans
-from lib.cache import load_setup_command, save_setup_command
+from lib.build_setup_state import require_no_pending_build_setup
+from lib.cache import get_cache_path_for_host, load_setup_command, save_setup_command
 from lib.config import SetupConfig
 from lib.operation_state import OperationStateStore
 from lib.project_manifest import parse_manifest
@@ -112,6 +113,107 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
     def patch_args(self, *options):
         return self.parser.parse_args(["patch", "target.example", "agent", *options])
 
+    def save_ordinary_profile(self):
+        previous = SetupConfig(
+            host=self.config.host, username=self.config.username, system_type="server_web",
+            machine_type="vm", deploy_specs=copy.deepcopy(self.config.deploy_specs),
+        )
+        save_setup_command(previous, start_time=1, end_time=2, success=True)
+        return Path(get_cache_path_for_host(previous.host))
+
+    def test_failed_conversion_keeps_saved_profile_and_can_be_retried(self):
+        cache = self.save_ordinary_profile()
+        previous = cache.read_bytes()
+        policy = self.root / "target-policy.json"
+        policy.write_text(json.dumps(self.config.build_target_enrollment), encoding="utf-8")
+        args = self.parser.parse_args([
+            "setup", "server_web", self.config.host, self.config.username, "--machine", "vm",
+            "--build-on", "BUILDS", "--build-target-policy", str(policy),
+            "--deploy", "example.com", self.updated, "--deploy", "sibling.example", self.sibling,
+        ])
+
+        def refuse(*_args):
+            self.assertEqual(cache.read_bytes(), previous)
+            raise ValueError("Cannot validate target preflight")
+
+        with patch.object(build_setup, "_preflight_target", side_effect=refuse), \
+             self.assertRaisesRegex(ValueError, "Cannot validate target preflight"):
+            basaltwater.run_setup_command(args)
+        self.assertEqual(cache.read_bytes(), previous)
+        self.apply.assert_not_called()
+        self.assertFalse((self.root / "build-setups").exists())
+        failed = [record for path in self.root.glob("history/*.json")
+                  if not (record := json.loads(path.read_bytes()))["success"]]
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0]["args"]["build_on"], "BUILDS")
+        complete = OperationStateStore.complete
+
+        def check_saved_profile(store, operation_id):
+            self.assertEqual(load_setup_command(self.config.host).build_on, "BUILDS")
+            return complete(store, operation_id)
+
+        with patch.object(OperationStateStore, "complete", autospec=True,
+                          side_effect=check_saved_profile) as finish:
+            self.assertEqual(basaltwater.run_setup_command(args), 0, sys.stdout.getvalue())
+        finish.assert_called_once()
+        self.assertEqual(load_setup_command(self.config.host).build_on, "BUILDS")
+
+    def test_profile_publication_failure_retains_build_guard(self):
+        cache = Path(get_cache_path_for_host(self.config.host))
+        previous = cache.read_bytes()
+
+        def save(config, start_time=None, end_time=None, success=None, **options):
+            if success:
+                self.assertTrue(list(self.root.glob("build-setups/*/setup.json")))
+                raise OSError("fixture cache failure")
+            save_setup_command(config, start_time, end_time, success, **options)
+
+        with patch.object(basaltwater, "save_setup_command", side_effect=save):
+            self.assertEqual(basaltwater.run_patch_command(self.patch_args(
+                "--deploy", "example.com", self.updated,
+            )), 1, sys.stdout.getvalue())
+        self.assertEqual(self.apply.call_count, 2)
+        self.assertEqual(cache.read_bytes(), previous)
+        self.assertIn("phase=profile_saving", sys.stdout.getvalue())
+        journal = next(self.root.glob("build-setups/*/setup.json"))
+        marker = OperationStateStore(str(journal)).load()
+        self.assertEqual(marker.status, "recovery_required")
+        self.assertTrue((Path(marker.context["attempt"]) / "profile-success.json").is_file())
+
+    def test_interrupted_conversion_blocks_saved_deploy_and_explicit_deselection(self):
+        cache = self.save_ordinary_profile()
+        previous = cache.read_bytes()
+        policy = self.root / "target-policy.json"
+        policy.write_text(json.dumps(self.config.build_target_enrollment), encoding="utf-8")
+        self.apply.side_effect = [0, 1]
+        self.assertEqual(basaltwater.run_patch_command(self.patch_args(
+            "--build-on", "BUILDS", "--build-target-policy", str(policy),
+        )), 1, sys.stdout.getvalue())
+        journal = next(self.root.glob("build-setups/*/setup.json"))
+        marker = journal.read_bytes()
+        self.assertIn("phase=profile_applying", sys.stdout.getvalue())
+        self.assertEqual(cache.read_bytes(), previous)
+        self.apply.reset_mock()
+        self.builder.reset_mock()
+        self.sources.reset_mock()
+
+        for command, args in (
+            (basaltwater.run_setup_command, ["setup", "server_web", self.config.host, self.config.username]),
+            (basaltwater.run_patch_command, ["patch", "TARGET.EXAMPLE.", self.config.username, "--no-build-on"]),
+            (basaltwater.run_deploy_command, ["deploy", self.config.host, "--yes"]),
+        ):
+            with self.subTest(command=args[0]), patch.object(basaltwater, "store_cli_credentials") as credentials:
+                sys.stdout.seek(0)
+                sys.stdout.truncate()
+                self.assertEqual(command(self.parser.parse_args(args)), 1, sys.stdout.getvalue())
+                self.assertIn(str(journal), sys.stdout.getvalue())
+                credentials.assert_not_called()
+        self.apply.assert_not_called()
+        self.builder.assert_not_called()
+        self.sources.assert_not_called()
+        self.assertEqual(journal.read_bytes(), marker)
+        self.assertEqual(cache.read_bytes(), previous)
+
     def test_public_setup_provisions_builder_then_web_vm_using_saved_selection(self):
         self.provision_builder_and_web(flags_only=False)
 
@@ -121,6 +223,35 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
                           side_effect=AssertionError("Saved deployment must reuse enrollment")):
             args = self.parser.parse_args(["deploy", "fresh-web", "--yes"])
             self.assertEqual(basaltwater.run_deploy_command(args), 0, sys.stdout.getvalue())
+
+    def test_full_setup_rerun_reuses_existing_custom_target_grants(self):
+        with patch.object(build_enrollment_cli, "prepare_setup_sources") as policy_sources:
+            args = self.parser.parse_args([
+                "setup", "server_web", self.config.host, self.config.username, "--machine", "vm",
+                "--build-on", "BUILDS", "--deploy", "example.com", self.updated,
+                "--deploy", "sibling.example", self.sibling,
+            ])
+            self.assertEqual(basaltwater.run_setup_command(args), 0, sys.stdout.getvalue())
+        policy_sources.assert_not_called()
+        self.assertEqual(load_setup_command(self.config.host).build_target_enrollment,
+                         self.config.build_target_enrollment)
+        self.assertEqual(self.apply.call_args_list[0].args[0].build_target_enrollment,
+                         self.config.build_target_enrollment)
+
+    def test_full_setup_rerun_can_still_override_generated_limits(self):
+        self.provision_builder_and_web(flags_only=True)
+        saved = load_setup_command("fresh-web")
+        with patch.object(build_enrollment_cli, "prepare_setup_sources",
+                          side_effect=self.prepare_sources) as policy_sources:
+            args = self.parser.parse_args([
+                "setup", "server_web", saved.host, saved.username, "--machine", "vm",
+                "--build-on", "fresh-builds", "--deploy", "example.com", self.old,
+                "--key", str(self.root / "controller-key"), "--build-max-records", "256",
+            ])
+            self.assertEqual(basaltwater.run_setup_command(args), 0, sys.stdout.getvalue())
+        policy_sources.assert_called_once()
+        expected = {**saved.build_target_enrollment, "max_records": 256}
+        self.assertEqual(load_setup_command(saved.host).build_target_enrollment, expected)
 
     def test_flags_only_project_and_target_patches_keep_saved_siblings(self):
         self.provision_builder_and_web(flags_only=True)
@@ -450,10 +581,11 @@ class BuildSetupTransportTests(unittest.TestCase):
             finally:
                 owned = False
 
-        def build(config, *, apply_setup):
+        def build(config, *, apply_setup, publish_profile):
             self.assertTrue(owned)
             self.assertIs(apply_setup, primitive)
             self.assertEqual(config.build_on, "builder")
+            self.assertIsNone(publish_profile)
             return 0
 
         with patch.object(setup_common, "resource_lock", side_effect=lock), \
@@ -476,7 +608,7 @@ class BuildSetupTransportTests(unittest.TestCase):
             dry = self.config(build_on="builder", dry_run=True)
             self.assertEqual(setup_common.run_remote_setup(dry), 0)
             lock.assert_not_called()
-            build.assert_called_once_with(dry, apply_setup=primitive)
+            build.assert_called_once_with(dry, apply_setup=primitive, publish_profile=None)
 
     def test_selected_builder_failure_never_enters_standard_setup(self):
         with patch.object(setup_common, "resource_lock"), \
@@ -484,6 +616,19 @@ class BuildSetupTransportTests(unittest.TestCase):
              patch.object(setup_common, "_run_remote_setup_locked") as primitive:
             with self.assertRaisesRegex(ValueError, "missing builder"):
                 setup_common.run_remote_setup(self.config(build_on="missing"))
+        primitive.assert_not_called()
+
+    def test_locked_remote_setup_refuses_even_an_unreadable_build_marker(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+             patch.dict(os.environ, {"BASALTWATER_WORKSPACE": temporary}), \
+             patch("sys.stdout", new_callable=io.StringIO), \
+             patch.object(setup_common, "_run_remote_setup_locked") as primitive:
+            journal = Path(require_no_pending_build_setup("target.example"))
+            journal.parent.mkdir(parents=True)
+            journal.symlink_to("missing")
+            self.assertEqual(setup_common.run_remote_setup(self.config()), 1)
+            self.assertIn(str(journal), sys.stdout.getvalue())
+            self.assertTrue(journal.is_symlink())
         primitive.assert_not_called()
 
     def test_expectations_use_private_args_payload_and_are_not_saved_configuration(self):
