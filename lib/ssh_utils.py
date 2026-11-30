@@ -13,8 +13,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Sequence
 
+from lib.ssh_control_session import SSHControlSession
 from lib.validation import validate_filesystem_path, validate_network_port
 from lib.validators import validate_host
 from lib.workspace import ensure_workspace_dir, get_known_hosts_path
@@ -29,6 +31,9 @@ class _SSHTransport:
 
 
 _STRICT_TRANSPORT: ContextVar[_SSHTransport | None] = ContextVar("strict_ssh_transport", default=None)
+_STRICT_ROOT_CONNECTION: ContextVar[tuple[_SSHTransport, SSHControlSession] | None] = ContextVar(
+    "strict_root_connection", default=None,
+)
 _WORKSPACE_PINNED_HOST: ContextVar[str | None] = ContextVar("workspace_pinned_host", default=None)
 
 
@@ -49,8 +54,8 @@ def strict_ssh_transport(
     """Bind build_ssh_command to a resolved endpoint for this execution context.
 
     Callers must resolve and check the identity and trust files before entry.
-    Ignore ambient configuration, agents, forwarding and multiplexing, including
-    explicitly supplied reusable sockets. Other threads/tasks keep their policy.
+    Ignore ambient configuration, agents, forwarding and caller-supplied
+    sockets. Other threads/tasks keep their policy.
     """
     if not validate_host(host):
         raise ValueError("Invalid strict SSH host")
@@ -64,6 +69,20 @@ def strict_ssh_transport(
         yield
     finally:
         _STRICT_TRANSPORT.reset(token)
+
+
+@contextmanager
+def reuse_strict_root_connection(
+    host: str, *, identity_file: str, known_hosts_path: str, port: int,
+) -> Iterator[None]:
+    """Share one private root connection across matching strict SSH scopes."""
+    endpoint = _SSHTransport(host, identity_file, known_hosts_path, port)
+    with SSHControlSession() as connection:
+        token = _STRICT_ROOT_CONNECTION.set((endpoint, connection))
+        try:
+            yield
+        finally:
+            _STRICT_ROOT_CONNECTION.reset(token)
 
 
 def ssh_batch_mode() -> bool:
@@ -240,7 +259,14 @@ def build_ssh_command(
             "-o", f"ControlPath={control_path}",
         ])
 
-    command.append(f"{username}@{host}")
+    destination = f"{username}@{host}"
+    root_connection = _STRICT_ROOT_CONNECTION.get()
+    if root_connection is not None and policy == root_connection[0] and username == "root":
+        command = root_connection[1].command(
+            command, destination, deadline=time.monotonic() + (connect_timeout or 30),
+        )
+    else:
+        command.append(destination)
     if remote_command is not None:
         command.append(remote_command)
     return command

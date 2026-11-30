@@ -35,6 +35,7 @@ from lib.build_protocol import (
     parse_build_request,
 )
 from lib.build_source import MAX_SNAPSHOT_BYTES
+from lib.ssh_control_session import SSHControlSession
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_host, validate_username
 
@@ -588,7 +589,8 @@ class BuildHostClient:
 
     ``identity_file`` and ``known_hosts_file`` are opened once, without
     following their final symlink, and passed to the isolated SSH process by
-    descriptor. Each method starts one transport; no operation is retried.
+    descriptor. Each method runs a separate SSH command. With connection
+    reuse enabled, those commands share one authenticated connection.
     """
 
     # Internal extension points shared with the typed target transport. Public
@@ -606,6 +608,7 @@ class BuildHostClient:
         identity_file: str | os.PathLike[str],
         known_hosts_file: str | os.PathLike[str],
         timeout: int | float,
+        reuse_connection: bool = False,
     ) -> None:
         if not validate_host(host):
             raise ValueError("Invalid build host name or address")
@@ -632,18 +635,23 @@ class BuildHostClient:
         except BaseException:
             os.close(self._identity_fd)
             raise
+        self._connection = SSHControlSession() if reuse_connection else None
         self._closed = False
 
     def close(self) -> None:
-        """Release the pinned local key and host-trust descriptors."""
+        """Close the private connection and release pinned credential descriptors."""
         if self._closed:
             return
         self._closed = True
-        for descriptor in (self._identity_fd, self._known_hosts_fd):
-            try:
-                os.close(descriptor)
-            except OSError:
-                pass
+        try:
+            if self._connection is not None:
+                self._connection.close()
+        finally:
+            for descriptor in (self._identity_fd, self._known_hosts_fd):
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
 
     def __enter__(self) -> BuildHostClient:
         if self._closed:
@@ -1009,17 +1017,24 @@ class BuildHostClient:
         try:
             if time.monotonic() >= deadline:
                 raise TimeoutError
-            identity_fd = os.dup(self._identity_fd)
-            known_hosts_fd = os.dup(self._known_hosts_fd)
-            _verify_credential(identity_fd, self._identity_identity, "SSH identity file")
-            _verify_credential(known_hosts_fd, self._known_hosts_identity, "SSH known-hosts file")
+            if self._connection is None:
+                identity_fd = os.dup(self._identity_fd)
+                known_hosts_fd = os.dup(self._known_hosts_fd)
+                _verify_credential(identity_fd, self._identity_identity, "SSH identity file")
+                _verify_credential(known_hosts_fd, self._known_hosts_identity, "SSH known-hosts file")
+                ssh_command = self._ssh_arguments(identity_fd, known_hosts_fd)
+            else:
+                # The master's credential descriptors outlive all session channels.
+                options = self._ssh_arguments(self._identity_fd, self._known_hosts_fd)
+                ssh_command = self._connection.command(options[:-2], options[-2], deadline=deadline)
+                ssh_command.append(options[-1])
             if source is not None:
                 current_source = _file_identity(os.fstat(source.descriptor))
                 named_source = _file_identity(os.stat(source.path, follow_symlinks=False))
                 if current_source != source.identity or named_source != source.identity:
                     raise ValueError("Build source changed before SSH started")
             process = subprocess.Popen(
-                self._ssh_arguments(identity_fd, known_hosts_fd),
+                ssh_command,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, bufsize=0, close_fds=True,
                 start_new_session=True, cwd="/", umask=0o077,

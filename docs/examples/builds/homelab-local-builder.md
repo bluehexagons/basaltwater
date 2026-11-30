@@ -56,9 +56,8 @@ to free controller slots without deleting evidence. Builder and target record
 limits still need operator planning. There is no automatic collection or remote
 history retirement; archived controller data still consumes disk space.
 
-The target command selects both applications, Cloudflare/SSL serving options,
-the saved builder and trusted controller SSH source. Replace `10.23.0.10/32`
-with this controller's address as seen by the target:
+The target command selects both applications, Cloudflare/SSL serving options
+and the saved builder.
 
 ```bash
 ./basaltwater.py setup server_web 10.23.0.30 deploy \
@@ -66,7 +65,6 @@ with this controller's address as seen by the target:
   --provision-on pve1 --image-storage local \
   --memory 1G --cores 2 --storage root local-lvm 20G --disk-ssd root \
   --key "$HOME/.ssh/id_ed25519" \
-  --ssh-access-source 10.23.0.10/32 \
   --ssl --hostname lan-web \
   --cloudflare --cloudflare-allow-direct \
   --build-on lan-builder \
@@ -79,12 +77,10 @@ wizard. With Cloudflare and SSL together, the origin remains HTTP and the
 public tunnel supplies HTTPS. A direct HTTPS VPS without Cloudflare uses
 `--ssl` and the ordinary certificate setup instead.
 
-The SSH-only source allows delivery's connection bursts without restricting
-public web access. Repeat it for every controller or administration network
-that needs SSH access. Preflight verifies the current controller is included.
-For the production VPS, use the controller's public egress IP or VPN source as
-seen by that VPS; its LAN address usually does not apply there. Enrollment
-reconciles existing SSH rules before delivery, preserving web ingress.
+If you restrict SSH ingress, use `--ssh-access-source` for each controller
+or administration network that needs access. Preflight verifies the current
+controller is included. Use the address seen by the target, such as a public
+egress IP or VPN address for a production VPS.
 
 Use a separate saved target setup for production; it generates its own grants.
 Declare any different production destinations on the builder too. Do not point two

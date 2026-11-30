@@ -34,12 +34,11 @@ stage(*, operation_id, generation, request, deployment,
 activate(*, operation_id, generation, request, deployment, artifact_sha256)
 ```
 
-The constructor takes exactly the explicit `host`, `username`, `port`,
-`identity_file`, `known_hosts_file` and `timeout` keyword parameters shown above.
-`close()` is idempotent, and the context manager releases pinned credentials.
-Timeouts must be finite, positive and at most 900 seconds. Every call starts
-one fresh SSH process. There are no implicit retries, generated IDs, builder
-fallbacks or target builds.
+The constructor also accepts `reuse_connection=True` to share one authenticated
+connection for sequential calls. Selected-builder setup enables it.
+`close()` is idempotent, and the context manager releases the connection and
+pinned credentials. Timeouts must be finite, positive and at most 900 seconds.
+Every call still runs its own SSH command.
 
 `request` is the full schema-1 build request, and `deployment` is the restricted
 [target deployment projection](build-target-policy.md). Local artifact and
@@ -106,13 +105,11 @@ The target's private transport specialization uses the existing
 [build-host client's SSH supervision](build-client.md). It changes only the
 fixed remote command, request header bound and typed response parser. The
 public target API uses composition and exposes only its six target operations.
-The build-host public API and operation behavior remain unchanged.
 
-Both protocols use no ambient SSH configuration, no agent or forwarding, no
-passwords, strict explicit known hosts, no proxies, no multiplexing and no TTY.
-Each call duplicates the no-follow trusted credential descriptors and keeps
-them open through SSH cleanup. SSH opens `/proc/<controller-pid>/fd/N`; it
-inherits no credential descriptor and never falls back to configured paths.
+Both protocols use explicit key-only authentication and pinned known hosts.
+SSH opens the pinned credential descriptors through
+`/proc/<controller-pid>/fd/N`. When enabled, connection reuse stays private
+to this client and its authenticated identity.
 
 Stage opens a canonical absolute artifact path without following its final
 symlink and requires a nonempty regular file of exactly the supplied size.

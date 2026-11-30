@@ -11,14 +11,14 @@ Use a separate enrolled builder; do not add the build-server role to a small
 web target. Both hosts must be Debian 13 x86_64 VMs or physical machines with
 working administrative SSH. These commands operate from the controller's
 original workspace, where the target setup and verified SSH host keys are saved.
-Replace the example hosts, user, key and controller source before running them.
+Replace the example hosts, user and key before running them.
 
 If the builder is not enrolled yet, configure an already reachable host:
 
 ```bash
 basaltw setup server_lite build.example.com deploy --machine vm \
   --key /home/controller/.ssh/id_ed25519 \
-  --ssh-access-source 192.0.2.5/32 --build-server --dry-run
+  --build-server --dry-run
 ```
 
 Review and repeat without `--dry-run`. This enrolls wildcard project authority
@@ -78,22 +78,21 @@ Creating a first tunnel during conversion requires an interactive terminal.
 Verify public HTTPS before and after conversion. See the
 [tunnel guide](cloudflare.md#create-or-update-a-tunnel).
 
-To reuse your full setup script, add `--build-on`, a trusted
-`--ssh-access-source` for the controller, and `--dry-run`. Use `patch` to reuse
-the saved target profile and its complete deployment set:
+To reuse your full setup script, add `--build-on` and `--dry-run`. Use `patch`
+to reuse the saved target profile and its complete deployment set:
 
 ```bash
 basaltw patch web.example.com deploy --machine vm \
   --build-on build.example.com --no-node --no-go \
-  --ssh-access-source 192.0.2.5/32 --dry-run
+  --dry-run
 ```
 
 The explicit negative toolchain flags clear previously saved installation
 requests; they do not uninstall runtimes. Use the target's existing setup user
 explicitly; an omitted user defaults to the controller's current username.
-Repeat `--ssh-access-source` for all
-administration sources that must retain access: an explicit list replaces the
-saved SSH source list. The selected target key must also authorize root setup.
+If you change the target's SSH source list, repeat `--ssh-access-source` for
+every administration source that needs access. An explicit list replaces the
+saved list. The selected target key must also authorize root setup.
 Omitted deployment destinations remain selected, and the command rebuilds
 **every saved site**. If a repository URL or selector changes, append its
 `--deploy DOMAIN[/PATH] HTTPS_URL` pair; this replaces that destination's saved

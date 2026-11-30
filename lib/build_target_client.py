@@ -227,14 +227,15 @@ class _TargetTransport(BuildHostClient):
 
 
 class BuildTargetClient:
-    """One explicitly trusted target, fresh SSH per call, without retries."""
+    """Typed operations for one explicitly trusted target without retries."""
 
     def __init__(self, *, host: str, username: str, port: int,
                  identity_file: str | os.PathLike[str],
-                 known_hosts_file: str | os.PathLike[str], timeout: int | float) -> None:
+                 known_hosts_file: str | os.PathLike[str], timeout: int | float,
+                 reuse_connection: bool = False) -> None:
         self._transport = _TargetTransport(
             host=host, username=username, port=port, identity_file=identity_file,
-            known_hosts_file=known_hosts_file, timeout=timeout,
+            known_hosts_file=known_hosts_file, timeout=timeout, reuse_connection=reuse_connection,
         )
 
     def close(self) -> None:

@@ -44,14 +44,11 @@ Targets must be remote, explicitly `vm` or `hardware`, with profiles restricted
 to `server_lite` and `server_web`. See [saved selection](build-selection.md) and
 [selection configuration](build-selection-config.md) for identity and replay rules.
 
-Web targets require effective trusted SSH sources; `--ssh-access-source` keeps
-web ingress public while allowing managed delivery's connection bursts. The
-read-only platform probe checks the controller source observed by the target
-against that policy before enrollment or application changes. Minimal enrollment
-uses the shared SSH-only firewall helper in active-only mode before installing
-typed transport access. It reconciles an existing firewall without enabling one
-on a fresh host or changing web rules. Resolved generic sources are frozen into
-bootstrap arguments; network configuration options are not carried across.
+Web targets can use the default SSH rate limit. If the profile declares trusted
+SSH sources, the read-only platform probe verifies that they include the
+controller address observed by the target. Minimal enrollment applies the
+requested sources to an active firewall before installing typed transport
+access. Resolved generic sources are carried into bootstrap arguments.
 
 Cloudflare and SSL use the ordinary profile steps. Minimal administrative
 bootstrap separately saves protected serving settings under the target releases
@@ -65,13 +62,14 @@ refuses with controller guidance before replay changes applications.
 
 Root preflight, enrollment bootstrap and final profile uploads use the resolved
 target endpoint's explicit identity, port and workspace host-key pins. The shared
-SSH builder runs inside `strict_ssh_transport`, scoped with a `ContextVar`, for
-each setup primitive call. It ignores ambient SSH configuration, agents,
-certificates, forwarding and reusable ControlMaster sockets, enforces pinned
-host keys and public-key batch authentication, and rejects another host within
-that scope. No shared control socket is created or reused. Exceptions restore
-the prior context; ordinary setup keeps its existing SSH behavior. Typed builder
-and target clients retain their independent strict transport.
+SSH builder runs inside `strict_ssh_transport` for each setup primitive call.
+Matching root commands share one private OpenSSH connection for the run. The
+typed builder and target clients each open their own pinned connection and run
+one SSH session per request. Each control socket lives in a separate mode
+`0700` directory and is scoped to its authenticated endpoint and user.
+Ambient SSH configuration is ignored. Losing the connection fails the request
+without redialing or replaying it. See the [build client](build-client.md) for
+credential handling and connection cleanup.
 
 [Source preparation](build-setup-sources.md) accepts HTTPS committed
 source with an explicit tracked `basaltwater.json`, pins complete revisions and

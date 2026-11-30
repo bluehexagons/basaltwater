@@ -30,7 +30,7 @@ from lib.build_storage_preflight import preflight_delivery_storage
 from lib.build_target_client import BuildTargetClient
 from lib.config import SetupConfig
 from lib.operation_state import OperationStateStore
-from lib.ssh_utils import build_ssh_command, strict_ssh_transport
+from lib.ssh_utils import build_ssh_command, reuse_strict_root_connection, strict_ssh_transport
 from lib.validation import validate_deploy_specs, validate_network_ip, validate_network_ip_or_cidr
 from lib.workspace import get_workspace_dir
 
@@ -103,12 +103,6 @@ def validate_build_setup_selection(config: SetupConfig, *, require_enrollment: b
     if (config.custom_steps or config.is_build_server or config.install_go or config.install_node
             or config.install_node_versions or config.install_godot):
         raise ValueError("Build-on target setup cannot request builder roles, custom steps or build toolchains")
-    if config.system_type == "server_web" and not config.effective_ssh_sources():
-        raise ValueError(
-            "Build-on web targets require --ssh-access-source IP[/PREFIX] for the controller; "
-            "the default SSH rate limit cannot support managed delivery connection bursts. "
-            "Existing --access-source or --lan-access also satisfies this requirement."
-        )
 
 
 def _preflight_target(config: SetupConfig, endpoint: SSHEndpoint) -> None:
@@ -346,8 +340,16 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int]) -> 
     selected = resolve_saved_builder(config.build_on)
     endpoint = resolve_target_endpoint(config)
     with ExitStack() as stack:
-        builder = stack.enter_context(BuildHostClient(**selected.endpoint.connection_kwargs(), timeout=900))
-        target = stack.enter_context(BuildTargetClient(**endpoint.connection_kwargs(), timeout=900))
+        stack.enter_context(reuse_strict_root_connection(
+            endpoint.host, identity_file=endpoint.identity_file,
+            known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
+        ))
+        builder = stack.enter_context(BuildHostClient(
+            **selected.endpoint.connection_kwargs(), timeout=900, reuse_connection=True,
+        ))
+        target = stack.enter_context(BuildTargetClient(
+            **endpoint.connection_kwargs(), timeout=900, reuse_connection=True,
+        ))
         capabilities = builder.capabilities()
         _preflight_target(config, endpoint)
         workspace = get_workspace_dir()

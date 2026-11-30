@@ -64,8 +64,10 @@ class BuildSetupTests(unittest.TestCase):
         stack.enter_context(patch.object(build_setup, "get_workspace_dir", return_value=str(self.root)))
         self.source = stack.enter_context(patch.object(build_setup, "_prepare_sources", side_effect=self.sources))
         self.capacity = stack.enter_context(patch.object(build_setup, "_check_workspace_capacity"))
-        self.builder = stack.enter_context(patch.object(build_setup, "BuildHostClient")).return_value.__enter__.return_value
-        self.target = stack.enter_context(patch.object(build_setup, "BuildTargetClient")).return_value.__enter__.return_value
+        self.builder_constructor = stack.enter_context(patch.object(build_setup, "BuildHostClient"))
+        self.target_constructor = stack.enter_context(patch.object(build_setup, "BuildTargetClient"))
+        self.builder = self.builder_constructor.return_value.__enter__.return_value
+        self.target = self.target_constructor.return_value.__enter__.return_value
         self.builder.capabilities.return_value = capabilities()
         self.deliver = stack.enter_context(patch.object(build_setup, "BuildDeliveryController")).return_value.deliver
         self.deliver.side_effect = self.delivered
@@ -217,16 +219,26 @@ class BuildSetupTests(unittest.TestCase):
         self.deliver.assert_not_called()
         self.assertEqual(self.apply.call_count, 1)
 
-    def test_setup_primitive_uploads_use_resolved_transport_without_reusing_sockets(self):
+    def test_preflight_and_setup_uploads_reuse_one_resolved_root_transport(self):
         # Selection can resolve the default identity even when config has no key.
         self.config.ssh_key = None
         streamed = []
+        master = Mock()
+        master.poll.return_value = None
+        response = {"uid": 0, "os": "debian", "version": "13", "architecture": "x86_64",
+                    "setup_pending": False, "conversion_pending": False, "legacy_ssh": False,
+                    "enrollment_schema": None, "ssh_peer": ["192.0.2.10"]}
+        self.probe.side_effect = _REAL_PREFLIGHT_TARGET
 
         def upload(command, **_kwargs):
             streamed.append(command)
             return 0
 
-        with patch.object(setup_common, "copy_project_files"), \
+        with patch("lib.ssh_control_session.SSHControlSession._start", autospec=True,
+                   side_effect=lambda session, *_: setattr(session, "_process", master)) as start, \
+             patch.object(build_setup.subprocess, "run", return_value=SimpleNamespace(
+                 stdout=json.dumps(response).encode())) as probe, \
+             patch.object(setup_common, "copy_project_files"), \
              patch.object(setup_common, "prepare_registration_payload", return_value=False), \
              patch.object(setup_common, "create_tar_from_dir", return_value=b"runtime"), \
              patch.object(setup_common, "_create_payload_archive", return_value=b"payload"), \
@@ -239,15 +251,20 @@ class BuildSetupTests(unittest.TestCase):
             ), 0)
 
         self.assertEqual(len(streamed), 2)
-        for command in streamed:
-            self.assertEqual(command[:3], ["/usr/bin/ssh", "-F", "/dev/null"])
+        start.assert_called_once()
+        master.terminate.assert_called_once()
+        control = start.call_args.args[3]
+        self.assertFalse(Path(control).parent.exists())
+        for command in [probe.call_args.args[0], *streamed]:
+            self.assertEqual(command[:3], ["/usr/bin/ssh", "-S", control])
+            self.assertIn("/dev/null", command)
             self.assertEqual(command[command.index("-i") + 1], self.endpoint.identity_file)
             self.assertEqual(command[command.index("-p") + 1], str(self.endpoint.port))
             self.assertEqual(command[-2], "root@target.example")
             for option in ("IdentitiesOnly=yes", "IdentityAgent=none", "ForwardAgent=no",
                            "ClearAllForwardings=yes", "ControlMaster=no", "ControlPath=none",
                            "ControlPersist=no", "StrictHostKeyChecking=yes", "BatchMode=yes",
-                           "UserKnownHostsFile=/private/known_hosts"):
+                           "UserKnownHostsFile=/private/known_hosts", "ProxyCommand=/bin/false"):
                 self.assertIn(option, command)
             self.assertEqual([part for part in command if part.startswith("ControlPath=")], ["ControlPath=none"])
         self.assertFalse(any(self.root.glob("basaltwater-ssh-*")))
@@ -293,20 +310,14 @@ class BuildSetupTests(unittest.TestCase):
         self.deliver.assert_not_called()
         self.assertFalse(list(self.root.glob("build-setups/*/setup.json")))
 
-    def test_web_target_requires_trusted_ssh_sources_before_network_or_preparation(self):
+    def test_web_target_can_deliver_without_explicit_ssh_sources(self):
         self.config.ssh_access_sources = None
-        with self.assertRaisesRegex(ValueError, "--ssh-access-source"):
-            build_setup.run_build_setup(self.config, apply_setup=self.apply)
-        self.builder.capabilities.assert_not_called()
-        self.probe.assert_not_called()
-        self.source.assert_not_called()
-        self.apply.assert_not_called()
-        self.assertEqual(list(self.root.iterdir()), [])
-        self.config.system_type = "server_lite"
-        build_setup.validate_build_setup_selection(self.config)
-        self.config.system_type = "server_web"
-        self.config.access_sources = ["192.0.2.0/24"]
-        build_setup.validate_build_setup_selection(self.config)
+        self.assertEqual(build_setup.run_build_setup(self.config, apply_setup=self.apply), 0)
+        self.assertTrue(self.builder_constructor.call_args.kwargs["reuse_connection"])
+        self.assertTrue(self.target_constructor.call_args.kwargs["reuse_connection"])
+        self.assertEqual(self.events, ["prepare", "bootstrap", "delivery", "profile"])
+        for upload in self.apply.call_args_list:
+            self.assertEqual(upload.args[0].effective_ssh_sources(), [])
 
     def test_insufficient_storage_and_duplicate_applications_refuse_before_bootstrap(self):
         self.capacity.side_effect = ValueError("insufficient capacity")
@@ -409,6 +420,8 @@ class BuildSetupTests(unittest.TestCase):
                 run.return_value.stdout = json.dumps(dict(value, **{key: wrong})).encode()
                 with self.subTest(key=key), self.assertRaises(ValueError):
                     _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
+            self.config.ssh_access_sources = None
+            _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
 
     def test_cloudflare_probe_checks_saved_selection_without_exposing_tunnel_state(self):
         state = self.root / "tunnel-state.json"
@@ -435,7 +448,11 @@ class BuildSetupTests(unittest.TestCase):
         }
         selected = dict(legacy, managed_hostnames=["www.example.com"], hostnames=[], allow_direct=True,
                         pending_activation=True, access_sources=["192.0.2.0/24", "2001:db8::1"])
-        with patch.object(build_setup.subprocess, "run", side_effect=run_probe):
+        master = Mock()
+        master.poll.return_value = None
+        with patch.object(build_setup.subprocess, "run", side_effect=run_probe), \
+             patch("lib.ssh_control_session.SSHControlSession._start", autospec=True,
+                   side_effect=lambda session, *_: setattr(session, "_process", master)):
             with patch("sys.stdin.isatty", return_value=False), self.assertRaisesRegex(ValueError, "interactive terminal"):
                 _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
             self.config.dry_run = True

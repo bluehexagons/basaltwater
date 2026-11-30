@@ -71,9 +71,8 @@ def bootstrap_build_target(config: SetupConfig) -> None:
             raise RuntimeError("Unfinished target setup must be reconciled before target bootstrap")
         capture_conversion(config.build_target_enrollment)
         if config.effective_ssh_sources():
-            # Existing web profiles rate-limit unrestricted SSH. Install the
-            # explicit trusted sources before the typed delivery opens its
-            # connection burst, without enabling a new firewall or touching web.
+            # Apply requested SSH-only access on an active firewall before the
+            # controller connects to the typed target.
             configure_firewall_ssh_only(config, active_only=True)
         configure_build_target(config)
         configure_target_routing(config)

@@ -34,13 +34,13 @@ basaltw setup server_lite 192.0.2.20 buildadmin \
   --machine vm --provision-on lab-node --name build-local \
   --image-storage image-pool --storage root vm-pool 80G \
   --memory 4G --cores 4 --key "$HOME/.ssh/id_ed25519" \
-  --ssh-access-source 192.0.2.10/32 --build-server
+  --build-server
 
 basaltw setup server_web 192.0.2.30 buildadmin \
   --machine vm --provision-on lab-node --name web-local \
   --image-storage image-pool --storage root vm-pool 20G \
   --memory 1G --cores 2 --key "$HOME/.ssh/id_ed25519" \
-  --ssh-access-source 192.0.2.10/32 --build-on build-local \
+  --build-on build-local \
   --deploy site.example.com https://github.com/example/site.git
 ```
 
@@ -52,11 +52,10 @@ Existing hosts require administrative SSH access and verified pins first.
 See [deployment restrictions](deployments.md#build-on-a-saved-builder) and
 [sample manifests](../examples/builds/README.md).
 
-Declare the controller's trusted SSH source on both hosts, as above. Without
-trusted sources, the default firewall rate-limits SSH connections. Each typed
-build-client operation opens a fresh SSH connection, so rapid polling can be
-refused even while the build succeeds. Pace read-only observations and reconcile
-the original request ID after a transport failure before deciding another action.
+Selected-builder setup and deploy reuse SSH connections for the run, including
+while polling builds and delivering artifacts. You can use the default
+managed SSH rate limit, or declare trusted administration addresses with
+`--ssh-access-source` to restrict SSH ingress.
 
 ## Update and reconcile
 

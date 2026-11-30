@@ -33,7 +33,7 @@ by group or other users. Both are opened without following the final symlink
 and referenced by SSH through their pinned file descriptors. The known-hosts
 file must contain the host key for this host and port. Hostnames and Unix
 usernames use the repository validators. The timeout must be finite, greater
-than zero, and no more than the server's 900-second connection ceiling.
+than zero, and no more than the server's 900-second request ceiling.
 
 The methods return the service's validated public data:
 
@@ -46,8 +46,10 @@ The methods return the service's validated public data:
 | `log(request_id, offset, max_bytes)` | `BuildLogChunk(data, offset, next_offset, waiting, complete)` with raw bytes |
 | `download_artifact(request_id, destination, expected_sha256, expected_size)` | The absolute path of the verified published file |
 
-Each call opens a new SSH transport. There are no automatic retries or
-request-ID generation. A `BuildSubmissionUnconfirmed` raised after SSH starts
+Each call runs a separate SSH command. Selected-builder setup passes
+`reuse_connection=True` so those commands share an authenticated connection
+for the client lifetime. By default the client opens a new connection per call.
+A `BuildSubmissionUnconfirmed` raised after the request starts
 includes `request_id` and any fixed service error code. Admission may already
 be durable for any submit error, including `rejected` and `unavailable`, or
 when the reply is lost. Query `status()` and reconcile using the same request ID
@@ -65,15 +67,20 @@ already accepted worker job. The worker is independent of the connection.
 The client invokes `/usr/bin/ssh` with `-F /dev/null`, explicit key and
 known-hosts descriptors, `BatchMode=yes`, `StrictHostKeyChecking=yes`, and
 global host keys disabled. It disables agent use and forwarding, TTY allocation,
-all forwarding, proxy commands and jumps, host canonicalization, local commands,
-and connection multiplexing. It sends exactly the remote command
+all forwarding, network proxies and jumps, host canonicalization, and local
+commands. It sends exactly the remote command
 `basaltwater-build-v1`; no request field can select a command, path, principal,
 or SSH option. It starts one local process group and kills only that group on
 timeout, interruption, or protocol failure. For each call, the client
-duplicates both credential descriptors and keeps them open until SSH cleanup.
-SSH reads those duplicates through `/proc/<controller-pid>/fd/N`; SSH receives
-no inherited credential descriptors, and the original configured pathnames
-are never used as a fallback.
+passes the pinned credential descriptors through `/proc/<controller-pid>/fd/N`,
+with per-call duplicates when using separate connections.
+
+Connection reuse starts a foreground OpenSSH master in a private mode `0700`
+directory. It authenticates with the pinned identity and host-key descriptors,
+which remain open for its lifetime. Each request opens its own session over that
+socket. A missing or lost control connection fails closed without a fresh
+network connection. Closing the client terminates the master and removes its
+directory. The master also receives a termination signal if the controller dies.
 
 Requests use the service's schema-1 JSON header and the exact action fields.
 Submit streams the source snapshot after its header; other actions send EOF
