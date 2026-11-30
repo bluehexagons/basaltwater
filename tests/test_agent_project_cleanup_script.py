@@ -128,6 +128,59 @@ class GeneratedOutputCleanupScriptTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["removed"], [str(path) for path in self.targets])
 
+    def test_review_refuses_a_rewrite_with_identical_file_metadata(self):
+        output = self.targets[0] / "output.bin"
+        initial = output.stat()
+        metadata = clean_generated._entry_metadata
+        frozen = metadata(initial)
+
+        def coarse_metadata(info):
+            if (info.st_dev, info.st_ino) == (initial.st_dev, initial.st_ino):
+                return frozen
+            return metadata(info)
+
+        with patch.object(clean_generated, "_entry_metadata", side_effect=coarse_metadata):
+            preview = clean_generated.generated_cleanup(str(self.root), "build")
+            self.assertTrue(preview["ok"])
+            output.write_bytes(b"different")
+            self.assertEqual(output.stat().st_size, initial.st_size)
+            result = clean_generated.generated_cleanup(
+                str(self.root), "build", apply=True, expected_revision=preview["revision"],
+            )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["effect"], "none")
+        self.assertEqual(output.read_bytes(), b"different")
+        self.assertTrue(all(target.is_dir() for target in self.targets))
+
+    def test_review_retains_output_that_changes_during_isolation(self):
+        preview = clean_generated.generated_cleanup(str(self.root), "build")
+        remove = clean_generated.cleanup_paths.remove_checked_path
+
+        def change_during_isolation(path, expected, *, on_isolated=None, **kwargs):
+            def changed(isolated):
+                (Path(isolated) / "output.bin").write_bytes(b"different")
+                on_isolated(isolated)
+
+            return remove(path, expected, on_isolated=changed if on_isolated else None, **kwargs)
+
+        with patch.object(clean_generated.cleanup_paths, "remove_checked_path", side_effect=change_during_isolation):
+            result = clean_generated.generated_cleanup(
+                str(self.root), "build", apply=True, expected_revision=preview["revision"],
+            )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["removed"], [])
+        self.assertIn("changed after preflight", result["error"])
+        self.assertEqual((Path(result["recovery_path"]) / "output.bin").read_bytes(), b"different")
+        self.assertTrue(all(target.is_dir() for target in self.targets[1:]))
+
+    def test_content_review_refuses_when_the_scan_budget_expires(self):
+        with patch.object(clean_generated.time, "monotonic", side_effect=[0, 0, 0, 11]):
+            preview = clean_generated.generated_cleanup(str(self.root), "build")
+        self.assertFalse(preview["ok"])
+        self.assertIn("content inspection limit", preview["error"])
+        self.assertNotIn("revision", preview)
+        self.assertTrue(all(target.is_dir() for target in self.targets))
+
     def test_active_target_blocks_the_whole_apply_before_first_removal(self):
         self.process_use.side_effect = lambda path, **kwargs: path.endswith("/dist")
         errors = StringIO()
@@ -211,7 +264,7 @@ class GeneratedOutputCleanupScriptTests(unittest.TestCase):
             protected.rmdir()
 
     def test_protected_content_entry_and_time_limits_are_shared_across_targets(self):
-        for budget, clock in ((2, [0, 0, 0, 0]), (50_000, [0, 0, 11])):
+        for budget, clock in ((2, [0] * 5), (50_000, [0, 0, 11])):
             with self.subTest(budget=budget), patch.object(clean_generated, "_INVENTORY_MAX_ENTRIES", budget):
                 with patch.object(clean_generated.time, "monotonic", side_effect=clock):
                     with redirect_stderr(StringIO()) as errors, patch.object(clean_generated.cleanup_paths, "remove_checked_path") as remove:

@@ -243,11 +243,13 @@ projects. The Cleanup view uses that report to find owned checkouts under the
 panel account's `repos` directory. It reads their standard Basaltwater cleanup
 policies and displays built-in generated-output rules. Select **Preview removal**
 to check the exact paths and measured allocation, then confirm the reviewed
-plan within five minutes. Applying runs the same guarded remover as the CLI,
-rechecks the policy, paths, file metadata and active use, and refuses stale
-reviews. Loading the page and previewing leave output intact. Close any builds
-and reviews that need the selected output before confirming. Script and
-agent-curated rules use their project's own review process.
+plan within five minutes. The review fingerprints file contents within the
+inspection budget. Applying uses the guarded CLI remover, checks the policy,
+paths, file metadata, contents and active use, and verifies isolated files
+again before deleting them. Changed output found after isolation is retained
+at the recovery path shown in the result. Close any builds and reviews that
+need the selected output before confirming. Script and agent-curated rules
+use their project's own review process.
 
 Where the maintenance agent is installed, **Run managed cleanup once** requests
 its existing installed housekeeping jobs under the current policy. Follow

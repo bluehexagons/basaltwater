@@ -113,57 +113,101 @@ def _inventory_by_path(root: Path, paths: list[Path]) -> dict[str, dict]:
     return by_path
 
 
-def _reject_protected_content(paths: list[Path]) -> str:
-    """Inspect names without following links, sharing bounded work across targets."""
+def _entry_metadata(info: os.stat_result) -> tuple:
+    return (_identity(info), info.st_ctime_ns, info.st_size, info.st_blocks, info.st_nlink)
+
+
+def _file_digest(parent: int, name: str, expected: os.stat_result, deadline: float) -> str:
+    """Read a pinned regular file within the cleanup inspection budget."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    descriptor = os.open(name, flags, dir_fd=parent)
+    digest = hashlib.sha256()
+    expected_metadata = _entry_metadata(expected)
+    try:
+        current = os.fstat(descriptor)
+        if (not stat.S_ISREG(current.st_mode) or current.st_uid != os.getuid()
+                or _entry_metadata(current) != expected_metadata):
+            raise CleanupRefused(f"File changed or has an unexpected owner during inspection: {name}")
+        remaining = expected.st_size
+        while remaining:
+            if time.monotonic() >= deadline:
+                raise CleanupRefused("File content inspection limit reached")
+            chunk = os.read(descriptor, min(remaining, 1024 * 1024))
+            if not chunk:
+                raise CleanupRefused(f"File changed during content inspection: {name}")
+            digest.update(chunk)
+            remaining -= len(chunk)
+        if (os.read(descriptor, 1) or _entry_metadata(os.fstat(descriptor)) != expected_metadata
+                or _entry_metadata(os.stat(name, dir_fd=parent, follow_symlinks=False)) != expected_metadata):
+            raise CleanupRefused(f"File changed during content inspection: {name}")
+    finally:
+        os.close(descriptor)
+    return digest.hexdigest()
+
+
+def _inspect_output(paths: list[Path], *, review: bool) -> dict[Path, str]:
+    """Inspect selected trees, sharing deadlines and entry limits across paths."""
     remaining = _INVENTORY_MAX_ENTRIES
     deadline = time.monotonic() + _INVENTORY_TIMEOUT
-    revision = hashlib.sha256()
     try:
         mounts = agent_storage_inventory._mounts()
     except (OSError, ValueError, IndexError) as exc:
         raise CleanupRefused("Protected-content mount inspection is unavailable") from exc
 
-    def walk(descriptor: int, path: Path, depth: int) -> None:
+    def walk(descriptor: int, absolute: Path, relative: Path, depth: int, revision) -> None:
         nonlocal remaining
         before = os.fstat(descriptor)
         with os.scandir(descriptor) as entries:
+            names = []
             for entry in entries:
                 if remaining <= 0 or time.monotonic() >= deadline:
                     raise CleanupRefused("Protected-content inspection limit reached")
                 remaining -= 1
-                target = path / entry.name
-                if _sensitive(entry.name):
-                    raise CleanupRefused(f"Target contains protected content: {target}")
-                info = entry.stat(follow_symlinks=False)
-                if (str(target) in mounts or info.st_dev != before.st_dev
-                        or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))):
-                    raise CleanupRefused(f"Protected-content inspection cannot safely inspect: {target}")
-                observation = [str(target), _identity(info), info.st_ctime_ns,
-                               info.st_size, info.st_blocks, info.st_nlink]
+                names.append(entry.name)
+        for name in sorted(names):
+            if time.monotonic() >= deadline:
+                raise CleanupRefused("Protected-content inspection limit reached")
+            target, member = absolute / name, relative / name
+            if _sensitive(name):
+                raise CleanupRefused(f"Target contains protected content: {target}")
+            info = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+            directory = stat.S_ISDIR(info.st_mode)
+            if (str(target) in mounts or info.st_dev != before.st_dev
+                    or not (directory or stat.S_ISREG(info.st_mode))):
+                raise CleanupRefused(f"Protected-content inspection cannot safely inspect: {target}")
+            if review:
+                content = None if directory else _file_digest(descriptor, name, info, deadline)
+                observation = [str(member), _entry_metadata(info), content]
                 revision.update(json.dumps(observation).encode("ascii") + b"\n")
-                if stat.S_ISDIR(info.st_mode):
-                    if depth >= 24:
-                        raise CleanupRefused("Protected-content inspection depth limit reached")
-                    child = os.open(entry.name, agent_storage_inventory._OPEN_DIRECTORY, dir_fd=descriptor)
-                    try:
-                        if _identity(os.fstat(child)) != _identity(info):
-                            raise CleanupRefused(f"Directory changed during protected-content inspection: {target}")
-                        walk(child, target, depth + 1)
-                    finally:
-                        os.close(child)
+            if directory:
+                if depth >= 24:
+                    raise CleanupRefused("Protected-content inspection depth limit reached")
+                child = os.open(name, agent_storage_inventory._OPEN_DIRECTORY, dir_fd=descriptor)
+                try:
+                    if _identity(os.fstat(child)) != _identity(info):
+                        raise CleanupRefused(f"Directory changed during protected-content inspection: {target}")
+                    walk(child, target, member, depth + 1, revision)
+                finally:
+                    os.close(child)
         if _identity(os.fstat(descriptor)) != _identity(before):
-            raise CleanupRefused(f"Directory changed during protected-content inspection: {path}")
+            raise CleanupRefused(f"Directory changed during protected-content inspection: {absolute}")
 
+    revisions = {}
     for path in paths:
         descriptor = agent_storage_inventory._open_directory(str(path))
         try:
-            walk(descriptor, path, 0)
+            revision = hashlib.sha256()
+            walk(descriptor, path, Path(), 0, revision)
+            if review:
+                revisions[path] = revision.hexdigest()
         finally:
             os.close(descriptor)
-    return revision.hexdigest()
+    return revisions
 
 
-def _preflight(root: Path, names: list[str]) -> tuple[list[tuple[Path, os.stat_result | None, dict]], str]:
+def _preflight(root: Path, names: list[str], *, review: bool) -> tuple[
+    list[tuple[Path, os.stat_result | None, dict]], dict[Path, str],
+]:
     _reject_symlink_components(root)
     if not root.is_dir():
         raise CleanupRefused(f"Repository root is unavailable: {root}")
@@ -183,7 +227,7 @@ def _preflight(root: Path, names: list[str]) -> tuple[list[tuple[Path, os.stat_r
         before_inventory[str(path)] = info
     _git_untracked_by_index(root, names)
     inventory = _inventory_by_path(root, paths)
-    revision = _reject_protected_content([path for path in paths if before_inventory[str(path)] is not None])
+    revisions = _inspect_output([path for path in paths if before_inventory[str(path)] is not None], review=review)
     _reject_symlink_components(root)
     if _identity(root.lstat()) != _identity(root_identity):
         raise CleanupRefused("Repository root changed during preflight")
@@ -210,12 +254,22 @@ def _preflight(root: Path, names: list[str]) -> tuple[list[tuple[Path, os.stat_r
         if record["status"] != "measured":
             raise CleanupRefused(f"Target changed during inventory: {path}")
         result.append((path, info, record))
-    return result, revision
+    return result, revisions
 
 
-def generated_cleanup(repository: str, rule_name: str, *, policy_path: str = ".basaltwater/cleanup.json",
-                      apply: bool = False, expected_revision: str | None = None) -> dict:
-    """Preflight and optionally remove one rule, checking a reviewed revision when supplied."""
+def _verify_isolated(path: str, expected_revision: str) -> None:
+    """Refuse disposal of changed output and let the remover retain it for recovery."""
+    isolated = Path(path)
+    try:
+        revision = _inspect_output([isolated], review=True)[isolated]
+    except CleanupRefused as exc:
+        raise OSError(str(exc)) from exc
+    if revision != expected_revision:
+        raise OSError("Generated output changed after preflight and was retained for recovery.")
+
+
+def _cleanup(repository: str, rule_name: str, *, policy_path: str, apply: bool,
+             review: bool, expected_revision: str | None = None) -> dict:
     stage = "preflight"
     results = []
     completed = []
@@ -227,12 +281,15 @@ def generated_cleanup(repository: str, rule_name: str, *, policy_path: str = ".b
         if rule is None or rule["strategy"] != "generated":
             raise CleanupRefused("Select an existing generated rule; script and agent rules require their own reviewed workflow")
         root = Path(repository)
-        targets, contents_revision = _preflight(root, rule["paths"])
-        plan = [policy, _identity(root.lstat()), contents_revision,
-                [(str(path), _identity(info)) for path, info, _ in targets]]
-        revision = hashlib.sha256(json.dumps(plan, sort_keys=True).encode("ascii")).hexdigest()
-        if expected_revision is not None and revision != expected_revision:
-            raise CleanupRefused("The cleanup policy or files changed. Preview the rule again.")
+        targets, contents_revisions = _preflight(root, rule["paths"], review=review)
+        revision = None
+        if review:
+            plan = [policy, _identity(root.lstat()), [
+                (str(path), _identity(info), contents_revisions.get(path)) for path, info, _ in targets
+            ]]
+            revision = hashlib.sha256(json.dumps(plan, sort_keys=True).encode("ascii")).hexdigest()
+            if expected_revision is not None and revision != expected_revision:
+                raise CleanupRefused("The cleanup policy or files changed. Preview the rule again.")
         uid = os.getuid()
         for path, expected, record in targets:
             byte_count = record.get("allocated_bytes", 0)
@@ -252,6 +309,8 @@ def generated_cleanup(repository: str, rule_name: str, *, policy_path: str = ".b
             removed = cleanup_paths.remove_checked_path(
                 str(path), expected, uid=uid,
                 in_use=lambda selected=path: _in_use(selected, root, uid, coverage),
+                on_isolated=(lambda isolated, selected=path: _verify_isolated(isolated, contents_revisions[selected]))
+                if review else None,
             )
             if not removed:
                 raise CleanupRefused(f"Target became active before removal: {path}")
@@ -265,9 +324,16 @@ def generated_cleanup(repository: str, rule_name: str, *, policy_path: str = ".b
         return failure(exception_issue(exc), str(exc), **details)
 
 
+def generated_cleanup(repository: str, rule_name: str, *, policy_path: str = ".basaltwater/cleanup.json",
+                      apply: bool = False, expected_revision: str | None = None) -> dict:
+    """Preview or apply a content-checked cleanup rule."""
+    return _cleanup(repository, rule_name, policy_path=policy_path, apply=apply,
+                    review=True, expected_revision=expected_revision)
+
+
 def clean_generated(repository: str, rule_name: str, *, policy_path: str = ".basaltwater/cleanup.json",
                     apply: bool = False, as_json: bool = False) -> int:
-    result = generated_cleanup(repository, rule_name, policy_path=policy_path, apply=apply)
+    result = _cleanup(repository, rule_name, policy_path=policy_path, apply=apply, review=False)
     for warning in result.pop("coverage"):
         print(warning, file=sys.stderr)
     result.pop("revision", None)
