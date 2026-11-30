@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import io
+import os
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
+import basaltwater
 from lib.config import SetupConfig
 from lib import setup_common
 
@@ -21,6 +26,34 @@ def _config(host: str, **kwargs: object) -> SetupConfig:
 
 
 class TestSetupDryRunIsolation(unittest.TestCase):
+    def test_uninferable_lan_is_rejected_before_provisioning(self) -> None:
+        parser, _, _ = basaltwater.create_basaltwater_parser()
+        with tempfile.TemporaryDirectory() as directory:
+            key = Path(directory, "key")
+            key.write_text("fixture")
+            key.chmod(0o600)
+            key.with_suffix(".pub").write_text("fixture")
+            args = parser.parse_args([
+                "setup", "server_lite", "203.0.113.10", "buildadmin",
+                "--provision-on", "pve.example.test", "--key", str(key),
+                "--memory", "4G", "--storage", "root", "vm-pool", "64G",
+                "--lan-access", "--access-source", "192.168.1.0/24",
+            ])
+            with (
+                patch.dict(os.environ, {"BASALTWATER_WORKSPACE": directory}),
+                patch("lib.config._resolved_lan_networks", return_value=()),
+                patch("lib.system_utils.get_local_timezone", return_value="UTC"),
+                patch("lib.proxmox_vm.provision_vm") as provision,
+                patch.object(basaltwater, "run_remote_setup", return_value=0) as remote_setup,
+                patch("sys.stdout", new_callable=io.StringIO) as output,
+            ):
+                result = basaltwater.run_setup_command(args)
+
+        provision.assert_not_called()
+        remote_setup.assert_not_called()
+        self.assertEqual(result, 1)
+        self.assertIn("could not infer a private target subnet", output.getvalue())
+
     def test_remote_dry_run_does_not_probe_sudo_over_ssh(self) -> None:
         config = _config(
             "192.168.1.50",

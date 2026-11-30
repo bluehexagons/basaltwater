@@ -1861,7 +1861,7 @@ def _validate_static_interface(value: str, version: int, flag: str) -> ipaddress
 
 
 def validate_network_setup_settings(config: Any) -> None:
-    """Validate hostname and persistent static network setup options."""
+    """Validate hostname, static network options and LAN source inference."""
 
     hostname = getattr(config, "system_hostname", None)
     ipv4_value = getattr(config, "static_ipv4", None)
@@ -1886,6 +1886,12 @@ def validate_network_setup_settings(config: Any) -> None:
 
     ipv4_interface = _validate_static_interface(ipv4_value, 4, "--ip") if ipv4_value else None
     ipv6_interface = _validate_static_interface(ipv6_value, 6, "--ipv6") if ipv6_value else None
+
+    if getattr(config, "lan_access", False) and not config.inferred_lan_access_sources():
+        raise ValueError(
+            "--lan-access could not infer a private target subnet; "
+            "remove it and use --access-source explicitly"
+        )
 
     if activate_network and not (ipv4_interface or ipv6_interface):
         raise ValueError("--activate-network requires --ip or --ipv6")

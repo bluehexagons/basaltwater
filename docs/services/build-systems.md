@@ -189,9 +189,28 @@ For a manual stop, pause new assignments and let jobs finish, then use
 setup reports an error after stopping an idle runner, correct the error
 and rerun the same setup to finish the upgrade and start the service.
 
-To add the managed builder, run `setup server_lite` for the same target with
-`--build-server --github-runner` and repeat the existing repository or
-organization, allowed users, and labels. Keep the existing SSH access settings.
-Omit `--ci-register-with-gh` when reusing a working registration for the same
-scope and labels. After setup, verify the runner is online and idle in GitHub
-before resuming assignments. See [runner operation and recovery](github-runner-operations.md).
+### Convert a dedicated runner to a combined builder
+
+Let active jobs finish. From the same controller workspace, use the existing
+guest address, setup user and Proxmox selection. Repeat the runner scope,
+allowed users, labels and any panel, access and notification options you use.
+This example reuses the saved guest sizing, disk and network settings.
+
+```bash
+basaltw setup server_lite 192.0.2.20 buildadmin \
+  --machine vm --provision-on lab-node \
+  --build-server --github-runner \
+  --ci-repository example/private-project --ci-allowed-user alice --ci-label debian-ci \
+  --web-panel --ssl --access-source 192.0.2.0/24 \
+  --restart-if-needed --wait-for-restart
+```
+
+Automatic builder enrollment uses the selected SSH identity's Ed25519 public
+companion. Setup reuses the installed runner registration for the same scope and
+labels and the installed panel password for the same setup user. Verify that the
+runner is online and idle in GitHub before resuming assignments.
+
+For a replacement VM, use a new guest address and name, supply the provisioning
+options in the [fresh builder example](#start-with-a-selected-builder), and add
+`--web-panel-password` and `--ci-register-with-gh` for initial panel and runner
+setup. See [runner operation and recovery](github-runner-operations.md).
