@@ -23,16 +23,24 @@ def _control_disconnected(exc: Exception) -> bool:
 
 
 def _status_for_logout(deadline: float) -> dict[str, Any]:
-    """Reobserve after teardown disconnects; disconnection alone is not stopped."""
+    """Reobserve transport failures within the same logout deadline."""
     while True:
         try:
-            return runtime.status()
-        except (ConnectionError, FileNotFoundError, ValueError) as exc:
-            if not _control_disconnected(exc):
+            return runtime.status(deadline=deadline)
+        except (ConnectionError, FileNotFoundError, TimeoutError, ValueError) as exc:
+            timed_out = isinstance(exc, TimeoutError)
+            if not timed_out and not _control_disconnected(exc):
                 raise
-            if time.monotonic() >= deadline:
-                raise RuntimeError("Desktop logout did not finish within 60 seconds; control channel remains disconnected. Inspect desktop status and rerun setup") from exc
-            time.sleep(0.25)
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(0.25, remaining))
+                if time.monotonic() < deadline:
+                    continue
+            detail = "did not respond" if timed_out else "remains disconnected"
+            raise RuntimeError(
+                f"Desktop logout did not finish within 60 seconds; control channel {detail}. "
+                "Inspect desktop status and rerun setup"
+            ) from exc
 
 
 def logout_for_setup() -> bool:

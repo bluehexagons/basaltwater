@@ -59,8 +59,10 @@ Disconnecting either participant retains the session. Logout or VM shutdown
 ends it. No desktop autostarts at boot or restarts on failure. A new authenticated
 RDP login counts as a new start after logout, including clients that automatically
 reconnect: disable client auto-reconnect when intentionally logging out.
-`logout` requests the desktop's normal logout, so unsaved-work dialogs can cancel
-it. Observe `status` afterward; the request alone is not proof of completion.
+Save open work before calling `logout` or rerunning desktop setup. `logout`
+requests the desktop's normal logout. Some applications close without showing
+a save prompt during logout.
+Check `status` afterward to confirm the desktop stopped.
 
 Screenshots return the session `generation` and full-display pixel `geometry`.
 Use `desktop windows` to discover current window IDs and titles. Capture one

@@ -861,12 +861,15 @@ class DesktopSetupLogoutTests(unittest.TestCase):
         self.assertEqual(control_state.status(), current)
 
     @patch.object(runtime, "status", side_effect=[{"state": "running", "generation": "g"},
+                                                 TimeoutError("timed out"),
                                                  ConnectionResetError(104, "Connection reset by peer"),
                                                  {"state": "stopped"}])
     @patch.object(runtime, "request", return_value={"generation": "g", "lease": "l"})
-    def test_status_reset_during_logout_waits_for_confirmed_stop(self, request, status):
+    def test_status_transport_errors_during_logout_wait_for_confirmed_stop(self, request, status):
         self.assertTrue(setup_logout.logout_for_setup())
-        self.assertEqual(status.call_count, 3)
+        self.assertEqual(status.call_count, 4)
+        deadline = status.call_args.kwargs["deadline"]
+        self.assertTrue(all(call.kwargs == {"deadline": deadline} for call in status.call_args_list))
         self.assertEqual(sum(call.args[0]["action"] == "logout" for call in request.call_args_list), 1)
 
     def test_handoff_disconnects_do_not_replay_mutations(self):
@@ -923,13 +926,17 @@ class DesktopSetupLogoutTests(unittest.TestCase):
         self.assertEqual(status.call_count, 4)
         request.assert_not_called()
 
-    @patch.object(setup_logout.time, "monotonic", side_effect=[0, 1, 2, 61])
-    @patch.object(runtime, "status", side_effect=ConnectionResetError("reset"))
     @patch.object(runtime, "request")
-    def test_persistent_status_disconnects_fail_within_deadline(self, request, status, clock):
-        with self.assertRaisesRegex(RuntimeError, "control channel remains disconnected"):
-            setup_logout.logout_for_setup()
-        self.assertEqual(status.call_count, 3)
+    def test_persistent_status_transport_errors_fail_within_deadline(self, request):
+        for error, detail in ((ConnectionResetError("reset"), "remains disconnected"),
+                              (TimeoutError("timed out"), "did not respond")):
+            with self.subTest(error=type(error).__name__), \
+                    patch.object(runtime, "status", side_effect=error) as status, \
+                    patch.object(setup_logout.time, "monotonic", side_effect=[0, 1, 1.25, 60]):
+                with self.assertRaisesRegex(RuntimeError, f"control channel {detail}"):
+                    setup_logout.logout_for_setup()
+                self.assertEqual(status.call_count, 2)
+                self.assertTrue(all(call.kwargs == {"deadline": 60} for call in status.call_args_list))
         request.assert_not_called()
 
     @patch.object(setup_logout.time, "monotonic", side_effect=[0, 1, 61])
