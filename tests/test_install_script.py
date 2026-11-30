@@ -655,6 +655,29 @@ class TestInstallScript(unittest.TestCase):
             self.assertIn("python3", result.stderr)
             self.assertIn("rsync", result.stderr)
 
+    def test_cachyos_rechecks_commands_after_pacman_reports_prerequisites_installed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, _, environment = self._create_fixture(directory)
+            environment.update(BASALTWATER_TEST_NON_ROOT="1", BASALTWATER_TEST_OS_ID="cachyos")
+            root = Path(directory)
+            minimal_bin = root / "minimal-bin"
+            minimal_bin.mkdir()
+            for name in ("sh", "head", "awk", "basename", "python3", "git"):
+                (minimal_bin / name).symlink_to(shutil.which(name))
+            for name, body in (("ssh", "exit 0"), ("rsync", "exit 0"),
+                               ("pacman", '[ "$1" = -Q ]')):
+                command = minimal_bin / name
+                command.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+                command.chmod(0o755)
+            environment["PATH"] = os.pathsep.join((str(root / "bin"), str(minimal_bin)))
+            result = subprocess.run(
+                ["sh", INSTALL_SCRIPT, "--install-dir", str(root / "installed")],
+                env=environment, capture_output=True, text=True, timeout=20,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("still missing after checking installed packages: curl", result.stderr)
+            self.assertNotIn("Cloning Basaltwater", result.stdout)
+
     def test_missing_curl_is_installed_even_when_wget_is_available(self):
         for has_wget in (False, True):
             with self.subTest(has_wget=has_wget), tempfile.TemporaryDirectory() as directory:

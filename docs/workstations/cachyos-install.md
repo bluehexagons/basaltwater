@@ -33,6 +33,9 @@ Node.js, Python, and Git LFS. Setup uses existing Vim and ShellCheck executables
 when available.
 The installer defaults to the `dev` channel while this profile is new.
 The temporary download is removed when the command exits, including on failure.
+If a bootstrap command is missing after the package check, the installer names
+it before downloading the source. Check the terminal's PATH and repair any
+missing files in the corresponding installed package before retrying.
 
 No account, password, group, sudo, provider, or Git identity changes are made.
 Log in to providers through their normal commands when needed:

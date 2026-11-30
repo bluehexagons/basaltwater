@@ -51,8 +51,10 @@ After source staging, native setup installs stable PowerShell 7 if missing and
 hands off to it before applying the development tools. It preserves saved
 selections and literal arguments and releases the setup lock before re-entry.
 The PowerShell 5.1 bootstrap remains usable on a fresh Windows installation.
-If WinGet is missing or its version check fails, setup tries to register App
-Installer for the account and then repairs WinGet if it is still unavailable.
+If WinGet is missing from PATH, setup checks the account's App Installer
+alias in WindowsApps and adds that directory to the setup process's PATH after
+its version check passes. If WinGet is still unavailable, setup registers
+App Installer and tries repair if registration does not suffice.
 Setup also adds a Basaltwater Windows Terminal profile and Start Menu development
 shell. See [native desktop and project integration](windows-desktop.md) for
 artifact opening, UI Automation, screenshots and supervised tasks.

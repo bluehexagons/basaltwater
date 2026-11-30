@@ -204,6 +204,33 @@ try {
         Assert-Throws { Ensure-Winget } 'check winget --version in a fresh PowerShell window'
     }
 
+    & {
+        $directory = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
+        $alias = Join-Path $directory 'winget.exe'
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
+        Set-Content -LiteralPath $alias -Value 'fixture'
+        $originalPath = $env:PATH
+        try {
+            $env:PATH = 'C:\transient-provider'
+            function Test-Winget([string]$Path) {
+                return $aliasWorks -and ($Path -eq $alias -or (-not $Path -and $directory -in ($env:PATH -split ';')))
+            }
+            function Add-AppxPackage { throw 'Registered alias should avoid registration' }
+            function Install-PackageProvider { throw 'Registered alias should avoid repair' }
+            $aliasWorks = $false
+            Assert-True (-not (Use-WingetAppInstallerAlias)) 'A broken alias was marked ready'
+            Assert-True ($env:PATH -eq 'C:\transient-provider') 'A broken alias changed PATH'
+            $aliasWorks = $true
+            Ensure-Winget
+            Assert-True ($env:PATH -eq "C:\transient-provider;$directory") 'WinGet discovery did not restore the account alias and keep existing path priority'
+            Ensure-Winget
+            Assert-True ($env:PATH -eq "C:\transient-provider;$directory") 'WinGet discovery duplicated the alias directory'
+        } finally {
+            $env:PATH = $originalPath
+            Remove-Item -LiteralPath $alias -Force
+        }
+    }
+
     # WinGet must verify its already-installed exit and propagate other failures.
     function global:winget.exe {
         $script:WingetCalls += ,$args

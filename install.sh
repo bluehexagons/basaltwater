@@ -419,17 +419,20 @@ if [ "$LOCAL_SETUP" -eq 1 ] && [ "$SYSTEM_INSTALL" -eq 0 ] &&
         fail "rerun the reviewed installer with sudo for local system setup"
 fi
 
-missing_prerequisite=0
-missing_prerequisites=""
-for command_name in python3 git ssh rsync curl; do
-    if ! command -v "$command_name" >/dev/null 2>&1; then
-        missing_prerequisite=1
-        if [ -n "$missing_prerequisites" ]; then
-            missing_prerequisites="$missing_prerequisites, "
+check_controller_commands() {
+    missing_prerequisite=0
+    missing_prerequisites=""
+    for command_name in python3 git ssh rsync curl; do
+        if ! command -v "$command_name" >/dev/null 2>&1; then
+            missing_prerequisite=1
+            if [ -n "$missing_prerequisites" ]; then
+                missing_prerequisites="$missing_prerequisites, "
+            fi
+            missing_prerequisites="$missing_prerequisites$command_name"
         fi
-        missing_prerequisites="$missing_prerequisites$command_name"
-    fi
-done
+    done
+}
+check_controller_commands
 # Refuse an old interpreter before package, download or source changes, even
 # during a plan. A missing interpreter is checked after prerequisite installation.
 if command -v python3 >/dev/null 2>&1; then
@@ -778,6 +781,10 @@ if [ "$HOST_OS_ID" = cachyos ] && [ "$missing_prerequisite" -eq 1 ]; then
         fi
         run_privileged pacman -S --needed --noconfirm -- "$package" || fail "resolve the pacman error, update CachyOS normally if needed, and rerun"
     done
+    check_controller_commands
+    if [ "$missing_prerequisite" -eq 1 ]; then
+        fail "CachyOS commands are still missing after checking installed packages: $missing_prerequisites. Check PATH and repair any missing package files, then rerun."
+    fi
 fi
 if [ "$HOST_OS_SUPPORTED" -eq 0 ] && [ "$HOST_OS_ID" != cachyos ] && [ "$missing_prerequisite" -eq 1 ]; then
     fail "unsupported host is missing required controller commands: $missing_prerequisites; install them manually and rerun the installer"
