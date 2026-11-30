@@ -32,6 +32,9 @@ runners share durable host capacity. See
 [current build options](docs/services/build-systems.md) and the
 [project roadmap](docs/plans/roadmap.md).
 
+[Basaltide](https://github.com/Basaltide/Basaltide) is a separate project
+planning a free and open-source Linux distribution with Basaltwater.
+
 ## Start here
 
 New to Linux or Basaltwater? Follow [Try Basaltwater on a Debian
