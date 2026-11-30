@@ -1214,6 +1214,7 @@ def enroll_provisioned_guest_host_keys(
     tool: str,
     vmid: int | None,
     dry_run: bool = False,
+    prompt_on_conflict: bool = False,
 ) -> None:
     """Read the selected guest's host keys and pin its Ed25519 key."""
     if dry_run:
@@ -1233,6 +1234,17 @@ def enroll_provisioned_guest_host_keys(
         ["qm", "guest", "exec", str(vmid), "--timeout", "15", "--synchronous", "1", "--"]
         if tool == "qm" else ["pct", "exec", str(vmid), "--"]
     )
+
+    def confirm_replacement(detail: str) -> bool:
+        print(detail)
+        print(f"Verify the fingerprint for {tool} {vmid} on Proxmox node {node_ip}.")
+        print("At the guest console, run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub")
+        try:
+            return input("Accept this SSH host key and continue setup? [y/N] ").strip().lower() in {"y", "yes"}
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return False
+
     try:
         result = _ssh_run(node_ip, user, ssh_opts, shlex.join(command + read_keys), quiet=True)
         if result.returncode != 0:
@@ -1253,6 +1265,7 @@ def enroll_provisioned_guest_host_keys(
             target_ip, ed25519_key,
             [get_workspace_known_hosts_path(), "~/.ssh/known_hosts"],
             additional_public_keys=alternate_keys,
+            confirm_replacement=confirm_replacement if prompt_on_conflict and not ssh_batch_mode() else None,
         )
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         raise ProvisionError(
@@ -1279,7 +1292,7 @@ def refresh_managed_guest_host_keys(
     """
     enroll_provisioned_guest_host_keys(
         target_ip, node_ip, user, _ssh_opts(hosted_key),
-        tool=tool, vmid=vmid, dry_run=dry_run,
+        tool=tool, vmid=vmid, dry_run=dry_run, prompt_on_conflict=True,
     )
 
 

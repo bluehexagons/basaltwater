@@ -134,6 +134,23 @@ def get_enrolled_host_key_lines(
     return sorted(_matching_known_host_lines(path, _known_hosts_name(host, port)))
 
 
+def _without_host_pins(content: str, matches: set[str], host: str, path: str) -> str:
+    retained: list[str] = []
+    for line in content.splitlines(keepends=True):
+        if line.strip() not in matches:
+            retained.append(line)
+            continue
+        names = line.split(maxsplit=1)[0]
+        if names.startswith("@") or any(char in names for char in "*?!"):
+            raise RuntimeError(f"Review marked or pattern SSH entries for {host} in {path} before rotating")
+        if names.startswith("|"):
+            continue  # OpenSSH already matched this single hashed name.
+        aliases = [name for name in names.split(",") if name.lower() != host.lower()]
+        if aliases:
+            retained.append(line.replace(names, ",".join(aliases), 1))
+    return "".join(retained)
+
+
 def _persist_scan(
     host: str,
     scan: str,
@@ -148,27 +165,11 @@ def _persist_scan(
             stack.enter_context(resource_lock("known-hosts", path, wait=True))
         updates: dict[str, str] = {}
         for path in known_hosts_paths:
-            _check_known_hosts_path(path)
-            existing = ""
-            matches: set[str] = set()
-            if os.path.isfile(path):
-                with open(path, encoding="utf-8", newline="") as file_obj:
-                    existing = file_obj.read()
+            existing = _read_known_hosts(path)
+            content = existing or ""
+            if existing is not None:
                 matches = _matching_known_host_lines(path, host_name)
-            retained: list[str] = []
-            for line in existing.splitlines(keepends=True):
-                if line.strip() not in matches:
-                    retained.append(line)
-                    continue
-                names = line.split(maxsplit=1)[0]
-                if names.startswith("@") or any(char in names for char in "*?!"):
-                    raise RuntimeError(f"Review marked or pattern SSH entries for {host_name} in {path} before rotating")
-                if names.startswith("|"):
-                    continue  # OpenSSH already matched this single hashed name.
-                aliases = [name for name in names.split(",") if name.lower() != host_name.lower()]
-                if aliases:
-                    retained.append(line.replace(names, ",".join(aliases), 1))
-            content = "".join(retained)
+                content = _without_host_pins(content, matches, host_name, path)
             separator = "\n" if content and not content.endswith("\n") else ""
             content += separator + scan + "\n"
             if content != existing:
@@ -179,13 +180,17 @@ def _persist_scan(
     return known_hosts_paths
 
 
-def _check_known_hosts_path(path: str) -> None:
+def _read_known_hosts(path: str) -> str | None:
     validate_filesystem_path(path)
     parent = os.path.dirname(path)
     if os.path.lexists(parent) and (os.path.islink(parent) or not os.path.isdir(parent)):
         raise RuntimeError(f"refusing unsafe SSH directory: {parent}")
     if os.path.lexists(path) and (os.path.islink(path) or not os.path.isfile(path)):
         raise RuntimeError(f"refusing unsafe known_hosts file: {path}")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8", newline="") as file_obj:
+        return file_obj.read()
 
 
 def pin_verified_ed25519_key(
@@ -194,8 +199,9 @@ def pin_verified_ed25519_key(
     paths: Sequence[str],
     *,
     additional_public_keys: Sequence[str] = (),
+    confirm_replacement: Callable[[str], bool] | None = None,
 ) -> list[str]:
-    """Pin Ed25519 when all existing pins agree with management-channel keys."""
+    """Pin a management-channel key, asking before replacing conflicting pins."""
     if not validate_host(host):
         raise ValueError(f"Invalid host: {host}")
     lines = public_key.strip().splitlines()
@@ -208,6 +214,8 @@ def pin_verified_ed25519_key(
         raise ValueError("invalid Ed25519 SSH public key encoding") from exc
     if len(blob) != 51 or not blob.startswith(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"):
         raise ValueError("invalid Ed25519 SSH public key data")
+    fingerprint = "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode("ascii").rstrip("=")
+    reported_fingerprint = f"Proxmox reports Ed25519 {fingerprint}."
 
     key = tuple(fields[:2])
     verified_keys = {key}
@@ -228,30 +236,49 @@ def pin_verified_ed25519_key(
         for path in known_hosts_paths:
             stack.enter_context(resource_lock("known-hosts", path, wait=True))
         updates: dict[str, str] = {}
+        snapshots: dict[str, str | None] = {}
+        conflicts: list[str] = []
         for path in known_hosts_paths:
-            _check_known_hosts_path(path)
-            existing = ""
-            if os.path.isfile(path):
-                matches = _matching_known_host_lines(path, host)
-                existing_keys = {tuple(line.split()[1:3]) for line in matches if not line.startswith("@")}
-                conflicts = {fields[0] if fields and fields[0] in _SUPPORTED_HOST_KEY_TYPES else "unrecognized entry"
-                             for fields in existing_keys - verified_keys}
-                if any(line.startswith("@") for line in matches):
-                    conflicts.add("marked entry")
-                if conflicts:
-                    fingerprint = base64.b64encode(hashlib.sha256(blob).digest()).decode("ascii").rstrip("=")
+            existing = _read_known_hosts(path)
+            snapshots[path] = existing
+            content = existing or ""
+            matches = _matching_known_host_lines(path, host) if existing is not None else set()
+            matching_keys = set()
+            stale_lines = set()
+            key_types = set()
+            for line in matches:
+                entry_key = tuple(line.split()[1:3])
+                if line.startswith("@"):
+                    key_types.add("marked entry")
+                elif entry_key in verified_keys:
+                    matching_keys.add(entry_key)
+                    continue
+                else:
+                    key_types.add(entry_key[0] if entry_key and entry_key[0] in _SUPPORTED_HOST_KEY_TYPES
+                                  else "unrecognized entry")
+                stale_lines.add(line)
+            if stale_lines:
+                detail = f"conflicting SSH host key for {host} in {path} ({', '.join(sorted(key_types))})."
+                if confirm_replacement is None:
                     raise RuntimeError(
-                        f"conflicting SSH host key for {host} in {path} ({', '.join(sorted(conflicts))}). "
-                        f"Proxmox reports Ed25519 SHA256:{fingerprint}. Verify it at the guest console, "
-                        f"then run basaltw ssh-key enroll {host} --fingerprint SHA256:{fingerprint} "
+                        f"{detail} {reported_fingerprint} Verify it at the guest console, "
+                        f"then run basaltw ssh-key enroll {host} --fingerprint {fingerprint} "
                         "--also-user-known-hosts before retrying"
                     )
-                if key in existing_keys:
-                    continue
-                with open(path, encoding="utf-8", newline="") as file_obj:
-                    existing = file_obj.read()
-            separator = "\n" if existing and not existing.endswith("\n") else ""
-            updates[path] = existing + separator + f"{host} {' '.join(key)}\n"
+                content = _without_host_pins(content, stale_lines, host, path)
+                conflicts.append(detail)
+            if key not in matching_keys:
+                separator = "\n" if content and not content.endswith("\n") else ""
+                content += separator + f"{host} {' '.join(key)}\n"
+            if content != existing:
+                updates[path] = content
+        if confirm_replacement is not None and conflicts:
+            detail = "\n".join([*conflicts, reported_fingerprint])
+            if not confirm_replacement(detail):
+                raise RuntimeError("SSH host-key replacement declined")
+            for path, previous in snapshots.items():
+                if _read_known_hosts(path) != previous:
+                    raise RuntimeError(f"SSH trust file changed during confirmation: {path}. Retry setup.")
         for path, content in updates.items():
             os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
             write_text_atomic(path, content, mode=0o600)

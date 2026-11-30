@@ -17,7 +17,9 @@ accept it. Setup saves the key in the workspace `known_hosts` file and
 continues in the same command. A separate enrollment command is not required.
 The prompt uses the controlling terminal, so it cannot consume the setup
 archive being uploaded on stdin. Previously enrolled hosts connect without
-another host-key prompt; changed keys still stop the connection.
+another prompt when their keys still match. A changed key stops a direct
+SSH connection. Hosted setup for saved [Proxmox guests](#proxmox-guest-host-keys)
+can verify and replace a changed key during setup.
 
 Dry runs do not connect or enroll keys. Piped and unattended setup retains
 strict checking; pre-enroll an independently verified fingerprint in the same
@@ -192,15 +194,21 @@ and the invoking user's `~/.ssh/known_hosts`. OpenSSH can save additional RSA
 and ECDSA keys during an interactive login. Setup preserves those entries if
 they match the public keys read from the guest's standard host-key paths
 through Proxmox. It adds the verified Ed25519 key wherever that pin is missing.
-A conflict in either file, a matching entry marked `@revoked` or
-`@cert-authority`, or an unavailable guest Ed25519 key stops setup before route
-repair and payload upload.
+
+When a saved guest's pins conflict, setup run from a terminal lists the
+affected files and key types, the Proxmox guest ID, and the current Ed25519
+fingerprint. Check it at the guest console with
+`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Answer `y` to replace the
+conflicting pins in both files and continue the same setup command. If you
+decline or run setup unattended, a conflict stops setup before route repair
+and payload upload. An unavailable guest key also stops setup at that point.
+Matching `@revoked` and `@cert-authority` entries and conflicting wildcard
+entries require manual review.
 
 The setup step “Generating SSH key for user” prepares the login's
 `~/.ssh/id_ed25519`. The SSH server presents a separate host identity.
-Conflicts identify the affected key types and show the guest's current Ed25519
-fingerprint. A conflict limited to RSA or ECDSA can occur with a stable Ed25519
-key. Older VM provisioning could let cloud-init treat a reboot as a new
+A conflict limited to RSA or ECDSA can occur with a stable Ed25519 key.
+Older VM provisioning could let cloud-init treat a reboot as a new
 instance and regenerate all host keys. See the
 [cloud-init instance guard](proxmox-guest-setup.md#graphical-vm-hardware-baseline).
 
@@ -214,8 +222,8 @@ without matching saved metadata requires explicit workspace enrollment.
 
 ### Deliberate rotation or address reuse
 
-Identify the intended guest by its node and VMID or CTID. For a host-key
-rotation, verify the new fingerprint through the guest console with
+To rotate a key before setup, identify the intended guest by its node and
+VMID or CTID. Verify the new fingerprint through the guest console with
 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Inspect the address entries
 in both trust files using `ssh-keygen -F GUEST_IP -f KNOWN_HOSTS_PATH`.
 When the running guest presents the verified key, update both files in the

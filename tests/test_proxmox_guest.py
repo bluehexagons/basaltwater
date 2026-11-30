@@ -336,8 +336,44 @@ class TestProvisionedGuestHostKeyEnrollment(unittest.TestCase):
                 pin.assert_called_once_with(
                     "192.0.2.40", key, ["/workspace/known_hosts", "~/.ssh/known_hosts"],
                     additional_public_keys=expected_keys,
+                    confirm_replacement=None,
                 )
                 pin.reset_mock()
+
+    @patch("lib.proxmox_guest._ssh_opts", return_value=["node-options"])
+    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox_guest.pin_verified_ed25519_key")
+    @patch("lib.proxmox_guest.ssh_batch_mode", return_value=False)
+    def test_saved_guest_refresh_prompts_only_in_interactive_setup(self, batch_mode, pin, run, _opts):
+        key = "ssh-ed25519 SYNTHETIC test"
+        run.return_value = subprocess.CompletedProcess([], 0, key + "\n", "")
+        pin.return_value = ["workspace", "user"]
+
+        def refresh(**kwargs):
+            refresh_managed_guest_host_keys(
+                "192.0.2.40", "192.0.2.10", "root", "/keys/proxmox",
+                tool="pct", vmid=105, **kwargs,
+            )
+
+        refresh()
+        confirm = pin.call_args.kwargs["confirm_replacement"]
+        for answer, accepted in (("yes", True), ("", False), ("n", False)):
+            with self.subTest(answer=answer), patch("builtins.input", return_value=answer) as prompt:
+                self.assertIs(confirm("Proxmox reports Ed25519 SHA256:EXAMPLE."), accepted)
+                prompt.assert_called_once_with("Accept this SSH host key and continue setup? [y/N] ")
+        for interrupted in (EOFError, KeyboardInterrupt):
+            with self.subTest(interrupted=interrupted), patch("builtins.input", side_effect=interrupted):
+                self.assertFalse(confirm("Proxmox reports Ed25519 SHA256:EXAMPLE."))
+
+        batch_mode.return_value = True
+        refresh()
+        self.assertIsNone(pin.call_args.kwargs["confirm_replacement"])
+
+        run.reset_mock()
+        pin.reset_mock()
+        refresh(dry_run=True)
+        run.assert_not_called()
+        pin.assert_not_called()
 
     @patch("lib.proxmox_guest._ssh_opts", return_value=["node-options"])
     @patch("lib.proxmox_guest._ssh_run")

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from lib.ssh_enrollment import (
     enroll_host_key,
@@ -247,10 +247,11 @@ class TestVerifiedGuestPins(unittest.TestCase):
         self.enterContext(patch("lib.ssh_enrollment.resource_lock", side_effect=lambda *a, **kw: nullcontext()))
         self.find = self.enterContext(patch("lib.ssh_enrollment.subprocess.run"))
 
-    def pin(self, *alternate_keys):
+    def pin(self, *alternate_keys, confirm_replacement=None):
         return pin_verified_ed25519_key(
             self.host, self.public_key + " guest\n", self.paths,
             additional_public_keys=alternate_keys,
+            confirm_replacement=confirm_replacement,
         )
 
     def test_first_enrollment_and_matching_hashed_pin_fill_only_missing_stores(self):
@@ -302,6 +303,95 @@ class TestVerifiedGuestPins(unittest.TestCase):
                 self.assertRegex(str(caught.exception), r"Ed25519 SHA256:[A-Za-z0-9+/]{43}\.")
                 self.assertIn("--also-user-known-hosts", str(caught.exception))
                 self.assertEqual([item.read_bytes() for item in (self.workspace, self.user)], before)
+
+    @patch("lib.ssh_enrollment._fingerprint", return_value=EXPECTED_FINGERPRINT)
+    def test_interactive_replacement_confirms_both_files_and_preserves_verified_keys(self, _fingerprint):
+        self.workspace.parent.mkdir()
+        self.user.parent.mkdir()
+        old_key = "ssh-ed25519 " + base64.b64encode(self.blob[:-1] + b"Z").decode("ascii")
+        shared = f"{self.host},other.example {old_key} old comment\r\n"
+        hashed = f"|1|salt|hash {old_key}\r\n"
+        ed25519 = f"{self.host} {self.public_key}\n"
+        rsa = f"{self.host} ssh-rsa VERIFIED\r\n"
+        self.workspace.write_bytes(("# workspace\r\n" + shared + rsa).encode())
+        self.user.write_bytes((hashed + ed25519).encode())
+        before = [path.read_bytes() for path in (self.workspace, self.user)]
+        self.find.side_effect = [
+            subprocess.CompletedProcess([], 0, hashed + ed25519, ""),
+            subprocess.CompletedProcess([], 0, shared + rsa, ""),
+        ]
+
+        def accept(detail):
+            self.assertEqual([path.read_bytes() for path in (self.workspace, self.user)], before)
+            self.assertIn(str(self.workspace), detail)
+            self.assertIn(str(self.user), detail)
+            self.assertRegex(detail, r"Ed25519 SHA256:[A-Za-z0-9+/]{43}\.")
+            return True
+
+        confirm = Mock(side_effect=accept)
+        self.pin("ssh-rsa VERIFIED", confirm_replacement=confirm)
+
+        confirm.assert_called_once()
+        self.assertEqual(self.workspace.read_bytes(), (
+            f"# workspace\r\nother.example {old_key} old comment\r\n" + rsa + ed25519
+        ).encode())
+        self.assertEqual(self.user.read_text(), ed25519)
+
+    def test_declined_replacement_leaves_both_files_untouched(self):
+        self.user.parent.mkdir()
+        stale = f"{self.host} ssh-rsa DIFFERENT\n"
+        self.user.write_text(stale)
+        self.find.return_value = subprocess.CompletedProcess([], 0, stale, "")
+
+        confirm = Mock(return_value=False)
+        with self.assertRaisesRegex(RuntimeError, "replacement declined"):
+            self.pin(confirm_replacement=confirm)
+
+        confirm.assert_called_once()
+        self.assertEqual(self.user.read_text(), stale)
+        self.assertFalse(self.workspace.exists())
+
+    def test_replacement_leaves_external_edits_made_at_the_prompt_intact(self):
+        self.user.parent.mkdir()
+        stale = f"{self.host} ssh-rsa DIFFERENT\n"
+        self.user.write_text(stale)
+        self.find.return_value = subprocess.CompletedProcess([], 0, stale, "")
+        updated = stale + f"other.example {self.public_key}\n"
+
+        def accept(_detail):
+            self.user.write_text(updated)
+            return True
+
+        with self.assertRaisesRegex(RuntimeError, "trust file changed during confirmation"):
+            self.pin(confirm_replacement=accept)
+
+        self.assertEqual(self.user.read_text(), updated)
+        self.assertFalse(self.workspace.exists())
+
+    def test_interactive_conflicts_with_trust_policy_require_manual_review(self):
+        self.workspace.parent.mkdir()
+        self.user.parent.mkdir()
+        stale = f"{self.host} ssh-rsa DIFFERENT\n"
+        self.user.write_text(stale)
+        for entry in (
+            f"@revoked {self.host} {self.public_key}\n",
+            f"@cert-authority {self.host} {self.public_key}\n",
+            "192.0.2.* ssh-rsa DIFFERENT\n",
+        ):
+            with self.subTest(entry=entry):
+                self.workspace.write_text(entry)
+                self.find.side_effect = [
+                    subprocess.CompletedProcess([], 0, stale, ""),
+                    subprocess.CompletedProcess([], 0, entry, ""),
+                ]
+
+                confirm = Mock(return_value=True)
+                with self.assertRaisesRegex(RuntimeError, "Review marked or pattern SSH entries"):
+                    self.pin(confirm_replacement=confirm)
+
+                confirm.assert_not_called()
+                self.assertEqual(self.workspace.read_text(), entry)
+                self.assertEqual(self.user.read_text(), stale)
 
     @patch("lib.ssh_enrollment._fingerprint", return_value=EXPECTED_FINGERPRINT)
     def test_preserves_verified_rsa_and_ecdsa_entries_and_fills_missing_ed25519(self, fingerprint):
