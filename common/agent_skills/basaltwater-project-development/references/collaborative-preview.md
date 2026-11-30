@@ -58,8 +58,11 @@ available when the tunnel is disabled or local rendering depends on a system
 proxy or privately issued HTTPS.
 See [remote browsers and forwarding](https://github.com/pingdotgg/t3code/blob/v0.1.11/docs/user/remote-access.md#browser-on-a-remote-environment).
 
-When the task calls for a separately reachable gateway URL, resolve the
-managed VM's loopback development port:
+For links shared with users who open them outside T3, use a verified
+Basaltwater-managed HTTPS URL. A direct loopback link from the VM opens on
+the user's own device. Reuse a matching managed preview or published
+development site when available. For an existing loopback service that
+needs a forward, resolve its development port:
 
 ```bash
 basaltwater-web preview resolve --route gateway --port PORT --json

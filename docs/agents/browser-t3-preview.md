@@ -99,8 +99,11 @@ If local desktop or mobile rendering still fails, inspect the host's
 directory to inspect installed and loaded policy. Check the connected client's
 grant, transport and trust, and try a streamed tab where available.
 
-When the task calls for a separately reachable HTTPS URL for a VM loopback
-service, resolve the gateway route:
+For preview links shared with users outside T3, use a verified
+Basaltwater-managed HTTPS URL. A direct loopback link from the VM opens on
+the user's own device. Reuse a matching managed preview or published
+development site when available. For a VM loopback service that needs a
+forward, resolve the gateway route:
 
 ```bash
 basaltwater-web preview resolve --route gateway --port 8080 --json

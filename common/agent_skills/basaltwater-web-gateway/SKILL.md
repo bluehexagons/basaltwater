@@ -25,6 +25,13 @@ Preserve URL, ports, body limit, environment, database, and runtime data.
 Verify a changed resource or behavior: health alone does not prove freshness.
 Leave a working development site running.
 
+For a preview link the user can open from their own device, use the HTTPS URL
+returned by `basaltwater-web` for the intended live preview, forward, or
+published development site. Include the path needed for review. Verify the
+changed resource through that route and preserve its access policy. VM
+loopback URLs work for checks run on the VM and for supported T3 previews.
+See [refresh and verification](references/refresh.md).
+
 Publication and new forwarding require that scope. A read-only review, local
 build, or browser check does not authorize exposure or refresh; maintaining a
 local site does not authorize production deployment. Stop/remove only when

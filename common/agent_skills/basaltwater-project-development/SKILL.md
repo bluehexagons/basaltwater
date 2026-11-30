@@ -59,10 +59,19 @@ Confirm that the route belongs to the active checkout. A copied publication
 and a live preview can share a name. Verify a changed resource or behavior at
 the exact URL for the route you refreshed before handoff.
 Check hot reload, rebuild and restart, or rebuild and republish the same
-development snapshot as appropriate. Leave the preview ready for the user
-and report its URL or any refresh failure. Keep the existing route and access
-settings. New exposure and production deployment require their own scope.
-Use browser tools only as allowed by the active session.
+development snapshot as appropriate. Leave the preview running and report
+any refresh failure. Keep the existing route and access settings. New exposure
+and production deployment require their own scope. Use browser tools only as
+allowed by the active session.
+
+Use VM loopback for local verification and native T3 previews. A link to
+`localhost`, `127.0.0.1`, or `[::1]` opened outside T3 on a user's device
+points to that device. For handoff, share the exact verified
+Basaltwater-managed HTTPS URL, including the page path needed for review.
+If the user requests a preview link and no matching route exists, use the
+gateway workflow within the requested access scope. If no authorized managed
+route is available, report that the preview is unavailable from the user's
+device and summarize any VM-side verification.
 
 ## Iterate on the outcome
 

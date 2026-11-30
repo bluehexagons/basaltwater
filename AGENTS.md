@@ -35,8 +35,12 @@ When editing a website, web app, or browser game, check for an existing
 authorized preview for the active checkout. Refresh it, verify a changed
 resource at its existing URL, and leave it running. Follow the preview refresh
 workflow for the project's loopback server, live gateway route, or published
-site snapshot. Keep the existing access settings and report the verified URL
-or any refresh failure.
+site snapshot. Keep the existing access settings.
+
+Users opening links on their own devices cannot reach the VM's loopback.
+Share the exact verified Basaltwater-managed HTTPS URL for user-facing
+previews. If no authorized managed route is available, report that limitation
+and any refresh failure.
 
 ## Before Editing
 
