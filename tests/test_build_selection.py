@@ -17,6 +17,7 @@ from lib.build_client import BuildHostClient
 from lib.build_manifest import DEBIAN_PLATFORM
 from lib.build_protocol import DEFAULT_LIMITS, MAX_ARTIFACT_BYTES
 from lib.build_target_client import BuildTargetClient
+from lib.cache import get_cache_path_for_host
 from lib.config import SetupConfig
 from lib.state_read import StateReadError
 
@@ -89,65 +90,74 @@ class BuildSelectionTests(unittest.TestCase):
         resolver = selection.resolve_target_endpoint if target else selection.resolve_builder_endpoint
         return resolver(config, workspace=str(self.workspace))
 
-    def test_pure_exact_case_insensitive_selection_and_repeated_labels(self) -> None:
+    def save_cache(self, config: SetupConfig, **extra_args) -> Path:
+        path = Path(get_cache_path_for_host(config.host))
+        record = {"host": config.host, "system_type": config.system_type,
+                  "args": config.to_dict() | extra_args}
+        path.write_text(json.dumps(record), encoding="utf-8")
+        path.chmod(0o600)
+        return path
+
+    def test_exact_case_insensitive_selection_and_repeated_labels(self) -> None:
         config = self.config(tags=["BUILD BOX", "builder.example", "shared"])
+        self.save_cache(config)
         for reference in ("BUILDER.EXAMPLE", "build box", "SHARED"):
             with self.subTest(reference=reference):
-                self.assertIs(selection.select_saved_builder(reference, [config]), config)
+                self.assertEqual(selection.resolve_saved_builder(reference).config.host, config.host)
         for reference in ("builder", "build", "*.example", "absent"):
             with self.subTest(reference=reference), self.assertRaisesRegex(ValueError, "No saved setup"):
-                selection.select_saved_builder(reference, [config])
+                selection.resolve_saved_builder(reference)
 
     def test_invalid_reference_rejected_before_cache_or_credentials(self) -> None:
         for reference in (None, 1, "", " build", "build ", "x" * 129, "build\n", "b\x00x", "b\x7fx"):
             with self.subTest(reference=reference), \
-                 patch.object(selection, "load_all_setup_commands") as load, \
+                 patch.object(selection, "load_unique_setup_reference") as load, \
                  self.assertRaises(ValueError):
                 selection.resolve_saved_builder(reference, workspace=str(self.workspace))
             load.assert_not_called()
 
     def test_ambiguity_includes_host_name_tag_collisions_and_ineligible_records(self) -> None:
-        first = self.config()
-        second = self.config(host="second.example", friendly_name="Other")
-        second.is_build_server = False
+        self.save_cache(self.config())
+        second = self.config(host="second.example", friendly_name="Other",
+                             is_build_server=False, build_host_enrollment=None)
         for reference in ("shared", "builder.example", "Build Box"):
             second.tags = [reference]
-            with self.subTest(reference=reference), \
-                 patch.object(selection, "load_all_setup_commands", return_value=[first, second]), \
-                 patch.object(selection, "_check_private_identity") as identity, \
-                 self.assertRaisesRegex(ValueError, "Ambiguous"):
-                selection.resolve_saved_builder(reference, workspace=str(self.workspace))
-            identity.assert_not_called()
+            for extra_args in ({}, {"install_ruby": False}):
+                self.save_cache(second, **extra_args)
+                with self.subTest(reference=reference, legacy=bool(extra_args)), \
+                     patch.object(selection, "_check_private_identity") as identity, \
+                     self.assertRaisesRegex(ValueError, "Ambiguous"):
+                    selection.resolve_saved_builder(reference, workspace=str(self.workspace))
+                identity.assert_not_called()
 
-    def test_full_inventory_workspace_and_cache_errors_propagate(self) -> None:
+    def test_lookup_reads_explicit_workspace_and_preserves_unrelated_retired_setup(self) -> None:
         config = self.config()
-        with patch.object(selection, "load_all_setup_commands", return_value=[config]) as load:
+        current = self.save_cache(config)
+        legacy = self.save_cache(self.config(host="192.0.2.25", friendly_name="Old web",
+            tags=["older"], is_build_server=False, build_host_enrollment=None),
+            api_subdomain=None, install_ruby=False, reset_migrations=False)
+        original = {path: path.read_bytes() for path in (current, legacy)}
+        with patch.dict(os.environ, {"BASALTWATER_WORKSPACE": str(self.base / "other")}):
             result = selection.resolve_saved_builder("builds", workspace=str(self.workspace))
-        load.assert_called_once_with(str(self.workspace))
-        self.assertIs(result.config, config)
+        self.assertEqual(result.config.host, config.host)
         self.assertEqual(result.endpoint.principal, "alice")
-        error = StateReadError(str(self.workspace / "setups/broken.json"), "fixture corruption")
-        with patch.object(selection, "load_all_setup_commands", side_effect=error), \
-             self.assertRaises(StateReadError) as raised:
-            selection.resolve_saved_builder("builds", workspace=str(self.workspace))
-        self.assertIs(raised.exception, error)
-        with patch.object(selection, "load_all_setup_commands", return_value=[]), \
-             self.assertRaisesRegex(ValueError, "No saved setup"):
-            selection.resolve_saved_builder("builds", workspace=str(self.workspace))
+        self.assertEqual(result.endpoint.identity_file, str(self.key))
+        self.assertFalse((self.base / "other").exists())
+        for reference in ("192.0.2.25", "Old web", "older"):
+            with self.subTest(reference=reference), \
+                 self.assertRaisesRegex(StateReadError, "Retired setup fields") as raised:
+                selection.resolve_saved_builder(reference)
+            self.assertIn(str(legacy), str(raised.exception))
+        self.assertEqual({path: path.read_bytes() for path in original}, original)
 
-    def test_real_temporary_cache_inventory_reads_without_writes(self) -> None:
-        setups = self.workspace / "setups"
-        setups.mkdir(mode=0o700)
-        config = self.config()
-        record = {"host": config.host, "system_type": config.system_type, "args": config.to_dict()}
-        cache = setups / "fixture.json"
-        cache.write_text(json.dumps(record), encoding="utf-8")
-        cache.chmod(0o600)
-        before = cache.read_bytes()
-        selected = selection.resolve_saved_builder("BUILD BOX", workspace=str(self.workspace))
-        self.assertEqual(selected.config.host, config.host)
-        self.assertEqual(selected.endpoint.identity_file, str(self.key))
-        self.assertEqual(cache.read_bytes(), before)
+    def test_unreadable_cache_or_lookup_metadata_cannot_be_treated_as_unrelated(self) -> None:
+        self.save_cache(self.config())
+        other = self.save_cache(self.config(host="other.example", friendly_name="Other"), tags=[123])
+        with self.assertRaisesRegex(StateReadError, "invalid setup lookup name or tags"):
+            selection.resolve_saved_builder("builds")
+        other.write_text("{", encoding="utf-8")
+        with self.assertRaisesRegex(StateReadError, "malformed JSON"):
+            selection.resolve_saved_builder("builds")
 
     def test_builder_and_target_connection_contracts_and_principal_accounts(self) -> None:
         for target, prefix, client in ((False, "bw-build-", BuildHostClient),

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 import hashlib
 import os
@@ -12,7 +11,7 @@ from typing import TypedDict
 from common.build_host_steps import _public_ed25519_key, parse_build_host_enrollment
 from common.build_target_steps import parse_build_target_enrollment
 from lib.build_client import _absolute_path, _file_identity, _open_trusted_file
-from lib.cache import load_all_setup_commands
+from lib.cache import load_unique_setup_reference
 from lib.config import SetupConfig
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 from lib.validators import validate_host, validate_username
@@ -65,26 +64,6 @@ def _validate_reference(reference: str) -> None:
             or reference != reference.strip()):
         raise ValueError("Build-on reference must contain 1 to 128 characters without surrounding whitespace")
     validate_no_control_characters(reference, "Build-on reference")
-
-
-def select_saved_builder(reference: str, configs: Sequence[SetupConfig]) -> SetupConfig:
-    """Pure exact, case-insensitive host/name/tag selection across all records.
-
-    Match before checking eligibility: an ineligible record cannot hide an
-    ambiguous reference. Repeated matching labels within one record count once.
-    """
-    _validate_reference(reference)
-    needle = reference.casefold()
-    matches = [config for config in configs if any(
-        needle == label.casefold()
-        for label in (config.host, config.friendly_name, *(config.tags or []))
-        if label is not None
-    )]
-    if not matches:
-        raise ValueError("No saved setup matches the build-on reference; save an enrolled builder first")
-    if len(matches) != 1:
-        raise ValueError("Ambiguous build-on reference; use a unique saved host, friendly name, or tag")
-    return matches[0]
 
 
 def _supported_machine(config: SetupConfig) -> None:
@@ -181,9 +160,11 @@ def resolve_builder_endpoint(config: SetupConfig, *, workspace: str | None = Non
 
 
 def resolve_saved_builder(reference: str, *, workspace: str | None = None) -> BuilderSelection:
-    """Load the full workspace inventory, select once, and resolve its endpoint."""
+    """Match saved labels, then validate just the selected builder and endpoint."""
     _validate_reference(reference)
-    config = select_saved_builder(reference, load_all_setup_commands(workspace))
+    config = load_unique_setup_reference(reference, workspace=workspace)
+    if config is None:
+        raise ValueError("No saved setup matches the build-on reference; save an enrolled builder first")
     return BuilderSelection(config, resolve_builder_endpoint(config, workspace=workspace))
 
 

@@ -225,6 +225,13 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
             self.assertEqual(basaltwater.run_deploy_command(args), 0, sys.stdout.getvalue())
 
     def test_full_setup_rerun_reuses_existing_custom_target_grants(self):
+        legacy = Path(get_cache_path_for_host("192.0.2.25"))
+        legacy.write_text(json.dumps({
+            "host": "192.0.2.25", "system_type": "server_web", "name": "Old web",
+            "args": {"username": "agent", "api_subdomain": None, "install_ruby": False,
+                     "reset_migrations": False},
+        }), encoding="utf-8")
+        original = legacy.read_bytes()
         with patch.object(build_enrollment_cli, "prepare_setup_sources") as policy_sources:
             args = self.parser.parse_args([
                 "setup", "server_web", self.config.host, self.config.username, "--machine", "vm",
@@ -237,6 +244,23 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
                          self.config.build_target_enrollment)
         self.assertEqual(self.apply.call_args_list[0].args[0].build_target_enrollment,
                          self.config.build_target_enrollment)
+        self.assertEqual(legacy.read_bytes(), original)
+
+    def test_setup_cli_reports_selected_retired_builder_cache_without_traceback(self):
+        builder = Path(get_cache_path_for_host("builder.example"))
+        record = json.loads(builder.read_bytes())
+        record["args"]["install_ruby"] = False
+        builder.write_text(json.dumps(record), encoding="utf-8")
+        args = self.parser.parse_args([
+            "setup", "server_web", self.config.host, self.config.username, "--machine", "vm",
+            "--build-on", "BUILDS", "--deploy", "example.com", self.old,
+        ])
+        with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            self.assertEqual(basaltwater._dispatch_command(args, self.parser), 1)
+        self.assertIn(str(builder), stderr.getvalue())
+        self.assertIn("Retired setup fields", stderr.getvalue())
+        self.apply.assert_not_called()
+        self.builder.assert_not_called()
 
     def test_full_setup_rerun_can_still_override_generated_limits(self):
         self.provision_builder_and_web(flags_only=True)

@@ -7,17 +7,15 @@ or wire the CLI. Standard build-on-target behavior remains unchanged.
 
 ## API
 
-- `select_saved_builder(reference, configs) -> SetupConfig` is pure selection
-  over a supplied sequence. It matches the entire host, friendly name, or tag,
-  case-insensitively. Each record counts once even when several labels match.
-  Zero matches or more than one matching record raises `ValueError`. Host
-  matches have no precedence over name/tag matches, and ineligible records still
-  participate in ambiguity detection. This helper does not check enrollment.
 - `resolve_saved_builder(reference, *, workspace=None) -> BuilderSelection`
-  loads **all** records with `load_all_setup_commands(workspace)`, selects one,
-  then resolves its builder endpoint. Inventory errors propagate. It never uses
-  the cache's first-tag-match lookup. References follow the configuration's
-  1–128 character bound and reject surrounding whitespace and control characters.
+  uses `load_unique_setup_reference` to match the entire host, friendly name,
+  or tag case-insensitively. Each record counts once even when several labels
+  match. Host matches have no precedence over name/tag matches, and every
+  matching record participates in ambiguity detection. Unreadable records or
+  malformed labels prevent verifying uniqueness and fail the lookup. Policy
+  decoding and enrollment checks apply only to the unique match. References
+  follow the configuration's 1–128 character bound and reject surrounding
+  whitespace and control characters.
 - `resolve_builder_endpoint(config, *, workspace=None) -> SSHEndpoint` resolves
   a supplied builder configuration, requiring `is_build_server=True`,
   `disable_build_host=False`, and strict managed `build_host_enrollment`.

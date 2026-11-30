@@ -2653,10 +2653,10 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
         if not confirm_unsupported_environment(f"{args.command} on the local host"):
             return 1
 
-    if args.command == "setup":
-        return run_setup_command(args)
-    elif args.command == "patch":
+    if args.command in {"setup", "patch"}:
         try:
+            if args.command == "setup":
+                return run_setup_command(args)
             return run_patch_command(args)
         except StateReadError as exc:
             print(f"Error: {exc}", file=sys.stderr)

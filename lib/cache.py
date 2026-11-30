@@ -435,6 +435,10 @@ def _load_cache_file(cache_path: str, host: str) -> Optional[SetupConfig]:
     data = _cache_record(cache_path)
     if data is None:
         return None
+    return _decode_setup_cache(cache_path, host, data)
+
+
+def _decode_setup_cache(cache_path: str, host: str, data: dict[str, Any]) -> SetupConfig:
     args_dict = dict(data["args"])
     if "name" in data and "friendly_name" not in args_dict:
         args_dict["friendly_name"] = data["name"]
@@ -453,19 +457,24 @@ def _load_cache_file(cache_path: str, host: str) -> Optional[SetupConfig]:
         raise StateReadError(cache_path, "invalid setup arguments") from exc
 
 
+def _setup_lookup_labels(path: str, record: dict[str, Any]) -> tuple[str | None, list[str]]:
+    args = record["args"]
+    friendly_name = args.get("friendly_name", record.get("name"))
+    tags = args.get("tags", record.get("tags")) or []
+    if isinstance(tags, str):
+        tags = [tag.strip() for tag in tags.split(",") if tag.strip()]
+    if ((friendly_name is not None and not isinstance(friendly_name, str))
+            or not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags)):
+        raise StateReadError(path, "invalid setup lookup name or tags")
+    return friendly_name, tags
+
+
 def _find_cache_by_name(name: str) -> Optional[SetupConfig]:
     """Select a name/tag using lookup metadata before decoding setup policy."""
     needle = name.lower()
     matches: list[tuple[str, str, dict[str, Any]]] = []
     for path, record in iter_setup_cache_records():
-        args = record["args"]
-        friendly_name = args.get("friendly_name", record.get("name"))
-        tags = args.get("tags", record.get("tags")) or []
-        if isinstance(tags, str):
-            tags = [tag.strip() for tag in tags.split(",") if tag.strip()]
-        if ((friendly_name is not None and not isinstance(friendly_name, str))
-                or not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags)):
-            raise StateReadError(path, "invalid setup lookup name or tags")
+        friendly_name, tags = _setup_lookup_labels(path, record)
         if needle == (friendly_name or "").lower() or any(
             needle == tag.lower() for tag in tags
         ):
@@ -490,6 +499,23 @@ def load_setup_command(host: str) -> Optional[SetupConfig]:
     except ValueError:
         return _find_cache_by_name(host)
     return None
+
+
+def load_unique_setup_reference(reference: str, *, workspace: str | None = None) -> SetupConfig | None:
+    """Decode just the unique case-insensitive host, name or tag match."""
+    needle = reference.casefold()
+    matches = []
+    for path, record in iter_setup_cache_records(workspace):
+        friendly_name, tags = _setup_lookup_labels(path, record)
+        if any(needle == label.casefold()
+               for label in (record["host"], friendly_name, *tags) if label is not None):
+            matches.append((path, record))
+    if len(matches) > 1:
+        raise ValueError("Ambiguous saved setup reference; use a unique saved host, friendly name, or tag")
+    if not matches:
+        return None
+    path, record = matches[0]
+    return _decode_setup_cache(path, record["host"], record)
 
 
 def load_all_setup_commands(workspace: Optional[str] = None) -> list[SetupConfig]:

@@ -40,8 +40,10 @@ Review the preflight, then repeat without `--dry-run` to apply. Use the same
 workspace that holds the saved builder and enrolled host keys. Selection matches
 the entire saved host, friendly name or tag case-insensitively and requires one
 unique record; host matches have no priority over names or tags. Ambiguous,
-missing or unenrolled builders refuse. A chosen builder's failure never falls
-back to another builder or to building on the target.
+missing or unenrolled builders refuse. Basaltwater validates the selected
+builder's setup. Selection can proceed past retired fields in an unrelated
+setup when its host, name and tags are readable. A chosen builder's failure
+never falls back to another builder or to building on the target.
 
 The controller reuses authenticated SSH connections during setup and delivery,
 so `--build-on` works with the default managed SSH rate limit. If you choose
