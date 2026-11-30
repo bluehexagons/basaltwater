@@ -53,7 +53,7 @@ from lib.validation import (
 )
 from lib.remote_utils import CommandTimeoutError, run as run_command
 from lib.node_project import NodePackageManager, select_package_manager
-from lib.t3_preview import add_t3_preview_arguments, run_t3_preview_command
+from lib.t3_preview import add_t3_preview_arguments, preview_navigation_path, run_t3_preview_command
 from lib.tool_results import add_json_option, exception_issue, failure, from_report, success, write_result
 from lib.ufw_ingress import verify_live_ufw_ingress
 
@@ -149,6 +149,10 @@ def _parser() -> argparse.ArgumentParser:
         help="Build or publish a static site or Godot web export",
     )
     static_web_publish.add_publish_arguments(site_publish)
+
+    routes = commands.add_parser("routes", help="List owned published sites, live previews and HTTPS forwards")
+    routes.add_argument("--project", metavar="PATH", help="Show live previews configured for this exact checkout")
+    add_json_option(routes)
 
     site = commands.add_parser("site", help="Manage published sites and Godot web exports")
     site_commands = site.add_subparsers(dest="site_command", required=True)
@@ -268,6 +272,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     add_t3_preview_arguments(preview_resolve)
     preview_resolve.add_argument("--route", choices=("gateway", "t3"), default="gateway")
+    preview_resolve.add_argument("--forward", metavar="NAME", help="Resolve this owned gateway forward")
+    preview_resolve.add_argument("--client", action="store_true", help="Require a gateway URL eligible for client access")
     preview_start = preview_commands.add_parser(
         "start",
         help="Start and expose a preview",
@@ -658,6 +664,33 @@ def _forward_route_url(
     return _forward_url(base_url, listen)
 
 
+def _client_route_url(url: str | None, sources: list[str] | None) -> str | None:
+    if url is None:
+        return None
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").rstrip(".")
+    if parsed.scheme != "https" or not host or host == "localhost" or host.endswith(".localhost"):
+        return None
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return None
+    except ValueError:
+        pass  # DNS names are valid gateway hosts.
+    if sources is not None and all(
+        ipaddress.ip_network(source, strict=False).is_loopback for source in sources
+    ):
+        return None
+    return url
+
+
+def _live_route_urls(
+    policy: dict[str, object], listen: int, sources: list[str] | None,
+) -> tuple[str, str | None]:
+    url = _forward_route_url(policy, listen, sources)
+    allowed = (policy["access_sources"] or None) if sources is None else sources
+    return url, _client_route_url(url, allowed)
+
+
 def render_forward_nginx(
     routes: list[dict[str, object]],
     policy: dict[str, object],
@@ -1045,6 +1078,58 @@ def _print_sites(as_json: bool) -> int:
     else:
         for record in records:
             print(f"{record['site']}\t{record.get('url') or '-'}")
+    return 0
+
+
+def _print_routes(project_path: str | None, as_json: bool) -> int:
+    account = _site_account()
+    project = _preview_project(project_path, account) if project_path is not None else None
+    policy = _load_policy()
+    owner = account.pw_name
+    if owner not in policy["users"]:
+        raise RuntimeError("The current account is not configured for the HTTPS gateway")
+    forwards = _load_forwards(policy)
+    by_name = {route["name"]: route for route in forwards if route["owner"] == owner}
+    sources = _forward_access_sources(forwards, policy)
+    records: list[dict[str, object]] = []
+
+    def live_record(kind: str, record: dict[str, object], listen: int | None) -> dict[str, object]:
+        url, client_url = _live_route_urls(policy, listen, sources[listen]) if listen is not None else (None, None)
+        return {
+            "kind": kind, "name": record["name"], "profile": record["profile"],
+            "project": record.get("project"), "target_host": record["target_host"],
+            "target_port": record["target_port"], "url": url, "client_url": client_url,
+        }
+
+    for preview in _load_previews(policy):
+        if preview["owner"] != owner or (project is not None and preview["project"] != project):
+            continue
+        route = by_name.get(preview["name"])
+        if route is not None and _preview_matches_route(preview, route):
+            del by_name[preview["name"]]
+        else:
+            route = None
+        records.append(live_record("preview", preview, int(route["listen"]) if route is not None else None))
+    if project is None:
+        records.extend(live_record("forward", route, int(route["listen"])) for route in by_name.values())
+        for site in static_web_publish.list_sites(account):
+            name = str(site["site"])
+            if _NAME_PATTERN.fullmatch(name):
+                url = site["url"]
+                records.append({
+                    "kind": "site", "name": name, "profile": site["profile"], "project": None,
+                    "url": url, "client_url": _client_route_url(url, policy["access_sources"] or None),
+                })
+
+    records.sort(key=lambda record: (record["kind"], record["name"]))
+    if as_json:
+        return write_result(success(routes=records))
+    if not records:
+        print("No managed routes match this checkout" if project is not None else "No managed routes configured")
+    for record in records:
+        address = record["client_url"] or (f"{record['url']} (VM only)" if record["url"] else "URL unavailable")
+        checkout = f"\t{record['project']}" if record["project"] else ""
+        print(f"{record['kind']}\t{record['name']}\t{address}{checkout}")
     return 0
 
 
@@ -2201,16 +2286,19 @@ def _preview_stop(name: str, as_json: bool) -> int:
 def _preview_list(as_json: bool) -> int:
     policy = _load_policy()
     account = pwd.getpwuid(os.getuid())
-    sources = _forward_access_sources(_load_forwards(policy), policy)
-    previews = [
-        {
-            **preview,
-            "active": _preview_active(str(preview["unit"])),
-            "url": _forward_route_url(policy, int(preview["listen"]), sources.get(int(preview["listen"]))),
-        }
-        for preview in _load_previews(policy)
-        if os.geteuid() == 0 or preview["owner"] == account.pw_name
-    ]
+    forwards = _load_forwards(policy)
+    by_name = {route["name"]: route for route in forwards}
+    sources = _forward_access_sources(forwards, policy)
+    previews = []
+    for preview in _load_previews(policy):
+        if os.geteuid() != 0 and preview["owner"] != account.pw_name:
+            continue
+        url = None
+        route = by_name.get(preview["name"])
+        if route is not None and _preview_matches_route(preview, route):
+            listen = int(route["listen"])
+            url = _forward_route_url(policy, listen, sources[listen])
+        previews.append({**preview, "active": _preview_active(str(preview["unit"])), "url": url})
     if as_json:
         return write_result(success(previews=previews))
     elif not previews:
@@ -2218,7 +2306,7 @@ def _preview_list(as_json: bool) -> int:
     else:
         for preview in previews:
             print(
-                f"{preview['name']}\t{preview['url']}\t{preview['project']}\t"
+                f"{preview['name']}\t{preview['url'] or 'URL unavailable'}\t{preview['project']}\t"
                 f"{'active' if preview['active'] else 'stopped'}"
             )
     return 0
@@ -2343,17 +2431,23 @@ def _preview_upstream_headers(url: str) -> tuple[int, dict[str, str]]:
 def _preview_resolve(args: argparse.Namespace) -> int:
     """Check native T3 navigation or resolve an owned HTTPS route without mutation."""
     if args.route == "t3":
+        if args.client or args.forward is not None:
+            raise ValueError("--client and --forward require --route gateway")
         return run_t3_preview_command(args)
-    if args.protocol is not None or args.path is not None:
-        raise ValueError("--protocol and --path require --route t3")
+    if args.protocol is not None:
+        raise ValueError("--protocol is only supported with --route t3")
+    name = _validate_name(args.forward, "forward name") if args.forward is not None else None
+    path = preview_navigation_path(args.path if args.path is not None else "/")
+    request_path = path.partition("#")[0]
     host = "127.0.0.1" if args.host is None else validate_network_ip(args.host, "preview host")
     url_host = f"[{host}]" if ":" in host else host
     host, port = _parse_upstream(f"{url_host}:{args.port}")
-    upstream_url = f"http://{url_host}:{port}/"
+    upstream_url = f"http://{url_host}:{port}{request_path}"
     result: dict[str, object] = {
         "ok": False,
         "upstream_url": upstream_url,
         "url": None,
+        "client_url": None,
         "navigation": None,
         "network_origin": "command_host",
         "client_device_checked": False,
@@ -2372,10 +2466,17 @@ def _preview_resolve(args: argparse.Namespace) -> int:
             remediation="Check gateway policy and ownership; rerun the saved gateway-capable VM setup.",
         )
     else:
-        route = next((item for item in routes if (
-            item["owner"] == owner and item["target_host"] == host
-            and item["target_port"] == port and item["profile"] == args.profile
-        )), None)
+        sources = _forward_access_sources(routes, policy)
+        candidates = []
+        for route in routes:
+            if (route["owner"], route["target_host"], route["target_port"], route["profile"]) != (
+                owner, host, port, args.profile,
+            ) or (name is not None and route["name"] != name):
+                continue
+            listen = int(route["listen"])
+            url, client_url = _live_route_urls(policy, listen, sources[listen])
+            candidates.append((route["name"], url, client_url))
+        matches = [candidate for candidate in candidates if not args.client or candidate[2] is not None]
         result["component"] = "upstream"
         result["remediation"] = "Start or repair the loopback HTTP server, then retry resolution."
         try:
@@ -2383,7 +2484,19 @@ def _preview_resolve(args: argparse.Namespace) -> int:
             result["upstream_status"] = status
             if not http_status_is_healthy(status, headers):
                 result.update(issue="http_error", error=f"Loopback HTTP endpoint returned {status}")
-            elif route is None:
+            elif not matches and candidates:
+                result.update(
+                    component="gateway", issue="forward_host_only",
+                    error="The matching HTTPS forward is available only on the gateway host.",
+                    remediation="Use a client-accessible route authorized for this service.",
+                )
+            elif not matches and name is not None:
+                result.update(
+                    component="gateway", issue="forward_not_matched",
+                    error="The named forward does not match the requested owner, upstream and profile.",
+                    remediation="Inspect basaltwater-web routes and select a matching forward.",
+                )
+            elif not matches:
                 name_base = f"preview-{owner}-{'v6-' if ':' in host else ''}{port}"
                 name = name_base
                 suffix = 2
@@ -2396,22 +2509,31 @@ def _preview_resolve(args: argparse.Namespace) -> int:
                     "--listen", "auto", "--to", f"{url_host}:{port}",
                     "--profile", args.profile, "--wait", "30", "--json",
                 ]
+                if request_path != "/":
+                    command.extend(["--health", request_path])
                 result.update(
                     component="gateway", issue="forward_missing", remediation_argv=command,
                     error="No owned HTTPS forward matches the loopback service and profile.",
                     remediation="Run the supplied arguments within the requested preview scope, then retry resolution.",
                 )
-            else:
-                listen = int(route["listen"])
-                url = _forward_route_url(policy, listen, _forward_access_sources(routes, policy)[listen])
+            elif len(matches) > 1:
                 result.update(
-                    component="gateway", url=url, name=route["name"],
+                    component="gateway", issue="forward_ambiguous",
+                    error="More than one owned HTTPS forward matches the loopback service and profile.",
+                    forwards=[match[0] for match in matches],
+                    remediation="Select the intended listener with --forward NAME.",
+                )
+            else:
+                name, base_url, client_base = matches[0]
+                url = base_url.rstrip("/") + path
+                result.update(
+                    component="gateway", url=url, name=name,
                     remediation=(
                         "Check the HTTPS listener, VM routing and saved access-source policy. "
-                        f"Run basaltwater-web forward doctor {route['name']}."
+                        f"Run basaltwater-web forward doctor {name}."
                     ),
                 )
-                status, headers = _https_headers(url)
+                status, headers = _https_headers(base_url.rstrip("/") + request_path)
                 result["gateway_status"] = status
                 if not http_status_is_healthy(status, headers):
                     result.update(issue="http_error", error=f"Gateway HTTPS endpoint returned {status}")
@@ -2419,9 +2541,10 @@ def _preview_resolve(args: argparse.Namespace) -> int:
                     result.update(issue="isolation_headers_missing", error="Gateway is missing Godot cross-origin isolation headers")
                 else:
                     result.update(
-                        ok=True, navigation={"url": url}, remediation=None,
+                        ok=True, navigation={"url": url}, client_url=url if client_base is not None else None,
+                        remediation=None,
                     )
-        except (OSError, RuntimeError) as exc:
+        except (OSError, RuntimeError, http.client.HTTPException) as exc:
             issue = http_transport_issue(exc)
             result.update(issue=issue, error=str(exc))
             if issue == "certificate_untrusted":
@@ -2440,9 +2563,11 @@ def _preview_print_url(name: str) -> int:
             raise RuntimeError(f"Live preview does not exist: {name}")
     else:
         record = _preview_for_user(name, previews, account.pw_name)
-    listen = int(record["listen"])
-    sources = _forward_access_sources(_load_forwards(policy), policy)
-    print(_forward_route_url(policy, listen, sources.get(listen)))
+    forwards = _load_forwards(policy)
+    route = _require_preview_route(record, forwards)
+    listen = int(route["listen"])
+    sources = _forward_access_sources(forwards, policy)
+    print(_forward_route_url(policy, listen, sources[listen]))
     return 0
 
 
@@ -2529,6 +2654,8 @@ def main(argv: list[str] | None = None) -> int:
                 return godot_web_publish.publish_legacy(args)
             if args.publish_kind == "site":
                 return _publish_site(args)
+        if args.command == "routes":
+            return _print_routes(args.project, args.json)
         if args.command == "site":
             if args.site_command in ("list", "ls"):
                 return _print_sites(args.json)

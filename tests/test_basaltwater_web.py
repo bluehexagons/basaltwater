@@ -942,6 +942,16 @@ class TestManagedPreviewCommands(unittest.TestCase):
                 self.assertEqual(self.restart()[0], 1)
                 self.run.assert_not_called()
 
+    def test_preview_list_and_url_never_advertise_a_drifted_listener(self) -> None:
+        self.routes.return_value = [{**self.route, "target_port": 4174}]
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(basaltwater_web.main(["preview", "list", "--json"]), 0)
+        self.assertIsNone(json.loads(output.getvalue())["previews"][0]["url"])
+        with redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
+            self.assertEqual(basaltwater_web.main(["preview", "url", "demo"]), 1)
+        self.assertEqual(output.getvalue(), "")
+        self.assertIn("no longer matches", errors.getvalue())
+
     def test_project_must_still_exist_and_belong_to_requesting_user(self) -> None:
         self.account.pw_uid += 1
         self.assertEqual(self.restart()[0], 2)
@@ -975,6 +985,74 @@ class TestManagedPreviewCommands(unittest.TestCase):
             with self.subTest(wait=wait):
                 self.assertEqual(self.restart("--wait", wait)[0], 2)
         self.run.assert_not_called()
+
+
+class TestManagedRouteInventory(unittest.TestCase):
+    def setUp(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.project = root / "checkout"
+        self.project.mkdir()
+        self.other_project = root / "worktree" / "checkout"
+        self.other_project.mkdir(parents=True)
+        site_root = root / "sites"
+        (site_root / "agent" / "demo").mkdir(parents=True)
+        (site_root / "other" / "foreign").mkdir(parents=True)
+        base = root / "base-url"
+        base.write_text("https://games.example:8443\n", encoding="utf-8")
+        self.enterContext(patch.object(basaltwater_web.static_web_publish, "SITES_ROOT", str(site_root)))
+        self.enterContext(patch.object(basaltwater_web.static_web_publish, "BASE_URL_FILE", str(base)))
+        self.enterContext(patch.object(basaltwater_web.os, "geteuid", return_value=1000))
+        account = SimpleNamespace(pw_uid=os.getuid(), pw_name="agent", pw_dir=str(root))
+        self.enterContext(patch.object(basaltwater_web, "_site_account", return_value=account))
+        policy = {**_policy(), "ca_certificate": None, "route_access_sources": {"private": []}}
+        self.enterContext(patch.object(basaltwater_web, "_load_policy", return_value=policy))
+        self.route = {
+            "name": "demo", "listen": 8444, "owner": "agent", "profile": "general",
+            "target_host": "127.0.0.1", "target_port": 4173,
+        }
+        self.routes = self.enterContext(patch.object(basaltwater_web, "_load_forwards", return_value=[
+            self.route,
+            {**self.route, "name": "private", "listen": 8445, "target_port": 4174},
+            {**self.route, "name": "foreign", "listen": 8446, "owner": "other", "target_port": 4175},
+        ]))
+        self.enterContext(patch.object(basaltwater_web, "_load_previews", return_value=[
+            {**self.route, "project": str(self.project)},
+            {**self.route, "name": "missing", "listen": 8447, "project": str(self.other_project), "target_port": 4176},
+        ]))
+        self.tcp = self.enterContext(patch.object(basaltwater_web, "_tcp_ready"))
+        self.https = self.enterContext(patch.object(basaltwater_web, "_https_headers"))
+        self.control = self.enterContext(patch.object(basaltwater_web_control, "request"))
+
+    def inventory(self, *extra: str) -> list[dict[str, object]]:
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(basaltwater_web.main(["routes", "--json", *extra]), 0)
+        self.control.assert_not_called()
+        self.tcp.assert_not_called()
+        self.https.assert_not_called()
+        return json.loads(output.getvalue())["routes"]
+
+    def test_inventory_keeps_site_and_preview_separate_and_joins_their_live_listener_once(self) -> None:
+        routes = self.inventory()
+        self.assertEqual([(route["kind"], route["name"]) for route in routes], [
+            ("forward", "private"), ("preview", "demo"), ("preview", "missing"), ("site", "demo"),
+        ])
+        self.assertEqual(routes[0]["url"], "https://games.example:8445/")
+        self.assertIsNone(routes[0]["client_url"])
+        self.assertEqual(routes[1]["client_url"], "https://games.example:8444/")
+        self.assertEqual(routes[1]["project"], str(self.project))
+        self.assertIsNone(routes[2]["url"])
+        self.assertEqual(routes[3]["client_url"], "https://games.example:8443/sites/agent/demo/")
+
+    def test_project_filter_does_not_infer_ownership_from_a_name_or_drifted_listener(self) -> None:
+        self.routes.return_value = [{**self.route, "target_port": 4178}]
+        project_routes = self.inventory("--project", str(self.project))
+        self.assertEqual([route["name"] for route in project_routes], ["demo"])
+        self.assertIsNone(project_routes[0]["url"])
+        other_routes = self.inventory("--project", str(self.other_project))
+        self.assertEqual([route["name"] for route in other_routes], ["missing"])
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(basaltwater_web.main(["routes"]), 0)
+        self.assertIn("preview\tdemo\tURL unavailable", output.getvalue())
 
 
 class TestPreviewResolution(unittest.TestCase):
@@ -1033,13 +1111,53 @@ class TestPreviewResolution(unittest.TestCase):
         self.routes.assert_not_called()
         self.https.assert_not_called()
 
-    def test_gateway_resolver_rejects_native_target_options(self) -> None:
-        for option in (("--path", "/app/"), ("--protocol", "https")):
+    def test_incompatible_options_and_invalid_paths_do_not_probe(self) -> None:
+        for option in (
+            ("--protocol", "https"), ("--path", "//other.example/"), ("--path", "/\\other.example/"),
+            ("--path", "/app\n"), ("--route", "t3", "--client"), ("--route", "t3", "--forward", "game"),
+        ):
             with self.subTest(option=option):
                 status, result = self.resolve(*option)
                 self.assertEqual(status, 2)
-                self.assertIn("require --route t3", result["error"])
+                self.assertEqual(result["issue"], "invalid_input")
+                self.assertIsNone(result["navigation"])
         self.loopback.assert_not_called()
+        self.https.assert_not_called()
+
+    def test_gateway_checks_path_and_query_and_preserves_navigation_fragment(self) -> None:
+        status, result = self.resolve("--client", "--path", "/test flight/?mode=review#step-2")
+        path = "/test%20flight/?mode=review"
+        address = f"https://games.example:8444{path}"
+        self.assertEqual(status, 0)
+        self.assertEqual(result["navigation"], {"url": address + "#step-2"})
+        self.assertEqual(result["client_url"], result["navigation"]["url"])
+        self.assertEqual(self.loopback.call_args.args[0].full_url, f"http://127.0.0.1:8080{path}")
+        self.https.assert_called_once_with(address)
+
+    def test_missing_route_readiness_command_uses_same_path_without_fragment(self) -> None:
+        self.routes.return_value = []
+        status, result = self.resolve("--path", "/health?check=1#discard")
+        self.assertEqual((status, result["issue"]), (1, "forward_missing"))
+        parsed = basaltwater_web._parser().parse_args(result["remediation_argv"][1:])
+        self.assertEqual(parsed.health, "/health?check=1")
+
+    def test_duplicate_listeners_require_a_name_or_an_unambiguous_client_route(self) -> None:
+        self.routes.return_value = [self.route, {**self.route, "name": "other-route", "listen": 8445}]
+        status, result = self.resolve()
+        self.assertEqual((status, result["issue"]), (1, "forward_ambiguous"))
+        self.assertEqual(result["forwards"], ["game", "other-route"])
+        self.https.assert_not_called()
+        self.assertEqual(self.resolve("--forward", "other-route")[1]["url"], "https://games.example:8445/")
+        self.assertEqual(self.resolve("--forward", "missing")[1]["issue"], "forward_not_matched")
+        policy = {**_policy(), "route_access_sources": {"game": []}}
+        with patch.object(basaltwater_web, "_load_policy", return_value=policy):
+            self.assertEqual(self.resolve("--client")[1]["client_url"], "https://games.example:8445/")
+            status, result = self.resolve("--client", "--forward", "game")
+            self.assertEqual((status, result["issue"]), (1, "forward_host_only"))
+            self.assertIsNone(result["remediation_argv"])
+            status, result = self.resolve("--forward", "game")
+            self.assertEqual((status, result["url"]), (0, "https://localhost:8444/"))
+            self.assertIsNone(result["client_url"])
 
     def test_missing_route_returns_executable_command(self) -> None:
         self.routes.return_value = []

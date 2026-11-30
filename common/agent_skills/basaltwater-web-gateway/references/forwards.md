@@ -16,6 +16,18 @@ HTTP and certificate issues, and include `remediation`. Use `--host ::1` for
 IPv6 and `--profile godot` when isolation headers are required. VM-side success
 does not establish client routing, source-policy access, trust, or rendering.
 
+For a link to share, add `--client` and use the returned `client_url`:
+
+```bash
+basaltwater-web preview resolve --port PORT --client --path '/app/?view=details#summary' --json
+```
+
+The resolver checks the path and query and includes the fragment in the link.
+Use `--forward NAME` when several listeners match. A `forward_host_only`
+result means the current matching route serves only the VM. It has no creation
+command. On older gateways, inspect `forward list --json` for `host_only` and
+verify the intended path on the gateway-reported HTTPS address.
+
 Create a forward after its loopback service is ready:
 
 ```bash

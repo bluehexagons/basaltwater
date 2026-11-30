@@ -18,12 +18,12 @@ def add_t3_preview_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--port", type=validate_positive_integer, required=True)
     parser.add_argument("--host", help="Probe a specific loopback address (127.0.0.1 or ::1 for T3)")
     parser.add_argument("--protocol", choices=("http", "https"), help="T3 preview protocol (default: http)")
-    parser.add_argument("--path", help="T3 preview path, with optional query and fragment (default: /)")
+    parser.add_argument("--path", help="Preview path, with optional query and fragment (default: /)")
     parser.add_argument("--profile", choices=("general", "godot"), default="general")
     add_json_option(parser, default=True)
 
 
-def _navigation_path(path: str) -> str:
+def preview_navigation_path(path: str) -> str:
     validate_no_control_characters(path, "Preview path")
     if not path.startswith("/") or path.startswith("//") or "\\" in path:
         raise ValueError("Preview path must start with one '/' and use no backslashes")
@@ -64,7 +64,7 @@ def _resolve_t3_preview(args: argparse.Namespace) -> dict[str, object]:
         raise ValueError("T3 environment ports use 127.0.0.1 or ::1")
     port = validate_network_port(args.port, "preview port")
     protocol = args.protocol or "http"
-    path = _navigation_path(args.path if args.path is not None else "/")
+    path = preview_navigation_path(args.path if args.path is not None else "/")
     request_path, _, _ = path.partition("#")
     result: dict[str, object] = {
         "schema_version": 1,

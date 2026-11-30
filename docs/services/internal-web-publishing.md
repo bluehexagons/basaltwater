@@ -6,6 +6,33 @@ Run `basaltwater-web` on the configured VM as the site owner. Check that the
 command is available before continuing. Bind development servers to loopback
 and use the gateway's managed Nginx and firewall configuration.
 
+## Inspect managed routes
+
+```bash
+basaltwater-web routes
+basaltwater-web routes --project . --json
+```
+
+The inventory reads the current account's saved configuration without starting
+services, probing endpoints, or changing access. The JSON `routes` array uses
+`kind` values `site`, `preview`, and `forward`. Each supervised preview appears
+once with its matching listener. A same-named site has its own entry. If the
+listener is missing or no longer matches the preview, the preview's `url` is
+`null`. Inspect the preview with `preview status NAME --json`.
+
+`--project PATH` matches the exact checkout recorded by `preview start`.
+Unmanaged forwards and published snapshots lack that checkout binding. For
+them, run the unfiltered inventory, then identify the entry using the project's
+configuration and, for snapshots, `site verify NAME --project PATH`.
+
+Use `client_url` to identify a candidate URL for a user's device. It is `null`
+for VM-only routes and when the URL is unavailable. A populated link still
+depends on the client's network, access policy, authentication, and trust.
+Use `site verify` for published artifacts, `preview status` for a supervised
+preview's service and saved health path, and `preview resolve --client` for a
+specific live page. The [refresh guide](../../common/agent_skills/basaltwater-web-gateway/references/refresh.md)
+covers verifying the changed resource before sharing a development link.
+
 ## Try a plain HTML page
 
 Once the gateway is installed, this example needs no JavaScript project or
@@ -396,18 +423,29 @@ URL and compare it with the expected output.
 ## Forward an existing loopback service
 
 Resolve a gateway route when the task needs an independently reachable HTTPS
-URL or gateway-provided isolation headers:
+URL or gateway-provided isolation headers. To check a specific page for a
+user-facing handoff, include its path and require a client URL:
 
 ```bash
-basaltwater-web preview resolve --route gateway --port 8080 --json
+basaltwater-web preview resolve --route gateway --port 8080 --client --path '/app/?view=details#summary' --json
 ```
 
 Resolution is read-only. It probes the loopback HTTP endpoint, finds a forward
 owned by the requesting account with the same host, port, and profile, and
 verifies that route's HTTPS endpoint with normal TLS validation. On success,
 `navigation` contains the exact `{ "url": "https://..." }` argument for T3's
-`preview_navigate`. Supply the retained tab ID as well. Default output and
+`preview_navigate`. Supply the retained tab ID as well. `--path` defaults to
+`/`. The checks send its path and query to both endpoints. The returned URL
+also preserves the fragment for browser navigation. The result's `client_url`
+holds the verified candidate to share. Without `--client`, the resolver can
+succeed on a VM-only route and return `client_url: null`. Default output and
 `--json` return the same result object. Use `forward url NAME` for URL-only output.
+
+If multiple listeners match, `forward_ambiguous` lists their names. Use
+`--forward NAME` to select the intended listener. It must still match the
+requested owner, upstream, and profile. `--client` considers only routes that
+permit client access. If all matching routes are VM-only, it reports
+`forward_host_only` without suggesting a new listener.
 
 If no matching route exists, `issue: forward_missing` includes literal
 `remediation_argv` arguments to allocate a managed listener, wait for upstream readiness, and

@@ -16,6 +16,16 @@ site, not on a separate controller. Check `command -v basaltwater-web` first. If
 is missing, provision a gateway-capable feature before continuing; the
 [beginner walkthrough](../getting-started/getting-started.md#5-try-another-feature) shows one path.
 
+## Find the right link
+
+Run `basaltwater-web routes` for one list of your published sites, supervised
+previews, and HTTPS forwards. The list distinguishes a saved snapshot from a
+live server even when they share a name. `basaltwater-web routes --project .`
+finds supervised previews for the current checkout. Add `--json` to use the
+inventory in a script. Use `client_url` as the candidate link and verify the
+page before sharing it. Rows marked **VM only** are for on-host checks.
+See the [route inventory and verification workflow](internal-web-publishing.md#inspect-managed-routes).
+
 In the Basaltwater web panel, open **Web services** to find published sites
 and managed project previews. Preview cards show the checkout name, target
 loopback service, and systemd unit. Use **Copy URL** to open the LAN address

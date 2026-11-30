@@ -6,9 +6,11 @@ publication, or restart yourself instead of asking the user to run it. A
 read-only review does not authorize a refresh, and this does not authorize
 production deployment or exposing another project.
 
-Use `basaltwater-web preview list --json`, `basaltwater-web forward list --json`,
-or `basaltwater-web site list --json` to find the existing route. Check the
-project's instructions and service configuration to confirm the route belongs
+Use `basaltwater-web routes --project . --json` to find supervised previews
+for the exact checkout, or `basaltwater-web routes --json` for the whole
+account inventory. On older installations use `preview list --json`,
+`forward list --json`, and `site list --json`. Check the project's instructions
+and service configuration to confirm the route belongs
 to the checkout you are editing. For a static snapshot, confirm its site name,
 profile, and build or export settings from the project and site record. A
 matching name alone is insufficient, especially with multiple worktrees.
@@ -40,5 +42,8 @@ a changed resource or behavior there. A Godot snapshot can share the same name
 on a different URL. Use [forward checks](forwards.md) for listener readiness
 and `basaltwater-web site doctor NAME` for snapshot readiness.
 Inspect the scoped service logs on failure and repair the cause within the
-development task. Report the verified URL or any unresolved refresh failure.
+development task. Check the route's `client_url` when the user will open it
+from another device. For a forwarded service, use the
+[exact page resolver](forwards.md) with `--client`. Report the verified client
+link or any unresolved refresh or access failure.
 Leave a working development site running.
