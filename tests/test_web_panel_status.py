@@ -279,11 +279,13 @@ class StatusTest(unittest.TestCase):
     def test_status_never_runs_inspections_or_mutations(self) -> None:
         with patch.object(panel, "collect_service_health", side_effect=AssertionError("Explicit load required")), \
              patch.object(self.state.storage_diagnostics, "start", side_effect=AssertionError("No scan")), \
+             patch.object(self.state.storage_cleanup, "start", side_effect=AssertionError("No cleanup")), \
              patch.object(self.state.agent_tasks, "start", side_effect=AssertionError("No worker")):
             with self.assertRaises(status.StatusBusy):
                 self.state.status.read("services")
             value = self.state.status.read("storage")
             self.assertEqual(value["data"]["state"], "idle")
+            self.assertEqual(self.state.status.read("storage-cleanup")["data"]["state"], "idle")
         self.assertEqual(list(Path(self.home).iterdir()), [])
 
     def test_agent_and_scan_summaries_exclude_private_content(self) -> None:
@@ -313,6 +315,22 @@ class StatusTest(unittest.TestCase):
         value = self.state.status.read("storage")
         self.assertEqual(value["data"]["state"], "running")
         self.assertEqual(value["interval_seconds"], 5)
+
+    def test_cleanup_status_omits_targets_tickets_and_errors(self) -> None:
+        manager = self.state.storage_cleanup
+        manager._state.update(running="preview", started_at=100,
+                              inventory={"projects": ["/private"]})
+        with patch.object(manager, "snapshot", side_effect=AssertionError("No report copy")):
+            data = self.state.status.read("storage-cleanup")
+            self.assertEqual(data["interval_seconds"], 5)
+            self.assertEqual(data["data"], {"state": "running", "operation": "preview",
+                                           "started_at": 100, "finished_at": None})
+            manager._state.update(running=None, finished_at=110,
+                                  result={"error": "private error", "ticket": "secret"})
+            data = self.state.status.read("storage-cleanup")
+        self.assertEqual(data["interval_seconds"], 60)
+        self.assertEqual(data["data"], {"state": "failed", "operation": None,
+                                       "started_at": 100, "finished_at": 110})
 
     def test_partial_service_discovery_remains_incomplete_with_configured_entries(self) -> None:
         self.state.manifest["services"] = [{"label": "Configured", "url": "https://example.test/"}]

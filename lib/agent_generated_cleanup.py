@@ -275,6 +275,8 @@ def _cleanup(repository: str, rule_name: str, *, policy_path: str, apply: bool,
     completed = []
     coverage: set[str] = set()
     try:
+        if review and apply and expected_revision is None:
+            raise CleanupRefused("Preview generated output before applying a reviewed cleanup.")
         _reject_symlink_components(Path(repository))
         policy = read_cleanup_policy(repository, policy_path=policy_path)
         rule = next((rule for rule in policy["rules"] if rule["name"] == rule_name), None) if policy else None

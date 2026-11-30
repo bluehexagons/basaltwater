@@ -245,7 +245,7 @@ class PanelStatus:
             return self.state.manifest.get("system_type") == "server_proxmox"
         if resource == "agents":
             return self.state.features().prompts
-        return resource in {"host", "web", "audit", "storage", "services"}
+        return resource in {"host", "web", "audit", "storage", "storage-cleanup", "services"}
 
     def read(self, resource: str) -> dict[str, Any]:
         state = self.state
@@ -278,11 +278,12 @@ class PanelStatus:
                             unavailable=applicable and not available,
                             incomplete=reading.failed or value.get("status") == "degraded" or bool(value.get("issues")),
                             warnings=("Kernel audit is not applicable on this machine.",) if not applicable else ())
-        if resource == "storage":
+        if resource in {"storage", "storage-cleanup"}:
             # Operation metadata is already in memory. Read it directly so a
             # just-started scan cannot inherit a cached idle polling interval.
             observed_at = time.time()
-            value = state.storage_diagnostics.status_summary()
+            manager = state.storage_diagnostics if resource == "storage" else state.storage_cleanup
+            value = manager.status_summary()
             return snapshot(resource, value, observed_at, interval=5 if value["state"] == "running" else 60,
                             stale_after=180)
         if resource == "agents":

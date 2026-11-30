@@ -42,6 +42,7 @@ state. Query fields are rejected. All responses remain `no-store`.
 | `audit` | Existing five-minute export; read at most once per five minutes | Five minutes | 15 minutes |
 | `agents` | Bounded saved task state; Codex feature required | Five seconds while running, otherwise 30 seconds | 90 seconds |
 | `storage` | Fixed in-memory diagnostic metadata; never copies the report or starts a scan | Five seconds while running, otherwise 60 seconds | 180 seconds |
+| `storage-cleanup` | In-memory operation status and timestamps | Five seconds while running, otherwise 60 seconds | 180 seconds |
 | `services` | Existing fixed-unit cache; unavailable until explicitly loaded | 30 seconds | 90 seconds |
 
 The schema-1 envelope contains `resource`, UTC `observed_at` (or null),
@@ -64,6 +65,8 @@ feature checks still run. Validators cover observation time, values, warnings
 and freshness, excluding browser fetch time. No public cache is introduced.
 Storage metadata is observed directly on each read so a just-started scan cannot
 inherit a cached idle interval. Exported reports retain their separate timestamps.
+Cleanup progress uses the same read model. Results, review tickets and target
+paths stay in the rendered page and are never sent by the status endpoint.
 
 Each panel admits eight concurrent status requests, two source collectors
 across all sources, and one collector per source. Followers immediately receive

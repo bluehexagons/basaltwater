@@ -152,6 +152,13 @@ class GeneratedOutputCleanupScriptTests(unittest.TestCase):
         self.assertEqual(output.read_bytes(), b"different")
         self.assertTrue(all(target.is_dir() for target in self.targets))
 
+    def test_review_apply_requires_a_preview_revision(self):
+        result = clean_generated.generated_cleanup(str(self.root), "build", apply=True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["effect"], "none")
+        self.assertTrue(all(target.is_dir() for target in self.targets))
+        self.git.assert_not_called()
+
     def test_review_retains_output_that_changes_during_isolation(self):
         preview = clean_generated.generated_cleanup(str(self.root), "build")
         remove = clean_generated.cleanup_paths.remove_checked_path

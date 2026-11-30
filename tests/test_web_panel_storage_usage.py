@@ -204,11 +204,17 @@ class StorageDashboardTests(unittest.TestCase):
 
     def test_cleanup_get_does_not_inspect_and_post_rejects_invalid_requests(self) -> None:
         self.state.storage_cleanup = Mock()
-        self.state.storage_cleanup.snapshot.return_value = {"running": None, "inventory": None, "result": None}
+        self.state.storage_cleanup.snapshot.return_value = {
+            "running": None, "inventory": None, "result": None, "finished_at": None,
+        }
+        self.state.storage_cleanup.status_summary.return_value = {
+            "state": "idle", "operation": None, "started_at": None, "finished_at": None,
+        }
         page = self.handler("/storage?view=cleanup")
         page.do_GET()
         self.assertEqual(page._send.call_args.args[0], 200)
         self.assertIn("Inspect cleanup candidates", page._send.call_args.args[1])
+        self.assertIn('data-panel-resource="storage-cleanup"', page._send.call_args.args[1])
         self.assertIn("Managed housekeeping is unavailable", page._send.call_args.args[1])
         for fields, status in (
             ({"csrf": "wrong", "command": "inspect"}, 403),

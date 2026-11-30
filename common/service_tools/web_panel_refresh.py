@@ -11,7 +11,7 @@ from typing import Any
 
 SCRIPT = r'''(() => {
   'use strict';
-  const registry = {host: 30, web: 60, proxmox: 60, audit: 300, agents: 30, storage: 60, services: 30};
+  const registry = {host: 30, web: 60, proxmox: 60, audit: 300, agents: 30, storage: 60, 'storage-cleanup': 60, services: 30};
   const key = 'basaltwater.panel.updates-paused';
   let paused = false;
   try { paused = sessionStorage.getItem(key) === '1'; } catch (_) {}
@@ -114,9 +114,20 @@ SCRIPT = r'''(() => {
       const link = root.querySelector('[data-panel-results]');
       if (link) link.hidden = data.state === 'running' || data.state === 'idle';
     }
+    if (region.name === 'storage-cleanup') {
+      const states = {idle: 'Ready to inspect', complete: 'Cleanup action finished', failed: 'Cleanup action needs attention'};
+      const operations = {inspect: 'Inspecting cleanup candidates', preview: 'Checking selected output',
+        apply: 'Removing reviewed output', managed: 'Requesting managed cleanup'};
+      const running = data.state === 'running';
+      if (!(running ? Object.hasOwn(operations, data.operation) : Object.hasOwn(states, data.state))
+          || !(data.finished_at === null || Number.isFinite(data.finished_at))) throw Error('Invalid cleanup status');
+      text(root, '[data-panel-summary]', running ? operations[data.operation] : states[data.state]);
+      const link = root.querySelector('[data-panel-results]');
+      if (link) link.hidden = running || data.finished_at === null || data.finished_at === Number(link.dataset.loadedAt);
+    }
     const elapsed = root.querySelector('[data-panel-elapsed]');
     if (elapsed) { elapsed.dataset.startedAt = data.started_at ?? '';
-      elapsed.hidden = !data.started_at || region.name === 'storage' && data.state !== 'running'; }
+      elapsed.hidden = !data.started_at || ['storage', 'storage-cleanup'].includes(region.name) && data.state !== 'running'; }
   }
   function announce(region, message) { text(region.root, '[data-panel-announcement]', message); }
   function renderAge(region) {

@@ -154,6 +154,7 @@ visible alongside any retained values.
 | Audit snapshot summary | Every five minutes, following the exported snapshot |
 | Agent activity summary | Every five seconds while a panel task runs; otherwise 30 seconds |
 | Storage diagnostic state | Every five seconds while scanning; otherwise every minute |
+| Storage cleanup progress | Every five seconds while an action is running; otherwise every minute |
 | Loaded local service status | Every 30 seconds after **Load local service status** |
 
 **Pause updates** applies to all eligible regions in the current tab and survives
@@ -237,6 +238,8 @@ database and sidecar allocations. It reads file metadata without opening
 transcripts or databases. Counts at different cutoffs overlap, and age estimates
 cannot establish that a session can be retired. Use the owning app for session
 retention. See [agent session retention](../agents/session-retention.md).
+Cleanup progress updates automatically. Use **Load latest cleanup results**
+when an action finishes, or **Reload cleanup** with JavaScript disabled.
 
 Run the Storage usage diagnostic before inspecting cleanup candidates for
 projects. The Cleanup view uses that report to find owned checkouts under the

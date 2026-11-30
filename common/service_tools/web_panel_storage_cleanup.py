@@ -12,6 +12,7 @@ from threading import Lock, Thread
 import time
 
 from common.service_tools import web_panel_maintenance
+from common.service_tools.web_panel_refresh import state_region
 from common.service_tools.web_panel_storage_usage import STYLE as USAGE_STYLE, _escape, _size, storage_sections
 from common.service_tools.web_panel_templates import render_document
 from lib.agent_generated_cleanup import generated_cleanup
@@ -23,6 +24,8 @@ URL = "/storage?view=cleanup"
 ACTION = "/actions/storage-cleanup"
 REVIEW_SECONDS = 300
 CONFIRMATION = "REMOVE OUTPUT"
+RUNNING_LABELS = {"inspect": "Inspecting cleanup candidates", "preview": "Checking selected output",
+                  "apply": "Removing reviewed output", "managed": "Requesting managed cleanup"}
 STYLE = """
 .cleanup-section {margin:20px 0;padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
 .cleanup-section h2,.cleanup-section h3 {margin-top:0}
@@ -102,7 +105,8 @@ class StorageCleanup:
         self.home = home
         self._lock = Lock()
         self._review_deadline = 0.0
-        self._state = {"running": None, "inventory": None, "result": None}
+        self._state = {"running": None, "inventory": None, "result": None,
+                       "started_at": None, "finished_at": None}
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -110,6 +114,20 @@ class StorageCleanup:
             if result["result"] and time.monotonic() >= self._review_deadline:
                 result["result"].pop("ticket", None)
             return result
+
+    def status_summary(self) -> dict:
+        """Expose only operation status and timestamps, without any review data."""
+        with self._lock:
+            return {"state": self._status(self._state), "operation": self._state["running"],
+                    "started_at": self._state["started_at"], "finished_at": self._state["finished_at"]}
+
+    @staticmethod
+    def _status(snapshot: dict) -> str:
+        if snapshot["running"]:
+            return "running"
+        if "error" in (snapshot["result"] or {}):
+            return "failed"
+        return "complete" if snapshot["finished_at"] else "idle"
 
     def start(self, fields: dict[str, str], *, diagnostics, managed: bool = False) -> None:
         command = fields["command"]
@@ -135,11 +153,12 @@ class StorageCleanup:
                     raise ValueError("Managed cleanup is unavailable on this host.")
                 args = ()
             self._review_deadline = 0
-            self._state.update(running=command, result=None)
+            self._state.update(running=command, result=None, started_at=time.time(), finished_at=None)
             try:
                 Thread(name="storage-cleanup", target=self._run, args=(command, args), daemon=True).start()
             except RuntimeError:
-                self._state.update(running=None, result={"error": "Could not start the cleanup worker. Try again."})
+                self._state.update(running=None, finished_at=time.time(),
+                                   result={"error": "Could not start the cleanup worker. Try again."})
                 raise
 
     def _run(self, command: str, args: tuple) -> None:
@@ -147,7 +166,7 @@ class StorageCleanup:
             if command == "inspect":
                 inventory = inspect_cleanup(self.home, args[0])
                 with self._lock:
-                    self._state.update(running=None, inventory=inventory)
+                    self._state.update(running=None, inventory=inventory, finished_at=time.time())
                 return
             if command == "managed":
                 web_panel_maintenance.request_check(cleanup=True)
@@ -166,7 +185,7 @@ class StorageCleanup:
         with self._lock:
             if "ticket" in result:
                 self._review_deadline = time.monotonic() + REVIEW_SECONDS
-            self._state.update(running=None, result=result)
+            self._state.update(running=None, result=result, finished_at=time.time())
 
 
 def _form(csrf: str, command: str, label: str, *, fields: str = "", disabled: bool = False,
@@ -276,11 +295,16 @@ def render_storage_cleanup(state, base_style: str, *, error: str = "") -> str:
     csrf = state.csrf_token
     features = state.features()
     controls = _form(csrf, "inspect", "Inspect cleanup candidates", disabled=running)
-    status = ""
-    if running:
-        label = {"inspect": "Inspecting cleanup candidates", "preview": "Checking selected output",
-                 "apply": "Removing reviewed output", "managed": "Requesting managed cleanup"}[snapshot["running"]]
-        status = f'<p class="storage-status" role="status">{label}…</p>'
+    phase = StorageCleanup._status(snapshot)
+    label = RUNNING_LABELS[snapshot["running"]] if running else {
+        "idle": "Ready to inspect", "complete": "Cleanup action finished", "failed": "Cleanup action needs attention",
+    }[phase]
+    loaded = snapshot["finished_at"]
+    status = state_region(state, "storage-cleanup", "Cleanup progress",
+                          f'<p class="panel-summary" data-panel-summary>{label}</p>'
+                          '<span data-panel-elapsed hidden></span>'
+                          f'<a href="{URL}" data-panel-results data-loaded-at="{loaded if loaded is not None else ""}" '
+                          'hidden>Load latest cleanup results</a>')
     if error:
         status += f'<p class="storage-status failed" role="alert">{_escape(error)}</p>'
     if snapshot["result"]:
@@ -304,7 +328,7 @@ def render_storage_cleanup(state, base_style: str, *, error: str = "") -> str:
     if features.prompts:
         managed += '<p><a href="/agents?template=storage">Prepare a read-only storage review task</a></p>'
     content = (storage_sections(cleanup=True) + f'<div class="storage-heading"><h2>Cleanup</h2>'
-               f'<div class="cleanup-controls">{controls}<a href="{URL}">Refresh status</a></div></div>'
+               f'<div class="cleanup-controls">{controls}<a href="{URL}">Reload cleanup</a></div></div>'
                f'{timestamp}{status}<section class="cleanup-section"><h2>Session storage</h2>{sessions}</section>'
                f'<section class="cleanup-section"><h2>Generated project output</h2>{projects}</section>'
                f'<section class="cleanup-section"><h2>Managed cleanup jobs</h2>{managed}</section>')
