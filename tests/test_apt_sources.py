@@ -101,6 +101,50 @@ class TestAptSources(unittest.TestCase):
             self.assertIn(retained, source.read_text())
             self.assertEqual(Path(str(source) + ".basaltwater.bak").read_text(), original)
 
+    def test_disabled_and_ignored_source_parts_are_left_out_of_repair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            apt = Path(directory)
+            sources = apt / "sources.list.d"
+            sources.mkdir()
+            contents = {
+                ".offline.sources": (
+                    "Types: deb\nURIs: cdrom:[Offline]/\nSuites: trixie\nComponents: main\n"
+                ),
+                "debian old.list": "deb https://deb.debian.org/debian trixie main\n",
+                "débian.list": "deb https://deb.debian.org/debian bookworm main\n",
+                "debian-security.sources": (
+                    "Types: deb\nURIs: https://security.debian.org/debian-security\n"
+                    "Suites: trixie-security\nComponents: main\nEnabled: FALSE\n\n"
+                    "Types: deb-src\nURIs: cdrom:[Offline]/\nSuites: trixie\nComponents: main\nEnabled: 0\n"
+                ),
+            }
+            for name, content in contents.items():
+                (sources / name).write_text(content)
+            self.assertEqual(parse_apt_sources(directory), ())
+            release = apt / "os-release"
+            release.write_text("ID=debian\nVERSION_CODENAME=trixie\n")
+            with patch("lib.apt_sources._find_debian_archive_keyring", return_value=str(apt / "keyring")):
+                status = ensure_debian_package_sources(directory, str(release))
+            self.assertTrue(status.has_official_base and status.has_official_security)
+            managed = sources / MANAGED_SOURCE_FILENAME
+            self.assertEqual({Path(entry.path) for entry in status.entries}, {managed})
+            self.assertEqual({path.name: path.read_text() for path in sources.iterdir() if path != managed}, contents)
+
+    def test_deb822_enabled_uses_the_whole_value_and_defaults_to_true(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sources = Path(directory) / "sources.list.d"
+            sources.mkdir()
+            source = sources / "debian.sources"
+            base = "Types: deb\nURIs: https://deb.debian.org/debian\nSuites: trixie\nComponents: main\n"
+            for value, active in (
+                ("no", False), ("false", False), ("WITHOUT", False), ("off", False),
+                ("disable", False), ("0", False), ("-00", False), ("0x0", False),
+                ("", True), ("no extra", True), ("yes", True),
+            ):
+                with self.subTest(value=value):
+                    source.write_text(base + f"Enabled: {value}\n")
+                    self.assertEqual(inspect_apt_sources("trixie", directory).has_official_base, active)
+
     def test_preserves_pinned_desktop_source_and_repairs_prior_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

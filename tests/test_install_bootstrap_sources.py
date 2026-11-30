@@ -53,6 +53,8 @@ class InstallerBootstrapSourcesTests(unittest.TestCase):
     def test_inactive_or_incomplete_deb822_entries_do_not_cover_suites(self) -> None:
         for extra, source_type, components in (
             ("Enabled: no\n", "deb", "main"),
+            ("Enabled: FALSE\n", "deb", "main"),
+            ("Enabled: 0\n", "deb", "main"),
             ("", "deb-src", "main"),
             ("", "deb", "contrib"),
         ):
@@ -67,6 +69,28 @@ class InstallerBootstrapSourcesTests(unittest.TestCase):
                 self.repair()
                 self.assertTrue(self.managed.exists())
                 self.assert_covered()
+
+    def test_ignores_source_parts_with_filenames_apt_skips(self) -> None:
+        ignored = {
+            "debian old.list": "deb https://deb.debian.org/debian trixie main\n",
+            "débian.list": "deb cdrom:[Offline]/ trixie main\n",
+            ".offline.sources": (
+                "Types: deb\nURIs: cdrom:[Offline]/\nSuites: trixie\nComponents: main\n"
+            ),
+            "debian~security.sources": (
+                "Types: deb\nURIs: https://security.debian.org/debian-security\n"
+                "Suites: trixie-security\nComponents: main\n"
+            ),
+        }
+        for name, content in ignored.items():
+            (self.sources / name).write_text(content)
+        self.repair()
+        self.assert_covered()
+        self.assertTrue(self.managed.exists())
+        self.assertEqual(
+            {path.name: path.read_text() for path in self.sources.iterdir() if path != self.managed},
+            ignored,
+        )
 
     def test_uri_and_suite_must_belong_to_same_entry(self) -> None:
         for filename, content in (
@@ -99,12 +123,12 @@ class InstallerBootstrapSourcesTests(unittest.TestCase):
                     source.unlink()
 
     def test_folded_multi_value_deb822_entries_are_reused(self) -> None:
-        (self.sources / "debian.sources").write_text(
+        (self.sources / "debian_13.primary-sources.sources").write_text(
             "Types: deb-src deb\nURIs: https://packages.example.test/repo\n"
             " https://deb.debian.org/debian/\nSuites: trixie-updates\n trixie\n"
             "Components: contrib\n main\nEnabled: YES\n\n"
             "Types: deb\nURIs: https://deb.debian.org/debian-security\n"
-            "Suites: trixie-security\nComponents: main\n"
+            "Suites: trixie-security\nComponents: main\nEnabled:\n"
         )
         self.repair()
         self.assert_covered()
@@ -259,14 +283,17 @@ class InstallerBootstrapSourcesTests(unittest.TestCase):
 
     def test_disabled_cdrom_stanza_is_untouched(self) -> None:
         source = self.sources / "offline.sources"
-        original = (
-            "Types: deb\nURIs: cdrom:[Disc]/\nSuites: trixie\nComponents: main\nEnabled: no\n"
-        )
-        source.write_text(original)
-        self.repair()
-        self.assertEqual(source.read_text(), original)
-        self.assertFalse(Path(str(source) + ".basaltwater.bak").exists())
-        self.assert_covered()
+        for value in ("no", "false", "WITHOUT", "off", "disable", "0", "-00", "0x0"):
+            with self.subTest(value=value):
+                original = (
+                    "Types: deb\nURIs: cdrom:[Disc]/\nSuites: trixie\nComponents: main\n"
+                    f"Enabled: {value}\n"
+                )
+                source.write_text(original)
+                self.repair()
+                self.assertEqual(source.read_text(), original)
+                self.assertFalse(Path(str(source) + ".basaltwater.bak").exists())
+                self.assert_covered()
 
     def test_source_only_cdrom_entries_are_disabled(self) -> None:
         for filename, original in (

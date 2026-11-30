@@ -471,6 +471,7 @@ ensure_debian_bootstrap_sources() {
     # shell before attempting to install the installer's prerequisites.
     run_privileged sh -s -- "$distro_codename" <<'EOF'
 set -eu
+export LC_ALL=C
 
 codename=$1
 apt_dir=/etc/apt
@@ -487,6 +488,16 @@ managed_path="$source_dir/basaltwater-debian.sources"
 }
 
 mkdir -p "$source_dir"
+
+# Use the same filename rules as APT for discovery, coverage and cleanup.
+set --
+for source_path in "$apt_dir/sources.list" "$source_dir"/*.list "$source_dir"/*.sources; do
+    [ -f "$source_path" ] || continue
+    case "${source_path##*/}" in
+        .*|*[!A-Za-z0-9._-]*) continue ;;
+    esac
+    set -- "$@" "$source_path"
+done
 
 # Only read simple lists from the APT tree with protected ownership and modes.
 mirror_paths=""
@@ -554,7 +565,7 @@ inspect_source_file() {
         }
         function finish_stanza(disable, lines, count, i) {
             disable=0
-            if (tolower(trim(fields["enabled"])) != "no") {
+            if (tolower(trim(fields["enabled"])) !~ /^(no|false|without|off|disable|[+-]?(0+|0x0+))$/) {
                 if (action == "coverage") {
                     if (has_word(tolower(fields["types"]), "deb"))
                         inspect_entry(fields["uris"], fields["suites"], fields["components"])
@@ -615,8 +626,8 @@ inspect_source_file() {
     ' "$3"
 }
 
-for source_path in "$apt_dir/sources.list" "$source_dir"/*.list; do
-    [ -f "$source_path" ] || continue
+for source_path in "$@"; do
+    case "$source_path" in *.sources) continue ;; esac
     if grep -Eq '^[[:space:]]*deb(-src)?[[:space:]]+(\[[^]]*\][[:space:]]+)?cdrom:' "$source_path"; then
         backup_path="$source_path.basaltwater.bak"
         [ -e "$backup_path" ] || cp -p "$source_path" "$backup_path"
@@ -624,8 +635,8 @@ for source_path in "$apt_dir/sources.list" "$source_dir"/*.list; do
     fi
 done
 
-for source_path in "$source_dir"/*.sources; do
-    [ -f "$source_path" ] || continue
+for source_path in "$@"; do
+    case "$source_path" in *.list) continue ;; esac
     cdrom=$(inspect_source_file cdrom sources "$source_path")
     [ -n "$cdrom" ] || continue
     temporary_path=$(mktemp "$source_path.basaltwater.XXXXXX")
@@ -653,8 +664,7 @@ record_coverage() {
         esac
     done
 }
-for source_path in "$apt_dir/sources.list" "$source_dir"/*.list "$source_dir"/*.sources; do
-    [ -f "$source_path" ] || continue
+for source_path in "$@"; do
     [ "$source_path" = "$managed_path" ] && continue
     case "$source_path" in
         *.sources) source_format=sources ;;

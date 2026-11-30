@@ -34,6 +34,8 @@ Pin-Priority: 50
 """
 _DEFAULT_DEBIAN_ARCHIVE_KEYRING = DEBIAN_ARCHIVE_KEYRING
 _DEBIAN_COMPONENT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+.-]*$")
+_SOURCE_PART_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:list|sources)")
+_DISABLED_DEB822_VALUE = re.compile(r"no|false|without|off|disable|[+-]?(?:0+|0x0+)")
 
 
 @dataclass(frozen=True)
@@ -101,7 +103,7 @@ def get_debian_codename(os_release_path: str = "/etc/os-release") -> str:
 
 
 def _source_files(apt_dir: str) -> list[str]:
-    """Return source files APT reads, excluding disabled backup suffixes."""
+    """Return the default source file and source parts with APT-compatible names."""
 
     files: list[str] = []
     main_list = os.path.join(apt_dir, "sources.list")
@@ -113,7 +115,7 @@ def _source_files(apt_dir: str) -> list[str]:
         files.extend(
             os.path.join(source_dir, name)
             for name in sorted(os.listdir(source_dir))
-            if name.endswith((".list", ".sources"))
+            if _SOURCE_PART_NAME.fullmatch(name)
             and os.path.isfile(os.path.join(source_dir, name))
         )
     return files
@@ -179,9 +181,14 @@ def _deb822_fields(stanza: list[str]) -> dict[str, list[str]]:
     return fields
 
 
+def _deb822_enabled(fields: dict[str, list[str]]) -> bool:
+    value = " ".join(fields.get("enabled", [])).lower()
+    return _DISABLED_DEB822_VALUE.fullmatch(value) is None
+
+
 def _parse_deb822_stanza(stanza: list[str], path: str) -> list[AptSourceEntry]:
     fields = _deb822_fields(stanza)
-    if fields.get("enabled", ["yes"])[0].lower() == "no":
+    if not _deb822_enabled(fields):
         return []
     if "deb" not in {source_type.lower() for source_type in fields.get("types", [])}:
         return []
@@ -490,7 +497,7 @@ def _disable_cdrom_sources(apt_dir: str) -> list[str]:
             for stanza in _deb822_stanzas(content):
                 fields = _deb822_fields(stanza)
                 has_active_cdrom = (
-                    fields.get("enabled", ["yes"])[0].lower() != "no"
+                    _deb822_enabled(fields)
                     and any(source_type.lower() in {"deb", "deb-src"}
                             for source_type in fields.get("types", []))
                     and any(_is_cdrom_uri(uri) for uri in fields.get("uris", []))
