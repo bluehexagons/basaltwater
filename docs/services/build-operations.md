@@ -62,6 +62,23 @@ Before converting the target:
   using declared ceilings. These observations are not reservations and do not
   qualify a live conversion. See [capacity limits](#choose-maintenance-by-the-exhausted-resource).
 
+If the target uses Cloudflare Tunnel, review `managed_hostnames` and `hostnames`
+in `/etc/cloudflared/tunnel-state.json` before applying the patch. The artifact
+profile clears the automatic tunnel selection for source-built sites. On the
+web target, preserve every intended hostname by adding it to the explicit
+selection while its current Nginx HTTP origin is still enabled. Include
+manifest aliases and all existing explicit hostnames you intend to keep,
+since the helper replaces the explicit list.
+
+```bash
+sudo setup-cloudflare-tunnel --non-interactive \
+  --hostname web.example.com --hostname docs.example.com
+```
+
+Verify the Cloudflare routes before and after conversion. The controller dry
+run checks build and delivery prerequisites. See the [tunnel guide](cloudflare.md#create-or-update-a-tunnel)
+for hostname selection and checking the tunnel service.
+
 Use `patch` to retain the saved target profile and its complete deployment set:
 
 ```bash
