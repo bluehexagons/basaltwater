@@ -93,6 +93,12 @@ retained artifact storage are checked before target bootstrap. Dry runs prepare
 sources in a disposable private directory under the configured controller
 workspace and perform read-only SSH probes; they
 never enroll, reserve, build, stage, activate or save setup state.
+The target probes check the saved Cloudflare tunnel selection and credentials
+file availability, and refuse an unfinished Nginx transaction or a same-named
+unmanaged site before delivery. For a source-built profile, they compare the
+planned cohort with enabled Basaltwater-generated route prefixes for domains
+being republished. They exchange route identities only and do not upload the
+runtime or copy full profiles, credentials or Nginx configuration.
 Physical admission probes target and builder roots (including installed custom
 roots), deployment parents and temporary mounts, aggregating concurrent allocation
 by device with byte/inode reserves. Controller delivery also checks inodes.

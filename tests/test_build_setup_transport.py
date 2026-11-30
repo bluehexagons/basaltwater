@@ -67,6 +67,7 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
         stack.enter_context(patch.object(build_selection, "_endpoint", side_effect=lambda config, _keys, prefix, _workspace:
             SSHEndpoint(config.host, prefix + "fixture", "/unused/key", "/unused/known_hosts", next(iter(_keys)))))
         stack.enter_context(patch.object(build_setup, "_preflight_target"))
+        stack.enter_context(patch.object(build_setup, "preflight_conversion_routes"))
         stack.enter_context(patch.object(build_setup, "preflight_delivery_storage", return_value={}))
         stack.enter_context(patch.object(build_setup, "strict_ssh_transport"))
         stack.enter_context(patch.object(build_setup, "_check_workspace_capacity"))

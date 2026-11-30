@@ -47,11 +47,12 @@ Before converting the target:
   other setup/deployment controllers idle. Activation restarts affected services;
   the complete multi-application switch is not atomic.
 - Schedule a maintenance window for separate applications sharing a domain.
-  Each activation publishes the routes currently in the artifact registry.
-  During conversion, an ordinary sibling absent from that registry can lose
-  its route until its own activation succeeds. A later failure can leave that
-  route absent. Including all siblings in the command does not make publication
-  atomic; do not assume mixed source/artifact routes on one domain are preserved.
+  Before converting a source-built target, preflight checks enabled Basaltwater
+  Nginx sites on the domains being published against the complete planned
+  route set. Include every existing path on those domains or retire it through
+  source-built setup first. Each activation publishes the routes currently in
+  the artifact registry. An included sibling can briefly lose its route until
+  its own activation succeeds, and a later failure can leave that route absent.
 - Check physical bytes and inodes on the controller, builder and target. The
   target retains bundles and also needs extraction/staging space beside the
   live release. Its default 8 GiB retained-storage ceiling is a logical bound,
@@ -71,8 +72,10 @@ With `--cloudflare`, conversion carries over the tunnel's saved managed and
 manual hostname selections for enabled Nginx HTTP origins. Choose additional
 artifact hostnames through the tunnel helper. If a legacy tunnel state only
 records discovered routes, preflight stops before enrollment and prints
-instructions for setting an explicit `--hostname` list. Verify public HTTPS
-before and after conversion. See the
+instructions for setting an explicit `--hostname` list. It also checks that the
+saved credentials file exists on the target. Creating a first tunnel during
+conversion requires an interactive terminal. Verify public HTTPS before and
+after conversion. See the
 [tunnel guide](cloudflare.md#create-or-update-a-tunnel).
 
 To reuse your full setup script, add `--build-on`, a trusted

@@ -59,6 +59,7 @@ class BuildSetupTests(unittest.TestCase):
         stack.enter_context(patch.object(build_setup, "resolve_saved_builder", return_value=selected))
         stack.enter_context(patch.object(build_setup, "resolve_target_endpoint", return_value=self.endpoint))
         self.probe = stack.enter_context(patch.object(build_setup, "_preflight_target"))
+        self.routes = stack.enter_context(patch.object(build_setup, "preflight_conversion_routes"))
         self.storage_probe = stack.enter_context(patch.object(build_setup, "preflight_delivery_storage", return_value={}))
         stack.enter_context(patch.object(build_setup, "get_workspace_dir", return_value=str(self.root)))
         self.source = stack.enter_context(patch.object(build_setup, "_prepare_sources", side_effect=self.sources))
@@ -197,6 +198,17 @@ class BuildSetupTests(unittest.TestCase):
         self.assertEqual(json.loads(failure.read_bytes()), dict(schema=1, phase="bootstrapping", failure="storage_exhausted"))
         self.assertNotIn("sensitive", str(caught.exception))
         self.assertEqual(failure.stat().st_mode & 0o777, 0o600)
+
+    def test_live_route_refusal_precedes_bootstrap_in_dry_run_and_apply(self):
+        self.routes.side_effect = ValueError("Conversion would remove the enabled Nginx route")
+        for dry_run in (True, False):
+            self.config.dry_run = dry_run
+            with self.subTest(dry_run=dry_run), self.assertRaisesRegex(ValueError, "enabled Nginx route"):
+                build_setup.run_build_setup(self.config, apply_setup=self.apply)
+            self.assertFalse(list(self.root.glob("build-setups/*/setup.json")))
+            self.assertFalse(list(self.root.glob("build-setups/*/*/sources")))
+        self.apply.assert_not_called()
+        self.deliver.assert_not_called()
 
     def test_bootstrap_failure_never_submits_and_retains_guard(self):
         self.apply.side_effect = [1]
@@ -415,12 +427,24 @@ class BuildSetupTests(unittest.TestCase):
             return SimpleNamespace(stdout=json.dumps(value).encode())
 
         self.config.enable_cloudflare = True
+        credentials = self.root / "private-tunnel-state-credentials.json"
         with patch.object(build_setup.subprocess, "run", side_effect=run_probe):
-            _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)  # A fresh target can create a tunnel.
+            with patch("sys.stdin.isatty", return_value=False), self.assertRaisesRegex(ValueError, "interactive terminal"):
+                _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
+            self.config.dry_run = True
+            _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
+            self.config.dry_run = False
             state.write_text('{"sites": [], "tunnel": "private-tunnel-state"}', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "legacy Cloudflare.*--hostname DOMAIN"):
                 _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
-            state.write_text('{"managed_hostnames": ["www.example.com"], "hostnames": []}', encoding="utf-8")
+            state.write_text(json.dumps({
+                "managed_hostnames": ["www.example.com"], "hostnames": [], "sites": [],
+                "tunnel": {"name": "example", "id": "private-tunnel-state",
+                           "credentials_file": str(credentials)},
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "tunnel credentials file is unavailable"):
+                _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
+            credentials.write_text("{}", encoding="utf-8")
             _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
             state.write_text('{"managed_hostnames": false}', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "Cannot read the target's Cloudflare hostname selection"):
@@ -540,6 +564,7 @@ class BuildSetupControllerCrashTests(BuildDeliveryFixture, unittest.TestCase):
             stack.enter_context(patch.object(build_setup, "resolve_saved_builder", return_value=selected))
             stack.enter_context(patch.object(build_setup, "resolve_target_endpoint", return_value=endpoint))
             probe = stack.enter_context(patch.object(build_setup, "_preflight_target"))
+            stack.enter_context(patch.object(build_setup, "preflight_conversion_routes"))
             stack.enter_context(patch.object(build_setup, "preflight_delivery_storage", return_value={}))
             stack.enter_context(patch.object(build_setup, "_conversion_inventory", return_value={}))
             stack.enter_context(patch.object(build_setup, "get_workspace_dir", return_value=str(workspace)))

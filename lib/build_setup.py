@@ -13,6 +13,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 from typing import Any
 import uuid
@@ -23,6 +24,7 @@ from lib.build_delivery import BuildDeliveryController, MAX_PLANS, _check_worksp
 from lib.build_protocol import encode_document
 from lib.build_selection import SSHEndpoint, resolve_saved_builder, resolve_target_endpoint
 from lib.build_setup_plan import prepare_delivery_plan
+from lib.build_setup_routes import preflight_conversion_routes
 from lib.build_setup_history import count_retained_attempts, record_setup_success
 from lib.build_storage_preflight import preflight_delivery_storage
 from lib.build_target_client import BuildTargetClient
@@ -137,8 +139,17 @@ def tunnel_selection():
     keys = {'hostnames', 'managed_hostnames'}
     if keys.isdisjoint(state):
         return 'legacy'
-    if any(not isinstance(state.get(key), list) for key in keys):
+    if any(not isinstance(state.get(key), list)
+           or any(not isinstance(name, str) or not name for name in state[key]) for key in keys):
         return 'invalid'
+    tunnel = state.get('tunnel')
+    if (not isinstance(tunnel, dict)
+            or any(not isinstance(tunnel.get(key), str) or not tunnel[key]
+                   for key in ('name', 'id', 'credentials_file'))
+            or not os.path.isabs(tunnel['credentials_file'])):
+        return 'invalid'
+    if not os.path.isfile(tunnel['credentials_file']):
+        return 'credentials_unavailable'
     return 'selected'
 
 os_release = platform.freedesktop_os_release()
@@ -184,6 +195,12 @@ print(json.dumps({
                 "On the target, run sudo setup-cloudflare-tunnel --non-interactive --hostname DOMAIN "
                 "with every intended hostname before converting."
             )
+        if selection == "credentials_unavailable":
+            raise ValueError("The target's Cloudflare tunnel credentials file is unavailable. "
+                             "Restore the tunnel credentials on the target before converting.")
+        if selection == "new" and not config.dry_run and not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise ValueError("Initial Cloudflare tunnel setup needs an interactive terminal. "
+                             "Rerun conversion from a terminal or configure the tunnel on the target first.")
         if selection not in ("new", "selected"):
             raise ValueError("Cannot read the target's Cloudflare hostname selection. "
                              "Check /etc/cloudflared/tunnel-state.json before converting.")
@@ -268,6 +285,7 @@ def _prepare_attempt(config: SetupConfig, attempt: str, capabilities: object,
         source_root = os.path.join(attempt, "sources")
         _private_directory(source_root)
         plans = _plans(config, source_root, capabilities, endpoint.principal)
+        preflight_conversion_routes(endpoint, plans)
         inventory = _conversion_inventory(config, plans)
         descriptor = _open_private_directory(attempt)
         try:
@@ -319,6 +337,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int]) -> 
         if config.dry_run:
             with tempfile.TemporaryDirectory(prefix="basaltwater-build-preflight-", dir=workspace) as temporary:
                 plans = _plans(config, temporary, capabilities, endpoint.principal)
+                preflight_conversion_routes(endpoint, plans)
                 _conversion_inventory(config, plans)
                 descriptor = _open_private_directory(temporary)
                 try:
