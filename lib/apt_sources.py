@@ -6,8 +6,9 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -43,6 +44,11 @@ class AptSourceEntry:
     uri: str
     suite: str
     components: tuple[str, ...]
+    mirror_uri: str | None = None
+
+    @property
+    def archive_uri(self) -> str:
+        return self.mirror_uri or self.uri
 
 
 @dataclass(frozen=True)
@@ -214,7 +220,12 @@ def parse_apt_sources(apt_dir: str = "/etc/apt") -> tuple[AptSourceEntry, ...]:
                 entry = _parse_one_line_source(line, path)
                 if entry is not None:
                     entries.append(entry)
-    return tuple(entries)
+    mirrors = {
+        uri: _local_mirror_uri(uri, apt_dir)
+        for uri in {entry.uri for entry in entries if entry.uri.startswith("mirror+file:")}
+    }
+    return tuple(replace(entry, mirror_uri=mirrors[entry.uri]) if mirrors.get(entry.uri) else entry
+                 for entry in entries)
 
 
 def _is_cdrom_uri(uri: str) -> bool:
@@ -232,7 +243,10 @@ def _line_contains_active_cdrom(line: str) -> bool:
 
 
 def _official_host_and_path(uri: str) -> tuple[str, str] | None:
-    parsed = urlparse(uri)
+    try:
+        parsed = urlparse(uri)
+    except ValueError:
+        return None
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
         return None
     return parsed.hostname.lower(), parsed.path.rstrip("/")
@@ -254,6 +268,35 @@ def _is_official_security_uri(uri: str) -> bool:
     }
 
 
+def _local_mirror_uri(uri: str, apt_dir: str) -> str | None:
+    """Resolve a plain, single-URL APT mirror list inside the configured tree."""
+    mirror_dir = os.path.abspath(os.path.join(apt_dir, "mirrors"))
+    try:
+        parsed = urlparse(uri)
+        path = parsed.path
+        if (parsed.scheme != "mirror+file" or parsed.netloc or parsed.params or parsed.query or parsed.fragment
+                or os.path.dirname(path) != mirror_dir or os.path.basename(path) in {".", ".."}):
+            return None
+        validate_filesystem_path(path)
+        owner = os.stat(apt_dir).st_uid
+        directory = os.lstat(mirror_dir)
+        if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != owner or directory.st_mode & 0o022:
+            return None
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), encoding="utf-8") as file_obj:
+            info = os.fstat(file_obj.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_mode & 0o022:
+                return None
+            text = file_obj.read(16385)
+    except (OSError, ValueError):
+        return None
+    if len(text) > 16384:
+        return None
+    mirrors = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
+    if len(mirrors) != 1 or any(char.isspace() for char in mirrors[0]):
+        return None  # Metadata can limit which packages or suites a mirror serves.
+    return mirrors[0]
+
+
 def inspect_apt_sources(
     codename: str,
     apt_dir: str = "/etc/apt",
@@ -272,13 +315,13 @@ def _source_status(codename: str, entries: tuple[AptSourceEntry, ...]) -> AptSou
         sorted({entry.path for entry in entries if _is_cdrom_uri(entry.uri)})
     )
     has_main = any(
-        _is_official_base_uri(entry.uri)
+        _is_official_base_uri(entry.archive_uri)
         and entry.suite == codename
         and "main" in entry.components
         for entry in entries
     )
     has_security = any(
-        _is_official_security_uri(entry.uri)
+        _is_official_security_uri(entry.archive_uri)
         and entry.suite == f"{codename}-security"
         and "main" in entry.components
         for entry in entries
@@ -315,8 +358,8 @@ def _components_for_managed_sources(entries: tuple[AptSourceEntry, ...]) -> tupl
     seen: set[str] = set()
     for entry in entries:
         if not (
-            _is_official_base_uri(entry.uri)
-            or _is_official_security_uri(entry.uri)
+            _is_official_base_uri(entry.archive_uri)
+            or _is_official_security_uri(entry.archive_uri)
             or _is_cdrom_uri(entry.uri)
         ):
             continue
@@ -554,6 +597,20 @@ def _remove_redundant_managed_source(
     )
     if not (other_status.has_official_base and other_status.has_official_security):
         return False
+    for entry in status.entries:
+        if entry.path != path:
+            continue
+        official = _is_official_security_uri if _is_official_security_uri(entry.uri) else _is_official_base_uri
+        if not official(entry.uri):
+            return False
+        covered_components = {
+            component
+            for other in other_status.entries
+            if other.suite == entry.suite and official(other.archive_uri)
+            for component in other.components
+        }
+        if not covered_components.issuperset(entry.components):
+            return False
 
     _backup_file(path)
     os.unlink(path)

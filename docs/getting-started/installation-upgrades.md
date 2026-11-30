@@ -154,12 +154,13 @@ update` before installing packages. Existing `non-free-firmware` components
 are preserved. Existing source files are backed up, and an unmanaged
 `basaltwater-debian.sources` file is not overwritten. Existing current Debian
 base and security entries are reused; the managed file is limited to any
-missing suite, and a redundant managed file from an older installer run is
-removed. An existing entry must be enabled, include binary packages and the
-case-sensitive `main` component,
-and associate the official mirror with the current suite in the same line or
-deb822 stanza. CD-ROM cleanup affects only its active entry; other stanzas in
-the same source file are retained.
+missing suite. Setup backs up and removes a redundant managed file once other
+official entries cover its suites and components. An existing entry must be
+enabled, include binary packages and the case-sensitive `main` component,
+and associate the official mirror with the current suite in the same line
+or deb822 stanza. Setup also recognizes a plain `mirror+file` list under
+`/etc/apt/mirrors/` that names a single official Debian URL. CD-ROM cleanup
+affects only its active entry. Other stanzas in the same source file are retained.
 
 The installer and setup print APT progress directly. Setup package operations
 wait up to five minutes while another package operation releases the APT lock,

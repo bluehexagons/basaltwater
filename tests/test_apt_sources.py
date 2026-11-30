@@ -367,6 +367,67 @@ class TestAptSources(unittest.TestCase):
         finally:
             shutil.rmtree(root)
 
+    def test_reuses_debian_image_mirror_lists_and_removes_duplicate_managed_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            apt = Path(directory)
+            sources = apt / "sources.list.d"
+            mirrors = apt / "mirrors"
+            sources.mkdir()
+            mirrors.mkdir(mode=0o755)
+            base = mirrors / "debian.list"
+            security = mirrors / "debian-security.list"
+            base.write_text("https://deb.debian.org/debian\n")
+            security.write_text("# Debian security\nhttps://deb.debian.org/debian-security\n")
+            base.chmod(0o644)
+            security.chmod(0o644)
+            source = sources / "debian.sources"
+            configuration = (
+                f"Types: deb deb-src\nURIs: mirror+file://{mirrors}/debian.list\n"
+                "Suites: trixie trixie-updates trixie-backports\nComponents: main\n\n"
+                f"Types: deb deb-src\nURIs: mirror+file:{mirrors}/debian-security.list\n"
+                "Suites: trixie-security\nComponents: main\n"
+            )
+            source.write_text(configuration)
+            managed = sources / MANAGED_SOURCE_FILENAME
+            duplicate = (
+                "# Managed by basaltwater\nTypes: deb\nURIs: https://deb.debian.org/debian\n"
+                "Suites: trixie trixie-updates\nComponents: main\n"
+            )
+            managed.write_text(duplicate)
+            release = apt / "os-release"
+            release.write_text("ID=debian\nVERSION_CODENAME=trixie\n")
+            with patch("lib.apt_sources._find_debian_archive_keyring", return_value=str(apt / "keyring")):
+                for _ in range(2):
+                    status = ensure_debian_package_sources(str(apt), str(release))
+                    self.assertTrue(status.has_official_base and status.has_official_security)
+                    self.assertFalse(managed.exists())
+                    self.assertTrue(all(entry.uri.startswith("mirror+file:") for entry in status.entries))
+                with_firmware = duplicate.replace("Components: main", "Components: main non-free-firmware")
+                managed.write_text(with_firmware)
+                ensure_debian_package_sources(str(apt), str(release))
+                self.assertEqual(managed.read_text(), with_firmware)
+            self.assertEqual(source.read_text(), configuration)
+            self.assertEqual(Path(f"{managed}.basaltwater.bak").read_text(), duplicate)
+
+    def test_missing_restricted_or_nonofficial_mirror_list_does_not_count_as_coverage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            apt = Path(directory)
+            mirrors = apt / "mirrors"
+            mirrors.mkdir(mode=0o755)
+            mirror = mirrors / "debian.list"
+            (apt / "sources.list").write_text(f"deb mirror+file:{mirror} trixie main\n")
+            for content in (None, "https://packages.example.test/debian\n", "https://[invalid\n",
+                            "https://deb.debian.org/debian\tarch:arm64\n"):
+                with self.subTest(content=content):
+                    if content is not None:
+                        mirror.write_text(content)
+                        mirror.chmod(0o644)
+                    self.assertFalse(inspect_apt_sources("trixie", str(apt)).has_official_base)
+            mirror.write_text("https://deb.debian.org/debian\n")
+            self.assertTrue(inspect_apt_sources("trixie", str(apt)).has_official_base)
+            mirror.chmod(0o666)
+            self.assertFalse(inspect_apt_sources("trixie", str(apt)).has_official_base)
+
     def test_rejects_non_debian_source_repair(self):
         root, apt_dir = self._layout(os_release="ID=ubuntu\nVERSION_CODENAME=noble\n")
         try:
