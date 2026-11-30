@@ -218,6 +218,20 @@ class TestSshEnrollment(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "OpenSSH SHA256"):
             enroll_host_key("example.com", expected_fingerprint="SHA256:short")
 
+    @patch("lib.ssh_enrollment.subprocess.run")
+    def test_user_store_requires_verified_fingerprint_and_refuses_multiple_keys(self, run):
+        with self.assertRaisesRegex(ValueError, "requires an independently verified"):
+            enroll_host_key("example.com", assume_yes=True, also_user_known_hosts=True)
+        run.assert_not_called()
+
+        run.return_value = subprocess.CompletedProcess([], 0, (
+            "example.com ssh-ed25519 KEY1\nexample.com ssh-ed25519 KEY2\n"
+        ), "")
+        with patch("lib.ssh_enrollment._persist_scan") as persist:
+            self.assertEqual(enroll_host_key("example.com", expected_fingerprint=EXPECTED_FINGERPRINT,
+                                             also_user_known_hosts=True), 1)
+        run.assert_called_once()
+        persist.assert_not_called()
 
 
 class TestVerifiedGuestPins(unittest.TestCase):
@@ -283,8 +297,10 @@ class TestVerifiedGuestPins(unittest.TestCase):
                     return subprocess.CompletedProcess(command, 1, "", "")
 
                 self.find.side_effect = search
-                with self.assertRaisesRegex(RuntimeError, "conflicting SSH host key"):
+                with self.assertRaisesRegex(RuntimeError, "conflicting SSH host key") as caught:
                     self.pin()
+                self.assertRegex(str(caught.exception), r"Ed25519 SHA256:[A-Za-z0-9+/]{43}\.")
+                self.assertIn("--also-user-known-hosts", str(caught.exception))
                 self.assertEqual([item.read_bytes() for item in (self.workspace, self.user)], before)
 
     @patch("lib.ssh_enrollment._fingerprint", return_value=EXPECTED_FINGERPRINT)
@@ -341,6 +357,46 @@ class TestVerifiedGuestPins(unittest.TestCase):
 
                 self.assertEqual(self.workspace.read_bytes(), b"# workspace\r\n")
                 self.assertEqual(self.user.read_text(), entry)
+
+    @patch("lib.ssh_enrollment._fingerprint", return_value=EXPECTED_FINGERPRINT)
+    def test_verified_rotation_updates_both_files_and_keeps_other_aliases(self, _fingerprint):
+        self.workspace.parent.mkdir()
+        self.user.parent.mkdir()
+        old_alias = f"{self.host},other.example {self.public_key} old comment\r\n"
+        hashed = f"|1|salt|hash {self.public_key}\n"
+        self.workspace.write_bytes(("# workspace\r\n" + old_alias).encode())
+        self.user.write_text("# user\n" + hashed)
+        scan = f"{self.host} {self.public_key}"
+
+        def search(command, **_):
+            if command[0] == "ssh-keyscan":
+                return subprocess.CompletedProcess(command, 0, scan, "")
+            path = Path(command[-1])
+            entry = next((line for line in path.read_text().splitlines()
+                          if line.startswith((self.host, "|1|"))), "")
+            return subprocess.CompletedProcess(command, 0 if entry else 1, entry, "")
+
+        self.find.side_effect = search
+        with (patch("lib.ssh_enrollment.get_workspace_known_hosts_path", return_value=str(self.workspace)),
+              patch("lib.ssh_enrollment.os.path.expanduser", side_effect=lambda path:
+                    str(self.user) if path == "~/.ssh/known_hosts" else path)):
+            for _ in range(2):
+                self.assertEqual(enroll_host_key(self.host, expected_fingerprint=EXPECTED_FINGERPRINT,
+                                                 also_user_known_hosts=True), 0)
+            self.user.write_text(f"@revoked {self.host} {self.public_key}\n")
+            self.find.side_effect = [
+                subprocess.CompletedProcess([], 0, scan, ""),
+                subprocess.CompletedProcess([], 0, self.user.read_text(), ""),
+            ]
+            with patch("lib.ssh_enrollment.write_text_atomic") as write:
+                self.assertEqual(enroll_host_key(self.host, expected_fingerprint=EXPECTED_FINGERPRINT,
+                                                 also_user_known_hosts=True), 1)
+            write.assert_not_called()
+
+        self.assertEqual(self.workspace.read_bytes(), (
+            f"# workspace\r\nother.example {self.public_key} old comment\r\n{scan}\n"
+        ).encode())
+        self.assertEqual(self.user.read_text(), f"@revoked {self.host} {self.public_key}\n")
 
     def test_malformed_management_identity_reaches_neither_store(self):
         for malformed in ("", "ssh-ed25519 " + "x" * 68, self.public_key + "\n" + self.public_key):

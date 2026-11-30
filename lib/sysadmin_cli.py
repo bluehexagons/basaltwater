@@ -271,6 +271,11 @@ def _add_ssh_key_parser(sub: argparse._SubParsersAction) -> None:
         metavar="SHA256:FINGERPRINT",
         help="Enroll without prompting only when this verified fingerprint matches",
     )
+    enroll.add_argument(
+        "--also-user-known-hosts",
+        action="store_true",
+        help="Also update ~/.ssh/known_hosts (requires an independently verified --fingerprint)",
+    )
     enroll.set_defaults(_sysadmin_cmd="ssh_key_enroll")
     p.set_defaults(_sysadmin_cmd="ssh_key")
 
@@ -601,6 +606,7 @@ def run_sysadmin_command(args: argparse.Namespace) -> int:
             return enroll_host_key(
                 args.host, port=args.port, assume_yes=args.yes,
                 expected_fingerprint=args.fingerprint,
+                also_user_known_hosts=args.also_user_known_hosts,
             )
         except ValueError as exc:
             print(f"Error: {exc}")

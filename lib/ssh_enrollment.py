@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import os
 import re
 import subprocess
@@ -51,9 +52,9 @@ def _known_hosts_name(host: str, port: int) -> str:
 
 
 def _normalize_scan(host: str, scan: str, port: int) -> tuple[str, str]:
-    """Validate scanned keys and bind every entry to the requested host."""
+    """Require one distinct Ed25519 key for the requested host and port."""
     expected_name = _known_hosts_name(host, port)
-    normalized_lines: list[str] = []
+    normalized_lines: set[str] = set()
     for raw_line in scan.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#"):
@@ -66,15 +67,16 @@ def _normalize_scan(host: str, scan: str, port: int) -> tuple[str, str]:
             raise RuntimeError(
                 f"SSH host-key scan returned an unexpected host: {scanned_name}"
             )
-        if key_type not in _SUPPORTED_HOST_KEY_TYPES:
+        if key_type != "ssh-ed25519":
             raise RuntimeError(
                 f"SSH host-key scan returned an unsupported key type: {key_type}"
             )
-        normalized_lines.append(f"{expected_name} {key_type} {key_data}")
+        normalized_lines.add(f"{expected_name} {key_type} {key_data}")
     if not normalized_lines:
         raise RuntimeError("SSH host-key scan returned no usable keys")
-
-    normalized = "\n".join(normalized_lines)
+    if len(normalized_lines) != 1:
+        raise RuntimeError("SSH host-key scan returned multiple Ed25519 keys for the same address")
+    normalized, = normalized_lines
     return normalized, _fingerprint(normalized)
 
 
@@ -136,30 +138,45 @@ def _persist_scan(
     host: str,
     scan: str,
     port: int,
-    known_hosts_path: Optional[str] = None,
-) -> str:
-    known_hosts = os.path.abspath(
-        os.path.expanduser(known_hosts_path or get_workspace_known_hosts_path())
-    )
-    with resource_lock("known-hosts", known_hosts, wait=True):
-        _check_known_hosts_path(known_hosts)
-        os.makedirs(os.path.dirname(known_hosts), mode=0o700, exist_ok=True)
-        existing_lines: list[str] = []
-        if os.path.exists(known_hosts):
-            with open(known_hosts, encoding="utf-8") as file_obj:
-                existing_lines = file_obj.read().splitlines()
-        if existing_lines:
-            matches = _matching_known_host_lines(
-                known_hosts,
-                _known_hosts_name(host, port),
-            )
-            existing_lines = [
-                line for line in existing_lines if line.strip() not in matches
-            ]
-
-        updated_lines = [*existing_lines, *scan.splitlines()]
-        write_text_atomic(known_hosts, "\n".join(updated_lines) + "\n", mode=0o600)
-    return known_hosts
+    paths: Sequence[str],
+) -> list[str]:
+    """Rotate a verified host while preserving other names and trust rules."""
+    host_name = _known_hosts_name(host, port)
+    known_hosts_paths = sorted({os.path.abspath(os.path.expanduser(path)) for path in paths})
+    with ExitStack() as stack:
+        for path in known_hosts_paths:
+            stack.enter_context(resource_lock("known-hosts", path, wait=True))
+        updates: dict[str, str] = {}
+        for path in known_hosts_paths:
+            _check_known_hosts_path(path)
+            existing = ""
+            matches: set[str] = set()
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8", newline="") as file_obj:
+                    existing = file_obj.read()
+                matches = _matching_known_host_lines(path, host_name)
+            retained: list[str] = []
+            for line in existing.splitlines(keepends=True):
+                if line.strip() not in matches:
+                    retained.append(line)
+                    continue
+                names = line.split(maxsplit=1)[0]
+                if names.startswith("@") or any(char in names for char in "*?!"):
+                    raise RuntimeError(f"Review marked or pattern SSH entries for {host_name} in {path} before rotating")
+                if names.startswith("|"):
+                    continue  # OpenSSH already matched this single hashed name.
+                aliases = [name for name in names.split(",") if name.lower() != host_name.lower()]
+                if aliases:
+                    retained.append(line.replace(names, ",".join(aliases), 1))
+            content = "".join(retained)
+            separator = "\n" if content and not content.endswith("\n") else ""
+            content += separator + scan + "\n"
+            if content != existing:
+                updates[path] = content
+        for path, content in updates.items():
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            write_text_atomic(path, content, mode=0o600)
+    return known_hosts_paths
 
 
 def _check_known_hosts_path(path: str) -> None:
@@ -216,11 +233,18 @@ def pin_verified_ed25519_key(
             existing = ""
             if os.path.isfile(path):
                 matches = _matching_known_host_lines(path, host)
-                existing_keys = {tuple(line.split()[1:3]) for line in matches}
-                if any(line.startswith("@") for line in matches) or not existing_keys <= verified_keys:
+                existing_keys = {tuple(line.split()[1:3]) for line in matches if not line.startswith("@")}
+                conflicts = {fields[0] if fields and fields[0] in _SUPPORTED_HOST_KEY_TYPES else "unrecognized entry"
+                             for fields in existing_keys - verified_keys}
+                if any(line.startswith("@") for line in matches):
+                    conflicts.add("marked entry")
+                if conflicts:
+                    fingerprint = base64.b64encode(hashlib.sha256(blob).digest()).decode("ascii").rstrip("=")
                     raise RuntimeError(
-                        f"conflicting SSH host key for {host} in {path}; "
-                        "verify the guest and explicitly rotate its pins before retrying"
+                        f"conflicting SSH host key for {host} in {path} ({', '.join(sorted(conflicts))}). "
+                        f"Proxmox reports Ed25519 SHA256:{fingerprint}. Verify it at the guest console, "
+                        f"then run basaltw ssh-key enroll {host} --fingerprint SHA256:{fingerprint} "
+                        "--also-user-known-hosts before retrying"
                     )
                 if key in existing_keys:
                     continue
@@ -240,6 +264,7 @@ def enroll_host_key(
     port: int = 22,
     assume_yes: bool = False,
     expected_fingerprint: Optional[str] = None,
+    also_user_known_hosts: bool = False,
     input_fn: Optional[Callable[[str], str]] = None,
 ) -> int:
     """Scan, display, and optionally persist a host key after confirmation."""
@@ -247,6 +272,8 @@ def enroll_host_key(
         raise ValueError(f"Invalid host: {host}")
     if not 1 <= port <= 65535:
         raise ValueError("SSH port must be between 1 and 65535")
+    if also_user_known_hosts and expected_fingerprint is None:
+        raise ValueError("--also-user-known-hosts requires an independently verified --fingerprint")
     if (
         expected_fingerprint is not None
         and not _SHA256_FINGERPRINT_PATTERN.fullmatch(expected_fingerprint)
@@ -303,10 +330,15 @@ def enroll_host_key(
             print("Cancelled; no host key was saved.")
             return 1
 
-    known_hosts = _persist_scan(host, normalized_scan, port)
-    print(f"Enrolled host key in {known_hosts}")
-    print(
-        "Plain ssh uses ~/.ssh/known_hosts unless configured to use the "
-        "basaltwater workspace file."
-    )
+    paths = [get_workspace_known_hosts_path()]
+    if also_user_known_hosts:
+        paths.append("~/.ssh/known_hosts")
+    try:
+        for path in _persist_scan(host, normalized_scan, port, paths):
+            print(f"Enrolled host key in {path}")
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"Error enrolling {host}: {exc}")
+        return 1
+    if not also_user_known_hosts:
+        print("Plain ssh uses ~/.ssh/known_hosts unless configured to use the basaltwater workspace file.")
     return 0

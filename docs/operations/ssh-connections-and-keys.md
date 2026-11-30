@@ -195,6 +195,15 @@ through Proxmox. It adds the verified Ed25519 key wherever that pin is missing.
 A conflict in either file, a matching entry marked `@revoked` or
 `@cert-authority`, or an unavailable guest Ed25519 key stops setup before route
 repair and payload upload.
+
+The setup step “Generating SSH key for user” prepares the login's
+`~/.ssh/id_ed25519`. The SSH server presents a separate host identity.
+Conflicts identify the affected key types and show the guest's current Ed25519
+fingerprint. A conflict limited to RSA or ECDSA can occur with a stable Ed25519
+key. Older VM provisioning could let cloud-init treat a reboot as a new
+instance and regenerate all host keys. See the
+[cloud-init instance guard](proxmox-guest-setup.md#graphical-vm-hardware-baseline).
+
 Hosted setup requires the workspace Ed25519 pin on TCP 22 for those SSH
 connections and opens fresh connections to verify it. Saved `patch`, `deploy`
 and `shares` uploads to managed guests also require the existing workspace
@@ -209,12 +218,17 @@ Identify the intended guest by its node and VMID or CTID. For a host-key
 rotation, verify the new fingerprint through the guest console with
 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Inspect the address entries
 in both trust files using `ssh-keygen -F GUEST_IP -f KNOWN_HOSTS_PATH`.
-Update the affected pins to the verified key, preserving unrelated entries
-and aliases. The workspace command `basaltw ssh-key enroll GUEST_IP
---fingerprint SHA256:VERIFIED_FINGERPRINT` can update the workspace pin when
-the running guest already presents that key. Review shared entries before
-replacing them. Plain `ssh` uses its own trust file, which you update
-separately. Then rerun the hosted setup with the same workspace.
+When the running guest presents the verified key, update both files in the
+same controller workspace used by setup:
+
+```bash
+basaltw ssh-key enroll GUEST_IP --fingerprint SHA256:VERIFIED_FINGERPRINT \
+  --also-user-known-hosts
+```
+
+This replaces the pins for that address, preserving unrelated entries and
+their aliases. Matching marked or wildcard entries require manual review
+before either file is changed. Then rerun the hosted setup.
 
 When reusing an address for a guest that has yet to be created, confirm the
 previous guest is retired and deliberately remove that address's obsolete

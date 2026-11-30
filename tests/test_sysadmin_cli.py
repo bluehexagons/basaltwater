@@ -104,16 +104,16 @@ class TestSysadminCliDispatch(SysadminCliTestCase):
         with patch("lib.ssh_enrollment.enroll_host_key", return_value=9) as enroll:
             self.assertEqual(run_sysadmin_command(enroll_args), 9)
         enroll.assert_called_once_with(
-            "server", port=22, assume_yes=True, expected_fingerprint=None,
+            "server", port=22, assume_yes=True, expected_fingerprint=None, also_user_known_hosts=False,
         )
 
     def test_pinned_host_key_dispatch_does_not_assume_trust(self) -> None:
         fingerprint = "SHA256:" + "a" * 43
-        args = self._parse("ssh-key", "enroll", "server", "--fingerprint", fingerprint)
+        args = self._parse("ssh-key", "enroll", "server", "--fingerprint", fingerprint, "--also-user-known-hosts")
         with patch("lib.ssh_enrollment.enroll_host_key", return_value=0) as enroll:
             self.assertEqual(run_sysadmin_command(args), 0)
         enroll.assert_called_once_with(
-            "server", port=22, assume_yes=False, expected_fingerprint=fingerprint,
+            "server", port=22, assume_yes=False, expected_fingerprint=fingerprint, also_user_known_hosts=True,
         )
 
     def test_invalid_fingerprint_fails_before_network_access(self) -> None:
