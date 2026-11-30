@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -220,6 +221,7 @@ class InstallerBootstrapSourcesTests(unittest.TestCase):
                     "Suites: trixie-updates\nComponents: non-free-firmware"
                 )
                 self.managed.write_text(existing)
+                self.managed.chmod(0o600)
                 security.write_text("https://deb.debian.org/debian-security" + ending)
                 security.chmod(mode)
                 self.repair()
@@ -227,6 +229,7 @@ class InstallerBootstrapSourcesTests(unittest.TestCase):
                 self.assertTrue(repaired.startswith(existing + "\n\n"))
                 self.assertNotIn("Suites: trixie trixie-updates", repaired)
                 self.assertIn("Suites: trixie-security", repaired)
+                self.assertEqual(stat.S_IMODE(self.managed.stat().st_mode), 0o600)
                 self.assert_covered()
                 self.repair()
                 self.assertEqual(self.managed.read_text(), repaired)

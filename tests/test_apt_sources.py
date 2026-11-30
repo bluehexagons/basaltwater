@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -356,6 +357,8 @@ class TestAptSources(unittest.TestCase):
                 "Components: main non-free-firmware\nSigned-By: /usr/share/keyrings/example.gpg\n"
             )
             source.write_text(original)
+            source.chmod(0o600)
+            original_stat = source.stat()
             self.assertEqual(_disable_stale_official_sources(directory, "trixie"), [str(source)])
             self.assertEqual(
                 [(entry.uri, entry.suite) for entry in parse_apt_sources(directory)],
@@ -370,9 +373,37 @@ class TestAptSources(unittest.TestCase):
                 self.assertIn("Types: deb deb-src\n", stanza)
                 self.assertIn("Components: main non-free-firmware\n", stanza)
                 self.assertIn("Signed-By: /usr/share/keyrings/example.gpg", stanza)
-            self.assertEqual(source.with_suffix(".sources.basaltwater.bak").read_text(), original)
+            backup = source.with_suffix(".sources.basaltwater.bak")
+            self.assertEqual(backup.read_text(), original)
+            for path in (source, backup):
+                info = path.stat()
+                self.assertEqual(stat.S_IMODE(info.st_mode), 0o600)
+                self.assertEqual((info.st_uid, info.st_gid), (original_stat.st_uid, original_stat.st_gid))
             self.assertEqual(_disable_stale_official_sources(directory, "trixie"), [])
             self.assertEqual(source.read_text(), updated)
+
+    def test_stale_suite_cleanup_prunes_source_only_entries_without_counting_binary_coverage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sources = Path(directory) / "sources.list.d"
+            sources.mkdir()
+            classic = sources / "debian.list"
+            deb822 = sources / "debian.sources"
+            previous = "deb-src [signed-by=/archive.gpg] https://deb.debian.org/debian bookworm main\n"
+            current = "deb-src https://deb.debian.org/debian trixie main\n"
+            classic.write_text(previous + current)
+            deb822.write_text(
+                "Types: deb-src\nURIs: https://security.debian.org/debian-security\n"
+                "Suites: bookworm-security trixie-security\nComponents: main\n"
+            )
+            self.assertEqual(_disable_stale_official_sources(directory, "trixie"), [str(classic), str(deb822)])
+            self.assertEqual(classic.read_text(), "# Disabled by basaltwater: " + previous + current)
+            self.assertIn("Types: deb-src\n", deb822.read_text())
+            self.assertIn("Suites: trixie-security\n", deb822.read_text())
+            self.assertNotIn("bookworm-security", deb822.read_text())
+            self.assertEqual(_disable_stale_official_sources(directory, "trixie"), [])
+            status = inspect_apt_sources("trixie", directory)
+            self.assertFalse(status.has_official_base)
+            self.assertFalse(status.has_official_security)
 
     def test_removes_redundant_managed_source_when_official_sources_exist(self):
         root, apt_dir = self._layout(

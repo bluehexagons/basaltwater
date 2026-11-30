@@ -151,11 +151,12 @@ ensure the current release uses the official mirrors:
 If a minimal or offline Debian installation has only installation media
 configured, Basaltwater creates a managed source file and runs `apt-get
 update` before installing packages. Existing `non-free-firmware` components
-are preserved. Existing source files are backed up, and an unmanaged
-`basaltwater-debian.sources` file is not overwritten. Existing current Debian
-base and security entries are reused; the managed file is limited to any
-missing suite. Setup backs up and removes a redundant managed file once other
-official entries cover its suites and components. An existing entry must be
+are preserved. Rewrites back up existing source files and preserve their owner
+and permissions. Basaltwater refuses to overwrite an unmanaged
+`basaltwater-debian.sources` file. It reuses current Debian base and security
+entries and limits the managed file to any missing suite. Setup backs up and
+removes a redundant managed file once other official entries cover its suites
+and components. An existing entry must be
 enabled, include binary packages and the case-sensitive `main` component,
 and associate the official mirror with the current suite in the same line
 or deb822 stanza. Both skip files that APT ignores, such as hidden files and
@@ -166,7 +167,8 @@ a local mirror list, setup handles removal of any existing fallback after
 checking its suites and components. CD-ROM cleanup keeps other URIs in a
 mixed deb822 stanza. When setup removes an old official Debian suite from a
 stanza, it keeps the current Debian suites and any third-party URI and suite
-combinations, along with their source options.
+combinations, along with their source options. Setup also prunes old official
+suites from source-package entries.
 
 The installer and setup print APT progress directly. Setup package operations
 wait up to five minutes while another package operation releases the APT lock,

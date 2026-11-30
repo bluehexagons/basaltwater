@@ -13,6 +13,7 @@ from itertools import groupby
 from typing import Optional
 from urllib.parse import urlparse
 
+from lib.atomic_io import write_text_atomic
 from lib.remote_utils import read_os_release
 from lib.validation import validate_debian_codename, validate_filesystem_path
 
@@ -41,7 +42,7 @@ _DISABLED_DEB822_VALUE = re.compile(r"no|false|without|off|disable|[+-]?(?:0+|0x
 
 @dataclass(frozen=True)
 class AptSourceEntry:
-    """One active binary Debian source parsed from an APT source file."""
+    """One active Debian repository and suite parsed from an APT source file."""
 
     path: str
     uri: str
@@ -122,17 +123,15 @@ def _source_files(apt_dir: str) -> list[str]:
     return files
 
 
-def _parse_one_line_source(line: str, path: str) -> Optional[AptSourceEntry]:
+def _parse_one_line_source(line: str, path: str, *, include_source: bool = False) -> Optional[AptSourceEntry]:
     stripped = line.strip()
-    if not stripped.startswith("deb ") and not stripped.startswith("deb\t"):
+    source_types = ("deb", "deb-src") if include_source else ("deb",)
+    if not stripped or stripped.split(maxsplit=1)[0] not in source_types:
         return None
     try:
         tokens = shlex.split(stripped, comments=True)
     except ValueError:
         return None
-    if not tokens or tokens[0] != "deb":
-        return None
-
     uri_index = 1
     if uri_index < len(tokens) and tokens[uri_index].startswith("["):
         while uri_index < len(tokens) and not tokens[uri_index].endswith("]"):
@@ -205,11 +204,12 @@ def _replace_deb822_fields(stanza: list[str], replacements: dict[str, list[str]]
     return output
 
 
-def _parse_deb822_stanza(stanza: list[str], path: str) -> list[AptSourceEntry]:
+def _parse_deb822_stanza(stanza: list[str], path: str, *, include_source: bool = False) -> list[AptSourceEntry]:
     fields = _deb822_fields(stanza)
     if not _deb822_enabled(fields):
         return []
-    if "deb" not in {source_type.lower() for source_type in fields.get("types", [])}:
+    source_types = {"deb", "deb-src"} if include_source else {"deb"}
+    if not source_types.intersection(source_type.lower() for source_type in fields.get("types", [])):
         return []
 
     entries: list[AptSourceEntry] = []
@@ -417,7 +417,7 @@ def debian_security_source() -> str | None:
 
 
 def _without_stale_deb822_entries(stanza: list[str], path: str, codename: str) -> list[str]:
-    entries = _parse_deb822_stanza(stanza, path)
+    entries = _parse_deb822_stanza(stanza, path, include_source=True)
     retained = [entry for entry in entries if not _is_stale_official_entry(entry, codename)]
     if len(retained) == len(entries):
         return stanza
@@ -477,7 +477,7 @@ def _disable_stale_official_sources(apt_dir: str, codename: str) -> list[str]:
             changed = False
             output = []
             for line in content.splitlines(keepends=True):
-                entry = _parse_one_line_source(line, path)
+                entry = _parse_one_line_source(line, path, include_source=True)
                 if entry is not None and _is_stale_official_entry(entry, codename):
                     output.append(f"# Disabled by basaltwater: {line}")
                     changed = True
@@ -494,25 +494,32 @@ def _disable_stale_official_sources(apt_dir: str, codename: str) -> list[str]:
 
 def _backup_file(path: str) -> None:
     backup_path = f"{path}.basaltwater.bak"
-    if not os.path.exists(backup_path):
-        shutil.copy2(path, backup_path)
+    if os.path.lexists(backup_path):
+        return
+    info = os.stat(path)
+    descriptor, temporary_path = tempfile.mkstemp(prefix=".basaltwater_apt_", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(descriptor, "wb") as backup, open(path, "rb") as source:
+            shutil.copyfileobj(source, backup)
+            backup.flush()
+            os.fchown(backup.fileno(), info.st_uid, info.st_gid)
+            shutil.copystat(path, temporary_path)
+            os.fsync(backup.fileno())
+        try:
+            os.link(temporary_path, backup_path)
+        except FileExistsError:
+            pass
+    finally:
+        os.unlink(temporary_path)
 
 
 def _write_text_atomically(path: str, content: str) -> None:
-    directory = os.path.dirname(path)
-    file_descriptor, temporary_path = tempfile.mkstemp(
-        prefix=".basaltwater_apt_",
-        dir=directory,
-        text=True,
-    )
     try:
-        with os.fdopen(file_descriptor, "w", encoding="utf-8") as file_obj:
-            file_obj.write(content)
-        os.chmod(temporary_path, 0o644)
-        os.replace(temporary_path, path)
-    finally:
-        if os.path.exists(temporary_path):
-            os.unlink(temporary_path)
+        info = os.stat(path)
+    except FileNotFoundError:
+        write_text_atomic(path, content, mode=0o644)
+    else:
+        write_text_atomic(path, content, mode=stat.S_IMODE(info.st_mode), uid=info.st_uid, gid=info.st_gid)
 
 
 def _comment_lines(lines: list[str]) -> list[str]:

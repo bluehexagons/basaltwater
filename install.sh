@@ -722,7 +722,8 @@ if [ "$has_current_base" -eq 1 ] && [ "$has_current_security" -eq 1 ]; then
     exit 0
 fi
 
-temporary_path="$managed_path.new.$$"
+temporary_path=$(mktemp "$managed_path.new.XXXXXX")
+trap 'rm -f "$temporary_path"' EXIT
 if [ "$preserve_managed" -eq 1 ]; then
     cat "$managed_path" > "$temporary_path"
     printf '\n' >> "$temporary_path"
@@ -749,8 +750,6 @@ Components: main non-free-firmware
 Signed-By: $keyring
 SOURCE
 fi
-chmod 0644 "$temporary_path"
-
 if [ -e "$managed_path" ]; then
     grep -q '^# Managed by basaltwater' "$managed_path" || {
         rm -f "$temporary_path"
@@ -760,11 +759,14 @@ if [ -e "$managed_path" ]; then
     if cmp -s "$temporary_path" "$managed_path"; then
         rm -f "$temporary_path"
     else
+        chown --reference="$managed_path" "$temporary_path"
+        chmod --reference="$managed_path" "$temporary_path"
         backup_path="$managed_path.basaltwater.bak"
         [ -e "$backup_path" ] || cp -p "$managed_path" "$backup_path"
         mv "$temporary_path" "$managed_path"
     fi
 else
+    chmod 0644 "$temporary_path"
     mv "$temporary_path" "$managed_path"
 fi
 EOF
