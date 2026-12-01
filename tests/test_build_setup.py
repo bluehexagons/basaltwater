@@ -29,6 +29,7 @@ from lib.build_delivery import (
 from lib.build_protocol import encode_document, request_digest
 from lib.build_selection import BuilderSelection, SSHEndpoint
 from lib.build_setup_recovery import inspect_build_setup_recovery
+from lib.build_setup_sources import PreparedSource
 from lib.build_target_client import TargetConnectionError
 from lib.config import SetupConfig
 from lib.operation_state import OperationStateStore
@@ -80,9 +81,9 @@ class BuildSetupTests(unittest.TestCase):
         path = Path(destination) / "pinned.source"
         path.write_bytes(b"pinned bytes")
         path.chmod(0o600)
-        return [SimpleNamespace(destination="example.com", manifest=parse_manifest(manifest_data()),
-                                source={"revision": "a" * 40, "snapshot_sha256": "b" * 64,
-                                        "manifest_sha256": "c" * 64}, source_path=str(path), build_tools=None)]
+        return [PreparedSource("example.com", parse_manifest(manifest_data()), {
+            "revision": "a" * 40, "snapshot_sha256": "b" * 64, "manifest_sha256": "c" * 64,
+        }, str(path))]
 
     def applied(self, config, **kwargs):
         self.events.append("profile" if config.artifact_deployments else "bootstrap")
@@ -264,6 +265,23 @@ class BuildSetupTests(unittest.TestCase):
             build_setup.run_build_setup(self.config, apply_setup=self.apply)
         self.deliver.assert_not_called()
         self.assertEqual(self.apply.call_count, 1)
+
+    def test_older_go_toolchain_refuses_before_bootstrap_in_dry_run_and_apply(self):
+        self.source.side_effect = lambda *args: [replace(self.sources(*args)[0], minimum_go="1.27.4")]
+        observed = self.builder.capabilities.return_value["tool_versions"]
+        message = r"example\.com requires Go 1\.27\.4.*reports Go 1\.27\.3"
+        for dry_run in (True, False):
+            self.config.dry_run = dry_run
+            observed["go"] = "go version go1.27.3 linux/amd64"
+            with self.subTest(dry_run=dry_run), self.assertRaisesRegex(ValueError, message):
+                build_setup.run_build_setup(self.config, apply_setup=self.apply)
+            self.assertFalse(list(self.root.glob("build-setups/*/setup.json")))
+            self.assertFalse(list(self.root.glob("build-setups/*/*/sources")))
+        self.apply.assert_not_called()
+        self.deliver.assert_not_called()
+        self.config.dry_run = True
+        observed["go"] = "go version go1.27.4 linux/amd64"
+        self.assertEqual(build_setup.run_build_setup(self.config, apply_setup=self.apply), 0)
 
     def test_preflight_and_setup_uploads_reuse_one_resolved_root_transport(self):
         # Selection can resolve the default identity even when config has no key.

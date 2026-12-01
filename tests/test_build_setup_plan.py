@@ -212,6 +212,27 @@ class BuildSetupPlanTests(unittest.TestCase):
         data["components"][0].update(build="python3 build.py", env={"MODE": "release"})
         self.assertEqual(self.plan(data).required_tools, ("python",))
 
+    def test_go_minimum_compares_language_prerelease_and_patch_versions(self):
+        builder = capabilities()
+        for minimum, observed, ready in (
+            ("1.27", "go1.27rc1", True),
+            ("1.27.0", "go1.27rc1", False),
+            ("1.27rc2", "go1.27rc1", False),
+            ("1.27rc2", "go1.27.0", True),
+            ("1.20", "go1.20", True),
+            ("1.27.9", "go version go1.27.10-custom linux/amd64", True),
+        ):
+            builder["tool_versions"]["go"] = observed
+            with self.subTest(minimum=minimum, observed=observed):
+                if ready:
+                    self.assertEqual(self.plan(minimum_go=minimum, builder_capabilities=builder).required_tools, ("go",))
+                else:
+                    with self.assertRaisesRegex(ValueError, f"requires Go {minimum}"):
+                        self.plan(minimum_go=minimum, builder_capabilities=builder)
+        data = manifest_data()
+        data["components"][1]["env"]["GOTOOLCHAIN"] = "go1.28.0"
+        self.assertEqual(self.plan(data, minimum_go="1.28.0").required_tools, ("go",))
+
     def test_documented_projects_plan_with_their_complete_enrollment_templates(self):
         examples = Path(__file__).resolve().parents[1] / "docs/examples/builds"
         public_key = enrollment()["keys"]["alice"]

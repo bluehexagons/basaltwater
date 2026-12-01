@@ -40,8 +40,10 @@ Before converting the target:
   together with the executable in the component's `artifacts`.
 - Check exact Node and package-manager pins on the builder before converting.
   A supported version can still be absent from the installed inventory.
-  Controller dry-run checks authenticated tool availability but the supervised
-  build checks each project's exact pins. See the
+  Controller dry-run checks authenticated tool availability and the Go minimum
+  declared in a root workspace or module when using the builder's default Go
+  environment. The supervised build checks each project's exact Node and
+  package-manager pins. See the
   [managed Node inventory](#install-an-additional-node-version).
 - Back up persistent data, saved setup state and serving configuration. Keep
   other setup/deployment controllers idle. Activation restarts affected services;

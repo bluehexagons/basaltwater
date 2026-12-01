@@ -40,6 +40,7 @@ class SetupGit:
         self.peeled = {}
         self.manifest = MANIFEST
         self.filter_value = b"unspecified"
+        self.go_files = {}
 
     def __call__(self, command, **kwargs):
         self.calls.append((list(command), dict(kwargs)))
@@ -63,6 +64,8 @@ class SetupGit:
                 entries.append(("basaltwater.json", "100644", "blob", self.manifest))
             if self.filter_value != b"unspecified":
                 entries.append((".gitattributes", "100644", "blob", b"* filter=hostile\n"))
+            entries.extend((name, "100644", "blob", content)
+                           for name, content in self.go_files.get(revision, {}).items())
             for path, _mode, _kind, content in entries:
                 target = repository / path
                 target.parent.mkdir(exist_ok=True, parents=True, mode=0o700)
@@ -387,6 +390,18 @@ class BuildSetupSourcesTests(unittest.TestCase):
         self.assertEqual([item.build_tools for item in result], [("node",), ("node",), ("go",)])
         self.assertEqual(infer.call_count, 2)
         self.assertIsNone(result[0].manifest.build_runtimes)
+
+    def test_go_minimum_is_frozen_with_each_snapshot(self):
+        self.git.manifest = (b'{"version":1,"build_runtimes":["go"],"components":[{"name":"site","type":"static",'
+                             b'"domain":"{{domain}}","output":"public","build":"go run ."}]}')
+        self.git.go_files = {
+            "b" * 40: {"go.mod": b"module example.com/site\n\ngo 1.27.4 // minimum\n"},
+            "a" * 40: {"go.mod": b"module example.com/site\n\ngo 1.27.4\n",
+                       "go.work": b"go 1.28rc1\n\nuse .\n"},
+        }
+        result = self.prepare([["a.example", URL + "#branch=release/v1"],
+                               ["b.example", URL + "#tag=v1"], ["c.example", URL]])
+        self.assertEqual([item.minimum_go for item in result], ["1.27.4", "1.27.4", "1.28rc1"])
 
     def test_missing_explicit_ref_refuses_namespace_fallback_before_checkout_or_snapshot(self):
         for kind, exact, shadow in (

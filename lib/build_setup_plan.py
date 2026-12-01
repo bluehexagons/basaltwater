@@ -9,6 +9,7 @@ from typing import Any
 from common.build_target_steps import parse_build_target_enrollment
 from lib.build_client import _absolute_path, _validate_capabilities
 from lib.build_delivery import DeliveryPlan
+from lib.build_go import check_go_minimum
 from lib.build_manifest import (
     DEBIAN_PLATFORM, check_tool_readiness, request_from_manifest, required_tools,
 )
@@ -90,6 +91,7 @@ def prepare_delivery_plan(
     request_id: str, idempotency_key: str, target_enrollment: object,
     target_principal: str, builder_capabilities: object,
     build_tools: tuple[str, ...] | None = None,
+    minimum_go: str | None = None,
 ) -> DeliveryPlan:
     """Plan one application from caller-pinned inputs, without I/O or ID creation.
 
@@ -144,7 +146,12 @@ def prepare_delivery_plan(
             or builder["platform"] != DEBIAN_PLATFORM
             or not set(tools).issubset(builder["runtimes"])):
         raise PermissionError("Builder lacks the target project, platform or runtime grant")
-    check_tool_readiness(effective_manifest, capabilities["tool_versions"])
+    ready = check_tool_readiness(effective_manifest, capabilities["tool_versions"])
+    if minimum_go and "go" in ready and any(
+        component.build and not {"PATH", "GOTOOLCHAIN", "GOWORK"}.intersection(component.env)
+        for component in manifest.components
+    ):
+        check_go_minimum(minimum_go, ready["go"], destination=destination)
     # Defaults are conservative requests, not permission to consume an entire
     # larger grant. Validated lower ceilings remain valid protocol values.
     limits = {key: min(default, builder["limits"][key], target["limits"].get(key, default))

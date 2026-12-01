@@ -25,8 +25,10 @@ The API is
 It returns `list[PreparedSource]`, preserving deployment order. The frozen
 dataclass fields are `destination: str` (one `DOMAIN[/PATH]` spec),
 `manifest: Manifest`, `source: dict[str, str]` (revision, snapshot and manifest
-digests), `source_path: str` (absolute snapshot filename), and
-`build_tools: tuple[str, ...] | None` (the pinned checkout's runtime selection).
+digests), `source_path: str` (absolute snapshot filename),
+`build_tools: tuple[str, ...] | None` (the pinned checkout's runtime selection),
+and `minimum_go: str | None` (the Go directive in the checkout's root workspace
+or module when Go is selected).
 Explicit `build_runtimes`, including an empty list, wins over the shared source
 marker inference. The selection is frozen before checking out another branch
 of the same repository and is passed separately to planning; committed manifest

@@ -20,6 +20,7 @@ from typing import Iterator, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from lib.atomic_io import parse_json
+from lib.build_go import root_go_minimum
 from lib.build_source import (
     CommandRunner, DEFAULT_SOURCE_LIMITS, MAX_MANIFEST_BYTES, SourceLimits,
     create_source_snapshot,
@@ -57,6 +58,7 @@ class PreparedSource:
     source: dict[str, str]
     source_path: str
     build_tools: tuple[str, ...] | None = None
+    minimum_go: str | None = None
 
 
 class SourceCleanupUncertain(RuntimeError):
@@ -375,7 +377,7 @@ def prepare_setup_sources(
 
     repositories: dict[str, str] = {}
     selections: dict[tuple[str, str | None], str] = {}
-    snapshots: dict[tuple[str, str], tuple[Manifest, dict[str, str], str, tuple[str, ...]]] = {}
+    snapshots: dict[tuple[str, str], tuple[Manifest, dict[str, str], str, tuple[str, ...], str | None]] = {}
     prepared = []
     with storage.monitor():
         for target, url, ref in plans:
@@ -457,8 +459,9 @@ def prepare_setup_sources(
                 if (source["revision"] != revision
                         or source["manifest_sha256"] != manifest_digest):
                     raise ValueError("Pinned snapshot and parsed manifest identity differ")
-                snapshots[key] = manifest, source, path, tools
-            manifest, source, path, tools = snapshots[key]
+                minimum_go = root_go_minimum(repository) if "go" in tools else None
+                snapshots[key] = manifest, source, path, tools, minimum_go
+            manifest, source, path, tools, minimum_go = snapshots[key]
             # Consumers can render a manifest without mutating another destination's input.
-            prepared.append(PreparedSource(target, deepcopy(manifest), dict(source), path, tools))
+            prepared.append(PreparedSource(target, deepcopy(manifest), dict(source), path, tools, minimum_go))
     return prepared
