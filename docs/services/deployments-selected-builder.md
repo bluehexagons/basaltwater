@@ -219,7 +219,14 @@ behavior; artifact mode or enrollment alone does not enable replacement.
 
 Dry runs clone and pin sources in disposable local storage and perform read-only
 SSH capability/platform probes using existing trust. They never bootstrap,
-reserve, submit builds, stage, activate or save setup state. Non-dry attempts
+reserve, submit builds, stage, activate or save setup state. Storage preflight
+uses each application's maximum artifact bytes and entry count. It includes
+space for every bundle and live release plus the temporary copies needed for
+one application at a time. If a generated policy exceeds the target's
+available storage, check the expected build outputs before lowering their
+limits with `--build-target-auto --build-limit artifact_bytes BYTES
+--build-limit artifact_entries COUNT --dry-run`. Each limit applies to every
+application, and builds that exceed it fail. Non-dry attempts
 retain private inputs under `<workspace>/build-setups/HOST-HASH`, with at most 32
 active attempts per host and no automatic garbage collection. Explicit
 [completed-history archival](../agents/contributing/build-setup-history.md)

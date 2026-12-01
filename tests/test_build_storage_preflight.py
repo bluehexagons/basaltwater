@@ -4,47 +4,65 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 import json
+import shlex
 import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from lib.build_enrollment import DEFAULT_POLICY_LIMITS
 from lib.build_selection import SSHEndpoint
-from lib.build_storage_preflight import check_observations, preflight_delivery_storage, probe, RESERVE
+from lib.build_storage_preflight import (
+    RESERVE, StorageRequest, check_observations, preflight_delivery_storage, probe,
+)
 
 
 class StoragePreflightTests(unittest.TestCase):
-    def row(self, path, needed, entries, device=1, free=10**10):
-        return dict(path=path, required_bytes=needed, required_inodes=entries,
-                    device=device, free_bytes=free, free_inodes=100000,
+    def row(self, path, device=1, free=10**10):
+        return dict(path=path, device=device, free_bytes=free, free_inodes=100000,
                     inodes_supported=True, mount="/" if device == 1 else "/tmp")
 
     def test_same_filesystem_sums_overlapping_allocations_once_with_reserve(self):
-        requests = [["/var/lib/store", 100, 10], ["/var/www", 200, 20]]
-        result = check_observations([self.row(*item) for item in requests], requests)
+        requests = [StorageRequest("/var/lib/store", 100, 10), StorageRequest("/var/www", 200, 20)]
+        result = check_observations([self.row(request.path) for request in requests], requests)
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["required_bytes"], 300 + RESERVE)
         self.assertEqual(result[0]["required_inodes"], 10030)
 
+    def test_temporary_peak_is_independent_for_each_filesystem_and_resource(self):
+        requests = [StorageRequest("/verify", 500, 1, ("release", 0)),
+                    StorageRequest("/srv/apps-a", 600, 2, ("release", 0)),
+                    StorageRequest("/srv/apps-a", 900, 10, ("release", 1)),
+                    StorageRequest("/srv/apps-b", 100, 40, ("release", 1)),
+                    StorageRequest("/srv/apps-b", 50, 90, ("release", 2)),
+                    StorageRequest("/artifacts", 75, 3)]
+        rows = [self.row("/verify"), self.row("/srv/apps-a"),
+                self.row("/srv/apps-b", device=2), self.row("/artifacts")]
+        root, other = check_observations(rows, requests)
+        self.assertEqual(root["required_bytes"], RESERVE + 75 + 1100)
+        self.assertEqual(root["required_inodes"], 10000 + 3 + 10)
+        self.assertEqual(other["required_bytes"], RESERVE + 100)
+        self.assertEqual(other["required_inodes"], 10000 + 90)
+
     def test_small_tmpfs_has_independent_budget(self):
-        requests = [["/var/www", 100, 10], ["/tmp", 128 * 1024**2, 1000]]
-        rows = [self.row(*requests[0]), self.row(*requests[1], device=2, free=233 * 1024**2)]
+        requests = [StorageRequest("/var/www", 100, 10), StorageRequest("/tmp", 128 * 1024**2, 1000)]
+        rows = [self.row("/var/www"), self.row("/tmp", device=2, free=233 * 1024**2)]
         result = check_observations(rows, requests)
         self.assertEqual(result[1]["shortfall_bytes"], 0)
         rows[1]["free_bytes"] = 100 * 1024**2
         self.assertGreater(check_observations(rows, requests)[1]["shortfall_bytes"], 0)
 
     def test_inode_shortfall_and_unsupported_inode_reporting(self):
-        requests = [["/var/www", 0, 20]]
-        row = self.row(*requests[0])
+        requests = [StorageRequest("/var/www", inodes=20)]
+        row = self.row("/var/www")
         row["free_inodes"] = 10
         self.assertEqual(check_observations([row], requests)[0]["shortfall_inodes"], 10010)
         row["inodes_supported"] = False
         self.assertEqual(check_observations([row], requests)[0]["shortfall_inodes"], 0)
 
     def test_malformed_or_incomplete_probe_refuses(self):
-        requests = [["/var/www", 0, 20]]
-        for rows in ([], [dict(self.row(*requests[0]), device=True)], [dict(self.row(*requests[0]), path="/other")]):
+        requests = [StorageRequest("/var/www", inodes=20)]
+        for rows in ([], [dict(self.row("/var/www"), device=True)], [self.row("/other")]):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 check_observations(rows, requests)
 
@@ -61,20 +79,54 @@ class StoragePreflightTests(unittest.TestCase):
         target, builder = observe.call_args_list
         self.assertEqual(target.kwargs["role"], "target")
         self.assertEqual(builder.kwargs["role"], "host")
-        requests = {row[0]: row[1:] for row in builder.args[1]}
-        self.assertEqual(requests["/var/lib/basaltwater/build-host/inputs"][0], 1400)
-        self.assertEqual(requests["/var/lib/basaltwater/build-host/scratch"][0], 5000)
-        self.assertEqual(requests["/var/lib/basaltwater/build-host/logs"][0], 400)
+        requests = {request.path: request for request in builder.args[1]}
+        self.assertEqual(requests["/var/lib/basaltwater/build-host/inputs"].bytes, 1400)
+        self.assertEqual(requests["/var/lib/basaltwater/build-host/scratch"].bytes, 5000)
+        self.assertEqual(requests["/var/lib/basaltwater/build-host/logs"].bytes, 400)
         self.assertIn("/var/tmp", requests)
         target_requests = target.args[1]
-        self.assertIn(["/var/tmp", 128 * 1024**2, 1000], target_requests)
-        copies = [row for row in target_requests if row[0] == "/srv/apps"]
-        self.assertEqual(sum(row[1] for row in copies), 2 * (2 * 1024 + 11 * 16384))
+        self.assertIn(StorageRequest("/var/tmp", 128 * 1024**2, 1000), target_requests)
+        app_tree = 1024 + 11 * 8192
+        split_roles = {"/var/lib/basaltwater/build-target/artifacts": 2,
+                       "/var/lib/basaltwater/build-target/verify": 3, "/srv/apps": 4}
+        rows = [self.row(path, device=split_roles.get(path, 1))
+                for path in dict.fromkeys(request.path for request in target_requests)]
+        artifact_fs, _, release_fs, verify_fs = check_observations(rows, target_requests)
+        self.assertEqual(artifact_fs["required_inodes"], 10000 + 2 * 8 + 11)
+        self.assertEqual(verify_fs["required_bytes"], RESERVE + app_tree)
+        self.assertEqual(release_fs["required_bytes"], RESERVE + 3 * app_tree)
+
+    def test_six_apps_count_retained_trees_and_largest_refresh_on_shared_mount(self):
+        def observe(_endpoint, requests, *, phase, role):
+            if role == "host":
+                return []
+            rows = [dict(self.row(path, free=6 * 1024**3), free_inodes=10**6)
+                    for path in dict.fromkeys(request.path for request in requests)]
+            return check_observations(rows, requests)
+
+        applications = {f"app-{index}": {"deployment_root": f"/var/www/app-{index}"}
+                        for index in range(6)}
+        config = SimpleNamespace(build_target_enrollment=dict(policy=dict(applications=applications)))
+        with patch("lib.build_storage_preflight.probe", side_effect=observe), \
+             patch("lib.build_storage_preflight.os.stat", return_value=SimpleNamespace(st_size=700)):
+            for entries, mib, inodes in ((65536, 6912, 535400), (32768, 4864, 273256)):
+                with self.subTest(entries=entries):
+                    limits = dict(DEFAULT_POLICY_LIMITS, artifact_entries=entries)
+                    plans = [SimpleNamespace(request=dict(limits=limits), source_path="/private/source",
+                                             deployment=dict(application=app)) for app in applications]
+                    result = preflight_delivery_storage(config, SimpleNamespace(endpoint=None), None, plans)
+                    row, = result["target"]
+                    required = mib * 1024**2 + 14 * 65536
+                    self.assertEqual(row["required_bytes"], required)
+                    self.assertEqual(row["required_inodes"], inodes)
+                    self.assertEqual(row["shortfall_bytes"], max(0, required - 6 * 1024**3))
+                    self.assertEqual(row["shortfall_inodes"], 0)
+                    self.assertEqual(row["paths"].count("/var/www"), 1)
 
     def test_probe_is_pinned_read_only_ssh_and_refuses_shortfall(self):
         endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
-        requests = [["/var/www", 1024, 20]]
-        row = dict(self.row(*requests[0], free=1), free_inodes=5)
+        requests = [StorageRequest("/var/www", 1024, 20), StorageRequest("/var/www")]
+        row = dict(self.row("/var/www", free=1), free_inodes=5)
         with patch("lib.build_storage_preflight.subprocess.run", return_value=SimpleNamespace(
                 stdout=json.dumps([row]).encode())) as run:
             with self.assertRaisesRegex(ValueError, "target delivery") as refusal:
@@ -82,6 +134,7 @@ class StoragePreflightTests(unittest.TestCase):
             message = str(refusal.exception)
             self.assertIn("/ needs 512.00 MB free and has 1 B", message)
             self.assertIn("/ needs 10,020 free inodes and has 5", message)
+            self.assertIn("estimate uses the configured build limits", message)
             self.assertIn("--build-target-auto --build-limit artifact_bytes BYTES", message)
             self.assertIn("--build-limit artifact_entries COUNT --dry-run", message)
             command = run.call_args.args[0]
@@ -89,20 +142,21 @@ class StoragePreflightTests(unittest.TestCase):
             self.assertIn("StrictHostKeyChecking=yes", command)
             self.assertIn("root@target.example", command)
             self.assertIn("-B", command[-1])
+            self.assertEqual(json.loads(shlex.split(command[-1])[-2]), ["/var/www"])
 
     def test_builder_storage_ssh_failure_reports_endpoint_and_omits_subprocess_data(self):
         endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")
         failure = subprocess.CalledProcessError(255, ["private-command"], stderr=b"private-remote-output")
         with patch("lib.build_storage_preflight.subprocess.run", side_effect=failure), \
              self.assertRaisesRegex(ValueError, r"builder admission on builder\.example over pinned root SSH") as caught:
-            probe(endpoint, [["/var/lib/store", 0, 10]], phase="builder admission", role="host")
+            probe(endpoint, [StorageRequest("/var/lib/store", inodes=10)], phase="builder admission", role="host")
         self.assertNotIn("private-", str(caught.exception))
 
     def test_builder_storage_binds_the_enrolled_key_to_its_root_connection(self):
         endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy",
                                enrolled_public_key="selected public key")
-        requests = [["/var/lib/store", 0, 10]]
-        row = self.row(*requests[0])
+        requests = [StorageRequest("/var/lib/store", inodes=10)]
+        row = self.row("/var/lib/store")
         with patch("lib.build_storage_preflight.reuse_strict_root_connection", return_value=nullcontext()) as reuse, \
              patch("lib.build_storage_preflight.subprocess.run", return_value=SimpleNamespace(
                  stdout=json.dumps([row]).encode())):

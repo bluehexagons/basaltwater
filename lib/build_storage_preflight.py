@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from dataclasses import dataclass
 import json
 import os
 import shlex
@@ -18,6 +19,16 @@ from lib.validation import validate_filesystem_path
 
 RESERVE = 512 * 1024**2
 INODE_RESERVE = 10000
+TEMP_RESERVE = 64 * 1024**2
+
+
+@dataclass
+class StorageRequest:
+    path: str
+    bytes: int = 0
+    inodes: int = 0
+    # Unnamed allocations may all coexist. Named phases are mutually exclusive.
+    phase: tuple[str, int] | None = None
 
 # Standard-library-only probe works before upgrading the target installation.
 # Inputs are passed as a quoted argv document, never interpolated shell code.
@@ -37,7 +48,7 @@ if role:
             required={'admission','artifacts','releases','verify'} if role=='target' else {'state','inputs','scratch','artifacts','logs'}
             if not isinstance(roots,dict) or set(roots)!=required: raise ValueError('incomplete role roots')
         finally: os.close(fd)
-for path,needed,entries in requests:
+for path in requests:
     logical=path
     prefix='/var/lib/basaltwater/build-'+role+'/'
     if role and path.startswith(prefix): path=roots.get(path[len(prefix):],path)
@@ -49,19 +60,20 @@ for path,needed,entries in requests:
     mount=max((point for point in mounts if point=='/' or parent==point or parent.startswith(point+'/')),key=len)
     rows.append(dict(path=logical,observed_path=path,mount=mount,device=info.st_dev,
         free_bytes=usage.f_bavail*usage.f_frsize,free_inodes=usage.f_favail,
-        inodes_supported=usage.f_files!=0,required_bytes=needed,required_inodes=entries))
+        inodes_supported=usage.f_files!=0))
 print(json.dumps(rows))
 '''
 
 
-def check_observations(rows: object, requests: list[list]) -> list[dict]:
+def check_observations(rows: object, requests: list[StorageRequest]) -> list[dict]:
     """Combine concurrent allocations by filesystem, leaving one reserve."""
-    if not isinstance(rows, list) or len(rows) != len(requests):
+    paths = list(dict.fromkeys(request.path for request in requests))
+    if not isinstance(rows, list) or len(rows) != len(paths):
         raise ValueError("Storage probe returned an incomplete inventory")
     groups = {}
-    for row, (path, needed, entries) in zip(rows, requests):
+    devices = {}
+    for row, path in zip(rows, paths):
         if (not isinstance(row, dict) or row.get("path") != path
-                or row.get("required_bytes") != needed or row.get("required_inodes") != entries
                 or type(row.get("inodes_supported")) is not bool
                 or any(type(row.get(key)) is not int or row[key] < 0
                        for key in ("device", "free_bytes", "free_inodes"))
@@ -72,36 +84,46 @@ def check_observations(rows: object, requests: list[list]) -> list[dict]:
         validate_filesystem_path(actual)
         if not os.path.isabs(actual) or os.path.normpath(actual) != actual:
             raise ValueError("Storage probe returned an invalid physical path")
-        reserve = 64 * 1024**2 if path in BASALTWATER_TMP_DIRS else RESERVE
+        devices[path] = row["device"]
+        reserve = TEMP_RESERVE if path in BASALTWATER_TMP_DIRS else RESERVE
         group = groups.setdefault(row["device"], dict(
             mount=row["mount"], paths=[], free_bytes=row["free_bytes"],
-            free_inodes=row["free_inodes"], required_bytes=0, reserve_bytes=reserve,
-            required_inodes=0, inodes_supported=row["inodes_supported"],
+            free_inodes=row["free_inodes"], allocations={}, reserve_bytes=reserve,
+            inodes_supported=row["inodes_supported"],
         ))
         group["reserve_bytes"] = max(group["reserve_bytes"], reserve)
-        group["paths"].append(actual)
+        if actual not in group["paths"]:
+            group["paths"].append(actual)
         group["free_bytes"] = min(group["free_bytes"], row["free_bytes"])
         group["free_inodes"] = min(group["free_inodes"], row["free_inodes"])
-        group["required_bytes"] += needed
-        group["required_inodes"] += entries
+    for request in requests:
+        allocations = groups[devices[request.path]]["allocations"]
+        budget = allocations.setdefault(request.phase, [0, 0])
+        budget[0] += request.bytes
+        budget[1] += request.inodes
     result = list(groups.values())
     for group in result:
-        group["required_bytes"] += group["reserve_bytes"]
-        group["required_inodes"] += (1000 if len(group["paths"]) == 1
-                                     and group["paths"][0] in BASALTWATER_TMP_DIRS else INODE_RESERVE)
+        allocations = group.pop("allocations")
+        retained_bytes, retained_inodes = allocations.pop(None, (0, 0))
+        group["required_bytes"] = (retained_bytes + group["reserve_bytes"]
+                                   + max((size for size, _ in allocations.values()), default=0))
+        group["required_inodes"] = (retained_inodes + (1000 if group["reserve_bytes"] == TEMP_RESERVE else INODE_RESERVE)
+                                    + max((count for _, count in allocations.values()), default=0))
         group["shortfall_bytes"] = max(0, group["required_bytes"] - group["free_bytes"])
         group["shortfall_inodes"] = (max(0, group["required_inodes"] - group["free_inodes"])
                                       if group["inodes_supported"] else 0)
     return result
 
 
-def probe(endpoint: SSHEndpoint, requests: list[list], *, phase: str, role: str = "") -> list[dict]:
+def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, role: str = "") -> list[dict]:
     if role not in {"", "host", "target"}:
         raise ValueError("Invalid storage role")
-    for path, needed, entries in requests:
-        validate_filesystem_path(path)
-        if not os.path.isabs(path) or type(needed) is not int or type(entries) is not int or min(needed, entries) < 0:
+    for request in requests:
+        validate_filesystem_path(request.path)
+        if (not os.path.isabs(request.path) or type(request.bytes) is not int
+                or type(request.inodes) is not int or min(request.bytes, request.inodes) < 0):
             raise ValueError("Invalid storage admission request")
+    paths = list(dict.fromkeys(request.path for request in requests))
     # The target is already under the controller's reused root connection.
     builder_root = (
         reuse_strict_root_connection(
@@ -116,7 +138,7 @@ def probe(endpoint: SSHEndpoint, requests: list[list], *, phase: str, role: str 
             known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
         ):
             command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(
-                ["python3", "-I", "-B", "-c", PROBE, json.dumps(requests), role]))
+                ["python3", "-I", "-B", "-c", PROBE, json.dumps(paths), role]))
             response = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
     except subprocess.TimeoutExpired:
         raise ValueError(f"Storage preflight for {phase} timed out on {endpoint.host}.") from None
@@ -145,7 +167,7 @@ def probe(endpoint: SSHEndpoint, requests: list[list], *, phase: str, role: str 
                 f"and has {row['free_inodes']:,}"
             )
     if shortfalls:
-        guidance = "Preview managed cleanup or increase filesystem capacity."
+        guidance = "The estimate uses the configured build limits. Preview managed cleanup or increase filesystem capacity."
         if role == "target":
             guidance += (
                 " For generated target policy, review the release sizes and file counts, then rerun "
@@ -163,38 +185,45 @@ def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
     verification copies are additional allocations. Conservative entry allowances
     include block rounding and directory/inode metadata; these are not quotas.
     """
-    target = [["/var/lib/basaltwater/build-target/" + name, 0, 0]
-              for name in ("artifacts", "verify", "releases", "admission")]
-    builder = [["/var/lib/basaltwater/build-host/" + name, 0, 0]
-               for name in ("inputs", "scratch", "artifacts", "logs", "state")]
-    scratch = 0
+    target_base = "/var/lib/basaltwater/build-target/"
+    bundles = StorageRequest(target_base + "artifacts")
+    target = [bundles, StorageRequest(target_base + "releases"), StorageRequest(target_base + "admission")]
+    inputs, scratch, artifacts, logs, state = [StorageRequest("/var/lib/basaltwater/build-host/" + name)
+                                             for name in ("inputs", "scratch", "artifacts", "logs", "state")]
     packaging = 0
-    for plan in plans:
+    max_entries = 0
+    for index, plan in enumerate(plans):
         limits = plan.request["limits"]
         size = limits["artifact_bytes"]
         entries = limits["artifact_entries"] + 8
-        # All bundles stay staged. Verification and release copying may overlap.
-        target[0][1] += size + MAX_DESCRIPTOR_BYTES
-        target[1][1] += size + entries * 8192
-        target[0][2] += 8
-        target[1][2] += entries
+        tree = size + entries * 8192
+        # Staging unpacks beside the retained bundle and removes the tree
+        # before the next stage. Activation unpacks on the verify filesystem.
+        bundles.bytes += size + MAX_DESCRIPTOR_BYTES + 8 * 8192
+        bundles.inodes += 8
+        target.append(StorageRequest(bundles.path, tree, entries, ("stage", index)))
         root = config.build_target_enrollment["policy"]["applications"][plan.deployment["application"]]["deployment_root"]
-        # Delivered live copies remain while final-profile reconciliation
-        # prepares another copy. Do not assume the old source release is freed.
-        target.append([os.path.dirname(root), 2 * size + entries * 16384, 2 * entries])
-        builder[0][1] += os.stat(plan.source_path).st_size
-        builder[2][1] += size + MAX_DESCRIPTOR_BYTES
-        builder[3][1] += limits["log_bytes"]
-        builder[0][2] += 16
-        scratch = max(scratch, limits["scratch_bytes"])
-        packaging = max(packaging, 2 * size + MAX_DESCRIPTOR_BYTES + entries * 8192)
-    builder[1][1] += scratch
-    builder[1][2] += max(plan.request["limits"]["artifact_entries"] for plan in plans) + 16
+        parent = os.path.dirname(root)
+        # Count every new live tree without crediting removal of existing
+        # releases. Reconciliation copies one release at a time while its
+        # verification tree is still open, so these allocations can overlap.
+        target.extend((StorageRequest(parent, tree, entries),
+                       StorageRequest(parent, tree, entries, ("release", index)),
+                       StorageRequest(target_base + "verify", tree, entries, ("release", index))))
+        inputs.bytes += os.stat(plan.source_path).st_size
+        inputs.inodes += 16
+        artifacts.bytes += size + MAX_DESCRIPTOR_BYTES
+        logs.bytes += limits["log_bytes"]
+        scratch.bytes = max(scratch.bytes, limits["scratch_bytes"])
+        packaging = max(packaging, tree + size + MAX_DESCRIPTOR_BYTES)
+        max_entries = max(max_entries, limits["artifact_entries"])
+    scratch.inodes = max_entries + 16
     # Export snapshot and bundle temporary trees live beside final artifacts.
-    builder[2][1] += packaging
-    builder[2][2] += max(plan.request["limits"]["artifact_entries"] for plan in plans) + 16
+    artifacts.bytes += packaging
+    artifacts.inodes = max_entries + 16
     # Artifact extraction and isolated builds use their own private roots.
-    target.append([DEFAULT_SETUP_TMPDIR, 128 * 1024**2, 1000])
-    builder.append([DEFAULT_SETUP_TMPDIR, 128 * 1024**2, 1000])
+    temporary = StorageRequest(DEFAULT_SETUP_TMPDIR, 128 * 1024**2, 1000)
+    target.append(temporary)
+    builder = [inputs, scratch, artifacts, logs, state, temporary]
     return {"target": probe(endpoint, target, phase="target delivery", role="target"),
             "builder": probe(selected.endpoint, builder, phase="builder admission", role="host")}

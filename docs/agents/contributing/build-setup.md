@@ -99,7 +99,12 @@ being republished. They exchange route identities only and do not upload the
 runtime or copy full profiles, credentials or Nginx configuration.
 Physical admission probes target and builder roots (including installed custom
 roots), deployment parents and temporary mounts, aggregating concurrent allocation
-by device with byte/inode reserves. Controller delivery also checks inodes.
+by device with byte/inode reserves. Target admission counts every new staged
+bundle and live release, plus the largest temporary allocation on each device.
+Staging verifies beside the bundle. Activation and final profile reconciliation
+can hold a verification tree and replacement release at the same time for one
+application. Existing releases already consume observed space. Controller
+delivery also checks inodes.
 Source preparation checks reserve inodes before Git work and continues bounded
 storage monitoring. Estimates use declared ceilings and include builder export
 packaging; they are not disk reservations. Refusals before remote intent dispose
