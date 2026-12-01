@@ -35,7 +35,7 @@ from lib.build_protocol import (
     parse_build_request,
 )
 from lib.build_source import MAX_SNAPSHOT_BYTES
-from lib.ssh_control_session import SSHControlSession
+from lib.ssh_control_session import SSHControlError, SSHControlSession
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_host, validate_username
 
@@ -89,6 +89,10 @@ class BuildHostProtocolError(BuildClientError):
 
 class BuildHostTransportError(BuildClientError):
     """The bounded SSH transport did not complete successfully."""
+
+
+class BuildHostConnectionError(BuildHostTransportError):
+    """The shared SSH connection failed before a request channel started."""
 
 
 class BuildHostRemoteError(BuildClientError):
@@ -1125,6 +1129,8 @@ class BuildHostClient:
             return reply.result, bytes(collected_payload)
         except BuildClientError:
             raise
+        except SSHControlError as exc:
+            raise BuildHostConnectionError(str(exc)) from None
         except KeyboardInterrupt as exc:
             if started or process is not None:
                 raise BuildHostTransportError("SSH operation was interrupted",
@@ -1177,7 +1183,7 @@ class BuildHostClient:
 
 __all__ = [
     "ArtifactPublicationUncertain", "BuildClientError", "BuildHostClient",
-    "BuildHostProtocolError",
+    "BuildHostConnectionError", "BuildHostProtocolError",
     "BuildHostRemoteError", "BuildHostTransportError", "BuildLogChunk",
     "BuildSubmissionUnconfirmed", "MAX_ARTIFACT_BUNDLE_BYTES", "MAX_LOG_BYTES",
     "MAX_TIMEOUT_SECONDS", "REMOTE_COMMAND",

@@ -1448,10 +1448,16 @@ def run_remote_setup(config: SetupConfig, *, after_setup: Callable[[SetupConfig]
     validate_kiosk_settings(config)
     def profile(config: SetupConfig) -> int:
         if config.build_on is not None:
+            from lib.build_client import BuildClientError
             from lib.build_setup import run_build_setup
+            from lib.ssh_control_session import SSHControlError
 
-            return run_build_setup(config, apply_setup=_run_remote_setup_locked,
-                                   publish_profile=publish_build_profile)
+            try:
+                return run_build_setup(config, apply_setup=_run_remote_setup_locked,
+                                       publish_profile=publish_build_profile)
+            except (BuildClientError, SSHControlError) as exc:
+                print(f"Error: {exc}")
+                return 1
         return _run_remote_setup_locked(config)
 
     def execute() -> int:

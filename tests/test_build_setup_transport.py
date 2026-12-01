@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import basaltwater
 from lib import build_enrollment_cli, build_selection, build_setup, setup_common
+from lib.build_client import BuildHostConnectionError
 from lib.build_delivery import ApplicationDeliveryReceipt, DeliveryReceipt
 from lib.build_selection import SSHEndpoint
 from lib.build_setup_sources import PreparedSource, _plans
@@ -261,6 +262,29 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
         self.assertIn("Retired setup fields", stderr.getvalue())
         self.apply.assert_not_called()
         self.builder.assert_not_called()
+
+    def test_setup_cli_reports_builder_connection_failure_and_preserves_saved_profile(self):
+        cache = self.save_ordinary_profile()
+        previous = cache.read_bytes()
+        policy = self.root / "target-policy.json"
+        policy.write_text(json.dumps(self.config.build_target_enrollment), encoding="utf-8")
+        args = self.parser.parse_args([
+            "setup", "server_web", self.config.host, self.config.username, "--machine", "vm",
+            "--build-on", "BUILDS", "--build-target-policy", str(policy),
+            "--deploy", "example.com", self.updated, "--deploy", "sibling.example", self.sibling,
+        ])
+        message = (
+            "Could not open a verified SSH connection to bw-build-fixture@builder.example. "
+            "Public-key authentication failed."
+        )
+        self.builder.return_value.__enter__.return_value.capabilities.side_effect = BuildHostConnectionError(message)
+
+        self.assertEqual(basaltwater._dispatch_command(args, self.parser), 1)
+        self.assertIn(f"Error: {message}\n", sys.stdout.getvalue())
+        self.assertEqual(cache.read_bytes(), previous)
+        self.assertFalse((self.root / "build-setups").exists())
+        self.sources.assert_not_called()
+        self.apply.assert_not_called()
 
     def test_full_setup_rerun_can_still_override_generated_limits(self):
         self.provision_builder_and_web(flags_only=True)

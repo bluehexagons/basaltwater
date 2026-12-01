@@ -81,6 +81,9 @@ which remain open for its lifetime. Each request opens its own session over that
 socket. A missing or lost control connection fails closed without a fresh
 network connection. Closing the client terminates the master and removes its
 directory. The master also receives a termination signal if the controller dies.
+Connection startup failures surface as `BuildHostConnectionError` before a
+request starts. The master writes stderr to a bounded nonblocking pipe. Only
+fixed diagnostic messages derived from that sample are exposed to callers.
 
 Requests use the service's schema-1 JSON header and the exact action fields.
 Submit streams the source snapshot after its header; other actions send EOF

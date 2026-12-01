@@ -27,6 +27,26 @@ if os.getppid() != int(sys.argv[1]):
 os.execv(sys.argv[2], sys.argv[2:])
 """
 _SSH_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+_START_ERRORS = (
+    ((b"Host key verification failed", b"REMOTE HOST IDENTIFICATION HAS CHANGED"),
+     "Host-key verification failed. Check the verified pin in the active workspace."),
+    ((b"incorrect passphrase supplied", b"UNPROTECTED PRIVATE KEY FILE", b"error in libcrypto"),
+     "OpenSSH could not load the selected private key. Check that it can be used in batch mode."),
+    ((b"Permission denied (publickey",),
+     "Public-key authentication failed. Check the selected key and the SSH service log for this account."),
+    ((b"Connection refused",), "The destination refused the TCP connection."),
+    ((b"Connection timed out", b"Operation timed out", b"Timeout during banner exchange"),
+     "The SSH connection timed out."),
+    ((b"No route to host", b"Network is unreachable", b"Could not resolve hostname"),
+     "The destination is unreachable. Check the address and network route."),
+    ((b"Unable to negotiate with",), "OpenSSH could not negotiate compatible SSH algorithms."),
+    ((b"Connection closed by", b"Connection reset by", b"kex_exchange_identification:"),
+     "The connection closed during SSH startup. Check the destination's SSH service log."),
+)
+
+
+class SSHControlError(ValueError):
+    """A shared SSH connection failed before a channel could open."""
 
 
 class SSHControlSession:
@@ -36,6 +56,7 @@ class SSHControlSession:
         self._lock = Lock()
         self._directory: tempfile.TemporaryDirectory[str] | None = None
         self._process: subprocess.Popen[bytes] | None = None
+        self._stderr_fd: int | None = None
         self._destination: str | None = None
         self._closed = False
 
@@ -64,7 +85,7 @@ class SSHControlSession:
             if self._destination != destination:
                 raise ValueError("SSH connection scope is bound to a different destination")
             if self._process.poll() is not None:
-                raise ValueError(f"The SSH connection to {destination} closed during setup")
+                raise SSHControlError(f"The SSH connection to {destination} closed during setup")
             path = os.path.join(self._directory.name, "control")
             # OpenSSH normally attempts a fresh connection if a mux socket is
             # gone. The local failing proxy makes that path fail without dialing.
@@ -74,24 +95,43 @@ class SSHControlSession:
             ]
 
     def _start(self, options: list[str], destination: str, path: str, deadline: float) -> None:
-        self._process = subprocess.Popen(
-            [
-                sys.executable, "-I", "-S", "-c", _START_MASTER, str(os.getpid()),
-                options[0], "-S", path, "-N", "-o", "ControlMaster=yes", "-o", "ControlPersist=no",
-                "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
-                *options[1:], destination,
-            ],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True, cwd="/", umask=0o077, env=_SSH_ENV,
-        )
-        while self._process.poll() is None and (remaining := deadline - time.monotonic()) > 0:
+        # Keep a bounded startup sample in memory. A full pipe must never
+        # block the master, including after startup when nobody reads it.
+        self._stderr_fd, stderr_writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            self._process = subprocess.Popen(
+                [
+                    sys.executable, "-I", "-S", "-c", _START_MASTER, str(os.getpid()),
+                    options[0], "-S", path, "-N", "-o", "ControlMaster=yes", "-o", "ControlPersist=no",
+                    "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
+                    *options[1:], destination,
+                ],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr_writer,
+                start_new_session=True, cwd="/", umask=0o077, env=_SSH_ENV,
+            )
+        except OSError:
+            raise SSHControlError(f"Could not launch the local SSH client for {destination}") from None
+        finally:
+            os.close(stderr_writer)
+        while (returncode := self._process.poll()) is None and (remaining := deadline - time.monotonic()) > 0:
             try:
                 if stat.S_ISSOCK(os.lstat(path).st_mode):
                     return
             except FileNotFoundError:
                 pass
             time.sleep(min(0.02, remaining))
-        raise ValueError(f"Could not open a verified SSH connection to {destination}")
+        try:
+            stderr = os.read(self._stderr_fd, 64 * 1024)
+        except BlockingIOError:
+            stderr = b""
+        # OpenSSH stderr can contain remote input. Only display fixed messages.
+        reason = (
+            "The SSH connection timed out." if returncode is None
+            else "OpenSSH exited before the connection was ready. Check the destination's SSH service log."
+        )
+        reason = next((message for markers, message in _START_ERRORS
+                       if any(marker in stderr for marker in markers)), reason)
+        raise SSHControlError(f"Could not open a verified SSH connection to {destination}. {reason}")
 
     def _close(self) -> None:
         self._closed = True
@@ -107,8 +147,12 @@ class SSHControlSession:
                     except subprocess.TimeoutExpired:
                         pass
         finally:
-            if self._directory is not None:
-                self._directory.cleanup()
+            try:
+                if self._stderr_fd is not None:
+                    os.close(self._stderr_fd)
+            finally:
+                if self._directory is not None:
+                    self._directory.cleanup()
 
     def close(self) -> None:
         with self._lock:

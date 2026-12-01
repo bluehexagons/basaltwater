@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import subprocess
+import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
 
-from lib.ssh_control_session import SSHControlSession
+from lib.build_client import BuildHostClient, BuildHostConnectionError
+from lib.build_target_client import BuildTargetClient, TargetTransportError
+from lib.ssh_control_session import SSHControlError, SSHControlSession
 from lib.ssh_utils import build_ssh_command, reuse_strict_root_connection, strict_ssh_transport
 
 
@@ -53,16 +57,83 @@ class TestSSHControlSession(unittest.TestCase):
         master.terminate.assert_called_once()
 
     @patch("lib.ssh_control_session.subprocess.Popen")
-    def test_failed_authentication_removes_private_socket_directory(self, popen):
+    def test_failed_startup_removes_private_socket_directory_and_diagnostic_pipe(self, popen):
         popen.return_value.poll.return_value = 255
+        for diagnostic, reason in (
+            (b"Host key verification failed.\r\n", "Host-key verification failed"),
+            (b"Load key /proc/1/fd/5: incorrect passphrase supplied to decrypt private key\r\n",
+             "could not load the selected private key"),
+            (b"deploy@192.0.2.10: Permission denied (publickey).\r\n", "Public-key authentication failed"),
+            (b"ssh: connect to host 192.0.2.10 port 22: Connection refused\r\n", "refused the TCP connection"),
+            (b"ssh: connect to host 192.0.2.10 port 22: Connection timed out\r\n", "connection timed out"),
+            (b"kex_exchange_identification: read: Connection reset by peer\r\n", "closed during SSH startup"),
+            (b"unrecognized output", "OpenSSH exited before the connection was ready"),
+        ):
+            with self.subTest(reason=reason), SSHControlSession() as connection:
+                popen.reset_mock()
+
+                def fail(_command, *, stderr, **_kwargs):
+                    self.assertFalse(os.get_blocking(stderr))
+                    os.write(stderr, diagnostic + b"\x1b[31mprivate diagnostic data\n")
+                    return popen.return_value
+
+                popen.side_effect = fail
+                with self.assertRaisesRegex(SSHControlError, reason) as caught:
+                    connection.command(self.options, self.destination, deadline=time.monotonic() + 1)
+                self.assertIn(self.destination, str(caught.exception))
+                self.assertNotIn("private diagnostic data", str(caught.exception))
+                self.assertNotIn("\x1b", str(caught.exception))
+                directory = Path(popen.call_args.args[0][8]).parent
+                self.assertFalse(directory.exists())
+                for fd in (connection._stderr_fd, popen.call_args.kwargs["stderr"]):
+                    with self.assertRaises(OSError):
+                        os.fstat(fd)
+                with self.assertRaisesRegex(ValueError, "connection scope is closed"):
+                    connection.command(self.options, self.destination, deadline=time.monotonic() + 1)
+                popen.assert_called_once()
+
+    @patch("lib.ssh_control_session.subprocess.Popen")
+    def test_master_startup_deadline_applies_while_diagnostics_pipe_is_open(self, popen):
+        master = popen.return_value
+        master.poll.return_value = None
+
+        def start(_command, *, stderr, **_kwargs):
+            # Keep a writer open even after the parent has handed it off.
+            writer = os.dup(stderr)
+            self.addCleanup(os.close, writer)
+            return master
+
+        popen.side_effect = start
         with SSHControlSession() as connection:
-            with self.assertRaisesRegex(ValueError, "Could not open a verified SSH connection"):
-                connection.command(self.options, self.destination, deadline=time.monotonic() + 1)
-            directory = Path(popen.call_args.args[0][8]).parent
-            self.assertFalse(directory.exists())
-            with self.assertRaisesRegex(ValueError, "connection scope is closed"):
-                connection.command(self.options, self.destination, deadline=time.monotonic() + 1)
+            with self.assertRaisesRegex(SSHControlError, "connection timed out"):
+                connection.command(self.options, self.destination, deadline=time.monotonic())
         popen.assert_called_once()
+        master.terminate.assert_called_once()
+
+    @patch("lib.ssh_control_session.subprocess.Popen")
+    def test_typed_clients_propagate_connection_diagnostic_before_request_start(self, popen):
+        def fail(_command, *, stderr, **_kwargs):
+            os.write(stderr, b"Permission denied (publickey).\r\n")
+            return popen.return_value
+
+        popen.side_effect = fail
+        popen.return_value.poll.return_value = 255
+        with tempfile.TemporaryDirectory() as directory:
+            identity, pins = (Path(directory) / name for name in ("identity", "known_hosts"))
+            identity.touch(mode=0o600)
+            pins.touch(mode=0o600)
+            options = dict(host="192.0.2.10", username="deploy", port=22, identity_file=identity,
+                           known_hosts_file=pins, timeout=1, reuse_connection=True)
+            for client_type, error, probe in (
+                (BuildHostClient, BuildHostConnectionError, lambda client: client.capabilities()),
+                (BuildTargetClient, TargetTransportError, lambda client: client.cancel("a" * 32)),
+            ):
+                with self.subTest(client=client_type), client_type(**options) as client:
+                    popen.reset_mock()
+                    with self.assertRaisesRegex(error, "Public-key authentication failed") as caught:
+                        probe(client)
+                    self.assertFalse(caught.exception.transport_started)
+                    popen.assert_called_once()
 
     @patch("lib.ssh_control_session.SSHControlSession._start", autospec=True)
     def test_lost_master_fails_without_reconnecting(self, start):

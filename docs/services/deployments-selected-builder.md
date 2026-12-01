@@ -67,6 +67,14 @@ must also authorize root setup on that target. Credentials remain on the
 controller. See the contributor [selection contract](../agents/contributing/build-selection.md)
 for exact identity, permissions and trust requirements.
 
+If setup cannot open a verified SSH connection, use the endpoint and reason
+in the error to check the workspace host pin, network access or key enrollment.
+The managed connection uses the selected private key in batch mode with SSH
+agents disabled. A successful administrator login uses a separate account from
+the `bw-build-*` or `bw-target-*` account. For authentication failures or early
+disconnects, check the SSH server log around the attempt with
+`sudo journalctl -u ssh --since '10 minutes ago'` on the affected host.
+
 Source must be an HTTPS repository with an explicit, committed
 `basaltwater.json`. Default HEAD, `#branch=NAME` and `#tag=NAME` are pinned to
 complete commit IDs. The controller clones with history and tags in a private

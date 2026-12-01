@@ -14,6 +14,7 @@ from lib.build_admission import MAX_OPERATIONS, _source, _timestamp
 from lib.build_client import (
     BuildClientError,
     BuildHostClient,
+    BuildHostConnectionError,
     BuildHostProtocolError,
     BuildHostRemoteError,
     _Reply,
@@ -328,6 +329,8 @@ class BuildTargetClient:
                 raise
             if code is not None:
                 raise TargetRemoteError(code) from None
+            if isinstance(exc, BuildHostConnectionError):
+                raise TargetTransportError(str(exc)) from None
             error_type = TargetProtocolError if isinstance(exc, BuildHostProtocolError) else TargetTransportError
             raise error_type("Target SSH operation did not complete",
                              transport_started=exc.transport_started) from None
