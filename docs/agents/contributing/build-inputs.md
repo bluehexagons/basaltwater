@@ -82,10 +82,10 @@ not clean evidence or automatically replay work after an exception.
 
 Every retained intent, including one with failed or partial input, counts
 toward `max_records`. New and existing version-1 intents retain their full
-worst-case reservation as the charge toward `max_bytes`. Only explicit
-root-local [terminal settlement](build-retention.md) can replace that charge
-with a verified conservative retained-byte charge; admission never invokes
-settlement. Version-2 intents retain all original identity fields and immutable
+worst-case reservation as the charge toward `max_bytes`. Trusted worker or
+root-administered [terminal settlement](build-retention.md) replaces that charge
+with a verified conservative retained-byte charge. Admission uses the persisted
+charge. Version-2 intents retain all original identity fields and immutable
 `reservation_bytes`, adding only `charge_bytes` and `settlement_revision`.
 Version-2 replay compares original inputs and submits the same ID to the job
 store, including after reopening. Explicit source/log pruning writes version 3
@@ -126,9 +126,10 @@ settlement retry from a version-1 intent can revalidate and discard only its
 matching complete canonical version-2 temporary, sync the directory, then
 perform the ordinary durable save. Explicit pruning retry can reconcile its
 matching canonical pending/completed transition. Neither adopts a temporary's
-charge; partial or unrelated evidence remains for root reconciliation. See
-[terminal retention](build-retention.md). Payload files are never removed or
-changed by settlement.
+charge; partial or unrelated evidence remains for root reconciliation. The
+worker uses a separate fixed, private, bounded temporary for automatic
+settlement. A restart can discard this temporary and revalidate the original
+charge. See [terminal retention](build-retention.md).
 Exact explicit bundle-release retry also reconciles its canonical version-4
 pending/completed temporary, including the first transition from version 2 or
 completed version 3. It revalidates evidence and limits, syncs the discard and

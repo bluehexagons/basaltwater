@@ -45,6 +45,7 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}")
 _LOCK_NAME = ".build-inputs.lock"
 _INITIALIZED_NAME = ".build-inputs.initialized"
+_AUTOMATIC_SETTLEMENT_TEMP = ".build-inputs.settlement.tmp"
 _WITNESS = b"basaltwater-build-inputs-v1\n"
 _INTENT_FIELDS = frozenset({
     "schema", "request_id", "owner", "request_sha256", "source_size",
@@ -271,7 +272,7 @@ class BuildInputStore:
 
     ``root`` must already be the effective UID's private ``0700`` worker input
     directory. Every accepted request keeps its immutable intent and original
-    reservation. Only explicit trusted terminal settlement/pruning can lower its
+    reservation. Trusted terminal settlement and explicit pruning can lower its
     charge; admission never settles, prunes or resumes pending deletion.
     """
 
@@ -483,9 +484,12 @@ class BuildInputStore:
             with os.scandir(root_fd) as entries:
                 for entry in entries:
                     names.add(entry.name)
-                    if len(names) > 3 * self.max_records + 2:
+                    if len(names) > 3 * self.max_records + 3:
                         raise ValueError("Build input root exceeds its entry bound")
-        allowed = {_LOCK_NAME, _INITIALIZED_NAME}
+        if _AUTOMATIC_SETTLEMENT_TEMP in names:
+            _check_regular(_stat_named(root_fd, _AUTOMATIC_SETTLEMENT_TEMP, "automatic settlement temporary"),
+                           "automatic settlement temporary", modes=frozenset({0o600}), max_size=MAX_INTENT_BYTES)
+        allowed = {_LOCK_NAME, _INITIALIZED_NAME, _AUTOMATIC_SETTLEMENT_TEMP}
         intent_ids: set[str] = set()
         source_ids: set[str] = set()
         part_ids: set[str] = set()
@@ -613,7 +617,7 @@ class BuildInputStore:
         os.fchmod(descriptor, 0o400)
         os.fsync(descriptor)
 
-    def _save_settlement(self, root_fd: int, record: dict[str, Any]) -> None:
+    def _save_settlement(self, root_fd: int, record: dict[str, Any], *, automatic: bool = False) -> None:
         """Atomically replace only bounded intent metadata under the input lock.
 
         A pre-replace failure leaves the prior charge intact. A post-replace
@@ -626,6 +630,20 @@ class BuildInputStore:
                                   if record["schema"] in {3, 4} else MAX_INTENT_BYTES))
         name = request_id + ".upload.json"
         temporary = request_id + ".settlement.tmp"
+        if automatic:
+            if record["schema"] != 2:
+                raise ValueError("Automatic settlement can only record a terminal charge")
+            temporary = _AUTOMATIC_SETTLEMENT_TEMP
+            try:
+                prior = os.stat(temporary, dir_fd=root_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                # This file never describes a payload deletion. The original
+                # ledger remains authoritative even if a previous write stopped.
+                _check_regular(prior, "automatic settlement temporary", modes=frozenset({0o600}),
+                               max_size=MAX_INTENT_BYTES)
+                os.unlink(temporary, dir_fd=root_fd)
         descriptor = os.open(
             temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
             | getattr(os, "O_CLOEXEC", 0), 0o600, dir_fd=root_fd,

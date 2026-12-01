@@ -8,6 +8,7 @@ The SSH key's forced command fixes the principal; stdin never supplies it.
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_right
 from contextlib import contextmanager
 import grp
 import json
@@ -242,12 +243,25 @@ def run_worker(config: dict, *, config_path: str, once: bool = False) -> None:
     store = BuildJobStore(os.path.join(config["roots"]["state"], "jobs.json"))
     authorize = authorizer(config, config_path=config_path)
     nested = NestedRequests(config)
+    next_settlement = 0.0
+    settlement_cursor = ""
+
+    def settle(request_id: str) -> None:
+        try:
+            _retention_store(config, jobs=store).settle_finished(request_id)
+        except (OSError, RuntimeError, ValueError):
+            # Busy accounting or uncertain evidence retains the full charge.
+            # An idle pass can retry without changing the terminal job result.
+            pass
 
     def execute(**selection):
-        return run_next(store, uid=config["uid"], gid=config["gid"],
-                        inputs_root=config["roots"]["inputs"], scratch_root=config["roots"]["scratch"],
-                        artifacts_root=config["roots"]["artifacts"], logs_root=config["roots"]["logs"],
-                        authorize=authorize, **selection)
+        job = run_next(store, uid=config["uid"], gid=config["gid"],
+                       inputs_root=config["roots"]["inputs"], scratch_root=config["roots"]["scratch"],
+                       artifacts_root=config["roots"]["artifacts"], logs_root=config["roots"]["logs"],
+                       authorize=authorize, **selection)
+        if job is not None:
+            settle(job["request_id"])
+        return job
 
     while True:
         handled = nested.run_pending(store, execute)
@@ -257,10 +271,24 @@ def run_worker(config: dict, *, config_path: str, once: bool = False) -> None:
                     with nested.fifo_guard() as excluded:
                         # Keep run_next visibly under host_slot: upgrade guards
                         # inspect this boundary in the installed worker's AST.
-                        run_next(store, uid=config["uid"], gid=config["gid"],
-                                 inputs_root=config["roots"]["inputs"], scratch_root=config["roots"]["scratch"],
-                                 artifacts_root=config["roots"]["artifacts"], logs_root=config["roots"]["logs"],
-                                 authorize=authorize, excluded_requests=excluded)
+                        job = run_next(store, uid=config["uid"], gid=config["gid"],
+                                       inputs_root=config["roots"]["inputs"], scratch_root=config["roots"]["scratch"],
+                                       artifacts_root=config["roots"]["artifacts"], logs_root=config["roots"]["logs"],
+                                       authorize=authorize, excluded_requests=excluded)
+                    if job is not None:
+                        settle(job["request_id"])
+                    elif time.monotonic() >= next_settlement:
+                        next_settlement = time.monotonic() + 60
+                        try:
+                            pending = _retention_store(config, jobs=store).unsettled_terminal_requests()
+                        except (OSError, RuntimeError, ValueError):
+                            pending = []
+                        # Rotate past busy or unverifiable requests. Bound the
+                        # amount of maintenance between polls for queued work.
+                        start = bisect_right(pending, settlement_cursor)
+                        for request_id in (pending[start:] + pending[:start])[:4]:
+                            settle(request_id)
+                            settlement_cursor = request_id
         except CoordinatorBusy:
             pass
         if once:
@@ -288,21 +316,25 @@ def serve(config: dict, *, principal: str, config_path: str) -> None:
                            principal=principal)
 
 
-def retain_terminal(config: dict, *, request_id: str, expected_revision: str | None,
-                    prune_kinds: tuple[str, ...] | None = None,
-                    release_bundle: bool = False) -> dict:
-    """Run explicit local maintenance using only administrator-configured roots."""
+def _retention_store(config: dict, *, jobs=None):
     from lib.build_inputs import BuildInputStore
     from lib.build_jobs import BuildJobStore
     from lib.build_retention import BuildRetentionStore
 
     roots = config["roots"]
-    retention = BuildRetentionStore(
+    return BuildRetentionStore(
         inputs=BuildInputStore(roots["inputs"], max_records=config["max_records"],
                                max_bytes=config["max_bytes"]),
-        jobs=BuildJobStore(os.path.join(roots["state"], "jobs.json")),
+        jobs=jobs if jobs is not None else BuildJobStore(os.path.join(roots["state"], "jobs.json")),
         scratch_root=roots["scratch"], artifacts_root=roots["artifacts"], logs_root=roots["logs"],
     )
+
+
+def retain_terminal(config: dict, *, request_id: str, expected_revision: str | None,
+                    prune_kinds: tuple[str, ...] | None = None,
+                    release_bundle: bool = False) -> dict:
+    """Run explicit local maintenance using only administrator-configured roots."""
+    retention = _retention_store(config)
     if release_bundle:
         return retention.release_bundle(request_id, expected_revision=expected_revision)
     if prune_kinds is not None:
@@ -365,7 +397,11 @@ def main(argv: list[str] | None = None) -> int:
             from lib.build_capacity import inspect_build_capacity
 
             options = {} if args.request_id is None else {"request_id": args.request_id}
-            result = inspect_build_capacity(config, **options)
+            try:
+                result = inspect_build_capacity(config, **options)
+            except RuntimeError:
+                print("Builder capacity accounting is busy", file=sys.stderr)
+                return os.EX_TEMPFAIL
             print(json.dumps(result, sort_keys=True, separators=(",", ":")))
         elif maintenance:
             options = ({"prune_kinds": tuple(args.prune_kind or ("source", "log"))}

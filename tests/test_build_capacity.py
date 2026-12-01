@@ -16,8 +16,9 @@ from unittest.mock import patch
 
 from lib import build_capacity
 from lib.build_artifacts import MAGIC
-from lib.build_inputs import BuildInputStore
+from lib.build_inputs import BuildInputStore, _AUTOMATIC_SETTLEMENT_TEMP
 from lib.build_jobs import MAX_OPERATIONS, MAX_STORE_BYTES, BuildJobStore
+from lib.build_payloads import payload_lease
 from lib.build_protocol import encode_document
 from lib.build_retention import BuildRetentionStore
 from tests.test_build_inputs import build_request
@@ -272,6 +273,34 @@ class BuildCapacityTests(unittest.TestCase):
             self.assertEqual(report["request"], {"request_id": identifier,
                              "input_retained": present, "job_retained": present})
         self.assertEqual(before, self.snapshot())
+
+    def test_worker_settlement_recovers_logical_capacity_without_touching_payloads(self):
+        self.admit()
+        identifier = self.request["request_id"]
+        self.jobs.cancel(identifier, owner="private-owner")
+        retention = self.retention()
+        self.assertEqual(retention.unsettled_terminal_requests(), [identifier])
+
+        # A worker stopped before publishing its replacement. The original
+        # charge is still usable for observations and exact source replay.
+        temporary = self.roots["inputs"] / _AUTOMATIC_SETTLEMENT_TEMP
+        temporary.write_bytes(b'{"schema":')
+        temporary.chmod(0o600)
+        self.assertEqual(self.inspect()["inputs"]["current_charge_bytes"], self.reservation)
+        self.admit()
+        with payload_lease(self.jobs, identifier, exclusive=True):
+            with self.assertRaises(BlockingIOError):
+                retention.settle_finished(identifier)
+        before = self.snapshot()
+        with payload_lease(self.jobs, identifier, exclusive=False):
+            settled = retention.settle_finished(identifier)
+        self.assertTrue(settled["settled"])
+        self.assertLess(settled["current_charge_bytes"], self.reservation)
+        self.assertFalse(temporary.exists())
+        self.assertEqual(retention.unsettled_terminal_requests(), [])
+        for path in (f"inputs/{identifier}.source", "state/jobs.json"):
+            self.assertEqual(before[path], self.snapshot()[path])
+        self.admit({**self.request, "request_id": "b" * 32})
 
     def test_missing_ledger_witnesses_and_malformed_metadata_refuse(self):
         self.admit()

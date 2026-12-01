@@ -1,4 +1,4 @@
-# Explicit terminal builder settlement, pruning and bundle release
+# Terminal builder settlement, pruning and bundle release
 
 `lib.build_retention.BuildRetentionStore` replaces a terminal input's unused
 worst-case reservation charge with its verified conservative retained charge.
@@ -10,6 +10,13 @@ charged. Input intents, authenticated owners, replay identities and terminal job
 results remain retained. These actions never run during admission. There is no
 age policy, recursive sweep, target/controller traversal, history compaction or
 remote action. Downloads never release a bundle hold.
+
+The trusted builder worker calls `settle_finished()` after ordinary and nested
+builds. An idle pass every minute checks up to four older terminal reservations,
+rotating past blocked requests. It uses the same verification and atomic charge
+update as explicit settlement. A shared payload lease allows concurrent log and
+artifact downloads. Busy accounting and uncertain records retain their original
+charges. Workers never invoke pruning or bundle release.
 
 ## Trusted API and local CLI
 
@@ -151,7 +158,7 @@ A charge above the immutable original reservation is refused. Accounting is a
 logical admission quota, not a filesystem reservation or a measurement/guarantee
 of physical blocks, filesystem metadata or available disk space.
 
-Version-1 intents stay fully charged until explicit successful settlement.
+Version-1 intents stay fully charged until successful settlement.
 Settlement writes version 2, retaining all original identities and reservation,
 adding current charge and revision. Versions 1/2 retain their 1024-byte cap.
 Source/log pruning writes version 3 with original payload identities/hashes,
@@ -201,6 +208,13 @@ the discard and repeats the ordinary transition; it never adopts a temporary's
 lower charge. Only explicit release with the original revision can resume a
 pending bundle operation. Inspect, settlement, source/log pruning and admission
 cannot resume it. Unsafe, partial, stale or unrelated temporaries are preserved.
+
+Automatic settlement uses one separate private temporary for the whole input
+store. Admission and capacity inspection verify its type, owner, mode and
+bound, then use the saved intent without reading temporary contents. A later
+worker settlement discards any leftover automatic temporary under the stable
+input lock and publishes a newly verified charge. Explicit destructive
+transitions keep their request-specific temporaries and recovery rules.
 
 After completed pruning or release, input replay compares owner, request digest,
 source size and digest before reading bytes. It uses a short job-lock snapshot that

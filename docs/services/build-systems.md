@@ -144,8 +144,9 @@ sudo /usr/bin/python3 -I /opt/basaltwater/common/service_tools/build_host.py --i
 Add `--request-id REQUEST_ID` to `--inspect-capacity` to check whether an
 interrupted submission left an input or job record. Terminal settlement reduces
 the logical charge while keeping the source, log, artifact and job record.
-Settlement, pruning and bundle release require separate explicit decisions and
-current revisions. See [retention](../agents/contributing/build-retention.md)
+The builder worker settles verified terminal jobs after they finish and revisits
+older reservations during idle time. Manual settlement, pruning and bundle
+release use current revisions. See [retention](../agents/contributing/build-retention.md)
 and [capacity operations](build-operations.md#choose-maintenance-by-the-exhausted-resource).
 
 ## Migrate retired installations

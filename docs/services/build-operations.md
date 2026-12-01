@@ -337,7 +337,7 @@ quota or record capacity, and reclaiming logical charges does not erase history.
 
 | Reported limit | Where it lives | Appropriate action |
 | --- | --- | --- |
-| Builder logical bytes | Builder input reservations and retained payloads | Inspect capacity and the exact terminal request; [settle unused charges](build-systems.md#inspect-capacity-and-retain-evidence). Optional pruning or bundle release has separate destructive effects. |
+| Builder logical bytes | Builder input reservations and retained payloads | The worker settles verified terminal reservations automatically. [Inspect logical capacity](build-systems.md#inspect-capacity-and-retain-evidence) if admission still refuses. Pruning and bundle release remove payloads. |
 | Builder input or job/history records | Builder stores | Settlement, pruning and bundle release retain these identities. No remote history retirement command exists. Plan larger supported enrollment limits before exhaustion; independent history bounds still apply. |
 | Target retained bytes | Target staging store | Preview/apply [role-aware payload collection](../storage/host-maintenance.md#managed-build-payloads); current bundles and uncertain operations remain pinned. |
 | Target records | Target staging/admission/release stores | Payload retirement retains identities. Reconcile record capacity administratively; there is no replay-safe record retirement command. |

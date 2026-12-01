@@ -1,4 +1,4 @@
-"""Explicit root-local terminal settlement, pruning and successful bundle release."""
+"""Root-local terminal settlement, explicit pruning and successful bundle release."""
 
 from __future__ import annotations
 
@@ -162,6 +162,21 @@ class BuildRetentionStore:
         _require_root()
         revision = _identifier(expected_revision, "Expected revision", _SHA256)
         return self._operate(request_id, expected_revision=revision)
+
+    def unsettled_terminal_requests(self) -> list[str]:
+        """Find established terminal jobs still charged their original reservations."""
+        try:
+            with self.inputs.capacity_snapshot() as (intents, _charge, _metadata):
+                state, _job_bytes = self.jobs.capacity_snapshot()
+                return sorted(identifier for identifier, (record, _size, source, partial) in intents.items()
+                              if record["schema"] == 1 and source is not None and partial is None
+                              and state["jobs"].get(identifier, {}).get("state") in _TERMINAL)
+        except FileNotFoundError:
+            return []
+
+    def settle_finished(self, request_id: str) -> dict[str, Any]:
+        """Verify and settle one terminal reservation for the trusted worker."""
+        return self._operate(request_id, expected_revision=None, automatic=True)
 
     def prune_terminal(self, request_id: str, *, expected_revision: str,
                        kinds: tuple[str, ...] = ("source", "log")) -> dict[str, Any]:
@@ -329,7 +344,7 @@ class BuildRetentionStore:
         self.inputs._save_settlement(root_fd, record)
 
     def _operate(self, request_id: str, *, expected_revision: str | None,
-                 prune_kinds: list[str] | None = None) -> dict[str, Any]:
+                 prune_kinds: list[str] | None = None, automatic: bool = False) -> dict[str, Any]:
         _require_root()
         request_id = _identifier(request_id, "Request ID")
         with self.jobs.worker() as lease, ExitStack() as stack:
@@ -346,7 +361,9 @@ class BuildRetentionStore:
                 record, encoded_size, source, partial = intents[request_id]
                 if (source is None and record["schema"] not in {3, 4}) or partial is not None:
                     raise ValueError("Build retention requires a complete published input")
-                stack.enter_context(payload_lease(self.jobs, request_id, exclusive=True))
+                # Worker settlement only reads payloads and replaces input
+                # accounting. Share the payload lease with delivery readers.
+                stack.enter_context(payload_lease(self.jobs, request_id, exclusive=not automatic))
                 job = self.jobs.read_for_retention(request_id, lease=lease)
                 plan = self._plan(request_id, record, job, directories, set(intents))
                 self._recheck(request_id, plan, job, directories, lease)
@@ -361,12 +378,15 @@ class BuildRetentionStore:
                     op["state"] == "pending" for op in view["pruning"]
                 ):
                     raise ValueError("Build retention pruning needs explicit completion")
-                if expected_revision is not None and not plan["settled"]:
+                if (automatic or expected_revision is not None) and not plan["settled"]:
                     updated = {**record, "schema": 2, "charge_bytes": plan["charge_bytes"],
                                "settlement_revision": plan["revision"]}
                     self._check_save(updated, metadata_bytes=metadata_bytes, encoded_size=encoded_size)
-                    self._discard_staged(root_fd, updated)
-                    self._save(root_fd, updated, metadata_bytes=metadata_bytes, encoded_size=encoded_size)
+                    if automatic:
+                        self.inputs._save_settlement(root_fd, updated, automatic=True)
+                    else:
+                        self._discard_staged(root_fd, updated)
+                        self.inputs._save_settlement(root_fd, updated)
                     plan["settled"] = True
                     plan["current_charge_bytes"] = plan["charge_bytes"]
                 elif expected_revision is not None:

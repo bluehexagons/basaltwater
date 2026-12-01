@@ -8,6 +8,7 @@ import json
 import os
 import shlex
 import subprocess
+import time
 
 from lib.build_inputs import BuildInputStore
 from lib.build_protocol import MAX_DESCRIPTOR_BYTES
@@ -154,7 +155,14 @@ def _read_builder_capacity(endpoint: SSHEndpoint, request_id: str | None = None)
         arguments.extend(("--request-id", request_id))
     try:
         command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments))
-        raw = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True).stdout
+        for attempt in range(3):
+            try:
+                raw = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True).stdout
+                break
+            except subprocess.CalledProcessError as error:
+                if error.returncode != os.EX_TEMPFAIL or attempt == 2:
+                    raise
+                time.sleep(1)
         if len(raw) > 64 * 1024:
             raise ValueError("Oversized capacity report")
         report = json.loads(raw)
@@ -199,8 +207,8 @@ def _check_builder_capacity(endpoint: SSHEndpoint, report: dict, required_bytes:
     if available < required_bytes:
         raise ValueError(
             f"Builder {endpoint.host} needs {format_bytes(required_bytes)} of logical admission headroom "
-            f"and has {format_bytes(available)}. Settle terminal build reservations on the builder "
-            "or increase its configured logical storage ceiling."
+            f"and has {format_bytes(available)}. Let active builds finish and terminal reservations settle, "
+            "then inspect retained charges if headroom stays low."
         )
     print(f"  Builder logical admission: {format_bytes(required_bytes)} needed, {format_bytes(available)} available. "
           f"{slots} requests, {input_slots} input slots and {job_slots} job slots available.")

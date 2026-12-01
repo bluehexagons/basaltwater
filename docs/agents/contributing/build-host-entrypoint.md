@@ -70,10 +70,11 @@ native Debian checks cover SSH builds, artifact retrieval and selected public
 setup flows; see the [coverage map](../../plans/testing-coverage.md) for limits.
 Persistent jobs sharing an identity must be mutually trusted.
 
-Explicit root-administered [terminal settlement](build-retention.md) can lower unused
-reservation charges after verifying certain terminal jobs and retained payloads.
-It preserves payloads and replay IDs and is unavailable through the typed SSH
-transport. Normal administrator SSH shells with root/sudo access are supported.
+The worker uses [terminal settlement](build-retention.md) after builds complete
+and checks a bounded set of older reservations during idle time. It verifies
+terminal jobs and retained payloads before releasing unused logical charges.
+Settlement preserves payloads and replay IDs. Normal administrator SSH shells
+with root/sudo access can also settle an exact revision.
 After settlement, `--prune-terminal ID --expected-revision DIGEST` explicitly
 deletes source and log payloads by default. Repeat `--prune-kind source` or
 `--prune-kind log` to choose kinds explicitly. Inspect reports availability and
@@ -86,7 +87,7 @@ principal, `--once` or `--prune-kind`, and uses the same launcher, code, platfor
 account, configuration and root checks. Forced-command markers reject it before project
 imports or configuration reads. Downloads never release holds. Failed,
 cancelled, expired and uncertain orphan bundles remain charged. Job results and
-replay identities remain retained; no automatic policy or typed SSH action is added.
+replay identities remain retained.
 
 ## Read-only local capacity inspection
 
@@ -102,6 +103,8 @@ A forced-command `SSH_ORIGINAL_COMMAND` marker rejects it before project imports
 or file access. Ordinary administrator `SSH_CONNECTION` and `SSH_CLIENT` markers
 are accepted. It accepts no principal, `--once`, revision or prune kinds and adds
 no typed SSH action.
+Add `--request-id ID` to check the presence of an exact input and job. Lock
+contention returns exit status 75 so the controller can repeat the read.
 
 Capacity inspection disables Python bytecode cache writes before the first
 project import, including the dependencies imported by `load_config()`. The
@@ -111,13 +114,14 @@ previous `sys.dont_write_bytecode` value on success, failure or interruption;
 worker, serve and retention modes keep their existing bytecode behavior.
 
 The trusted Python API is
-`lib.build_capacity.inspect_build_capacity(config: Mapping[str, Any]) -> dict[str, Any]`.
+`lib.build_capacity.inspect_build_capacity(config, *, request_id=None)`.
 Pass the configuration returned by `load_config()`; only `roots`, `max_records`
 and `max_bytes` are consumed and the mapping is unchanged. It returns detached
 JSON-compatible aggregates, capped at 64 KiB, without paths, owners, request
 commands, environment values or payload contents. Errors are fixed and contain
 no retained evidence. Missing, malformed, unsafe or ambiguous accounting
-evidence fails closed; it is never interpreted as an empty store.
+evidence fails closed. A pristine input directory with an established empty job
+ledger reports the configured capacity without initializing the input store.
 
 `inputs` reports immutable original reservations, persisted current charges,
 byte ceiling/headroom, retained slots and their ceiling/headroom, encoded intent

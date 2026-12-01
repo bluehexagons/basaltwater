@@ -245,17 +245,36 @@ class BuildHostEntrypointTest(unittest.TestCase):
              patch("lib.build_coordinator.host_slot", side_effect=nullcontext), \
              patch("lib.build_nested.NestedRequests") as nested, \
              patch("lib.build_worker.run_next") as run, \
+             patch.object(build_host, "_retention_store") as retention, \
              patch.object(build_host, "authorizer", return_value=Mock()) as authorization, \
              patch.object(build_host.time, "sleep") as sleep:
             nested.return_value.run_pending.return_value = False
             nested.return_value.fifo_guard.side_effect = lambda: nullcontext(frozenset())
+            run.return_value = {"request_id": "a" * 32, "state": "succeeded"}
             build_host.run_worker(configured, config_path="/private/config", once=True)
             store.assert_called_once_with("/var/lib/builder/state/jobs.json")
             self.assertEqual(run.call_args.kwargs["inputs_root"], configured["roots"]["inputs"])
             self.assertEqual(run.call_args.kwargs["uid"], 999)
             self.assertEqual(run.call_args.kwargs["excluded_requests"], frozenset())
             authorization.assert_called_once_with(configured, config_path="/private/config")
+            retention.return_value.settle_finished.assert_called_once_with("a" * 32)
             sleep.assert_not_called()
+
+    def test_idle_worker_limits_settlement_and_skips_busy_terminal_inputs(self):
+        with patch("lib.build_jobs.BuildJobStore"), \
+             patch("lib.build_coordinator.host_slot", side_effect=nullcontext), \
+             patch("lib.build_nested.NestedRequests") as nested, \
+             patch("lib.build_worker.run_next", return_value=None), \
+             patch.object(build_host, "authorizer"), \
+             patch.object(build_host, "_retention_store") as retention:
+            nested.return_value.run_pending.return_value = False
+            nested.return_value.fifo_guard.side_effect = lambda: nullcontext(frozenset())
+            pending = [f"{i:032x}" for i in range(6)]
+            retention.return_value.unsettled_terminal_requests.return_value = pending
+            settle = retention.return_value.settle_finished
+            settle.side_effect = [RuntimeError("busy"), {}, {}, {}]
+            build_host.run_worker(config(), config_path="/private/config", once=True)
+            self.assertEqual([call.args[0] for call in settle.call_args_list], pending[:4])
 
     def test_fixed_tool_probe_has_no_repository_context(self):
         completed = SimpleNamespace(returncode=0, stdout=b"tool-version\n")
