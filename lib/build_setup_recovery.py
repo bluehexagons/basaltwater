@@ -16,7 +16,7 @@ import os
 import re
 import stat
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import uuid
 
 from lib.build_admission import MAX_OPERATIONS, MAX_TTL_SECONDS
@@ -24,9 +24,12 @@ from lib.build_protocol import (
     MAX_DESCRIPTOR_BYTES, decode_document, encode_document, parse_build_request, request_digest,
 )
 from lib.build_target_policy import parse_target_deployment
-from lib.operation_state import _record_from_dict
+from lib.operation_state import OperationRecord, _record_from_dict
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_host
+
+if TYPE_CHECKING:
+    from lib.build_delivery import DeliveryPlan
 
 
 MAX_REPORT_BYTES = 64 * 1024
@@ -187,6 +190,14 @@ def _operation(value: object, kind: str, resource: str | None, phases: set[str])
     return record
 
 
+def setup_history(record: OperationRecord) -> tuple[str, ...]:
+    """Ignore prior explicit bootstrap attempts when validating delivery order."""
+    history = record.phases
+    while history[:3] == ("bootstrapping", "recovery_required", "bootstrapping"):
+        history = history[2:]
+    return history
+
+
 def _plans(prepared: object) -> list[dict[str, Any]]:
     document = _fields(prepared, {"schema", "plans"})
     _require(type(document["schema"]) is int and document["schema"] == 1
@@ -212,6 +223,40 @@ def _plans(prepared: object) -> list[dict[str, Any]]:
     for key in ("application", "request_id", "idempotency_key"):
         _require(len({plan[key] for plan in plans}) == len(plans))
     return plans
+
+
+def load_bootstrap_attempt(journal: str, operation: OperationRecord, *, host: str,
+                           builder: str, profile_sha256: str) -> tuple[str, list[DeliveryPlan]]:
+    """Read the original plans while the caller owns the setup journal lock."""
+    from lib.build_delivery import DeliveryPlan, _validated
+
+    with ExitStack() as stack:
+        evidence = _Evidence(stack)
+        host_path = os.path.dirname(_path(journal))
+        directory = evidence.root(host_path)
+        current = _operation(evidence.json(directory, "setup.json"), "build_setup", host, _SETUP_PHASES)
+        _require(current == operation)
+        if setup_history(current) not in {("bootstrapping",), ("bootstrapping", "recovery_required")}:
+            raise ValueError("Only a setup that stopped before delivery can resume bootstrap.")
+        context = _fields(current.context, {"schema", "attempt", "host", "builder", "profile_sha256", "prepared_sha256"})
+        _require(type(context["schema"]) is int and context["schema"] == 1 and context["host"] == host)
+        if context["builder"] != builder or context["profile_sha256"] != profile_sha256:
+            raise ValueError("Bootstrap resume requires the original setup configuration and saved builder.")
+        attempt_path = _path(context["attempt"])
+        _require(os.path.dirname(attempt_path) == host_path)
+        attempt = evidence.open(directory, _hex(os.path.basename(attempt_path), 32), directory=True)
+        _require(evidence.open(attempt, "delivery", directory=True, optional=True) is None)
+        prepared = evidence.json(attempt, "prepared.json", maximum=MAX_PREPARED_BYTES)
+        digest = hashlib.sha256(encode_document(prepared, maximum=MAX_PREPARED_BYTES)).hexdigest()
+        _require(digest == context["prepared_sha256"])
+        _plans(prepared)
+        plans = []
+        for plan in prepared["plans"]:
+            _require(plan["source_path"].startswith(attempt_path + "/sources/"))
+            retained = DeliveryPlan(**(plan | {"required_tools": tuple(plan["required_tools"])}))
+            plans.append(_validated(retained, lambda: None))
+        evidence.verify()
+        return attempt_path, plans
 
 
 def _applications(value: object, plans: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -273,7 +318,9 @@ def _inspect(evidence: _Evidence, journal_path: object) -> dict[str, Any]:
     host = evidence.root(host_path)
     evidence.lock(host, "setup.json.lock")
     setup = _operation(evidence.json(host, "setup.json"), "build_setup", None, _SETUP_PHASES)
-    history = setup.phases[:-1] if setup.phase == "recovery_required" else setup.phases
+    history = setup_history(setup)
+    if setup.phase == "recovery_required":
+        history = history[:-1]
     _require(history in {("bootstrapping",), ("bootstrapping", "delivering"),
                          ("bootstrapping", "delivering", "profile_applying")})
     context = _fields(setup.context, {"schema", "attempt", "host", "builder", "profile_sha256", "prepared_sha256"},

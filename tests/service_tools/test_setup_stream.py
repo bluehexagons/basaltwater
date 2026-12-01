@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
 from lib.streamed_process import run_streamed
@@ -106,7 +107,7 @@ class TestSetupStream(unittest.TestCase):
                 run_streamed(["fake-setup"], timeout=None, on_output=lambda line: None)
             popen.assert_not_called()
 
-    def test_setup_prompts_share_the_upload_connection_after_payload_delivery(self):
+    def test_setup_prompts_share_the_batch_upload_connection_after_payload_delivery(self):
         output, output_writer = self._pipe()
         input_reader, input_writer = self._pipe()
         process = MagicMock(stdout=output, stdin=input_writer)
@@ -124,17 +125,18 @@ class TestSetupStream(unittest.TestCase):
         worker = threading.Thread(target=target, daemon=True)
         worker.start()
         chunks = []
-        with patch("lib.streamed_process.subprocess.Popen", return_value=process), patch(
+        with patch("lib.streamed_process.subprocess.Popen", return_value=process) as popen, patch(
             "builtins.input", side_effect=["example_droplet", "y"]
         ):
             self.assertEqual(run_streamed(
                 ["fake-ssh"], timeout=3, on_output=chunks.append, input_data=b"archive",
-                interactive=True, on_input_request=answer_setup_prompt,
+                on_input_request=answer_setup_prompt,
             ), 0)
         worker.join(timeout=1)
         self.assertFalse(worker.is_alive())
         self.assertEqual(received, [b"archive", "example_droplet", "y"])
         self.assertEqual(chunks, ["Setup complete\n"])
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
 
     def test_target_prompt_round_trips_and_rejects_closed_input(self):
         with patch.dict(os.environ, {"BASALTWATER_SETUP_PROMPT_RELAY": "1"}), patch(
@@ -153,10 +155,11 @@ class TestSetupSSHStreaming(unittest.TestCase):
     def test_setup_selects_matching_ssh_and_stream_terminal_policy(self):
         from lib import setup_common
         from lib.config import SetupConfig
+        from lib.ssh_utils import strict_ssh_transport
 
-        for interactive in (False, True):
+        for terminal, pinned in ((False, False), (True, False), (True, True)):
             with (
-                self.subTest(interactive=interactive),
+                self.subTest(terminal=terminal, pinned=pinned),
                 tempfile.TemporaryDirectory() as root,
                 patch.object(setup_common, "resource_lock"),
                 patch.object(setup_common, "get_ssh_control_path", return_value=os.path.join(root, "control")),
@@ -167,8 +170,8 @@ class TestSetupSSHStreaming(unittest.TestCase):
                 patch.object(setup_common, "_create_payload_archive", return_value=b"payload"),
                 patch.object(setup_common, "run_streamed", return_value=0) as stream,
                 patch.object(setup_common, "finish_network_transition", return_value=0),
-                patch("lib.ssh_utils.sys.stdin.isatty", return_value=interactive),
-                patch("lib.setup_common.sys.stdout.isatty", return_value=interactive),
+                patch("lib.ssh_utils.sys.stdin.isatty", return_value=terminal),
+                patch("lib.setup_common.sys.stdout.isatty", return_value=terminal),
                 patch.dict(os.environ, {"BASALTWATER_SETUP_TIMEOUT": "120", "SSH_AUTH_SOCK": "/test/agent"}),
             ):
                 config = SetupConfig(
@@ -176,25 +179,30 @@ class TestSetupSSHStreaming(unittest.TestCase):
                     ssh_key="/keys/protected_key",
                     enable_cloudflare=True,
                 )
-                self.assertEqual(setup_common.run_remote_setup(config), 0)
+                transport = strict_ssh_transport(
+                    config.host, identity_file=config.ssh_key, known_hosts_path=f"{root}/known_hosts",
+                ) if pinned else nullcontext()
+                with transport:
+                    self.assertEqual(setup_common.run_remote_setup(config), 0)
                 command = stream.call_args.args[0]
                 options = stream.call_args.kwargs
-                self.assertIn("BatchMode=no" if interactive else "BatchMode=yes", command)
+                interactive_ssh = terminal and not pinned
+                self.assertIn("BatchMode=no" if interactive_ssh else "BatchMode=yes", command)
                 self.assertIn(
-                    "StrictHostKeyChecking=ask" if interactive else "StrictHostKeyChecking=yes",
+                    "StrictHostKeyChecking=ask" if interactive_ssh else "StrictHostKeyChecking=yes",
                     command,
                 )
                 self.assertIn(f"UserKnownHostsFile={root}/known_hosts", command)
-                self.assertEqual(options["interactive"], interactive)
-                self.assertEqual(options["timeout"], None if interactive else 120)
+                self.assertEqual(options["interactive"], interactive_ssh)
+                self.assertEqual(options["timeout"], None if interactive_ssh else 120)
                 self.assertEqual(options["input_data"], b"runtimepayload")
                 self.assertEqual(options["env"]["SSH_AUTH_SOCK"], "/test/agent")
                 self.assertIn("/keys/protected_key", command)
                 # Remote execution remains bounded even when the local prompt isn't.
                 self.assertIn("timeout --signal=TERM --kill-after=10s 120", command[-1])
                 self.assertIn("--payload-bytes 7", command[-1])
-                self.assertIn(f"BASALTWATER_SETUP_PROMPT_RELAY={int(interactive)}", command[-1])
-                self.assertEqual("on_input_request" in options, interactive)
+                self.assertIn(f"BASALTWATER_SETUP_PROMPT_RELAY={int(terminal)}", command[-1])
+                self.assertEqual("on_input_request" in options, terminal)
 
     def test_rejected_host_key_stops_setup_without_replacing_trust(self):
         from lib import setup_common

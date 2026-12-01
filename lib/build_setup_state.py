@@ -23,10 +23,14 @@ class BuildSetupRecoveryRequired(ValueError):
         )
 
 
+def build_setup_journal_path(host: str, *, workspace: str | None = None) -> str:
+    host_hash = hashlib.sha256(host.lower().rstrip(".").encode()).hexdigest()
+    return os.path.join(normalize_workspace_dir(workspace), "build-setups", host_hash, "setup.json")
+
+
 def require_no_pending_build_setup(host: str, *, workspace: str | None = None) -> str:
     """Return the journal path if absent, without creating controller state."""
-    host_hash = hashlib.sha256(host.lower().rstrip(".").encode()).hexdigest()
-    journal = os.path.join(normalize_workspace_dir(workspace), "build-setups", host_hash, "setup.json")
+    journal = build_setup_journal_path(host, workspace=workspace)
     try:
         os.lstat(journal)
     except FileNotFoundError:

@@ -26,9 +26,11 @@ from lib.build_selection import SSHEndpoint, resolve_saved_builder, resolve_targ
 from lib.build_setup_plan import prepare_delivery_plan
 from lib.build_setup_routes import preflight_conversion_routes
 from lib.build_setup_history import count_retained_attempts, record_setup_success
-from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
+from lib.build_setup_recovery import load_bootstrap_attempt
+from lib.build_setup_state import BuildSetupRecoveryRequired, build_setup_journal_path, require_no_pending_build_setup
 from lib.build_storage_preflight import preflight_delivery_storage
 from lib.build_target_client import BuildTargetClient, TargetConnectionError
+from lib.build_target_policy import authorize_target_deployment
 from lib.config import SetupConfig
 from lib.operation_state import OperationStateStore
 from lib.ssh_control_session import SSHControlError
@@ -92,7 +94,7 @@ def validate_build_setup_selection(config: SetupConfig, *, require_enrollment: b
         raise ValueError("Build-on target setup cannot request builder roles, custom steps or build toolchains")
 
 
-def _preflight_target(config: SetupConfig, endpoint: SSHEndpoint) -> None:
+def _preflight_target(config: SetupConfig, endpoint: SSHEndpoint, *, resume_bootstrap: bool = False) -> None:
     """Read platform and migration prerequisites without bootstrapping code."""
     # The target may predate managed builders. Only return a status for the
     # existing tunnel state, never its routes or credentials metadata.
@@ -174,15 +176,18 @@ def tunnel_selection():
     return 'selected'
 
 os_release = platform.freedesktop_os_release()
-enrollment = '/etc/basaltwater/build-target/.managed.json'
+enrollment = '/etc/basaltwater/build-target'
 conversion = '/var/lib/basaltwater/build-conversion.json'
+conversion_state = managed_marker(conversion, 'state', 'absent')
 print(json.dumps({
     'uid': os.geteuid(), 'os': os_release.get('ID'), 'version': os_release.get('VERSION_ID'),
     'architecture': platform.machine(), 'ssh_peer': os.environ.get('SSH_CONNECTION', '').split()[:1],
-    'conversion_pending': managed_marker(conversion, 'state', 'completed') != 'completed',
+    'conversion_pending': conversion_state not in ('absent', 'completed'),
+    'conversion_snapshot_absent': conversion_state == 'absent',
     'setup_pending': os.path.lexists('/var/lib/basaltwater/setup-operation.json'),
     'legacy_ssh': os.path.lexists('/var/lib/basaltwater/build-target-ssh'),
-    'enrollment_schema': managed_marker(enrollment, 'schema', None),
+    'enrollment_schema': managed_marker(enrollment + '/.managed.json', 'schema', None),
+    'enrollment_absent': not os.path.lexists(enrollment),
     'cloudflare_selection': tunnel_selection(),
 }))
 """
@@ -216,6 +221,10 @@ print(json.dumps({
     if (value.get("legacy_ssh") is not False or "enrollment_schema" not in value
             or (schema is not None and (type(schema) is not int or schema != 2))):
         raise ValueError("The target has legacy or unreadable build enrollment. Inspect its build-target state before converting.")
+    if resume_bootstrap and (schema is not None or value.get("enrollment_absent") is not True
+                             or value.get("conversion_snapshot_absent") is not True):
+        raise ValueError("Bootstrap resume requires a target without enrollment or a conversion snapshot. "
+                         "Inspect the retained target state before continuing.")
     if config.enable_cloudflare:
         selection = value.get("cloudflare_selection")
         if selection == "legacy":
@@ -348,7 +357,7 @@ def _prepare_attempt(config: SetupConfig, attempt: str, capabilities: object,
 
 
 def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
-                    publish_profile: Callable[[], None] | None = None) -> int:
+                    publish_profile: Callable[[], None] | None = None, resume_bootstrap: bool = False) -> int:
     """Run under the caller's setup-target lock; selected builders never fall back.
 
     Preparation and read-only probes precede bootstrap. Any uncertain mutating
@@ -356,7 +365,14 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
     """
     validate_build_setup_selection(config)
     workspace = get_workspace_dir()
-    journal = require_no_pending_build_setup(config.host, workspace=workspace)
+    if resume_bootstrap:
+        if config.dry_run:
+            raise ValueError("Bootstrap resume cannot be used with --dry-run.")
+        journal = build_setup_journal_path(config.host, workspace=workspace)
+        if not os.path.lexists(journal):
+            raise ValueError("No unfinished build setup was found for bootstrap resume.")
+    else:
+        journal = require_no_pending_build_setup(config.host, workspace=workspace)
     selected = resolve_saved_builder(config.build_on)
     endpoint = resolve_target_endpoint(config)
     with ExitStack() as stack:
@@ -374,7 +390,8 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
             enrolled_public_key=endpoint.enrolled_public_key,
         ))
         capabilities = builder.capabilities()
-        _preflight_target(config, endpoint)
+        if not resume_bootstrap:
+            _preflight_target(config, endpoint)
         _private_directory(workspace)
         if config.dry_run:
             with tempfile.TemporaryDirectory(prefix="basaltwater-build-preflight-", dir=workspace) as temporary:
@@ -397,26 +414,53 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
         _private_directory(os.path.dirname(host_root))
         _private_directory(host_root)
         with OperationStateStore(journal).ownership() as store:
-            if store.load() is not None:
-                raise BuildSetupRecoveryRequired(journal)
-            attempts = count_retained_attempts(host_root)
-            if attempts >= MAX_RETAINED_ATTEMPTS:
-                raise ValueError(
-                    "Build-on setup retention is full; inspect and explicitly archive completed attempts "
-                    "with python3 -B -m lib.build_setup_history before continuing"
+            operation = store.load()
+            profile_sha256 = hashlib.sha256(json.dumps(
+                config.to_remote_args(), separators=(",", ":"), ensure_ascii=True,
+            ).encode()).hexdigest()
+            if resume_bootstrap:
+                if operation is None:
+                    raise ValueError("No unfinished build setup was found for bootstrap resume.")
+                attempt, plans = load_bootstrap_attempt(
+                    journal, operation, host=config.host, builder=selected.config.host, profile_sha256=profile_sha256,
                 )
-            attempt = os.path.join(host_root, uuid.uuid4().hex)
-            _private_directory(attempt)
-            plans, prepared = _prepare_attempt(config, attempt, capabilities, selected, endpoint)
-            context: dict[str, Any] = {
-                "schema": 1, "attempt": attempt, "host": config.host,
-                "builder": selected.config.host,
-                "profile_sha256": hashlib.sha256(json.dumps(
-                    config.to_remote_args(), separators=(",", ":"), ensure_ascii=True,
-                ).encode()).hexdigest(),
-                "prepared_sha256": hashlib.sha256(encode_document(prepared, maximum=MAX_PREPARED_BYTES)).hexdigest(),
-            }
-            operation = store.begin("build_setup", config.host, "bootstrapping", context=context)
+                for plan in plans:
+                    bindings = authorize_target_deployment(
+                        config.build_target_enrollment["policy"], principal=endpoint.principal,
+                        application=plan.deployment["application"], request=plan.request, deployment=plan.deployment,
+                    )["bindings"]
+                    routes = [{key: component[key] for key in ("name", "type", "domain", "path")}
+                              for component in bindings["components"]]
+                    BuildDeliveryController._preflight(plan, capabilities, bindings | {"routes": routes})
+                _preflight_target(config, endpoint, resume_bootstrap=True)
+                preflight_conversion_routes(endpoint, plans)
+                descriptor = _open_private_directory(attempt)
+                try:
+                    _check_workspace_capacity(descriptor, plans)
+                finally:
+                    os.close(descriptor)
+                preflight_delivery_storage(config, selected, endpoint, plans)
+                context = dict(operation.context)
+                if operation.phase == "recovery_required":
+                    operation = store.transition(operation.operation_id, "bootstrapping", expected_record=operation)
+                print(f"  Resuming build setup {operation.operation_id} with its original pinned inputs")
+            else:
+                if operation is not None:
+                    raise BuildSetupRecoveryRequired(journal)
+                if count_retained_attempts(host_root) >= MAX_RETAINED_ATTEMPTS:
+                    raise ValueError(
+                        "Build-on setup retention is full; inspect and explicitly archive completed attempts "
+                        "with python3 -B -m lib.build_setup_history before continuing"
+                    )
+                attempt = os.path.join(host_root, uuid.uuid4().hex)
+                _private_directory(attempt)
+                plans, prepared = _prepare_attempt(config, attempt, capabilities, selected, endpoint)
+                context = {
+                    "schema": 1, "attempt": attempt, "host": config.host,
+                    "builder": selected.config.host, "profile_sha256": profile_sha256,
+                    "prepared_sha256": hashlib.sha256(encode_document(prepared, maximum=MAX_PREPARED_BYTES)).hexdigest(),
+                }
+                operation = store.begin("build_setup", config.host, "bootstrapping", context=context)
             phase = "bootstrapping"
             try:
                 with strict_ssh_transport(

@@ -70,6 +70,8 @@ one SSH session per request. Each control socket lives in a separate mode
 Ambient SSH configuration is ignored. Losing the connection fails the request
 without redialing or replaying it. See the [build client](build-client.md) for
 credential handling and connection cleanup.
+Cloudflare setup prompts use the controller terminal and the framed setup
+stream. The SSH child uses batch authentication and an isolated process group.
 
 [Source preparation](build-setup-sources.md) accepts HTTPS committed
 source with an explicit tracked `basaltwater.json`, pins complete revisions and
@@ -157,6 +159,16 @@ IDs, target setup and enrollment markers, delivery receipts and actual installed
 state before explicit operator reconciliation. A completed delivery followed by
 a failed profile still requires reconciliation. Controller capacity checks do
 not reserve blocks against concurrent consumers, quotas or inode exhaustion.
+
+`setup --resume-build-bootstrap` explicitly reuses an initial conversion that
+stopped before enrollment. Under controller setup and operation ownership, it
+matches the reconstructed profile digest and saved builder, verifies the
+retained deployment plans and snapshot digests, and repeats the read-only
+route and capacity checks. The pinned target probe requires an absent enrollment
+and conversion snapshot and no unfinished setup. The controller keeps the
+operation ID and records the resumed bootstrap in its phase history. Delivery
+uses the retained plans and keys. A journal which reached delivery or profile
+application still requires operator reconciliation.
 
 ## Offline unfinished-setup inspection
 

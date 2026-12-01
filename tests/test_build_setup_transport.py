@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 import copy
+import hashlib
 import io
 import json
 import os
@@ -18,6 +19,7 @@ from lib import build_enrollment_cli, build_selection, build_setup, setup_common
 from lib.build_client import BuildHostConnectionError
 from lib.build_delivery import ApplicationDeliveryReceipt, DeliveryReceipt
 from lib.build_selection import SSHEndpoint
+from lib.build_setup_history import _success as validate_setup_success
 from lib.build_setup_sources import PreparedSource, _plans
 from lib.build_setup_state import require_no_pending_build_setup
 from lib.cache import get_cache_path_for_host, load_setup_command, save_setup_command
@@ -100,7 +102,7 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
             prepared.append(PreparedSource(
                 target, parse_manifest(manifest_data()),
                 {"revision": ("2" if ref == "refs/tags/v2" else "1") * 40,
-                 "snapshot_sha256": "b" * 64, "manifest_sha256": "c" * 64}, str(path),
+                 "snapshot_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "manifest_sha256": "c" * 64}, str(path),
             ))
         return prepared
 
@@ -180,6 +182,60 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
         marker = OperationStateStore(str(journal)).load()
         self.assertEqual(marker.status, "recovery_required")
         self.assertTrue((Path(marker.context["attempt"]) / "profile-success.json").is_file())
+
+    def test_public_bootstrap_resume_reuses_the_guard_and_exact_plans(self):
+        cache = self.save_ordinary_profile()
+        previous = cache.read_bytes()
+        policy = self.root / "target-policy.json"
+        policy.write_text(json.dumps(self.config.build_target_enrollment), encoding="utf-8")
+        command = ["setup", "server_web", self.config.host, self.config.username, "--machine", "vm",
+                   "--build-on", "BUILDS", "--build-target-policy", str(policy), "--cloudflare",
+                   "--deploy", "example.com", self.updated, "--deploy", "sibling.example", self.sibling]
+        self.apply.side_effect = [1]
+        self.assertEqual(basaltwater.run_setup_command(self.parser.parse_args(command)), 1)
+        journal = next(self.root.glob("build-setups/*/setup.json"))
+        marker = OperationStateStore(str(journal)).load()
+        original_journal = journal.read_bytes()
+        attempt = Path(marker.context["attempt"])
+        original_plans = json.loads((attempt / "prepared.json").read_bytes())["plans"]
+        self.delivery.return_value.deliver.assert_not_called()
+        self.assertEqual(cache.read_bytes(), previous)
+        self.apply.reset_mock(side_effect=True)
+        self.sources.reset_mock()
+
+        resume = [*command, "--resume-build-bootstrap"]
+        self.assertEqual(basaltwater.run_setup_command(self.parser.parse_args([*resume, "--timezone", "Etc/GMT+1"])), 1)
+        self.assertIn("requires the original setup configuration", sys.stdout.getvalue())
+        with patch.object(build_setup, "_preflight_target", side_effect=ValueError("Target already enrolled")) as probe:
+            self.assertEqual(basaltwater.run_setup_command(self.parser.parse_args(resume)), 1)
+            self.assertTrue(probe.call_args.kwargs["resume_bootstrap"])
+        self.assertEqual(journal.read_bytes(), original_journal)
+        self.apply.assert_not_called()
+        self.sources.assert_not_called()
+
+        snapshot = Path(original_plans[0]["source_path"])
+        original_snapshot = snapshot.read_bytes()
+        snapshot.write_bytes(b"different source")
+        self.assertEqual(basaltwater.run_setup_command(self.parser.parse_args(resume)), 1)
+        self.assertIn("Pinned snapshot does not match the request", sys.stdout.getvalue())
+        self.assertEqual(journal.read_bytes(), original_journal)
+        self.apply.assert_not_called()
+        snapshot.write_bytes(original_snapshot)
+
+        self.assertEqual(basaltwater.run_setup_command(self.parser.parse_args(resume)), 0, sys.stdout.getvalue())
+        self.assertEqual(self.apply.call_count, 2)
+        self.sources.assert_not_called()
+        self.assertFalse(journal.exists())
+        completed = validate_setup_success(json.loads((attempt / "profile-success.json").read_bytes()))
+        self.assertEqual(completed.operation_id, marker.operation_id)
+        self.assertEqual(completed.phases, ("bootstrapping", "recovery_required", "bootstrapping",
+                                            "delivering", "profile_applying"))
+        delivered = self.delivery.return_value.deliver.call_args.args[0]
+        for plan, original in zip(delivered, original_plans, strict=True):
+            self.assertEqual(plan.request, original["request"])
+            self.assertEqual(plan.deployment, original["deployment"])
+            self.assertEqual(plan.idempotency_key, original["idempotency_key"])
+        self.assertEqual(load_setup_command(self.config.host).build_on, "BUILDS")
 
     def test_interrupted_conversion_blocks_saved_deploy_and_explicit_deselection(self):
         cache = self.save_ordinary_profile()

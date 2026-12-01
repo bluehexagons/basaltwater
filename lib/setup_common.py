@@ -1443,7 +1443,8 @@ def remove_replaced_setup_cache(previous_host: Optional[str], current_host: str)
 
 
 def run_remote_setup(config: SetupConfig, *, after_setup: Callable[[SetupConfig], int] | None = None,
-                     publish_build_profile: Callable[[], None] | None = None) -> int:
+                     publish_build_profile: Callable[[], None] | None = None,
+                     resume_build_bootstrap: bool = False) -> int:
     """Run one setup while preventing overlapping mutation of the same target."""
     validate_kiosk_settings(config)
     def profile(config: SetupConfig) -> int:
@@ -1454,8 +1455,9 @@ def run_remote_setup(config: SetupConfig, *, after_setup: Callable[[SetupConfig]
             from lib.state_read import StateReadError
 
             try:
+                recovery_options = {"resume_bootstrap": True} if resume_build_bootstrap else {}
                 return run_build_setup(config, apply_setup=_run_remote_setup_locked,
-                                       publish_profile=publish_build_profile)
+                                       publish_profile=publish_build_profile, **recovery_options)
             except (BuildSetupRecoveryRequired, StateReadError):
                 raise
             except (BuildClientError, SourceCleanupUncertain, ValueError, OSError) as exc:
@@ -1466,7 +1468,11 @@ def run_remote_setup(config: SetupConfig, *, after_setup: Callable[[SetupConfig]
     def execute() -> int:
         from lib.headscale_setup import automated_setup, run_setup
 
-        if not config.dry_run:
+        if resume_build_bootstrap:
+            if config.build_on is None or config.dry_run or automated_setup(config):
+                print("Error: Bootstrap resume requires an applying setup with a saved builder and direct target SSH.")
+                return 1
+        elif not config.dry_run:
             require_no_pending_build_setup(config.host)
         with workspace_pinned_ssh(config.host if config.hosted_node else None):
             if automated_setup(config):

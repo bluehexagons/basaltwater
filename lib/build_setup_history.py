@@ -19,8 +19,8 @@ from lib.build_protocol import encode_document
 from lib.concurrency import ResourceBusyError, ResourceLockSafetyError, resource_lock
 from lib.build_setup_recovery import (
     BuildSetupInspectionError, MAX_PREPARED_BYTES, MAX_REPORT_BYTES, MAX_STATE_BYTES,
-    _APP_PHASES, _Evidence, _applications, _fields, _hex, _identity, _operation,
-    _path, _plans, _require, _timestamp,
+    _APP_PHASES, _SETUP_PHASES, _Evidence, _applications, _fields, _hex, _identity, _operation,
+    _path, _plans, _require, _timestamp, setup_history,
 )
 from lib.operation_state import OperationRecord
 from lib.validators import validate_host
@@ -63,8 +63,8 @@ def _absent(parent: int, name: str) -> None:
 def _success(value: object) -> OperationRecord:
     proof = _fields(value, {"schema", "operation"})
     _require(type(proof["schema"]) is int and proof["schema"] == 1)
-    operation = _operation(proof["operation"], "build_setup", None, {"bootstrapping", "delivering", "profile_applying"})
-    _require(operation.phases == ("bootstrapping", "delivering", "profile_applying")
+    operation = _operation(proof["operation"], "build_setup", None, _SETUP_PHASES)
+    _require(setup_history(operation) == ("bootstrapping", "delivering", "profile_applying")
              and operation.status == "in_progress")
     return operation
 

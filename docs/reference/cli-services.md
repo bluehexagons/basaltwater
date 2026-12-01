@@ -44,6 +44,7 @@ two-command walkthrough, capacity and migration.
 | `--build-project DOMAIN HTTPS_REPO` | Optional restrictive project grant; repeat per destination |
 | `--build-host-policy FILE` | Explicit public builder policy |
 | `--build-on SAVED_BUILDER` | Build via SSH core; initial target setup generates exact authority |
+| `--resume-build-bootstrap` | Continue the original `setup --build-on` attempt before target enrollment and delivery. [Recovery steps](../services/deployments-selected-builder.md#build-on-a-saved-builder) |
 | `--deploy DOMAIN HTTPS_REPO` | Target destination and committed source |
 | `--build-target-auto` | Update authority from complete merged deployment set |
 | `--build-target-policy FILE` | Explicit public target policy |

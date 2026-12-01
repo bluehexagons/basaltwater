@@ -51,12 +51,12 @@ def run_streamed(
     Interactive children retain the controlling terminal (for SSH passphrase
     prompts via /dev/tty), while stdin remains reserved for the payload. Only
     interactive callers may omit the deadline to allow time for a prompt.
+    Controller-handled prompt responses use the pipes and work with either
+    terminal policy, including SSH batch mode.
     Disposable wrappers may request group cleanup even after normal exit;
     this requires an isolated group and also removes pipe-detached helpers.
     """
     bound = _validate_timeout(timeout)
-    if on_input_request is not None and not interactive:
-        raise ValueError("Prompt responses require an interactive caller")
     if on_error is not None and discard_stderr:
         raise ValueError("Cannot capture and discard stderr together")
     if bound is None and not interactive:

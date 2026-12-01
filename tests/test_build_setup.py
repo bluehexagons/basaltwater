@@ -423,7 +423,7 @@ class BuildSetupTests(unittest.TestCase):
     def test_real_probe_uses_pinned_identity_no_agent_and_rejects_bad_state(self):
         value = {"uid": 0, "os": "debian", "version": "13", "architecture": "x86_64",
                  "setup_pending": False, "conversion_pending": False, "legacy_ssh": False, "enrollment_schema": None,
-                 "ssh_peer": ["192.0.2.10"]}
+                 "conversion_snapshot_absent": True, "enrollment_absent": True, "ssh_peer": ["192.0.2.10"]}
         # Use the actual function rather than the orchestration fixture's mock.
         with patch.object(build_setup.subprocess, "run", return_value=SimpleNamespace(
                 stdout=json.dumps(value).encode())) as run:
@@ -450,6 +450,12 @@ class BuildSetupTests(unittest.TestCase):
                     _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
             self.config.ssh_access_sources = None
             _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
+            run.return_value.stdout = json.dumps(value).encode()
+            _REAL_PREFLIGHT_TARGET(self.config, self.endpoint, resume_bootstrap=True)
+            for changes in ({"enrollment_schema": 2}, {"enrollment_absent": False}, {"conversion_snapshot_absent": False}):
+                run.return_value.stdout = json.dumps(value | changes).encode()
+                with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "without enrollment or a conversion snapshot"):
+                    _REAL_PREFLIGHT_TARGET(self.config, self.endpoint, resume_bootstrap=True)
 
     def test_cloudflare_probe_checks_saved_selection_without_exposing_tunnel_state(self):
         state = self.root / "tunnel-state.json"

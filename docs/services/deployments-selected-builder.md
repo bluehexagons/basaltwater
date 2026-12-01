@@ -239,11 +239,21 @@ replacement IDs, fallback or cancellation, including when delivery completed but
 the final profile failed. An existing saved profile is replaced only after a
 successful conversion, builder switch or return to target builds. The controller
 saves the applied selection before clearing the build journal. Failed runs
-are recorded in history. While the controller journal is unfinished, `setup`,
-`patch` and `deploy` from that workspace refuse to apply changes to that target,
-including `patch --no-build-on`. See [controller setup](../agents/contributing/build-setup.md),
+are recorded in history. While the controller journal is unfinished, ordinary
+`setup`, `patch` and `deploy` from that workspace refuse to apply changes to
+that target, including `patch --no-build-on`. See [controller setup](../agents/contributing/build-setup.md),
 [source preparation](../agents/contributing/build-setup-sources.md) and
 [planning](../agents/contributing/build-setup-plan.md) for detailed contracts.
+
+If an initial conversion stopped in `bootstrapping` before enrollment, add
+`--resume-build-bootstrap` to the original `setup` command with `--build-on`
+and run it from the same controller workspace. Use the same configuration and
+builder. Basaltwater checks the retained requests and source snapshots and
+probes the target over its existing SSH pin. It resumes the same attempt if
+delivery has yet to start and the target has no pending setup, enrollment or
+conversion snapshot. It skips guest provisioning and uses the retained sources,
+request IDs and idempotency keys for delivery. If any check refuses, retain the
+journal and inspect the reported state before continuing.
 
 Builder retention is separate from these controller workspaces and target
 releases. See [builder capacity and maintenance](build-systems.md#inspect-capacity-and-retain-evidence)
