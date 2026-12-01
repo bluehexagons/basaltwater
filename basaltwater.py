@@ -378,9 +378,14 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
             "supported provider-side settings"
         ),
     )
-    setup_parser.add_argument(
+    build_recovery = setup_parser.add_mutually_exclusive_group()
+    build_recovery.add_argument(
         "--resume-build-bootstrap", action="store_true",
         help="Continue a retained --build-on setup that stopped before target enrollment and delivery",
+    )
+    build_recovery.add_argument(
+        "--retry-build-setup", action="store_true",
+        help="Retry a retained --build-on setup after a confirmed build failure before activation",
     )
     
     # Patch subcommand
@@ -1830,7 +1835,7 @@ def _refresh_existing_managed_guest_host_keys(
     )
 
 
-def _prepare_runtime_config_for_cli(config: SetupConfig, *, resume_build_bootstrap: bool = False) -> SetupConfig:
+def _prepare_runtime_config_for_cli(config: SetupConfig, *, recovering_build_setup: bool = False) -> SetupConfig:
     from lib.headscale_config import validate_headscale_settings
     from common.headscale_preflight import validate_ingress
 
@@ -1840,7 +1845,7 @@ def _prepare_runtime_config_for_cli(config: SetupConfig, *, resume_build_bootstr
     if config.privilege_broker_auth and config.privilege_broker_port is None:
         raise ValueError("--approval-panel-password requires a standalone --approval-panel")
     _apply_hosted_proxmox_defaults(config, None)
-    if not config.dry_run and not resume_build_bootstrap:
+    if not config.dry_run and not recovering_build_setup:
         require_no_pending_build_setup(config.host)
     if config.build_on is not None:
         from lib.build_setup import validate_build_setup_selection
@@ -1965,8 +1970,9 @@ def deploy_configurations(pattern: str, force: bool, deploy_latest: bool = False
 
 def run_setup_command(args: argparse.Namespace) -> int:
     """Execute the setup command."""
-    resume_build_bootstrap = getattr(args, "resume_build_bootstrap", False) is True
-    recovery_options = {"resume_build_bootstrap": True} if resume_build_bootstrap else {}
+    recovery_options = {name: True for name in ("resume_build_bootstrap", "retry_build_setup")
+                        if getattr(args, name, False) is True}
+    recovering_build_setup = bool(recovery_options)
     restart_if_needed = getattr(args, "restart_if_needed", False)
     wait_for_restart = getattr(args, "wait_for_restart", False)
     shutdown = getattr(args, "shutdown", False)
@@ -1976,8 +1982,8 @@ def run_setup_command(args: argparse.Namespace) -> int:
     if wait_for_restart and _is_local_host(args.host) and not shutdown:
         print("Error: --wait-for-restart requires a remote setup target")
         return 1
-    if resume_build_bootstrap and (not getattr(args, "build_on", None) or args.system_type not in {"server_lite", "server_web"}):
-        print("Error: --resume-build-bootstrap requires the original server_lite or server_web setup command with --build-on")
+    if recovering_build_setup and (not getattr(args, "build_on", None) or args.system_type not in {"server_lite", "server_web"}):
+        print("Error: Build setup recovery requires the original server_lite or server_web setup command with --build-on")
         return 1
 
     if args.system_type == "agent_cachyos":
@@ -2033,8 +2039,8 @@ def run_setup_command(args: argparse.Namespace) -> int:
         # discovery, credential checks and target work still happen afterwards.
         if getattr(args, "verify_provider", False) and not config.hosted_node:
             raise ValueError("--verify-provider requires --provision-on")
-        if resume_build_bootstrap and (config.dry_run or automated_setup(config) or getattr(args, "verify_provider", False)):
-            raise ValueError("--resume-build-bootstrap requires direct target SSH and cannot be combined with --dry-run or --verify-provider")
+        if recovering_build_setup and (config.dry_run or automated_setup(config) or getattr(args, "verify_provider", False)):
+            raise ValueError("Build setup recovery requires direct target SSH and cannot be combined with --dry-run or --verify-provider")
         if shutdown and (not config.hosted_node or config.machine_type != "vm"):
             raise ValueError("--shutdown requires a provisioned QEMU VM (--provision-on)")
         if not validate_username(config.username):
@@ -2063,8 +2069,8 @@ def run_setup_command(args: argparse.Namespace) -> int:
     )
     additive_storage_request = additive_storage_result is not None
     additive_storage_disks = additive_storage_result or set()
-    if resume_build_bootstrap and (provider_rebind or additive_storage_request):
-        print("Error: Resolve provider or disk changes before resuming build bootstrap")
+    if recovering_build_setup and (provider_rebind or additive_storage_request):
+        print("Error: Resolve provider or disk changes before build setup recovery")
         return 1
     if cached_provisioning is not None:
         unsupported_changes = _unsupported_cached_provisioning_changes(
@@ -2114,7 +2120,9 @@ def run_setup_command(args: argparse.Namespace) -> int:
 
         validate_final_selection(config, workspace=getattr(args, "workspace", None))
         prepare_cli_build_enrollments(config, args)
-        runtime_config = _prepare_runtime_config_for_cli(config, **recovery_options)
+        runtime_config = _prepare_runtime_config_for_cli(
+            config, **({"recovering_build_setup": True} if recovering_build_setup else {}),
+        )
     except (ValueError, ResourceBusyError, ResourceLockSafetyError) as e:
         print(f"Error: {e}")
         return 1
@@ -2132,7 +2140,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
     if config.kiosk_destinations is not None:
         print(f"Kiosk destinations: {len(config.kiosk_destinations)}")
 
-    if config.hosted_node and reuse_cached_provisioning and not resume_build_bootstrap:
+    if config.hosted_node and reuse_cached_provisioning and not recovering_build_setup:
         try:
             if config.machine_type == "vm":
                 from lib.proxmox_vm import ensure_vm_running
@@ -2157,7 +2165,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
             "  ✓ Guest already provisioned; refreshed SSH host trust "
             "through Proxmox"
         )
-    elif config.hosted_node and not resume_build_bootstrap:
+    elif config.hosted_node and not recovering_build_setup:
         if config.machine_type == "vm":
             from lib.proxmox_vm import (
                 VMAlreadyExists,
@@ -2295,7 +2303,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
             print(f"Error: {e}")
             return 1
 
-    if config.hosted_node and config.static_ipv4 and config.network_gateway4 and not resume_build_bootstrap:
+    if config.hosted_node and config.static_ipv4 and config.network_gateway4 and not recovering_build_setup:
         try:
             with workspace_pinned_ssh(_provisioning_cache_target(config.host)):
                 ensure_guest_ipv4_route(
@@ -2309,7 +2317,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
             print(f"\n✗ Failed to prepare the provisioned guest network: {exc}")
             return 1
 
-    if not config.dry_run and not resume_build_bootstrap:
+    if not config.dry_run and not recovering_build_setup:
         store_cli_credentials(config)
         if not provider_rebind and not additive_storage_disks:
             save_setup_command(config, operation="setup", checkpoint=True)

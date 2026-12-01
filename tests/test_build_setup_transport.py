@@ -17,7 +17,8 @@ from unittest.mock import patch
 import basaltwater
 from lib import build_enrollment_cli, build_selection, build_setup, setup_common
 from lib.build_client import BuildHostConnectionError
-from lib.build_delivery import ApplicationDeliveryReceipt, DeliveryReceipt
+from lib.build_delivery import ApplicationDeliveryReceipt, BuildDeliveryController, DeliveryReceipt
+from lib.build_protocol import request_digest
 from lib.build_selection import SSHEndpoint
 from lib.build_setup_history import _success as validate_setup_success
 from lib.build_setup_sources import PreparedSource, _plans
@@ -235,6 +236,100 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
             self.assertEqual(plan.request, original["request"])
             self.assertEqual(plan.deployment, original["deployment"])
             self.assertEqual(plan.idempotency_key, original["idempotency_key"])
+        self.assertEqual(load_setup_command(self.config.host).build_on, "BUILDS")
+
+    def test_public_retry_after_failed_build_reuses_target_and_repins_sources(self):
+        cache = self.save_ordinary_profile()
+        previous = cache.read_bytes()
+        policy = self.root / "target-policy.json"
+        policy.write_text(json.dumps(self.config.build_target_enrollment), encoding="utf-8")
+        command = ["setup", "server_web", self.config.host, self.config.username, "--machine", "vm",
+                   "--build-on", "BUILDS", "--build-target-policy", str(policy),
+                   "--deploy", "example.com", self.updated, "--deploy", "sibling.example", self.sibling]
+        builder = self.builder.return_value.__enter__.return_value
+        target = self.target.return_value.__enter__.return_value
+        admissions = {}
+        original = []
+
+        def build_failure(plans):
+            original.extend(plans)
+            identity = plans[0].request
+            job = {key: identity[key] for key in ("request_id", "project", "source", "platform", "limits")}
+            job.update(sequence=1, state="failed", reason="build_failed", cancel_requested=False,
+                       created_at=1, expires_at=100, started_at=2, finished_at=3, artifact=None)
+            builder.submit.return_value = builder.status.return_value = job
+            target.preflight.side_effect = lambda app: next(
+                {"application": app, "project": plan.request["project"], "platform": plan.request["platform"],
+                 "limits": {}, "routes": [{key: item[key] for key in ("name", "type", "domain", "path")}
+                                          for item in plan.deployment["components"]]}
+                for plan in plans if plan.deployment["application"] == app)
+
+            def reserve(*, application, request, **_kwargs):
+                op = str(len(admissions) + 1) * 32
+                record = dict(operation_id=op, application=application, project=request["project"], generation=1,
+                              bindings_sha256="a" * 64, source=request["source"],
+                              input=dict(request_id=request["request_id"], request_sha256=request_digest(request)),
+                              state="reserved", effective_status="reserved", expired=False, superseded=False,
+                              created_at=1, expires_at=100)
+                admissions[op] = record
+                return dict(record)
+
+            target.reserve.side_effect = reserve
+            builder.timeout = target.timeout = 10
+            workspace = self.delivery.call_args.kwargs["workspace"]
+            return BuildDeliveryController(builder=builder, target=target, workspace=workspace).deliver(plans)
+
+        self.delivery.return_value.deliver.side_effect = build_failure
+        with patch("lib.build_delivery._check_workspace_capacity"):
+            self.assertEqual(basaltwater.run_setup_command(self.parser.parse_args(command)), 1)
+        self.assertIn("failure=build_failed", sys.stdout.getvalue())
+        self.assertEqual(cache.read_bytes(), previous)
+        self.assertEqual(self.apply.call_count, 1)
+        target.stage.assert_not_called()
+        target.activate.assert_not_called()
+
+        journal = next(self.root.glob("build-setups/*/setup.json"))
+        marker = OperationStateStore(str(journal)).load()
+        original_journal = journal.read_bytes()
+        retry = self.parser.parse_args([*command, "--retry-build-setup"])
+        ids = list(admissions)
+        # Refuse before cancelling anything if even one admission could have activated.
+        target.status.side_effect = lambda op: dict(admissions[op]) | (
+            {"state": "completed"} if op == ids[-1] else {})
+        self.assertEqual(basaltwater.run_setup_command(retry), 1)
+        self.assertIn("did not confirm every recorded admission", sys.stdout.getvalue())
+        target.cancel.assert_not_called()
+        self.assertEqual(journal.read_bytes(), original_journal)
+
+        def cancel(op):
+            admissions[op].update(state="cancelled", effective_status="cancelled")
+            if op == ids[0]:
+                raise OSError("Fixture lost cancellation acknowledgement")
+            return dict(admissions[op])
+
+        target.status.side_effect = lambda op: dict(admissions[op]) | {"expired": True}
+        target.cancel.side_effect = cancel
+        self.assertEqual(basaltwater.run_setup_command(retry), 1)
+        self.assertEqual(journal.read_bytes(), original_journal)
+        self.assertEqual(cache.read_bytes(), previous)
+
+        def new_sources(specs, destination):
+            prepared = self.prepare_sources(specs, destination)
+            prepared[0].source["revision"] = "3" * 40
+            return prepared
+
+        self.sources.side_effect = new_sources
+        self.delivery.return_value.deliver.side_effect = self.deliver
+        self.assertEqual(basaltwater.run_setup_command(retry), 0, sys.stdout.getvalue())
+        self.assertEqual(self.apply.call_count, 2)  # One bootstrap, then one final profile.
+        self.assertEqual([call.args[0] for call in target.cancel.call_args_list], ids)
+        updated = self.delivery.return_value.deliver.call_args.args[0]
+        self.assertEqual(updated[0].request["source"]["revision"], "3" * 40)
+        self.assertNotEqual(updated[0].request["request_id"], original[0].request["request_id"])
+        self.assertNotEqual(updated[0].idempotency_key, original[0].idempotency_key)
+        self.assertFalse(journal.exists())
+        proof, = list(journal.parent.glob("*/profile-success.json"))
+        self.assertEqual(validate_setup_success(json.loads(proof.read_bytes())).operation_id, marker.operation_id)
         self.assertEqual(load_setup_command(self.config.host).build_on, "BUILDS")
 
     def test_interrupted_conversion_blocks_saved_deploy_and_explicit_deselection(self):

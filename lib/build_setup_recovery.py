@@ -191,10 +191,12 @@ def _operation(value: object, kind: str, resource: str | None, phases: set[str])
 
 
 def setup_history(record: OperationRecord) -> tuple[str, ...]:
-    """Ignore prior explicit bootstrap attempts when validating delivery order."""
+    """Collapse explicit retries when validating the current attempt's order."""
     history = record.phases
     while history[:3] == ("bootstrapping", "recovery_required", "bootstrapping"):
         history = history[2:]
+    while history[:4] == ("bootstrapping", "delivering", "recovery_required", "delivering"):
+        history = ("bootstrapping", *history[3:])
     return history
 
 
@@ -311,13 +313,16 @@ def _applications(value: object, plans: list[dict[str, Any]]) -> list[dict[str, 
     return entries
 
 
-def _inspect(evidence: _Evidence, journal_path: object) -> dict[str, Any]:
+def _inspect(evidence: _Evidence, journal_path: object, *,
+             owned_setup: OperationRecord | None = None) -> dict[str, Any]:
     journal = _path(os.fspath(journal_path))
     _require(os.path.basename(journal) == "setup.json")
     host_path = os.path.dirname(journal)
     host = evidence.root(host_path)
-    evidence.lock(host, "setup.json.lock")
+    if owned_setup is None:
+        evidence.lock(host, "setup.json.lock")
     setup = _operation(evidence.json(host, "setup.json"), "build_setup", None, _SETUP_PHASES)
+    _require(owned_setup is None or setup == owned_setup)
     history = setup_history(setup)
     if setup.phase == "recovery_required":
         history = history[:-1]
@@ -414,6 +419,26 @@ def _inspect(evidence: _Evidence, journal_path: object) -> dict[str, Any]:
                          "unfinished_guard": marker is not None, "successful_last_result": result is not None,
                          "completed_receipt": receipt is not None},
             "applications": apps}
+
+
+def load_failed_delivery(journal: str, operation: OperationRecord, *,
+                         builder: str, profile_sha256: str) -> list[dict[str, Any]]:
+    """Identify a recorded failed build while the caller owns the setup lock."""
+    with ExitStack() as stack:
+        evidence = _Evidence(stack)
+        report = _inspect(evidence, journal, owned_setup=operation)
+        if (operation.context["builder"] != builder
+                or operation.context["profile_sha256"] != profile_sha256):
+            raise ValueError("Build setup retry requires the original setup configuration and saved builder.")
+        applications = report["applications"]
+        if (setup_history(operation) != ("bootstrapping", "delivering", "recovery_required")
+                or report["delivery"]["status"] != "recovery_required"
+                or not all(item["local_status"] in {"staged", "building", "reserved"} for item in applications)
+                or sum(item["local_status"] == "building" and item["build_state"] == "failed"
+                       for item in applications) != 1):
+            raise ValueError("Build setup retry requires a recorded failed build before any activation.")
+        evidence.verify()
+    return applications
 
 
 def inspect_build_setup_recovery(journal_path: str | os.PathLike[str]) -> dict[str, Any]:

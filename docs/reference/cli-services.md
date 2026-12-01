@@ -45,6 +45,7 @@ two-command walkthrough, capacity and migration.
 | `--build-host-policy FILE` | Explicit public builder policy |
 | `--build-on SAVED_BUILDER` | Build via SSH core; initial target setup generates exact authority |
 | `--resume-build-bootstrap` | Continue the original `setup --build-on` attempt before target enrollment and delivery. [Recovery steps](../services/deployments-selected-builder.md#build-on-a-saved-builder) |
+| `--retry-build-setup` | Retry the original `setup --build-on` after a verified build failure before activation. [Retry steps](../services/deployments-selected-builder.md#retry-a-failed-build-on-the-same-target) |
 | `--deploy DOMAIN HTTPS_REPO` | Target destination and committed source |
 | `--build-target-auto` | Update authority from complete merged deployment set |
 | `--build-target-policy FILE` | Explicit public target policy |

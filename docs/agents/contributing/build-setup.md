@@ -168,7 +168,19 @@ route and capacity checks. The pinned target probe requires an absent enrollment
 and conversion snapshot and no unfinished setup. The controller keeps the
 operation ID and records the resumed bootstrap in its phase history. Delivery
 uses the retained plans and keys. A journal which reached delivery or profile
-application still requires operator reconciliation.
+application cannot resume bootstrap.
+
+`setup --retry-build-setup` handles a verified failed build before activation.
+Under the same controller locks it validates the retained profile, source
+identities and delivery journal. It checks the failed request on the selected
+builder and verifies every recorded target admission before cancelling any.
+Cancellation accepts already cancelled admissions so a lost reply can be
+checked on a subsequent retry. The target must have existing enrollment and
+conversion state, matching serving policy, and no unfinished setup or
+activation. The setup marker switches atomically to a newly prepared attempt
+with newly pinned sources and delivery IDs. The existing enrollment supplies
+authority for the new delivery and remains subject to the normal preflight
+and final-profile checks.
 
 ## Offline unfinished-setup inspection
 

@@ -26,11 +26,12 @@ from lib.build_selection import SSHEndpoint, resolve_saved_builder, resolve_targ
 from lib.build_setup_plan import prepare_delivery_plan
 from lib.build_setup_routes import preflight_conversion_routes
 from lib.build_setup_history import count_retained_attempts, record_setup_success
-from lib.build_setup_recovery import load_bootstrap_attempt
+from lib.build_setup_recovery import load_bootstrap_attempt, load_failed_delivery
 from lib.build_setup_state import BuildSetupRecoveryRequired, build_setup_journal_path, require_no_pending_build_setup
 from lib.build_storage_preflight import preflight_delivery_storage
 from lib.build_target_client import BuildTargetClient, TargetConnectionError
 from lib.build_target_policy import authorize_target_deployment
+from lib.build_target_routing import routing_for_config
 from lib.config import SetupConfig
 from lib.operation_state import OperationStateStore
 from lib.ssh_control_session import SSHControlError
@@ -94,17 +95,18 @@ def validate_build_setup_selection(config: SetupConfig, *, require_enrollment: b
         raise ValueError("Build-on target setup cannot request builder roles, custom steps or build toolchains")
 
 
-def _preflight_target(config: SetupConfig, endpoint: SSHEndpoint, *, resume_bootstrap: bool = False) -> None:
+def _preflight_target(config: SetupConfig, endpoint: SSHEndpoint, *, resume_bootstrap: bool = False,
+                      retry_delivery: bool = False) -> None:
     """Read platform and migration prerequisites without bootstrapping code."""
     # The target may predate managed builders. Only return a status for the
     # existing tunnel state, never its routes or credentials metadata.
     script = """
-import ipaddress, json, os, platform, stat, sys
+import hashlib, ipaddress, json, os, platform, stat, sys
 
 def managed_marker(path, field, missing):
     # Match the conversion snapshot reader's on-disk limit. Never follow a
     # substituted symlink or block opening a special file in a preflight.
-    limit = 8 * 1024 * 1024
+    limit = 4096 if field == 'sha256' else 8 * 1024 * 1024
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, 'rb') as stream:
@@ -113,15 +115,20 @@ def managed_marker(path, field, missing):
                     or info.st_nlink != 1 or info.st_uid != os.geteuid()):
                 return 'invalid'
             raw = stream.read(limit + 1)
+        if field == 'sha256':
+            return hashlib.sha256(raw).hexdigest() if len(raw) <= limit else 'invalid'
         value = json.loads(raw) if len(raw) <= limit else None
     except FileNotFoundError:
         return missing
     except (OSError, ValueError, RecursionError):
         return 'invalid'
+    if field == 'enrollment_ready':
+        return (isinstance(value, dict) and value.get('state') == 'enabled'
+                and 'pending' in value and value['pending'] is None)
     value = value.get(field) if isinstance(value, dict) else None
     if field == 'schema':
         return 2 if type(value) is int and value == 2 else 'invalid'
-    return 'completed' if value == 'completed' else 'pending'
+    return value if value in ('captured', 'completed') else 'invalid'
 
 def tunnel_selection():
     if sys.argv[1] != 'cloudflare':
@@ -178,15 +185,20 @@ def tunnel_selection():
 os_release = platform.freedesktop_os_release()
 enrollment = '/etc/basaltwater/build-target'
 conversion = '/var/lib/basaltwater/build-conversion.json'
+release_root = '/var/lib/basaltwater/build-target/releases'
 conversion_state = managed_marker(conversion, 'state', 'absent')
 print(json.dumps({
     'uid': os.geteuid(), 'os': os_release.get('ID'), 'version': os_release.get('VERSION_ID'),
     'architecture': platform.machine(), 'ssh_peer': os.environ.get('SSH_CONNECTION', '').split()[:1],
     'conversion_pending': conversion_state not in ('absent', 'completed'),
+    'conversion_captured': conversion_state == 'captured',
     'conversion_snapshot_absent': conversion_state == 'absent',
     'setup_pending': os.path.lexists('/var/lib/basaltwater/setup-operation.json'),
+    'activation_pending': os.path.lexists(release_root + '/activation.json'),
+    'routing_sha256': managed_marker(release_root + '/routing.json', 'sha256', None),
     'legacy_ssh': os.path.lexists('/var/lib/basaltwater/build-target-ssh'),
     'enrollment_schema': managed_marker(enrollment + '/.managed.json', 'schema', None),
+    'enrollment_ready': managed_marker(enrollment + '/.managed.json', 'enrollment_ready', False),
     'enrollment_absent': not os.path.lexists(enrollment),
     'cloudflare_selection': tunnel_selection(),
 }))
@@ -215,7 +227,8 @@ print(json.dumps({
         raise ValueError("Build-on requires a Debian 13 x86-64 target and root SSH access.")
     if value.get("setup_pending") is not False:
         raise ValueError("The target has an unfinished setup operation. Inspect its setup-operation.json before converting.")
-    if value.get("conversion_pending") is not False:
+    if value.get("conversion_pending") is not False and not (
+            retry_delivery and value.get("conversion_captured") is True):
         raise ValueError("The target has an unfinished or unreadable conversion snapshot. Inspect its build-conversion.json before converting.")
     schema = value.get("enrollment_schema")
     if (value.get("legacy_ssh") is not False or "enrollment_schema" not in value
@@ -225,6 +238,15 @@ print(json.dumps({
                              or value.get("conversion_snapshot_absent") is not True):
         raise ValueError("Bootstrap resume requires a target without enrollment or a conversion snapshot. "
                          "Inspect the retained target state before continuing.")
+    if retry_delivery:
+        if (schema != 2 or value.get("enrollment_ready") is not True
+                or value.get("activation_pending") is not False
+                or value.get("conversion_snapshot_absent") is not False):
+            raise ValueError("Build setup retry requires existing target enrollment and conversion state "
+                             "without an unfinished activation.")
+        routing_digest = hashlib.sha256(encode_document(routing_for_config(config).document())).hexdigest()
+        if value.get("routing_sha256") != routing_digest:
+            raise ValueError("The target's installed serving policy differs from the build setup being retried.")
     if config.enable_cloudflare:
         selection = value.get("cloudflare_selection")
         if selection == "legacy":
@@ -356,8 +378,38 @@ def _prepare_attempt(config: SetupConfig, attempt: str, capabilities: object,
         raise
 
 
+def _cancel_failed_delivery(applications: list[dict[str, Any]], builder: BuildHostClient,
+                            target: BuildTargetClient) -> None:
+    """Verify the failed job and confirm cancellation before allowing a new delivery."""
+    failed = next(item for item in applications if item["local_status"] == "building")
+    job = builder.status(failed["request_id"])
+    if (job["state"] != "failed" or job["reason"] != "build_failed"
+            or any(job[key] != failed[key] for key in ("request_id", "project", "source"))):
+        raise ValueError("The builder did not confirm the recorded failed job.")
+
+    def verify(entry: dict[str, Any], admission: dict[str, Any]) -> None:
+        if (any(admission[key] != entry[key] for key in (
+                "operation_id", "generation", "application", "project", "source", "bindings_sha256"))
+                or admission["input"] != {key: entry[key] for key in ("request_id", "request_sha256")}
+                or admission["superseded"] or admission["state"] not in {"reserved", "cancelled"}):
+            raise ValueError("The target did not confirm every recorded admission is unactivated and current.")
+
+    admissions = []
+    for entry in applications:
+        admission = target.status(entry["operation_id"])
+        verify(entry, admission)
+        admissions.append(admission)
+    for entry, admission in zip(applications, admissions, strict=True):
+        if admission["state"] != "cancelled":
+            cancelled = target.cancel(entry["operation_id"])
+            verify(entry, cancelled)
+            if cancelled["state"] != "cancelled":
+                raise ValueError("The target did not confirm cancellation of the previous admission.")
+
+
 def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
-                    publish_profile: Callable[[], None] | None = None, resume_bootstrap: bool = False) -> int:
+                    publish_profile: Callable[[], None] | None = None, resume_bootstrap: bool = False,
+                    retry_delivery: bool = False) -> int:
     """Run under the caller's setup-target lock; selected builders never fall back.
 
     Preparation and read-only probes precede bootstrap. Any uncertain mutating
@@ -365,12 +417,14 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
     """
     validate_build_setup_selection(config)
     workspace = get_workspace_dir()
-    if resume_bootstrap:
+    if resume_bootstrap and retry_delivery:
+        raise ValueError("Choose bootstrap resume or retry after a failed build.")
+    if resume_bootstrap or retry_delivery:
         if config.dry_run:
-            raise ValueError("Bootstrap resume cannot be used with --dry-run.")
+            raise ValueError("Build setup recovery cannot be used with --dry-run.")
         journal = build_setup_journal_path(config.host, workspace=workspace)
         if not os.path.lexists(journal):
-            raise ValueError("No unfinished build setup was found for bootstrap resume.")
+            raise ValueError("No unfinished build setup was found.")
     else:
         journal = require_no_pending_build_setup(config.host, workspace=workspace)
     selected = resolve_saved_builder(config.build_on)
@@ -390,7 +444,9 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
             enrolled_public_key=endpoint.enrolled_public_key,
         ))
         capabilities = builder.capabilities()
-        if not resume_bootstrap:
+        if retry_delivery:
+            _preflight_target(config, endpoint, retry_delivery=True)
+        elif not resume_bootstrap:
             _preflight_target(config, endpoint)
         _private_directory(workspace)
         if config.dry_run:
@@ -445,13 +501,20 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     operation = store.transition(operation.operation_id, "bootstrapping", expected_record=operation)
                 print(f"  Resuming build setup {operation.operation_id} with its original pinned inputs")
             else:
-                if operation is not None:
+                if operation is not None and not retry_delivery:
                     raise BuildSetupRecoveryRequired(journal)
                 if count_retained_attempts(host_root) >= MAX_RETAINED_ATTEMPTS:
                     raise ValueError(
                         "Build-on setup retention is full; inspect and explicitly archive completed attempts "
                         "with python3 -B -m lib.build_setup_history before continuing"
                     )
+                if retry_delivery:
+                    if operation is None:
+                        raise ValueError("No unfinished build setup was found.")
+                    applications = load_failed_delivery(
+                        journal, operation, builder=selected.config.host, profile_sha256=profile_sha256,
+                    )
+                    _cancel_failed_delivery(applications, builder, target)
                 attempt = os.path.join(host_root, uuid.uuid4().hex)
                 _private_directory(attempt)
                 plans, prepared = _prepare_attempt(config, attempt, capabilities, selected, endpoint)
@@ -460,18 +523,25 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     "builder": selected.config.host, "profile_sha256": profile_sha256,
                     "prepared_sha256": hashlib.sha256(encode_document(prepared, maximum=MAX_PREPARED_BYTES)).hexdigest(),
                 }
-                operation = store.begin("build_setup", config.host, "bootstrapping", context=context)
-            phase = "bootstrapping"
+                if retry_delivery:
+                    operation = store.transition(
+                        operation.operation_id, "delivering", context=context, expected_record=operation,
+                    )
+                    print("  Retrying build setup on the enrolled target with newly pinned sources")
+                else:
+                    operation = store.begin("build_setup", config.host, "bootstrapping", context=context)
+            phase = "delivering" if retry_delivery else "bootstrapping"
             try:
-                with strict_ssh_transport(
-                    endpoint.host, identity_file=endpoint.identity_file,
-                    known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
-                ):
-                    bootstrap_result = apply_setup(_bootstrap_config(config))
-                if bootstrap_result != 0:
-                    raise RuntimeError("Target enrollment bootstrap did not finish")
-                store.transition(operation.operation_id, "delivering")
-                phase = "delivering"
+                if not retry_delivery:
+                    with strict_ssh_transport(
+                        endpoint.host, identity_file=endpoint.identity_file,
+                        known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
+                    ):
+                        bootstrap_result = apply_setup(_bootstrap_config(config))
+                    if bootstrap_result != 0:
+                        raise RuntimeError("Target enrollment bootstrap did not finish")
+                    store.transition(operation.operation_id, "delivering")
+                    phase = "delivering"
                 delivery_root = os.path.join(attempt, "delivery")
                 _private_directory(delivery_root)
                 delivery = BuildDeliveryController(builder=builder, target=target, workspace=delivery_root).deliver(plans)
@@ -521,4 +591,6 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     print(f"  {connection_error}")
                 if build_failure is not None:
                     print(f"  {build_failure} Inspect this request's log on the builder.")
+                    if build_failure.state == "failed":
+                        print("  After fixing the build, add --retry-build-setup to the original setup command.")
                 raise BuildSetupRecoveryRequired(journal, phase=phase, failure=failure) from None

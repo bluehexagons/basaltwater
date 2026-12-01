@@ -255,6 +255,18 @@ conversion snapshot. It skips guest provisioning and uses the retained sources,
 request IDs and idempotency keys for delivery. If any check refuses, retain the
 journal and inspect the reported state before continuing.
 
+### Retry a failed build on the same target
+
+Fix the reported builder or project error, then add `--retry-build-setup` to
+the original `setup --build-on` command in the same controller workspace. Keep
+the original target, builder, and setup options. Basaltwater verifies the failed
+job and the target's recorded admissions, then cancels those admissions and pins
+the source selectors again. This can pick up a newer commit on the same branch.
+The retry uses the existing guest, enrollment and conversion state. If a
+cancellation reply is lost, rerun the command to verify its outcome and
+continue. An unfinished activation, a superseding admission or an unconfirmed
+build failure still requires inspection.
+
 Builder retention is separate from these controller workspaces and target
 releases. See [builder capacity and maintenance](build-systems.md#inspect-capacity-and-retain-evidence)
 for local-root capacity inspection, exact-revision settlement, source/log

@@ -477,6 +477,24 @@ class BuildSetupTests(unittest.TestCase):
                 with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "without enrollment or a conversion snapshot"):
                     _REAL_PREFLIGHT_TARGET(self.config, self.endpoint, resume_bootstrap=True)
 
+            enrolled = value | {"enrollment_schema": 2, "enrollment_ready": True, "enrollment_absent": False,
+                                "conversion_snapshot_absent": False, "conversion_pending": True,
+                                "conversion_captured": True, "activation_pending": False,
+                                "routing_sha256": hashlib.sha256(encode_document(
+                                    build_setup.routing_for_config(self.config).document(),
+                                )).hexdigest()}
+            run.return_value.stdout = json.dumps(enrolled).encode()
+            _REAL_PREFLIGHT_TARGET(self.config, self.endpoint, retry_delivery=True)
+            for key, wrong, reason in (
+                ("activation_pending", True, "without an unfinished activation"),
+                ("enrollment_ready", False, "requires existing target enrollment"),
+                ("conversion_captured", False, "unreadable conversion snapshot"),
+                ("routing_sha256", "0" * 64, "installed serving policy differs"),
+            ):
+                run.return_value.stdout = json.dumps(enrolled | {key: wrong}).encode()
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, reason):
+                    _REAL_PREFLIGHT_TARGET(self.config, self.endpoint, retry_delivery=True)
+
     def test_cloudflare_probe_checks_saved_selection_without_exposing_tunnel_state(self):
         state = self.root / "tunnel-state.json"
         real_run = subprocess.run
