@@ -534,7 +534,7 @@ def maintain(*, names: list[str], apply: bool, budget: int | None, target: int, 
                            str(Path(__file__).resolve().parent.parent), category, home,
                            str(identity.st_dev), str(identity.st_ino)]
                 if account.pw_uid != os.geteuid():
-                    command = ["runuser", "-u", account.pw_name, "--", *command]
+                    command = ["/usr/sbin/runuser", "-u", account.pw_name, "--", *command]
                 try:
                     output_tail = []
                     def capture(line):

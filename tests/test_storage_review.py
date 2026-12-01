@@ -387,6 +387,33 @@ class StorageReviewTests(unittest.TestCase):
                 self.assertEqual(env["GOCACHEPROG"], "")
                 self.assertNotIn("NPM_CONFIG_USERCONFIG", env)
 
+    def test_cleanup_launches_other_account_worker_with_restricted_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / ".cache/go-build"
+            cache.parent.mkdir(mode=0o700)
+            cache.mkdir(mode=0o700)
+            cached_file = cache / "compiled"
+            cached_file.write_text("generated")
+            account = SimpleNamespace(pw_name="fixture", pw_uid=os.geteuid(), pw_dir=directory)
+
+            def clean_cache(command, **kwargs):
+                self.assertEqual(command[:7], ["/usr/sbin/runuser", "-u", "fixture", "--",
+                                              "/usr/bin/python3", "-I", "-c"])
+                self.assertEqual(kwargs["env"], {"PATH": os.defpath})
+                cached_file.unlink()
+                cache.rmdir()
+                return 0
+
+            with patch.object(storage, "accounts", return_value=[account]), patch.object(
+                    storage.os, "geteuid", return_value=account.pw_uid + 1), patch.object(
+                    storage, "activity", return_value=None), patch.object(
+                    storage, "run_streamed", side_effect=clean_cache) as worker:
+                record = storage.maintain(names=[], apply=True, budget=0, target=0)["accounts"][0]
+            worker.assert_called_once()
+            row, = [row for row in record["candidates"] if row["category"] == "go-build"]
+            self.assertEqual(row["status"], "cleaned")
+            self.assertEqual(row["measurement_after"]["candidates"][0]["status"], "absent")
+
     def test_post_cleanup_inventory_failure_is_not_success(self):
         with tempfile.TemporaryDirectory() as directory:
             for relative, _, _ in storage.CACHES:
