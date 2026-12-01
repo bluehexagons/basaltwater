@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import basaltwater
 from lib import build_enrollment_cli, build_selection, build_setup, setup_common
-from lib.build_client import BuildHostConnectionError
+from lib.build_client import BuildHostConnectionError, BuildHostRemoteError, BuildSubmissionUnconfirmed
 from lib.build_delivery import ApplicationDeliveryReceipt, BuildDeliveryController, DeliveryReceipt
 from lib.build_protocol import request_digest
 from lib.build_selection import SSHEndpoint
@@ -239,6 +239,12 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
         self.assertEqual(load_setup_command(self.config.host).build_on, "BUILDS")
 
     def test_public_retry_after_failed_build_reuses_target_and_repins_sources(self):
+        self.exercise_delivery_retry(interrupted_submission=False)
+
+    def test_public_retry_after_unadmitted_submission_reuses_target(self):
+        self.exercise_delivery_retry(interrupted_submission=True)
+
+    def exercise_delivery_retry(self, *, interrupted_submission):
         cache = self.save_ordinary_profile()
         previous = cache.read_bytes()
         policy = self.root / "target-policy.json"
@@ -257,7 +263,10 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
             job = {key: identity[key] for key in ("request_id", "project", "source", "platform", "limits")}
             job.update(sequence=1, state="failed", reason="build_failed", cancel_requested=False,
                        created_at=1, expires_at=100, started_at=2, finished_at=3, artifact=None)
-            builder.submit.return_value = builder.status.return_value = job
+            if interrupted_submission:
+                builder.submit.side_effect = BuildSubmissionUnconfirmed(identity["request_id"], BuildHostRemoteError("rejected"))
+            else:
+                builder.submit.return_value = builder.status.return_value = job
             target.preflight.side_effect = lambda app: next(
                 {"application": app, "project": plan.request["project"], "platform": plan.request["platform"],
                  "limits": {}, "routes": [{key: item[key] for key in ("name", "type", "domain", "path")}
@@ -282,7 +291,10 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
         self.delivery.return_value.deliver.side_effect = build_failure
         with patch("lib.build_delivery._check_workspace_capacity"):
             self.assertEqual(basaltwater.run_setup_command(self.parser.parse_args(command)), 1)
-        self.assertIn("failure=build_failed", sys.stdout.getvalue())
+        if interrupted_submission:
+            self.assertIn("stopped (outcome unconfirmed, service code rejected)", sys.stdout.getvalue())
+        else:
+            self.assertIn("failure=build_failed", sys.stdout.getvalue())
         self.assertEqual(cache.read_bytes(), previous)
         self.assertEqual(self.apply.call_count, 1)
         target.stage.assert_not_called()
@@ -294,6 +306,16 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
         retry = self.parser.parse_args([*command, "--retry-build-setup"])
         ids = list(admissions)
         original_attempts = set(journal.parent.glob("*/prepared.json"))
+        probe = patch.object(build_setup, "require_unadmitted_request")
+        require_absence = probe.start()
+        self.addCleanup(probe.stop)
+        if interrupted_submission:
+            require_absence.side_effect = ValueError("Builder has retained input evidence")
+            self.assertEqual(basaltwater.run_setup_command(retry), 1)
+            self.assertIn("retained input evidence", sys.stdout.getvalue())
+            self.assertEqual(journal.read_bytes(), original_journal)
+            target.cancel.assert_not_called()
+            require_absence.side_effect = None
 
         target.status.side_effect = lambda op: dict(admissions[op])
         with patch.object(build_setup, "preflight_delivery_storage", side_effect=ValueError("Replacement storage shortfall")):
@@ -334,6 +356,11 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
         self.assertEqual(basaltwater.run_setup_command(retry), 0, sys.stdout.getvalue())
         self.assertEqual(self.apply.call_count, 2)  # One bootstrap, then one final profile.
         self.assertEqual([call.args[0] for call in target.cancel.call_args_list], ids)
+        if interrupted_submission:
+            self.assertEqual(require_absence.call_args.args[1], original[0].request["request_id"])
+            builder.status.assert_not_called()
+        else:
+            require_absence.assert_not_called()
         updated = self.delivery.return_value.deliver.call_args.args[0]
         self.assertEqual(updated[0].request["source"]["revision"], "3" * 40)
         self.assertNotEqual(updated[0].request["request_id"], original[0].request["request_id"])

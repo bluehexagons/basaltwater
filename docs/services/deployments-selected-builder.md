@@ -222,7 +222,9 @@ SSH capability/platform probes using existing trust. They never bootstrap,
 reserve, submit builds, stage, activate or save setup state. Storage preflight
 uses each application's maximum artifact bytes and entry count. It includes
 space for every bundle and live release plus the temporary copies needed for
-one application at a time. If a generated policy exceeds the target's
+one application at a time. The builder also needs logical headroom and input
+and job slots for every new request. [Terminal reservation settlement](build-systems.md#inspect-capacity-and-retain-evidence)
+reclaims unused logical charges while retaining the build payloads. If a generated policy exceeds the target's
 available storage, check the expected build outputs before lowering their
 limits with `--build-target-auto --build-limit artifact_bytes BYTES
 --build-limit artifact_entries COUNT --dry-run`. Each limit applies to every
@@ -260,12 +262,15 @@ journal and inspect the reported state before continuing.
 Fix the reported builder or project error, then add `--retry-build-setup` to
 the original `setup --build-on` command in the same controller workspace. Keep
 the original target, builder, and setup options. Basaltwater verifies the failed
-job and the target's recorded admissions, then cancels those admissions and pins
-the source selectors again. This can pick up a newer commit on the same branch.
+job and the target's recorded admissions. If delivery stopped during submission,
+the builder's administrative probe must confirm the original request has neither
+a retained input nor a job. Update the builder if it lacks this probe. Basaltwater
+checks the replacement sources and capacity before cancelling the previous
+admissions. Re-pinning can pick up a newer commit on the same branch.
 The retry uses the existing guest, enrollment and conversion state. If a
 cancellation reply is lost, rerun the command to verify its outcome and
-continue. An unfinished activation, a superseding admission or an unconfirmed
-build failure still requires inspection.
+continue. An unfinished activation, a superseding admission, or a submission
+with retained builder input or job evidence still requires inspection.
 
 Builder retention is separate from these controller workspaces and target
 releases. See [builder capacity and maintenance](build-systems.md#inspect-capacity-and-retain-evidence)

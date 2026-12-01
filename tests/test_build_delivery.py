@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lib.build_artifacts import MAGIC
-from lib.build_client import ArtifactPublicationUncertain, BuildHostClient, BuildSubmissionUnconfirmed
+from lib.build_client import ArtifactPublicationUncertain, BuildHostClient, BuildHostRemoteError, BuildSubmissionUnconfirmed
 from lib.build_delivery import BuildDeliveryController, DeliveryPlan, DeliveryRecoveryRequired, MAX_PLANS
 from lib.build_manifest import DEBIAN_PLATFORM
 from lib.build_protocol import DEFAULT_LIMITS, MAX_DESCRIPTOR_BYTES, encode_document, request_digest
@@ -269,6 +269,22 @@ class TestBuildDelivery(BuildDeliveryFixture, unittest.TestCase):
                          ("app2", self.plans[1].request["request_id"], "failed", "build_failed"))
         self.assertIn("Inspect this request's log on the builder", str(caught.exception))
         self.assertEqual(self.entries()[1]["build_state"], "failed")
+
+    def test_second_submission_refusal_reports_exact_step_and_keeps_intent(self) -> None:
+        def submit(request, source):
+            if request == self.plans[1].request:
+                remote = BuildHostRemoteError("rejected")
+                raise BuildSubmissionUnconfirmed(request["request_id"], remote) from remote
+            return self.submit(request, source)
+
+        self.builder.submit.side_effect = submit
+        with self.assertRaises(DeliveryRecoveryRequired) as caught:
+            self.controller.deliver(self.plans)
+        request = self.plans[1].request["request_id"]
+        self.assertEqual(str(caught.exception.__cause__), f"Builder submit for app2 (request {request}) "
+                         "stopped (outcome unconfirmed, service code rejected).")
+        self.assertEqual([entry["status"] for entry in self.entries()], ["staged", "submitting"])
+        self.assert_no_activation()
 
     def test_second_stage_failure_never_activates(self) -> None:
         def stage(**fields):

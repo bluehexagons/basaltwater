@@ -256,6 +256,23 @@ class BuildCapacityTests(unittest.TestCase):
         self.assert_unavailable_unchanged()
         self.assertTrue(all(not list(path.iterdir()) for path in self.roots.values()))
 
+    def test_pristine_inputs_with_an_established_job_ledger(self):
+        self.jobs.set_draining(False)
+        before = self.snapshot()
+        report = self.inspect()
+        self.assertEqual(report["inputs"]["byte_headroom"], self.config["max_bytes"])
+        self.assertEqual(report["inputs"]["retained_slots"], 0)
+        self.assertEqual(before, self.snapshot())
+
+    def test_request_observation_distinguishes_retained_and_absent(self):
+        self.admit()
+        before = self.snapshot()
+        for identifier, present in ((self.request["request_id"], True), ("b" * 32, False)):
+            report = build_capacity.inspect_build_capacity(self.config, request_id=identifier)
+            self.assertEqual(report["request"], {"request_id": identifier,
+                             "input_retained": present, "job_retained": present})
+        self.assertEqual(before, self.snapshot())
+
     def test_missing_ledger_witnesses_and_malformed_metadata_refuse(self):
         self.admit()
         paths = [self.roots["state"] / "jobs.json", self.roots["state"] / "jobs.json.lock",

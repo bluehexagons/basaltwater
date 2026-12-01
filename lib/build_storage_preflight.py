@@ -9,6 +9,7 @@ import os
 import shlex
 import subprocess
 
+from lib.build_inputs import BuildInputStore
 from lib.build_protocol import MAX_DESCRIPTOR_BYTES
 from lib.build_selection import SSHEndpoint
 from lib.maintenance_defaults import (
@@ -140,8 +141,73 @@ def check_observations(rows: object, requests: list[StorageRequest]) -> list[dic
     return result
 
 
+def _builder_root(endpoint: SSHEndpoint):
+    return nullcontext() if endpoint.enrolled_public_key is None else reuse_strict_root_connection(
+        endpoint.host, identity_file=endpoint.identity_file, known_hosts_path=endpoint.known_hosts_file,
+        port=endpoint.port, enrolled_public_key=endpoint.enrolled_public_key,
+    )
+
+
+def _read_builder_capacity(endpoint: SSHEndpoint, request_id: str | None = None) -> dict:
+    arguments = ["/usr/bin/python3", "-BI", "/opt/basaltwater/common/service_tools/build_host.py", "--inspect-capacity"]
+    if request_id is not None:
+        arguments.extend(("--request-id", request_id))
+    try:
+        command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments))
+        raw = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True).stdout
+        if len(raw) > 64 * 1024:
+            raise ValueError("Oversized capacity report")
+        report = json.loads(raw)
+        if not isinstance(report, dict) or type(report.get("schema")) is not int or report["schema"] != 1:
+            raise ValueError("Unsupported capacity report")
+        return report
+    except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
+        raise ValueError(
+            f"Could not inspect logical build admission on {endpoint.host}. "
+            "Check that the builder is running current Basaltwater and that its accounting is available."
+        ) from None
+
+
+def require_unadmitted_request(endpoint: SSHEndpoint, request_id: str) -> None:
+    """A rejected typed status alone cannot distinguish a missing job from other refusals."""
+    with _builder_root(endpoint), strict_ssh_transport(
+        endpoint.host, identity_file=endpoint.identity_file, known_hosts_path=endpoint.known_hosts_file,
+        port=endpoint.port,
+    ):
+        request = _read_builder_capacity(endpoint, request_id).get("request")
+    if (not isinstance(request, dict) or request.get("request_id") != request_id
+            or request.get("input_retained") is not False or request.get("job_retained") is not False):
+        raise ValueError("The builder did not confirm that the interrupted submission left no job or input record.")
+
+
+def _check_builder_capacity(endpoint: SSHEndpoint, report: dict, required_bytes: int, slots: int) -> None:
+    try:
+        inputs, jobs = report["inputs"], report["jobs"]
+        available = inputs["byte_headroom"]
+        input_slots, job_slots = inputs["slot_headroom"], jobs["record_headroom"]
+        draining = jobs["draining"]
+        if (any(type(value) is not int or value < 0 for value in (available, input_slots, job_slots))
+                or type(draining) is not bool):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise ValueError(f"Invalid logical build admission report from {endpoint.host}.") from None
+    if draining:
+        raise ValueError(f"Builder {endpoint.host} is draining and cannot admit new builds.")
+    if min(input_slots, job_slots) < slots:
+        raise ValueError(f"Builder {endpoint.host} needs {slots} new input and job records, but has "
+                         f"{input_slots} input slots and {job_slots} job slots available.")
+    if available < required_bytes:
+        raise ValueError(
+            f"Builder {endpoint.host} needs {format_bytes(required_bytes)} of logical admission headroom "
+            f"and has {format_bytes(available)}. Settle terminal build reservations on the builder "
+            "or increase its configured logical storage ceiling."
+        )
+    print(f"  Builder logical admission: {format_bytes(required_bytes)} needed, {format_bytes(available)} available. "
+          f"{slots} requests, {input_slots} input slots and {job_slots} job slots available.")
+
+
 def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, role: str = "",
-          setup_user: str = "") -> list[dict]:
+          setup_user: str = "", builder_admission: tuple[int, int] | None = None) -> list[dict]:
     if role not in {"", "host", "target"}:
         raise ValueError("Invalid storage role")
     if setup_user and (role != "target" or not validate_username(setup_user)):
@@ -153,13 +219,8 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
             raise ValueError("Invalid storage admission request")
     paths = list(dict.fromkeys(request.path for request in requests))
     # The target is already under the controller's reused root connection.
-    builder_root = (
-        reuse_strict_root_connection(
-            endpoint.host, identity_file=endpoint.identity_file,
-            known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
-            enrolled_public_key=endpoint.enrolled_public_key,
-        ) if role == "host" and endpoint.enrolled_public_key is not None else nullcontext()
-    )
+    builder_root = _builder_root(endpoint) if role == "host" else nullcontext()
+    capacity = None
     try:
         with builder_root, strict_ssh_transport(
             endpoint.host, identity_file=endpoint.identity_file,
@@ -170,6 +231,8 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
                 arguments.append(setup_user)
             command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments))
             response = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
+            if builder_admission is not None:
+                capacity = _read_builder_capacity(endpoint)
     except subprocess.TimeoutExpired:
         raise ValueError(f"Storage preflight for {phase} timed out on {endpoint.host}.") from None
     except (subprocess.CalledProcessError, OSError):
@@ -214,6 +277,8 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
                 "--build-limit artifact_entries COUNT --dry-run."
             )
         raise ValueError(f"Insufficient storage during {phase}. " + ". ".join(shortfalls) + ". " + guidance)
+    if capacity is not None:
+        _check_builder_capacity(endpoint, capacity, *builder_admission)
     return rows
 
 
@@ -236,6 +301,7 @@ def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
                                              for name in ("inputs", "scratch", "artifacts", "logs", "state")]
     packaging = 0
     max_entries = 0
+    logical_bytes = 0
     for index, plan in enumerate(plans):
         limits = plan.request["limits"]
         size = limits["artifact_bytes"]
@@ -255,7 +321,9 @@ def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
                        StorageRequest(parent, tree, entries, ("release", index)),
                        StorageRequest(target_base + "verify", tree, entries, ("release", index),
                                       reuse_on_mount_of=parent, free_floor=SETUP_FREE_MINIMUM)))
-        inputs.bytes += os.stat(plan.source_path).st_size
+        source_size = os.stat(plan.source_path).st_size
+        inputs.bytes += source_size
+        logical_bytes += BuildInputStore._reservation(source_size, plan.request)
         inputs.inodes += 16
         artifacts.bytes += size + MAX_DESCRIPTOR_BYTES
         logs.bytes += limits["log_bytes"]
@@ -271,4 +339,5 @@ def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
     target.append(StorageRequest(temporary.path, temporary.bytes, temporary.inodes, inode_floor=INODE_RESERVE))
     builder = [inputs, scratch, artifacts, logs, state, temporary]
     return {"target": probe(endpoint, target, phase="target delivery", role="target", setup_user=config.username),
-            "builder": probe(selected.endpoint, builder, phase="builder admission", role="host")}
+            "builder": probe(selected.endpoint, builder, phase="builder admission", role="host",
+                             builder_admission=(logical_bytes, len(plans)))}

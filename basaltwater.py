@@ -385,7 +385,7 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
     )
     build_recovery.add_argument(
         "--retry-build-setup", action="store_true",
-        help="Retry a retained --build-on setup after a confirmed build failure before activation",
+        help="Retry a retained --build-on setup after a confirmed failed build or unadmitted submission before activation",
     )
     
     # Patch subcommand

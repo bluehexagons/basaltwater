@@ -171,12 +171,14 @@ operation ID and records the resumed bootstrap in its phase history. Delivery
 uses the retained plans and keys. A journal which reached delivery or profile
 application cannot resume bootstrap.
 
-`setup --retry-build-setup` handles a verified failed build before activation.
+`setup --retry-build-setup` handles a verified failed build or unadmitted
+submission before activation.
 Under the same controller locks it validates the retained profile, source
 identities and delivery journal. It checks the failed request on the selected
-builder and verifies every recorded target admission before cancelling any.
+builder or checks for absence of both the job and the input via pinned root
+SSH. It verifies every recorded target admission before cancelling any.
 The controller pins the replacement sources and completes their preflight
-before cancellation. If either preflight or cancellation fails, the existing
+for physical space and builder logical capacity before cancellation. If either preflight or cancellation fails, the existing
 setup marker still identifies the previous delivery.
 Cancellation accepts already cancelled admissions so a lost reply can be
 checked on a subsequent retry. The target must have existing enrollment and

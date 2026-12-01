@@ -20,15 +20,17 @@ import uuid
 
 from lib.atomic_io import write_json_atomic
 from lib.build_client import BuildHostClient, BuildHostConnectionError, _open_private_directory
-from lib.build_delivery import BuildDeliveryController, DeliveryRecoveryRequired, MAX_PLANS, _check_workspace_capacity
+from lib.build_delivery import (
+    BuildDeliveryController, DeliveryRecoveryRequired, DeliveryStepError, MAX_PLANS, _check_workspace_capacity,
+)
 from lib.build_protocol import encode_document
 from lib.build_selection import SSHEndpoint, resolve_saved_builder, resolve_target_endpoint
 from lib.build_setup_plan import prepare_delivery_plan
 from lib.build_setup_routes import preflight_conversion_routes
 from lib.build_setup_history import count_retained_attempts, record_setup_success
-from lib.build_setup_recovery import load_bootstrap_attempt, load_failed_delivery
+from lib.build_setup_recovery import load_bootstrap_attempt, load_retryable_delivery
 from lib.build_setup_state import BuildSetupRecoveryRequired, build_setup_journal_path, require_no_pending_build_setup
-from lib.build_storage_preflight import preflight_delivery_storage
+from lib.build_storage_preflight import preflight_delivery_storage, require_unadmitted_request
 from lib.build_target_client import BuildTargetClient, TargetConnectionError
 from lib.build_target_policy import authorize_target_deployment
 from lib.build_target_routing import routing_for_config
@@ -379,14 +381,17 @@ def _prepared_attempt(config: SetupConfig, attempt: str, capabilities: object,
         raise
 
 
-def _cancel_failed_delivery(applications: list[dict[str, Any]], builder: BuildHostClient,
-                            target: BuildTargetClient) -> None:
-    """Verify the failed job and confirm cancellation before allowing a new delivery."""
-    failed = next(item for item in applications if item["local_status"] == "building")
-    job = builder.status(failed["request_id"])
-    if (job["state"] != "failed" or job["reason"] != "build_failed"
-            or any(job[key] != failed[key] for key in ("request_id", "project", "source"))):
-        raise ValueError("The builder did not confirm the recorded failed job.")
+def _cancel_interrupted_delivery(applications: list[dict[str, Any]], builder: BuildHostClient,
+                                 target: BuildTargetClient, builder_endpoint: SSHEndpoint) -> None:
+    """Confirm the builder outcome and cancel admissions before replacing IDs."""
+    interrupted = next(item for item in applications if item["local_status"] in {"building", "submitting"})
+    if interrupted["local_status"] == "submitting":
+        require_unadmitted_request(builder_endpoint, interrupted["request_id"])
+    else:
+        job = builder.status(interrupted["request_id"])
+        if (job["state"] != "failed" or job["reason"] != "build_failed"
+                or any(job[key] != interrupted[key] for key in ("request_id", "project", "source"))):
+            raise ValueError("The builder did not confirm the recorded failed job.")
 
     def verify(entry: dict[str, Any], admission: dict[str, Any]) -> None:
         if (any(admission[key] != entry[key] for key in (
@@ -512,7 +517,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                 if retry_delivery:
                     if operation is None:
                         raise ValueError("No unfinished build setup was found.")
-                    applications = load_failed_delivery(
+                    applications = load_retryable_delivery(
                         journal, operation, builder=selected.config.host, profile_sha256=profile_sha256,
                     )
                 attempt = os.path.join(host_root, uuid.uuid4().hex)
@@ -526,7 +531,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     if retry_delivery:
                         # The old attempt stays authoritative until the replacement
                         # passes preflight and cancellation has been confirmed.
-                        _cancel_failed_delivery(applications, builder, target)
+                        _cancel_interrupted_delivery(applications, builder, target, selected.endpoint)
                 if retry_delivery:
                     operation = store.transition(
                         operation.operation_id, "delivering", context=context, expected_record=operation,
@@ -574,8 +579,8 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
             except BaseException as error:
                 # Never copy exception text: it can include credentials, source
                 # commands or remote output. Preserve a bounded diagnostic code.
-                connection_error = error.__cause__ if isinstance(error, DeliveryRecoveryRequired) else error
-                ssh_failed = isinstance(connection_error, (BuildHostConnectionError, TargetConnectionError, SSHControlError))
+                diagnostic = error.__cause__ if isinstance(error, DeliveryRecoveryRequired) else error
+                ssh_failed = isinstance(diagnostic, (BuildHostConnectionError, TargetConnectionError, SSHControlError))
                 build_failure = error.build_failure if isinstance(error, DeliveryRecoveryRequired) else None
                 failure = ("storage_exhausted" if isinstance(error, OSError) and error.errno == 28
                            else "interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit))
@@ -591,8 +596,8 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     store.transition(operation.operation_id, "recovery_required", status="recovery_required", context=context)
                 except BaseException:
                     pass
-                if ssh_failed:
-                    print(f"  {connection_error}")
+                if ssh_failed or isinstance(diagnostic, DeliveryStepError):
+                    print(f"  {diagnostic}")
                 if build_failure is not None:
                     print(f"  {build_failure}")
                     print(f"  On the builder ({selected.config.host}), inspect the log with")

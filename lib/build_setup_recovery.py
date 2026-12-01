@@ -421,9 +421,9 @@ def _inspect(evidence: _Evidence, journal_path: object, *,
             "applications": apps}
 
 
-def load_failed_delivery(journal: str, operation: OperationRecord, *,
-                         builder: str, profile_sha256: str) -> list[dict[str, Any]]:
-    """Identify a recorded failed build while the caller owns the setup lock."""
+def load_retryable_delivery(journal: str, operation: OperationRecord, *,
+                            builder: str, profile_sha256: str) -> list[dict[str, Any]]:
+    """Identify a failed build or interrupted submit before any activation."""
     with ExitStack() as stack:
         evidence = _Evidence(stack)
         report = _inspect(evidence, journal, owned_setup=operation)
@@ -431,12 +431,14 @@ def load_failed_delivery(journal: str, operation: OperationRecord, *,
                 or operation.context["profile_sha256"] != profile_sha256):
             raise ValueError("Build setup retry requires the original setup configuration and saved builder.")
         applications = report["applications"]
+        interrupted = [item for item in applications if item["local_status"] not in {"staged", "reserved"}]
         if (setup_history(operation) != ("bootstrapping", "delivering", "recovery_required")
                 or report["delivery"]["status"] != "recovery_required"
-                or not all(item["local_status"] in {"staged", "building", "reserved"} for item in applications)
-                or sum(item["local_status"] == "building" and item["build_state"] == "failed"
-                       for item in applications) != 1):
-            raise ValueError("Build setup retry requires a recorded failed build before any activation.")
+                or len(interrupted) != 1
+                or (interrupted[0]["local_status"] != "submitting"
+                    and (interrupted[0]["local_status"], interrupted[0]["build_state"]) != ("building", "failed"))):
+            raise ValueError("Build setup retry requires a recorded failed build or interrupted submission "
+                             "before any activation.")
         evidence.verify()
     return applications
 

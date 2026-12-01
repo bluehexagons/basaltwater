@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import hashlib
 import os
+import re
 from typing import Any
 
 from lib.build_inputs import (
@@ -58,7 +59,12 @@ def _filesystem_observations(directories: dict[str, int]) -> list[dict[str, Any]
     return list(groups.values())
 
 
-def inspect_build_capacity(config: Mapping[str, Any]) -> dict[str, Any]:
+def _empty_directory(descriptor: int) -> bool:
+    with os.scandir(descriptor) as entries:
+        return next(entries, None) is None
+
+
+def inspect_build_capacity(config: Mapping[str, Any], *, request_id: str | None = None) -> dict[str, Any]:
     """Return a detached bounded report from trusted ``load_config()`` output.
 
     Only ``roots``, ``max_records`` and ``max_bytes`` are consumed; the mapping
@@ -67,19 +73,24 @@ def inspect_build_capacity(config: Mapping[str, Any]) -> dict[str, Any]:
     reads bypass initialization, expiry, settlement durability repair and saves.
     Invalid/missing/ambiguous evidence raises a fixed safe error. Filesystem
     observation failure is reported separately. No payload is opened or hashed.
+    An empty input root with an established empty job ledger is pristine; a
+    concurrent first admission invalidates the observation. An optional request
+    ID reports whether the input and job ledgers contain that identity.
     This is an observation of persisted charges, never an admission decision,
     physical reservation, payload verification or durability acknowledgement.
     """
     _require_root()
     try:
-        return _inspect(config)
+        if request_id is not None and re.fullmatch(r"[0-9a-f]{32}", request_id) is None:
+            raise ValueError("Invalid build request ID")
+        return _inspect(config, request_id)
     except RuntimeError:
         raise RuntimeError("Build capacity accounting is busy") from None
     except (OSError, ValueError, KeyError, TypeError):
         raise ValueError("Build capacity evidence is unavailable or inconsistent") from None
 
 
-def _inspect(config: Mapping[str, Any]) -> dict[str, Any]:
+def _inspect(config: Mapping[str, Any], request_id: str | None) -> dict[str, Any]:
     roots = config["roots"]
     if not isinstance(roots, Mapping) or set(roots) != set(_ROOTS):
         raise ValueError("Invalid capacity roots")
@@ -98,7 +109,9 @@ def _inspect(config: Mapping[str, Any]) -> dict[str, Any]:
         inputs = BuildInputStore(roots["inputs"], max_records=config["max_records"],
                                  max_bytes=config["max_bytes"])
         jobs = BuildJobStore(os.path.join(roots["state"], "jobs.json"))
-        with inputs.capacity_snapshot() as (intents, charged, metadata_bytes):
+        pristine = _empty_directory(directories["inputs"])
+        snapshot = nullcontext(({}, 0, 0)) if pristine else inputs.capacity_snapshot()
+        with snapshot as (intents, charged, metadata_bytes):
             state, job_bytes = jobs.capacity_snapshot()
             records = state["jobs"]
             if set(records) - set(intents):
@@ -169,11 +182,16 @@ def _inspect(config: Mapping[str, Any]) -> dict[str, Any]:
                     "report_is_not_a_reservation_or_readiness_decision",
                 ],
             }
+            if request_id is not None:
+                report["request"] = {"request_id": request_id, "input_retained": request_id in intents,
+                                     "job_retained": request_id in records}
             # Re-open protected paths to detect replacement of any configured
             # root, including those independently opened by the store readers.
             for name in _ROOTS:
                 with _private_root(roots[name]) as fd:
                     if (os.fstat(fd).st_dev, os.fstat(fd).st_ino) != identities[name]:
                         raise ValueError("Build root changed during capacity inspection")
+            if pristine and not _empty_directory(directories["inputs"]):
+                raise RuntimeError("First build input admission began during inspection")
             encode_document(report, maximum=MAX_REPORT_BYTES)
             return report

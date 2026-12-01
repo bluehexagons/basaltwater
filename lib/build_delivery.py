@@ -13,8 +13,13 @@ from typing import Any
 
 from lib.build_artifacts import unpack_artifact
 from lib.build_client import (
+    BuildClientError,
     BuildHostClient,
     BuildHostConnectionError,
+    BuildHostProtocolError,
+    BuildHostRemoteError,
+    BuildHostTransportError,
+    BuildSubmissionUnconfirmed,
     _absolute_path,
     _file_identity,
     _open_private_directory,
@@ -24,7 +29,10 @@ from lib.build_client import (
 from lib.build_manifest import DEBIAN_PLATFORM
 from lib.build_protocol import MAX_DESCRIPTOR_BYTES, encode_document, request_digest
 from lib.build_source import MAX_SNAPSHOT_BYTES
-from lib.build_target_client import BuildTargetClient, TargetConnectionError, _acknowledgement, _admission
+from lib.build_target_client import (
+    BuildTargetClient, TargetConnectionError, TargetOperationUnconfirmed, TargetProtocolError,
+    TargetRemoteError, TargetTransportError, _acknowledgement, _admission,
+)
 from lib.build_target_service import MAX_HEADER_LINE_BYTES, _parse_header
 from lib.operation_state import OperationStateError, OperationStateStore
 
@@ -79,6 +87,29 @@ class BuildFailure:
 
     def __str__(self) -> str:
         return f"Builder reported {self.state} ({self.reason}) for {self.application} (request {self.request_id})."
+
+
+class DeliveryStepError(RuntimeError):
+    """A typed endpoint failure with only fixed codes and validated identities."""
+
+    def __init__(self, endpoint: str, method: str, plan: DeliveryPlan | None, error: BuildClientError) -> None:
+        code = None
+        if isinstance(error, (BuildSubmissionUnconfirmed, TargetOperationUnconfirmed)):
+            code = error.error_code
+            outcome = "outcome unconfirmed"
+        elif isinstance(error, (BuildHostRemoteError, TargetRemoteError)):
+            code = error.code
+            outcome = "service refused the operation"
+        elif isinstance(error, (BuildHostProtocolError, TargetProtocolError)):
+            outcome = "invalid or incomplete reply"
+        elif isinstance(error, (BuildHostTransportError, TargetTransportError)):
+            outcome = "SSH transport failed"
+        else:
+            outcome = "client operation failed"
+        if code in ("rejected", "unavailable"):
+            outcome += f", service code {code}"
+        identity = f" for {plan.deployment['application']} (request {plan.request['request_id']})" if plan else ""
+        super().__init__(f"{endpoint} {method}{identity} stopped ({outcome}).")
 
 
 class DeliveryRecoveryRequired(RuntimeError):
@@ -223,6 +254,7 @@ class BuildDeliveryController:
         is deliberately no resume, cancellation, fallback or recovery API.
         """
         deadline = self.clock() + self.timeout_seconds
+        active_plan = None
 
         def remaining() -> float:
             value = deadline - self.clock()
@@ -236,11 +268,16 @@ class BuildDeliveryController:
         def invoke(client: BuildHostClient | BuildTargetClient, method: str,
                    *args: Any, **kwargs: Any) -> Any:
             # Both concrete clients use this finite per-call transport bound.
+            target_call = client is self.target
             transport = client._transport if isinstance(client, BuildTargetClient) else client
             original = transport.timeout
             transport.timeout = min(original, remaining())
             try:
                 return getattr(client, method)(*args, **kwargs)
+            except (BuildHostConnectionError, TargetConnectionError):
+                raise
+            except BuildClientError as error:
+                raise DeliveryStepError("Target" if target_call else "Builder", method, active_plan, error) from None
             finally:
                 transport.timeout = original
 
@@ -272,6 +309,7 @@ class BuildDeliveryController:
                 # every grant/tool check finishes before the first mutation.
                 capabilities = invoke(self.builder, "capabilities")
                 for plan in selected:
+                    active_plan = plan
                     self._preflight(plan, capabilities,
                                     invoke(self.target, "preflight", plan.deployment["application"]))
                 context: dict[str, Any] = {"schema": 1, "applications": [
@@ -295,6 +333,7 @@ class BuildDeliveryController:
                 build_failure = None
                 try:
                     for plan, entry in zip(selected, context["applications"]):
+                        active_plan = plan
                         save(entry, "reserving")
                         admission = invoke(self.target, "reserve", **self._reservation(plan))
                         # Save the returned recovery IDs before any further call.
@@ -303,6 +342,7 @@ class BuildDeliveryController:
                         save(entry, "reserved")
                         self._current(plan, entry, admission)
                     for plan, entry in zip(selected, context["applications"]):
+                        active_plan = plan
                         save(entry, "submitting")
                         job = invoke(self.builder, "submit", plan.request, plan.source_path)
                         while True:
@@ -353,9 +393,11 @@ class BuildDeliveryController:
                     # Refresh ALL admissions after the last stage and immediately
                     # before the activation loop. The target still checks under lock.
                     for plan, entry in zip(selected, context["applications"]):
+                        active_plan = plan
                         admission = invoke(self.target, "status", entry["operation_id"])
                         self._current(plan, entry, admission)
                     for plan, entry in zip(selected, context["applications"]):
+                        active_plan = plan
                         save(entry, "activating")
                         acknowledgement = invoke(self.target, "activate", **self._mutation(plan, entry))
                         entry["activation_receipt"] = _acknowledgement(
@@ -388,7 +430,9 @@ class BuildDeliveryController:
                                          status="recovery_required", context=context)
                     except (Exception, KeyboardInterrupt):
                         pass
-                    cause = error if isinstance(error, (BuildHostConnectionError, TargetConnectionError)) else None
+                    cause = error if isinstance(error, (
+                        BuildHostConnectionError, TargetConnectionError, DeliveryStepError,
+                    )) else None
                     raise DeliveryRecoveryRequired(self.journal_path, build_failure=build_failure) from cause
         finally:
             os.close(root)

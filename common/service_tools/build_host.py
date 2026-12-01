@@ -323,6 +323,7 @@ def main(argv: list[str] | None = None) -> int:
     modes.add_argument("--prune-terminal", metavar="ID")
     modes.add_argument("--release-bundle", metavar="ID")
     parser.add_argument("--expected-revision", metavar="DIGEST")
+    parser.add_argument("--request-id", metavar="ID")
     parser.add_argument("--prune-kind", action="append", choices=("source", "log"))
     parser.add_argument("--principal")
     parser.add_argument("--once", action="store_true")
@@ -346,6 +347,7 @@ def main(argv: list[str] | None = None) -> int:
                                                            or args.prune_terminal is not None
                                                            or args.release_bundle is not None)
                 or args.prune_kind is not None and args.prune_terminal is None
+                or args.request_id is not None and not args.inspect_capacity
                 or maintenance and (args.principal is not None or args.once
                                     or "SSH_ORIGINAL_COMMAND" in os.environ)):
             # An administrator's normal root/sudo shell may be reached over
@@ -362,7 +364,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.inspect_capacity:
             from lib.build_capacity import inspect_build_capacity
 
-            result = inspect_build_capacity(config)
+            options = {} if args.request_id is None else {"request_id": args.request_id}
+            result = inspect_build_capacity(config, **options)
             print(json.dumps(result, sort_keys=True, separators=(",", ":")))
         elif maintenance:
             options = ({"prune_kinds": tuple(args.prune_kind or ("source", "log"))}

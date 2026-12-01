@@ -11,9 +11,11 @@ import unittest
 from unittest.mock import patch
 
 from lib.build_enrollment import DEFAULT_POLICY_LIMITS
+from lib.build_protocol import MAX_DESCRIPTOR_BYTES
 from lib.build_selection import SSHEndpoint
 from lib.build_storage_preflight import (
     INODE_RESERVE, RESERVE, SETUP_FREE_MINIMUM, StorageRequest, check_observations, preflight_delivery_storage, probe,
+    require_unadmitted_request,
 )
 
 
@@ -102,6 +104,7 @@ class StoragePreflightTests(unittest.TestCase):
         self.assertEqual(target.kwargs["role"], "target")
         self.assertEqual(target.kwargs["setup_user"], "deploy")
         self.assertEqual(builder.kwargs["role"], "host")
+        self.assertEqual(builder.kwargs["builder_admission"], (2 * (700 + 5000 + 1024 + 200 + MAX_DESCRIPTOR_BYTES + 1024), 2))
         requests = {request.path: request for request in builder.args[1]}
         self.assertEqual(requests["/var/lib/basaltwater/build-host/inputs"].bytes, 1400)
         self.assertEqual(requests["/var/lib/basaltwater/build-host/scratch"].bytes, 5000)
@@ -121,7 +124,7 @@ class StoragePreflightTests(unittest.TestCase):
         self.assertEqual(release_fs["required_bytes"], SETUP_FREE_MINIMUM + 2 * app_tree)
 
     def test_six_apps_count_retained_trees_and_largest_refresh_on_shared_mount(self):
-        def observe(_endpoint, requests, *, phase, role, setup_user=""):
+        def observe(_endpoint, requests, *, phase, role, setup_user="", builder_admission=None):
             if role == "host":
                 return []
             rows = [dict(self.row(path, free=6 * 1024**3), free_inodes=10**6)
@@ -191,3 +194,32 @@ class StoragePreflightTests(unittest.TestCase):
         reuse.assert_called_once_with(endpoint.host, identity_file=endpoint.identity_file,
                                       known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
                                       enrolled_public_key=endpoint.enrolled_public_key)
+
+    def test_builder_logical_shortfall_blocks_even_with_physical_space(self):
+        endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")
+        paths = [StorageRequest("/var/lib/store")]
+        physical = SimpleNamespace(stdout=json.dumps([self.row(paths[0].path)]).encode())
+        capacity = {"schema": 1, "inputs": {"byte_headroom": 969 * 1024**2, "slot_headroom": 113},
+                    "jobs": {"record_headroom": 4081, "draining": False}}
+        with patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+            physical, SimpleNamespace(stdout=json.dumps(capacity).encode()),
+        ]) as run:
+            with self.assertRaisesRegex(ValueError, "needs 24.00 GB of logical admission headroom"):
+                probe(endpoint, paths, phase="builder admission", role="host", builder_admission=(24 * 1024**3, 6))
+        self.assertIn("--inspect-capacity", run.call_args.args[0][-1])
+
+    def test_admin_probe_requires_both_absences_for_the_exact_request(self):
+        endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")
+        request_id = "a" * 32
+        empty = {"request_id": request_id, "input_retained": False, "job_retained": False}
+        for request, may_retry in ((empty, True), (empty | {"input_retained": True}, False),
+                                   (empty | {"job_retained": True}, False), ({}, False),
+                                   (empty | {"request_id": "b" * 32}, False)):
+            with self.subTest(request=request), patch("lib.build_storage_preflight.subprocess.run", return_value=
+                    SimpleNamespace(stdout=json.dumps({"schema": 1, "request": request}).encode())) as run:
+                if may_retry:
+                    require_unadmitted_request(endpoint, request_id)
+                else:
+                    with self.assertRaisesRegex(ValueError, "no job or input record"):
+                        require_unadmitted_request(endpoint, request_id)
+                self.assertIn(f"--request-id {request_id}", run.call_args.args[0][-1])
