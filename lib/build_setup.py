@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from contextlib import ExitStack
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 import copy
 from dataclasses import asdict
 import hashlib
@@ -335,9 +335,10 @@ def _conversion_inventory(config: SetupConfig, plans: list[Any]) -> dict[str, An
     return result
 
 
-def _prepare_attempt(config: SetupConfig, attempt: str, capabilities: object,
-                     selected: Any, endpoint: SSHEndpoint) -> tuple[list[Any], dict[str, Any]]:
-    """Dispose only preparation known to precede any mutating remote intent."""
+@contextmanager
+def _prepared_attempt(config: SetupConfig, attempt: str, capabilities: object,
+                      selected: Any, endpoint: SSHEndpoint) -> Iterator[tuple[list[Any], str]]:
+    """Prepare replacement inputs and dispose them if they cannot be submitted."""
     from lib.agent_storage_inventory import _mounts
     from lib.build_setup_sources import SourceCleanupUncertain
 
@@ -356,9 +357,9 @@ def _prepare_attempt(config: SetupConfig, attempt: str, capabilities: object,
         write_json_atomic(os.path.join(attempt, "storage.json"), storage, mode=0o600)
         write_json_atomic(os.path.join(attempt, "conversion.json"), inventory, mode=0o600)
         prepared = {"schema": 1, "plans": [asdict(plan) for plan in plans]}
-        encode_document(prepared, maximum=MAX_PREPARED_BYTES)
+        prepared_sha256 = hashlib.sha256(encode_document(prepared, maximum=MAX_PREPARED_BYTES)).hexdigest()
         write_json_atomic(os.path.join(attempt, "prepared.json"), prepared, mode=0o600)
-        return plans, prepared
+        yield plans, prepared_sha256
     except SourceCleanupUncertain:
         # A source process group may still own files. Never infer safety from
         # age, process snapshots, or the absence of a remote setup guard.
@@ -514,15 +515,18 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     applications = load_failed_delivery(
                         journal, operation, builder=selected.config.host, profile_sha256=profile_sha256,
                     )
-                    _cancel_failed_delivery(applications, builder, target)
                 attempt = os.path.join(host_root, uuid.uuid4().hex)
                 _private_directory(attempt)
-                plans, prepared = _prepare_attempt(config, attempt, capabilities, selected, endpoint)
-                context = {
-                    "schema": 1, "attempt": attempt, "host": config.host,
-                    "builder": selected.config.host, "profile_sha256": profile_sha256,
-                    "prepared_sha256": hashlib.sha256(encode_document(prepared, maximum=MAX_PREPARED_BYTES)).hexdigest(),
-                }
+                with _prepared_attempt(config, attempt, capabilities, selected, endpoint) as (plans, prepared_sha256):
+                    context = {
+                        "schema": 1, "attempt": attempt, "host": config.host,
+                        "builder": selected.config.host, "profile_sha256": profile_sha256,
+                        "prepared_sha256": prepared_sha256,
+                    }
+                    if retry_delivery:
+                        # The old attempt stays authoritative until the replacement
+                        # passes preflight and cancellation has been confirmed.
+                        _cancel_failed_delivery(applications, builder, target)
                 if retry_delivery:
                     operation = store.transition(
                         operation.operation_id, "delivering", context=context, expected_record=operation,

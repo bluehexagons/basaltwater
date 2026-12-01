@@ -88,11 +88,12 @@ not CI steps. CI-only manifests cannot be deployed.
 The target grant must match the complete component route and runtime map; its
 project selects the builder grant.
 
-All manifests, source identities, application grants, tools, limits and aggregate
-retained artifact storage are checked before target bootstrap. Dry runs prepare
-sources in a disposable private directory under the configured controller
-workspace and perform read-only SSH probes; they
-never enroll, reserve, build, stage, activate or save setup state.
+Before target bootstrap, the controller checks manifests, source identities,
+application grants, tool availability, limits and aggregate retained artifact
+storage. The supervised builder checks project-specific Node pins, engines and
+package managers when it starts each build. Dry runs prepare sources in a
+disposable private directory under the configured controller workspace and
+perform read-only SSH probes.
 The target probes check the saved Cloudflare tunnel selection and credentials
 file availability, and refuse an unfinished Nginx transaction or a same-named
 unmanaged site before delivery. For a source-built profile, they compare the
@@ -174,6 +175,9 @@ application cannot resume bootstrap.
 Under the same controller locks it validates the retained profile, source
 identities and delivery journal. It checks the failed request on the selected
 builder and verifies every recorded target admission before cancelling any.
+The controller pins the replacement sources and completes their preflight
+before cancellation. If either preflight or cancellation fails, the existing
+setup marker still identifies the previous delivery.
 Cancellation accepts already cancelled admissions so a lost reply can be
 checked on a subsequent retry. The target must have existing enrollment and
 conversion state, matching serving policy, and no unfinished setup or

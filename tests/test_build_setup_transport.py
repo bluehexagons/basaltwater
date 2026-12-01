@@ -293,6 +293,16 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
         original_journal = journal.read_bytes()
         retry = self.parser.parse_args([*command, "--retry-build-setup"])
         ids = list(admissions)
+        original_attempts = set(journal.parent.glob("*/prepared.json"))
+
+        target.status.side_effect = lambda op: dict(admissions[op])
+        with patch.object(build_setup, "preflight_delivery_storage", side_effect=ValueError("Replacement storage shortfall")):
+            self.assertEqual(basaltwater.run_setup_command(retry), 1)
+        self.assertIn("Replacement storage shortfall", sys.stdout.getvalue())
+        target.cancel.assert_not_called()
+        self.assertEqual(journal.read_bytes(), original_journal)
+        self.assertEqual(set(journal.parent.glob("*/prepared.json")), original_attempts)
+
         # Refuse before cancelling anything if even one admission could have activated.
         target.status.side_effect = lambda op: dict(admissions[op]) | (
             {"state": "completed"} if op == ids[-1] else {})
@@ -312,6 +322,7 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
         self.assertEqual(basaltwater.run_setup_command(retry), 1)
         self.assertEqual(journal.read_bytes(), original_journal)
         self.assertEqual(cache.read_bytes(), previous)
+        self.assertEqual(set(journal.parent.glob("*/prepared.json")), original_attempts)
 
         def new_sources(specs, destination):
             prepared = self.prepare_sources(specs, destination)
