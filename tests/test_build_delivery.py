@@ -18,7 +18,7 @@ from lib.build_client import ArtifactPublicationUncertain, BuildHostClient, Buil
 from lib.build_delivery import BuildDeliveryController, DeliveryPlan, DeliveryRecoveryRequired, MAX_PLANS
 from lib.build_manifest import DEBIAN_PLATFORM
 from lib.build_protocol import DEFAULT_LIMITS, MAX_DESCRIPTOR_BYTES, encode_document, request_digest
-from lib.build_target_client import BuildTargetClient, TargetOperationUnconfirmed
+from lib.build_target_client import BuildTargetClient, TargetConnectionError, TargetOperationUnconfirmed
 from lib.operation_state import OperationStateStore
 
 
@@ -456,6 +456,15 @@ class TestBuildDelivery(BuildDeliveryFixture, unittest.TestCase):
                     getattr(client, action).side_effect = original
         self.target.cancel.assert_not_called()
         self.builder.cancel.assert_not_called()
+
+    def test_connection_failure_preserves_diagnostic_and_retained_intent(self) -> None:
+        failure = TargetConnectionError("The SSH connection to bw-target-fixed@target.example closed during setup")
+        self.target.reserve.side_effect = failure
+        with self.assertRaises(DeliveryRecoveryRequired) as caught:
+            self.controller.deliver(self.plans)
+        self.assertIs(caught.exception.__cause__, failure)
+        self.assertEqual(self.entries()[0]["status"], "reserving")
+        self.builder.submit.assert_not_called()
 
     def test_polling_survives_many_short_calls_and_restores_client_timeouts(self) -> None:
         self.controller.timeout_seconds = 100

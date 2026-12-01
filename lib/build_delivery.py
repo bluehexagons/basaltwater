@@ -14,6 +14,7 @@ from typing import Any
 from lib.build_artifacts import unpack_artifact
 from lib.build_client import (
     BuildHostClient,
+    BuildHostConnectionError,
     _absolute_path,
     _file_identity,
     _open_private_directory,
@@ -23,7 +24,7 @@ from lib.build_client import (
 from lib.build_manifest import DEBIAN_PLATFORM
 from lib.build_protocol import MAX_DESCRIPTOR_BYTES, encode_document, request_digest
 from lib.build_source import MAX_SNAPSHOT_BYTES
-from lib.build_target_client import BuildTargetClient, _acknowledgement, _admission
+from lib.build_target_client import BuildTargetClient, TargetConnectionError, _acknowledgement, _admission
 from lib.build_target_service import MAX_HEADER_LINE_BYTES, _parse_header
 from lib.operation_state import OperationStateError, OperationStateStore
 
@@ -359,7 +360,7 @@ class BuildDeliveryController:
                             "artifact_sha256", "artifact_size",
                         )
                     }) for entry in context["applications"]), os.path.join(self.workspace, receipt_name))
-                except (Exception, KeyboardInterrupt):
+                except (Exception, KeyboardInterrupt) as error:
                     # Never mask uncertainty with a second remote mutation. If
                     # even this update fails, the preceding durable phase guards it.
                     try:
@@ -367,7 +368,8 @@ class BuildDeliveryController:
                                          status="recovery_required", context=context)
                     except (Exception, KeyboardInterrupt):
                         pass
-                    raise DeliveryRecoveryRequired(self.journal_path) from None
+                    cause = error if isinstance(error, (BuildHostConnectionError, TargetConnectionError)) else None
+                    raise DeliveryRecoveryRequired(self.journal_path) from cause
         finally:
             os.close(root)
 

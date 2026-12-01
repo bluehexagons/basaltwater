@@ -137,9 +137,9 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
             self.assertEqual(cache.read_bytes(), previous)
             raise ValueError("Cannot validate target preflight")
 
-        with patch.object(build_setup, "_preflight_target", side_effect=refuse), \
-             self.assertRaisesRegex(ValueError, "Cannot validate target preflight"):
-            basaltwater.run_setup_command(args)
+        with patch.object(build_setup, "_preflight_target", side_effect=refuse):
+            self.assertEqual(basaltwater.run_setup_command(args), 1)
+        self.assertIn("Error: Cannot validate target preflight\n", sys.stdout.getvalue())
         self.assertEqual(cache.read_bytes(), previous)
         self.apply.assert_not_called()
         self.assertFalse((self.root / "build-setups").exists())
@@ -661,9 +661,10 @@ class BuildSetupTransportTests(unittest.TestCase):
     def test_selected_builder_failure_never_enters_standard_setup(self):
         with patch.object(setup_common, "resource_lock"), \
              patch("lib.build_setup.run_build_setup", side_effect=ValueError("missing builder")), \
+             patch("sys.stdout", new_callable=io.StringIO) as stdout, \
              patch.object(setup_common, "_run_remote_setup_locked") as primitive:
-            with self.assertRaisesRegex(ValueError, "missing builder"):
-                setup_common.run_remote_setup(self.config(build_on="missing"))
+            self.assertEqual(setup_common.run_remote_setup(self.config(build_on="missing")), 1)
+        self.assertEqual(stdout.getvalue(), "Error: missing builder\n")
         primitive.assert_not_called()
 
     def test_locked_remote_setup_refuses_even_an_unreadable_build_marker(self):

@@ -57,6 +57,10 @@ class TargetTransportError(TargetClientError):
     """The finite SSH transport did not complete."""
 
 
+class TargetConnectionError(TargetTransportError):
+    """The shared SSH connection failed before a request channel started."""
+
+
 class TargetRemoteError(TargetClientError):
     """The target returned a fixed public rejection code."""
 
@@ -330,13 +334,13 @@ class BuildTargetClient:
             if code is not None:
                 raise TargetRemoteError(code) from None
             if isinstance(exc, BuildHostConnectionError):
-                raise TargetTransportError(str(exc)) from None
+                raise TargetConnectionError(str(exc)) from None
             error_type = TargetProtocolError if isinstance(exc, BuildHostProtocolError) else TargetTransportError
             raise error_type("Target SSH operation did not complete",
                              transport_started=exc.transport_started) from None
 
 
 __all__ = [
-    "BuildTargetClient", "TargetClientError", "TargetOperationUnconfirmed",
+    "BuildTargetClient", "TargetClientError", "TargetConnectionError", "TargetOperationUnconfirmed",
     "TargetProtocolError", "TargetRemoteError", "TargetTransportError", "REMOTE_COMMAND",
 ]

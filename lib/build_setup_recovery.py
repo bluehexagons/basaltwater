@@ -333,9 +333,9 @@ def _inspect(evidence: _Evidence, journal_path: object) -> dict[str, Any]:
             receipt_entries = _applications(receipt, plans)
             _require(all(entry["status"] == "completed" for entry in receipt_entries)
                      and entries == receipt_entries)
-        _require(entries is not None)
         _require(result is None or receipt is not None)
-        _require(marker is not None or (result is not None and receipt is not None))
+        # Preflight acquires the delivery lock before creating its journal.
+        # If only the lock exists, report the prepared IDs and unknown outcomes.
     _require(not expected or (entries is not None and receipt is not None and result is not None))
     if expected:
         _require(context["delivery_receipt"] == attempt_path + "/delivery/" + receipt_name)

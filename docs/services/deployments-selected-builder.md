@@ -62,9 +62,10 @@ and target project IDs derive from the same destination, so use
 matching domains and paths in `--build-project` and `--deploy`. The controller needs
 existing private SSH identity files, their Ed25519 public companions and its
 workspace `known_hosts`. Each selected public key must match an enrollment
-principal; typed SSH accounts come from that enrollment. The selected target key
-must also authorize root setup on that target. Credentials remain on the
-controller. See the contributor [selection contract](../agents/contributing/build-selection.md)
+principal; typed SSH accounts come from that enrollment. The selected key on
+each host must also authorize root SSH for storage preflight and, on the target,
+for setup. Credentials remain on the controller. See the contributor
+[selection contract](../agents/contributing/build-selection.md)
 for exact identity, permissions and trust requirements.
 
 If setup cannot open a verified SSH connection, use the endpoint and reason

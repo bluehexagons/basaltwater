@@ -104,10 +104,21 @@ def probe(endpoint, requests: list[list], *, phase: str, role: str = "") -> list
                               known_hosts_path=endpoint.known_hosts_file, port=endpoint.port):
         command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(
             ["python3", "-I", "-B", "-c", PROBE, json.dumps(requests), role]))
-    response = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
+    try:
+        response = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"Storage preflight for {phase} timed out on {endpoint.host}.") from None
+    except (subprocess.CalledProcessError, OSError):
+        raise ValueError(
+            f"Could not check storage for {phase} on {endpoint.host} over pinned root SSH. "
+            "Check root SSH access with the saved identity and verify the installed build storage configuration."
+        ) from None
     if len(response.stdout) > 64 * 1024:
-        raise ValueError("Storage probe response is oversized")
-    rows = check_observations(json.loads(response.stdout), requests)
+        raise ValueError(f"Storage preflight for {phase} received an oversized response from {endpoint.host}.")
+    try:
+        rows = check_observations(json.loads(response.stdout), requests)
+    except (ValueError, RecursionError):
+        raise ValueError(f"Storage preflight for {phase} received invalid data from {endpoint.host}.") from None
     print(f"  Storage preflight {phase}: {json.dumps(rows)}")
     shortfalls = []
     for row in rows:

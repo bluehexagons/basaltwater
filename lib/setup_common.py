@@ -1450,12 +1450,15 @@ def run_remote_setup(config: SetupConfig, *, after_setup: Callable[[SetupConfig]
         if config.build_on is not None:
             from lib.build_client import BuildClientError
             from lib.build_setup import run_build_setup
-            from lib.ssh_control_session import SSHControlError
+            from lib.build_setup_sources import SourceCleanupUncertain
+            from lib.state_read import StateReadError
 
             try:
                 return run_build_setup(config, apply_setup=_run_remote_setup_locked,
                                        publish_profile=publish_build_profile)
-            except (BuildClientError, SSHControlError) as exc:
+            except (BuildSetupRecoveryRequired, StateReadError):
+                raise
+            except (BuildClientError, SourceCleanupUncertain, ValueError, OSError) as exc:
                 print(f"Error: {exc}")
                 return 1
         return _run_remote_setup_locked(config)

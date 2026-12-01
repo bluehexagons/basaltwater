@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lib.build_client import BuildHostClient, BuildHostConnectionError
-from lib.build_target_client import BuildTargetClient, TargetTransportError
+from lib.build_target_client import BuildTargetClient, TargetConnectionError
 from lib.ssh_control_session import SSHControlError, SSHControlSession
 from lib.ssh_utils import build_ssh_command, reuse_strict_root_connection, strict_ssh_transport
 
@@ -126,7 +126,7 @@ class TestSSHControlSession(unittest.TestCase):
                            known_hosts_file=pins, timeout=1, reuse_connection=True)
             for client_type, error, probe in (
                 (BuildHostClient, BuildHostConnectionError, lambda client: client.capabilities()),
-                (BuildTargetClient, TargetTransportError, lambda client: client.cancel("a" * 32)),
+                (BuildTargetClient, TargetConnectionError, lambda client: client.cancel("a" * 32)),
             ):
                 with self.subTest(client=client_type), client_type(**options) as client:
                     popen.reset_mock()

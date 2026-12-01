@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -87,3 +88,11 @@ class StoragePreflightTests(unittest.TestCase):
             self.assertIn("StrictHostKeyChecking=yes", command)
             self.assertIn("root@target.example", command)
             self.assertIn("-B", command[-1])
+
+    def test_builder_storage_ssh_failure_reports_endpoint_and_omits_subprocess_data(self):
+        endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")
+        failure = subprocess.CalledProcessError(255, ["private-command"], stderr=b"private-remote-output")
+        with patch("lib.build_storage_preflight.subprocess.run", side_effect=failure), \
+             self.assertRaisesRegex(ValueError, r"builder admission on builder\.example over pinned root SSH") as caught:
+            probe(endpoint, [["/var/lib/store", 0, 10]], phase="builder admission", role="host")
+        self.assertNotIn("private-", str(caught.exception))

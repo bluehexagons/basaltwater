@@ -19,8 +19,8 @@ from typing import Any
 import uuid
 
 from lib.atomic_io import write_json_atomic
-from lib.build_client import BuildHostClient, _open_private_directory
-from lib.build_delivery import BuildDeliveryController, MAX_PLANS, _check_workspace_capacity
+from lib.build_client import BuildHostClient, BuildHostConnectionError, _open_private_directory
+from lib.build_delivery import BuildDeliveryController, DeliveryRecoveryRequired, MAX_PLANS, _check_workspace_capacity
 from lib.build_protocol import encode_document
 from lib.build_selection import SSHEndpoint, resolve_saved_builder, resolve_target_endpoint
 from lib.build_setup_plan import prepare_delivery_plan
@@ -28,9 +28,10 @@ from lib.build_setup_routes import preflight_conversion_routes
 from lib.build_setup_history import count_retained_attempts, record_setup_success
 from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
 from lib.build_storage_preflight import preflight_delivery_storage
-from lib.build_target_client import BuildTargetClient
+from lib.build_target_client import BuildTargetClient, TargetConnectionError
 from lib.config import SetupConfig
 from lib.operation_state import OperationStateStore
+from lib.ssh_control_session import SSHControlError
 from lib.ssh_utils import build_ssh_command, reuse_strict_root_connection, strict_ssh_transport
 from lib.validation import validate_deploy_specs, validate_network_ip, validate_network_ip_or_cidr
 from lib.workspace import get_workspace_dir
@@ -98,6 +99,28 @@ def _preflight_target(config: SetupConfig, endpoint: SSHEndpoint) -> None:
     script = """
 import ipaddress, json, os, platform, stat, sys
 
+def managed_marker(path, field, missing):
+    # Match the conversion snapshot reader's on-disk limit. Never follow a
+    # substituted symlink or block opening a special file in a preflight.
+    limit = 8 * 1024 * 1024
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+                    or info.st_nlink != 1 or info.st_uid != os.geteuid()):
+                return 'invalid'
+            raw = stream.read(limit + 1)
+        value = json.loads(raw) if len(raw) <= limit else None
+    except FileNotFoundError:
+        return missing
+    except (OSError, ValueError, RecursionError):
+        return 'invalid'
+    value = value.get(field) if isinstance(value, dict) else None
+    if field == 'schema':
+        return 2 if type(value) is int and value == 2 else 'invalid'
+    return 'completed' if value == 'completed' else 'pending'
+
 def tunnel_selection():
     if sys.argv[1] != 'cloudflare':
         return None
@@ -112,7 +135,7 @@ def tunnel_selection():
         state = json.loads(raw) if len(raw) <= limit else None
     except FileNotFoundError:
         return 'new'
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return 'invalid'
     if not isinstance(state, dict):
         return 'invalid'
@@ -156,10 +179,10 @@ conversion = '/var/lib/basaltwater/build-conversion.json'
 print(json.dumps({
     'uid': os.geteuid(), 'os': os_release.get('ID'), 'version': os_release.get('VERSION_ID'),
     'architecture': platform.machine(), 'ssh_peer': os.environ.get('SSH_CONNECTION', '').split()[:1],
-    'conversion_pending': json.load(open(conversion)).get('state') != 'completed' if os.path.lexists(conversion) else False,
+    'conversion_pending': managed_marker(conversion, 'state', 'completed') != 'completed',
     'setup_pending': os.path.lexists('/var/lib/basaltwater/setup-operation.json'),
     'legacy_ssh': os.path.lexists('/var/lib/basaltwater/build-target-ssh'),
-    'enrollment_schema': json.load(open(enrollment)).get('schema') if os.path.lexists(enrollment) else None,
+    'enrollment_schema': managed_marker(enrollment, 'schema', None),
     'cloudflare_selection': tunnel_selection(),
 }))
 """
@@ -178,13 +201,21 @@ print(json.dumps({
         raise ValueError("Cannot probe the target over pinned administrative SSH; verify it is reachable before build-on preflight") from None
     if len(result.stdout) > 4096:
         raise ValueError("Target platform response is oversized")
-    value = json.loads(result.stdout)
+    try:
+        value = json.loads(result.stdout)
+    except (ValueError, RecursionError):
+        raise ValueError("Cannot interpret the target's platform probe over pinned administrative SSH.") from None
     if (not isinstance(value, dict) or value.get("uid") != 0 or value.get("os") != "debian"
-            or value.get("version") != "13" or value.get("architecture") != "x86_64"
-            or value.get("setup_pending") is not False or value.get("legacy_ssh") is not False
-            or value.get("conversion_pending") is not False
-            or value.get("enrollment_schema") not in {None, 2}):
-        raise ValueError("Target must be Debian 13 x86-64 with no unfinished setup or legacy enrollment")
+            or value.get("version") != "13" or value.get("architecture") != "x86_64"):
+        raise ValueError("Build-on requires a Debian 13 x86-64 target and root SSH access.")
+    if value.get("setup_pending") is not False:
+        raise ValueError("The target has an unfinished setup operation. Inspect its setup-operation.json before converting.")
+    if value.get("conversion_pending") is not False:
+        raise ValueError("The target has an unfinished or unreadable conversion snapshot. Inspect its build-conversion.json before converting.")
+    schema = value.get("enrollment_schema")
+    if (value.get("legacy_ssh") is not False or "enrollment_schema" not in value
+            or (schema is not None and (type(schema) is not int or schema != 2))):
+        raise ValueError("The target has legacy or unreadable build enrollment. Inspect its build-target state before converting.")
     if config.enable_cloudflare:
         selection = value.get("cloudflare_selection")
         if selection == "legacy":
@@ -422,8 +453,11 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
             except BaseException as error:
                 # Never copy exception text: it can include credentials, source
                 # commands or remote output. Preserve a bounded diagnostic code.
+                connection_error = error.__cause__ if isinstance(error, DeliveryRecoveryRequired) else error
+                ssh_failed = isinstance(connection_error, (BuildHostConnectionError, TargetConnectionError, SSHControlError))
                 failure = ("storage_exhausted" if isinstance(error, OSError) and error.errno == 28
                            else "interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit))
+                           else "ssh_connection_failed" if ssh_failed
                            else "operation_failed")
                 try:
                     write_json_atomic(os.path.join(attempt, "failure.json"),
@@ -434,4 +468,6 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     store.transition(operation.operation_id, "recovery_required", status="recovery_required", context=context)
                 except BaseException:
                     pass
+                if ssh_failed:
+                    print(f"  {connection_error}")
                 raise BuildSetupRecoveryRequired(journal, phase=phase, failure=failure) from None

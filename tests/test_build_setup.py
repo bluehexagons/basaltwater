@@ -6,6 +6,7 @@ from contextlib import ExitStack
 import copy
 from dataclasses import asdict, replace
 import hashlib
+import io
 import json
 import multiprocessing
 import os
@@ -28,6 +29,7 @@ from lib.build_delivery import (
 from lib.build_protocol import encode_document, request_digest
 from lib.build_selection import BuilderSelection, SSHEndpoint
 from lib.build_setup_recovery import inspect_build_setup_recovery
+from lib.build_target_client import TargetConnectionError
 from lib.config import SetupConfig
 from lib.operation_state import OperationStateStore
 from lib.project_manifest import parse_manifest
@@ -200,6 +202,24 @@ class BuildSetupTests(unittest.TestCase):
         self.assertEqual(json.loads(failure.read_bytes()), dict(schema=1, phase="bootstrapping", failure="storage_exhausted"))
         self.assertNotIn("sensitive", str(caught.exception))
         self.assertEqual(failure.stat().st_mode & 0o777, 0o600)
+
+    def test_delivery_ssh_failure_keeps_guard_and_reports_fixed_diagnostic(self):
+        diagnostic = TargetConnectionError("Public-key authentication failed for bw-target-fixed@target.example.")
+
+        def fail_delivery(_plans):
+            raise DeliveryRecoveryRequired("/private/delivery.json") from diagnostic
+
+        self.deliver.side_effect = fail_delivery
+        with patch("sys.stdout", new_callable=io.StringIO) as stdout, \
+             self.assertRaises(build_setup.BuildSetupRecoveryRequired) as caught:
+            build_setup.run_build_setup(self.config, apply_setup=self.apply)
+        self.assertIn(str(diagnostic), stdout.getvalue())
+        self.assertEqual(self.events, ["prepare", "bootstrap"])
+        marker = OperationStateStore(caught.exception.journal_path).load()
+        self.assertEqual(marker.status, "recovery_required")
+        failure = Path(marker.context["attempt"]) / "failure.json"
+        self.assertEqual(json.loads(failure.read_bytes()),
+                         dict(schema=1, phase="delivering", failure="ssh_connection_failed"))
 
     def test_live_route_refusal_precedes_bootstrap_in_dry_run_and_apply(self):
         self.routes.side_effect = ValueError("Conversion would remove the enabled Nginx route")
@@ -413,12 +433,20 @@ class BuildSetupTests(unittest.TestCase):
             self.assertIn("StrictHostKeyChecking=yes", argv)
             self.assertIn("/private/known_hosts", " ".join(argv))
             self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
-            for key, wrong in (("setup_pending", True), ("conversion_pending", True), ("legacy_ssh", True),
-                               ("enrollment_schema", 1), ("version", "12"), ("uid", 1000),
-                               ("ssh_peer", []), ("ssh_peer", ["198.51.100.2"]),
-                               ("ssh_peer", ["invalid"]), ("ssh_peer", "192.0.2.10")):
+            for key, wrong, reason in (
+                ("setup_pending", True, "unfinished setup operation"),
+                ("conversion_pending", True, "unreadable conversion snapshot"),
+                ("legacy_ssh", True, "legacy or unreadable build enrollment"),
+                ("enrollment_schema", [], "legacy or unreadable build enrollment"),
+                ("enrollment_schema", 2.0, "legacy or unreadable build enrollment"),
+                ("version", "12", "requires a Debian"), ("uid", 1000, "root SSH access"),
+                ("ssh_peer", [], "verify the controller's SSH source"),
+                ("ssh_peer", ["198.51.100.2"], "include --ssh-access-source"),
+                ("ssh_peer", ["invalid"], "SSH setup peer"),
+                ("ssh_peer", "192.0.2.10", "verify the controller's SSH source"),
+            ):
                 run.return_value.stdout = json.dumps(dict(value, **{key: wrong})).encode()
-                with self.subTest(key=key), self.assertRaises(ValueError):
+                with self.subTest(key=key, wrong=wrong), self.assertRaisesRegex(ValueError, reason):
                     _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
             self.config.ssh_access_sources = None
             _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
@@ -485,6 +513,23 @@ class BuildSetupTests(unittest.TestCase):
             self.deliver.assert_not_called()
             self.assertFalse((self.root / "build-setups").exists())
             self.config.enable_cloudflare = False
+            _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
+            snapshot = self.root / "lib" / "build-conversion.json"
+            snapshot.parent.mkdir()
+            os.mkfifo(snapshot, 0o600)
+            with self.assertRaisesRegex(ValueError, "unreadable conversion snapshot"):
+                _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
+            snapshot.unlink()
+            snapshot.write_text('{"state":"completed"}', encoding="utf-8")
+            snapshot.chmod(0o600)
+            enrollment = self.root / "etc" / "build-target" / ".managed.json"
+            enrollment.parent.mkdir(parents=True)
+            enrollment.symlink_to(snapshot)
+            with self.assertRaisesRegex(ValueError, "unreadable build enrollment"):
+                _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
+            enrollment.unlink()
+            enrollment.write_text('{"schema":2}', encoding="utf-8")
+            enrollment.chmod(0o600)
             _REAL_PREFLIGHT_TARGET(self.config, self.endpoint)
 
 

@@ -116,6 +116,8 @@ The separate completed-payload collector can reclaim sources, bundles and
 extraction trees while preserving this metadata. Host timers do not sweep
 controller workspaces. Preflight observations live in private `storage.json`;
 handled failures add phase/category-only `failure.json` without exception text.
+For an SSH connection failure, the CLI also displays the fixed connection
+diagnostic alongside the reconciliation message.
 After acknowledged final profile success, a private per-attempt
 `profile-success.json` preserves the exact completed intent before the host
 guard clears. Receipt persistence failure keeps the guard authoritative.
@@ -198,9 +200,11 @@ identities, and supported fixed fields/phases are accepted. Duplicate JSON keys,
 invalid encodings, oversized records, unsafe paths/files, changed identities,
 conflicting acknowledgements/receipts and missing required evidence refuse.
 During bootstrap (including its handled failure), absent delivery is legitimate
-and reported as unknown. Once setup has recorded `delivering`, missing delivery
-intent/evidence refuses, including an interruption during delivery initialization.
-This deliberately conservative inspector does not reconstruct missing evidence.
+and reported as unknown. If delivery preflight acquired the delivery lock and
+no journal, last result or receipt is present, the inspector reports the prepared
+request IDs and unknown delivery outcomes. A missing delivery directory or lock
+after setup records `delivering` still causes a refusal. An incomplete or
+inconsistent recorded delivery also causes a refusal.
 
 The schema-versioned JSON projection is at most 64 KiB including its newline.
 It contains `setup`, `delivery` and ordered `applications`: local phases/status,

@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 from lib import build_setup_recovery as recovery
 from lib.build_delivery import DeliveryRecoveryRequired
+from lib.build_target_client import TargetConnectionError
 from lib.build_protocol import encode_document
 from lib.operation_state import OperationStateStore
 from tests.test_build_delivery import BuildDeliveryFixture
@@ -280,9 +281,23 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
         self.workspace.mkdir(mode=0o700)
         self.assert_refused()
         self.assertEqual(list(self.workspace.iterdir()), [])
-        (self.workspace / "delivery.json.lock").touch(mode=0o600)
-        self.assert_refused()
+
+    def test_failed_target_preflight_reports_prepared_ids_and_unknown_outcomes(self) -> None:
+        self.start_delivery()
+        self.target.preflight.side_effect = TargetConnectionError("Public-key authentication failed")
+        with self.assertRaises(TargetConnectionError):
+            self.controller.deliver(self.plans)
         self.assertEqual([item.name for item in self.workspace.iterdir()], ["delivery.json.lock"])
+        self.transition("recovery_required", status="recovery_required")
+        report = self.inspect()
+        self.assertTrue(report["setup"]["unfinished_guard"])
+        self.assertEqual(report["remote_state"], "unobserved")
+        self.assertEqual(report["delivery"]["phase"], "unknown")
+        for plan, entry in zip(self.plans, report["applications"]):
+            self.assertEqual(entry["request_id"], plan.request["request_id"])
+            self.assertEqual(entry["local_status"], "unknown")
+            self.assertIsNone(entry["operation_id"])
+        self.target.reserve.assert_not_called()
 
     def test_unsafe_directory_file_symlink_hardlink_and_ownership_refuse(self) -> None:
         self.failed_delivery()

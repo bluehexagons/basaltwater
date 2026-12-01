@@ -95,9 +95,12 @@ SSH cannot undo accepted target work. There is no automatic retry or
 reconciliation in this client.
 
 Pre-start validation, file and transport failures remain ordinary local
-errors; a pre-start keyboard interrupt remains `KeyboardInterrupt`. Read-only
-calls use `TargetProtocolError`, `TargetTransportError` or `TargetRemoteError`,
-which inherit `TargetClientError`. Status errors never imply a mutation.
+errors. A shared SSH connection failure before opening the request channel
+raises `TargetConnectionError`, a `TargetTransportError` with a fixed
+connection diagnostic. A pre-start keyboard interrupt remains
+`KeyboardInterrupt`. Read-only calls use `TargetProtocolError`,
+`TargetTransportError` or `TargetRemoteError`, which inherit `TargetClientError`.
+Status errors never imply a mutation.
 
 ## Transport and artifact boundaries
 
