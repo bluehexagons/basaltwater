@@ -841,9 +841,11 @@ def _install_node_toolchain(config: SetupConfig) -> None:
         run(["chmod", "-R", "u+rwX", "--", BUILD_NODE_HOME])
         install_node_for_user(BUILD_ACCOUNT, BUILD_NODE_HOME,
                               refresh=config.refresh_packages)
-        # Keep the shared LTS selection npm-ready too: a newer LTS in the
-        # inventory takes precedence over the exact floor for a major pin.
-        for version in (*supported_node_baselines(), "lts/*"):
+        baselines = supported_node_baselines()
+        majors = tuple(baseline.split(".", 1)[0] for baseline in baselines)
+        # A major pin and its engine floor may require a newer patch even
+        # when the newest overall LTS belongs to another release line.
+        for version in (*baselines, *majors, "lts/*"):
             run([
                 "runuser", "-u", BUILD_ACCOUNT, "--", "env", "-i",
                 "HOME=" + BUILD_NODE_HOME, "NVM_DIR=" + BUILD_NODE_HOME + "/.nvm",

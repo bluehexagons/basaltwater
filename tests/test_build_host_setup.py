@@ -400,7 +400,7 @@ class BuildHostSetupUnitTests(unittest.TestCase):
 
         for selected, failure in ((False, None), (True, None), (True, "bootstrap"),
                                   (True, "24.22.1"), (True, "26.12.1"),
-                                  (True, "lts/*"), (True, "chown")):
+                                  (True, "24"), (True, "26"), (True, "lts/*"), (True, "chown")):
             events = []
 
             def command(argv, **kwargs):
@@ -460,10 +460,10 @@ class BuildHostSetupUnitTests(unittest.TestCase):
                 if failure is None:
                     installs = [e for e in events if isinstance(e, list) and e[0] == "runuser"]
                     self.assertEqual([e[e.index("--version") + 1] for e in installs],
-                                     [*supported_node_baselines(), "lts/*"])
+                                     [*supported_node_baselines(), "24", "26", "lts/*"])
                     self.assertLess(events.index("bootstrap"), events.index(installs[0]))
 
-    def test_provisioned_baselines_select_shipped_pins_and_refuse_other_missing_pins(self):
+    def test_provisioned_lines_select_recent_major_pins_and_preserve_exact_baselines(self):
         from lib.node_toolchain import NodeSelectionUnavailable, select_node
 
         with tempfile.TemporaryDirectory() as temp:
@@ -477,8 +477,7 @@ class BuildHostSetupUnitTests(unittest.TestCase):
             def command(argv, **_kwargs):
                 if argv[0] == "runuser":
                     version = argv[argv.index("--version") + 1]
-                    if version == "lts/*":
-                        version = "24.23.0"
+                    version = {"24": "24.22.3", "26": "26.13.1", "lts/*": "26.13.1"}.get(version, version)
                     node = nvm / "versions/node" / ("v" + version) / "bin/node"
                     node.parent.mkdir(parents=True, exist_ok=True)
                     node.touch(mode=0o755)
@@ -490,9 +489,14 @@ class BuildHostSetupUnitTests(unittest.TestCase):
                 setup._install_node_toolchain(setup_config(install_node=True, refresh_packages=True))
                 # Refresh the already-populated inventory through the same path.
                 setup._install_node_toolchain(setup_config(install_node=True, refresh_packages=True))
-            for pin, expected in (("24.22.1", "24.22.1"), ("26", "26.12.1")):
+            (project / "package.json").write_text('{"engines":{"node":"^24.22.3 || ^26.13.1"}}')
+            for pin, expected in (("24", "24.22.3"), ("26", "26.13.1")):
                 (project / ".nvmrc").write_text(pin)
                 self.assertEqual(select_node(str(project), nvm_dir=str(nvm)).version, expected)
+            (project / "package.json").unlink()
+            for baseline in ("24.22.1", "26.12.1"):
+                (project / ".nvmrc").write_text(baseline)
+                self.assertEqual(select_node(str(project), nvm_dir=str(nvm)).version, baseline)
             (project / ".nvmrc").write_text("24.22.2")
             with patch("lib.node_toolchain.shutil.which", return_value=None), \
                  self.assertRaisesRegex(NodeSelectionUnavailable, "node install --version 24.22.2"):
@@ -1060,7 +1064,7 @@ class BuildHostTransportIntegrationTests(unittest.TestCase):
                 setup.configure_build_host(setup_config(install_node=True, refresh_packages=refresh))
                 self.assertFalse(self.store.leased)
                 self.assertFalse(self.store.state["draining"])
-        self.assertEqual(installs, ["24.22.1", "26.12.1", "lts/*"] * 2)
+        self.assertEqual(installs, ["24.22.1", "26.12.1", "24", "26", "lts/*"] * 2)
 
     def test_hardened_enrollment_rerun_and_disable_use_only_owned_primary_groups(self) -> None:
         from common.build_ssh_admission import managed_transport_groups

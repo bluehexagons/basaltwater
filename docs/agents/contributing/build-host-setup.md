@@ -139,10 +139,10 @@ root-controlled `/opt/basaltwater-build-tools/.nvm`; project builds cannot
 install or replace that inventory. In addition to the shared latest-LTS
 bootstrap, explicit `--node` enrollment installs every exact supported policy
 baseline (currently 24.22.1 and 26.12.1) through the trusted `node install
---project /opt/basaltwater-build-tools --version VERSION` CLI. Each baseline
-receives exact npm 11.18.0, satisfying the shipped Node-26 project's npm engine.
-The same CLI also prepares latest LTS with that npm version so a newer LTS
-selected by a major pin remains ready.
+--project /opt/basaltwater-build-tools --version VERSION` CLI. It also prepares
+the latest stable patch in each supported major line and the latest overall LTS.
+Projects that select a major can use a current patch even when the latest
+overall LTS belongs to a different line. Each version receives npm 11.18.0.
 These commands run as the worker with a clean environment, the managed tool
 home and `NVM_DIR`, and umask 022, without project code or personal credentials.
 Only the tool inventory is temporarily made recursively worker-owned while
