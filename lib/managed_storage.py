@@ -23,7 +23,10 @@ import sys
 import tempfile
 
 from lib.agent_storage_inventory import inspect_storage, _mounts
-from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
+from lib.maintenance_defaults import (
+    DEFAULT_SETUP_TMPDIR, SETUP_STORAGE_MIN_INODES, SETUP_STORAGE_PEAK_MIB, SETUP_STORAGE_RESERVE_MIB,
+    SETUP_STORAGE_TMP_PEAK_MIB, SETUP_STORAGE_TMP_RESERVE_MIB,
+)
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
 from lib.streamed_process import run_streamed
@@ -103,8 +106,8 @@ def filesystem(path: str) -> dict:
             "free_inodes": usage.f_favail, "inodes_supported": usage.f_files != 0}
 
 
-def preflight(phase: str, paths: list[str], *, reserve_bytes: int = 512 * MIB,
-              peak_bytes: int = 512 * MIB, min_inodes: int = 10000) -> list[dict]:
+def preflight(phase: str, paths: list[str], *, reserve_bytes: int = SETUP_STORAGE_RESERVE_MIB * MIB,
+              peak_bytes: int = SETUP_STORAGE_PEAK_MIB * MIB, min_inodes: int = SETUP_STORAGE_MIN_INODES) -> list[dict]:
     """Require an estimated peak plus a reserve independently on every mount."""
     rows = _preflight_observations(paths, reserve_bytes=reserve_bytes, peak_bytes=peak_bytes, min_inodes=min_inodes)
     return _check_preflight(phase, rows)
@@ -148,13 +151,13 @@ def configured_preflight(phase: str, paths: list[str]) -> list[dict]:
     """Environment overrides express estimated peak usage, not guarantees."""
     temporary = {"/tmp", os.environ.get("TMPDIR", "/tmp")}
     rows = _preflight_observations([p for p in paths if p not in temporary],
-        reserve_bytes=int(os.environ.get("BASALTWATER_STORAGE_RESERVE_MIB", "512")) * MIB,
-        peak_bytes=int(os.environ.get("BASALTWATER_STORAGE_PEAK_MIB", "512")) * MIB,
-        min_inodes=int(os.environ.get("BASALTWATER_STORAGE_MIN_INODES", "10000")))
+        reserve_bytes=int(os.environ.get("BASALTWATER_STORAGE_RESERVE_MIB", SETUP_STORAGE_RESERVE_MIB)) * MIB,
+        peak_bytes=int(os.environ.get("BASALTWATER_STORAGE_PEAK_MIB", SETUP_STORAGE_PEAK_MIB)) * MIB,
+        min_inodes=int(os.environ.get("BASALTWATER_STORAGE_MIN_INODES", SETUP_STORAGE_MIN_INODES)))
     rows.extend(_preflight_observations([p for p in paths if p in temporary],
-        reserve_bytes=int(os.environ.get("BASALTWATER_STORAGE_TMP_RESERVE_MIB", "64")) * MIB,
-        peak_bytes=int(os.environ.get("BASALTWATER_STORAGE_TMP_PEAK_MIB", "128")) * MIB,
-        min_inodes=int(os.environ.get("BASALTWATER_STORAGE_MIN_INODES", "10000"))))
+        reserve_bytes=int(os.environ.get("BASALTWATER_STORAGE_TMP_RESERVE_MIB", SETUP_STORAGE_TMP_RESERVE_MIB)) * MIB,
+        peak_bytes=int(os.environ.get("BASALTWATER_STORAGE_TMP_PEAK_MIB", SETUP_STORAGE_TMP_PEAK_MIB)) * MIB,
+        min_inodes=int(os.environ.get("BASALTWATER_STORAGE_MIN_INODES", SETUP_STORAGE_MIN_INODES))))
     # Report every constrained filesystem before the single recovery pass.
     return _check_preflight(phase, rows)
 

@@ -6,6 +6,7 @@ import base64
 import hashlib
 import os
 from pathlib import Path
+import re
 import stat
 from types import SimpleNamespace
 
@@ -14,6 +15,8 @@ from lib.build_protocol import decode_document, encode_document
 from lib.build_target_maintenance import read_protected, trusted_path
 from lib.build_target_policy import parse_target_policy
 from lib.deployment import DeploymentOrchestrator
+from lib.nginx_config import _config_name_for_domain
+from lib.nginx_validation import GENERATED_CONTENT_LOCATIONS
 from lib.validation import validate_filesystem_path
 
 
@@ -120,6 +123,34 @@ def capture_conversion(enrollment: dict) -> None:
     trusted_path(str(Path(SNAPSHOT).parent), directory=True)
     write_json_atomic(SNAPSHOT, snapshot, mode=0o600)
     print("  Saved private serving configuration and persistent-directory identities for conversion")
+
+
+def incomplete_conversion_domains(groups: dict[str, list[dict]], scope: set[str]) -> set[str]:
+    """Keep an enabled legacy virtual host until its replacement routes are complete."""
+    snapshot = _load()
+    if snapshot is None or snapshot["state"] != "captured":
+        return set()
+    files = {entry["path"]: entry for entry in snapshot["files"]}
+    incomplete = set()
+    for domain in scope:
+        name = _config_name_for_domain(domain)
+        live = os.path.join(NGINX, "sites-enabled", name)
+        active = files.get(live)
+        if active is None:
+            continue
+        if "symlink" in active:
+            available = os.path.join(NGINX, "sites-available", name)
+            if (os.path.normpath(os.path.join(os.path.dirname(live), active["symlink"])) != available
+                    or available not in files):
+                raise ValueError("Captured enabled Nginx site link is not a managed site")
+            active = files[available]
+        content = base64.b64decode(active["content_base64"], validate=True).decode("utf-8")
+        original = {path.rstrip("/") or "/"
+                    for path in re.findall(GENERATED_CONTENT_LOCATIONS, content, re.MULTILINE)}
+        replacement = {route["path"].rstrip("/") or "/" for route in groups.get(domain, [])}
+        if original - replacement:
+            incomplete.add(domain)
+    return incomplete
 
 
 def finish_conversion(activator, expected: list[dict]) -> None:

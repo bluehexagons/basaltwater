@@ -50,9 +50,11 @@ Before converting the target:
   Before converting a source-built target, preflight checks enabled Basaltwater
   Nginx sites on the domains being published against the complete planned
   route set. Include every existing path on those domains or retire it through
-  source-built setup first. Each activation publishes the routes currently in
-  the artifact registry. An included sibling can briefly lose its route until
-  its own activation succeeds, and a later failure can leave that route absent.
+  source-built setup first. The enabled Nginx configuration for a shared domain
+  continues serving while its replacement routes are incomplete. Activation
+  publishes that domain once every existing path has a replacement. Preserve
+  the existing release roots, static output paths, and service ports for routes
+  that still use the existing configuration during the switch.
 - Check physical bytes and inodes on the controller, builder and target. The
   target retains bundles and also needs extraction/staging space beside the
   live release. Its default 8 GiB retained-storage ceiling is a logical bound,
@@ -60,9 +62,10 @@ Before converting the target:
   Selected-builder preflight observes bytes and inodes on all three hosts,
   grouping overlapping allocations by filesystem, including temporary mounts
   and installed custom role roots. It budgets the complete stage-all cohort
-  using declared ceilings. If the target is short on space or inodes, the
-  refusal reports the affected filesystems and the required and available
-  amounts. For generated grants, review the release sizes and file counts,
+  using declared ceilings and leaves the default setup and deployment free-space
+  minimums after the new bundles and live trees are installed. If the target
+  is short on space or inodes, the refusal reports the affected filesystems
+  and the required and available amounts. For generated grants, review the release sizes and file counts,
   then use `--build-target-auto` with `--build-limit artifact_bytes BYTES`
   and `--build-limit artifact_entries COUNT` in another dry run.
   These observations are not reservations and do not

@@ -33,6 +33,7 @@ class TargetReleaseActivationTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
+        self.enterContext(patch("lib.build_conversion._load", return_value=None))
         self.state = self.root / "state"
         self.verify = self.root / "verify"
         self.apps = self.root / "apps"
@@ -603,6 +604,23 @@ class TargetReleaseActivationTests(unittest.TestCase):
         self.assertEqual(self.evidence(), before)
         self.assertEqual(self.opened, [])
         self.deploy.assert_not_called()
+
+    def test_expected_guard_refuses_incomplete_conversion_routes_without_mutations(self):
+        admissions = self.admission_store()
+        bindings, request = self.inputs()
+        expected = self.admit_release(admissions, bindings, request)
+        before = self.evidence()
+        self.opened.clear()
+        self.deploy.reset_mock()
+        self.publish.reset_mock()
+        with patch("lib.build_target_activation.incomplete_conversion_domains", return_value={"shop.example"}):
+            for check in (self.activator.check_expected_releases, self.activator.reconcile_installed):
+                with self.assertRaisesRegex(ValueError, "Complete all existing routes"):
+                    check(expected_releases=[expected], admissions=admissions)
+                self.assertEqual(self.evidence(), before)
+        self.assertEqual(self.opened, [])
+        self.deploy.assert_not_called()
+        self.publish.assert_not_called()
 
     def test_refresh_rejects_missing_or_changed_installed_descriptor(self):
         bindings, request = self.inputs()

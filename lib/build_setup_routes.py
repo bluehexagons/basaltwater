@@ -11,7 +11,7 @@ from lib.build_delivery import DeliveryPlan
 from lib.build_selection import SSHEndpoint
 from lib.machine_state import PERSISTENT_SETUP_CONFIG_FILE
 from lib.nginx_config import GENERATED_CONFIG_MARKER, NGINX_SITES_AVAILABLE_DIR, NGINX_SITES_ENABLED_DIR
-from lib.nginx_validation import validate_nginx_path
+from lib.nginx_validation import GENERATED_CONTENT_LOCATIONS, validate_nginx_path
 from lib.ssh_utils import build_ssh_command, strict_ssh_transport
 
 
@@ -21,7 +21,7 @@ from lib.ssh_utils import build_ssh_command, strict_ssh_transport
 _PROBE = r"""
 import json, os, re, stat, sys
 
-profile_path, available, enabled, marker = sys.argv[1:]
+profile_path, available, enabled, marker, content_locations = sys.argv[1:]
 
 def read_regular(path):
     try:
@@ -68,10 +68,7 @@ def inspect():
         if any(text is not None and not managed(text) for text in (installed, active)):
             return {'status': 'unmanaged', 'domain': domain}
         if active is not None and not artifact:
-            routes = {path.rstrip('/') or '/' for path in re.findall(
-                r'^    location (/[A-Za-z0-9/._-]*) \{\n        (?:root|alias|proxy_pass) ',
-                active, re.MULTILINE,
-            )}
+            routes = {path.rstrip('/') or '/' for path in re.findall(content_locations, active, re.MULTILINE)}
             if not routes or '    server_name ' + domain + ';' not in active.splitlines():
                 return {'status': 'unreadable', 'domain': domain}
             missing = sorted(routes.difference(paths))
@@ -97,7 +94,7 @@ def preflight_conversion_routes(endpoint: SSHEndpoint, plans: Sequence[DeliveryP
                               known_hosts_path=endpoint.known_hosts_file, port=endpoint.port):
         command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join([
             "python3", "-I", "-B", "-c", _PROBE, PERSISTENT_SETUP_CONFIG_FILE,
-            NGINX_SITES_AVAILABLE_DIR, NGINX_SITES_ENABLED_DIR, GENERATED_CONFIG_MARKER,
+            NGINX_SITES_AVAILABLE_DIR, NGINX_SITES_ENABLED_DIR, GENERATED_CONFIG_MARKER, GENERATED_CONTENT_LOCATIONS,
         ]))
     unavailable = "Cannot verify the target's saved profile and enabled Nginx routes over pinned SSH."
     try:

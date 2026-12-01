@@ -17,6 +17,7 @@ from typing import Any
 
 from lib.atomic_io import read_json_file, write_bytes_atomic
 from lib.build_admission import DeploymentAdmissionStore
+from lib.build_conversion import incomplete_conversion_domains
 from lib.build_manifest import DEBIAN_PLATFORM, validate_manifest_request
 from lib.build_protocol import encode_document, parse_build_request, request_digest
 from lib.build_target_policy import authorize_target_deployment
@@ -291,14 +292,17 @@ class TargetReleaseActivator:
         routing = load_target_routing(self.root)
         groups = self._groups(state["applications"])
         scope = set(old_groups) | set(groups)
+        scope -= incomplete_conversion_domains(groups, scope)
+        groups = {domain: deployments for domain, deployments in groups.items() if domain in scope}
         listeners = self._listeners(state)
-        create_nginx_sites_for_groups(groups, managed_domains=scope,
-                                     enable_https_redirect=not routing.cloudflare)
+        if scope:
+            create_nginx_sites_for_groups(groups, managed_domains=scope,
+                                         enable_https_redirect=not routing.cloudflare)
         configure_public_udp(listeners)
         # Delivery precedes the final profile's web firewall reconciliation.
         # Keep using usable installed certificates, but defer ACME and package
         # installation until administrative replay has prepared web ingress.
-        if provision_certificates and routing.ssl and not routing.cloudflare:
+        if scope and provision_certificates and routing.ssl and not routing.cloudflare:
             from web.ssl_steps import install_certbot, setup_ssl_for_deployments
 
             install_certbot()
@@ -401,6 +405,10 @@ class TargetReleaseActivator:
             # Expiry bounds admission activation, not retention of a completed
             # release. A completed, unsuperseded receipt remains replayable.
 
+        groups = self._groups(state["applications"])
+        if incomplete_conversion_domains(groups, set(groups)):
+            raise ValueError("Complete all existing routes before final conversion setup")
+
     def check_expected_releases(self, *, expected_releases: object,
                                 admissions: DeploymentAdmissionStore) -> None:
         """Check current controller completions without writes or artifact I/O.
@@ -447,6 +455,7 @@ class TargetReleaseActivator:
                     state = self._load()
                 if not state["applications"]:
                     raise ValueError("No retained target releases; run deployment from the controller")
+                old_groups = self._groups(state["applications"])
                 self._listeners(state)
                 prepared = []
                 # Check every descriptor and retained bundle before changing an
@@ -476,7 +485,6 @@ class TargetReleaseActivator:
                     "applications": [app for app, *_ in prepared],
                 })
                 try:
-                    old_groups = self._groups(state["applications"])
                     for app, record, manifest, parent, basename, arguments in prepared:
                         manager = DeploymentOrchestrator(base_dir=parent, deploy_user="root", deploy_group="root")
                         with self.open_artifact(record["operation_id"], record["generation"],
@@ -531,6 +539,10 @@ class TargetReleaseActivator:
                     raise ValueError("Target release has already applied this or a newer generation")
                 if previous is not None and previous["root"] != root:
                     raise ValueError("Changing an active target release root requires operator reconciliation")
+                if previous is not None and any(route["needs_proxy"] for route in previous["deployments"]):
+                    previous_domains = {route["domain"] for route in previous["deployments"]}
+                    if incomplete_conversion_domains(old_groups, previous_domains):
+                        raise ValueError("Finish converting all routes on the domain before updating its service")
                 if binding["application"] not in state["applications"] and len(state["applications"]) >= MAX_APPLICATIONS:
                     raise ValueError("Target release registry is full")
                 for application, record in state["applications"].items():

@@ -13,7 +13,7 @@ from unittest.mock import patch
 from lib.build_enrollment import DEFAULT_POLICY_LIMITS
 from lib.build_selection import SSHEndpoint
 from lib.build_storage_preflight import (
-    RESERVE, StorageRequest, check_observations, preflight_delivery_storage, probe,
+    INODE_RESERVE, RESERVE, SETUP_FREE_MINIMUM, StorageRequest, check_observations, preflight_delivery_storage, probe,
 )
 
 
@@ -52,6 +52,20 @@ class StoragePreflightTests(unittest.TestCase):
         rows[1]["free_bytes"] = 100 * 1024**2
         self.assertGreater(check_observations(rows, requests)[1]["shortfall_bytes"], 0)
 
+    def test_capacity_leaves_runtime_free_space_after_retained_allocations(self):
+        requests = [StorageRequest("/artifacts", 2 * RESERVE),
+                    StorageRequest("/var/www", free_floor=SETUP_FREE_MINIMUM),
+                    StorageRequest("/opt/basaltwater", free_floor=SETUP_FREE_MINIMUM),
+                    StorageRequest("/var/www", RESERVE // 4, phase=("release", 0)),
+                    StorageRequest("/var/tmp", 128 * 1024**2, 1000, inode_floor=INODE_RESERVE)]
+        rows = [self.row(path, free=3 * RESERVE) for path in ("/artifacts", "/var/www", "/opt/basaltwater")]
+        rows.append(dict(self.row("/var/tmp", device=2, free=233 * 1024**2), free_inodes=9999))
+        root, temporary = check_observations(rows, requests)
+        self.assertEqual(root["required_bytes"], 2 * RESERVE + SETUP_FREE_MINIMUM)
+        self.assertEqual(root["shortfall_bytes"], RESERVE)
+        self.assertEqual(temporary["shortfall_bytes"], 0)
+        self.assertEqual(temporary["shortfall_inodes"], 1001)
+
     def test_distinct_mounts_on_one_device_keep_space_for_both_trees(self):
         requests = [StorageRequest("/srv/apps", 100, 1, ("release", 0)),
                     StorageRequest("/verify", 100, 1, ("release", 0), reuse_on_mount_of="/srv/apps")]
@@ -79,13 +93,14 @@ class StoragePreflightTests(unittest.TestCase):
         plan = SimpleNamespace(request=dict(limits=limits), source_path="/private/source", deployment=dict(application="web"))
         endpoint = SimpleNamespace(host="target.example")
         selected = SimpleNamespace(endpoint=SimpleNamespace(host="builder.example"))
-        config = SimpleNamespace(build_target_enrollment=dict(policy=dict(applications=dict(
+        config = SimpleNamespace(username="deploy", build_target_enrollment=dict(policy=dict(applications=dict(
             web=dict(deployment_root="/srv/apps/web")))))
         with patch("lib.build_storage_preflight.probe", return_value=[]) as observe, \
              patch("lib.build_storage_preflight.os.stat", return_value=SimpleNamespace(st_size=700)):
             preflight_delivery_storage(config, selected, endpoint, [plan, plan])
         target, builder = observe.call_args_list
         self.assertEqual(target.kwargs["role"], "target")
+        self.assertEqual(target.kwargs["setup_user"], "deploy")
         self.assertEqual(builder.kwargs["role"], "host")
         requests = {request.path: request for request in builder.args[1]}
         self.assertEqual(requests["/var/lib/basaltwater/build-host/inputs"].bytes, 1400)
@@ -93,7 +108,8 @@ class StoragePreflightTests(unittest.TestCase):
         self.assertEqual(requests["/var/lib/basaltwater/build-host/logs"].bytes, 400)
         self.assertIn("/var/tmp", requests)
         target_requests = target.args[1]
-        self.assertIn(StorageRequest("/var/tmp", 128 * 1024**2, 1000), target_requests)
+        self.assertIn(StorageRequest("/var/tmp", 128 * 1024**2, 1000, inode_floor=INODE_RESERVE), target_requests)
+        self.assertIn(StorageRequest("/home/deploy", free_floor=SETUP_FREE_MINIMUM), target_requests)
         app_tree = 1024 + 11 * 8192
         split_roles = {"/var/lib/basaltwater/build-target/artifacts": 2,
                        "/var/lib/basaltwater/build-target/verify": 3, "/srv/apps": 4}
@@ -101,11 +117,11 @@ class StoragePreflightTests(unittest.TestCase):
                 for path in dict.fromkeys(request.path for request in target_requests)]
         artifact_fs, _, release_fs, verify_fs = check_observations(rows, target_requests)
         self.assertEqual(artifact_fs["required_inodes"], 10000 + 2 * 8 + 11)
-        self.assertEqual(verify_fs["required_bytes"], RESERVE + app_tree)
-        self.assertEqual(release_fs["required_bytes"], RESERVE + 3 * app_tree)
+        self.assertEqual(verify_fs["required_bytes"], SETUP_FREE_MINIMUM)
+        self.assertEqual(release_fs["required_bytes"], SETUP_FREE_MINIMUM + 2 * app_tree)
 
     def test_six_apps_count_retained_trees_and_largest_refresh_on_shared_mount(self):
-        def observe(_endpoint, requests, *, phase, role):
+        def observe(_endpoint, requests, *, phase, role, setup_user=""):
             if role == "host":
                 return []
             rows = [dict(self.row(path, free=6 * 1024**3), free_inodes=10**6)
@@ -114,17 +130,19 @@ class StoragePreflightTests(unittest.TestCase):
 
         applications = {f"app-{index}": {"deployment_root": f"/var/www/app-{index}"}
                         for index in range(6)}
-        config = SimpleNamespace(build_target_enrollment=dict(policy=dict(applications=applications)))
+        config = SimpleNamespace(username="deploy", build_target_enrollment=dict(policy=dict(applications=applications)))
         with patch("lib.build_storage_preflight.probe", side_effect=observe), \
              patch("lib.build_storage_preflight.os.stat", return_value=SimpleNamespace(st_size=700)):
-            for entries, mib, inodes in ((65536, 6272, 469856), (32768, 4480, 240480)):
+            for entries, required, inodes in (
+                (65536, 6272 * 1024**2 + 13 * 65536, 469856),
+                (32768, 4608 * 1024**2 + 12 * 65536, 240480),
+            ):
                 with self.subTest(entries=entries):
                     limits = dict(DEFAULT_POLICY_LIMITS, artifact_entries=entries)
                     plans = [SimpleNamespace(request=dict(limits=limits), source_path="/private/source",
                                              deployment=dict(application=app)) for app in applications]
                     result = preflight_delivery_storage(config, SimpleNamespace(endpoint=None), None, plans)
                     row, = result["target"]
-                    required = mib * 1024**2 + 13 * 65536
                     self.assertEqual(row["required_bytes"], required)
                     self.assertEqual(row["required_inodes"], inodes)
                     self.assertEqual(row["shortfall_bytes"], max(0, required - 6 * 1024**3))

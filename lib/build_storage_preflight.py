@@ -11,15 +11,21 @@ import subprocess
 
 from lib.build_protocol import MAX_DESCRIPTOR_BYTES
 from lib.build_selection import SSHEndpoint
-from lib.maintenance_defaults import BASALTWATER_TMP_DIRS, DEFAULT_SETUP_TMPDIR
+from lib.maintenance_defaults import (
+    BASALTWATER_TMP_DIRS, DEFAULT_SETUP_TMPDIR, SETUP_STORAGE_MIN_INODES, SETUP_STORAGE_PEAK_MIB,
+    SETUP_STORAGE_RESERVE_MIB, SETUP_STORAGE_TMP_PEAK_MIB, SETUP_STORAGE_TMP_RESERVE_MIB,
+)
 from lib.progress_utils import format_bytes
 from lib.ssh_utils import build_ssh_command, reuse_strict_root_connection, strict_ssh_transport
 from lib.validation import validate_filesystem_path
+from lib.validators import validate_username
 
 
-RESERVE = 512 * 1024**2
-INODE_RESERVE = 10000
-TEMP_RESERVE = 64 * 1024**2
+MIB = 1024**2
+RESERVE = SETUP_STORAGE_RESERVE_MIB * MIB
+INODE_RESERVE = SETUP_STORAGE_MIN_INODES
+TEMP_RESERVE = SETUP_STORAGE_TMP_RESERVE_MIB * MIB
+SETUP_FREE_MINIMUM = RESERVE + SETUP_STORAGE_PEAK_MIB * MIB
 
 
 @dataclass
@@ -31,14 +37,22 @@ class StorageRequest:
     phase: tuple[str, int] | None = None
     # A verified tree becomes the replacement by rename on a shared mount.
     reuse_on_mount_of: str | None = None
+    # Free capacity checked by setup/deployment guards before temporary work.
+    free_floor: int = 0
+    inode_floor: int = 0
 
 # Standard-library-only probe works before upgrading the target installation.
 # Inputs are passed as a quoted argv document, never interpolated shell code.
-PROBE = r'''import json,os,re,sys
+PROBE = r'''import json,os,pwd,re,sys
 requests=json.loads(sys.argv[1]); rows=[]
 with open('/proc/self/mountinfo') as stream:
     mounts=[re.sub(r'\\([0-7]{3})',lambda m:chr(int(m[1],8)),line.split()[4]) for line in stream]
 role=sys.argv[2]; roots={}
+username=sys.argv[3] if len(sys.argv)>3 else ''
+home='/home/'+username
+if username:
+    try: setup_home=pwd.getpwnam(username).pw_dir
+    except KeyError: setup_home=home
 if role:
     config='/etc/basaltwater/build-'+role+'/config.json'
     if os.path.lexists(config):
@@ -52,6 +66,7 @@ if role:
         finally: os.close(fd)
 for path in requests:
     logical=path
+    if username and path==home: path=setup_home
     prefix='/var/lib/basaltwater/build-'+role+'/'
     if role and path.startswith(prefix): path=roots.get(path[len(prefix):],path)
     if not isinstance(path,str) or not path.startswith('/') or os.path.normpath(path)!=path:
@@ -90,7 +105,7 @@ def check_observations(rows: object, requests: list[StorageRequest]) -> list[dic
         reserve = TEMP_RESERVE if path in BASALTWATER_TMP_DIRS else RESERVE
         group = groups.setdefault(row["device"], dict(
             mount=row["mount"], paths=[], free_bytes=row["free_bytes"],
-            free_inodes=row["free_inodes"], allocations={}, reserve_bytes=reserve,
+            free_inodes=row["free_inodes"], allocations={}, reserve_bytes=reserve, free_floor=0, inode_floor=0,
             inodes_supported=row["inodes_supported"],
         ))
         group["reserve_bytes"] = max(group["reserve_bytes"], reserve)
@@ -99,11 +114,14 @@ def check_observations(rows: object, requests: list[StorageRequest]) -> list[dic
         group["free_bytes"] = min(group["free_bytes"], row["free_bytes"])
         group["free_inodes"] = min(group["free_inodes"], row["free_inodes"])
     for request in requests:
+        device, _mount = locations[request.path]
+        group = groups[device]
+        group["free_floor"] = max(group["free_floor"], request.free_floor)
+        group["inode_floor"] = max(group["inode_floor"], request.inode_floor)
         reuse = request.reuse_on_mount_of
         if reuse is not None and locations[request.path] == locations[reuse]:
             continue
-        device, _mount = locations[request.path]
-        allocations = groups[device]["allocations"]
+        allocations = group["allocations"]
         budget = allocations.setdefault(request.phase, [0, 0])
         budget[0] += request.bytes
         budget[1] += request.inodes
@@ -111,23 +129,27 @@ def check_observations(rows: object, requests: list[StorageRequest]) -> list[dic
     for group in result:
         allocations = group.pop("allocations")
         retained_bytes, retained_inodes = allocations.pop(None, (0, 0))
-        group["required_bytes"] = (retained_bytes + group["reserve_bytes"]
-                                   + max((size for size, _ in allocations.values()), default=0))
-        group["required_inodes"] = (retained_inodes + (1000 if group["reserve_bytes"] == TEMP_RESERVE else INODE_RESERVE)
-                                    + max((count for _, count in allocations.values()), default=0))
+        peak_bytes = max((size for size, _ in allocations.values()), default=0)
+        peak_inodes = max((count for _, count in allocations.values()), default=0)
+        reserve_inodes = 1000 if group["reserve_bytes"] == TEMP_RESERVE else INODE_RESERVE
+        group["required_bytes"] = retained_bytes + max(group.pop("free_floor"), group["reserve_bytes"] + peak_bytes)
+        group["required_inodes"] = retained_inodes + max(group.pop("inode_floor"), reserve_inodes + peak_inodes)
         group["shortfall_bytes"] = max(0, group["required_bytes"] - group["free_bytes"])
         group["shortfall_inodes"] = (max(0, group["required_inodes"] - group["free_inodes"])
                                       if group["inodes_supported"] else 0)
     return result
 
 
-def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, role: str = "") -> list[dict]:
+def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, role: str = "",
+          setup_user: str = "") -> list[dict]:
     if role not in {"", "host", "target"}:
         raise ValueError("Invalid storage role")
+    if setup_user and (role != "target" or not validate_username(setup_user)):
+        raise ValueError("Invalid target setup account")
     for request in requests:
         validate_filesystem_path(request.path)
-        if (not os.path.isabs(request.path) or type(request.bytes) is not int
-                or type(request.inodes) is not int or min(request.bytes, request.inodes) < 0):
+        if not os.path.isabs(request.path) or any(type(value) is not int or value < 0 for value in (
+                request.bytes, request.inodes, request.free_floor, request.inode_floor)):
             raise ValueError("Invalid storage admission request")
     paths = list(dict.fromkeys(request.path for request in requests))
     # The target is already under the controller's reused root connection.
@@ -143,8 +165,10 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
             endpoint.host, identity_file=endpoint.identity_file,
             known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
         ):
-            command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(
-                ["python3", "-I", "-B", "-c", PROBE, json.dumps(paths), role]))
+            arguments = ["python3", "-I", "-B", "-c", PROBE, json.dumps(paths), role]
+            if setup_user:
+                arguments.append(setup_user)
+            command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments))
             response = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
     except subprocess.TimeoutExpired:
         raise ValueError(f"Storage preflight for {phase} timed out on {endpoint.host}.") from None
@@ -203,6 +227,11 @@ def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
     target_base = "/var/lib/basaltwater/build-target/"
     bundles = StorageRequest(target_base + "artifacts")
     target = [bundles, StorageRequest(target_base + "releases"), StorageRequest(target_base + "admission")]
+    # The target's final system setup and retained-release replay run after
+    # delivery has allocated the new bundles and live trees. Budget their
+    # guard floors on the same mounts before admitting any work.
+    target.extend(StorageRequest(path, free_floor=SETUP_FREE_MINIMUM) for path in (
+        "/opt/basaltwater", "/var/cache/apt/archives", "/var/lib/basaltwater", "/var/www", f"/home/{config.username}"))
     inputs, scratch, artifacts, logs, state = [StorageRequest("/var/lib/basaltwater/build-host/" + name)
                                              for name in ("inputs", "scratch", "artifacts", "logs", "state")]
     packaging = 0
@@ -222,10 +251,10 @@ def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
         # Count every new live tree without crediting removal of existing
         # releases. Reconciliation prepares one replacement at a time. The
         # separate verification tree needs its own space if a copy is required.
-        target.extend((StorageRequest(parent, tree, entries),
+        target.extend((StorageRequest(parent, tree, entries, free_floor=SETUP_FREE_MINIMUM),
                        StorageRequest(parent, tree, entries, ("release", index)),
                        StorageRequest(target_base + "verify", tree, entries, ("release", index),
-                                      reuse_on_mount_of=parent)))
+                                      reuse_on_mount_of=parent, free_floor=SETUP_FREE_MINIMUM)))
         inputs.bytes += os.stat(plan.source_path).st_size
         inputs.inodes += 16
         artifacts.bytes += size + MAX_DESCRIPTOR_BYTES
@@ -238,8 +267,8 @@ def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
     artifacts.bytes += packaging
     artifacts.inodes = max_entries + 16
     # Artifact extraction and isolated builds use their own private roots.
-    temporary = StorageRequest(DEFAULT_SETUP_TMPDIR, 128 * 1024**2, 1000)
-    target.append(temporary)
+    temporary = StorageRequest(DEFAULT_SETUP_TMPDIR, SETUP_STORAGE_TMP_PEAK_MIB * MIB, 1000)
+    target.append(StorageRequest(temporary.path, temporary.bytes, temporary.inodes, inode_floor=INODE_RESERVE))
     builder = [inputs, scratch, artifacts, logs, state, temporary]
-    return {"target": probe(endpoint, target, phase="target delivery", role="target"),
+    return {"target": probe(endpoint, target, phase="target delivery", role="target", setup_user=config.username),
             "builder": probe(selected.endpoint, builder, phase="builder admission", role="host")}

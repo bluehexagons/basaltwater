@@ -19,6 +19,7 @@ class TargetRoutingTests(unittest.TestCase):
         self.root = Path(directory)
         self.root.chmod(0o700)
         self.config = SetupConfig(host="target.example", username="deploy", system_type="server_web")
+        self.enterContext(patch("lib.build_conversion._load", return_value=None))
 
     def test_default_and_administrator_configuration_round_trip(self):
         self.assertEqual(load_target_routing(str(self.root)), TargetRouting())

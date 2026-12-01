@@ -11,6 +11,8 @@ import unittest
 from unittest.mock import patch
 
 from lib import build_conversion as conversion
+from lib.build_target_activation import TargetReleaseActivator
+from lib.nginx_config import generate_merged_nginx_config
 from tests.test_build_target_setup import enrollment
 from tests.test_build_target_maintenance import root_view
 
@@ -79,3 +81,27 @@ class ConversionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "persistent"):
             conversion.finish_conversion(SimpleNamespace(_load=lambda **_: self.installed()), [dict(application="shop")])
         self.assertEqual(json.loads(self.snapshot.read_bytes())["state"], "captured")
+
+    def test_shared_domain_keeps_legacy_site_until_all_paths_are_installed(self):
+        home = {"domain": "shop.example", "path": "/", "needs_proxy": False, "serve_path": "/srv/shop"}
+        sibling = {"domain": "shop.example", "path": "/guide/", "needs_proxy": False, "serve_path": "/srv/guide"}
+        separate = {"domain": "other.example", "path": "/", "needs_proxy": False, "serve_path": "/srv/other"}
+        with patch("lib.nginx_config.get_ssl_cert_path", return_value=("/tmp/cert", "/tmp/key")):
+            content = generate_merged_nginx_config("shop.example", [home, sibling], enable_https_redirect=False)
+        available = self.nginx / "sites-available" / "shop_example"
+        available.write_text(content)
+        available.chmod(0o644)
+        (self.nginx / "sites-enabled" / available.name).symlink_to(f"../sites-available/{available.name}")
+        conversion.capture_conversion(self.enrollment)
+        installed = {"shop": {"deployments": [home]}, "other": {"deployments": [separate]}}
+        activator = SimpleNamespace(root=str(self.root), _groups=TargetReleaseActivator._groups, _listeners=lambda _: [])
+        with patch("lib.build_target_activation.load_target_routing", return_value=SimpleNamespace(
+                cloudflare=True, ssl=False)), patch("lib.build_target_activation.create_nginx_sites_for_groups") as publish:
+            TargetReleaseActivator._publish(activator, {"applications": installed}, old_groups={})
+            publish.assert_called_once_with({"other.example": [separate]}, managed_domains={"other.example"},
+                                            enable_https_redirect=False)
+            self.assertEqual(available.read_text(), content)
+            installed["guide"] = {"deployments": [dict(sibling, path="/guide")]}
+            TargetReleaseActivator._publish(activator, {"applications": installed}, old_groups={})
+            self.assertEqual([route["path"] for route in publish.call_args.args[0]["shop.example"]], ["/", "/guide"])
+            self.assertEqual(publish.call_args.kwargs["managed_domains"], {"shop.example", "other.example"})

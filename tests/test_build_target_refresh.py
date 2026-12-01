@@ -278,7 +278,7 @@ class BuildTargetRefreshTests(unittest.TestCase):
         """Real private evidence and coordination, with all deployment I/O mocked."""
         with tempfile.TemporaryDirectory() as directory, root_view(), patch.object(
             maintenance, "LOCK_PATH", str(Path(directory) / ".maintenance.lock"),
-        ):
+        ), patch("lib.build_conversion.SNAPSHOT", str(Path(directory) / "conversion.json")):
             root = Path(directory)
             root.chmod(0o700)
             roots = {}
