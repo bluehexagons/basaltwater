@@ -263,8 +263,13 @@ def _nginx_http_hostnames(content: str) -> set[str]:
 
 def enabled_nginx_hostnames() -> set[str]:
     """Inspect enabled sites only to check an independently selected hostname."""
+    directory = Path(NGINX_SITES_DIR)
+    try:
+        config_files = list(directory.iterdir())
+    except OSError as exc:
+        raise ValueError(f"Could not inspect enabled Nginx sites in {directory}: {exc}") from exc
     names: set[str] = set()
-    for config_file in Path(NGINX_SITES_DIR).glob("*"):
+    for config_file in config_files:
         if config_file.is_file():
             try:
                 names.update(_nginx_http_hostnames(config_file.read_text(encoding="utf-8")))
@@ -607,6 +612,7 @@ def main(
     state = load_state()
     if not state and not interactive:
         return False
+    required = set(_normalize_hostnames(managed_hostnames)) if managed_hostnames is not None else set()
     if preserve_managed_hostnames and state is not None and "managed_hostnames" in state:
         managed_hostnames = [*state["managed_hostnames"], *(managed_hostnames or [])]
 
@@ -654,9 +660,11 @@ def main(
         managed_hostnames if managed_hostnames is not None else (state or {}).get("managed_hostnames", [])
     )
     explicit = _normalize_hostnames(hostnames if hostnames is not None else (state or {}).get("hostnames", []))
+    if hostnames is not None:
+        required.update(explicit)
     requested = set(managed) | set(explicit)
     enabled = enabled_nginx_hostnames() if requested else set()
-    if hostnames is not None and (missing := set(explicit) - enabled):
+    if missing := required - enabled:
         raise ValueError("No enabled Nginx HTTP origin for: " + ", ".join(sorted(missing)))
     if missing := requested - enabled:
         print("  ⚠ Omitting hostnames without an enabled Nginx HTTP origin: " + ", ".join(sorted(missing)))

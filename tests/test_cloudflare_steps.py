@@ -307,12 +307,15 @@ class TestRunCloudflareTunnelSetup(unittest.TestCase):
             managed = ["site.example.com", "alias.example.com", "retired.example.com"]
             manual = ["manual.example.com"]
             sites = [{"hostname": name, "service": tunnel_setup.ORIGIN_SERVICE} for name in managed + manual]
+            config_file = root / "config.yml"
+            config_file.write_text(tunnel_setup.generate_config_yml(tunnel, sites), encoding="utf-8")
+            state_file = root / "tunnel-state.json"
             with patch.object(tunnel_setup, "CONFIG_DIR", tmp), \
-                    patch.object(tunnel_setup, "STATE_FILE", root / "tunnel-state.json"), \
+                    patch.object(tunnel_setup, "STATE_FILE", state_file), \
                     patch.object(tunnel_setup, "NGINX_SITES_DIR", nginx), \
                     patch.object(tunnel_setup, "check_root"), \
-                    patch.object(tunnel_setup, "install_cloudflared"), \
-                    patch.object(tunnel_setup, "_configure_firewall"), \
+                    patch.object(tunnel_setup, "install_cloudflared") as install, \
+                    patch.object(tunnel_setup, "_configure_firewall") as firewall, \
                     patch.object(tunnel_setup, "run_command", return_value=SimpleNamespace(returncode=0)), \
                     patch.object(tunnel_setup, "install_and_start_service", return_value=True) as service:
                 tunnel_setup.save_state(tunnel, sites)
@@ -321,19 +324,37 @@ class TestRunCloudflareTunnelSetup(unittest.TestCase):
                                       managed_hostnames=["git.example.com"])
                 service.assert_not_called()
                 tunnel_setup.save_state(tunnel, sites, managed_hostnames=managed, hostnames=manual)
+                original_state = state_file.read_bytes()
+                original_config = config_file.read_bytes()
+                with self.assertRaisesRegex(ValueError, r"No enabled Nginx HTTP origin for: beta\.example\.com"):
+                    tunnel_setup.main(interactive=False, preserve_managed_hostnames=True,
+                                      managed_hostnames=["beta.example.com"])
+                with patch.object(tunnel_setup, "NGINX_SITES_DIR", root / "missing-sites"):
+                    with self.assertRaisesRegex(ValueError, "Could not inspect enabled Nginx sites"):
+                        tunnel_setup.main(interactive=False)
+                self.assertEqual(state_file.read_bytes(), original_state)
+                self.assertEqual(config_file.read_bytes(), original_config)
+                install.assert_not_called()
+                service.assert_not_called()
+                firewall.assert_not_called()
+
+                (nginx / "beta.conf").write_text(
+                    "server { listen 80; server_name beta.example.com; }\n", encoding="utf-8",
+                )
                 for _ in range(2):
                     self.assertTrue(tunnel_setup.main(
                         interactive=False, preserve_managed_hostnames=True,
-                        managed_hostnames=["git.example.com"],
+                        managed_hostnames=["beta.example.com", "git.example.com"],
                     ))
                 saved = tunnel_setup.load_state()
                 self.assertEqual(saved["managed_hostnames"], [
-                    "alias.example.com", "git.example.com", "site.example.com",
+                    "alias.example.com", "beta.example.com", "git.example.com", "site.example.com",
                 ])
                 self.assertEqual(saved["hostnames"], manual)
                 self.assertEqual([site["hostname"] for site in saved["sites"]], [
-                    "alias.example.com", "git.example.com", "manual.example.com", "site.example.com",
+                    "alias.example.com", "beta.example.com", "git.example.com", "manual.example.com", "site.example.com",
                 ])
+                self.assertIn('hostname: "beta.example.com"', config_file.read_text(encoding="utf-8"))
                 self.assertEqual(service.call_args_list, [call(restart=True), call(restart=False)])
 
 

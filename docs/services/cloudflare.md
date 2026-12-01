@@ -147,9 +147,11 @@ sudo setup-cloudflare-tunnel --non-interactive \
 separate selection and preserves the manual list on reruns. On a fresh
 interactive run without a managed selection, the helper prompts for hostnames.
 Each selected name must be a literal DNS hostname on an enabled Nginx HTTP
-site for port 80. Administrative and unrelated virtual hosts require explicit
-operator selection. The helper removes routes whose HTTP origins are absent
-and a routine refresh uses the recorded selection.
+site for port 80. If a hostname requested by the current setup has no enabled
+origin, or if the enabled sites directory cannot be read, the tunnel update
+stops before changing ingress or the firewall. Administrative and unrelated
+virtual hosts require explicit operator selection. A routine refresh prunes
+saved routes whose HTTP origins have been removed from the enabled sites.
 Each ingress entry sends its selected hostname to Nginx using Cloudflare's
 `httpHostHeader` origin setting. [Cloudflare origin parameters](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#httphostheader)
 
