@@ -467,6 +467,10 @@ class TargetReleaseActivationTests(unittest.TestCase):
         before = {path: path.read_bytes() for path in retained}
         self.deploy.reset_mock()
         self.publish.reset_mock()
+        self.assertEqual(
+            self.activator.check_expected_releases(expected_releases=[expected], admissions=admissions),
+            ("shop.example",),
+        )
         with patch.object(admissions, "reserve") as reserve, patch.object(admissions, "activate") as activate:
             receipts = self.activator.reconcile_installed(expected_releases=[expected], admissions=admissions)
         reserve.assert_not_called()

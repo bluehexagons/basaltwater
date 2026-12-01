@@ -131,10 +131,11 @@ saved direct-access policy. Tunnel credentials and state are stored under
 
 Setup selects hostnames from deployments completed by the current profile, its
 configured signed webhook domain, and its named Gogs and Antistatic services.
-Artifact setup and refresh carry over the saved managed tunnel hostnames with
-enabled Nginx HTTP origins, including when converting an existing source-built
-host with `--build-on`. Use the helper to select additional artifact hostnames
-and manually configured Nginx origins.
+Setup with `--build-on` adds the qualified component hostnames from releases
+activated by that setup and carries over saved tunnel selections. The tunnel
+only includes selected names with enabled Nginx HTTP origins. A local
+`refresh` reuses the saved selection. Use the helper to select additional
+origins outside the setup, such as manually configured Nginx sites.
 
 ```bash
 sudo setup-cloudflare-tunnel --non-interactive \

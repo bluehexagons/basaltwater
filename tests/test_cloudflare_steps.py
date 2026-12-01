@@ -266,6 +266,30 @@ class TestRunCloudflareTunnelSetup(unittest.TestCase):
         ])
         firewall.assert_called_once_with(config)
 
+    @patch("web.cloudflare_steps.os.path.exists", return_value=True)
+    @patch("web.cloudflare_steps.configure_cloudflare_firewall")
+    @patch("web.cloudflare_steps.run", return_value=SimpleNamespace(returncode=0))
+    @patch("common.build_target_refresh.expected_artifact_hostnames",
+           return_value=("beta.example.com", "192.0.2.3", "local"))
+    def test_artifact_profile_publishes_verified_release_hostnames(self, hostnames, run, firewall, _exists):
+        config = _make_config()
+        config.artifact_deployments = True
+        config.gogs = ["git.example.com:3000"]
+        config.deploy_specs = [["unverified.example.com", "https://example.com/source.git"]]
+        steps = dict(build_post_setup_steps(config, lambda *_: ("", "")))
+        activation = "Verifying Cloudflare tunnel activation"
+        self.assertLess(list(steps).index("Reconciling retained target artifacts"), list(steps).index(activation))
+
+        steps[activation](config)
+
+        hostnames.assert_called_once_with(config)
+        self.assertEqual(run.call_args.args[0][3:], [
+            "--non-interactive", "--no-allow-direct", "--clear-access-sources",
+            "--preserve-managed-hostnames", "--managed-hostname", "beta.example.com",
+            "--managed-hostname", "git.example.com",
+        ])
+        firewall.assert_called_once_with(config)
+
     def test_artifact_update_retains_approved_http_origins_and_skips_unselected_sites(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

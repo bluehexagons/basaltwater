@@ -13,6 +13,7 @@ from lib.machine_state import can_manage_firewall
 from lib.remote_utils import run
 from lib.setup_prompts import PROMPT_RELAY_ENV
 from lib.validation import validate_cloudflare_tunnel_name
+from lib.validators import validate_ip_address
 from web.cloudflare_firewall import normalize_access_sources, reconcile_tunnel_firewall, validate_direct_service_port
 
 
@@ -166,6 +167,8 @@ def _managed_hostnames(config: SetupConfig, deployed_hostnames: Iterable[str]) -
     from web.gogs_steps import parse_gogs_spec
 
     hostnames = set(deployed_hostnames)
+    if config.artifact_deployments:
+        hostnames = {name for name in hostnames if "." in name and not validate_ip_address(name)}
     if config.enable_webhook_builds and config.webhook_domain:
         hostnames.add(config.webhook_domain)
     if config.gogs:
@@ -192,8 +195,7 @@ def run_cloudflare_tunnel_setup(
     if allow_create:
         selected = _managed_hostnames(config, deployed_hostnames)
         if config.artifact_deployments:
-            # Artifact replay does not report source-built sites. Let the
-            # helper retain approved names under its tunnel-state lock.
+            # Keep previously selected, enabled origins alongside this setup's releases.
             policy_args.append("--preserve-managed-hostnames")
         elif not selected:
             policy_args.append("--clear-managed-hostnames")

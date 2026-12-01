@@ -73,9 +73,9 @@ Before converting the target:
   These observations are not reservations and do not
   qualify a live conversion. See [capacity limits](#choose-maintenance-by-the-exhausted-resource).
 
-With `--cloudflare`, conversion carries over the tunnel's saved managed and
-manual hostname selections for enabled Nginx HTTP origins. Choose additional
-artifact hostnames through the tunnel helper. If a legacy tunnel state only
+With `--cloudflare`, setup adds qualified component hostnames from the releases
+it activates and carries over the tunnel's saved managed and manual selections
+for enabled Nginx HTTP origins. If a legacy tunnel state only
 records discovered routes, preflight stops before enrollment and prints
 instructions for setting an explicit `--hostname` list. Preflight also checks
 the saved tunnel's origin records, firewall policy and credentials file.

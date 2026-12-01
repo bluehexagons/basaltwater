@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Optional
 
 from lib.plugin_registry import PluginDefinition
@@ -139,10 +139,14 @@ def build_post_setup_steps(
                 run_cloudflare_tunnel_setup,
             )
 
-            if run_cloudflare_tunnel_setup(
-                _config, allow_create=True,
-                deployed_hostnames=[domain for dep in deployments if (domain := dep.get("domain"))],
-            ):
+            hostnames: Iterable[str]
+            if _config.artifact_deployments:
+                from common.build_target_refresh import expected_artifact_hostnames
+
+                hostnames = expected_artifact_hostnames(_config)
+            else:
+                hostnames = [domain for dep in deployments if (domain := dep.get("domain"))]
+            if run_cloudflare_tunnel_setup(_config, allow_create=True, deployed_hostnames=hostnames):
                 configure_cloudflare_firewall(_config)
 
         steps.append(("Verifying Cloudflare tunnel activation", activate_cloudflare))

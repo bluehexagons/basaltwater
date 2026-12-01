@@ -410,8 +410,8 @@ class TargetReleaseActivator:
             raise ValueError("Complete all existing routes before final conversion setup")
 
     def check_expected_releases(self, *, expected_releases: object,
-                                admissions: DeploymentAdmissionStore) -> None:
-        """Check current controller completions without writes or artifact I/O.
+                                admissions: DeploymentAdmissionStore) -> tuple[str, ...]:
+        """Return verified release domains without writes or artifact I/O.
 
         The trusted caller must hold exclusive target maintenance throughout
         this check and all subsequent setup mutations. Never call under the
@@ -421,9 +421,15 @@ class TargetReleaseActivator:
         if expected is None:
             raise ValueError("Expected controller releases are required for guarded setup")
         with _trusted_directory(self.root, private=True), _trusted_directory(self.staging_root, private=True):
-            self._check_expected(expected, self._load(initialize=False), admissions)
+            state = self._load(initialize=False)
+            self._check_expected(expected, state, admissions)
             if OperationStateStore(os.path.join(self.root, "activation.json")).load() is not None:
                 raise ValueError("Unfinished target activation requires operator reconciliation before controller setup")
+            return tuple(sorted({
+                component["domain"]
+                for identity in expected
+                for component in state["applications"][identity["application"]]["bindings"]["components"]
+            }))
 
     def reconcile_installed(self, *, expected_releases: object = None,
                             admissions: DeploymentAdmissionStore | None = None) -> list[dict[str, Any]]:

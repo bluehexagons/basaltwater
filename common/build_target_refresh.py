@@ -38,6 +38,7 @@ class _RefreshContext:
     expected_releases: list[dict[str, Any]] | None
     activator: TargetReleaseActivator
     admissions: DeploymentAdmissionStore | None
+    expected_hostnames: tuple[str, ...] = ()
     active: bool = True
 
 
@@ -97,7 +98,9 @@ def expected_artifact_setup(config: SetupConfig, expected_releases: object) -> I
             if expected is None:
                 raise ValueError("Expected controller releases are required for guarded setup")
             context = _compose_refresh(config, load_config(), expected)
-            context.activator.check_expected_releases(expected_releases=expected, admissions=context.admissions)
+            context.expected_hostnames = context.activator.check_expected_releases(
+                expected_releases=expected, admissions=context.admissions,
+            )
         except (OSError, ValueError, RuntimeError) as exc:
             raise RuntimeError(_REFUSAL_GUIDANCE) from exc
         token = _ACTIVE_SETUP.set(context)
@@ -110,6 +113,14 @@ def expected_artifact_setup(config: SetupConfig, expected_releases: object) -> I
         finally:
             context.active = False
             _ACTIVE_SETUP.reset(token)
+
+
+def expected_artifact_hostnames(config: SetupConfig) -> tuple[str, ...]:
+    """Provide only the domains verified for this guarded controller setup."""
+    context = _ACTIVE_SETUP.get()
+    if context is None or not context.active or context.config is not config:
+        return ()
+    return context.expected_hostnames
 
 
 def _reconcile(context: _RefreshContext) -> list[dict[str, Any]]:

@@ -120,9 +120,11 @@ lock order. No reserve, activate or build operation is performed. Retained apps
 outside the expectation list still participate in ordinary reconciliation and
 keep their identities and routes.
 
-`check_expected_releases(*, expected_releases, admissions)` exposes just the
-read-only identity/current-admission and recovery-marker checks for trusted
-local setup composition. It requires nonempty expectations and exclusive
+`check_expected_releases(*, expected_releases, admissions)` checks current
+admissions and recovery markers and returns distinct component domains from
+the verified releases. Guarded post-setup uses these domains to select
+Cloudflare origins. Local refresh reuses the existing tunnel selection. The
+check requires nonempty expectations and exclusive
 maintenance across the check and subsequent mutations. It does not acquire
 activation ownership, initialize registry/admission state, open retained bundles,
 preflight deployment parents, or publish routes. This method and reconciliation

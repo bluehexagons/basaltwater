@@ -173,7 +173,7 @@ class BuildTargetRefreshTests(unittest.TestCase):
 
         self.lease.side_effect = exclusive
         self.load.side_effect = observed("config", self.load.return_value)
-        self.activator.return_value.check_expected_releases.side_effect = observed("check", None)
+        self.activator.return_value.check_expected_releases.side_effect = observed("check", ("shop.example",))
         self.activator.return_value.reconcile_installed.side_effect = observed("reconcile", [])
         self.output.side_effect = observed("response", None)
         original = copy.deepcopy(self.expected)
@@ -221,6 +221,7 @@ class BuildTargetRefreshTests(unittest.TestCase):
                 copied = copy_context()
                 raise failure
         self.assertIs(raised.exception, failure)
+        self.assertEqual(copied.run(refresh.expected_artifact_hostnames, self.config), ())
         with self.assertRaisesRegex(RuntimeError, "controller"):
             copied.run(refresh.reconcile_artifact_deployments, self.config)
         self.activator.return_value.reconcile_installed.assert_not_called()
@@ -345,6 +346,7 @@ class BuildTargetRefreshTests(unittest.TestCase):
     def test_real_guard_precedes_profile_and_real_reconciliation_reuses_exclusive_lease(self) -> None:
         with self.installed_target() as (root, _admissions, _request, _checked, expected, deploy, nginx):
             before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+            self.assertEqual(refresh.expected_artifact_hostnames(self.config), ())
             with refresh.expected_artifact_setup(self.config, expected):
                 self.assertEqual({path: path.read_bytes() for path in root.rglob("*") if path.is_file()}, before)
                 self.store.return_value.open_verified_bundle.assert_not_called()
@@ -356,8 +358,11 @@ class BuildTargetRefreshTests(unittest.TestCase):
                         self.fail("request or enrollment entered guarded profile")
                 receipts = refresh.reconcile_artifact_deployments(self.config)
                 self.assertEqual(receipts[0]["operation_id"], expected[0]["operation_id"])
+                self.assertEqual(refresh.expected_artifact_hostnames(self.config), ("shop.example",))
+                self.assertEqual(refresh.expected_artifact_hostnames(copy.copy(self.config)), ())
                 deploy.assert_called_once()
                 nginx.assert_called_once()
+            self.assertEqual(refresh.expected_artifact_hostnames(self.config), ())
             self.lease.assert_called_once()
             self.load.assert_called_once()
             with maintenance.target_lease():
