@@ -363,12 +363,15 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
         stack.enter_context(reuse_strict_root_connection(
             endpoint.host, identity_file=endpoint.identity_file,
             known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
+            enrolled_public_key=endpoint.enrolled_public_key,
         ))
         builder = stack.enter_context(BuildHostClient(
             **selected.endpoint.connection_kwargs(), timeout=900, reuse_connection=True,
+            enrolled_public_key=selected.endpoint.enrolled_public_key,
         ))
         target = stack.enter_context(BuildTargetClient(
             **endpoint.connection_kwargs(), timeout=900, reuse_connection=True,
+            enrolled_public_key=endpoint.enrolled_public_key,
         ))
         capabilities = builder.capabilities()
         _preflight_target(config, endpoint)

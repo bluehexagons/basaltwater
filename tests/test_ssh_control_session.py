@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import socket
 import subprocess
 import tempfile
 import time
@@ -109,6 +110,58 @@ class TestSSHControlSession(unittest.TestCase):
                 connection.command(self.options, self.destination, deadline=time.monotonic())
         popen.assert_called_once()
         master.terminate.assert_called_once()
+
+    @patch("lib.ssh_control_session.subprocess.Popen")
+    @patch("lib.ssh_control_session.subprocess.run")
+    def test_master_uses_agent_only_for_the_enrolled_key(self, agent, popen):
+        selected = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        other = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBERERERERERERERERERERERERERERERERERERERERER"
+        options = [*self.options, "-i", "/selected/identity", "-o", "IdentityFile=none",
+                   "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "ForwardAgent=no"]
+
+        def fail(_command, *, stderr, **_kwargs):
+            os.write(stderr, b"Permission denied (publickey).\n")
+            return popen.return_value
+
+        popen.return_value.poll.return_value = 255
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory, socket.socket(socket.AF_UNIX) as server:
+            agent_socket = str(Path(directory) / "agent")
+            server.bind(agent_socket)
+            with patch.dict(os.environ, {"SSH_AUTH_SOCK": agent_socket}):
+                for enrolled_key, listing, matched in (
+                    (selected, f"{other} unrelated\n{selected} matching key\n", True),
+                    (selected, f"{other} unrelated\n", False),
+                    (None, f"{selected} matching key\n", False),
+                ):
+                    with self.subTest(matched=matched, enrolled=enrolled_key is not None):
+                        agent.reset_mock()
+                        agent.return_value = subprocess.CompletedProcess([], 0, listing.encode())
+
+                        def inspect(command, **kwargs):
+                            identity = Path(command[command.index("-i") + 1])
+                            if matched:
+                                self.assertEqual(identity.read_text(), selected + "\n")
+                                self.assertEqual(identity.parent.stat().st_mode & 0o777, 0o700)
+                                self.assertEqual(kwargs["env"]["SSH_AUTH_SOCK"], agent_socket)
+                                self.assertIn("IdentityAgent=SSH_AUTH_SOCK", command)
+                            else:
+                                self.assertEqual(str(identity), "/selected/identity")
+                                self.assertNotIn("SSH_AUTH_SOCK", kwargs["env"])
+                                self.assertIn("IdentityAgent=none", command)
+                            for option in ("IdentityFile=none", "IdentitiesOnly=yes", "ForwardAgent=no"):
+                                self.assertIn(option, command)
+                            return fail(command, **kwargs)
+
+                        popen.side_effect = inspect
+                        with SSHControlSession(enrolled_public_key=enrolled_key) as connection:
+                            with self.assertRaisesRegex(SSHControlError, "Public-key authentication failed") as caught:
+                                connection.command(options, self.destination, deadline=time.monotonic() + 1)
+                        if enrolled_key is None:
+                            agent.assert_not_called()
+                        else:
+                            agent.assert_called_once()
+                        self.assertEqual("load that key" in str(caught.exception),
+                                         enrolled_key is not None and not matched)
 
     @patch("lib.ssh_control_session.subprocess.Popen")
     def test_typed_clients_propagate_connection_diagnostic_before_request_start(self, popen):

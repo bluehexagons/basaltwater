@@ -70,8 +70,10 @@ for exact identity, permissions and trust requirements.
 
 If setup cannot open a verified SSH connection, use the endpoint and reason
 in the error to check the workspace host pin, network access or key enrollment.
-The managed connection uses the selected private key in batch mode with SSH
-agents disabled. A successful administrator login uses a separate account from
+The managed connection uses the enrolled key in batch mode. For a
+passphrase-protected key, run `ssh-add /path/to/selected_key` in the same
+controller session before setup. OpenSSH can use the local agent to sign with
+that exact key. A successful administrator login uses a separate account from
 the `bw-build-*` or `bw-target-*` account. For authentication failures or early
 disconnects, check the SSH server log around the attempt with
 `sudo journalctl -u ssh --since '10 minutes ago'` on the affected host.

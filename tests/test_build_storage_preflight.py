@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 import subprocess
 from types import SimpleNamespace
@@ -96,3 +97,16 @@ class StoragePreflightTests(unittest.TestCase):
              self.assertRaisesRegex(ValueError, r"builder admission on builder\.example over pinned root SSH") as caught:
             probe(endpoint, [["/var/lib/store", 0, 10]], phase="builder admission", role="host")
         self.assertNotIn("private-", str(caught.exception))
+
+    def test_builder_storage_binds_the_enrolled_key_to_its_root_connection(self):
+        endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy",
+                               enrolled_public_key="selected public key")
+        requests = [["/var/lib/store", 0, 10]]
+        row = self.row(*requests[0])
+        with patch("lib.build_storage_preflight.reuse_strict_root_connection", return_value=nullcontext()) as reuse, \
+             patch("lib.build_storage_preflight.subprocess.run", return_value=SimpleNamespace(
+                 stdout=json.dumps([row]).encode())):
+            probe(endpoint, requests, phase="builder admission", role="host")
+        reuse.assert_called_once_with(endpoint.host, identity_file=endpoint.identity_file,
+                                      known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
+                                      enrolled_public_key=endpoint.enrolled_public_key)

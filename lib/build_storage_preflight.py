@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 import os
 import shlex
 import subprocess
 
 from lib.build_protocol import MAX_DESCRIPTOR_BYTES
+from lib.build_selection import SSHEndpoint
 from lib.maintenance_defaults import BASALTWATER_TMP_DIRS, DEFAULT_SETUP_TMPDIR
 from lib.progress_utils import format_bytes
-from lib.ssh_utils import build_ssh_command, strict_ssh_transport
+from lib.ssh_utils import build_ssh_command, reuse_strict_root_connection, strict_ssh_transport
 from lib.validation import validate_filesystem_path
 
 
@@ -93,19 +95,29 @@ def check_observations(rows: object, requests: list[list]) -> list[dict]:
     return result
 
 
-def probe(endpoint, requests: list[list], *, phase: str, role: str = "") -> list[dict]:
+def probe(endpoint: SSHEndpoint, requests: list[list], *, phase: str, role: str = "") -> list[dict]:
     if role not in {"", "host", "target"}:
         raise ValueError("Invalid storage role")
     for path, needed, entries in requests:
         validate_filesystem_path(path)
         if not os.path.isabs(path) or type(needed) is not int or type(entries) is not int or min(needed, entries) < 0:
             raise ValueError("Invalid storage admission request")
-    with strict_ssh_transport(endpoint.host, identity_file=endpoint.identity_file,
-                              known_hosts_path=endpoint.known_hosts_file, port=endpoint.port):
-        command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(
-            ["python3", "-I", "-B", "-c", PROBE, json.dumps(requests), role]))
+    # The target is already under the controller's reused root connection.
+    builder_root = (
+        reuse_strict_root_connection(
+            endpoint.host, identity_file=endpoint.identity_file,
+            known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
+            enrolled_public_key=endpoint.enrolled_public_key,
+        ) if role == "host" and endpoint.enrolled_public_key is not None else nullcontext()
+    )
     try:
-        response = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
+        with builder_root, strict_ssh_transport(
+            endpoint.host, identity_file=endpoint.identity_file,
+            known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
+        ):
+            command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(
+                ["python3", "-I", "-B", "-c", PROBE, json.dumps(requests), role]))
+            response = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
     except subprocess.TimeoutExpired:
         raise ValueError(f"Storage preflight for {phase} timed out on {endpoint.host}.") from None
     except (subprocess.CalledProcessError, OSError):

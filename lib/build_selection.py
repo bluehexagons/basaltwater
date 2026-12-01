@@ -41,6 +41,7 @@ class SSHEndpoint:
     known_hosts_file: str
     principal: str
     port: int = 22
+    enrolled_public_key: str | None = None
 
     def connection_kwargs(self) -> SSHConnectionKwargs:
         """Return client constructor keywords; the caller supplies timeout."""
@@ -144,7 +145,7 @@ def _endpoint(config: SetupConfig, keys: dict[str, str], prefix: str,
     os.close(descriptor)
     return SSHEndpoint(
         host=config.host, username=username, identity_file=identity_file,
-        known_hosts_file=known_hosts_file, principal=principal,
+        known_hosts_file=known_hosts_file, principal=principal, enrolled_public_key=public_key,
     )
 
 

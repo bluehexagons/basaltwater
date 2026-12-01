@@ -237,10 +237,11 @@ class BuildTargetClient:
     def __init__(self, *, host: str, username: str, port: int,
                  identity_file: str | os.PathLike[str],
                  known_hosts_file: str | os.PathLike[str], timeout: int | float,
-                 reuse_connection: bool = False) -> None:
+                 reuse_connection: bool = False, enrolled_public_key: str | None = None) -> None:
         self._transport = _TargetTransport(
             host=host, username=username, port=port, identity_file=identity_file,
             known_hosts_file=known_hosts_file, timeout=timeout, reuse_connection=reuse_connection,
+            enrolled_public_key=enrolled_public_key,
         )
 
     def close(self) -> None:

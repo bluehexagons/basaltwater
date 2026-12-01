@@ -73,11 +73,11 @@ def strict_ssh_transport(
 
 @contextmanager
 def reuse_strict_root_connection(
-    host: str, *, identity_file: str, known_hosts_path: str, port: int,
+    host: str, *, identity_file: str, known_hosts_path: str, port: int, enrolled_public_key: str | None = None,
 ) -> Iterator[None]:
     """Share one private root connection across matching strict SSH scopes."""
     endpoint = _SSHTransport(host, identity_file, known_hosts_path, port)
-    with SSHControlSession() as connection:
+    with SSHControlSession(enrolled_public_key=enrolled_public_key) as connection:
         token = _STRICT_ROOT_CONNECTION.set((endpoint, connection))
         try:
             yield

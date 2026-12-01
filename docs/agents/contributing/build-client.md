@@ -66,7 +66,7 @@ already accepted worker job. The worker is independent of the connection.
 
 The client invokes `/usr/bin/ssh` with `-F /dev/null`, explicit key and
 known-hosts descriptors, `BatchMode=yes`, `StrictHostKeyChecking=yes`, and
-global host keys disabled. It disables agent use and forwarding, TTY allocation,
+global host keys disabled. It disables agent forwarding, TTY allocation,
 all forwarding, network proxies and jumps, host canonicalization, and local
 commands. It sends exactly the remote command
 `basaltwater-build-v1`; no request field can select a command, path, principal,
@@ -76,9 +76,12 @@ passes the pinned credential descriptors through `/proc/<controller-pid>/fd/N`,
 with per-call duplicates when using separate connections.
 
 Connection reuse starts a foreground OpenSSH master in a private mode `0700`
-directory. It authenticates with the pinned identity and host-key descriptors,
-which remain open for its lifetime. Each request opens its own session over that
-socket. A missing or lost control connection fails closed without a fresh
+directory. It keeps the pinned identity and host-key descriptors open for its
+lifetime. By default it authenticates with the pinned private file and agent
+use is disabled. Selected-builder setup supplies `enrolled_public_key` to
+permit an exact matching agent signer as described in the
+[selection contract](build-selection.md). Each request opens its own session
+over that socket. A missing or lost control connection fails closed without a fresh
 network connection. Closing the client terminates the master and removes its
 directory. The master also receives a termination signal if the controller dies.
 Connection startup failures surface as `BuildHostConnectionError` before a

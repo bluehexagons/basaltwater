@@ -34,9 +34,9 @@ checks. Controller machine capabilities are never substituted for target facts.
 `BuilderSelection` is a frozen dataclass with `config` (the selected
 `SetupConfig`, retained by reference) and `endpoint`. `SSHEndpoint` is frozen
 and contains `host`, `username`, `port=22`, `identity_file`, `known_hosts_file`,
-and `principal`. Its `connection_kwargs()` returns a fresh `SSHConnectionKwargs`
-typed dictionary containing the five SSH constructor arguments; `principal` is
-controller metadata. Supply an explicit finite `timeout` separately:
+`principal`, and `enrolled_public_key`. Its `connection_kwargs()` returns a
+fresh `SSHConnectionKwargs` typed dictionary containing the five SSH constructor
+arguments. Supply an explicit finite `timeout` separately:
 
 ```python
 from lib.build_client import BuildHostClient
@@ -55,8 +55,9 @@ either client or sends these local paths or the retained setup config to a host.
 
 The saved `ssh_key` path is the identity selector, even when it previously
 served general setup SSH access. Only when it is `None` is the established
-`~/.ssh/id_ed25519` selected. There is no key-directory search, alternate-key
-retry, identity override, SSH agent lookup, or ambient SSH configuration.
+`~/.ssh/id_ed25519` selected. The resolver uses no key-directory search,
+alternate-key retry, identity override, SSH agent lookup or ambient SSH
+configuration.
 An unmatched key fails with controller guidance to enroll its `.pub` key or
 explicitly update the saved `ssh_key`. A missing selected file also fails;
 it never triggers selection of another identity.
@@ -82,8 +83,13 @@ Exactly one enrollment principal must match that public companion. Duplicate
 public keys are already rejected by the strict enrollment parsers. The SSH
 username is `bw-build-` or `bw-target-`, followed by the first 12 hexadecimal
 characters of SHA-256 of the ASCII principal. The public companion establishes
-the selected enrollment binding; it does **not** prove that the private bytes
-are its matching secret. The later SSH authentication establishes that fact.
+the selected enrollment binding. The connection proves possession of the
+corresponding private key. For selected-builder setup, OpenSSH can use a signer
+from `SSH_AUTH_SOCK` if the current user's socket advertises the exact enrolled
+public key. Each master uses that public key as its sole identity when using
+the agent. Otherwise it uses the selected private file with agent use disabled.
+The agent stays local, and host-key verification and the one-connection limit
+still apply.
 
 Trust uses only `get_known_hosts_path(workspace)` from the selected workspace.
 The resolver checks that existing file with the client's no-follow, regular,

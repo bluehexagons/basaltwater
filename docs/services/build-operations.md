@@ -411,7 +411,7 @@ temporary attempt; uncertain source-process cleanup retains it for inspection.
 | Symptom | Next check |
 | --- | --- |
 | Builder selection is missing or ambiguous | Use an exact unique saved host, name or tag in the original controller workspace. Fresh bare `--build-server` enrolls wildcard project authority. |
-| SSH identity or host verification fails | Check the selected private key, its enrolled Ed25519 `.pub` companion, root setup authorization and workspace host pins. Ambient SSH agent/configuration is not used for managed transport. See [selection requirements](../agents/contributing/build-selection.md). |
+| SSH identity or host verification fails | Check the selected private key, its enrolled Ed25519 `.pub` companion, root setup authorization and workspace host pins. Load passphrase-protected keys into the controller's SSH agent before setup. See [selection requirements](../agents/contributing/build-selection.md). |
 | Controller SSH source is rejected | Use the source address observed by this target in `--ssh-access-source`; a cloud VPS usually sees a public egress or VPN address. |
 | Application match or runtime grant fails | Compare the pinned manifest's entire component/route/runtime map with the target envelope, and its project/tools with the installed builder grant. Regenerate and review authority only when needed. |
 | Build tool or selected Node/package-manager version is unavailable | Provision a supported matching builder toolchain, then inspect its observed capabilities. Jobs cannot install host toolchains; target tool flags do not repair the builder. |

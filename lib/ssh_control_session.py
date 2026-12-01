@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import stat
 import subprocess
 import sys
@@ -27,13 +28,15 @@ if os.getppid() != int(sys.argv[1]):
 os.execv(sys.argv[2], sys.argv[2:])
 """
 _SSH_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+_PUBLIC_KEY_DENIED = "Public-key authentication failed. Check the selected key and the SSH service log for this account."
 _START_ERRORS = (
     ((b"Host key verification failed", b"REMOTE HOST IDENTIFICATION HAS CHANGED"),
      "Host-key verification failed. Check the verified pin in the active workspace."),
     ((b"incorrect passphrase supplied", b"UNPROTECTED PRIVATE KEY FILE", b"error in libcrypto"),
      "OpenSSH could not load the selected private key. Check that it can be used in batch mode."),
-    ((b"Permission denied (publickey",),
-     "Public-key authentication failed. Check the selected key and the SSH service log for this account."),
+    ((b"agent refused operation",),
+     "The local SSH agent refused to sign with the selected key. Check its confirmation or destination restrictions."),
+    ((b"Permission denied (publickey",), _PUBLIC_KEY_DENIED),
     ((b"Connection refused",), "The destination refused the TCP connection."),
     ((b"Connection timed out", b"Operation timed out", b"Timeout during banner exchange"),
      "The SSH connection timed out."),
@@ -52,8 +55,9 @@ class SSHControlError(ValueError):
 class SSHControlSession:
     """Own one authenticated connection with no network fallback for channels."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, enrolled_public_key: str | None = None) -> None:
         self._lock = Lock()
+        self._enrolled_public_key = enrolled_public_key
         self._directory: tempfile.TemporaryDirectory[str] | None = None
         self._process: subprocess.Popen[bytes] | None = None
         self._stderr_fd: int | None = None
@@ -95,6 +99,7 @@ class SSHControlSession:
             ]
 
     def _start(self, options: list[str], destination: str, path: str, deadline: float) -> None:
+        options, environment = self._authentication_options(options, Path(path).parent, deadline)
         # Keep a bounded startup sample in memory. A full pipe must never
         # block the master, including after startup when nobody reads it.
         self._stderr_fd, stderr_writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
@@ -107,7 +112,7 @@ class SSHControlSession:
                     *options[1:], destination,
                 ],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr_writer,
-                start_new_session=True, cwd="/", umask=0o077, env=_SSH_ENV,
+                start_new_session=True, cwd="/", umask=0o077, env=environment,
             )
         except OSError:
             raise SSHControlError(f"Could not launch the local SSH client for {destination}") from None
@@ -131,7 +136,41 @@ class SSHControlSession:
         )
         reason = next((message for markers, message in _START_ERRORS
                        if any(marker in stderr for marker in markers)), reason)
+        if reason == _PUBLIC_KEY_DENIED and self._enrolled_public_key is not None and "SSH_AUTH_SOCK" not in environment:
+            reason += " If the selected key has a passphrase, load that key into the local SSH agent."
         raise SSHControlError(f"Could not open a verified SSH connection to {destination}. {reason}")
+
+    def _authentication_options(self, options: list[str], directory: Path,
+                                deadline: float) -> tuple[list[str], dict[str, str]]:
+        """Use an already loaded signer only for the exact enrolled public key."""
+        key = self._enrolled_public_key
+        socket = os.environ.get("SSH_AUTH_SOCK", "")
+        timeout = min(2.0, deadline - time.monotonic())
+        if key is None or not os.path.isabs(socket) or timeout <= 0:
+            return options, _SSH_ENV
+        environment = {**_SSH_ENV, "SSH_AUTH_SOCK": socket}
+        try:
+            info = os.stat(socket, follow_symlinks=False)
+            if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid():
+                return options, _SSH_ENV
+            result = subprocess.run(
+                ["/usr/bin/ssh-add", "-L"], stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=environment, timeout=timeout,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return options, _SSH_ENV
+        selected = key.encode("ascii").split(b" ")
+        if result.returncode or not any(line.split(None, 2)[:2] == selected for line in result.stdout.splitlines()):
+            return options, _SSH_ENV
+
+        # An explicit public key and IdentitiesOnly let OpenSSH use only the
+        # matching agent identity. No private files or ambient config are added.
+        public_file = directory / "identity.pub"
+        public_file.write_text(key + "\n", encoding="ascii")
+        options = options.copy()
+        options[options.index("-i") + 1] = str(public_file)
+        options[options.index("IdentityAgent=none")] = "IdentityAgent=SSH_AUTH_SOCK"
+        return options, environment
 
     def _close(self) -> None:
         self._closed = True

@@ -613,6 +613,7 @@ class BuildHostClient:
         known_hosts_file: str | os.PathLike[str],
         timeout: int | float,
         reuse_connection: bool = False,
+        enrolled_public_key: str | None = None,
     ) -> None:
         if not validate_host(host):
             raise ValueError("Invalid build host name or address")
@@ -639,7 +640,7 @@ class BuildHostClient:
         except BaseException:
             os.close(self._identity_fd)
             raise
-        self._connection = SSHControlSession() if reuse_connection else None
+        self._connection = SSHControlSession(enrolled_public_key=enrolled_public_key) if reuse_connection else None
         self._closed = False
 
     def close(self) -> None:
