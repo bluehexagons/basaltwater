@@ -70,8 +70,10 @@ for exact identity, permissions and trust requirements.
 
 If setup cannot open a verified SSH connection, use the endpoint and reason
 in the error to check the workspace host pin, network access or key enrollment.
-The managed connection uses the enrolled key in batch mode. For a
-passphrase-protected key, run `ssh-add /path/to/selected_key` in the same
+The managed connection checks the selected private key locally first. If the
+private file and its `.pub` companion were replaced independently, restore the
+matching key pair or update the enrollment explicitly.
+For a passphrase-protected key, run `ssh-add /path/to/selected_key` in the same
 controller session before setup. OpenSSH can use the local agent to sign with
 that exact key. A successful administrator login uses a separate account from
 the `bw-build-*` or `bw-target-*` account. For authentication failures or early

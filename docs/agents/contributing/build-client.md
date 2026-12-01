@@ -79,14 +79,15 @@ Connection reuse starts a foreground OpenSSH master in a private mode `0700`
 directory. It keeps the pinned identity and host-key descriptors open for its
 lifetime. By default it authenticates with the pinned private file and agent
 use is disabled. Selected-builder setup supplies `enrolled_public_key` to
-permit an exact matching agent signer as described in the
+check the private key and use an exact matching agent signer for encrypted
+keys as described in the
 [selection contract](build-selection.md). Each request opens its own session
-over that socket. A missing or lost control connection fails closed without a fresh
-network connection. Closing the client terminates the master and removes its
+over that socket. A missing or lost control connection fails closed without a
+fresh network connection. Closing the client terminates the master and removes its
 directory. The master also receives a termination signal if the controller dies.
-Connection startup failures surface as `BuildHostConnectionError` before a
-request starts. The master writes stderr to a bounded nonblocking pipe. Only
-fixed diagnostic messages derived from that sample are exposed to callers.
+Local key and connection startup failures surface as `BuildHostConnectionError`
+before a request starts. The master writes stderr to a bounded nonblocking pipe.
+Only fixed diagnostic messages derived from that sample are exposed to callers.
 
 Requests use the service's schema-1 JSON header and the exact action fields.
 Submit streams the source snapshot after its header; other actions send EOF

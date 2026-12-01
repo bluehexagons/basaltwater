@@ -64,9 +64,9 @@ it never triggers selection of another identity.
 
 Paths expand `~` and must then be canonical absolute text paths using repository
 validation. Relative paths and traversal components are rejected. The private
-identity is checked through no-follow metadata only: effective-UID ownership,
-one link, regular-file type, and no group/other permissions (`0600` or stricter).
-Its bytes are never opened, parsed, hashed, or passed to `ssh-keygen`.
+identity is checked during selection through no-follow metadata only. It must
+be a single-link regular file owned by the effective UID with mode `0600` or
+stricter.
 
 The matching `<identity_file>.pub` companion is opened with the
 [`BuildHostClient`](build-client.md) trusted-file helper: no final symlink,
@@ -83,22 +83,23 @@ Exactly one enrollment principal must match that public companion. Duplicate
 public keys are already rejected by the strict enrollment parsers. The SSH
 username is `bw-build-` or `bw-target-`, followed by the first 12 hexadecimal
 characters of SHA-256 of the ASCII principal. The public companion establishes
-the selected enrollment binding. The connection proves possession of the
-corresponding private key. For selected-builder setup, OpenSSH can use a signer
-from `SSH_AUTH_SOCK` if the current user's socket advertises the exact enrolled
-public key. Each master uses that public key as its sole identity when using
-the agent. Otherwise it uses the selected private file with agent use disabled.
-The agent stays local, and host-key verification and the one-connection limit
-still apply.
+the selected enrollment binding. Before opening the connection, the controller
+uses `ssh-keygen` with an empty passphrase to check the selected private file.
+It uses a readable private key when its public key matches the enrollment.
+For passphrase-protected files, it requires the current user's `SSH_AUTH_SOCK`
+to advertise the enrolled public key. Each master uses only that public key
+when signing with the agent. The agent stays local, and host-key verification
+and the one-connection limit still apply.
 
 Trust uses only `get_known_hosts_path(workspace)` from the selected workspace.
 The resolver checks that existing file with the client's no-follow, regular,
 single-link, root/effective-UID-owned, non-group/other-writable rules. It does
 not scan, create, update, or parse host-key entries. A missing file fails.
 The client later pins and revalidates credentials and OpenSSH enforces exact
-host-key membership. Resolution does not retain open descriptors or promise
-that pathnames cannot change before client construction. The shared client
-helper protects the final file component; this slice adds no ancestry policy.
+host-key membership. Selected-builder SSH connections use private aliases so
+workspace paths are passed to OpenSSH literally. Resolution does not retain
+open descriptors or promise that pathnames cannot change before client
+construction. The shared client helper protects the final file component.
 
 Focused tests use disposable key placeholders and workspaces, mock account and
 process/network boundaries, and exercise actual enrollment parsing, ambiguity,
