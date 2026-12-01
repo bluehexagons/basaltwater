@@ -299,13 +299,20 @@ a confirmed subsequent boot clears the previous-boot intent. Local
 ### Recover an interrupted build lease
 
 Setup reports an interrupted lease when the shared capacity lock is free and
-the interrupted-work marker remains. Keep the existing drain in place. On a
-managed build host, run this command from a current, trusted Basaltwater
-checkout on the builder. The checkout can prepare recovery even when setup
-stopped before upgrading the installed runtime.
+the interrupted-work marker remains. Keep the existing drain in place. Run
+this from the updated, trusted Basaltwater checkout on the controller. It uses
+the administrative SSH connection and stages the committed recovery code in a
+temporary directory on the builder. Recovery can run before setup upgrades
+the installed runtime.
 
 ```bash
-sudo /usr/bin/python3 -I -B common/service_tools/build_capacity_recovery.py --arm-interrupted-lease
+git archive --format=tar.gz HEAD common lib |
+  ./basaltwater.py ssh build.example.com -u root -- bash -ec '
+    stage=$(mktemp -d)
+    trap "rm -rf -- \"\$stage\"" EXIT
+    tar -xzf - -C "$stage" --no-same-owner --no-same-permissions
+    /usr/bin/python3 -I -B "$stage/common/service_tools/build_capacity_recovery.py" --arm-interrupted-lease
+  '
 ```
 
 If the command reports that recovery is armed, reboot the builder in a
