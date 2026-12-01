@@ -740,25 +740,7 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
     return parser, setup_parser, patch_parser
 
 def get_all_configs(pattern: Optional[str] = None) -> Deployments:
-    configs = cast(Deployments, load_all_setup_cache_records())
-
-    if pattern:
-        needle = pattern.lower()
-        filtered: Deployments = []
-        for config in configs:
-            if needle in str(config.get("host", "")).lower():
-                filtered.append(config)
-                continue
-            if needle in str(config.get("name", "")).lower():
-                filtered.append(config)
-                continue
-            tags = cast(StrList, config.get("tags", []))
-            for tag in tags:
-                if needle in tag.lower():
-                    filtered.append(config)
-                    break
-        configs = filtered
-
+    configs = cast(Deployments, load_all_setup_cache_records(pattern=pattern))
     configs.sort(key=lambda item: item.get("host", ""))
     return configs
 

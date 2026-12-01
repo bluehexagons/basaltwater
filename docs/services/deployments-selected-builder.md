@@ -199,7 +199,9 @@ basaltw patch web.example.com --deploy app.example.com 'https://github.com/examp
 
 The patch deploys and saves the change; no subsequent `deploy` is needed to
 finish it. Use `basaltw deploy web.example.com --yes` later to replay the saved
-selection. The patch replaces the source for the named destination, preserving
+selection. `deploy` matches saved hosts, names and tags before validating the
+matched profiles, so unrelated retired setup fields can stay in the workspace.
+The patch replaces the source for the named destination, preserving
 omitted sibling destinations and the saved builder. Subsequent saved deployments
 use v2.
 Comma-separated destinations are updated individually. Domain case, a final DNS

@@ -479,8 +479,21 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
         self.apply.reset_mock()
         self.sources.reset_mock()
         self.delivery.return_value.deliver.reset_mock()
+        legacy = Path(get_cache_path_for_host("legacy.example"))
+        legacy.write_text(json.dumps({
+            "host": "legacy.example", "system_type": "server_web",
+            "args": {"username": "agent", "install_ruby": False},
+        }), encoding="utf-8")
+        original = legacy.read_bytes()
+        with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            args = self.parser.parse_args(["deploy", ".example", "--yes"])
+            self.assertEqual(basaltwater.run_deploy_command(args), 1)
+        self.assertIn("Retired setup fields", stderr.getvalue())
+        self.apply.assert_not_called()
+        self.sources.assert_not_called()
         args = self.parser.parse_args(["deploy", "target.example", "--yes"])
         self.assertEqual(basaltwater.run_deploy_command(args), 0)
+        self.assertEqual(legacy.read_bytes(), original)
         self.assertEqual(self.sources.call_args.args[0], saved.deploy_specs)
         plans = self.delivery.return_value.deliver.call_args.args[0]
         self.assertEqual({plan.deployment["application"]: plan.request["source"]["revision"]

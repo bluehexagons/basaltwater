@@ -557,12 +557,17 @@ def iter_setup_cache_records(workspace: Optional[str] = None) -> Iterator[tuple[
         yield path, record
 
 
-def load_all_setup_cache_records(workspace: Optional[str] = None) -> list[dict[str, Any]]:
-    """Return fully validated records for setup inventory, display, and replay."""
+def load_all_setup_cache_records(workspace: Optional[str] = None, *,
+                                 pattern: str | None = None) -> list[dict[str, Any]]:
+    """Filter by saved host, name or tag before validating matched profiles."""
+    needle = pattern.lower() if pattern else None
     records: list[dict[str, Any]] = []
     for path, record in iter_setup_cache_records(workspace):
-        if _load_cache_file(path, record["host"]) is None:
-            raise StateReadError(path, "cache disappeared during inventory")
+        if needle and not any(needle in label.lower() for label in (
+            record["host"], record.get("name", ""), *record.get("tags", []),
+        )):
+            continue
+        _decode_setup_cache(path, record["host"], record)
         records.append(record)
     return records
 
