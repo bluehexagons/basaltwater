@@ -267,15 +267,15 @@ class BuildExecutionTests(unittest.TestCase):
         process.wait.assert_called_once_with()
         self.assertEqual(readiness.timeouts, [0.2, 0.2])
 
-    def test_failed_command_is_detected_while_descendant_holds_stdout_open(self):
+    def test_failed_command_drains_buffered_output_without_waiting_for_descendant(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "input.json"
             job = build_request()
             job["components"][0]["commands"] = ["failed", "must-not-run"]
             path.write_bytes(encode_document(job))
             output = io.BytesIO()
-            readiness = FakeSelector([False, False])
-            process = Mock(stdout=FakePipe(), poll=Mock(side_effect=[None, 1]),
+            readiness = FakeSelector([False, True, True, False])
+            process = Mock(stdout=FakePipe(), poll=Mock(side_effect=[None, 1, 1, 1]),
                            wait=Mock(side_effect=AssertionError("poll already observed command exit")))
             with patch.object(execution.os, "getuid", return_value=1234), \
                     patch.object(execution.os, "getgid", return_value=1234), \
@@ -284,17 +284,16 @@ class BuildExecutionTests(unittest.TestCase):
                     patch.object(execution, "prepare_history"), \
                     patch.object(execution.subprocess, "Popen", return_value=process) as spawn, \
                     patch.object(execution.selectors, "DefaultSelector", return_value=readiness), \
-                    patch.object(execution.os, "read") as read:
+                    patch.object(execution.os, "read", side_effect=[b"first line\n", b"last line\n"]):
                 result = execution.execute_request(str(path), request_digest(job), temporary, temporary,
                                                    "/work/history.bundle")
 
         self.assertEqual(result, 1)
         process.wait.assert_not_called()
-        self.assertEqual(readiness.timeouts, [0.2, 0.2])
-        read.assert_not_called()
+        self.assertEqual(readiness.timeouts, [0.2, 0, 0, 0])
         spawn.assert_called_once()
         self.assertEqual(spawn.call_args.args[0][-1], "failed")
-        self.assertEqual(output.getvalue(), b"")
+        self.assertEqual(output.getvalue(), b"first line\nlast line\nBasaltwater: Build command failed with status 1.\n")
 
     def test_unprivileged_helper_bounds_combined_logs_across_components(self):
         with tempfile.TemporaryDirectory() as temporary:

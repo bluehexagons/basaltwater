@@ -14,6 +14,13 @@ class BuildSetupRecoveryRequired(ValueError):
     def __init__(self, journal_path: str, *, phase: str | None = None, failure: str | None = None) -> None:
         self.journal_path = journal_path
         self.phase, self.failure = phase, failure
+        if phase == "delivering" and failure == "build_failed":
+            super().__init__(
+                f"Remote-build setup stopped (phase={phase}, failure={failure}). "
+                "After fixing the failed build, rerun the original setup command with --retry-build-setup. "
+                f"Basaltwater uses the recorded setup at {journal_path} to verify that delivery can restart."
+            )
+            return
         super().__init__(
             f"Remote-build setup needs reconciliation (phase={phase or 'retained'}, "
             f"failure={failure or 'unfinished_operation'}); preserve {journal_path} and its "

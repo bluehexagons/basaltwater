@@ -300,7 +300,8 @@ def execute_request(input_path: str, expected_digest: str, workspace: str, home:
                 with selectors.DefaultSelector() as readiness:
                     readiness.register(process.stdout, selectors.EVENT_READ)
                     while True:
-                        if readiness.select(timeout=0.2):
+                        exit_code = process.poll()
+                        if readiness.select(timeout=0 if exit_code else 0.2):
                             chunk = os.read(process.stdout.fileno(), 65536)
                             if not chunk:
                                 break
@@ -313,14 +314,13 @@ def execute_request(input_path: str, expected_digest: str, workspace: str, home:
                                 # The coordinator sees a failed main process and stops
                                 # its entire cgroup before packaging or releasing capacity.
                                 return 1
-                        exit_code = process.poll()
-                        if exit_code is not None and exit_code != 0:
-                            # A command can fail while a descendant still holds
-                            # stdout open. Report the failure so the coordinator
-                            # can stop and drain the whole unit cgroup.
-                            return 1
-            if process.wait() != 0:
-                return 1
+                        elif exit_code:
+                            # Read buffered diagnostics within the log limit, but
+                            # never wait for a descendant to close a failed command's pipe.
+                            break
+            exit_code = exit_code or process.wait()
+            if exit_code:
+                return _log_failure(f"Build command failed with status {exit_code}.", remaining)
     return 0
 
 

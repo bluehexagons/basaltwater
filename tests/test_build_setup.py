@@ -234,7 +234,13 @@ class BuildSetupTests(unittest.TestCase):
         plan = self.deliver.call_args.args[0][0]
         self.assertIn("Builder reported failed (build_failed)", stdout.getvalue())
         self.assertIn(f"{plan.deployment['application']} (request {plan.request['request_id']})", stdout.getvalue())
-        self.assertIn("Inspect this request's log on the builder", stdout.getvalue())
+        self.assertIn("On the builder (builder.example)", stdout.getvalue())
+        self.assertIn(f"sudo tail -n 12 /var/lib/basaltwater/build-host/logs/{plan.request['request_id']}.log",
+                      stdout.getvalue())
+        self.assertIn("rerun the original setup command with --retry-build-setup", str(caught.exception))
+        self.assertNotIn("--retry-build-setup", str(build_setup.BuildSetupRecoveryRequired(
+            caught.exception.journal_path, phase="delivering", failure="operation_failed",
+        )))
         self.assertEqual(self.events, ["prepare", "bootstrap"])
         marker = OperationStateStore(caught.exception.journal_path).load()
         self.assertEqual(marker.status, "recovery_required")

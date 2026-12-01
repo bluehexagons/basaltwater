@@ -590,7 +590,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                 if ssh_failed:
                     print(f"  {connection_error}")
                 if build_failure is not None:
-                    print(f"  {build_failure} Inspect this request's log on the builder.")
-                    if build_failure.state == "failed":
-                        print("  After fixing the build, add --retry-build-setup to the original setup command.")
+                    print(f"  {build_failure}")
+                    print(f"  On the builder ({selected.config.host}), inspect the log with")
+                    print(f"    sudo tail -n 12 /var/lib/basaltwater/build-host/logs/{build_failure.request_id}.log")
                 raise BuildSetupRecoveryRequired(journal, phase=phase, failure=failure) from None
