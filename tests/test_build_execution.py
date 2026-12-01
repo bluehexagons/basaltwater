@@ -13,6 +13,7 @@ from lib import build_execution as execution
 from lib import project_build_tools as build_tools
 from lib.agent_probe import ProbeResult
 from lib.build_protocol import encode_document, request_digest
+from lib.node_toolchain import NodeSelectionUnavailable
 from tests.test_build_admission import build_request
 
 
@@ -399,6 +400,44 @@ class BuildExecutionTests(unittest.TestCase):
             self.assertEqual(environment["HOME"], temporary)
             self.assertIn("/usr/local/go/bin", environment["PATH"])
             self.assertNotIn("SSH_AUTH_SOCK", environment)
+
+    def test_preparation_failure_writes_only_bounded_safe_diagnostic(self):
+        cases = (
+            ("prepare_history", OSError("private Git diagnostic"), b"Could not restore the pinned Git history"),
+            ("check_node_projects", NodeSelectionUnavailable("private pin"), b"No installed Node runtime"),
+            ("check_node_projects", ValueError("private package-manager diagnostic"), b"Could not validate the project"),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "request.json"
+            job = build_request()
+            job["components"][0]["commands"] = ["must-not-run"]
+            with patch.object(execution.os, "getuid", return_value=1234), \
+                 patch.object(execution.os, "getgid", return_value=1234), \
+                 patch.object(execution.os, "getgroups", return_value=[]), \
+                 patch.object(execution, "prepare_history") as history, \
+                 patch.object(execution, "source_has_marker", return_value=True), \
+                 patch.object(execution, "check_node_projects") as check_node, \
+                 patch.object(execution.subprocess, "Popen") as spawn, \
+                 patch.dict(execution.os.environ):
+                for stage, error, expected in cases:
+                    for limit in (512, 3):
+                        with self.subTest(stage=stage, error=type(error).__name__, limit=limit):
+                            history.side_effect = error if stage == "prepare_history" else None
+                            check_node.side_effect = error if stage == "check_node_projects" else None
+                            job["limits"]["log_bytes"] = limit
+                            path.write_bytes(encode_document(job))
+                            output = io.BytesIO()
+                            with patch.object(execution.sys, "stdout", Mock(buffer=output)):
+                                self.assertEqual(execution.execute_request(
+                                    str(path), request_digest(job), temporary, temporary, "/work/history.bundle",
+                                ), 1)
+                            self.assertLessEqual(len(output.getvalue()), limit)
+                            self.assertNotIn(b"private", output.getvalue())
+                            if limit == 512:
+                                self.assertIn(expected, output.getvalue())
+                            else:
+                                self.assertEqual(output.getvalue(), b"Bas")
+                spawn.assert_not_called()
 
     def test_node_policy_rejects_unhealthy_engines_conflicting_locks_and_manager_versions(self):
         report = {"healthy": True, "selection": {"executable": "/opt/node/bin/node"}}

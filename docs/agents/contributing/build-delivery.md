@@ -83,7 +83,10 @@ format and manifest/request consistency during source admission.
 and `receipt_path: str`. Each application receipt has `application`, `request_id`,
 `operation_id`, `generation`, `artifact_sha256`, `artifact_size`, and
 `status="completed"`, in the caller's activation order. `DeliveryRecoveryRequired`
-exposes `journal_path` and concrete same-identity inspection guidance.
+exposes `journal_path` and concrete same-identity inspection guidance. When
+delivery stops on a validated unsuccessful builder status, `build_failure`
+identifies the application, request, state and fixed reason. Setup reports that
+identity and retains the reason in its private failure summary.
 
 ## Ordering and waiting
 

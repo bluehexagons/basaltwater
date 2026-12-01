@@ -39,7 +39,9 @@ the build process receives no capabilities, including in its bounding set.
 The environment is replaced rather than inherited. The unit deliberately
 omits explicit `User=root`, following the existing broker capability boundary.
 The helper caps the combined output across component commands; reaching the
-bound fails the build instead of retaining unlimited output.
+bound fails the build instead of retaining unlimited output. Failures during
+history restoration, project tool selection, or shell launch write fixed
+diagnostics within that same budget, without copying raw exception text.
 
 The service uses [`ExitType=cgroup` and `RemainAfterExit=yes`](https://www.freedesktop.org/software/systemd/man/257/systemd.service.html#ExitType=)
 to retain its result while tracking descendants. The coordinator additionally

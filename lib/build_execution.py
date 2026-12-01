@@ -25,6 +25,7 @@ from lib.build_git import prepare_history
 from lib.build_commands import run_command
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
+from lib.node_toolchain import NodeSelectionUnavailable
 from lib.project_build_tools import (
     BUILD_NVM_DIR, RUNTIME_MARKERS, check_node_projects,
     node_build_command, node_cli, source_has_marker,
@@ -230,6 +231,14 @@ def run_systemd_build(request: object, *, uid: int, gid: int, scratch_path: str,
         pause(0.2)
 
 
+def _log_failure(message: str, remaining: int) -> int:
+    diagnostic = ("Basaltwater: " + message + "\n").encode("ascii")[:remaining]
+    if diagnostic:
+        sys.stdout.buffer.write(diagnostic)
+        sys.stdout.buffer.flush()
+    return 1
+
+
 def execute_request(input_path: str, expected_digest: str, workspace: str, home: str,
                     history_path: str) -> int:
     """Fixed unprivileged service helper; never import project Python code."""
@@ -243,22 +252,33 @@ def execute_request(input_path: str, expected_digest: str, workspace: str, home:
     _path(workspace)
     _path(home)
     _path(history_path)
-    prepare_history(history_path, job["source"]["revision"], workspace, home)
+    remaining = job["limits"]["log_bytes"]
+    try:
+        prepare_history(history_path, job["source"]["revision"], workspace, home)
+    except (OSError, ValueError, RuntimeError):
+        return _log_failure("Could not restore the pinned Git history.", remaining)
     base = {"PATH": "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8",
             "HOME": home, "TMPDIR": os.path.join(home, "tmp"),
             "GOTOOLCHAIN": "local", "GOENV": "off",
             "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null"}
-    remaining = job["limits"]["log_bytes"]
     # Selection and project commands both run only after dropping privileges,
     # inside the same resource/output supervision. Never provision here.
-    use_node = source_has_marker(workspace, RUNTIME_MARKERS["node"])
-    manifest = load_manifest(workspace)
-    if manifest is not None and manifest.build_runtimes is not None:
-        use_node = "node" in manifest.build_runtimes
-    if use_node and any(component["commands"] for component in job["components"]):
-        os.environ["NVM_DIR"] = BUILD_NVM_DIR
-        check_node_projects(workspace)
+    try:
+        use_node = source_has_marker(workspace, RUNTIME_MARKERS["node"])
+        manifest = load_manifest(workspace)
+        if manifest is not None and manifest.build_runtimes is not None:
+            use_node = "node" in manifest.build_runtimes
+        if use_node and any(component["commands"] for component in job["components"]):
+            os.environ["NVM_DIR"] = BUILD_NVM_DIR
+            check_node_projects(workspace)
+    except NodeSelectionUnavailable:
+        return _log_failure(
+            "No installed Node runtime could be selected. Check the project's Node pin, engines and builder inventory.",
+            remaining,
+        )
+    except (OSError, ValueError, RuntimeError):
+        return _log_failure("Could not validate the project's runtime or package-manager requirements.", remaining)
     for component in job["components"]:
         for command in component["commands"]:
             environment = {**base, **component["env"], "HOME": home,
@@ -267,11 +287,14 @@ def execute_request(input_path: str, expected_digest: str, workspace: str, home:
                 environment["NVM_DIR"] = BUILD_NVM_DIR
                 environment["COREPACK_ENABLE_NETWORK"] = "0"
                 command = node_build_command(command, workspace, node_cli())
-            process = subprocess.Popen(
-                ["/bin/bash", "--noprofile", "--norc", "-c", command], cwd=workspace,
-                env=environment, stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            )
+            try:
+                process = subprocess.Popen(
+                    ["/bin/bash", "--noprofile", "--norc", "-c", command], cwd=workspace,
+                    env=environment, stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                )
+            except OSError:
+                return _log_failure("Could not start the build command shell.", remaining)
             assert process.stdout is not None
             with process.stdout:
                 with selectors.DefaultSelector() as readiness:

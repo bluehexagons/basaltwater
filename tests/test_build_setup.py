@@ -24,7 +24,7 @@ from unittest.mock import Mock, call, patch
 from lib import build_setup, setup_common
 from lib.build_admission import DeploymentAdmissionStore
 from lib.build_delivery import (
-    ApplicationDeliveryReceipt, BuildDeliveryController, DeliveryReceipt, DeliveryRecoveryRequired,
+    ApplicationDeliveryReceipt, BuildDeliveryController, BuildFailure, DeliveryReceipt, DeliveryRecoveryRequired,
 )
 from lib.build_protocol import encode_document, request_digest
 from lib.build_selection import BuilderSelection, SSHEndpoint
@@ -220,6 +220,26 @@ class BuildSetupTests(unittest.TestCase):
         failure = Path(marker.context["attempt"]) / "failure.json"
         self.assertEqual(json.loads(failure.read_bytes()),
                          dict(schema=1, phase="delivering", failure="ssh_connection_failed"))
+
+    def test_delivery_build_failure_reports_validated_job_identity_and_reason(self):
+        def fail_delivery(plans):
+            plan = plans[0]
+            failure = BuildFailure(plan.deployment["application"], plan.request["request_id"], "failed", "build_failed")
+            raise DeliveryRecoveryRequired("/private/delivery.json", build_failure=failure) from None
+
+        self.deliver.side_effect = fail_delivery
+        with patch("sys.stdout", new_callable=io.StringIO) as stdout, \
+             self.assertRaises(build_setup.BuildSetupRecoveryRequired) as caught:
+            build_setup.run_build_setup(self.config, apply_setup=self.apply)
+        plan = self.deliver.call_args.args[0][0]
+        self.assertIn("Builder reported failed (build_failed)", stdout.getvalue())
+        self.assertIn(f"{plan.deployment['application']} (request {plan.request['request_id']})", stdout.getvalue())
+        self.assertIn("Inspect this request's log on the builder", stdout.getvalue())
+        self.assertEqual(self.events, ["prepare", "bootstrap"])
+        marker = OperationStateStore(caught.exception.journal_path).load()
+        self.assertEqual(marker.status, "recovery_required")
+        failure = Path(marker.context["attempt"]) / "failure.json"
+        self.assertEqual(json.loads(failure.read_bytes()), dict(schema=1, phase="delivering", failure="build_failed"))
 
     def test_live_route_refusal_precedes_bootstrap_in_dry_run_and_apply(self):
         self.routes.side_effect = ValueError("Conversion would remove the enabled Nginx route")

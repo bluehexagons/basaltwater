@@ -415,6 +415,7 @@ temporary attempt; uncertain source-process cleanup retains it for inspection.
 | Controller SSH source is rejected | Use the source address observed by this target in `--ssh-access-source`; a cloud VPS usually sees a public egress or VPN address. |
 | Application match or runtime grant fails | Compare the pinned manifest's entire component/route/runtime map with the target envelope, and its project/tools with the installed builder grant. Regenerate and review authority only when needed. |
 | Build tool or selected Node/package-manager version is unavailable | Provision a supported matching builder toolchain, then inspect its observed capabilities. Jobs cannot install host toolchains; target tool flags do not repair the builder. |
+| Setup reports an unsuccessful build with a request ID | Inspect that request's authenticated builder log. Failures in Git history restoration and project runtime selection can appear before any project command output. If the log is empty, inspect `journalctl -u basaltwater-build-REQUEST.service` on the builder with the reported request ID. |
 | A deployment failed or its reply was lost | Preserve the guard, attempt directory, pinned sources, request/admission IDs and receipts. Use the offline inspector below, then inspect actual remote state before operator reconciliation. |
 | Archive reports `revision_changed` or `busy` | Inspect again after the cooperating operation finishes; use the current revision only after review. Do not delete locks or bypass a setup guard. |
 

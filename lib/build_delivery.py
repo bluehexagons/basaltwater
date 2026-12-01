@@ -68,13 +68,28 @@ class DeliveryReceipt:
     receipt_path: str
 
 
+@dataclass(frozen=True)
+class BuildFailure:
+    """An unsuccessful outcome from a validated builder receipt."""
+
+    application: str
+    request_id: str
+    state: str
+    reason: str
+
+    def __str__(self) -> str:
+        return f"Builder reported {self.state} ({self.reason}) for {self.application} (request {self.request_id})."
+
+
 class DeliveryRecoveryRequired(RuntimeError):
     """Inspect durable identities before any explicit recovery or new work."""
 
-    def __init__(self, journal_path: str) -> None:
+    def __init__(self, journal_path: str, *, build_failure: BuildFailure | None = None) -> None:
         self.journal_path = journal_path
+        self.build_failure = build_failure
+        detail = f"{build_failure} Inspect this request's log on the builder. " if build_failure else ""
         super().__init__(
-            f"Delivery stopped; preserve {journal_path} and all workspace files. "
+            f"{detail}Delivery stopped; preserve {journal_path} and all workspace files. "
             "Inspect builder.status(request_id) and target.status(operation_id) using "
             "the recorded IDs. For a lost reserve reply, explicitly recover with "
             "target.reserve using the SAME recorded idempotency key and exact "
@@ -277,6 +292,7 @@ class BuildDeliveryController:
                     encode_document(context, maximum=MAX_CONTEXT_BYTES)
                     store.transition(operation.operation_id, phase, context=context)
 
+                build_failure = None
                 try:
                     for plan, entry in zip(selected, context["applications"]):
                         save(entry, "reserving")
@@ -293,11 +309,15 @@ class BuildDeliveryController:
                             job = _validate_job_record(job, entry["request_id"], dict(plan.request))
                             entry["build_state"] = job["state"]
                             save(entry, "building")
+                            if job["state"] not in {"queued", "running", "succeeded"} or job["cancel_requested"]:
+                                build_failure = BuildFailure(
+                                    entry["application"], entry["request_id"], job["state"],
+                                    job["reason"] or "cancellation_requested",
+                                )
+                                raise RuntimeError("Builder reported an unsuccessful build")
                             tick()
                             if job["state"] == "succeeded":
                                 break
-                            if job["state"] not in {"queued", "running"} or job["cancel_requested"]:
-                                raise ValueError("Build did not succeed")
                             self.sleeper(min(self.poll_interval, remaining()))
                             job = invoke(self.builder, "status", entry["request_id"])
                         artifact = job["artifact"]
@@ -369,7 +389,7 @@ class BuildDeliveryController:
                     except (Exception, KeyboardInterrupt):
                         pass
                     cause = error if isinstance(error, (BuildHostConnectionError, TargetConnectionError)) else None
-                    raise DeliveryRecoveryRequired(self.journal_path) from cause
+                    raise DeliveryRecoveryRequired(self.journal_path, build_failure=build_failure) from cause
         finally:
             os.close(root)
 

@@ -260,10 +260,15 @@ class TestBuildDelivery(BuildDeliveryFixture, unittest.TestCase):
     def test_second_build_failure_never_activates(self) -> None:
         self.builder.submit.side_effect = lambda request, source: self.job(self.by_request[request["request_id"]],
                                                                            "failed" if request == self.plans[1].request else "succeeded")
-        with self.assertRaises(DeliveryRecoveryRequired):
+        with self.assertRaises(DeliveryRecoveryRequired) as caught:
             self.controller.deliver(self.plans)
         self.assertEqual(self.target.stage.call_count, 1)
         self.assert_no_activation()
+        failure = caught.exception.build_failure
+        self.assertEqual((failure.application, failure.request_id, failure.state, failure.reason),
+                         ("app2", self.plans[1].request["request_id"], "failed", "build_failed"))
+        self.assertIn("Inspect this request's log on the builder", str(caught.exception))
+        self.assertEqual(self.entries()[1]["build_state"], "failed")
 
     def test_second_stage_failure_never_activates(self) -> None:
         def stage(**fields):

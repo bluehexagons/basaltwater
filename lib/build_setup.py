@@ -502,9 +502,11 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                 # commands or remote output. Preserve a bounded diagnostic code.
                 connection_error = error.__cause__ if isinstance(error, DeliveryRecoveryRequired) else error
                 ssh_failed = isinstance(connection_error, (BuildHostConnectionError, TargetConnectionError, SSHControlError))
+                build_failure = error.build_failure if isinstance(error, DeliveryRecoveryRequired) else None
                 failure = ("storage_exhausted" if isinstance(error, OSError) and error.errno == 28
                            else "interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit))
                            else "ssh_connection_failed" if ssh_failed
+                           else build_failure.reason if build_failure is not None
                            else "operation_failed")
                 try:
                     write_json_atomic(os.path.join(attempt, "failure.json"),
@@ -517,4 +519,6 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     pass
                 if ssh_failed:
                     print(f"  {connection_error}")
+                if build_failure is not None:
+                    print(f"  {build_failure} Inspect this request's log on the builder.")
                 raise BuildSetupRecoveryRequired(journal, phase=phase, failure=failure) from None
