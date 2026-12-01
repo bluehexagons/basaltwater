@@ -155,6 +155,7 @@ class BuildWorkerTests(unittest.TestCase):
         authorize=None,
         execute=None,
         after_package=None,
+        before_claim=None,
         fail_release: bool = False,
         logs_root: Path | None = None,
     ) -> dict | None:
@@ -231,14 +232,16 @@ class BuildWorkerTests(unittest.TestCase):
                 scratch_root=self.scratch, artifacts_root=self.artifacts,
                 logs_root=self.logs if logs_root is None else logs_root,
                 authorize=authorize or authorize_default,
+                before_claim=before_claim,
             )
         return result
 
     def test_order_fresh_policy_toolchain_and_private_artifact_layout(self) -> None:
-        status = self._run()
+        status = self._run(before_claim=lambda: self.events.append("mark"))
         self.assertEqual(status["state"], "succeeded")
         self.assertEqual([event for event in self.events if event.startswith("authorize")],
                          ["authorize1", "authorize2"])
+        self.assertLess(self.events.index("mark"), self.events.index("authorize1"))
         self.assertLess(self.events.index("authorize1"), self.events.index("scratch"))
         self.assertLess(self.events.index("scratch"), self.events.index("unpack"))
         self.assertLess(self.events.index("unpack"), self.events.index("manifest"))
@@ -529,6 +532,7 @@ class BuildWorkerTests(unittest.TestCase):
                 empty_store, uid=12345, gid=12345, inputs_root=self.inputs,
                 scratch_root=self.scratch, artifacts_root=self.artifacts, logs_root=self.logs,
                 authorize=lambda *_args: self.fail("authorization called without a claim"),
+                before_claim=lambda: self.fail("capacity marked without a claim"),
             )
             self.assertIsNone(result)
             empty_store.submit(self.request, owner=OWNER)
@@ -540,6 +544,15 @@ class BuildWorkerTests(unittest.TestCase):
             ))
         scratch.assert_not_called()
         execute.assert_not_called()
+
+    def test_refused_capacity_marker_leaves_request_queued(self) -> None:
+        def marker_failed():
+            raise OSError("capacity marker could not be saved")
+
+        with self.assertRaisesRegex(RuntimeError, "Build outcome is unconfirmed"):
+            self._run(before_claim=marker_failed)
+        self.assertEqual(self.store.status(self.request_id, owner=OWNER)["state"], "queued")
+        self.assertEqual(self.events, [])
 
     def test_root_gate_and_build_identity_reject_root(self) -> None:
         with patch.object(build_worker.os, "geteuid", return_value=1000):

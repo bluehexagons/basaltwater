@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import tempfile
@@ -62,6 +63,97 @@ class CoordinatorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "recovery"):
             with coordinator.host_slot():
                 self.fail("unconfirmed work was ignored")
+
+    def test_interrupted_idle_poll_leaves_no_durable_marker(self):
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            with coordinator.host_slot(mark_work=False):
+                self.assertEqual(self.lock.read_bytes(), b"")
+                raise RuntimeError("interrupted")
+        with coordinator.maintenance():
+            pass
+
+    def test_interrupted_build_still_leaves_deferred_marker(self):
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            with coordinator.host_slot(mark_work=False) as slot:
+                coordinator.mark_slot(slot)
+                raise RuntimeError("interrupted")
+        self.assertEqual(self.lock.read_bytes(), coordinator.INTERRUPTED_LEASE)
+
+    def test_setup_rechecks_armed_recovery_after_reboot_and_keeps_the_inode(self):
+        inode = self.lock.stat().st_ino
+        self.lock.write_bytes(coordinator.INTERRUPTED_LEASE)
+        expected = "00000000-0000-0000-0000-000000000001"
+        new_boot = "00000000-0000-0000-0000-000000000002"
+        drain = self.root / "drain"
+        with patch("lib.maintenance_lock._local_boot_id", side_effect=[expected, expected, new_boot, new_boot]), \
+             patch.object(coordinator, "_assert_builder_work_settled") as settled:
+            with self.assertRaisesRegex(ValueError, "Interrupted build lease"), coordinator.maintenance():
+                self.fail("setup activated with an unknown outcome")
+            coordinator.arm_interrupted_lease_recovery()
+            self.assertTrue(drain.read_bytes().endswith(expected.encode() + b"\n"))
+            with self.assertRaisesRegex(ValueError, "Reboot this builder"), coordinator.maintenance():
+                self.fail("setup reused capacity in the same boot")
+            settled.assert_called_once()
+            settled.side_effect = ValueError("Running claim")
+            with self.assertRaisesRegex(ValueError, "Running claim"), coordinator.maintenance():
+                self.fail("setup discarded changed evidence")
+            self.assertEqual(self.lock.read_bytes(), coordinator.INTERRUPTED_LEASE)
+            settled.side_effect = None
+            with coordinator.maintenance(release_drain=False):
+                self.assertEqual(self.lock.read_bytes(), b"")
+                self.assertTrue(coordinator.drained())
+            self.assertEqual(self.lock.stat().st_ino, inode)
+            self.assertEqual(drain.read_bytes(), b"")
+            with coordinator.maintenance():
+                pass
+            self.assertFalse(coordinator.drained())
+
+    def test_recovery_arm_preserves_active_unknown_and_already_typed_drains(self):
+        drain = self.root / "drain"
+        drain.touch(mode=0o600)
+        with patch.object(coordinator, "_assert_builder_work_settled") as settled:
+            self.lock.write_bytes(b"unknown lease")
+            with self.assertRaisesRegex(ValueError, "recognized interrupted"):
+                coordinator.arm_interrupted_lease_recovery()
+            self.assertEqual(self.lock.read_bytes(), b"unknown lease")
+            self.lock.write_bytes(b"")
+            drain.unlink()
+            with coordinator.host_slot():
+                with self.assertRaises(coordinator.CoordinatorBusy), coordinator.arm_interrupted_lease_recovery():
+                    self.fail("armed recovery for an active lease")
+            self.lock.write_bytes(coordinator.INTERRUPTED_LEASE)
+            existing = b"basaltwater-reboot:00000000-0000-0000-0000-000000000001\n"
+            drain.write_bytes(existing)
+            drain.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, "pending operation"):
+                coordinator.arm_interrupted_lease_recovery()
+            self.assertEqual(drain.read_bytes(), existing)
+            settled.assert_not_called()
+
+    def test_recovery_verifies_the_configured_job_store_and_scratch(self):
+        scratch = self.root / "scratch"
+        scratch.mkdir(mode=0o700)
+        roots = {"scratch": str(scratch), "state": str(self.root / "state")}
+        with patch("common.service_tools.build_host.load_config", return_value={"roots": roots}), \
+             patch("lib.build_jobs.BuildJobStore") as jobs, \
+             patch("lib.build_worker._private_root") as private, \
+             directory_fd(str(scratch)) as descriptor:
+            store = jobs.return_value
+            store.worker.side_effect = nullcontext
+            private.side_effect = lambda _path: nullcontext((str(scratch), descriptor))
+            ledger = {"jobs": {"request": {"state": "running"}}}
+            store.capacity_snapshot.return_value = (ledger, 123)
+            with self.assertRaisesRegex(ValueError, "running claim"):
+                coordinator._assert_builder_work_settled()
+            ledger["jobs"]["request"]["state"] = "queued"
+            orphan = scratch / "interrupted-request"
+            orphan.mkdir()
+            with self.assertRaisesRegex(ValueError, "scratch is not empty"):
+                coordinator._assert_builder_work_settled()
+            orphan.rmdir()
+            coordinator._assert_builder_work_settled()
+            self.assertEqual(jobs.call_args.args, (str(self.root / "state/jobs.json"),))
+            self.assertEqual(private.call_args.args, (str(scratch),))
 
     def test_busy_maintenance_leaves_drain_and_can_be_retried_after_work_stops(self):
         with coordinator.host_slot():

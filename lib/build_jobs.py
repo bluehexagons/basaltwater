@@ -825,7 +825,8 @@ class BuildJobStore:
 
     def _claim(self, lease: WorkerLease, *, request_id: str | None = None,
                owner: str | None = None, request_sha256: str | None = None,
-               excluded_requests: frozenset[tuple[str, str, str]] = frozenset()) -> dict[str, Any] | None:
+               excluded_requests: frozenset[tuple[str, str, str]] = frozenset(),
+               before_claim: Callable[[], None] | None = None) -> dict[str, Any] | None:
         if not isinstance(excluded_requests, frozenset) or len(excluded_requests) > MAX_OPERATIONS:
             raise ValueError("Invalid excluded build identities")
         for identity in excluded_requests:
@@ -881,6 +882,8 @@ class BuildJobStore:
                 record["started_at"] = now
                 record["lease_id"] = lease._token
                 self._touch(state, now)
+                if before_claim is not None:
+                    before_claim()
                 self._save(parent_fd, state)
                 return {
                     "request_id": record["request_id"],
@@ -1031,10 +1034,15 @@ class WorkerLease:
 
     def claim(self, *, request_id: str | None = None, owner: str | None = None,
               request_sha256: str | None = None,
-              excluded_requests: frozenset[tuple[str, str, str]] = frozenset()) -> dict[str, Any] | None:
-        """Claim oldest work, or one exact owner/digest-bound nested request."""
+              excluded_requests: frozenset[tuple[str, str, str]] = frozenset(),
+              before_claim: Callable[[], None] | None = None) -> dict[str, Any] | None:
+        """Claim oldest work, or one exact owner/digest-bound nested request.
+
+        Run the optional capacity callback under the state lock just before
+        saving a running claim. The callback must not enter the job store.
+        """
         return self._store._claim(self, request_id=request_id, owner=owner, request_sha256=request_sha256,
-                                  excluded_requests=excluded_requests)
+                                  excluded_requests=excluded_requests, before_claim=before_claim)
 
     def finish(
         self,

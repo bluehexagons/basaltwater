@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from bisect import bisect_right
 from contextlib import contextmanager
+from functools import partial
 import grp
 import json
 import os
@@ -237,7 +238,7 @@ def run_worker(config: dict, *, config_path: str, once: bool = False) -> None:
     """Keep accepted work independent of any controller's SSH connection."""
     from lib.build_jobs import BuildJobStore
     from lib.build_worker import run_next
-    from lib.build_coordinator import CoordinatorBusy, host_slot
+    from lib.build_coordinator import CoordinatorBusy, clear_slot, host_slot, mark_slot
     from lib.build_nested import NestedRequests
 
     store = BuildJobStore(os.path.join(config["roots"]["state"], "jobs.json"))
@@ -266,7 +267,7 @@ def run_worker(config: dict, *, config_path: str, once: bool = False) -> None:
     while True:
         handled = nested.run_pending(store, execute)
         try:
-            with host_slot():
+            with host_slot(mark_work=False) as slot:
                 if not handled:
                     with nested.fifo_guard() as excluded:
                         # Keep run_next visibly under host_slot: upgrade guards
@@ -274,8 +275,12 @@ def run_worker(config: dict, *, config_path: str, once: bool = False) -> None:
                         job = run_next(store, uid=config["uid"], gid=config["gid"],
                                        inputs_root=config["roots"]["inputs"], scratch_root=config["roots"]["scratch"],
                                        artifacts_root=config["roots"]["artifacts"], logs_root=config["roots"]["logs"],
-                                       authorize=authorize, excluded_requests=excluded)
+                                       authorize=authorize, excluded_requests=excluded,
+                                       before_claim=partial(mark_slot, slot))
                     if job is not None:
+                        # run_next confirms cleanup before it returns a terminal
+                        # result. Only reservation bookkeeping remains.
+                        clear_slot(slot)
                         settle(job["request_id"])
                     elif time.monotonic() >= next_settlement:
                         next_settlement = time.monotonic() + 60

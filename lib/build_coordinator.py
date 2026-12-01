@@ -21,6 +21,9 @@ GROUP = "basaltwater-builds"
 LOCK = DIRECTORY + "/slot.lock"
 WAIT_SECONDS = 60
 RECOVERY_SERVICE = "basaltwater-build-capacity.service"
+INTERRUPTED_LEASE = b"Build lease interrupted; inspect processes before clearing this marker\n"
+_LEASE_RECOVERY_PREFIX = b"basaltwater-lease-recovery:"
+_DRAIN_LIMIT = 128
 _MAINTENANCE = ContextVar("basaltwater_build_maintenance", default=False)
 
 
@@ -152,8 +155,8 @@ def drained() -> bool:
 
 
 @contextmanager
-def host_slot(*, blocking: bool = False):
-    """Acquire one heavy-job slot, with at most sixty seconds of waiting."""
+def host_slot(*, blocking: bool = False, mark_work: bool = True):
+    """Acquire capacity; callers deferring the marker must set it before work."""
     descriptor = open_slot()
     deadline = time.monotonic() + (WAIT_SECONDS if blocking else 0)
     try:
@@ -171,16 +174,19 @@ def host_slot(*, blocking: bool = False):
             raise CoordinatorBusy("Build host is drained")
         if os.fstat(descriptor).st_size:
             raise ValueError("Build capacity requires administrator recovery")
-        mark_slot(descriptor)
+        if mark_work:
+            mark_slot(descriptor)
         yield descriptor
-        clear_slot(descriptor)
+        if os.fstat(descriptor).st_size:
+            clear_slot(descriptor)
     finally:
         os.close(descriptor)
 
 
 def mark_slot(descriptor: int) -> None:
     """Persist uncertainty before work: a process death must not free capacity."""
-    os.pwrite(descriptor, b"Build lease interrupted; inspect processes before clearing this marker\n", 0)
+    if os.pwrite(descriptor, INTERRUPTED_LEASE, 0) != len(INTERRUPTED_LEASE):
+        raise OSError("Could not persist the interrupted build lease marker")
     os.fsync(descriptor)
 
 
@@ -188,6 +194,90 @@ def clear_slot(descriptor: int) -> None:
     """Release durable capacity only after the producer confirms cleanup."""
     os.ftruncate(descriptor, 0)
     os.fsync(descriptor)
+
+
+@contextmanager
+def _open_drain(*, create: bool = False):
+    with _directory() as directory:
+        flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+        descriptor = os.open("drain", flags | (os.O_CREAT if create else 0), 0o600, dir_fd=directory)
+        try:
+            info = os.fstat(descriptor)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+                raise ValueError("Unsafe build drain marker")
+            if create:
+                os.fsync(directory)
+            yield descriptor
+        finally:
+            os.close(descriptor)
+
+
+def _assert_builder_work_settled() -> None:
+    from common.service_tools.build_host import load_config
+    from lib.build_jobs import BuildJobStore
+    from lib.build_worker import _KnownFailure, _private_root
+
+    try:
+        roots = load_config()["roots"]
+        store = BuildJobStore(os.path.join(roots["state"], "jobs.json"))
+        with store.worker(), _private_root(roots["scratch"]) as (_path, descriptor):
+            ledger, _size = store.capacity_snapshot()
+            if any(job["state"] == "running" for job in ledger["jobs"].values()):
+                raise ValueError("A managed build still has a running claim; inspect the builder job ledger")
+            with os.scandir(descriptor) as entries:
+                if next(entries, None) is not None:
+                    raise ValueError("Managed build scratch is not empty; inspect the interrupted build")
+    except _KnownFailure:
+        raise ValueError("The managed builder's protected roots could not be verified") from None
+
+
+def arm_interrupted_lease_recovery() -> None:
+    """Authorize recovery of a drained, settled lease after a confirmed reboot."""
+    from lib.maintenance_lock import _local_boot_id
+
+    if os.geteuid() != 0:
+        raise PermissionError("Build capacity recovery requires root")
+    slot = open_slot()
+    try:
+        try:
+            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise CoordinatorBusy("Build host capacity is still held") from None
+        if os.pread(slot, len(INTERRUPTED_LEASE) + 1, 0) != INTERRUPTED_LEASE:
+            raise ValueError("Expected a recognized interrupted build lease")
+        with _open_drain() as drain:
+            intent = _LEASE_RECOVERY_PREFIX + _local_boot_id().encode("ascii") + b"\n"
+            previous = os.pread(drain, _DRAIN_LIMIT + 1, 0)
+            if previous and previous != intent:
+                raise ValueError("The current drain already records a pending operation")
+            _assert_builder_work_settled()
+            if os.pwrite(drain, intent, 0) != len(intent):
+                raise OSError("Could not persist build lease recovery intent")
+            os.fsync(drain)
+    finally:
+        os.close(slot)
+
+
+def _recover_armed_lease(slot: int, drain: int) -> None:
+    from lib.maintenance_lock import _local_boot_id
+    from uuid import UUID
+
+    content = os.pread(drain, _DRAIN_LIMIT + 1, 0)
+    if not content.startswith(_LEASE_RECOVERY_PREFIX):
+        raise ValueError("Pending reboot or uncertain drain requires cancellation or boot recovery before setup")
+    recorded = content.removeprefix(_LEASE_RECOVERY_PREFIX).decode("ascii").removesuffix("\n")
+    if str(UUID(recorded)) != recorded or not content.endswith(b"\n"):
+        raise ValueError("Invalid interrupted lease recovery boot ID")
+    if recorded == _local_boot_id():
+        raise ValueError("Reboot this builder before retrying setup to finish interrupted lease recovery")
+    if os.pread(slot, len(INTERRUPTED_LEASE) + 1, 0) not in {b"", INTERRUPTED_LEASE}:
+        raise ValueError("Interrupted build lease changed after recovery was armed")
+    _assert_builder_work_settled()
+    clear_slot(slot)
+    # Keep the drain entry throughout setup, including a runtime handoff.
+    os.ftruncate(drain, 0)
+    os.fsync(drain)
 
 
 @contextmanager
@@ -200,26 +290,20 @@ def maintenance(*, release_drain: bool = True):
         return
     descriptor = open_slot()
     try:
-        with _directory() as directory:
-            drain = os.open("drain", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
-                            0o600, dir_fd=directory)
-            info = os.fstat(drain)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
-                os.close(drain)
-                raise ValueError("Unsafe build drain marker")
-            os.close(drain)
-            if info.st_size:
-                raise ValueError("Pending reboot or uncertain drain requires cancellation or boot recovery before setup")
-            os.fsync(directory)
+        with _open_drain(create=True):
+            pass
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise CoordinatorBusy("Build host is active; drain retained; retry maintenance after work stops") from None
+        with _open_drain() as drain:
+            if os.fstat(drain).st_size:
+                _recover_armed_lease(descriptor, drain)
         if os.fstat(descriptor).st_size:
-            raise ValueError("Build capacity requires administrator recovery; drain retained")
-        with _directory() as directory:
-            if os.stat("drain", dir_fd=directory, follow_symlinks=False).st_size:
-                raise ValueError("Pending reboot or uncertain drain requires recovery before setup")
+            raise ValueError(
+                "Interrupted build lease; drain retained. See the interrupted lease recovery procedure "
+                "in docs/services/build-operations.md"
+            )
         token = _MAINTENANCE.set(True)
         try:
             yield

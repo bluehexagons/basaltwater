@@ -448,6 +448,7 @@ def run_next(
     request_sha256: str | None = None,
     cancelled: Callable[[], bool] | None = None,
     excluded_requests: frozenset[tuple[str, str, str]] = frozenset(),
+    before_claim: Callable[[], None] | None = None,
 ) -> dict[str, Any] | None:
     """Claim and run at most one admitted request; return only public job status.
 
@@ -455,6 +456,9 @@ def run_next(
     current project policy and return a dictionary of observed tool versions;
     raise ``PermissionError`` to deny the request. It is called once after the
     durable claim and again immediately before launch.
+
+    The optional ``before_claim`` callback marks shared capacity when the job
+    store selects work, before saving the running claim.
 
     Known validation and confirmed build failures release a verified scratch
     filesystem before finishing the job. Any unconfirmed system, storage,
@@ -471,10 +475,10 @@ def run_next(
 
     try:
         with store.worker() as lease:
-            claim = (lease.claim() if request_id is None and owner is None and request_sha256 is None
-                     and not excluded_requests else lease.claim(
-                         request_id=request_id, owner=owner, request_sha256=request_sha256,
-                         excluded_requests=excluded_requests))
+            claim = lease.claim(
+                request_id=request_id, owner=owner, request_sha256=request_sha256,
+                excluded_requests=excluded_requests, before_claim=before_claim,
+            )
             if claim is None:
                 return None
             request_id = claim.get("request_id")

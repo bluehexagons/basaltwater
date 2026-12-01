@@ -296,6 +296,26 @@ the provider's task state before arranging the power operation administratively;
 a confirmed subsequent boot clears the previous-boot intent. Local
 `shutdown -c` cannot cancel provider tasks and preserves this external drain.
 
+### Recover an interrupted build lease
+
+Setup reports an interrupted lease when the shared capacity lock is free and
+the interrupted-work marker remains. Keep the existing drain in place. On a
+managed build host, run this command from a current, trusted Basaltwater
+checkout on the builder. The checkout can prepare recovery even when setup
+stopped before upgrading the installed runtime.
+
+```bash
+sudo /usr/bin/python3 -I -B common/service_tools/build_capacity_recovery.py --arm-interrupted-lease
+```
+
+If the command reports that recovery is armed, reboot the builder in a
+maintenance window and rerun the original setup from the updated controller
+checkout. Setup checks the new boot ID and rechecks the builder state before
+clearing the marker on the existing inode. The builder stays drained until
+setup finishes. A running claim, leftover scratch, or unverified state
+requires investigation before recovery can proceed. The command preserves
+queued requests, terminal job records, and their artifacts.
+
 ### Install an additional Node version
 
 Run this on the enrolled builder during an idle maintenance window. Substitute
