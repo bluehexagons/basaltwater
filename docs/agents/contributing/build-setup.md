@@ -102,8 +102,9 @@ roots), deployment parents and temporary mounts, aggregating concurrent allocati
 by device with byte/inode reserves. Target admission counts every new staged
 bundle and live release, plus the largest temporary allocation on each device.
 Staging verifies beside the bundle. Activation and final profile reconciliation
-can hold a verification tree and replacement release at the same time for one
-application. Existing releases already consume observed space. Controller
+rename the verified tree into release staging when both locations share a mount.
+Separate mounts allow the verification and replacement trees to coexist, so the
+budget includes both. Existing releases already consume observed space. Controller
 delivery also checks inodes.
 Source preparation checks reserve inodes before Git work and continues bounded
 storage monitoring. Estimates use declared ceilings and include builder export

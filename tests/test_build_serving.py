@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import copy
+import errno
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
+from lib.atomic_io import rename_path_durable
 from lib.build_artifacts import create_artifact
 from lib.build_manifest import request_from_manifest
 from lib.build_setup_plan import prepare_delivery_plan
@@ -59,8 +61,8 @@ class ServingTests(unittest.TestCase):
         return manifest, plan, checked, configured
 
     def test_ordinary_manifests_preserve_runtime_through_real_prebuilt_activation(self):
-        for entry in (service(), service(True), service(True, 0)):
-            with self.subTest(entry=entry), tempfile.TemporaryDirectory() as temporary:
+        for entry, cross_device in ((service(), False), (service(True), False), (service(True, 0), True)):
+            with self.subTest(entry=entry, cross_device=cross_device), tempfile.TemporaryDirectory() as temporary:
                 original, plan, checked, _ = self.plan(entry)
                 _, reconstructed = _bindings_manifest(checked["bindings"], plan.request, "alice")
                 expected = original.components[0]
@@ -86,16 +88,26 @@ class ServingTests(unittest.TestCase):
                 response = MagicMock()
                 response.__enter__.return_value.status = 200
                 manager = DeploymentOrchestrator(base_dir=str(root / "apps"), deploy_user="root", deploy_group="root")
+
+                def rename(source, destination):
+                    if cross_device and Path(source).parent.parent == staging:
+                        raise OSError(errno.EXDEV, "cross-device fixture")
+                    rename_path_durable(source, destination)
+
                 with patch("lib.deployment.SYSTEMD_UNIT_DIR", str(units)), patch(
                     "lib.deployment.run", return_value=MagicMock(returncode=0, stdout="", stderr="")
                 ), patch("lib.unit_transaction.run", return_value=MagicMock(returncode=0, stdout="")), patch.object(
                     manager, "_get_used_ports", return_value=set()
                 ), patch.object(manager, "_find_free_port", return_value=8123), patch(
                     "lib.deployment.create_managed_service"
-                ) as install, patch("lib.deployment.open_loopback", return_value=response) as health:
+                ) as install, patch("lib.deployment.open_loopback", return_value=response) as health, patch(
+                    "lib.deployment.rename_path_durable", side_effect=rename
+                ), patch.object(manager, "_copy_deployment_source", wraps=manager._copy_deployment_source) as copy_tree:
                     manager.deploy_prebuilt(reconstructed, str(bundle), plan.request, artifact["sha256"],
                                             None, "/app", "https://example.com/source.git", staging_root=str(staging),
                                             target_platform=plan.request["platform"])
+                self.assertEqual(copy_tree.call_count, int(cross_device))
+                self.assertEqual(list(staging.iterdir()), [])
                 self.assertEqual(health.call_args.args[0].full_url, "http://127.0.0.1:8123" + entry["health"])
                 env = install.call_args.kwargs["runtime_env"]
                 if expected.exec:

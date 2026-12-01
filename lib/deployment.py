@@ -1,6 +1,7 @@
 """Deployment orchestration - shared between local and remote environments."""
 
 from __future__ import annotations
+import errno
 import hashlib
 import fcntl
 import os
@@ -1103,8 +1104,19 @@ class DeploymentOrchestrator:
                     "previous_ports": previous_ports,
                 },
             )
-            self._copy_deployment_source(source_path, build_path)
-            print(f"  ✓ Copied source to {build_path}")
+            if build_on_target:
+                self._copy_deployment_source(source_path, build_path)
+                print(f"  ✓ Copied source to {build_path}")
+            else:
+                # This is an exclusively owned tree from unpack_artifact. The
+                # journal already records its staging path before the move.
+                try:
+                    rename_path_durable(source_path, build_path)
+                except OSError as exc:
+                    if exc.errno != errno.EXDEV or not os.path.isdir(source_path):
+                        raise
+                    self._copy_deployment_source(source_path, build_path)
+                print(f"  ✓ Staged verified artifact at {build_path}")
 
             if build_user is not None:
                 # Build as an application-specific non-root identity.

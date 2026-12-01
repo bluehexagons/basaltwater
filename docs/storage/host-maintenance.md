@@ -27,6 +27,7 @@ cd /opt/basaltwater
 sudo python3 -m lib.managed_storage
 sudo python3 -m lib.managed_storage --apply
 sudo python3 -B -m lib.managed_storage --pressure
+sudo python3 -B -m lib.managed_storage --pressure --summary
 sudo python3 -B -m lib.managed_storage --pressure --apply
 sudo python3 -m lib.managed_storage --account developer --budget-mib 768 --target-mib 2048
 sudo python3 -m lib.managed_storage --min-free-inodes 20000
@@ -35,7 +36,8 @@ sudo python3 -B -m lib.managed_storage --payloads --apply
 ```
 
 Wheel installations also provide `basaltw-storage` with the same arguments.
-Output is JSON: per-account candidates include exact paths, UID ownership,
+Use `--summary` for free space, shortfalls and the largest cache categories with
+their cleanup status. The default JSON report includes per-account exact paths, UID ownership,
 allocated bytes, category, rebuild cost, status and free bytes/inodes before and
 after. Native failures are reported per candidate and do not abort other accounts.
 System pressure operations include `before`/`after` capacity and signed
@@ -239,10 +241,15 @@ it does not remove deployed releases, databases or swap to satisfy policy. Press
 cleanup can remove the unused older build runtimes described above.
 The total reported for managed build homes includes retained runtimes and other
 protected files; it is not a reclaimable-byte estimate. If setup still refuses,
-preview `sudo python3 -B -m lib.managed_storage --pressure` on the target and inspect
+preview `sudo python3 -B -m lib.managed_storage --pressure --summary` on the target and inspect
 `sudo journalctl -u basaltwater-storage.service -n 100 --no-pager` for skipped
 caches or native-tool failures. Apply reviewed cleanup with `--apply`. Increase
 capacity if protected content and the workload's peak cannot fit together.
+Selected-builder preflight can require more free space than the daily timer
+targets. Use the refusal's `--target-mib` and `--min-free-inodes` with the cache
+preview to see additional eligible caches while keeping the generated build
+limits. Artifact deployments check their verification and deployment storage
+independently of any separate filesystem holding old source-build homes.
 
 ## npm maintenance
 

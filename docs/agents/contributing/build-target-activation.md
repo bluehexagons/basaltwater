@@ -33,6 +33,9 @@ Artifact activation and reconciliation publish root-owned releases with read
 and traversal access for Nginx and generated service accounts. They do not
 require the legacy `web-deploy` account; service-writable state remains in the
 generated persistent directories outside the release.
+The manifest transaction uses the verified tree directly as the release
+candidate when a rename is possible. When Linux refuses a cross-mount rename,
+it copies into the recorded staging directory before changing the live release.
 
 A private, bounded registry retains the current route descriptors and installed
 request/bindings for up to 256 applications within 4 MiB. These private inputs

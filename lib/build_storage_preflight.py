@@ -29,6 +29,8 @@ class StorageRequest:
     inodes: int = 0
     # Unnamed allocations may all coexist. Named phases are mutually exclusive.
     phase: tuple[str, int] | None = None
+    # A verified tree becomes the replacement by rename on a shared mount.
+    reuse_on_mount_of: str | None = None
 
 # Standard-library-only probe works before upgrading the target installation.
 # Inputs are passed as a quoted argv document, never interpolated shell code.
@@ -71,7 +73,7 @@ def check_observations(rows: object, requests: list[StorageRequest]) -> list[dic
     if not isinstance(rows, list) or len(rows) != len(paths):
         raise ValueError("Storage probe returned an incomplete inventory")
     groups = {}
-    devices = {}
+    locations = {}
     for row, path in zip(rows, paths):
         if (not isinstance(row, dict) or row.get("path") != path
                 or type(row.get("inodes_supported")) is not bool
@@ -84,7 +86,7 @@ def check_observations(rows: object, requests: list[StorageRequest]) -> list[dic
         validate_filesystem_path(actual)
         if not os.path.isabs(actual) or os.path.normpath(actual) != actual:
             raise ValueError("Storage probe returned an invalid physical path")
-        devices[path] = row["device"]
+        locations[path] = row["device"], row["mount"]
         reserve = TEMP_RESERVE if path in BASALTWATER_TMP_DIRS else RESERVE
         group = groups.setdefault(row["device"], dict(
             mount=row["mount"], paths=[], free_bytes=row["free_bytes"],
@@ -97,7 +99,11 @@ def check_observations(rows: object, requests: list[StorageRequest]) -> list[dic
         group["free_bytes"] = min(group["free_bytes"], row["free_bytes"])
         group["free_inodes"] = min(group["free_inodes"], row["free_inodes"])
     for request in requests:
-        allocations = groups[devices[request.path]]["allocations"]
+        reuse = request.reuse_on_mount_of
+        if reuse is not None and locations[request.path] == locations[reuse]:
+            continue
+        device, _mount = locations[request.path]
+        allocations = groups[device]["allocations"]
         budget = allocations.setdefault(request.phase, [0, 0])
         budget[0] += request.bytes
         budget[1] += request.inodes
@@ -167,7 +173,16 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
                 f"and has {row['free_inodes']:,}"
             )
     if shortfalls:
-        guidance = "The estimate uses the configured build limits. Preview managed cleanup or increase filesystem capacity."
+        constrained = [row for row in rows if row["shortfall_bytes"] or row["shortfall_inodes"]]
+        mib = 1024**2
+        target_mib = max((row["required_bytes"] + mib - 1) // mib for row in constrained)
+        min_inodes = max(row["required_inodes"] for row in constrained)
+        guidance = (
+            "The estimate uses the configured build limits. On the affected host, preview managed cleanup from "
+            f"/opt/basaltwater with sudo python3 -B -m lib.managed_storage "
+            f"--target-mib {target_mib} --min-free-inodes {min_inodes}. Add --summary if supported. "
+            "Increase filesystem capacity if needed."
+        )
         if role == "target":
             guidance += (
                 " For generated target policy, review the release sizes and file counts, then rerun "
@@ -205,11 +220,12 @@ def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
         root = config.build_target_enrollment["policy"]["applications"][plan.deployment["application"]]["deployment_root"]
         parent = os.path.dirname(root)
         # Count every new live tree without crediting removal of existing
-        # releases. Reconciliation copies one release at a time while its
-        # verification tree is still open, so these allocations can overlap.
+        # releases. Reconciliation prepares one replacement at a time. The
+        # separate verification tree needs its own space if a copy is required.
         target.extend((StorageRequest(parent, tree, entries),
                        StorageRequest(parent, tree, entries, ("release", index)),
-                       StorageRequest(target_base + "verify", tree, entries, ("release", index))))
+                       StorageRequest(target_base + "verify", tree, entries, ("release", index),
+                                      reuse_on_mount_of=parent)))
         inputs.bytes += os.stat(plan.source_path).st_size
         inputs.inodes += 16
         artifacts.bytes += size + MAX_DESCRIPTOR_BYTES

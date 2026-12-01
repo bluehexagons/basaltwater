@@ -6,6 +6,7 @@ Run ``python3 -m lib.managed_storage --help`` on the managed host.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 import fcntl
@@ -280,7 +281,9 @@ def guarded_setup(function):
             paths.append(f"/home/{config.username}")
             cleanup_accounts = []
         if config.deploy_specs:
-            paths.extend([BUILD_HOMES, "/var/www"])
+            if not config.artifact_deployments:
+                paths.append(BUILD_HOMES)
+            paths.append("/var/www")
         operation_started = False
         try:
             with _operation_tmpdir() as scratch, operation_guard(
@@ -306,9 +309,9 @@ def guarded_setup(function):
 def guarded_deployment(function):
     @wraps(function)
     def wrapped(self, *args, **kwargs):
-        paths = [self.base_dir, BUILD_HOMES]
-        if "staging_root" in kwargs:
-            paths.append(kwargs["staging_root"])
+        # Artifact deployments use a private verification root and never build
+        # in the old source-build homes, which can live on a different disk.
+        paths = [self.base_dir, kwargs.get("staging_root", BUILD_HOMES)]
         with _operation_tmpdir() as scratch, operation_guard("deployment", [*paths, scratch]):
             return function(self, *args, **kwargs)
     return wrapped
@@ -607,6 +610,55 @@ def _maintenance_capacity(paths: list[str], *, target: int, min_inodes: int) -> 
             "shortfalls": [row for row in rows.values() if row["status"] == "below_target"]}
 
 
+def _print_report(report: dict, *, summary: bool) -> None:
+    if not summary:
+        print(json.dumps(report, indent=None if "reason" in report else 2))
+        return
+    if "reason" in report:
+        print(f"Storage maintenance deferred or failed ({report['reason']})")
+        return
+    print("Storage maintenance preview" if report["read_only"] else "Storage maintenance results")
+    for row in report["filesystems"]:
+        if row["status"] == "unavailable":
+            print(f"  {row['path']} capacity unavailable")
+            continue
+        free = f"{row['free_bytes'] / MIB:,.0f} MiB free"
+        if row["inodes_supported"]:
+            free += f", {row['free_inodes']:,} free inodes"
+        print(f"  {row['mount']}  {free}")
+        if row["remaining_bytes"] or row["remaining_inodes"]:
+            print(f"    Target shortfall {row['remaining_bytes'] / MIB:,.0f} MiB, {row['remaining_inodes']:,} inodes")
+
+    caches = Counter()
+    for account in report["accounts"]:
+        for row in account["candidates"]:
+            if row["allocated_bytes"] or row["status"].startswith("failed"):
+                caches[row["category"], row["status"]] += row["allocated_bytes"]
+    if caches:
+        print("Cache space observed before cleanup")
+        for (category, status), size in caches.most_common(10):
+            print(f"  {size / MIB:7,.0f} MiB  {category}  {status}")
+        if len(caches) > 10:
+            print(f"  {len(caches) - 10} more cache entries in the full JSON report")
+    errors = sum("error" in account for account in report["accounts"])
+    if errors:
+        print(f"  {errors} account errors. Run without --summary for details.")
+    pressure = Counter(row["status"] for row in report.get("pressure", []))
+    if pressure:
+        print("System pressure operations  " + ", ".join(f"{count} {status}" for status, count in pressure.items()))
+    for role in report.get("roles", []):
+        if role.get("status") == "deferred_or_failed":
+            print(f"  Managed {role['role']} payload maintenance deferred or failed")
+            continue
+        entries = Counter(row["status"] for row in role["candidates"])
+        print(f"  Managed {role['role']} payloads  " + ", ".join(f"{count} {status}" for status, count in entries.items()))
+        if role["remaining_bytes"] or role["remaining_budget_bytes"]:
+            print(f"    Remaining free-space shortfall {role['remaining_bytes'] / MIB:,.0f} MiB, "
+                  f"retained budget excess {role['remaining_budget_bytes'] / MIB:,.0f} MiB")
+        if role.get("record_warning"):
+            print(f"  Managed {role['role']} is low on retained record slots")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="Clean eligible caches; default is preview")
@@ -616,6 +668,7 @@ def main() -> int:
     parser.add_argument("--min-free-inodes", type=int, default=10000, help="Minimum free inodes; ignored where unsupported")
     parser.add_argument("--force", action="store_true", help="Select eligible caches even below budget")
     parser.add_argument("--pressure", action="store_true", help="Also reclaim archived journals, package downloads and unused build runtimes")
+    parser.add_argument("--summary", action="store_true", help="Show a compact text summary instead of detailed JSON")
     parser.add_argument("--payloads", action="store_true", help="Also maintain installed builder/target terminal payloads")
     parser.add_argument("--payload-budget-mib", type=int, default=4096, help="Retained payload budget per installed role")
     parser.add_argument("--payload-min-age-hours", type=int, default=168, help="Minimum payload retention age")
@@ -663,7 +716,7 @@ def main() -> int:
         # caches exist there. Payload reclamation may have resolved a shortfall.
         capacity = _maintenance_capacity(paths, target=args.target_mib * MIB, min_inodes=args.min_free_inodes)
         result.update(filesystems=capacity["filesystems"], shortfalls=capacity["shortfalls"])
-        print(json.dumps(result, indent=2))
+        _print_report(result, summary=args.summary)
         return int(bool(result["shortfalls"] or any(row["status"] == "unavailable" for row in result["filesystems"])
             or any(row["status"] in {"failed", "deferred_or_failed"}
             for row in result.get("pressure", [])) or any(
@@ -672,7 +725,7 @@ def main() -> int:
             record.get("error") or any(row["status"].startswith("failed") for row in record["candidates"])
             for record in result["accounts"])))
     except (OSError, ValueError) as exc:
-        print(json.dumps({"status": "deferred_or_failed", "reason": str(exc)}))
+        _print_report({"status": "deferred_or_failed", "reason": str(exc)}, summary=args.summary)
         return 1
 
 

@@ -52,6 +52,14 @@ class StoragePreflightTests(unittest.TestCase):
         rows[1]["free_bytes"] = 100 * 1024**2
         self.assertGreater(check_observations(rows, requests)[1]["shortfall_bytes"], 0)
 
+    def test_distinct_mounts_on_one_device_keep_space_for_both_trees(self):
+        requests = [StorageRequest("/srv/apps", 100, 1, ("release", 0)),
+                    StorageRequest("/verify", 100, 1, ("release", 0), reuse_on_mount_of="/srv/apps")]
+        rows = [self.row("/srv/apps"), dict(self.row("/verify"), mount="/verify")]
+        self.assertEqual(check_observations(rows, requests)[0]["required_bytes"], RESERVE + 200)
+        rows[1]["mount"] = "/"
+        self.assertEqual(check_observations(rows, requests)[0]["required_bytes"], RESERVE + 100)
+
     def test_inode_shortfall_and_unsupported_inode_reporting(self):
         requests = [StorageRequest("/var/www", inodes=20)]
         row = self.row("/var/www")
@@ -109,14 +117,14 @@ class StoragePreflightTests(unittest.TestCase):
         config = SimpleNamespace(build_target_enrollment=dict(policy=dict(applications=applications)))
         with patch("lib.build_storage_preflight.probe", side_effect=observe), \
              patch("lib.build_storage_preflight.os.stat", return_value=SimpleNamespace(st_size=700)):
-            for entries, mib, inodes in ((65536, 6912, 535400), (32768, 4864, 273256)):
+            for entries, mib, inodes in ((65536, 6272, 469856), (32768, 4480, 240480)):
                 with self.subTest(entries=entries):
                     limits = dict(DEFAULT_POLICY_LIMITS, artifact_entries=entries)
                     plans = [SimpleNamespace(request=dict(limits=limits), source_path="/private/source",
                                              deployment=dict(application=app)) for app in applications]
                     result = preflight_delivery_storage(config, SimpleNamespace(endpoint=None), None, plans)
                     row, = result["target"]
-                    required = mib * 1024**2 + 14 * 65536
+                    required = mib * 1024**2 + 13 * 65536
                     self.assertEqual(row["required_bytes"], required)
                     self.assertEqual(row["required_inodes"], inodes)
                     self.assertEqual(row["shortfall_bytes"], max(0, required - 6 * 1024**3))
@@ -135,6 +143,7 @@ class StoragePreflightTests(unittest.TestCase):
             self.assertIn("/ needs 512.00 MB free and has 1 B", message)
             self.assertIn("/ needs 10,020 free inodes and has 5", message)
             self.assertIn("estimate uses the configured build limits", message)
+            self.assertIn("--target-mib 513 --min-free-inodes 10020", message)
             self.assertIn("--build-target-auto --build-limit artifact_bytes BYTES", message)
             self.assertIn("--build-limit artifact_entries COUNT --dry-run", message)
             command = run.call_args.args[0]

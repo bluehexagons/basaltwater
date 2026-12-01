@@ -310,6 +310,26 @@ class StorageManagementTests(unittest.TestCase):
         self.assertEqual(result["shortfalls"], [])
         self.assertEqual(result["filesystems"][0]["free_inodes"], 20000)
 
+    def test_cli_summary_groups_cache_sizes_and_keeps_shortfall_exit_status(self):
+        def capacity(path):
+            return dict(path=path, mount="/", free_bytes=1024 * storage.MIB,
+                        free_inodes=20000, inodes_supported=True)
+
+        caches = [{"candidates": [{"category": "go-modules", "status": "preview", "allocated_bytes": size * storage.MIB,
+                                   "path": f"/private/cache-{size}"}]}
+                  for size in (300, 450)]
+        with patch.object(sys, "argv", ["maintenance", "--summary"]), patch.object(
+                storage.os, "geteuid", return_value=0), patch.object(storage, "accounts", return_value=[]), patch.object(
+                storage, "storage_lock", return_value=nullcontext()), patch.object(storage, "filesystem", side_effect=capacity), \
+                patch.object(storage, "maintain", return_value=dict(read_only=True, accounts=caches)) as maintain, \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(storage.main(), 1)
+        self.assertFalse(maintain.call_args.kwargs["apply"])
+        self.assertIn("Storage maintenance preview", output.getvalue())
+        self.assertIn("Target shortfall 512 MiB, 0 inodes", output.getvalue())
+        self.assertIn("750 MiB  go-modules  preview", output.getvalue())
+        self.assertNotIn("/private/cache", output.getvalue())
+
     def test_pressure_observes_separate_build_runtime_mount(self):
         account = SimpleNamespace(pw_name="build-fixture", pw_dir=f"{storage.BUILD_HOMES}/build-fixture")
         def capacity(path):
@@ -381,8 +401,14 @@ class StorageManagementTests(unittest.TestCase):
             setup(SimpleNamespace(username="fixture", deploy_specs=["fixture"], artifact_deployments=False),
                   SimpleNamespace(dry_run=False))
             self.assertIn("/home/fixture", preflight.call_args.args[1])
+            self.assertIn(storage.BUILD_HOMES, preflight.call_args.args[1])
+            setup(SimpleNamespace(username="fixture", deploy_specs=["fixture"], artifact_deployments=True),
+                  SimpleNamespace(dry_run=False))
+            self.assertIn("/var/www", preflight.call_args.args[1])
+            self.assertNotIn(storage.BUILD_HOMES, preflight.call_args.args[1])
             Deployment().deploy(staging_root="/srv/staging")
             self.assertIn("/srv/staging", preflight.call_args.args[1])
+            self.assertNotIn(storage.BUILD_HOMES, preflight.call_args.args[1])
             self.assertFalse(held)
 
     def test_setup_uses_checked_scratch_despite_exhausted_tmpfs_and_restores_environment(self):
