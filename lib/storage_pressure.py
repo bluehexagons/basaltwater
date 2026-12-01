@@ -185,7 +185,7 @@ def clean_build_versions(*, target: int, apply: bool, requirements: dict[str, di
             for version in sorted(versions, key=lambda p: tuple(map(int, p.name[1:].split(".")))):
                 if version.name in keep or not needs_reclamation(filesystem(str(version)), target=target, requirements=requirements):
                     continue
-                row = {"path": str(version), "status": "deferred"}
+                row = {"category": "node-runtime", "path": str(version), "status": "deferred"}
                 result.append(row)
                 if not safe_cache_path(str(version), home, account.pw_uid):
                     row["reason"] = "Version directory changed or is unsafe"
@@ -200,6 +200,7 @@ def clean_build_versions(*, target: int, apply: bool, requirements: dict[str, di
                         or scan["other_owner_entries"] or scan["hardlinked_files"] or scan["is_mountpoint"]):
                     row["reason"] = "Version inventory is unsafe or incomplete"
                     continue
+                row["allocated_bytes"] = scan["allocated_bytes"]
                 def in_use():
                     return bool(activity(account.pw_uid)) or any(
                         process_uses_path(str(version), uid=uid, include_open_files=True) for uid in uids | _process_uids())
@@ -209,7 +210,8 @@ def clean_build_versions(*, target: int, apply: bool, requirements: dict[str, di
                 else:
                     row["reason"] = "Version is in use or process visibility is incomplete"
         except (OSError, ValueError) as exc:
-            result.append({"path": str(root), "status": "deferred_or_failed", "reason": str(exc)[-2000:]})
+            result.append({"category": "node-runtime", "path": str(root), "status": "deferred_or_failed",
+                           "reason": str(exc)[-2000:]})
         finally:
             if descriptor is not None:
                 os.close(descriptor)

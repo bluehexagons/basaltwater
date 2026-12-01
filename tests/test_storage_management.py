@@ -329,6 +329,57 @@ class StorageManagementTests(unittest.TestCase):
         self.assertIn("Target shortfall 512 MiB, 0 inodes", output.getvalue())
         self.assertIn("750 MiB  go-modules  preview", output.getvalue())
         self.assertNotIn("/private/cache", output.getvalue())
+        self.assertNotIn("since start", output.getvalue())
+
+    def test_apply_summary_reports_net_capacity_change_even_when_a_cleaner_fails(self):
+        free = 2048 * storage.MIB
+        inodes = 20000
+
+        def capacity(path):
+            return dict(path=path, mount="/", free_bytes=free, free_inodes=inodes, inodes_supported=True)
+
+        def cleanup(**options):
+            nonlocal free, inodes
+            self.assertTrue(options["root_go_modules"])
+            free += 256 * storage.MIB
+            inodes -= 10
+            return dict(read_only=False, accounts=[{"candidates": [
+                dict(category="root-go-modules", status="failed_native_cleanup", allocated_bytes=128 * storage.MIB)]}])
+
+        with patch.object(sys, "argv", ["maintenance", "--apply", "--root-go-modules", "--summary"]), patch.object(
+                storage.os, "geteuid", return_value=0), patch.object(storage, "accounts", return_value=[]), patch.object(
+                storage, "storage_lock", return_value=nullcontext()), patch.object(storage, "filesystem", side_effect=capacity), \
+                patch.object(storage, "maintain", side_effect=cleanup), patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(storage.main(), 1)
+        self.assertIn("2,304 MiB free, 19,990 free inodes (+256 MiB, -10 inodes since start)", output.getvalue())
+        self.assertIn("128 MiB  root-go-modules  failed_native_cleanup", output.getvalue())
+
+    def test_web_usage_reports_directory_sizes_and_regular_log_without_mutation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home, web, builds, log = (root / name for name in ("root", "web", "builds", "access.log"))
+            version = home / ".nvm/versions/node/v26.1.2"
+            for path in (version, web, builds):
+                path.mkdir(parents=True)
+                (path / "fixture").write_text("preserve")
+            log.write_text("logs")
+            with patch.object(storage.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(home))), patch.multiple(
+                    storage, WEB_ROOT=str(web), BUILD_HOMES=str(builds), NGINX_ACCESS_LOG=str(log)):
+                report = storage._web_storage_usage()
+                rows = {row["label"]: row for row in report["candidates"]}
+                self.assertEqual(rows["root Node versions"]["largest_children"][0]["path"], str(version))
+                self.assertEqual(rows["web files"]["status"], "measured")
+                self.assertEqual(rows["managed build homes"]["status"], "measured")
+                self.assertEqual(rows["Nginx access log"]["allocated_bytes"], log.stat().st_blocks * 512)
+                with patch("sys.stdout", new_callable=io.StringIO) as output:
+                    storage._print_report(dict(read_only=True, filesystems=[], accounts=[], web_usage=report), summary=True)
+                self.assertIn("v26.1.2", output.getvalue())
+                self.assertNotIn(str(directory), output.getvalue())
+                self.assertEqual(log.read_text(), "logs")
+                self.assertEqual((version / "fixture").read_text(), "preserve")
+                log.unlink()
+                log.symlink_to(version / "fixture")
+                self.assertEqual(storage._web_storage_usage()["candidates"][-1]["status"], "unavailable")
 
     def test_pressure_observes_separate_build_runtime_mount(self):
         account = SimpleNamespace(pw_name="build-fixture", pw_dir=f"{storage.BUILD_HOMES}/build-fixture")
@@ -575,6 +626,60 @@ class StorageManagementTests(unittest.TestCase):
         self.assertEqual(env["GOCACHE"], "/home/fixture/.cache/go-build")
         self.assertEqual(env["GOTOOLCHAIN"], "local")
         self.assertEqual(env["GOENV"], "off")
+
+    def test_root_go_modules_require_opt_in_and_normal_cache_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / storage.GO_MODULES
+            cache.mkdir(parents=True)
+            (cache / "module").write_text("cache")
+            account = SimpleNamespace(pw_name="root", pw_uid=0, pw_dir=directory)
+            inspect = storage.inspect_storage
+
+            def measure(**options):
+                report = inspect(**options)
+                for row in report["candidates"]:
+                    if row["path"] == str(cache):
+                        row["owner_uid"] = 0
+                return report
+
+            with patch.object(storage, "accounts", return_value=[account]), patch.object(
+                    storage, "inspect_storage", side_effect=measure), patch.object(storage, "safe_cache_path", return_value=True), \
+                    patch.object(storage, "activity", return_value=None), patch.object(storage, "run_streamed") as worker:
+                def statuses(**options):
+                    report = storage.maintain(names=[], apply=False, target=0, **options)
+                    return {row["category"]: row["status"] for row in report["accounts"][0]["candidates"]}
+                self.assertNotIn("root-go-modules", statuses(budget=0))
+                self.assertEqual(statuses(budget=None, root_go_modules=True)["root-go-modules"], "below_limits")
+                self.assertEqual(statuses(budget=0, root_go_modules=True)["root-go-modules"], "preview")
+                worker.assert_not_called()
+            self.assertEqual((cache / "module").read_text(), "cache")
+
+    def test_root_go_module_worker_rechecks_activity_and_uses_fixed_native_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / storage.GO_MODULES
+            cache.mkdir(parents=True)
+            (cache / "module").write_text("cache")
+            info = cache.stat()
+            with patch.object(storage.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=directory)), patch.object(
+                    storage, "safe_cache_path", return_value=True), patch.object(storage, "activity") as activity, patch.object(
+                    storage.os, "geteuid", return_value=0) as uid, patch.object(storage.subprocess, "run") as run:
+                def clean():
+                    storage._native_cleanup("root-go-modules", directory, info.st_dev, info.st_ino)
+                uid.return_value = 1000
+                with self.assertRaisesRegex(ValueError, "Unknown cache category"):
+                    clean()
+                uid.return_value = 0
+                activity.return_value = "account has active processes"
+                with self.assertRaisesRegex(ValueError, "cleanup deferred"):
+                    clean()
+                run.assert_not_called()
+                activity.return_value = None
+                clean()
+                self.assertEqual(run.call_args.args[0], ["go", "clean", "-modcache"])
+                env = run.call_args.kwargs["env"]
+                self.assertEqual(env["GOMODCACHE"], str(cache))
+                self.assertEqual(env["GOENV"], "off")
+                self.assertEqual(env["GOTOOLCHAIN"], "local")
 
     def test_native_npm_and_nvm_commands_hold_runtime_lock(self):
         from contextlib import nullcontext

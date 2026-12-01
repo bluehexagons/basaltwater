@@ -30,6 +30,8 @@ from lib.streamed_process import run_streamed
 
 LOCK = "/run/basaltwater-storage.lock"
 BUILD_HOMES = "/var/lib/basaltwater/build-users"
+WEB_ROOT = "/var/www"
+NGINX_ACCESS_LOG = "/var/log/nginx/access.log"
 _held = ContextVar("managed_storage_lock", default=False)
 _lock_fd = ContextVar("managed_storage_lock_fd", default=None)
 _deployment_cleanup_accounts: ContextVar[list[str] | None] = ContextVar(
@@ -40,10 +42,13 @@ CACHES = (
     (".nvm/.cache", "nvm-downloads", "Node archives must be downloaded again"),
     (".cache/go-build", "go-build", "Go packages must be recompiled"),
 )
+GO_MODULES = "go/pkg/mod"
+GO_MODULES_COST = "Modules and downloaded toolchains must be downloaded again"
+ROOT_GO_MODULE_CACHE = (GO_MODULES, "root-go-modules", GO_MODULES_COST)
 BUILD_CACHES = (
     (".npm/_logs", "npm-logs", "Old npm diagnostics are discarded"),
     (".npm/_npx", "npx-builds", "Tools must be downloaded again"),
-    ("go/pkg/mod", "go-modules", "Modules and downloaded toolchains must be downloaded again"),
+    (GO_MODULES, "go-modules", GO_MODULES_COST),
     (".cache/uv", "uv-downloads", "Python packages must be downloaded again"),
     (".cache/pip", "pip-downloads", "Python packages must be downloaded again"),
 )
@@ -361,10 +366,11 @@ def activity(uid: int) -> str | None:
 
 def _native_cleanup(category: str, expected_home: str, device: int, inode: int) -> None:
     """Execute as the owner with fixed paths, no shell profiles or Go hooks."""
-    categories = CACHES + BUILD_CACHES
+    uid = os.geteuid()
+    categories = CACHES + BUILD_CACHES + ((ROOT_GO_MODULE_CACHE,) if uid == 0 else ())
     if category not in {item[1] for item in categories}:
         raise ValueError("Unknown cache category")
-    home = pwd.getpwuid(os.geteuid()).pw_dir
+    home = pwd.getpwuid(uid).pw_dir
     validate_filesystem_path(home, must_exist=True)
     if home != expected_home:
         raise ValueError("Maintenance account home changed")
@@ -373,7 +379,7 @@ def _native_cleanup(category: str, expected_home: str, device: int, inode: int) 
         raise ValueError("Extended cleanup requires an exact managed build home")
     relative = next(relative for relative, name, _ in categories if name == category)
     path = f"{home}/{relative}"
-    if not safe_cache_path(path, home, os.geteuid()):
+    if not safe_cache_path(path, home, uid):
         raise ValueError("Cache path is unsafe")
     info = os.lstat(path)
     if (info.st_dev, info.st_ino) != (device, inode):
@@ -391,6 +397,13 @@ def _native_cleanup(category: str, expected_home: str, device: int, inode: int) 
         # internal symlinks and never follows them into persistent data.
         _remove_build_cache(path)
         return
+    if category == "root-go-modules":
+        current = os.lstat(path)
+        if ((current.st_dev, current.st_ino) != (device, inode)
+                or not safe_cache_path(path, home, uid)):
+            raise ValueError("Root Go module cache changed during verification")
+        if reason := activity(uid):
+            raise ValueError(f"Root Go module cleanup deferred: {reason}")
     env = {"HOME": home, "PATH": "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin",
            "GOENV": "off", "GOTOOLCHAIN": "local", "GOFLAGS": "", "GOCACHEPROG": "",
            "GOCACHE": f"{home}/.cache/go-build", "NVM_DIR": f"{home}/.nvm",
@@ -408,7 +421,7 @@ def _native_cleanup(category: str, expected_home: str, device: int, inode: int) 
                     env["NPM_CONFIG_" + name.upper() + "CONFIG"] = str(config_path)
                 _run_native(category, env)
     except (OSError, subprocess.SubprocessError):
-        if home.startswith(BUILD_HOMES + "/build-") and Path(home).parent == Path(BUILD_HOMES):
+        if category != "root-go-modules" and home.startswith(BUILD_HOMES + "/build-") and Path(home).parent == Path(BUILD_HOMES):
             _fallback_build_cache(category, path, home)
         else:
             raise
@@ -441,8 +454,12 @@ def _remove_build_cache(path: str) -> None:
 def _run_native(category: str, env: dict[str, str]) -> None:
     from lib.node_runtime_ownership import runtime_lock
 
-    if category == "go-build":
-        subprocess.run(["go", "clean", "-cache"], env=env, cwd="/", check=True, timeout=120)
+    if category in {"go-build", "root-go-modules"}:
+        flag = "-cache"
+        if category == "root-go-modules":
+            flag = "-modcache"
+            env = {**env, "GOMODCACHE": f'{env["HOME"]}/{GO_MODULES}'}
+        subprocess.run(["go", "clean", flag], env=env, cwd="/", check=True, timeout=120)
         return
     if category == "npm-content" and not os.path.lexists(Path(env["NVM_DIR"]) / "nvm.sh"):
         subprocess.run(["npm", "--cache", f'{env["HOME"]}/.npm', "cache", "clean", "--force"],
@@ -472,7 +489,7 @@ def safe_cache_path(path: str, home: str, uid: int) -> bool:
 
 
 def maintain(*, names: list[str], apply: bool, budget: int | None, target: int, force: bool = False,
-             requirements: dict[str, dict] | None = None) -> dict:
+             requirements: dict[str, dict] | None = None, root_go_modules: bool = False) -> dict:
     """Inventory all candidates; evict only when over budget or below reserve."""
     if target < 0 or (budget is not None and budget < 0):
         raise ValueError("Storage policy cannot be negative")
@@ -488,6 +505,8 @@ def maintain(*, names: list[str], apply: bool, budget: int | None, target: int, 
                 continue
             validate_filesystem_path(home, must_exist=True)
             categories = CACHES
+            if root_go_modules and account.pw_name == "root" and account.pw_uid == 0:
+                categories += (ROOT_GO_MODULE_CACHE,)
             if account.pw_name.startswith("build-") and home == f"{BUILD_HOMES}/{account.pw_name}":
                 categories += tuple(item for item in BUILD_CACHES if needs_reclamation(
                     filesystem(f"{home}/{item[0]}"), target=target, requirements=requirements))
@@ -610,6 +629,32 @@ def _maintenance_capacity(paths: list[str], *, target: int, min_inodes: int) -> 
             "shortfalls": [row for row in rows.values() if row["status"] == "below_target"]}
 
 
+def _web_storage_usage() -> dict:
+    """Inspect common web-host space consumers without making them cleanup candidates."""
+    home = pwd.getpwuid(0).pw_dir
+    paths = {f"{home}/.nvm/versions/node": "root Node versions", WEB_ROOT: "web files",
+             BUILD_HOMES: "managed build homes"}
+    try:
+        inventory = inspect_storage(home=home, paths=list(paths), max_entries=150_000, timeout=5)
+    except (OSError, ValueError) as exc:
+        inventory = {"candidates": [], "issues": [str(exc)], "limits": {}}
+    rows = [{**row, "label": paths[row["path"]]} for row in inventory["candidates"]]
+    log = {"path": NGINX_ACCESS_LOG, "label": "Nginx access log", "status": "unavailable"}
+    try:
+        info = os.lstat(NGINX_ACCESS_LOG)
+    except FileNotFoundError:
+        log["status"] = "absent"
+    except OSError:
+        log["issues"] = ["metadata_unavailable"]
+    else:
+        if stat.S_ISREG(info.st_mode):
+            log.update(status="measured", allocated_bytes=info.st_blocks * 512)
+        else:
+            log["issues"] = ["not_regular_file"]
+    return {"read_only": True, "candidates": [*rows, log], "issues": inventory["issues"],
+            "limits": inventory["limits"]}
+
+
 def _print_report(report: dict, *, summary: bool) -> None:
     if not summary:
         print(json.dumps(report, indent=None if "reason" in report else 2))
@@ -625,6 +670,11 @@ def _print_report(report: dict, *, summary: bool) -> None:
         free = f"{row['free_bytes'] / MIB:,.0f} MiB free"
         if row["inodes_supported"]:
             free += f", {row['free_inodes']:,} free inodes"
+        if "free_delta_bytes" in row:
+            change = f"{row['free_delta_bytes'] / MIB:+,.0f} MiB"
+            if "free_delta_inodes" in row:
+                change += f", {row['free_delta_inodes']:+,} inodes"
+            free += f" ({change} since start)"
         print(f"  {row['mount']}  {free}")
         if row["remaining_bytes"] or row["remaining_inodes"]:
             print(f"    Target shortfall {row['remaining_bytes'] / MIB:,.0f} MiB, {row['remaining_inodes']:,} inodes")
@@ -634,9 +684,13 @@ def _print_report(report: dict, *, summary: bool) -> None:
         for row in account["candidates"]:
             if row["allocated_bytes"] or row["status"].startswith("failed"):
                 caches[row["category"], row["status"]] += row["allocated_bytes"]
+    for row in report.get("pressure", []):
+        if row.get("category") == "node-runtime" and "allocated_bytes" in row:
+            caches[row["category"], row["status"]] += row["allocated_bytes"]
     if caches:
-        print("Cache space observed before cleanup")
-        for (category, status), size in caches.most_common(10):
+        print("Cache and runtime space observed before cleanup")
+        ranked = sorted(caches.items(), key=lambda item: (not item[0][1].startswith("failed"), -item[1]))
+        for (category, status), size in ranked[:10]:
             print(f"  {size / MIB:7,.0f} MiB  {category}  {status}")
         if len(caches) > 10:
             print(f"  {len(caches) - 10} more cache entries in the full JSON report")
@@ -646,6 +700,22 @@ def _print_report(report: dict, *, summary: bool) -> None:
     pressure = Counter(row["status"] for row in report.get("pressure", []))
     if pressure:
         print("System pressure operations  " + ", ".join(f"{count} {status}" for status, count in pressure.items()))
+    if "web_usage" in report:
+        print("Web storage usage (read-only)")
+        if report["web_usage"]["issues"]:
+            print("  Directory inventory incomplete")
+        for row in report["web_usage"]["candidates"]:
+            if row["status"] == "partial" or row["status"] == "measured" and row.get("issues"):
+                print(f"  {row['label']}  at least {row['allocated_bytes'] // MIB:,} MiB")
+            elif row["status"] == "measured":
+                print(f"  {row['label']}  {row['allocated_bytes'] / MIB:,.0f} MiB")
+            else:
+                print(f"  {row['label']}  {row['status']}")
+            if row["label"] == "root Node versions":
+                versions = [(Path(child["path"]).name, child["allocated_bytes"]) for child in row["largest_children"]]
+                for version, allocated in versions[:4]:
+                    if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version):
+                        print(f"    {version}  {allocated / MIB:,.0f} MiB")
     for role in report.get("roles", []):
         if role.get("status") == "deferred_or_failed":
             print(f"  Managed {role['role']} payload maintenance deferred or failed")
@@ -668,6 +738,8 @@ def main() -> int:
     parser.add_argument("--min-free-inodes", type=int, default=10000, help="Minimum free inodes; ignored where unsupported")
     parser.add_argument("--force", action="store_true", help="Select eligible caches even below budget")
     parser.add_argument("--pressure", action="store_true", help="Also reclaim archived journals, package downloads and unused build runtimes")
+    parser.add_argument("--root-go-modules", action="store_true", help="Include root's conventional Go module cache in cleanup policy")
+    parser.add_argument("--web-usage", action="store_true", help="Report space used by web files, build homes, root Node versions and the Nginx access log")
     parser.add_argument("--summary", action="store_true", help="Show a compact text summary instead of detailed JSON")
     parser.add_argument("--payloads", action="store_true", help="Also maintain installed builder/target terminal payloads")
     parser.add_argument("--payload-budget-mib", type=int, default=4096, help="Retained payload budget per installed role")
@@ -699,7 +771,7 @@ def main() -> int:
             if args.pressure:
                 pressure = clean_system_storage(target=0, apply=args.apply, requirements=requirements)
             result = maintain(names=args.account, apply=args.apply, budget=args.budget_mib * MIB,
-                              target=0, force=args.force, requirements=requirements)
+                              target=0, force=args.force, requirements=requirements, root_go_modules=args.root_go_modules)
             if args.pressure:
                 pressure.extend(clean_build_versions(target=0, apply=args.apply, requirements=requirements))
                 result["pressure"] = pressure
@@ -715,7 +787,16 @@ def main() -> int:
         # Include system-only mounts and inode pressure, even when no account
         # caches exist there. Payload reclamation may have resolved a shortfall.
         capacity = _maintenance_capacity(paths, target=args.target_mib * MIB, min_inodes=args.min_free_inodes)
+        if args.apply:
+            for mount, row in capacity["requirements"].items():
+                before = requirements.get(mount)
+                if before:
+                    row["free_delta_bytes"] = row["free_bytes"] - before["free_bytes"]
+                    if row["inodes_supported"] and before["inodes_supported"]:
+                        row["free_delta_inodes"] = row["free_inodes"] - before["free_inodes"]
         result.update(filesystems=capacity["filesystems"], shortfalls=capacity["shortfalls"])
+        if args.web_usage:
+            result["web_usage"] = _web_storage_usage()
         _print_report(result, summary=args.summary)
         return int(bool(result["shortfalls"] or any(row["status"] == "unavailable" for row in result["filesystems"])
             or any(row["status"] in {"failed", "deferred_or_failed"}

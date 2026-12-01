@@ -29,6 +29,7 @@ sudo python3 -m lib.managed_storage --apply
 sudo python3 -B -m lib.managed_storage --pressure
 sudo python3 -B -m lib.managed_storage --pressure --summary
 sudo python3 -B -m lib.managed_storage --pressure --apply
+sudo python3 -B -m lib.managed_storage --pressure --web-usage --root-go-modules --summary
 sudo python3 -m lib.managed_storage --account developer --budget-mib 768 --target-mib 2048
 sudo python3 -m lib.managed_storage --min-free-inodes 20000
 sudo python3 -B -m lib.managed_storage --payloads
@@ -36,8 +37,10 @@ sudo python3 -B -m lib.managed_storage --payloads --apply
 ```
 
 Wheel installations also provide `basaltw-storage` with the same arguments.
-Use `--summary` for free space, shortfalls and the largest cache categories with
-their cleanup status. The default JSON report includes per-account exact paths, UID ownership,
+Use `--summary` for free space, shortfalls, cleanup failures and the largest
+cache and managed Node runtime candidates with their status. An apply reports the
+signed change in free space and inodes since the start once per filesystem.
+The default JSON report includes per-account exact paths, UID ownership,
 allocated bytes, category, rebuild cost, status and free bytes/inodes before and
 after. Native failures are reported per candidate and do not abort other accounts.
 System pressure operations include `before`/`after` capacity and signed
@@ -54,6 +57,13 @@ hardlinks defer cleanup. Internal symlinks also defer ordinary native caches;
 the disposable build paths described below unlink them without following them.
 Allocated usage is an observation, not guaranteed reclaimable space.
 Shared extents and other concurrent disk users can change the measured savings.
+
+On a web host, add `--web-usage` for a read-only inventory of `/var/www`, managed
+build homes, installed Node versions under root's NVM directory, and the active
+Nginx access log at `/var/log/nginx/access.log`. The summary shows up to four of
+the largest root Node versions. Directory scans share a five-second and
+150,000-entry limit. Incomplete totals are shown as lower bounds. With `--apply`,
+cleanup follows the cache and pressure policies below.
 
 The default combined cache budget is 1024 MiB **per account**; the free-space
 target is 1536 MiB, with 10,000 free inodes (`--min-free-inodes`), on each
@@ -100,6 +110,13 @@ cache inventory before running a native command. Cache workers and native system
 cleaners inherit the maintenance lock so it remains held while they run if the
 launcher exits unexpectedly. Missing or incomplete
 post-cleanup measurements are failures, rather than successful reclamation.
+
+Add `--root-go-modules` to include `go/pkg/mod` under root's home. Preview it
+first, then add `--apply` to use `go clean -modcache` when the cache budget or
+free-space policy selects it. The worker uses the verified conventional path
+and checks for active Go tools again before running. Root's module downloads
+and any Go toolchains stored there need to be downloaded again. Automatic
+setup recovery and the default daily job omit this cache.
 
 Managed build accounts use additional disposable paths when their filesystem is
 below the free-space or inode target: `.npm/_logs`, `.npm/_npx`, `go/pkg/mod`, `.cache/uv`
