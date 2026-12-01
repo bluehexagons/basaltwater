@@ -210,6 +210,22 @@ class BuildSelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Legacy bare build-server"):
             self.resolve(self.config(build_host_enrollment=None))
 
+    def test_saved_non_builder_error_identifies_host_profile_and_recovery(self) -> None:
+        for profile, overrides, error in (
+            ("server_github_runner", {"ci_repository": "example/project", "ci_allowed_users": ["alice"]},
+             "dedicated GitHub runner.*--build-server --github-runner"),
+            ("server_web", {"disable_build_host": True}, "builder role disabled.*--build-server"),
+            ("server_web", {}, "has no builder role.*--build-server"),
+        ):
+            config = self.config(system_type=profile, is_build_server=False, build_host_enrollment=None,
+                                 **overrides)
+            self.save_cache(config)
+            with self.subTest(profile=profile, overrides=overrides), \
+                 patch.object(selection, "_check_private_identity") as identity, \
+                 self.assertRaisesRegex(ValueError, rf"'builder\.example'.*'{profile}'.*{error}"):
+                selection.resolve_saved_builder("Build Box")
+            identity.assert_not_called()
+
     def test_enrollment_is_revalidated_and_duplicate_public_bindings_are_rejected(self) -> None:
         for target in (False, True):
             for invalid in ("duplicate", "missing", "bad-platform", "comment"):

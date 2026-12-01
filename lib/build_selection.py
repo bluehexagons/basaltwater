@@ -13,6 +13,7 @@ from common.build_target_steps import parse_build_target_enrollment
 from lib.build_client import _absolute_path, _file_identity, _open_trusted_file
 from lib.cache import load_unique_setup_reference
 from lib.config import SetupConfig
+from lib.github_runner_config import PROFILE as RUNNER_PROFILE
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 from lib.validators import validate_host, validate_username
 from lib.workspace import get_known_hosts_path
@@ -152,7 +153,17 @@ def _endpoint(config: SetupConfig, keys: dict[str, str], prefix: str,
 def resolve_builder_endpoint(config: SetupConfig, *, workspace: str | None = None) -> SSHEndpoint:
     """Bind an enrolled saved builder to exactly its selected local SSH key."""
     if config.disable_build_host is not False or config.is_build_server is not True:
-        raise ValueError("Saved setup must be an enabled managed build server")
+        profile = f"Saved setup for {config.host!r} ({config.system_type!r})"
+        if config.system_type == RUNNER_PROFILE:
+            raise ValueError(
+                f"{profile} is a dedicated GitHub runner. To use it with --build-on, "
+                "rerun its setup as server_lite or server_web with --build-server --github-runner."
+            )
+        role = "has the builder role disabled" if config.disable_build_host is True else "has no builder role"
+        raise ValueError(
+            f"{profile} {role}. Rerun the builder's setup with --build-server "
+            "or select the enrolled builder with --build-on."
+        )
     if config.build_host_enrollment is None:
         raise ValueError("Legacy bare build-server setup is not managed; save build-host enrollment first")
     _supported_machine(config)

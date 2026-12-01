@@ -70,7 +70,11 @@ mode. Existing restricted build grants remain restricted. Explicit options
 replace the corresponding saved values; `--no-build-server` also disables
 inherited webhook intake. Registration tokens and webhook credentials are never
 copied from saved configuration; installed credentials follow their existing
-retention rules. Changing the setup profile requires selecting its roles again.
+retention rules. When changing the setup profile on an enrolled builder,
+select `--build-server` to keep its existing enrollment and reselect any other
+roles you use. To switch to the dedicated runner profile, first run the saved
+builder setup with `--no-build-server`. A `--build-on` target resolves the saved
+builder profile in the controller workspace.
 
 ## Optional intake
 

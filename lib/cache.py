@@ -245,10 +245,12 @@ def save_setup_command(
         previous_config = _load_cache_file(cache_path, config.host)
         preserve = False
         if checkpoint or success is False:
-            # Keep an existing profile across a builder conversion or switch.
+            # Publish changed builder and delivery profiles after setup succeeds.
             # A first setup can still checkpoint the newly provisioned guest.
             preserve = previous_config is not None and (
                 config.build_on is not None or previous_config.build_on is not None
+                or config.build_host_enrollment is not None
+                or previous_config.build_host_enrollment is not None
             )
             if not preserve:
                 try:

@@ -166,12 +166,66 @@ class SavedBuildRoleSetupTests(unittest.TestCase):
                 self.assertTrue(load_setup_command("192.0.2.40").enable_webhook_builds)
 
     def test_different_profile_does_not_inherit_roles(self):
-        args = self.parser.parse_args(["setup", "server_web", "192.0.2.40", "buildadmin"])
+        args = self.parser.parse_args([
+            "setup", "server_web", "192.0.2.40", "buildadmin", "--no-build-server",
+        ])
         self.assertEqual(basaltwater.run_setup_command(args), 0, self.output.getvalue())
         saved = load_setup_command("192.0.2.40")
         self.assertFalse(saved.is_build_server)
+        self.assertTrue(saved.disable_build_host)
         self.assertFalse(saved.enable_github_runner)
         self.assertFalse(saved.enable_webhook_builds)
+
+    def test_old_runner_command_cannot_replace_combined_profile(self):
+        for profile, options, error in (
+            ("server_github_runner", ("--ci-repository", "example/private-one",
+                                     "--ci-allowed-user", "trusted-user"),
+             "Rerun the combined setup with --build-server --github-runner"),
+            ("server_web", (), "requires an explicit role choice"),
+        ):
+            with self.subTest(profile=profile):
+                args = self.parser.parse_args(["setup", profile, "192.0.2.40", "buildadmin", *options])
+                self.assertEqual(basaltwater.run_setup_command(args), 1)
+                self.assertIn(error, self.output.getvalue())
+                self.remote.assert_not_called()
+                self.assertEqual(load_setup_command("192.0.2.40").to_dict(), self.cached.to_dict())
+
+    def test_profile_switch_preserves_existing_builder_policy(self):
+        self.cached.ssh_key = str(self.root / "build-key")
+        save_setup_command(self.cached)
+        args = self.parser.parse_args([
+            "setup", "server_web", "192.0.2.40", "buildadmin", "--machine", "vm", "--build-server",
+        ])
+        self.assertEqual(basaltwater.run_setup_command(args), 0, self.output.getvalue())
+        saved = load_setup_command("192.0.2.40")
+        self.assertEqual(saved.system_type, "server_web")
+        self.assertEqual(saved.build_host_enrollment, self.cached.build_host_enrollment)
+        self.assertEqual(saved.ssh_key, self.cached.ssh_key)
+        self.assertEqual(self.remote.call_args.args[0].build_host_enrollment, self.cached.build_host_enrollment)
+
+    def test_builder_checkpoint_and_failed_setup_keep_previous_role(self):
+        policy_path = self.root / "builder-policy.json"
+        policy_path.write_text(json.dumps(enrollment()))
+        for starting_builder in (False, True):
+            with self.subTest(starting_builder=starting_builder):
+                prior = replace(self.cached, is_build_server=starting_builder,
+                                build_host_enrollment=enrollment() if starting_builder else None,
+                                enable_webhook_builds=False)
+                save_setup_command(prior)
+
+                def fail(config):
+                    self.assertEqual(config.is_build_server, not starting_builder)
+                    self.assertEqual(load_setup_command(prior.host).to_dict(), prior.to_dict())
+                    return 1
+
+                self.remote.side_effect = fail
+                options = (["--no-build-server"] if starting_builder else
+                           ["--build-server", "--build-host-policy", str(policy_path)])
+                args = self.parser.parse_args([
+                    "setup", "server_lite", prior.host, prior.username, "--machine", "vm", *options,
+                ])
+                self.assertEqual(basaltwater.run_setup_command(args), 1, self.output.getvalue())
+                self.assertEqual(load_setup_command(prior.host).to_dict(), prior.to_dict())
 
     def test_inheritance_keeps_tunnel_mode_and_never_copies_credentials_or_mutates_args(self):
         self.cached.enable_cloudflare = True
