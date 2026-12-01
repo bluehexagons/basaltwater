@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 from lib import build_setup_recovery as recovery
 from lib.build_delivery import DeliveryRecoveryRequired
+from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
 from lib.build_target_client import TargetConnectionError
 from lib.build_protocol import encode_document
 from lib.operation_state import OperationStateStore
@@ -178,6 +179,23 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
         self.assertIsNone(entry["artifact_sha256"])
         self.assertEqual(entry["request_id"], self.plans[1].request["request_id"])
 
+    def test_retained_submission_points_to_guarded_retry_without_changing_evidence(self) -> None:
+        self.failed_delivery("submit")
+        before = snapshot(self.root)
+        with self.assertRaises(BuildSetupRecoveryRequired) as caught:
+            require_no_pending_build_setup("target.example", workspace=str(self.root))
+        self.assertIn("phase=delivering, failure=submission_unconfirmed", str(caught.exception))
+        self.assertIn("original setup command with --retry-build-setup", str(caught.exception))
+        self.assertIn("Basaltwater will check", str(caught.exception))
+        self.assertEqual(snapshot(self.root), before)
+
+        with Path(str(self.journal) + ".lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaises(BuildSetupRecoveryRequired) as busy:
+                require_no_pending_build_setup("target.example", workspace=str(self.root))
+        self.assertNotIn("--retry-build-setup", str(busy.exception))
+        self.assertEqual(snapshot(self.root), before)
+
     def test_unfinished_delivery_marker_takes_precedence_over_successful_result(self) -> None:
         self.completed_delivery()
         last = json.loads(Path(self.controller.journal_path + ".last.json").read_bytes())
@@ -192,6 +210,9 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
 
     def test_every_saved_mutation_intent_remains_local_evidence(self) -> None:
         self.failed_delivery("activate")
+        with self.assertRaises(BuildSetupRecoveryRequired) as caught:
+            require_no_pending_build_setup("target.example", workspace=str(self.root))
+        self.assertNotIn("--retry-build-setup", str(caught.exception))
         report = self.inspect()
         first, second = report["applications"]
         self.assertEqual(first["local_status"], "completed")

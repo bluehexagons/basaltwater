@@ -314,7 +314,7 @@ def _applications(value: object, plans: list[dict[str, Any]]) -> list[dict[str, 
 
 
 def _inspect(evidence: _Evidence, journal_path: object, *,
-             owned_setup: OperationRecord | None = None) -> dict[str, Any]:
+             owned_setup: OperationRecord | None = None) -> tuple[dict[str, Any], OperationRecord]:
     journal = _path(os.fspath(journal_path))
     _require(os.path.basename(journal) == "setup.json")
     host_path = os.path.dirname(journal)
@@ -418,7 +418,22 @@ def _inspect(evidence: _Evidence, journal_path: object, *,
                          "phase": record.phase if record else "unknown", "status": record.status if record else "unknown",
                          "unfinished_guard": marker is not None, "successful_last_result": result is not None,
                          "completed_receipt": receipt is not None},
-            "applications": apps}
+            "applications": apps}, setup
+
+
+def _delivery_retry_reason(report: dict[str, Any], operation: OperationRecord) -> str | None:
+    if (setup_history(operation) != ("bootstrapping", "delivering", "recovery_required")
+            or report["delivery"]["status"] != "recovery_required"):
+        return None
+    interrupted = [item for item in report["applications"] if item["local_status"] not in {"staged", "reserved"}]
+    if len(interrupted) != 1:
+        return None
+    entry = interrupted[0]
+    if entry["local_status"] == "submitting":
+        return "submission_unconfirmed"
+    if (entry["local_status"], entry["build_state"]) == ("building", "failed"):
+        return "build_failed"
+    return None
 
 
 def load_retryable_delivery(journal: str, operation: OperationRecord, *,
@@ -426,21 +441,15 @@ def load_retryable_delivery(journal: str, operation: OperationRecord, *,
     """Identify a failed build or interrupted submit before any activation."""
     with ExitStack() as stack:
         evidence = _Evidence(stack)
-        report = _inspect(evidence, journal, owned_setup=operation)
+        report, _ = _inspect(evidence, journal, owned_setup=operation)
         if (operation.context["builder"] != builder
                 or operation.context["profile_sha256"] != profile_sha256):
             raise ValueError("Build setup retry requires the original setup configuration and saved builder.")
-        applications = report["applications"]
-        interrupted = [item for item in applications if item["local_status"] not in {"staged", "reserved"}]
-        if (setup_history(operation) != ("bootstrapping", "delivering", "recovery_required")
-                or report["delivery"]["status"] != "recovery_required"
-                or len(interrupted) != 1
-                or (interrupted[0]["local_status"] != "submitting"
-                    and (interrupted[0]["local_status"], interrupted[0]["build_state"]) != ("building", "failed"))):
+        if _delivery_retry_reason(report, operation) is None:
             raise ValueError("Build setup retry requires a recorded failed build or interrupted submission "
                              "before any activation.")
         evidence.verify()
-    return applications
+    return report["applications"]
 
 
 def inspect_build_setup_recovery(journal_path: str | os.PathLike[str]) -> dict[str, Any]:
@@ -452,13 +461,27 @@ def inspect_build_setup_recovery(journal_path: str | os.PathLike[str]) -> dict[s
     or permits replay. Evidence bytes and metadata (except access time) are not
     changed; Python imports may write bytecode unless disabled at startup.
     """
+    report, _ = _read_recovery(journal_path)
+    return report
+
+
+def retained_delivery_retry_reason(journal_path: str) -> str | None:
+    """Identify a possible delivery retry under observation, before live verification."""
+    try:
+        report, operation = _read_recovery(journal_path)
+    except BuildSetupInspectionError:
+        return None
+    return _delivery_retry_reason(report, operation)
+
+
+def _read_recovery(journal_path: str | os.PathLike[str]) -> tuple[dict[str, Any], OperationRecord]:
     try:
         with ExitStack() as stack:
             evidence = _Evidence(stack)
-            report = _inspect(evidence, journal_path)
+            report, operation = _inspect(evidence, journal_path)
             encode_document(report, maximum=MAX_REPORT_BYTES - 1)
             evidence.verify()
-            return report
+            return report, operation
     except BuildSetupInspectionError:
         raise
     except OSError:
