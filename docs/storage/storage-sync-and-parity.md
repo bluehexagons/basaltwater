@@ -55,7 +55,8 @@ Preflight has a 120-second deadline, followed by a four-hour scrub-and-metrics
 deadline. A bounded report is accepted only after the worker process group has
 disappeared. A completed scan with unresolved findings advances scrub cadence
 while reporting failure. A timeout or other incomplete worker result leaves the
-completion time unchanged and uses the one-hour-to-24-hour retry backoff. Inline
+completion time unchanged and retries after the one-hour-to-24-hour backoff, even
+when a manually run scan failed before the regular interval was due. Inline
 setup fails if its initial worker does not report a completed, clean result.
 The standalone `scrub_par2.py` command shares the storage-operations lock and
 uses saved mount declarations when they are available.
@@ -129,7 +130,8 @@ These precautions use recorded findings; they do not verify every source file.
 If a relevant findings report cannot be read (including an unavailable parity
 volume), the mirror continues in a conservative mode: it copies new files,
 preserves existing destination files, and disables deletion. A finding covering
-the entire sync root uses this mode too. Logs and notifications report the warning.
+the entire sync root uses this mode too, with other known findings still excluded
+from transfer. Logs and notifications report the warning.
 Source directories blocked by existing destination files or symlinks are skipped
 so these type conflicts do not trigger repeated transfer failures.
 The report and parity remain intact for investigation. Normal mirroring resumes

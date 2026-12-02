@@ -16,6 +16,7 @@ import sys
 import os
 import io
 import fcntl
+import json
 import math
 import stat
 import time
@@ -228,8 +229,10 @@ def is_operation_due(last_run: dict, op_id: str, interval: str, first_run_defaul
     Returns:
         True if operation should run now
     """
-    if retry_delay_remaining(last_run, op_id):
-        return False
+    attempts = last_run.get('_attempts')
+    if isinstance(attempts, dict) and op_id in attempts:
+        # An explicit run may have failed before the regular interval was due.
+        return not retry_delay_remaining(last_run, op_id)
     last_time = last_run.get(op_id)
     if last_time is None:
         return first_run_default
@@ -256,19 +259,26 @@ def resolve_scrub_database_path(directory: str, database: str) -> str:
     return os.path.normpath(database)
 
 
+def _operation_id(kind: str, first: str, second: str) -> str:
+    """Keep unambiguous historical keys and encode pairs that contain colons."""
+    if ':' in first or ':' in second:
+        return f"{kind}-v2:" + json.dumps([first, second], separators=(",", ":"))
+    return f"{kind}:{first}:{second}"
+
+
 def get_sync_op_id(source: str, destination: str) -> str:
     """Generate unique ID for sync operation."""
-    return f"sync:{source}:{destination}"
+    return _operation_id("sync", source, destination)
 
 
 def get_scrub_op_id(directory: str, database: str) -> str:
     """Generate unique ID for scrub operation."""
-    return f"scrub:{directory}:{database}"
+    return _operation_id("scrub", directory, database)
 
 
 def get_parity_op_id(directory: str, database: str) -> str:
     """Generate unique ID for parity update operation."""
-    return f"parity:{directory}:{database}"
+    return _operation_id("parity", directory, database)
 
 
 def validate_mounts_for_operation(
@@ -403,6 +413,7 @@ def validate_sync_integrity(
             protected = {*report.data["files"], *report.data.get("dispositions", {})}
             if report.data.get("dispositions") or os.path.lexists(root / QUARANTINE_DIR):
                 protected.add(QUARANTINE_DIR)
+            covering_finding = None
             for relative in protected:
                 if relative != QUARANTINE_DIR and not report.active(relative) and not report.disposed(relative):
                     continue
@@ -413,7 +424,10 @@ def validate_sync_integrity(
                         validate_filesystem_path(path)
                         excluded_paths.add(path)
                     elif endpoint.is_relative_to(affected):
-                        raise ValueError(f"Finding covers the sync root: {affected}")
+                        covering_finding = affected
+            if covering_finding is not None:
+                copy_new_only = True
+                warnings.append(f"Finding covers the sync root: {covering_finding}")
         except (OSError, ValueError, RuntimeError) as exc:
             copy_new_only = True
             for endpoint in (source_path, destination_path):

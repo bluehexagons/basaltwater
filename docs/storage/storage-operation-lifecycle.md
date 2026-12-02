@@ -34,8 +34,11 @@ The `_attempts` mapping in that state file records consecutive operational
 failures and `retry_after` Unix timestamps separately from completed cadence.
 Starting the service manually still respects this backoff; targeted CLI verify
 and recovery remain available under the shared operation lock.
+Operations with a colon in either path use a structured history key. On upgrade,
+those operations start a fresh cadence and retry history because the older
+colon-delimited keys could refer to more than one path pair.
 
-Only a missing last-run file starts a new schedule. Malformed JSON, invalid
+Only a missing last-run file resets the entire schedule. Malformed JSON, invalid
 timestamps or retry entries, symlinks, special files, and files over 1 MiB stop
 all scheduled operations before any sync or parity work. The service reports
 failure and retains the file; restore a verified backup or explicitly quarantine

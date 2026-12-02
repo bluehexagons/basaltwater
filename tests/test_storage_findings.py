@@ -437,11 +437,14 @@ class TestFindings(unittest.TestCase):
         self.report().record("data.bin", {"category": "unrepairable"})
         self.file.unlink()
         self.file.mkdir()
+        self.report().record("data.bin/damaged", {"category": "unrepairable"})
+        self.report().record("data.bin/missing", {"category": "missing_file"})
         config = RuntimeConfig.from_dict({"scrub_specs": [[str(self.source), str(self.database), "10%", "weekly"]]})
         with patch.object(storage_ops, "validate_mounts_for_operation", return_value=(True, "")):
             integrity = storage_ops.validate_sync_integrity(str(self.file), str(self.root / "other"), config)
         self.assertTrue(integrity.copy_new_only)
         self.assertIn("Finding covers the sync root", integrity.warning)
+        self.assertEqual(integrity.excluded_paths, ("damaged", "missing"))
 
     def test_completed_operation_is_checkpointed_before_later_job_crashes(self):
         config = {"sync_specs": [["/source", "/destination", "daily"], ["/other", "/another", "daily"]]}
