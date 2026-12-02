@@ -298,7 +298,11 @@ class TestRunCloudflareTunnelSetup(unittest.TestCase):
             nginx = root / "sites-enabled"
             nginx.mkdir()
             (nginx / "example.conf").write_text(
-                "server { listen 127.0.0.1; server_name site.example.com alias.example.com; }\n"
+                "server {\n"
+                "  listen 127.0.0.1; server_name 'site.example.com' alias.example.com;\n"
+                '  location / { return 200 "}"; }\n'
+                "  location /name { return 200 ${host}; }\n"
+                "}\n"
                 "server { listen 80; server_name manual.example.com git.example.com unselected.example.com; }\n"
                 "server { listen 443 ssl; server_name retired.example.com; }\n",
                 encoding="utf-8",

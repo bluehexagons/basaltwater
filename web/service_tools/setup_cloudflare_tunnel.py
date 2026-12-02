@@ -14,7 +14,6 @@ import json
 import subprocess
 from pathlib import Path
 import re
-import shlex
 import shutil
 import tempfile
 from typing import Optional, Any
@@ -55,6 +54,22 @@ _HTTP_ORIGIN_LISTENERS = {
     "80", "*", "0.0.0.0", "[::]", "127.0.0.1", "[::1]",
     "*:80", "0.0.0.0:80", "[::]:80", "127.0.0.1:80", "[::1]:80",
 }
+# Comments and closing braces start at token boundaries. An unquoted
+# argument can also contain a braced variable such as the host variable.
+_NGINX_CONFIG_TOKEN = re.compile(
+    r"""
+    [ \t\r\n]+
+    | \#[^\n]*
+    | (?P<separator>[;{}])
+    | (?P<argument>
+          "(?:\\.|[^"\\])*"
+        | '(?:\\.|[^'\\])*'
+        | (?:\\.|\$\{|[^ \t\r\n#;{}"'\\])
+          (?:\\.|\$\{|[^ \t\r\n;{\\])*
+      )
+    """,
+    re.VERBOSE | re.DOTALL,
+)
 
 
 def run_command(
@@ -225,43 +240,50 @@ def _normalize_hostnames(hostnames: list[str]) -> list[str]:
 
 def _nginx_http_hostnames(content: str) -> set[str]:
     """Read exact names from HTTP vhosts that can serve the loopback origin."""
-    lexer = shlex.shlex(content, posix=True, punctuation_chars=";{}")
-    lexer.whitespace_split = True
     directive: list[str] = []
     hostnames: set[str] = set()
     names: list[str] = []
     listeners: list[list[str]] = []
     blocks: list[str] = []
-    for token in lexer:
-        if not all(char in ";{}" for char in token):
-            directive.append(token)
+    offset = 0
+    while offset < len(content):
+        token = _NGINX_CONFIG_TOKEN.match(content, offset)
+        if token is None:
+            raise ValueError("Invalid Nginx configuration token")
+        offset = token.end()
+        if (argument := token["argument"]) is not None:
+            directive.append(argument[1:-1] if argument[0] in "'\"" else argument)
             continue
-        for separator in token:
-            if separator == "{":
-                blocks.append(directive[0] if directive else "")
-            elif blocks == ["server"]:
-                if separator == "}":
-                    if not listeners or any(
-                        listen[0] in _HTTP_ORIGIN_LISTENERS
-                        and not {"ssl", "quic", "proxy_protocol"}.intersection(listen[1:])
-                        for listen in listeners
-                    ):
-                        for name in names:
-                            try:
-                                hostnames.add(normalize_hostname(name))
-                            except ValueError:
-                                continue
-                    names.clear()
-                    listeners.clear()
-                elif directive[:1] == ["server_name"]:
-                    names.extend(directive[1:])
-                elif directive[:1] == ["listen"] and len(directive) > 1:
-                    listeners.append(directive[1:])
+        separator = token["separator"]
+        if separator is None:
+            continue
+        if separator == "{":
+            blocks.append(directive[0] if directive else "")
+        elif blocks == ["server"]:
             if separator == "}":
-                if not blocks:
-                    raise ValueError("Unmatched Nginx configuration block")
-                blocks.pop()
-            directive.clear()
+                if not listeners or any(
+                    listen[0] in _HTTP_ORIGIN_LISTENERS
+                    and not {"ssl", "quic", "proxy_protocol"}.intersection(listen[1:])
+                    for listen in listeners
+                ):
+                    for name in names:
+                        try:
+                            hostnames.add(normalize_hostname(name))
+                        except ValueError:
+                            continue
+                names.clear()
+                listeners.clear()
+            elif directive[:1] == ["server_name"]:
+                names.extend(directive[1:])
+            elif directive[:1] == ["listen"] and len(directive) > 1:
+                listeners.append(directive[1:])
+        if separator == "}":
+            if not blocks:
+                raise ValueError("Unmatched Nginx configuration block")
+            blocks.pop()
+        directive.clear()
+    if blocks or directive:
+        raise ValueError("Unterminated Nginx configuration directive or block")
     return hostnames
 
 
