@@ -51,6 +51,10 @@ SERVICE_STARTUP_CONTENT = (
 )
 SERVICE_COMMAND_TIMEOUT = 240
 ORIGIN_SERVICE = "http://localhost:80"
+_HTTP_ORIGIN_LISTENERS = {
+    "80", "*", "0.0.0.0", "[::]", "127.0.0.1", "[::1]",
+    "*:80", "0.0.0.0:80", "[::]:80", "127.0.0.1:80", "[::1]:80",
+}
 
 
 def run_command(
@@ -238,7 +242,7 @@ def _nginx_http_hostnames(content: str) -> set[str]:
             elif blocks == ["server"]:
                 if separator == "}":
                     if not listeners or any(
-                        listen[0] in {"80", "*:80", "0.0.0.0:80", "[::]:80", "127.0.0.1:80", "[::1]:80"}
+                        listen[0] in _HTTP_ORIGIN_LISTENERS
                         and not {"ssl", "quic", "proxy_protocol"}.intersection(listen[1:])
                         for listen in listeners
                     ):
@@ -270,7 +274,8 @@ def enabled_nginx_hostnames() -> set[str]:
         raise ValueError(f"Could not inspect enabled Nginx sites in {directory}: {exc}") from exc
     names: set[str] = set()
     for config_file in config_files:
-        if config_file.is_file():
+        # Match the managed Nginx include (sites-enabled/*), which skips dotfiles.
+        if not config_file.name.startswith(".") and config_file.is_file():
             try:
                 names.update(_nginx_http_hostnames(config_file.read_text(encoding="utf-8")))
             except (OSError, ValueError) as exc:
