@@ -8,10 +8,10 @@ The `v2.0.0-rc.1` tag remains available for audit. Its Python 3.11 and 3.15
 checks failed before release publication. The next candidate corrected those
 test failures and restored package version reporting in Git-based installs.
 
-The [coverage map](plans/testing-coverage.md) summarizes selected workflow
-checks. Those results do not pass the exact-candidate matrix below. The
-[roadmap](plans/roadmap.md) owns implementation priorities, including the
-unfinished combined build/CI host; this document is not a progress log.
+The [coverage map](plans/testing-coverage.md) records selected workflow checks,
+including combined build/CI host setup and the later selected-builder
+rollout. The exact-candidate matrix below governs release qualification.
+The [roadmap](plans/roadmap.md) tracks remaining implementation work.
 
 ## Version and publication model
 

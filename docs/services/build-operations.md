@@ -80,8 +80,8 @@ records discovered routes, preflight stops before enrollment and prints
 instructions for setting an explicit `--hostname` list. Preflight also checks
 the saved tunnel's origin records, firewall policy and credentials file.
 Creating a first tunnel during conversion requires an interactive terminal.
-Verify public HTTPS before and after conversion. See the
-[tunnel guide](cloudflare.md#create-or-update-a-tunnel).
+Verify configured HTTPS routes before and after conversion with the
+[origin, ingress, and public HTTPS checks](cloudflare.md#verify-public-routes-after-setup).
 
 To reuse your full setup script, add `--build-on` and `--dry-run`. Use `patch`
 to reuse the saved target profile and its complete deployment set:
@@ -139,8 +139,9 @@ state using the [recovery procedure](#diagnose-a-refusal). Do not retry blindly,
 delete guards or use `--no-build-on` as a rollback. The
 [populated Debian conversion](../testing/build-projects.md#populated-six-application-conversion)
 verified six applications, their routes, and persistent data under a
-maintenance window. Crash recovery and public Cloudflare operation remain
-separate qualification cases.
+maintenance window. The [later rollout](../testing/build-projects.md#existing-web-targets-and-cloudflare-ingress)
+recorded public HTTPS through an existing Cloudflare tunnel. Crash recovery
+and first-time tunnel setup remain separate qualification cases.
 
 ## Add a site or change its grants
 
@@ -450,6 +451,7 @@ temporary attempt; uncertain source-process cleanup retains it for inspection.
 | Setup reports a failed build with a request ID | Use the printed command to read the end of that request's private log on the builder. Git history and runtime selection failures can occur before project commands run. If the log is empty, inspect `journalctl -u basaltwater-build-REQUEST.service` on the builder with the reported request ID. After correcting a confirmed build failure, rerun the original setup with `--retry-build-setup` so Basaltwater can verify the retained state and retry on the enrolled target. |
 | A rerun reports `submission_unconfirmed` | Rerun the same setup with `--retry-build-setup`. Basaltwater checks that the interrupted request has no job or retained input on the builder and that none of the recorded target admissions have started activation. Recovery then uses the existing target enrollment with a new delivery attempt. |
 | A deployment failed or its reply was lost | Preserve the guard, attempt directory, pinned sources, request/admission IDs and receipts. Use the offline inspector below, then inspect actual remote state before operator reconciliation. |
+| Setup completed but a Cloudflare hostname returns 404 | Compare the loopback response, tunnel rule and public URL using the [public route checks](cloudflare.md#verify-public-routes-after-setup). If the managed hostname is missing from ingress, rerun the setup that declares it. |
 | Archive reports `revision_changed` or `busy` | Inspect again after the cooperating operation finishes; use the current revision only after review. Do not delete locks or bypass a setup guard. |
 
 For an unfinished controller setup, inspection is separate from completed-history
@@ -467,5 +469,5 @@ Handled controller failures retain private `failure.json` with a phase and fixed
 failure category alongside preflight `storage.json` observations. Raw exception
 or command output is excluded. Missing diagnostics never negate an unfinished
 guard; preflight observations do not prove current free space.
-The [coverage map](../plans/testing-coverage.md) distinguishes live qualification,
-automated checks and remaining public Tunnel/ACME, crash and power-loss gaps.
+The [coverage map](../plans/testing-coverage.md) records the live and automated
+checks and the remaining tunnel setup, ACME, crash and power-loss cases.

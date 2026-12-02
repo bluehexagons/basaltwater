@@ -1,6 +1,6 @@
 # Debian and Proxmox testing status
 
-**Runtime binding evidence updated 2026-11-17 UTC; other rows retain their dates.**
+**Selected-builder rollout evidence updated 2026-12-02 UTC.**
 Selected live workflows cover Debian
 12/13 guests and a physical Proxmox host; they do not establish a pass on every
 machine type. Status applies only to the workflow described in each row; see
@@ -47,8 +47,9 @@ from test status.
 | Shares & Data management | 🟢 **Labbed** | Installed HTTPS, independent approvals and root workers cover account/share and mirror lifecycles, catalog scope/pagination/drafts, verify/restore/repair/accept, race refusal, setup exclusion and reboot persistence. Selected installed Chromium/Firefox navigation/forms/layout pass with isolated CA trust. Full `agent_vm` setup, public refresh and reconciled populated rerun preserve declarations, controls, identities, auth and bytes. On 2026-11-08, selected verify/quarantine/delete batches, durable results, mirror protection and reboot pass; a staged-recovery identity fix permits separately approved restoration after repair failure. See [revision boundaries](evidence.md#shares-and-data) and [triage scope](evidence.md#storage-triage-and-native-filesystems) | No new browser run for triage. Shared preview trust, native Firefox ESR, other full-profile combinations and interruption/power-loss boundaries remain open |
 | Gogs and mirrors | 🟢 **Labbed** | Git/LFS, rerun, reboot and same-host restore | GitHub transport and off-host recovery |
 | HomeBox | 🟢 **Labbed** | Loopback API, upgrade, restore, reboot and re-enable | Browser, public TLS, replacement host and rollback |
-| Web deployment | 🟢 **Labbed** | Selected Go, Node and SPA/API workflows, rollback and same-host recovery | Public tunnel/ACME, off-host restore and power loss |
-| Selected builder | 🟢 **Labbed** | Enrollment, delivery, refresh and multi-application workflows | Public ingress, more failure boundaries and unsupported interpreter services |
+| Web deployment | 🟢 **Labbed** | Selected Go, Node and SPA/API workflows, rollback and same-host recovery | Fresh tunnel and ACME setup, off-host restore and power loss |
+| Selected builder | 🟢 **Labbed** | Enrollment, delivery, refresh and multi-application workflows | More failure boundaries and unsupported interpreter services |
+| Selected-builder rollout with Cloudflare | 🟣 **Deployed** | Owner-reported in-place staging conversion and existing production tunnel. Eight public entry pages and service health URLs returned HTTP 200 on 2026-12-02 UTC. See the [rollout evidence](build-projects.md#existing-web-targets-and-cloudflare-ingress) | Exact deployed revisions, browser and game behavior, first-time tunnel setup and DNS publication |
 | Runtime secret bindings | 🟢 **Labbed** | Native components at `94477d18`: real systemd delivery, build/account isolation, manual rotation/rollback, retained refresh, verified loopback HTTPS and reboot. At `eacbfd23`, managed target enrollment, actual controller-client SSH delivery, forced-command shell refusal and post-reboot status pass; see [scope](runtime-bindings.md) | Full selected-build controller setup with a remote worker, public ingress, interrupted activation, concurrent administrator edits and power loss |
 | Builder retention/recovery | 🟡 **Partial** | Component and automated settlement, pruning and lost-acknowledgement guards | Further crash/power-loss boundaries; no automatic collection |
 | GitHub runner | 🟢 **Labbed** | CLI registration, allowed dispatch, denied rerun/drain, nested build/cancellation and registered reboot at `550e8f7f`; selected guardian/managed-worker SIGKILL recovery. On 2026-11-03, real allowed pushes and same-repository PR opening/synchronization/reopening at `08c41ccb` complete nested builds; unsupported closure runs zero steps. See [event scope](evidence.md#real-github-event-follow-up) | Organization/group, registered multi-repository execution, fork/bot and additional actor/author cases, expired-token/panel enrollment and other process-loss/acknowledgement timings remain open |
@@ -110,7 +111,7 @@ not qualified. See [input limits](../workstations/desktop-automation.md#pace-tex
   other process-loss/acknowledgement timings and retained-store/host exhaustion;
   selected SIGKILL and bounded scratch ENOSPC checks pass. Extend the successful
   fresh-provider follow-up to additional image/account configurations.
-- Complete public tunnel/certificate issuance and native browser cases; keep
-  live provider credentials and raw evidence private.
+- Qualify first-time public tunnel/DNS setup, certificate issuance and native
+  browser cases. Keep live provider credentials and raw evidence private.
 - Investigate the failed LXC suspend and run the separate Proxmox cluster and
   physical-kiosk cases when appropriate fixtures are available.

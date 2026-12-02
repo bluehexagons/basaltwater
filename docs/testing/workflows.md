@@ -49,38 +49,15 @@ adds example manifests and SSH source restrictions. These adapted examples are
 not a claim that those exact fictional endpoints were tested.
 
 🟣 **Deployed:** the owner reported an in-place staging conversion and a working
-production beta route on an existing Cloudflare tunnel. A public HTTPS health
-request returned HTTP 200 on 2026-12-02 UTC. See the [dated evidence](build-projects.md#existing-web-targets-and-cloudflare-ingress).
+production beta route on an existing Cloudflare tunnel. Eight public HTTPS
+entry pages and service health URLs returned HTTP 200 on 2026-12-02 UTC.
+See the [dated evidence](build-projects.md#existing-web-targets-and-cloudflare-ingress).
 
-Repeat the route checks after [rerunning selected-builder setup](../services/build-operations.md#switch-an-existing-source-built-target)
-with `--cloudflare`. Start with `--dry-run` and review target storage and builder
-admission before applying the full deployment list. Use the application's
-documented health path.
-
-On the web target, check the local origin with the hostname and check which
-tunnel rule matches the URL:
-
-```bash
-curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' \
-  --header 'Host: beta.example.com' http://127.0.0.1/health.html
-sudo cloudflared tunnel --config /etc/cloudflared/config.yml ingress rule \
-  https://beta.example.com/health.html
-```
-
-The origin should return HTTP 200 and the tunnel should select the hostname's
-rule for `http://localhost:80`. A loopback HTTP 200 paired with
-`service: http_status:404` identifies a missing match in tunnel ingress.
-From an external client, check HTTP 200 over public HTTPS with normal TLS
-verification:
-
-```bash
-curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' \
-  https://beta.example.com/health.html
-```
-
-Repeat the public check for an existing hostname to catch regressions in
-retained routes. See the [tunnel guide](../services/cloudflare.md#create-or-update-a-tunnel)
-for DNS and service checks.
+Start with a [selected-builder dry run](../services/build-operations.md#switch-an-existing-source-built-target)
+and review target storage and builder admission before applying the deployment
+list. With `--cloudflare`, use the
+[origin, ingress, and public HTTPS checks](../services/cloudflare.md#verify-public-routes-after-setup)
+after setup. Include retained hostnames and shared subpaths in the checks.
 
 ## Storage and service recovery
 

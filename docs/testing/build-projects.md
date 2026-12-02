@@ -105,9 +105,13 @@ installed revisions and setup execution times are unknown.
 | Existing staging web VM | The owner reported that setup with the selected builder completed in place and that the staging sites appeared up. Staging used the local Cloudflare installation for configuration testing. |
 | Existing production web VM | The owner used selected-builder setup with bounded artifact sizes and entry counts and reused an existing Cloudflare tunnel. The beta health page initially returned HTTP 200 from the Nginx loopback origin while the tunnel matched its fallback 404 rule. The owner subsequently reported that the route worked, and a separate public HTTPS request to the same health path returned HTTP 200. The hostname already had a DNS record pointing to the tunnel. |
 
-The public check covers one service health endpoint on an existing tunnel.
-Checks still open for this rollout include a full production route and browser
-pass, first-time tunnel setup, DNS publication, ACME issuance and post-conversion
-GitHub Actions jobs. The [tested workflow](workflows.md#build-on-one-machine-deploy-on-another)
-shows how to repeat the three route checks. Exact-candidate testing follows the
+Later on 2026-12-02 UTC, eight public HTTPS URLs across seven configured
+hostnames returned HTTP 200 with TLS verification and without redirects.
+The requests covered five static entry pages, including a shared-domain
+subpath, and three service health URLs, including two branch-specific
+deployments. These requests checked response status. Browser and game
+behavior, deployed revision checks, first-time tunnel setup, DNS publication,
+ACME issuance and post-conversion GitHub Actions jobs remain open for this
+rollout. Use the [route checks](../services/cloudflare.md#verify-public-routes-after-setup)
+to repeat origin, ingress and public HTTPS verification. Exact-candidate testing follows the
 [release qualification protocol](../release-qualification.md#qualification-protocol).

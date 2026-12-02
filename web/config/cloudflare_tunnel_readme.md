@@ -39,8 +39,11 @@ is direct origin access alongside the tunnel; a bare IP URL does not select a
 particular hostname-based Nginx site.
 
 Setup selects the deployed sites and named webhook, Gogs, and Antistatic origins
-configured for Cloudflare. For another enabled Nginx HTTP origin, set the
-complete manual list with repeatable `--hostname` flags:
+configured for Cloudflare. Setup with `--build-on` adds the qualified hostnames of
+the releases it activates and carries over saved selections with enabled Nginx
+HTTP origins. Rerun the original setup to publish a new managed hostname.
+For another enabled Nginx HTTP origin, set the complete manual list with
+repeatable `--hostname` flags:
 
 ```bash
 sudo setup-cloudflare-tunnel --non-interactive --hostname api.example.com
@@ -48,8 +51,9 @@ sudo setup-cloudflare-tunnel --non-interactive --hostname api.example.com
 
 The helper stores the hostname selection and credentials under
 `/etc/cloudflared`. Subsequent refreshes use that selection. Use
-`--clear-hostnames` to withdraw all manual names. For older state created by
-Nginx discovery, rerun managed setup or supply a reviewed `--hostname` list.
+`--clear-hostnames` to withdraw all manual names. Before converting a
+source-built target with legacy Nginx-discovered tunnel state, rerun its
+source-built setup or supply a reviewed `--hostname` list.
 
 Each refresh also repairs Cloudflare's signing key and APT source so older
 standalone package installations can receive updates. On security-enabled
@@ -69,6 +73,9 @@ sudo journalctl -u auto-update-apt.service -n 100 --no-pager
 ```
 
 ## Manual setup
+
+Use these steps for an independently managed tunnel. Apply changes to a
+Basaltwater-managed tunnel through its setup command or helper.
 
 1. Install `cloudflared` using the [Cloudflare installation guide](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/).
 2. Authenticate and create a tunnel as your regular user:
@@ -106,7 +113,7 @@ sudo journalctl -u auto-update-apt.service -n 100 --no-pager
 4. Install and start the service:
 
    ```bash
-   sudo cloudflared service install
+   sudo cloudflared --config /etc/cloudflared/config.yml service install
    sudo systemctl enable --now cloudflared
    ```
 
@@ -124,8 +131,12 @@ Verify the tunnel and generated routes with:
 ```bash
 sudo systemctl status cloudflared --no-pager
 sudo journalctl -u cloudflared -n 100 --no-pager
-sudo sed -n '1,160p' /etc/cloudflared/config.yml
+sudo cloudflared tunnel --config /etc/cloudflared/config.yml ingress rule \
+  https://example.com/health.html
 ```
+
+Follow the [public route checks](https://github.com/bluehexagons/basaltwater/blob/main/docs/services/cloudflare.md#verify-public-routes-after-setup)
+to compare tunnel rule selection with the Nginx origin and public HTTPS responses.
 
 Cloudflare Tunnel does not proxy UDP. Services such as Antistatic STUN still
 need their direct public UDP port and any required direct TCP port.

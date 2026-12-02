@@ -196,7 +196,7 @@ Verify the service and generated routes:
 sudo systemctl status cloudflared
 sudo journalctl -u cloudflared -n 100 --no-pager
 sudo systemctl show cloudflared -p Type -p TimeoutStartUSec -p Result -p ExecMainStatus
-sudo sed -n '1,160p' /etc/cloudflared/config.yml
+sudo cloudflared tunnel --config /etc/cloudflared/config.yml ingress validate
 ```
 
 A service startup timeout does not identify the connection failure by itself.
@@ -217,6 +217,41 @@ configured in the Cloudflare account. The generated ingress uses
 `http://localhost:80`; keep the catch-all `http_status:404` rule last. See the
 generated `/etc/cloudflared/README.md` for manual configuration steps and
 [Cloudflare's DNS instructions](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/dns/).
+
+## Verify public routes after setup
+
+Choose a static entry page or the application's documented service health path.
+On the web target, check the Nginx response for the intended hostname, then
+check which rule in the generated tunnel configuration matches the same URL:
+
+```bash
+curl --silent --show-error --max-time 15 --output /dev/null \
+  --write-out '%{http_code}\n' --header 'Host: beta.example.com' \
+  http://127.0.0.1/health.html
+sudo cloudflared tunnel --config /etc/cloudflared/config.yml ingress rule \
+  https://beta.example.com/health.html
+```
+
+The example expects HTTP 200 from Nginx and a hostname rule pointing to
+`http://localhost:80`. If Nginx returns HTTP 200 and the tunnel selects
+`service: http_status:404`, the generated ingress has no matching hostname.
+For a hostname declared by Basaltwater, include it in the deployment or
+service configuration and rerun the setup command that manages it. If the
+hostname rule matches and public HTTPS still fails, check the Cloudflare DNS
+record for the intended tunnel and the running `cloudflared` service.
+[Cloudflare ingress matching](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/configuration-file/)
+
+From a client using public DNS, check the HTTPS response with TLS verification:
+
+```bash
+curl --silent --show-error --max-time 15 --output /dev/null \
+  --write-out '%{http_code}\n' https://beta.example.com/health.html
+```
+
+During a rerun or conversion, check every selected hostname and any published
+subpath shared with another application. Use one known page or health path per
+route, including retained routes. Verify application behavior separately when
+the HTTP status alone cannot establish it.
 
 ## Package updates
 
