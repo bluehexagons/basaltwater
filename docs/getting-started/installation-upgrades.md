@@ -168,7 +168,7 @@ checking its suites and components. CD-ROM cleanup keeps other URIs in a
 mixed deb822 stanza. When setup removes an old official Debian suite from a
 stanza, it keeps the current Debian suites and any third-party URI and suite
 combinations, along with their source options. Setup also prunes old official
-suites from source-package entries.
+suites from source-package entries and recognized Debian mirror lists.
 
 The installer and setup print APT progress directly. Setup package operations
 wait up to five minutes while another package operation releases the APT lock,

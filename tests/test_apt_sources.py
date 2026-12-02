@@ -405,6 +405,40 @@ class TestAptSources(unittest.TestCase):
             self.assertFalse(status.has_official_base)
             self.assertFalse(status.has_official_security)
 
+    def test_stale_suite_cleanup_recognizes_protected_debian_mirror_lists(self):
+        with tempfile.TemporaryDirectory() as directory:
+            apt = Path(directory)
+            sources = apt / "sources.list.d"
+            mirrors = apt / "mirrors"
+            sources.mkdir()
+            mirrors.mkdir(mode=0o755)
+            for name, uri in (
+                ("debian.list", "https://deb.debian.org/debian"),
+                ("security.list", "https://deb.debian.org/debian-security"),
+                ("custom.list", "https://packages.example.test/debian"),
+            ):
+                mirror = mirrors / name
+                mirror.write_text(uri + "\n")
+                mirror.chmod(0o644)
+            classic = apt / "sources.list"
+            old_source = f"deb-src mirror+file:{mirrors}/debian.list bookworm main\n"
+            custom_source = f"deb mirror+file:{mirrors}/custom.list bookworm main\n"
+            classic.write_text(old_source + custom_source)
+            deb822 = sources / "security.sources"
+            security_uri = f"mirror+file://{mirrors}/security.list"
+            deb822.write_text(
+                f"Types: deb deb-src\nURIs: {security_uri}\n"
+                "Suites: bookworm-security trixie-security\nComponents: main\n"
+            )
+
+            self.assertEqual(_disable_stale_official_sources(directory, "trixie"), [str(classic), str(deb822)])
+            self.assertEqual(classic.read_text(), "# Disabled by basaltwater: " + old_source + custom_source)
+            self.assertEqual(
+                {(entry.uri, entry.suite) for entry in parse_apt_sources(directory)},
+                {(f"mirror+file:{mirrors}/custom.list", "bookworm"), (security_uri, "trixie-security")},
+            )
+            self.assertEqual(_disable_stale_official_sources(directory, "trixie"), [])
+
     def test_removes_redundant_managed_source_when_official_sources_exist(self):
         root, apt_dir = self._layout(
             os_release="ID=debian\nVERSION_CODENAME=trixie\n",

@@ -361,10 +361,13 @@ def _source_status(codename: str, entries: tuple[AptSourceEntry, ...]) -> AptSou
     )
 
 
-def _is_stale_official_entry(entry: AptSourceEntry, codename: str) -> bool:
+def _is_stale_official_entry(entry: AptSourceEntry, codename: str, apt_dir: str) -> bool:
     """Return whether an official Debian entry targets another release."""
 
-    if _is_official_base_uri(entry.uri):
+    uri = entry.uri
+    if uri.startswith("mirror+file:"):
+        uri = _local_mirror_uri(uri, apt_dir) or uri
+    if _is_official_base_uri(uri):
         allowed_suites = {
             codename,
             f"{codename}-backports",
@@ -372,7 +375,7 @@ def _is_stale_official_entry(entry: AptSourceEntry, codename: str) -> bool:
             f"{codename}-updates",
         }
         return entry.suite not in allowed_suites
-    if _is_official_security_uri(entry.uri):
+    if _is_official_security_uri(uri):
         return entry.suite != f"{codename}-security"
     return False
 
@@ -416,9 +419,9 @@ def debian_security_source() -> str | None:
     )
 
 
-def _without_stale_deb822_entries(stanza: list[str], path: str, codename: str) -> list[str]:
+def _without_stale_deb822_entries(stanza: list[str], path: str, codename: str, apt_dir: str) -> list[str]:
     entries = _parse_deb822_stanza(stanza, path, include_source=True)
-    retained = [entry for entry in entries if not _is_stale_official_entry(entry, codename)]
+    retained = [entry for entry in entries if not _is_stale_official_entry(entry, codename, apt_dir)]
     if len(retained) == len(entries):
         return stanza
     if not retained:
@@ -468,7 +471,7 @@ def _disable_stale_official_sources(apt_dir: str, codename: str) -> list[str]:
             output: list[str] = []
             changed = False
             for stanza in _deb822_stanzas(content):
-                replacement = _without_stale_deb822_entries(stanza, path, codename)
+                replacement = _without_stale_deb822_entries(stanza, path, codename, apt_dir)
                 changed |= replacement != stanza
                 output.extend(replacement)
                 output.append("\n")
@@ -478,7 +481,7 @@ def _disable_stale_official_sources(apt_dir: str, codename: str) -> list[str]:
             output = []
             for line in content.splitlines(keepends=True):
                 entry = _parse_one_line_source(line, path, include_source=True)
-                if entry is not None and _is_stale_official_entry(entry, codename):
+                if entry is not None and _is_stale_official_entry(entry, codename, apt_dir):
                     output.append(f"# Disabled by basaltwater: {line}")
                     changed = True
                 else:
