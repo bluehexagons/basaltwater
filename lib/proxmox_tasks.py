@@ -25,6 +25,36 @@ class _TaskRunner(Protocol):
     ) -> subprocess.CompletedProcess[str]: ...
 
 
+def parse_guest_task_id(stdout: str, task_type: str, vmid: int) -> str:
+    """Read the matching task ID after any synchronous pvesh worker logs."""
+    lines = stdout.strip().splitlines()
+    upid = json.loads(lines[-1]) if lines else None
+    if not isinstance(upid, str) or not re.fullmatch(
+        rf"UPID:[^:\s/]+:[0-9A-Fa-f]+:[0-9A-Fa-f]+:[0-9A-Fa-f]+:{re.escape(task_type)}:{vmid}:[^:\s/]+:",
+        upid,
+    ):
+        raise ValueError("no valid native task ID")
+    return upid
+
+
+def read_task_exit_status(upid: str, run: _TaskRunner) -> str:
+    """Read a final status from the local task with the exact requested ID."""
+    status_command = shlex.join([
+        "pvesh", "get", f"/nodes/localhost/tasks/{upid}/status",
+        "--output-format", "json",
+    ])
+    result = run(f"timeout --kill-after=10s 30s {status_command}", timeout=50)
+    if result.returncode != 0:
+        raise ValueError((result.stderr or result.stdout or "no output").strip())
+    task = json.loads(result.stdout)
+    if not isinstance(task, dict) or task.get("upid") != upid:
+        raise ValueError("missing or mismatched task status")
+    exit_status = task.get("exitstatus")
+    if task.get("status") != "stopped" or not isinstance(exit_status, str) or not exit_status.strip():
+        raise ValueError("native task has no final outcome")
+    return exit_status
+
+
 def vm_disk_resize_command(vmid: int, volume: str, size: str) -> str:
     """Build the native resize request for an absolute disk size."""
     vmid = validate_positive_integer(str(vmid), "VMID")
@@ -68,45 +98,20 @@ def resize_vm_disk(
             f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}. {recovery}"
         )
     try:
-        # Synchronous worker logs precede pvesh's final JSON return value.
-        upid = json.loads((result.stdout or "").strip().splitlines()[-1])
-        if not isinstance(upid, str) or not re.fullmatch(
-            rf"UPID:[^:\s/]+:[0-9A-Fa-f]+:[0-9A-Fa-f]+:[0-9A-Fa-f]+:resize:{vmid}:[^:\s/]+:",
-            upid,
-        ):
-            raise ValueError("missing or invalid resize task ID")
-    except (ValueError, IndexError) as exc:
+        upid = parse_guest_task_id(result.stdout or "", "resize", vmid)
+    except ValueError as exc:
         raise ProxmoxTaskError(
             f"{label} completion is uncertain: no valid native task ID. "
             f"{(result.stderr or '').strip()} {recovery}"
         ) from exc
-    status_command = shlex.join([
-        "pvesh", "get", f"/nodes/localhost/tasks/{upid}/status",
-        "--output-format", "json",
-    ])
     try:
-        task_result = run(
-            f"timeout --kill-after=10s 30s {status_command}", timeout=50
-        )
-        if task_result.returncode != 0:
-            raise ValueError((task_result.stderr or task_result.stdout or "no output").strip())
-        task = json.loads(task_result.stdout)
-        if not isinstance(task, dict) or task.get("upid") != upid:
-            raise ValueError("missing or mismatched task status")
-        # pvesh runs this CLI worker synchronously. Running or malformed status
-        # cannot establish completion and must never trigger another mutation.
-        if (
-            task.get("status") != "stopped"
-            or not isinstance(task.get("exitstatus"), str)
-            or not task["exitstatus"].strip()
-        ):
-            raise ValueError("native task has no final outcome")
+        exit_status = read_task_exit_status(upid, run)
     except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
         raise ProxmoxTaskError(
             f"{label} completion is uncertain for task {upid}: {exc}. {recovery}"
         ) from exc
-    if task["exitstatus"] != "OK":
+    if exit_status != "OK":
         raise ProxmoxTaskError(
-            f"{label} failed: task {upid}: {task['exitstatus']}. {recovery}",
+            f"{label} failed: task {upid}: {exit_status}. {recovery}",
             uncertain=False,
         )

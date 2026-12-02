@@ -76,7 +76,7 @@ class TestProxmoxCliBackup(_CliFixture):
         for result, message in (
             (subprocess.TimeoutExpired(["ssh"], 86400), "remote completion is uncertain"),
             (_completed("", returncode=1), "vzdump 100 failed"),
-            (_completed(), "no new nonempty backup archive"),
+            (_completed('"OK"'), "no valid native task ID"),
         ):
             with self.subTest(message=message):
                 inventories = [

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import subprocess
+import sys
 from dataclasses import dataclass
 from typing import Optional
 
 from lib.proxmox_guest import _proxmox_ssh_command, _ssh_opts, _ssh_run
 from lib.proxmox_hosts import ProxmoxHost
+from lib.proxmox_tasks import parse_guest_task_id, read_task_exit_status
 from lib.validation import validate_positive_integer, validate_proxmox_storage_name
 
 
@@ -207,45 +210,72 @@ def create_backup(
         raise ProxmoxBackupError(f"Storage {target_storage!r} is not active backup storage on {host.address}")
     before = {backup.volid for backup in _storage_backups(host, target_storage, vmid)}
 
-    cmd = shlex.join([
-        "vzdump", str(vmid),
+    # Use the real node name because the backup handler compares it directly
+    # to the local hostname. pvesh returns the task ID even when CLI logs precede it.
+    cmd = 'pvesh create "/nodes/$(hostname -s)/vzdump" ' + shlex.join([
+        "--vmid", str(vmid),
         "--storage", target_storage,
         "--mode", mode,
         "--compress", compress,
         "--remove", "0",   # never auto-remove via retention; let the user manage that
+        "--output-format", "json",
     ])
     if dry_run:
         _run(host, cmd, dry_run=True)
         return
-    # Unlike the general SSH helper, backup waits stay bounded in terminals too.
-    ssh_cmd = _proxmox_ssh_command(host.address, host.user, _ssh_opts(host.ssh_key), cmd)
+    ssh_opts = _ssh_opts(host.ssh_key)
+
+    def run_remote(command: str, *, timeout: int) -> subprocess.CompletedProcess[str]:
+        ssh_cmd = _proxmox_ssh_command(host.address, host.user, ssh_opts, command)
+        return subprocess.run(ssh_cmd, capture_output=True, text=True, timeout=timeout)
+
+    recovery = "Inspect Proxmox tasks and target storage before retrying."
     print(f"  $ {cmd}")
     try:
-        result = subprocess.run(ssh_cmd, capture_output=True, text=True, timeout=timeout)
+        # Unlike the general SSH helper, backup waits stay bounded in terminals too.
+        result = run_remote(cmd, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise ProxmoxBackupError(
             f"vzdump {vmid} timed out after {timeout}s on {host.address}; remote completion "
             "is uncertain. Inspect Proxmox tasks and target storage before retrying; "
             "no retry or cleanup was attempted."
         ) from exc
+    except OSError as exc:
+        raise ProxmoxBackupError(f"Could not run vzdump {vmid} on {host.address}: {exc}") from exc
     if result.returncode != 0:
         raise ProxmoxBackupError(
             f"vzdump {vmid} failed on {host.address}: "
             f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
         )
     try:
+        upid = parse_guest_task_id(result.stdout or "", "vzdump", vmid)
+    except ValueError as exc:
+        # A guest that moved to another node may be skipped with a zero exit.
+        raise ProxmoxBackupError(
+            f"Could not verify vzdump {vmid} completion on {host.address}: no valid native task ID. {recovery}"
+        ) from exc
+    try:
+        exit_status = read_task_exit_status(upid, run_remote)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        raise ProxmoxBackupError(
+            f"Could not verify vzdump {vmid} completion for task {upid}: {exc}. {recovery}"
+        ) from exc
+    if exit_status != "OK" and not re.fullmatch(r"WARNINGS: [0-9]+", exit_status):
+        raise ProxmoxBackupError(f"vzdump {vmid} failed: task {upid}: {exit_status}. {recovery}")
+    try:
         after = _storage_backups(host, target_storage, vmid)
     except ProxmoxBackupError as exc:
         raise ProxmoxBackupError(
             f"Could not verify vzdump {vmid} completion on {host.address}: {exc}. "
-            "Inspect Proxmox tasks and target storage before retrying."
+            f"{recovery}"
         ) from exc
     if not any(backup.volid not in before and backup.size > 0 for backup in after):
         raise ProxmoxBackupError(
-            f"vzdump {vmid} exited successfully but no new nonempty backup archive "
-            f"was found in {target_storage} on {host.address}. Completion is unverified; "
-            "inspect Proxmox tasks and target storage before retrying."
+            f"vzdump {vmid} task {upid} finished but no new nonempty backup archive "
+            f"was found in {target_storage} on {host.address}. {recovery}"
         )
+    if exit_status != "OK":
+        print(f"vzdump {vmid} task {upid} completed with {exit_status}", file=sys.stderr)
 
 
 __all__ = [

@@ -218,8 +218,8 @@ configured storage, root free space, guest locks, running guests, and the reboot
 marker. It exits nonzero when the host is not healthy and supports stable JSON
 output for automation.
 
-`backup` requires local node ownership and verifies a new nonempty archive for
-the VMID on the selected active backup storage after `vzdump` exits successfully.
+`backup` requires local node ownership, a matching completed Proxmox backup task,
+and a new nonempty archive for the VMID on the selected active backup storage.
 `--timeout` bounds the SSH wait in scripts and terminals: default 86400 seconds
 (24 hours), allowed range 1–604800 (seven days). On timeout, remote completion
 remains uncertain; inspect Proxmox tasks and storage before retrying. There is

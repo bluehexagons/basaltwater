@@ -31,22 +31,22 @@ basaltw proxmox backup pve1 101 \
   --storage backup --mode snapshot --compress zstd --dry-run
 ```
 
-The guest must belong to the selected host's local node (QEMU or LXC). Before
-running `vzdump`, Basaltwater checks local guest ownership and inventories the
-selected active backup storage. Success requires both a zero exit status and a
-new, nonempty archive for that VMID in a fresh JSON storage inventory. This also
-detects a guest moving away after the ownership check, when native `vzdump` can
-exit successfully without creating a backup. An existing archive alone never
-establishes success. Avoid concurrent backups for the same guest and storage:
-the inventory comparison cannot attribute a concurrent archive to this command.
+The guest must belong to the selected host's local node (QEMU or LXC).
+Basaltwater checks guest ownership and inventories the selected active backup
+storage before submitting the native `vzdump` request. Success requires its own
+matching Proxmox task to finish successfully and a fresh storage inventory to
+contain a new, nonempty archive for that VMID. Proxmox can skip a guest that
+moves away after the ownership check. A skipped request returns no task ID and
+is reported as unverified even if storage contains a new archive. Completed
+tasks with native warnings report them after archive verification.
 
 `--timeout SECONDS` bounds the backup SSH wait in scripts and interactive
 sessions. It defaults to 86400 seconds (24 hours), accepts 1 through 604800
-seconds (seven days), and can be increased for large backups. A timeout reports
-uncertain remote completion: inspect the Proxmox task log and target storage
-before retrying. Basaltwater does not automatically replay the backup or remove
-archives, locks, or tasks. A failed completion inventory also requires inspection
-before retrying. The Proxmox shell's `backup` command accepts the same storage,
+seconds (seven days), and can be increased for large backups. The task status
+and final storage queries have separate bounded waits. Inspect the Proxmox task
+log and target storage before retrying after a timeout or failed verification.
+Basaltwater does not automatically replay the backup or remove archives, locks,
+or tasks. The Proxmox shell's `backup` command accepts the same storage,
 mode, compression, timeout, and dry-run options. Dry runs perform read-only
 preflight queries and print the command without starting a backup.
 

@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import unittest
+from io import StringIO
 from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -56,6 +57,12 @@ _CONTENT_JSON = json.dumps([
         "notes": "",
     },
 ])
+
+_BACKUP_UPID = "UPID:pve1:00000001:00000002:67800000:vzdump:100:root@pam:"
+
+
+def _task_status(**fields: str) -> subprocess.CompletedProcess:
+    return _ok(json.dumps({"upid": _BACKUP_UPID, "status": "stopped", "exitstatus": "OK", **fields}))
 
 
 class TestListBackups(unittest.TestCase):
@@ -148,7 +155,7 @@ class TestListBackups(unittest.TestCase):
 class TestCreateBackup(unittest.TestCase):
     def setUp(self) -> None:
         self.inspect = self.enterContext(patch("lib.proxmox_backup._ssh_run"))
-        self.execute = self.enterContext(patch("lib.proxmox_backup.subprocess.run", return_value=_ok()))
+        self.execute = self.enterContext(patch("lib.proxmox_backup.subprocess.run", side_effect=self.backup_command))
         # Do not touch SSH trust/control-path state in these offline tests.
         self.ssh = self.enterContext(patch(
             "lib.proxmox_backup._proxmox_ssh_command",
@@ -164,13 +171,21 @@ class TestCreateBackup(unittest.TestCase):
         ]
         self.inspect.side_effect = [*self.preflight, _ok(json.dumps([self.archive]))]
 
+    def backup_command(self, argv, **_kwargs) -> subprocess.CompletedProcess:
+        if f"/tasks/{_BACKUP_UPID}/status" in argv[-1]:
+            return _task_status()
+        return _ok(f"INFO: Backup finished\n{json.dumps(_BACKUP_UPID)}\n")
+
     def test_success_requires_new_archive_and_uses_default_bounded_wait(self) -> None:
         # Even an interactive terminal must receive a finite timeout.
         with patch("sys.stdin.isatty", return_value=True):
             create_backup(_host(), 100)
-        self.assertEqual(self.execute.call_args.kwargs["timeout"], DEFAULT_BACKUP_TIMEOUT)
-        cmd = self.execute.call_args.args[0][-1]
-        self.assertEqual(cmd, "vzdump 100 --storage local --mode snapshot --compress zstd --remove 0")
+        create, status = self.execute.call_args_list
+        self.assertEqual(create.kwargs["timeout"], DEFAULT_BACKUP_TIMEOUT)
+        self.assertEqual(create.args[0][-1], 'pvesh create "/nodes/$(hostname -s)/vzdump" '
+                         "--vmid 100 --storage local --mode snapshot --compress zstd --remove 0 --output-format json")
+        self.assertEqual(status.kwargs["timeout"], 50)
+        self.assertIn(f"/tasks/{_BACKUP_UPID}/status", status.args[0][-1])
         commands = [call.args[3] for call in self.inspect.call_args_list]
         self.assertIn("/qemu --output-format json", commands[0])
         self.assertIn("/lxc --output-format json", commands[1])
@@ -180,7 +195,7 @@ class TestCreateBackup(unittest.TestCase):
         self.inspect.side_effect = [_ok("[]"), _ok('[{"vmid":100}]'),
                                     *self.preflight[2:], _ok(json.dumps([self.archive]))]
         create_backup(_host(), 100)
-        self.execute.assert_called_once()
+        self.assertEqual(self.execute.call_count, 2)
 
     def test_missing_or_other_node_guest_never_starts_backup(self) -> None:
         for guests in ("[]", '[{"vmid":200}]'):
@@ -206,9 +221,42 @@ class TestCreateBackup(unittest.TestCase):
                 self.inspect.side_effect = [*self.preflight, _ok(contents)]
                 with self.assertRaisesRegex(ProxmoxBackupError, "no new nonempty backup archive"):
                     create_backup(_host(), 100)
-        # This models migration after the initial ownership query, including
-        # native vzdump's zero-exit, no-task/no-archive behavior.
-        self.assertEqual(self.execute.call_count, 4)
+        self.assertEqual(self.execute.call_count, 8)
+
+    def test_skipped_or_mismatched_task_cannot_claim_a_concurrent_archive(self) -> None:
+        for response in ("OK", _BACKUP_UPID.replace(":100:", ":101:"), _BACKUP_UPID.replace(":vzdump:", ":start:")):
+            with self.subTest(response=response):
+                self.inspect.reset_mock(side_effect=False)
+                self.inspect.side_effect = [*self.preflight, _ok(json.dumps([self.archive]))]
+                self.execute.reset_mock()
+                self.execute.side_effect = [_ok(json.dumps(response))]
+                with self.assertRaisesRegex(ProxmoxBackupError, "no valid native task ID"):
+                    create_backup(_host(), 100)
+                self.execute.assert_called_once()
+                self.assertEqual(self.inspect.call_count, 4)
+
+    def test_failed_running_or_mismatched_task_cannot_verify_success(self) -> None:
+        for outcome, message in (
+            (_task_status(exitstatus="lock failed"), "vzdump 100 failed.*lock failed"),
+            (_task_status(status="running"), "no final outcome"),
+            (_task_status(upid="other"), "mismatched task"),
+            (subprocess.TimeoutExpired(["ssh"], 50), "Could not verify.*before retrying"),
+        ):
+            with self.subTest(message=message):
+                self.inspect.reset_mock()
+                self.inspect.side_effect = self.preflight
+                self.execute.reset_mock()
+                self.execute.side_effect = [_ok(json.dumps(_BACKUP_UPID)), outcome]
+                with self.assertRaisesRegex(ProxmoxBackupError, message):
+                    create_backup(_host(), 100)
+                self.assertEqual(self.execute.call_count, 2)
+                self.assertEqual(self.inspect.call_count, 4)
+
+    def test_task_warnings_are_reported_after_archive_verification(self) -> None:
+        self.execute.side_effect = [_ok(json.dumps(_BACKUP_UPID)), _task_status(exitstatus="WARNINGS: 1")]
+        with patch("sys.stderr", new_callable=StringIO) as stderr:
+            create_backup(_host(), 100)
+        self.assertIn("WARNINGS: 1", stderr.getvalue())
 
     def test_failed_or_invalid_completion_inventory_is_not_success(self) -> None:
         foreign_storage = {**self.archive, "volid": "other:backup/new.vma.zst"}
@@ -244,7 +292,7 @@ class TestCreateBackup(unittest.TestCase):
         self.inspect.side_effect = [*self.preflight, subprocess.TimeoutExpired(["ssh"], 120)]
         with self.assertRaisesRegex(ProxmoxBackupError, "Could not verify.*inspection timed out.*before retrying"):
             create_backup(_host(), 100)
-        self.execute.assert_called_once()
+        self.assertEqual(self.execute.call_count, 2)
 
     def test_explicit_pool_and_valid_options(self) -> None:
         pool = _ok('[{"storage":"nas","content":"backup","active":1}]')
@@ -254,9 +302,9 @@ class TestCreateBackup(unittest.TestCase):
             with self.subTest(mode=mode, compress=compress, timeout=timeout):
                 self.inspect.side_effect = [*self.preflight[:2], pool, _ok("[]"), _ok(json.dumps([archive]))]
                 create_backup(_host(), 100, storage="nas", mode=mode, compress=compress, timeout=timeout)
-                self.assertIn(f"--storage nas --mode {mode} --compress {compress}",
-                              self.execute.call_args.args[0][-1])
-                self.assertEqual(self.execute.call_args.kwargs["timeout"], timeout)
+                create = self.execute.call_args_list[-2]
+                self.assertIn(f"--storage nas --mode {mode} --compress {compress}", create.args[0][-1])
+                self.assertEqual(create.kwargs["timeout"], timeout)
 
     def test_no_backup_storage_or_unavailable_explicit_pool(self) -> None:
         for pool, storage in ((_ok("[]"), None), (_ok(_STORAGE_JSON), "missing")):
@@ -267,7 +315,7 @@ class TestCreateBackup(unittest.TestCase):
                 self.execute.assert_not_called()
 
     def test_command_failure_is_reported_without_replay(self) -> None:
-        self.execute.return_value = _fail("lock failed")
+        self.execute.side_effect = [_fail("lock failed")]
         with self.assertRaisesRegex(ProxmoxBackupError, "vzdump 100 failed.*lock failed"):
             create_backup(_host(), 100)
         self.execute.assert_called_once()
@@ -309,7 +357,7 @@ class TestCreateBackup(unittest.TestCase):
         self.ssh.assert_not_called()
         self.assertEqual(self.inspect.call_count, 5)
         self.assertTrue(self.inspect.call_args.kwargs["dry_run"])
-        self.assertTrue(self.inspect.call_args.args[3].startswith("vzdump 100 "))
+        self.assertTrue(self.inspect.call_args.args[3].startswith('pvesh create "/nodes/$(hostname -s)/vzdump" --vmid 100 '))
 
 
 if __name__ == "__main__":
