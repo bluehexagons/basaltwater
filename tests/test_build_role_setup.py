@@ -19,6 +19,7 @@ from lib.build_role_setup import setup_config_with_saved_build_roles
 from lib.cache import load_setup_command, save_setup_command
 from lib.config import SetupConfig
 from lib.github_runner_config import runner_repositories
+from lib.system_types import get_steps_for_system_type
 from tests.test_build_selection import enrollment
 
 
@@ -189,6 +190,27 @@ class SavedBuildRoleSetupTests(unittest.TestCase):
                 self.assertIn(error, self.output.getvalue())
                 self.remote.assert_not_called()
                 self.assertEqual(load_setup_command("192.0.2.40").to_dict(), self.cached.to_dict())
+
+    def test_builder_selection_requires_a_setup_plan_that_applies_it(self):
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                config = replace(
+                    self.cached, system_type="server_proxmox", enable_github_runner=False,
+                    ci_repositories=None, ci_allowed_users=None, ci_labels=None,
+                    enable_webhook_builds=False, is_build_server=enabled,
+                    build_host_enrollment=enrollment() if enabled else None, disable_build_host=not enabled,
+                )
+                flag = "--build-server" if enabled else "--no-build-server"
+                with self.assertRaisesRegex(ValueError, rf"{flag}.*server_proxmox"):
+                    get_steps_for_system_type(config)
+
+    def test_custom_steps_can_run_on_a_host_with_saved_builder_enrollment(self):
+        config = SetupConfig(
+            host=self.cached.host, username=self.cached.username, machine_type="vm",
+            system_type="custom_steps", custom_steps="configure_swap",
+            is_build_server=True, build_host_enrollment=enrollment(),
+        )
+        self.assertEqual([name for name, _ in get_steps_for_system_type(config)], ["Running configure_swap"])
 
     def test_profile_switch_preserves_existing_builder_policy(self):
         self.cached.ssh_key = str(self.root / "build-key")

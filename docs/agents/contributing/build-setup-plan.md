@@ -77,10 +77,11 @@ Explicit `build_runtimes` take precedence, including an empty list for shell-onl
 builds. Otherwise source preparation records shared marker-based inference
 before another ref can replace the checkout. The worker repeats inference on
 its verified source. Go, Node and Python must be installed and granted; builds
-never provision tools. When the default Go environment is used and both versions
-are recognized, a root `go.work` or `go.mod` minimum greater than the builder's
-Go version fails preflight. Commands that switch toolchains or enter nested
-modules still need the supervised build. Node selection and package-manager
+never provision tools. When every component with a build command uses the
+default Go environment and both versions are recognized, a root `go.work` or
+`go.mod` minimum greater than the builder's Go version fails preflight. A
+component override of `PATH`, `GOTOOLCHAIN` or `GOWORK` defers the minimum-version
+check to the supervised build. Node selection and package-manager
 checks use the shared ordinary deployment helpers inside that build.
 
 Every request limit is the minimum of its protocol default and the builder's

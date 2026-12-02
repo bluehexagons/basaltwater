@@ -147,9 +147,11 @@ def prepare_delivery_plan(
             or not set(tools).issubset(builder["runtimes"])):
         raise PermissionError("Builder lacks the target project, platform or runtime grant")
     ready = check_tool_readiness(effective_manifest, capabilities["tool_versions"])
-    if minimum_go and "go" in ready and any(
-        component.build and not {"PATH", "GOTOOLCHAIN", "GOWORK"}.intersection(component.env)
-        for component in manifest.components
+    build_components = [component for component in manifest.components if component.build]
+    # The project-wide Go requirement cannot be attributed to particular commands.
+    if minimum_go and "go" in ready and build_components and all(
+        not {"PATH", "GOTOOLCHAIN", "GOWORK"}.intersection(component.env)
+        for component in build_components
     ):
         check_go_minimum(minimum_go, ready["go"], destination=destination)
     # Defaults are conservative requests, not permission to consume an entire

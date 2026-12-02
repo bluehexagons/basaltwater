@@ -232,6 +232,8 @@ class BuildSetupPlanTests(unittest.TestCase):
         data = manifest_data()
         data["components"][1]["env"]["GOTOOLCHAIN"] = "go1.28.0"
         self.assertEqual(self.plan(data, minimum_go="1.28.0").required_tools, ("go",))
+        data["components"][0]["build"] = "mkdir -p dist"
+        self.assertEqual(self.plan(data, minimum_go="1.28.0").required_tools, ("go",))
 
     def test_documented_projects_plan_with_their_complete_enrollment_templates(self):
         examples = Path(__file__).resolve().parents[1] / "docs/examples/builds"
