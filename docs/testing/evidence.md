@@ -1,7 +1,7 @@
 # Dated testing evidence summaries
 
-Reconciled through 2026-11-08 UTC from retained private reports, the owner's stack
-setup rerun report, subsequent native CachyOS T3 and SDL/OpenGL application observations,
+Baseline reconciled through 2026-11-08 UTC from retained private reports, the
+owner's stack setup rerun report, native CachyOS T3 and SDL/OpenGL observations,
 installed native Windows checks, current Shares & Data qualification,
 package-changing Admin and Proxmox inventory qualification, and automated checks.
 These sanitized summaries supplement the
@@ -40,3 +40,6 @@ necessarily the current checkout or every installed module on a retained guest.
 <a id="real-github-event-follow-up"></a>
 <a id="automated-validation"></a>
 - [Shared builder and automated results](evidence-build-ci.md) Build and CI host results, fault cases, and separate automated evidence.
+
+<a id="existing-web-targets-and-cloudflare-ingress"></a>
+- [Real project build and delivery results](build-projects.md) Selected lab conversions and the later [staging and production rollout](build-projects.md#existing-web-targets-and-cloudflare-ingress).

@@ -3,6 +3,7 @@
 The baseline below summarizes selected platform results through 2026-11-08 UTC.
 For newer, scoped follow-ups, see [Headscale qualification](headscale.md),
 [Debian desktop observation](../plans/game-testing.md#debian-refreshed-fixture-follow-up-2026-11-16),
+[selected-builder rollout and public tunnel check](build-projects.md#existing-web-targets-and-cloudflare-ingress),
 and the [current release candidate](../release-candidate-current.md).
 The [stable qualification matrix](../release-stable-matrix.md) governs publication.
 
@@ -44,6 +45,6 @@ do not infer deployed or verified status from lab or automated results.
 | Resume a bounded Proxmox test batch | [Continuing qualification](continuing.md) |
 
 Off-host recovery, interrupted setup and power loss, wider GitHub event and
-fault coverage, public HTTPS flows, and additional native platforms remain
+fault coverage, broader public HTTPS flows, and additional native platforms remain
 open. Preserve evidence dates for scopes that have yet to be retested. Keep raw
 logs and private operational details outside Git.

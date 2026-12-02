@@ -93,3 +93,21 @@ one repository, a SQLite backup declaration, and one direct UDP listener.
   service executable. The project declared no artifact list, so the selected
   builder exported the service executable only. A release that needs both
   executables must list both in `artifacts`.
+
+## Existing web targets and Cloudflare ingress
+
+**Owner report and public HTTPS check recorded 2026-12-02 UTC.** Exact
+installed revisions and setup execution times are unknown.
+
+| Environment | Observed result |
+| --- | --- |
+| Existing runner VM | The owner converted the dedicated runner into a combined build/CI host and successfully reran its setup after a reboot. The managed builder handled the web deployments below. |
+| Existing staging web VM | The owner reported that setup with the selected builder completed in place and that the staging sites appeared up. Staging used the local Cloudflare installation for configuration testing. |
+| Existing production web VM | The owner used selected-builder setup with bounded artifact sizes and entry counts and reused an existing Cloudflare tunnel. The beta health page initially returned HTTP 200 from the Nginx loopback origin while the tunnel matched its fallback 404 rule. The owner subsequently reported that the route worked, and a separate public HTTPS request to the same health path returned HTTP 200. The hostname already had a DNS record pointing to the tunnel. |
+
+The public check covers one service health endpoint on an existing tunnel.
+Checks still open for this rollout include a full production route and browser
+pass, first-time tunnel setup, DNS publication, ACME issuance and post-conversion
+GitHub Actions jobs. The [tested workflow](workflows.md#build-on-one-machine-deploy-on-another)
+shows how to repeat the three route checks. Exact-candidate testing follows the
+[release qualification protocol](../release-qualification.md#qualification-protocol).
