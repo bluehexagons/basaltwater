@@ -371,6 +371,7 @@ def _scan(value: object) -> str | None:
 
 def collect_details(
     query: Callable[..., object], node: str, guests: list[dict], storage: list[dict], *, deadline: float,
+    query_configs: Callable[..., object] | None = None,
 ) -> dict:
     """Probe fixed local read APIs with <=3s per call and one absolute deadline.
 
@@ -386,16 +387,19 @@ def collect_details(
         raise ValueError("Invalid Proxmox details deadline")
     calls = 0
 
-    def read(path: str) -> object:
+    def probe(callback: Callable[..., object], argument: str | list[str]) -> object:
         nonlocal calls
         remaining = deadline - time.monotonic()
         if calls >= MAX_OPERATIONS or remaining <= 0:
             return _EXHAUSTED
         calls += 1
         try:
-            return query(path, timeout=min(3.0, remaining))
+            return callback(argument, timeout=min(3.0, remaining))
         except (OSError, ValueError, subprocess.SubprocessError):
             return _FAILED
+
+    def read(path: str) -> object:
+        return probe(query, path)
 
     local_storage = [row for row in _rows(storage) if row.get("node") == node]
     zfs_configured = any(row.get("plugintype") == "zfspool" for row in local_storage)
@@ -443,11 +447,18 @@ def collect_details(
                 else:
                     zfs["status"] = "unavailable"
                 zfs["pools"].append(record)
-    for guest in _guest_candidates(guests, node):
+    candidates = _guest_candidates(guests, node)
+    bases = [f"/nodes/{node}/{guest['type']}/{guest['vmid']}" for guest in candidates]
+    configs = {}
+    if query_configs is not None and len(bases) > 1:
+        configs = _mapping(probe(query_configs, [base + "/config" for base in bases]))
+    for guest, base in zip(candidates, bases, strict=True):
         record = {key: guest[key] for key in ("node", "type", "vmid")}
         record.update(addresses=[], address_status="unavailable", links=[])
-        base = f"/nodes/{node}/{guest['type']}/{guest['vmid']}"
-        config = read(base + "/config")
+        config_path = base + "/config"
+        config = configs.get(config_path)
+        if not isinstance(config, dict):
+            config = read(config_path)
         if isinstance(config, dict):
             record["links"] = _notes_links(config.get("description"))
         if guest["status"] in ("stopped", "paused"):

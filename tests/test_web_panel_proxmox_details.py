@@ -168,6 +168,33 @@ class ProxmoxDetailsTest(unittest.TestCase):
         self.assertEqual(row["links"], [])
         self.assertEqual(row["addresses"], [])
 
+    def test_guest_config_batch_uses_individual_reads_for_missing_rows(self) -> None:
+        qemu = "/nodes/pve1/qemu/100/config"
+        lxc = "/nodes/pve1/lxc/101/config"
+        agent = "/nodes/pve1/qemu/100/agent/network-get-interfaces"
+        batch = Mock(return_value={qemu: {"agent": 1}})
+        self.responses({agent: {"result": []}, lxc: {"description": "[App](https://app.test/)"}})
+        guests = [guest(), guest(101, kind="lxc", status="stopped"), guest(102, node="pve2")]
+
+        rows = details.collect_details(
+            self.query, "pve1", guests, [], deadline=1000, query_configs=batch,
+        )["guest_details"]
+
+        batch.assert_called_once_with([qemu, lxc], timeout=3.0)
+        self.assertEqual([call.args[0] for call in self.query.call_args_list], ["/cluster/tasks", agent, lxc])
+        self.assertEqual([row["address_status"] for row in rows], ["available", "not_running"])
+        self.assertEqual(rows[1]["links"], [{"label": "App", "url": "https://app.test/"}])
+
+    def test_guest_config_batch_shares_the_operation_budget(self) -> None:
+        batch = Mock(side_effect=subprocess.TimeoutExpired("perl", 3))
+        with patch.object(details, "MAX_OPERATIONS", 2):
+            rows = details.collect_details(
+                self.query, "pve1", [guest(), guest(101)], [], deadline=1000, query_configs=batch,
+            )["guest_details"]
+        batch.assert_called_once()
+        self.query.assert_called_once_with("/cluster/tasks", timeout=3.0)
+        self.assertEqual([row["address_status"] for row in rows], ["budget_exhausted", "budget_exhausted"])
+
     def test_local_identity_validation_precedes_queries(self) -> None:
         for node in ("../bad", "pve/remote", "pve1.example.test", "pve1\n", "-pve", "pve-", None, []):
             with self.subTest(node=node), self.assertRaises(ValueError):

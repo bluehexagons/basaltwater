@@ -191,11 +191,13 @@ The shared resources API supplies visible nodes, guests and storage; the shared
 tasks API supplies the latest at most 50 tasks. Status supplies quorum and
 members; version is the local installed version. Standalone nodes remain
 supported.
-Guest detail reads are local-only and separately bounded to three seconds each;
-collection rotates candidates to stay within 45 seconds overall. Each cached
-core query is limited to eight seconds. The systemd service allows 60 seconds
-to start, and initial setup waits up to 70 seconds. The timer refreshes 60
-seconds after collection finishes.
+Guest detail reads are local-only and separately bounded to three seconds each.
+The collector reads the selected guest configurations in one batch through the
+native Proxmox GET handlers and retries missing batch entries individually.
+Collection rotates candidates to stay within 45 seconds overall. Each cached
+core query is limited to eight seconds. The systemd service allows 60 seconds to
+start, and initial setup waits up to 70 seconds. The timer refreshes 60 seconds
+after collection finishes.
 
 Only selected sanitized fields are published. The root collector uses fixed
 read-only GET queries; the web worker and Nginx cannot execute root queries or
@@ -218,7 +220,7 @@ and collector. To investigate missing or stale data, inspect
 `systemctl status basaltwater-web-panel-proxmox.timer` and
 `journalctl -u basaltwater-web-panel-proxmox.service` on the host.
 
-The fixed `pvesh` child commands use root's primary group for
+The fixed Proxmox query processes use root's primary group for
 [Proxmox IPC authentication](https://github.com/proxmox/pve-cluster/blob/master/src/pmxcfs/server.c#L106).
 The exporter retains the panel group when publishing the
 snapshot; the web worker receives no additional group memberships or privileges.

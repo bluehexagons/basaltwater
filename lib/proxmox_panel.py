@@ -27,6 +27,32 @@ MAX_NODES = 128
 STALE_SECONDS = 180
 COLLECTION_SECONDS = 45
 
+# Use the same local GET handlers as pvesh, loading Proxmox's Perl modules
+# once for the selected guest configs. Return only the two fields we consume.
+_GUEST_CONFIG_BATCH = r"""
+use strict;
+use warnings;
+use JSON qw(encode_json);
+use PVE::API2;
+use PVE::INotify;
+use PVE::RPCEnvironment;
+
+PVE::RPCEnvironment->setup_default_cli_env();
+my $node = PVE::INotify::nodename();
+my %rows;
+for my $path (@ARGV) {
+    die "invalid local guest configuration path" unless
+        $path =~ m{\A/nodes/\Q$node\E/(?:qemu|lxc)/[1-9][0-9]{2,8}/config\z};
+    my $params = {};
+    my ($handler, $info) = PVE::API2->find_handler('GET', $path, $params);
+    next unless $handler && $info;
+    my $config = eval { $handler->handle($info, $params) };
+    next if ref($config) ne 'HASH';
+    $rows{$path} = { map { $_ => $config->{$_} } grep { exists $config->{$_} } qw(agent description) };
+}
+print encode_json(\%rows);
+"""
+
 
 def _text(value: object, maximum: int = 255) -> str | None:
     return value if isinstance(value, str) and 0 < len(value) <= maximum and value.isprintable() else None
@@ -189,14 +215,28 @@ def _allowed_query(path: str, local_node: str | None) -> bool:
 
 
 def _query(path: str, *, timeout: float = 8, local_node: str | None = None) -> object:
-    """Read fixed cached API endpoints locally, with no SSH or API credentials."""
+    """Read fixed API endpoints locally, with no SSH or API credentials."""
     if not _allowed_query(path, local_node):
         raise ValueError("Proxmox snapshot query is not allowed")
+    return _query_json(["/usr/bin/pvesh", "get", path, "--output-format", "json"], timeout)
+
+
+def _query_guest_configs(paths: list[str], *, timeout: float, local_node: str) -> object:
+    from lib.proxmox_panel_details import MAX_GUESTS
+
+    if not 2 <= len(paths) <= MAX_GUESTS or any(
+        not _allowed_query(path, local_node) or not path.endswith("/config") for path in paths
+    ):
+        raise ValueError("Proxmox guest configuration batch is not allowed")
+    return _query_json(["/usr/bin/perl", "-e", _GUEST_CONFIG_BATCH, "--", *paths], timeout)
+
+
+def _query_json(command: list[str], timeout: float) -> object:
     if type(timeout) not in {int, float} or not 0 < timeout <= 8 or not math.isfinite(timeout):
         raise ValueError("Invalid Proxmox query deadline")
     with tempfile.TemporaryFile() as output:
         process = subprocess.Popen(
-            ["/usr/bin/pvesh", "get", path, "--output-format", "json"],
+            command,
             stdout=output, stderr=subprocess.DEVNULL, start_new_session=True,
             # pmxcfs authenticates root IPC clients by both UID and primary GID.
             # Keep the exporter itself in the panel group for snapshot writes.
@@ -291,8 +331,13 @@ def collect_snapshot() -> dict:
     def query_details(path: str, *, timeout: float) -> object:
         return _query(path, timeout=timeout, local_node=node)
 
-    details = _public_details(collect_details(query_details, node, guests, storage, deadline=deadline),
-                             node, guests, inventory_complete=inventory_complete)
+    def query_configs(paths: list[str], *, timeout: float) -> object:
+        return _query_guest_configs(paths, timeout=timeout, local_node=node)
+
+    details = _public_details(
+        collect_details(query_details, node, guests, storage, deadline=deadline, query_configs=query_configs),
+        node, guests, inventory_complete=inventory_complete,
+    )
     return {
         "schema": 2, "generated_at": time.time(), "node": node, "version": version,
         "scope": "node" if cluster is not None and not cluster["clustered"] else "cluster",

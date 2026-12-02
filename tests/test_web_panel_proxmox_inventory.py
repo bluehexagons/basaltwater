@@ -260,6 +260,16 @@ class ProxmoxInventoryTests(unittest.TestCase):
                     inventory._query("/version", timeout=timeout)
         run.assert_not_called()
 
+    def test_guest_config_batch_accepts_only_bounded_local_config_reads(self) -> None:
+        paths = ["/nodes/pve1/qemu/100/config", "/nodes/pve1/lxc/101/config"]
+        with patch.object(inventory, "_query_json", return_value={}) as run:
+            for invalid in (paths[:1], paths * 9, [*paths, "/nodes/pve2/qemu/102/config"],
+                            [*paths, "/nodes/pve1/lxc/101/interfaces"]):
+                with self.subTest(paths=invalid), self.assertRaises(ValueError):
+                    inventory._query_guest_configs(invalid, timeout=3, local_node="pve1")
+            self.assertEqual(inventory._query_guest_configs(paths, timeout=3, local_node="pve1"), {})
+        run.assert_called_once_with(["/usr/bin/perl", "-e", inventory._GUEST_CONFIG_BATCH, "--", *paths], 3)
+
     def test_query_timeout_kills_and_reaps_the_probe_process_group(self) -> None:
         process = Mock(pid=12345)
         process.wait.side_effect = [subprocess.TimeoutExpired("pvesh", 2), -9]
