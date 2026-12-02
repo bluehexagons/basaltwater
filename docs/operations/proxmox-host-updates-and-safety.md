@@ -27,7 +27,8 @@ policy.
 Setup verifies Proxmox VE 9.x on Debian 13 (`trixie`), enabled Debian base and
 security sources, and the stable Proxmox enterprise or no-subscription channel
 before the first profile change. Test channels and mixed official Debian or
-Proxmox suites stop setup. A strict repository refresh must succeed, including
+Proxmox suites stop setup, including through recognized single-URL APT mirror
+lists. A strict repository refresh must succeed, including
 subscription authentication when enterprise sources are enabled. Setup
 also rejects incomplete package transactions and held core Proxmox
 packages, and checks that the refreshed `pve-manager` candidate stays within

@@ -56,7 +56,7 @@ def check_proxmox_installation() -> None:
         )
     has_pve = False
     for entry in sources.entries:
-        uri = urlsplit(entry.uri)
+        uri = urlsplit(entry.archive_uri)
         hostname = (uri.hostname or "").lower()
         path = uri.path.rstrip("/")
         if hostname in {"enterprise.proxmox.com", "download.proxmox.com"}:

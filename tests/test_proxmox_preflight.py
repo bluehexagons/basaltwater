@@ -6,6 +6,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import call, patch
 
 from common.proxmox_steps import preflight_proxmox, upgrade_proxmox_packages
@@ -104,6 +105,22 @@ class TestProxmoxRelease(unittest.TestCase):
             with self.subTest(source=source):
                 self._write_sources(source)
                 with self.assertRaises(RuntimeError):
+                    check_proxmox_installation()
+
+    def test_applies_debian_suite_policy_to_local_mirror_lists(self) -> None:
+        mirrors = Path(self.root) / "mirrors"
+        mirrors.mkdir(mode=0o755)
+        mirror = mirrors / "debian.list"
+        mirror.write_text("https://deb.debian.org/debian\n", encoding="utf-8")
+        mirror.chmod(0o644)
+        stable_pve = "deb https://download.proxmox.com/debian/pve trixie pve-no-subscription\n"
+        self._write_sources(stable_pve + f"deb mirror+file:{mirror} trixie-updates main\n")
+        check_proxmox_installation()
+
+        for suite in ("bookworm", "sid"):
+            with self.subTest(suite=suite):
+                self._write_sources(stable_pve + f"deb mirror+file:{mirror} {suite} main\n")
+                with self.assertRaisesRegex(RuntimeError, f"Unsupported Debian suite.*: {suite}"):
                     check_proxmox_installation()
 
     def test_post_upgrade_manager_must_match_apt_candidate(self) -> None:
