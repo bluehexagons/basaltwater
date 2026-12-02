@@ -702,11 +702,13 @@ class DeploymentOrchestrator:
                 restored.append(service_name)
         if attempt("Reload restored units", lambda: run("systemctl daemon-reload")):
             for service_name in restored:
-                state = snapshots[service_name]["state"]
+                previous = snapshots[service_name]
+                state = previous["state"]
                 attempt(service_name, lambda name=service_name: run(self._unit_command(name, "disable")))
-                if state["UnitFileState"] in {"enabled", "enabled-runtime"}:
-                    action = "enable --runtime" if state["UnitFileState"] == "enabled-runtime" else "enable"
-                    attempt(service_name, lambda name=service_name, action=action: run(self._unit_command(name, action)))
+                if state["UnitFileState"] == "enabled":
+                    attempt(service_name, lambda name=service_name: run(self._unit_command(name, "enable")))
+                if state["UnitFileState"] == "enabled-runtime" or previous.get("also_runtime_enabled"):
+                    attempt(service_name, lambda name=service_name: run(self._unit_command(name, "enable --runtime")))
                 if state["ActiveState"] == "active":
                     attempt(service_name, lambda name=service_name: self._restart_app_units([name]))
                 else:
@@ -1054,6 +1056,7 @@ class DeploymentOrchestrator:
                 "manifest-operation.json",
             )
         )
+        unit_snapshot_path = os.path.join(os.path.dirname(operation_store.path), "manifest-units.previous.json")
         operation: Optional[OperationRecord] = None
         try:
             operation = operation_store.begin(
@@ -1071,10 +1074,7 @@ class DeploymentOrchestrator:
             build_user = self._build_identity(dest_path) if build_on_target else None
             if build_user is not None:
                 self._ensure_build_user(build_user)
-            write_json_atomic(
-                os.path.join(os.path.dirname(operation_store.path), "manifest-units.previous.json"),
-                unit_snapshots, mode=0o600,
-            )
+            write_json_atomic(unit_snapshot_path, unit_snapshots, mode=0o600)
             desired_units = {
                 self._service_identity(dest_path, component)[0]
                 for component in manifest.components
@@ -1100,7 +1100,7 @@ class DeploymentOrchestrator:
                     "commit": commit_hash or "unknown",
                     "staging_path": staging_path,
                     **({"workspace_path": workspace_path} if workspace_path else {}),
-                    "unit_snapshot_path": os.path.join(os.path.dirname(operation_store.path), "manifest-units.previous.json"),
+                    "unit_snapshot_path": unit_snapshot_path,
                     "previous_ports": previous_ports,
                 },
             )
@@ -1225,8 +1225,16 @@ class DeploymentOrchestrator:
                 if component.is_service:
                     self._install_service_component(component, dest_path, domain)
 
+            def record_additional_runtime(unit_name: str) -> None:
+                # Nested removal can finish before the deployment commits.
+                service_name = unit_name.removesuffix(".service")
+                if service_name not in unit_snapshots:
+                    raise RuntimeError(f"Cannot restore additional enablement for unsnapshotted unit {unit_name}")
+                unit_snapshots[service_name]["also_runtime_enabled"] = True
+                write_json_atomic(unit_snapshot_path, unit_snapshots, mode=0o600)
+
             for stale_unit in sorted(set(unit_snapshots) - desired_units):
-                cleanup_service(stale_unit)
+                cleanup_service(stale_unit, record_additional_runtime=record_additional_runtime)
 
             fsync_tree(dest_path)
             ports_modified = True

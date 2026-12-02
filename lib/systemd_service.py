@@ -1,6 +1,7 @@
 """Systemd service creation for deployed applications."""
 
 from __future__ import annotations
+from collections.abc import Callable
 from typing import Optional
 
 from lib.unit_transaction import remove_units, replace_units
@@ -33,7 +34,7 @@ def cleanup_systemd_unit(unit_name: str, unit_type: str = "service") -> None:
     remove_units((f"{unit_name}.{unit_type}",), unit_dir=SYSTEMD_DIR)
 
 
-def cleanup_service(service_name: str) -> None:
+def cleanup_service(service_name: str, *, record_additional_runtime: Callable[[str], None] | None = None) -> None:
     """Remove a service and its timer/path as one recoverable unit operation.
     
     This is the primary cleanup function for systemd services. It automatically
@@ -45,6 +46,7 @@ def cleanup_service(service_name: str) -> None:
                       extension). If the service has a timer (service_name.timer)
                       or a path activator (service_name.path), they are detected
                       and cleaned up as well.
+        record_additional_runtime: See remove_units for the recovery callback.
     
     Examples:
         # Cleans up myapp.service plus myapp.timer/myapp.path if present
@@ -56,7 +58,7 @@ def cleanup_service(service_name: str) -> None:
     validate_service_name_uniqueness(service_name, [])
     remove_units(
         (f"{service_name}.timer", f"{service_name}.path", f"{service_name}.service"),
-        unit_dir=SYSTEMD_DIR,
+        unit_dir=SYSTEMD_DIR, record_additional_runtime=record_additional_runtime,
     )
 
 

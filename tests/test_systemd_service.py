@@ -14,6 +14,7 @@ class TestCleanupFunctions(unittest.TestCase):
         cleanup_service("demo")
         remove.assert_called_once_with(
             ("demo.timer", "demo.path", "demo.service"), unit_dir="/etc/systemd/system",
+            record_additional_runtime=None,
         )
 
     @patch("lib.systemd_service.remove_units")

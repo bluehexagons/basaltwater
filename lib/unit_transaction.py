@@ -157,7 +157,8 @@ def _activators_unchanged(units: dict[str, str], activate: tuple[str, ...], unit
 def _reconcile_units(units: dict[str, str], *, activate: tuple[str, ...], remove: tuple[str, ...], unit_dir: str,
                      deactivate: tuple[str, ...] = (), prepare: Callable[[], None] | None = None,
                      preserve_unchanged: bool = False, verify: Callable[[], None] | None = None,
-                     start_once: tuple[str, ...] = (), owner: UnitOwnership | None = None) -> None:
+                     start_once: tuple[str, ...] = (), owner: UnitOwnership | None = None,
+                     record_additional_runtime: Callable[[str], None] | None = None) -> None:
     validate_filesystem_path(unit_dir, must_exist=False)
     if (not units and not remove) or not (set(activate) | set(deactivate) | set(start_once)) <= units.keys():
         raise ValueError("Activation requires staged units")
@@ -256,6 +257,8 @@ def _reconcile_units(units: dict[str, str], *, activate: tuple[str, ...], remove
                     store.transition(record.operation_id, "disabling-runtime-links",
                                      context={**context, "also_runtime_enabled": updated})
                     context["also_runtime_enabled"] = updated
+                    if record_additional_runtime is not None:
+                        record_additional_runtime(name)
 
             # Stop activators before their service, but retain every file until
             # the entire group is quiescent. A timed-out stop may have acted.
@@ -476,7 +479,8 @@ def replace_units(units: dict[str, str], *, activate: tuple[str, ...], unit_dir:
 
 
 def remove_units(names: tuple[str, ...], *, unit_dir: str | None = None,
-                 prepare: Callable[[], None] | None = None, owner: UnitOwnership | None = None) -> None:
+                 prepare: Callable[[], None] | None = None, owner: UnitOwnership | None = None,
+                 record_additional_runtime: Callable[[str], None] | None = None) -> None:
     """Remove managed units together, restoring files and states on failure.
 
     Pass activators before their service. Missing managed files are skipped;
@@ -487,6 +491,10 @@ def remove_units(names: tuple[str, ...], *, unit_dir: str | None = None,
     managed files skip it. Its failures restore unit files and activation
     state, but its own side effects are not rolled back.
 
+    A caller with its own recovery snapshot can supply
+    ``record_additional_runtime``. The callback receives the unit name when
+    disabling persistent links exposes runtime links, before those disappear.
+
     An explicit ``unit_ownership`` owner lets a nested removal borrow that
     scope's lock and directory. Completion or failure retains the outer lock.
     A retained inner marker still blocks further removals. Without an owner,
@@ -494,4 +502,5 @@ def remove_units(names: tuple[str, ...], *, unit_dir: str | None = None,
     """
     if unit_dir is None:
         unit_dir = owner.unit_dir if owner is not None else "/etc/systemd/system"
-    _reconcile_units({}, activate=(), remove=names, unit_dir=unit_dir, prepare=prepare, owner=owner)
+    _reconcile_units({}, activate=(), remove=names, unit_dir=unit_dir, prepare=prepare, owner=owner,
+                     record_additional_runtime=record_additional_runtime)

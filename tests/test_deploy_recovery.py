@@ -8,7 +8,7 @@ import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 from subprocess import CompletedProcess
 
 from lib.deployment import DeploymentOrchestrator
@@ -74,7 +74,7 @@ class TestDeploymentUnitOwnership(unittest.TestCase):
             'name': 'site', 'type': 'static', 'domain': 'example.test', 'output': '.',
         }]})
 
-        def cleanup(name):
+        def cleanup(name, *, record_additional_runtime):
             (self.units / (name + '.service')).unlink()
 
         with patch.object(self.orchestrator, '_stop_app_unit', return_value=True) as stop, patch(
@@ -83,7 +83,7 @@ class TestDeploymentUnitOwnership(unittest.TestCase):
             self.orchestrator.deploy_manifest(manifest, str(self.source), None, '/foo',
                                               'https://example.test/foo.git', 'new', keep_source=True)
         stop.assert_called_once_with(own_name)
-        remove.assert_called_once_with(own_name)
+        remove.assert_called_once_with(own_name, record_additional_runtime=ANY)
         self.assertEqual(self.foreign_path.read_bytes(), self.foreign_content)
         self.assertEqual((self.dest / 'index.html').read_text(), 'new')
 
@@ -663,6 +663,7 @@ class TestManifestQuiescence(unittest.TestCase):
         }
         self.commands = []
         self.leave_restart_armed = False
+        self.runtime_enabled = False
         for target in ('lib.deployment.run', 'lib.unit_transaction.run'):
             runner = patch(target, side_effect=self.run_command)
             runner.start()
@@ -683,9 +684,11 @@ class TestManifestQuiescence(unittest.TestCase):
     def run_command(self, command, **kwargs):
         self.commands.append(command)
         if isinstance(command, list):
-            self.assertEqual(command[:3], ['systemctl', 'show', self.name + '.service'])
-            return CompletedProcess(command, 0, '\n'.join(
-                f'{key}={value}' for key, value in self.unit_state.items()), '')
+            if command[:2] == ['systemctl', 'show']:
+                self.assertEqual(command[2], self.name + '.service')
+                return CompletedProcess(command, 0, '\n'.join(
+                    f'{key}={value}' for key, value in self.unit_state.items()), '')
+            command = ' '.join(command)
         if command == f'systemctl stop {self.name}.service':
             if not self.leave_restart_armed:
                 self.unit_state.update(ActiveState='inactive', SubState='dead')
@@ -694,9 +697,17 @@ class TestManifestQuiescence(unittest.TestCase):
             self.assertEqual(self.unit_path.read_text(), self.old_unit)
             self.unit_state.update(ActiveState='active', SubState='running')
         elif command == f'systemctl disable {self.name}.service':
-            self.unit_state['UnitFileState'] = 'disabled'
+            self.unit_state['UnitFileState'] = 'enabled-runtime' if self.runtime_enabled else 'disabled'
+        elif command == f'systemctl disable --runtime {self.name}.service':
+            self.runtime_enabled = False
+            if self.unit_state['UnitFileState'] == 'enabled-runtime':
+                self.unit_state['UnitFileState'] = 'disabled'
         elif command == f'systemctl enable {self.name}.service':
             self.unit_state['UnitFileState'] = 'enabled'
+        elif command == f'systemctl enable --runtime {self.name}.service':
+            self.runtime_enabled = True
+            if self.unit_state['UnitFileState'] == 'disabled':
+                self.unit_state['UnitFileState'] = 'enabled-runtime'
         code = 0
         if 'is-active' in command and self.unit_state['ActiveState'] != 'active':
             code = 3
@@ -791,6 +802,40 @@ class TestManifestQuiescence(unittest.TestCase):
                 self.assertEqual(f'systemctl restart {self.name}.service' in self.commands, active == 'active')
                 self.assertFalse((self.state_dir / 'manifest-operation.json').exists())
                 self.assertEqual(list(self.base.glob('.*.failed-*')), [])
+
+    def test_failed_deploy_restores_both_enablement_scopes_of_a_retired_unit(self):
+        self.runtime_enabled = True
+        self.unit_state.update(ActiveState='active', SubState='running')
+        self.manifest = parse_manifest({'version': 1, 'components': [{
+            'name': 'site', 'type': 'static', 'domain': 'example.com', 'output': '.',
+        }]})
+
+        def run(command, **kwargs):
+            if command == ['systemctl', 'disable', '--runtime', self.name + '.service']:
+                store = OperationStateStore(str(self.state_dir / 'manifest-operation.json'))
+                snapshot_path = Path(store.load().context['unit_snapshot_path'])
+                snapshots = json.loads(snapshot_path.read_text())
+                self.assertTrue(snapshots[self.name]['also_runtime_enabled'])
+            return self.run_command(command, **kwargs)
+
+        def fail_metadata(*args):
+            self.assertFalse(self.unit_path.exists())
+            self.assertFalse(self.runtime_enabled)
+            raise OSError('metadata write failed')
+
+        with (
+            patch('lib.systemd_service.SYSTEMD_DIR', str(self.units)),
+            patch('lib.unit_transaction.run', side_effect=run),
+            patch('lib.deploy_utils.write_json_atomic', side_effect=fail_metadata),
+        ):
+            with self.assertRaisesRegex(OSError, 'metadata write failed'):
+                self.deploy()
+        self.assertEqual((self.dest / 'index.html').read_text(), 'old')
+        self.assertEqual(self.unit_path.read_text(), self.old_unit)
+        self.assertEqual(self.unit_state['ActiveState'], 'active')
+        self.assertEqual(self.unit_state['UnitFileState'], 'enabled')
+        self.assertTrue(self.runtime_enabled)
+        self.assertFalse((self.state_dir / 'manifest-operation.json').exists())
 
 
 class TestSQLiteBackupDurability(unittest.TestCase):

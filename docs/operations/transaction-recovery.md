@@ -19,8 +19,9 @@ inactive. Validate Nginx separately if routing changed. Use
 [deployment safety](../services/deployment-safety.md#recovery-path) for SQLite restoration.
 
 If a unit operation marker lists units in `also_runtime_enabled`, confirm both
-persistent and runtime enablement links. Systemd reports `enabled` when both
-are present.
+persistent and runtime enablement links. Check both links also for units with
+`also_runtime_enabled` set in `manifest-units.previous.json`. Systemd reports
+`enabled` when both are present.
 
 After verified recovery, privately archive the marker and snapshots or use
 `OperationStateStore.complete(recorded_operation_id, outcome="rolled_back")`
