@@ -23,7 +23,10 @@ writes host errors to standard error, and returns a nonzero status on failure.
 `plan rebalance` reports overloaded nodes and candidate destinations. It only
 migrates when `--apply VMID` is supplied; use `--dry-run` to preview the
 migration command and `--yes` to skip its confirmation prompt. `--to HOST`
-overrides the top-ranked destination. Online migration and local-disk transfer
+overrides the top-ranked destination. `--apply` requires a complete inventory
+of registered hosts and a VMID that appears on exactly one host. Use direct
+`proxmox migrate SOURCE VMID TARGET` to specify a source explicitly if IDs are
+reused or some hosts are unavailable. Online migration and local-disk transfer
 have the same storage and cluster prerequisites as the direct `migrate` command.
 `--target-storage POOL`, `--timeout SECONDS`, and `--shutdown-timeout SECONDS`
 are also available with `--apply`. It uses the same verified lifecycle and

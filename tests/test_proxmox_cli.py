@@ -596,6 +596,29 @@ class TestProxmoxPlanRebalanceApply(_CliFixture):
         self.assertIn("not running on any hot node", out)
         mock_migrate.assert_not_called()
 
+    def test_apply_rejects_duplicate_vmid_even_on_cool_host(self) -> None:
+        from lib.proxmox_manage import ContainerInfo
+
+        list_calls = self._guests()
+        list_calls["cool"] = [ContainerInfo(vmid=101, status="stopped", name="other")]
+        with self._patches(list_calls)[0], self._patches(list_calls)[1], \
+             patch("lib.proxmox_cli.migrate_guest") as mock_migrate:
+            rc, out = self._run("plan", "rebalance", "--apply", "101", "--to", "cool", "--yes")
+        self.assertEqual(rc, 1)
+        self.assertIn("ambiguous across registered hosts: cool, hot", out)
+        mock_migrate.assert_not_called()
+
+    def test_apply_rejects_incomplete_guest_inventory(self) -> None:
+        with patch("lib.proxmox_cli.collect_snapshots", return_value=(self._snapshots(), [])), \
+             patch("lib.proxmox_cli.list_containers", side_effect=[
+                 self._guests()["hot"], subprocess.TimeoutExpired("ssh", 120),
+             ]), patch("lib.proxmox_cli.migrate_guest") as mock_migrate:
+            rc, out = self._run("plan", "rebalance", "--apply", "101", "--yes", "--dry-run")
+        self.assertEqual(rc, 1)
+        self.assertIn("cool: list_containers failed", out)
+        self.assertIn("could not verify a unique VMID", out)
+        mock_migrate.assert_not_called()
+
     def test_apply_rejects_when_to_is_source(self) -> None:
         list_calls = self._guests()
         with self._patches(list_calls)[0], self._patches(list_calls)[1], \

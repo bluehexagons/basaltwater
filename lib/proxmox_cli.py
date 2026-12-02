@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from dataclasses import replace
 from typing import Optional
@@ -425,8 +426,7 @@ def add_proxmox_subparser(subparsers: argparse._SubParsersAction) -> argparse.Ar
         "--apply",
         type=int,
         metavar="VMID",
-        help="Migrate this guest away from its hot node (requires the guest "
-             "to live on a node flagged as hot)",
+        help="Migrate a guest from a hot node by its unique VMID across registered hosts",
     )
     plan_rebalance_p.add_argument(
         "--to",
@@ -1223,17 +1223,15 @@ def _cmd_plan_rebalance(args: argparse.Namespace, workspace: Optional[str]) -> i
     for snap in snapshots:
         try:
             guests = list_containers(snap.host)
-        except ProxmoxManageError as exc:
+        except (ProxmoxManageError, OSError, subprocess.TimeoutExpired) as exc:
             warnings.append(f"{snap.host.name}: list_containers failed: {exc}")
             continue
-        guests_by_host[snap.host.name] = [
-            g for g in guests if g.status.lower() == "running"
-        ]
+        guests_by_host[snap.host.name] = guests
 
     guest_descriptions = {
         host_name: [
             f"{g.vmid:>4} {g.guest_type:<3} {g.status:<8} {g.name}"
-            for g in guests
+            for g in guests if g.status.lower() == "running"
         ]
         for host_name, guests in guests_by_host.items()
     }
@@ -1251,38 +1249,40 @@ def _cmd_plan_rebalance(args: argparse.Namespace, workspace: Optional[str]) -> i
         return 1
     if args.apply is None:
         return 0
+    if warnings:
+        print("\n--apply: could not verify a unique VMID across all registered hosts. "
+              "Use 'proxmox migrate SOURCE VMID TARGET' to select the source explicitly.")
+        return 1
 
-    # --apply: locate the requested guest on a hot node, pick a destination,
-    # confirm, then call migrate_guest. Refuse if the source node is not hot
-    # — rebalance is the wrong tool for ad-hoc migrations (use `proxmox
-    # migrate` for that).
     hot_hosts = {sug.hot_host: sug for sug in suggestions}
     if not hot_hosts:
         print("\n--apply: no nodes are over the rebalance thresholds; nothing to do.")
         return 1
 
-    source_host: Optional[ProxmoxHost] = None
-    source_guest: Optional[ContainerInfo] = None
-    for host_name, guests in guests_by_host.items():
-        if host_name not in hot_hosts:
-            continue
-        for g in guests:
-            if g.vmid == args.apply:
-                source_guest = g
-                source_host = next(
-                    s.host for s in snapshots if s.host.name == host_name
-                )
-                break
-        if source_guest:
-            break
-
-    if not source_guest or not source_host:
+    matches = [
+        (snap.host, guest)
+        for snap in snapshots
+        for guest in guests_by_host[snap.host.name]
+        if guest.vmid == args.apply
+    ]
+    if len(matches) > 1:
+        matching_hosts = ", ".join(sorted(host.name for host, _guest in matches))
+        print(f"\n--apply: VMID {args.apply} is ambiguous across registered hosts: {matching_hosts}. "
+              "Use 'proxmox migrate SOURCE VMID TARGET' to select the source explicitly.")
+        return 1
+    hot_matches = [
+        (host, guest)
+        for host, guest in matches
+        if host.name in hot_hosts and guest.status.lower() == "running"
+    ]
+    if not hot_matches:
         print(
             f"\n--apply: VMID {args.apply} is not running on any hot node. "
             f"Hot nodes: {', '.join(sorted(hot_hosts)) or '(none)'}."
         )
         return 1
 
+    source_host, source_guest = hot_matches[0]
     sug = hot_hosts[source_host.name]
     if args.to:
         target_host = _resolve_host(args.to, workspace)
