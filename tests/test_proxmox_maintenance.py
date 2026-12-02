@@ -178,25 +178,41 @@ class TestCollectMaintenanceReport(unittest.TestCase):
     @patch("lib.proxmox_maintenance._run")
     def test_reports_smartd_warnings_when_storage_is_active(self, command) -> None:
         results = self._inventory_results("[]")
-        results[9] = _result('\n'.join((
-            '{"_CURSOR":"cursor","PRIORITY":"2"}',
-            '{"PRIORITY":"4"}',
-            '{"PRIORITY":"5"}',
-            '{"PRIORITY":"6"}',
-        )))
+        messages = [
+            ("2", "Device: /dev/sdb [SAT], 12 Currently unreadable (pending) sectors"),
+            ("2", "Device: /dev/sdb [SAT], 12 Currently unreadable (pending) sectors"),
+            ("2", "Device: /dev/sdb [SAT], 1 Currently unreadable (pending) sector"),
+            ("4", "Device: /dev/sdb [SAT], 7 Offline uncorrectable sectors"),
+            ("4", "Device: /dev/sdc, 1 Offline uncorrectable sector"),
+            ("4", ["invalid message"]),
+            ("4", "Device: /dev/sdb\x1b, 3 Offline uncorrectable sectors"),
+            ("6", "Device: /dev/sdb [SAT], 99 Offline uncorrectable sectors"),
+        ]
+        results[9] = _result("\n".join(
+            json.dumps({"PRIORITY": priority, "MESSAGE": message}) for priority, message in messages
+        ))
         command.side_effect = results
         report = collect_maintenance_report(self.host)
 
         self.assertTrue(report.reboot_safe)
         self.assertEqual(report.storage_states, {"local": "active"})
-        self.assertEqual(report.to_dict()["smartd_warning_count"], 2)
-        self.assertIn("2 warning/error records", format_maintenance_report(report))
-        self.assertTrue(any("smartd journal" in item for item in report.warnings))
+        self.assertEqual(report.to_dict()["smartd_warning_count"], 7)
+        output = format_maintenance_report(report)
+        self.assertIn("7 warning/error records", output)
+        expected = [
+            "/dev/sdb reported up to 12 currently unreadable (pending) sectors",
+            "/dev/sdb reported up to 7 offline uncorrectable sectors",
+            "/dev/sdc reported up to 1 offline uncorrectable sector",
+        ]
+        self.assertEqual(len(report.warnings), 1 + len(expected))
+        for finding in expected:
+            self.assertIn(finding, output)
+            self.assertTrue(any(finding in item for item in report.to_dict()["warnings"]))
         self.assertEqual(
             [call.args[1] for call in command.call_args_list if "--identifier=smartd" in call.args[1]],
             ["timeout 5s journalctl --no-pager --quiet --unit=smartmontools.service "
              "--identifier=smartd --since='24 hours ago' --lines=100 "
-             "--output=json --output-fields=PRIORITY"],
+             "--output=json --output-fields=PRIORITY,MESSAGE"],
         )
 
     @patch("lib.proxmox_maintenance._run")

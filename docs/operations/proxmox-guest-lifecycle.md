@@ -165,9 +165,11 @@ The audit samples up to 100 of the most recent `smartd` journal entries from
 the last 24 hours. Entries at warning severity or higher add an advisory
 warning even when Proxmox reports the storage as accessible. JSON exposes
 `smartd_warning_count`, which is `null` when the journal has no matching
-entries or the sample cannot be read or interpreted. The audit reads existing
-records without polling disks. To see the messages behind the count, run this
-on the Proxmox node:
+entries or the sample cannot be read or interpreted. Text and JSON warnings
+include the highest pending and offline-uncorrectable sector counts recorded
+for each device in that sample. The audit reads existing records without
+polling disks. To see the messages behind the count, run this on the Proxmox
+node:
 
 ```bash
 journalctl -u smartmontools.service -t smartd --since '24 hours ago' -p warning

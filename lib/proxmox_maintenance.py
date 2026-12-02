@@ -30,7 +30,11 @@ _SMARTD_JOURNAL_LIMIT = 100
 _SMARTD_JOURNAL_COMMAND = (
     "timeout 5s journalctl --no-pager --quiet --unit=smartmontools.service "
     "--identifier=smartd --since='24 hours ago' "
-    f"--lines={_SMARTD_JOURNAL_LIMIT} --output=json --output-fields=PRIORITY"
+    f"--lines={_SMARTD_JOURNAL_LIMIT} --output=json --output-fields=PRIORITY,MESSAGE"
+)
+_SMARTD_MEDIA_WARNING = re.compile(
+    r"Device: (/dev/[A-Za-z0-9_.+/-]{1,128})(?: \[[A-Za-z0-9_+/,-]{1,64}\])?, "
+    r"([1-9][0-9]{0,19}) (Currently unreadable \(pending\)|Offline uncorrectable) sectors?"
 )
 CORE_SERVICES = (
     "pve-cluster",
@@ -389,7 +393,7 @@ def _collect_smartd_diagnostics(
     report: ProxmoxMaintenanceReport,
     run_command: CommandRunner,
 ) -> None:
-    """Count warnings in a recent smartd journal sample without polling disks."""
+    """Summarize recent smartd warnings without polling disks."""
     try:
         result = run_command(host, _SMARTD_JOURNAL_COMMAND)
         if result.returncode != 0:
@@ -398,6 +402,7 @@ def _collect_smartd_diagnostics(
         if not entries or len(entries) > _SMARTD_JOURNAL_LIMIT:
             return
         warning_count = 0
+        media_counts: dict[tuple[str, str], int] = {}
         for line in entries:
             record = json.loads(line)
             priority = record.get("PRIORITY") if isinstance(record, dict) else None
@@ -405,6 +410,12 @@ def _collect_smartd_diagnostics(
                 return
             if int(priority) <= 4:
                 warning_count += 1
+                message = record.get("MESSAGE")
+                match = _SMARTD_MEDIA_WARNING.fullmatch(message) if isinstance(message, str) else None
+                if match:
+                    device, count, kind = match.groups()
+                    key = (device, kind.lower())
+                    media_counts[key] = max(media_counts.get(key, 0), int(count))
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return
 
@@ -413,6 +424,11 @@ def _collect_smartd_diagnostics(
         report.warnings.append(
             "The smartd journal recorded warnings or errors. "
             "Review the smartmontools service journal on the node."
+        )
+    for (device, kind), count in sorted(media_counts.items()):
+        report.warnings.append(
+            f"smartd journal for {device} reported up to {count} {kind} sectors "
+            "in the recent sample"
         )
 
 
