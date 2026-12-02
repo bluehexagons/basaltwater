@@ -269,10 +269,13 @@ as VM names.
 Use `start`, `pause`/`suspend`, `resume`, `shutdown`, `stop`, and
 `reboot`/`restart` for power-state lifecycle. `shutdown` requests a clean guest
 shutdown, while `stop` immediately powers off the guest and can cause data
-loss. Shutdown and reboot accept the native provider `--timeout`; every
-lifecycle command queries and reports the resulting provider state. The
-provider-specific `proxmox` lifecycle paths remain available for compatibility
-with scripts that use an explicit host and VMID.
+loss. Shutdown and reboot accept the native provider `--timeout`. Start,
+pause, resume, shutdown, and stop verify the observed provider state and
+return nonzero if completion is unverified. With `--json`, the result
+includes any observed state. Reboot reports the accepted request and the
+current provider state. Use guest health checks to verify readiness after
+reboot. The provider-specific `proxmox` lifecycle paths remain available for
+scripts that use an explicit host and VMID.
 
 `vm stats` reports the provider's live CPU and memory use, allocated/used disk
 counters, cumulative disk and network I/O, and uptime without requiring a

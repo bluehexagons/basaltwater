@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -558,6 +559,56 @@ class VMCLITest(unittest.TestCase):
 
         self.assertEqual(suspend._handler.__name__, "_cmd_pause")
         self.assertEqual(restart._handler.__name__, "_cmd_reboot")
+
+    @patch("lib.vm_cli.stop_container")
+    @patch("lib.vm_cli.get_container_status", return_value="running")
+    @patch("lib.vm_cli.list_containers", return_value=[ContainerInfo(101, "running", "build", guest_type="vm")])
+    def test_shutdown_keeps_observed_json_and_returns_nonzero(self, _list, status, stop) -> None:
+        diagnostics = io.StringIO()
+        with redirect_stderr(diagnostics):
+            result, output = self._run("shutdown", "pve1", "101", "--json")
+
+        self.assertEqual(result, 1)
+        self.assertEqual(json.loads(output)["resources"][0]["state"], "running")
+        self.assertIn("Observed running, expected stopped", diagnostics.getvalue())
+        self.assertIn("before retrying", diagnostics.getvalue())
+        status.assert_called_once()
+        stop.assert_called_once()
+
+    @patch("lib.vm_cli.start_container")
+    @patch("lib.vm_cli.get_container_status")
+    @patch("lib.vm_cli.list_containers", return_value=[ContainerInfo(101, "stopped", "build", guest_type="vm")])
+    def test_start_reports_unverified_state_or_failed_observation(self, _list, status, start) -> None:
+        for observation in ("stopped", subprocess.TimeoutExpired("ssh", 120)):
+            with self.subTest(observation=observation):
+                start.reset_mock()
+                status.side_effect = [observation]
+                result, output = self._run("start", "pve1", "101")
+                self.assertEqual(result, 1)
+                self.assertIn("Could not verify start", output)
+                self.assertIn("before retrying", output)
+                self.assertNotIn("start complete", output)
+                start.assert_called_once()
+
+    @patch("lib.vm_cli.suspend_guest")
+    @patch("lib.vm_cli.get_container_status", return_value="stopped")
+    @patch("lib.vm_cli.list_containers", return_value=[ContainerInfo(101, "running", "container")])
+    def test_pause_accepts_stopped_lxc_checkpoint(self, _list, _status, suspend) -> None:
+        result, output = self._run("pause", "pve1", "101")
+
+        self.assertEqual(result, 0)
+        self.assertIn("stopped (pause complete)", output)
+        suspend.assert_called_once()
+
+    @patch("lib.vm_cli.reboot_guest")
+    @patch("lib.vm_cli.get_container_status", return_value="stopped")
+    @patch("lib.vm_cli.list_containers", return_value=[ContainerInfo(101, "running", "build", guest_type="vm")])
+    def test_reboot_reports_the_request_and_observed_state(self, _list, _status, reboot) -> None:
+        result, output = self._run("reboot", "pve1", "101")
+
+        self.assertEqual(result, 0)
+        self.assertIn("stopped (reboot requested)", output)
+        reboot.assert_called_once()
 
     @patch("lib.vm_cli.destroy_container")
     @patch("lib.vm_cli.get_container_ip", return_value="10.0.0.50")

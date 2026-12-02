@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from contextlib import nullcontext, redirect_stdout
 from contextvars import ContextVar
@@ -507,7 +508,7 @@ def _print_vm_state(
     )
     _print_result(payload, json_output=json_output)
     if not json_output:
-        suffix = "" if operation == "status" else f" ({operation} complete)"
+        suffix = {"status": "", "reboot": " (reboot requested)"}.get(operation, f" ({operation} complete)")
         print(
             f"{host.name}/{guest.vmid} {guest.guest_type} "
             f"'{guest.name}': {state}{suffix}"
@@ -519,8 +520,23 @@ def _complete_lifecycle(
     *,
     operation: str,
     json_output: bool,
+    expected_states: tuple[str, ...] = (),
 ) -> int:
-    state = get_container_status(resolved.host, resolved.guest.vmid)
+    guest = f"{resolved.host.name}/{resolved.guest.vmid}"
+    recovery = "Inspect the Proxmox task and guest state before retrying."
+    try:
+        state = get_container_status(resolved.host, resolved.guest.vmid)
+    except (ProxmoxManageError, OSError, subprocess.TimeoutExpired) as exc:
+        if operation == "status":
+            raise ProxmoxManageError(f"Could not read the guest state for {guest}. {exc}") from exc
+        raise ProxmoxManageError(f"Could not verify {operation} for {guest}. {exc}. {recovery}") from exc
+    if expected_states and state not in expected_states:
+        if json_output:
+            _print_vm_state(resolved, operation=operation, state=state, json_output=True)
+        expected = " or ".join(expected_states)
+        raise ProxmoxManageError(
+            f"Could not verify {operation} for {guest}. Observed {state}, expected {expected}. {recovery}"
+        )
     _print_vm_state(
         resolved,
         operation=operation,
@@ -546,6 +562,7 @@ def _cmd_start(args: argparse.Namespace, workspace: Optional[str]) -> int:
         resolved,
         operation="start",
         json_output=args.json,
+        expected_states=("running",),
     )
 
 
@@ -556,6 +573,8 @@ def _cmd_pause(args: argparse.Namespace, workspace: Optional[str]) -> int:
         resolved,
         operation="pause",
         json_output=args.json,
+        # LXC suspend creates a checkpoint and leaves the container stopped.
+        expected_states=("stopped",) if resolved.guest.guest_type == "lxc" else ("paused", "suspended"),
     )
 
 
@@ -566,6 +585,7 @@ def _cmd_resume(args: argparse.Namespace, workspace: Optional[str]) -> int:
         resolved,
         operation="resume",
         json_output=args.json,
+        expected_states=("running",),
     )
 
 
@@ -581,6 +601,7 @@ def _cmd_shutdown(args: argparse.Namespace, workspace: Optional[str]) -> int:
         resolved,
         operation="shutdown",
         json_output=args.json,
+        expected_states=("stopped",),
     )
 
 
@@ -591,6 +612,7 @@ def _cmd_stop(args: argparse.Namespace, workspace: Optional[str]) -> int:
         resolved,
         operation="stop",
         json_output=args.json,
+        expected_states=("stopped",),
     )
 
 
