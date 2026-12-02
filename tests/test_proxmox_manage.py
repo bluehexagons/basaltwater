@@ -192,10 +192,24 @@ class TestStatus(unittest.TestCase):
     @patch("lib.proxmox_manage._ssh_run")
     def test_falls_back_to_qm_status(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
-            _completed(stderr="CT 100 does not exist", returncode=2),
+            _completed(stderr="Configuration file 'nodes/pve1/lxc/100.conf' does not exist\n", returncode=2),
             _completed("status: running\n"),
         ]
         self.assertEqual(get_container_status(_host(), 100), "running")
+
+    @patch("lib.proxmox_manage._ssh_run")
+    def test_unrelated_missing_file_errors_never_switch_tools(self, mock_run: MagicMock) -> None:
+        for message in (
+            "volume not found",
+            "Configuration file 'nodes/pve1/lxc/101.conf' does not exist",
+            "Configuration file 'nodes/pve1/lxc/100.conf' is unreadable",
+        ):
+            with self.subTest(message=message):
+                mock_run.reset_mock()
+                mock_run.return_value = _completed(stderr=message, returncode=2)
+                with self.assertRaisesRegex(ProxmoxManageError, "pct status 100 failed"):
+                    get_container_status(_host(), 100)
+                mock_run.assert_called_once()
 
 
 class TestGuestStats(unittest.TestCase):
@@ -592,13 +606,12 @@ class TestPowerTimeouts(unittest.TestCase):
         self, mock_run: MagicMock, mock_observe: MagicMock,
     ) -> None:
         mock_run.side_effect = [_completed("status: running\n"),
-                                _completed("status: running\n"),
                                 subprocess.TimeoutExpired("ssh", 120)]
         mock_observe.return_value = _completed("status: stopped\n")
         with self.assertRaisesRegex(ProxmoxManageError, "observed state: stopped"):
             destroy_container(_host(), 100)
         self.assertEqual([call.args[3] for call in mock_run.call_args_list],
-                         ["pct status 100", "pct status 100", "pct shutdown 100"])
+                         ["pct status 100", "pct shutdown 100"])
         mock_observe.assert_called_once()
 
 
@@ -607,7 +620,6 @@ class TestDestroy(unittest.TestCase):
     def test_destroy_stops_running_container_first(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),  # initial status
-            _completed("status: running\n"),  # status before stop
             _completed(""),                    # shutdown
             _completed(""),                    # destroy
         ]
@@ -653,8 +665,22 @@ class TestDestroy(unittest.TestCase):
             _completed(""),
         ]
         destroy_container(_host(), 100)
-        self.assertIn("qm destroy 100", mock_run.call_args_list[-1].args[3])
-        self.assertIn("--purge 1", mock_run.call_args_list[-1].args[3])
+        self.assertEqual(mock_run.call_args.args[3], "qm destroy 100 --purge 1")
+
+    @patch("lib.proxmox_manage._ssh_run")
+    def test_destroy_paused_vm_respects_requested_stop_mode(self, mock_run: MagicMock) -> None:
+        initial = [_completed(stderr="CT 100 does not exist", returncode=2), _completed("status: paused\n")]
+        mock_run.side_effect = [*initial, _completed(stderr="VM is paused - cannot shutdown", returncode=1)]
+        with self.assertRaisesRegex(ProxmoxManageError, "cannot shutdown"):
+            destroy_container(_host(), 100)
+        self.assertEqual([call.args[3] for call in mock_run.call_args_list],
+                         ["pct status 100", "qm status 100", "qm shutdown 100"])
+
+        mock_run.reset_mock()
+        mock_run.side_effect = [*initial, _completed(), _completed()]
+        destroy_container(_host(), 100, force=True)
+        self.assertEqual([call.args[3] for call in mock_run.call_args_list],
+                         ["pct status 100", "qm status 100", "qm stop 100", "qm destroy 100 --purge 1"])
 
     @patch("lib.proxmox_manage._ssh_run")
     def test_destroy_fails_closed_when_status_cannot_be_read(
@@ -1302,7 +1328,7 @@ class TestParseListsnapshot(unittest.TestCase):
 class TestSnapshotGuest(unittest.TestCase):
     @patch("lib.proxmox_manage._ssh_run")
     def test_creates_pct_snapshot(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = _completed()
+        mock_run.side_effect = [_completed("status: stopped\n"), _completed()]
         snapshot_guest(_host(), 100, "snap1")
         cmd = mock_run.call_args[0][3]
         self.assertIn("pct", cmd)
@@ -1312,7 +1338,7 @@ class TestSnapshotGuest(unittest.TestCase):
 
     @patch("lib.proxmox_manage._ssh_run")
     def test_includes_description(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = _completed()
+        mock_run.side_effect = [_completed("status: stopped\n"), _completed()]
         snapshot_guest(_host(), 100, "snap1", description="before upgrade")
         cmd = mock_run.call_args[0][3]
         self.assertIn("--description", cmd)
@@ -1322,10 +1348,12 @@ class TestSnapshotGuest(unittest.TestCase):
     def test_vm_uses_qm_snapshot(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
+            _completed("status: stopped\n"),
             _completed(),
         ]
         snapshot_guest(_host(), 100, "snap1")
-        self.assertIn("qm", mock_run.call_args[0][3])
+        self.assertEqual([call.args[3] for call in mock_run.call_args_list],
+                         ["pct status 100", "qm status 100", "qm snapshot 100 snap1"])
 
     def test_invalid_name_raises(self) -> None:
         with self.assertRaises(ValueError):
@@ -1333,7 +1361,7 @@ class TestSnapshotGuest(unittest.TestCase):
 
     @patch("lib.proxmox_manage._ssh_run")
     def test_raises_on_remote_failure(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = _completed(returncode=1, stderr="error")
+        mock_run.side_effect = [_completed("status: stopped\n"), _completed(returncode=1, stderr="disk not found")]
         with self.assertRaises(ProxmoxManageError):
             snapshot_guest(_host(), 100, "snap1")
 
@@ -1341,7 +1369,7 @@ class TestSnapshotGuest(unittest.TestCase):
 class TestRollbackGuest(unittest.TestCase):
     @patch("lib.proxmox_manage._ssh_run")
     def test_builds_pct_rollback_command(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = _completed()
+        mock_run.side_effect = [_completed("status: stopped\n"), _completed()]
         rollback_guest(_host(), 100, "snap1")
         cmd = mock_run.call_args[0][3]
         self.assertIn("pct", cmd)
@@ -1354,15 +1382,21 @@ class TestRollbackGuest(unittest.TestCase):
 
     @patch("lib.proxmox_manage._ssh_run")
     def test_raises_on_remote_failure(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = _completed(returncode=1, stderr="snap not found")
-        with self.assertRaises(ProxmoxManageError):
-            rollback_guest(_host(), 100, "snap1")
+        for operation, action in ((rollback_guest, "rollback"), (delete_snapshot, "delsnapshot")):
+            with self.subTest(action=action):
+                mock_run.reset_mock()
+                mock_run.side_effect = [_completed("status: stopped\n"),
+                                        _completed(stderr="snapshot 'snap1' does not exist", returncode=255)]
+                with self.assertRaisesRegex(ProxmoxManageError, "snapshot 'snap1' does not exist"):
+                    operation(_host(), 100, "snap1")
+                self.assertEqual([call.args[3] for call in mock_run.call_args_list],
+                                 ["pct status 100", f"pct {action} 100 snap1"])
 
 
 class TestDeleteSnapshot(unittest.TestCase):
     @patch("lib.proxmox_manage._ssh_run")
     def test_builds_pct_delsnapshot_command(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = _completed()
+        mock_run.side_effect = [_completed("status: stopped\n"), _completed()]
         delete_snapshot(_host(), 100, "snap1")
         cmd = mock_run.call_args[0][3]
         self.assertIn("pct", cmd)
@@ -1395,7 +1429,7 @@ class TestListSnapshots(unittest.TestCase):
 class TestUnlockGuest(unittest.TestCase):
     @patch("lib.proxmox_manage._ssh_run")
     def test_builds_pct_unlock_command(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = _completed()
+        mock_run.side_effect = [_completed("status: stopped\n"), _completed()]
         unlock_guest(_host(), 100)
         cmd = mock_run.call_args[0][3]
         self.assertIn("pct", cmd)
@@ -1406,6 +1440,7 @@ class TestUnlockGuest(unittest.TestCase):
     def test_vm_uses_qm_unlock(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
+            _completed("status: stopped\n"),
             _completed(),
         ]
         unlock_guest(_host(), 100)
@@ -1414,8 +1449,8 @@ class TestUnlockGuest(unittest.TestCase):
 
     @patch("lib.proxmox_manage._ssh_run")
     def test_raises_on_failure(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = _completed(returncode=1, stderr="no lock")
-        with self.assertRaises(ProxmoxManageError):
+        mock_run.side_effect = [_completed("status: stopped\n"), _completed(returncode=1, stderr="no lock")]
+        with self.assertRaisesRegex(ProxmoxManageError, "pct unlock 100 failed.*no lock"):
             unlock_guest(_host(), 100)
 
 

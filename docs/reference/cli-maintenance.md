@@ -299,10 +299,18 @@ longer wanted. Other Proxmox-specific guest mutations and host-administration
 operations remain under `basaltw proxmox ...` until their command paths
 are migrated.
 
+QEMU destroy removes the VM's owned disks referenced in its configuration,
+including disks listed as unused, and removes the VM from backup jobs,
+replication jobs, and HA. Use `proxmox clean-disks HOST` to inspect separate
+[orphaned volumes](../operations/proxmox-recovery.md) after a destroy.
+
 `proxmox delsnapshot` also asks for the exact response `yes` before deleting a
 snapshot; `-y`/`--yes` skips that prompt for automation. Its `--dry-run` option
 prints the command without prompting or deleting. The interactive Proxmox
 shell applies the same confirmation rule.
+Snapshot creation, rollback, deletion, and unlock identify the guest type with
+a status check before submitting the native command once. Failures report the
+selected tool's diagnostic.
 
 `rolling-update` uses saved setup commands and workspace credentials. It audits
 all targets before making changes, audits each node again after its update and

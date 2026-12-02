@@ -134,13 +134,6 @@ class ProxmoxWebhookNotificationConfig:
 _GUEST_OPTION_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 _SNAPSHOT_NAME_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{1,39}")
 _DISK_SIZE_RE = re.compile(r"[0-9]+[KkMmGgTt]")
-_MISSING_GUEST_PATTERNS = (
-    "does not exist",
-    "not exist",
-    "not found",
-    "no such",
-    "configuration file",
-)
 
 
 def _validate_guest_option(name: str) -> None:
@@ -213,9 +206,14 @@ def _run_power_command(
         ) from exc
 
 
-def _looks_like_missing_guest(result: subprocess.CompletedProcess[str]) -> bool:
-    text = "\n".join(filter(None, [result.stdout, result.stderr])).lower()
-    return any(pattern in text for pattern in _MISSING_GUEST_PATTERNS)
+def _looks_like_missing_guest(result: subprocess.CompletedProcess[str], vmid: int) -> bool:
+    vmid = int(vmid)
+    missing = re.compile(
+        rf"(?:CT {vmid}|Configuration file '(?:/etc/pve/)?(?:nodes/[^/'\s]+/)?lxc/{vmid}\.conf') does not exist",
+        re.IGNORECASE,
+    )
+    text = "\n".join(filter(None, [result.stdout, result.stderr]))
+    return any(missing.fullmatch(line.strip()) for line in text.splitlines())
 
 
 def _parse_status_output(stdout: str) -> str:
@@ -234,7 +232,7 @@ def _run_guest_command(
     dry_run: bool = False,
     log_cmd: Optional[str] = None,
 ) -> tuple[subprocess.CompletedProcess[str], str]:
-    """Run a pct/qm command pair, retrying with qm when pct reports no guest."""
+    """Run a read-only pct/qm command pair or preview an update."""
     if dry_run:
         display = log_cmd if log_cmd is not None else f"{pct_cmd} || {qm_cmd}"
         result = _run_on_host(host, pct_cmd, dry_run=True, log_cmd=display)
@@ -243,7 +241,7 @@ def _run_guest_command(
     pct_result = _run_on_host(host, pct_cmd, log_cmd=log_cmd)
     if pct_result.returncode == 0:
         return pct_result, "lxc"
-    if not _looks_like_missing_guest(pct_result):
+    if not _looks_like_missing_guest(pct_result, vmid):
         return pct_result, "lxc"
     qm_result = _run_on_host(host, qm_cmd, log_cmd=log_cmd)
     return qm_result, "vm"
@@ -274,11 +272,11 @@ def _run_guest_update(
     *,
     dry_run: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], str]:
-    """Select the guest tool before submitting tool-specific update arguments."""
+    """Identify the guest type before submitting a single update."""
     if dry_run:
         return _run_guest_command(host, vmid, pct_cmd, qm_cmd, dry_run=True)
-    # pct validates options and disk names before looking up the guest. A VM's
-    # arguments can therefore fail without producing a missing-container error.
+    # Update failures can refer to absent snapshots, volumes or locks. Only a
+    # read-only status probe can select the tool for a mutation.
     guest_type, _status = _get_guest_status(host, vmid)
     cmd = qm_cmd if guest_type == "vm" else pct_cmd
     return _run_on_host(host, cmd), guest_type
@@ -504,6 +502,17 @@ def stop_container(
     guest_type, current = _get_guest_status(host, vmid)
     if current == "stopped":
         return
+    _stop_guest(host, vmid, guest_type, force=force, timeout=timeout)
+
+
+def _stop_guest(
+    host: ProxmoxHost,
+    vmid: int,
+    guest_type: str,
+    *,
+    force: bool,
+    timeout: Optional[int] = None,
+) -> None:
     if guest_type == "vm":
         cmd = f"qm stop {int(vmid)}" if force else f"qm shutdown {int(vmid)}"
     else:
@@ -595,19 +604,19 @@ def destroy_container(
     """Destroy a guest.
 
     The guest is stopped first if needed. ``purge`` removes the guest
-    from backup/HA configs as well. Pass ``force`` to skip stop verification
-    and use ``pct stop`` instead of shutdown.
+    from backup, replication and HA configs as well. ``force`` requests an
+    immediate stop instead of a graceful shutdown.
     """
     # Status must be known before choosing the provider-specific destructive
     # command.  Treating an unavailable host as an LXC guest could otherwise
     # turn a transient SSH failure into an unsafe `pct destroy` attempt.
     guest_type, current = _get_guest_status(host, vmid)
-    if current == "running":
-        stop_container(host, vmid, force=force)
+    if current != "stopped":
+        _stop_guest(host, vmid, guest_type, force=force)
     flags: StrList = []
     if guest_type == "vm":
         if purge:
-            flags.extend(["--purge", "1", "--destroy-unreferenced-disks", "1"])
+            flags.extend(["--purge", "1"])
         cmd = shlex.join(["qm", "destroy", str(int(vmid)), *flags])
     else:
         if purge:
@@ -894,7 +903,7 @@ def unlock_guest(
     a job aborts mid-run the lock can get stuck. ``pct unlock``/``qm unlock``
     clears it.
     """
-    result, guest_type = _run_guest_command(
+    result, guest_type = _run_guest_update(
         host,
         vmid,
         shlex.join(["pct", "unlock", str(int(vmid))]),
@@ -978,7 +987,7 @@ def snapshot_guest(
     if description:
         pct_parts += ["--description", description]
         qm_parts += ["--description", description]
-    result, guest_type = _run_guest_command(
+    result, guest_type = _run_guest_update(
         host,
         vmid,
         shlex.join(pct_parts),
@@ -1002,7 +1011,7 @@ def rollback_guest(
 ) -> None:
     """Roll back ``vmid`` to snapshot ``name`` on ``host``."""
     _validate_snapshot_name(name)
-    result, guest_type = _run_guest_command(
+    result, guest_type = _run_guest_update(
         host,
         vmid,
         shlex.join(["pct", "rollback", str(int(vmid)), name]),
@@ -1026,7 +1035,7 @@ def delete_snapshot(
 ) -> None:
     """Delete snapshot ``name`` for ``vmid`` on ``host``."""
     _validate_snapshot_name(name)
-    result, guest_type = _run_guest_command(
+    result, guest_type = _run_guest_update(
         host,
         vmid,
         shlex.join(["pct", "delsnapshot", str(int(vmid)), name]),
