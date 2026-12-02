@@ -20,11 +20,11 @@ and Proxmox guests. Basaltwater applies repeatable, machine-aware configuration
 over SSH, stores redacted setup state in a workspace, and provides targeted
 operations for hosts that are already configured.
 
-This repository hosts the `v2.0.0` release-candidate series. Its current
-package version is `2.0.0rc3`. Preview tags use `v2.0.0-rc.N` and publish as
-GitHub prereleases. Select a preview by its exact tag. The installer’s `dev`
-channel tracks `main`, and `stable` selects the latest final release. See the
-[release qualification record](docs/release-qualification.md) for candidate status.
+This repository hosts the `v2.0.0` release-candidate series. Preview tags use
+`v2.0.0-rc.N` and publish as GitHub prereleases. Select a preview by its exact
+tag. The installer’s `dev` channel tracks `main`, and `stable` selects the
+latest final release. See the [release qualification record](docs/release-qualification.md)
+for the current candidate and its package version.
 
 Selected-builder deployment is available for the bounded Debian static/Go
 flow. Signed webhook builds share the managed worker; optional GitHub Actions
