@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from dataclasses import replace
 from typing import Optional
 
@@ -1140,12 +1141,13 @@ def _cmd_resize_disk(args: argparse.Namespace, workspace: Optional[str]) -> int:
 def _cmd_top(args: argparse.Namespace, workspace: Optional[str]) -> int:
     any_error = False
     summaries: list[dict[str, object]] = []
+    error_stream = sys.stderr if args.json else sys.stdout
     for name in args.hosts:
-        host = _resolve_host(name, workspace)
         try:
+            host = _resolve_host(name, workspace)
             summary = get_node_summary(host)
-        except ProxmoxSummaryError as exc:
-            print(f"Error ({host.name}): {exc}")
+        except (ProxmoxSummaryError, ValueError) as exc:
+            print(f"Error ({name}): {exc}", file=error_stream)
             any_error = True
             continue
         summaries.append({"host": host.name, **summary.to_dict()})
@@ -1236,12 +1238,17 @@ def _cmd_plan_rebalance(args: argparse.Namespace, workspace: Optional[str]) -> i
         for host_name, guests in guests_by_host.items()
     }
     suggestions = plan_rebalance(snapshots, guest_descriptions)
-    print(format_rebalance(suggestions, limit=args.limit))
+    if snapshots:
+        print(format_rebalance(suggestions, limit=args.limit))
+    else:
+        print("No node summaries available for rebalance.")
     if warnings:
         print("\nWarnings:")
         for w in warnings:
             print(f"  - {w}")
 
+    if not snapshots:
+        return 1
     if args.apply is None:
         return 0
 

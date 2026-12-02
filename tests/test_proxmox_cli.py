@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
@@ -24,6 +24,7 @@ from lib.proxmox_hosts import (
     load_proxmox_hosts,
 )
 from lib.proxmox_maintenance import ProxmoxMaintenanceReport
+from lib.proxmox_summary import ProxmoxSummaryError
 
 
 def _make_parser() -> argparse.ArgumentParser:
@@ -613,6 +614,26 @@ class TestProxmoxPlanRebalanceApply(_CliFixture):
         self.assertEqual(rc, 0)
         self.assertIn("Hot: hot", out)
         self.assertIn("cool", out)
+
+    @patch("lib.proxmox_cli.get_node_summary")
+    def test_top_json_preserves_available_summary_when_other_hosts_fail(self, summary) -> None:
+        summary.side_effect = [ProxmoxSummaryError("SSH timed out"), self._snapshots()[1].summary]
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            rc, out = self._run("top", "hot", "cool", "unregistered", "--json")
+        self.assertEqual(rc, 1)
+        self.assertEqual([row["host"] for row in json.loads(out)["resources"]], ["cool"])
+        self.assertIn("SSH timed out", errors.getvalue())
+        self.assertIn("No registered Proxmox host", errors.getvalue())
+
+    @patch("lib.proxmox_cli.collect_snapshots", return_value=([], ["hot: SSH timed out"]))
+    def test_planners_report_failures_when_no_nodes_respond(self, _collect) -> None:
+        for action in ("place", "rebalance"):
+            with self.subTest(action=action):
+                rc, out = self._run("plan", action)
+                self.assertEqual(rc, 1)
+                self.assertIn("no node summaries available", out.lower())
+                self.assertIn("hot: SSH timed out", out)
 
     def test_apply_forwards_destination_storage_and_timeout(self) -> None:
         list_calls = self._guests()

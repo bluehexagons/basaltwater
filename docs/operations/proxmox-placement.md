@@ -13,6 +13,13 @@ basaltw proxmox plan place \
 basaltw proxmox plan rebalance --limit 3
 ```
 
+Placement and `proxmox top` use the local node's CPU sample from Proxmox's
+monitoring service. `--exclude` accepts either the registered host alias or
+the native Proxmox node name. Nodes with unavailable or invalid summaries are
+skipped and reported. Both planners return an error when no summaries are
+available. `proxmox top --json` keeps available summaries in its JSON output,
+writes host errors to standard error, and returns a nonzero status on failure.
+
 `plan rebalance` reports overloaded nodes and candidate destinations. It only
 migrates when `--apply VMID` is supplied; use `--dry-run` to preview the
 migration command and `--yes` to skip its confirmation prompt. `--to HOST`

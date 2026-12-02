@@ -269,8 +269,7 @@ def format_plan(plan: PlacementPlan, *, limit: int = 5) -> str:
         + (f", avoid {','.join(req.avoid_tags)}" if req.avoid_tags else ""),
     ]
     if not plan.candidates:
-        lines.append("  (no registered hosts available)")
-        return "\n".join(lines)
+        lines.append("  (no node summaries available)")
     shown = plan.candidates[:limit]
     for cand in shown:
         marker = "✓" if cand.fits else "✗"
