@@ -215,9 +215,9 @@ class TestStatus(unittest.TestCase):
 class TestGuestStats(unittest.TestCase):
     @patch("lib.proxmox_manage._ssh_run")
     def test_parses_verbose_container_status(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = _completed(
+        verbose = _completed(
             "status: running\n"
-            "cpu: 0.375\n"
+            "cpu: 0\n"
             "cpus: 2\n"
             "mem: 3221225472\n"
             "maxmem: 4294967296\n"
@@ -225,12 +225,18 @@ class TestGuestStats(unittest.TestCase):
             "maxswap: 1073741824\n"
             "disk: 10737418240\n"
             "maxdisk: 34359738368\n"
-            "diskread: 123456\n"
-            "diskwrite: 654321\n"
+            "diskread: 9007199254740993\n"
+            "diskwrite: Inf\n"
             "netin: 111\n"
             "netout: 222\n"
             "uptime: 3661\n"
         )
+        resources = _completed(
+            'pve-native\n[{"node":"other-node","vmid":100,"type":"lxc","status":"running","cpu":0.99},'
+            '{"node":"pve-native","vmid":100,"type":"qemu","status":"running","cpu":0.88},'
+            '{"node":"pve-native","vmid":100,"type":"lxc","status":"running","cpu":0.375}]'
+        )
+        mock_run.side_effect = [verbose, resources]
 
         stats = get_guest_stats(_host(), 100)
 
@@ -239,9 +245,12 @@ class TestGuestStats(unittest.TestCase):
         self.assertEqual(stats.cpu_usage, 0.375)
         self.assertEqual(stats.cpu_count, 2)
         self.assertEqual(stats.memory_used, 3221225472)
+        self.assertEqual(stats.disk_read, 9007199254740993)
+        self.assertEqual(stats.disk_written, 0)
         self.assertEqual(stats.network_out, 222)
         self.assertEqual(stats.uptime_seconds, 3661)
-        self.assertIn("pct status 100 --verbose", mock_run.call_args.args[3])
+        self.assertIn("pct status 100 --verbose", mock_run.call_args_list[0].args[3])
+        self.assertIn("/cluster/resources --type vm", mock_run.call_args_list[1].args[3])
 
     @patch("lib.proxmox_manage._ssh_run")
     def test_falls_back_to_verbose_qm_status(self, mock_run: MagicMock) -> None:
@@ -257,6 +266,38 @@ class TestGuestStats(unittest.TestCase):
         self.assertEqual(stats.cpu_usage, 0.0)
         self.assertEqual(stats.memory_total, 4294967296)
         self.assertIn("qm status 100 --verbose", mock_run.call_args.args[3])
+
+    @patch("lib.proxmox_manage._ssh_run")
+    def test_reports_qmp_state_for_a_paused_vm(self, mock_run: MagicMock) -> None:
+        mock_run.side_effect = [
+            _completed(stderr="CT 100 does not exist", returncode=2),
+            _completed("status: running\nqmpstatus: paused\n"),
+        ]
+
+        stats = get_guest_stats(_host(), 100)
+
+        self.assertEqual(stats.status, "paused")
+        self.assertIsNone(stats.cpu_usage)
+        self.assertEqual(mock_run.call_count, 2)
+
+    @patch("lib.proxmox_manage._ssh_run")
+    def test_unavailable_cpu_sample_keeps_other_guest_counters(self, mock_run: MagicMock) -> None:
+        for resources in (
+            _completed('pve1\n[{"node":"pve1","vmid":100,"type":"qemu","status":"running","cpu":NaN}]'),
+            _completed("pve1\n[]"),
+            _completed(stderr="monitor unavailable", returncode=1),
+            subprocess.TimeoutExpired("ssh", 120),
+        ):
+            with self.subTest(resources=resources):
+                mock_run.side_effect = [
+                    _completed(stderr="CT 100 does not exist", returncode=2),
+                    _completed("status: running\nqmpstatus: running\nmem: 512\n"),
+                    resources,
+                ]
+                stats = get_guest_stats(_host(), 100)
+                self.assertEqual(stats.status, "running")
+                self.assertEqual(stats.memory_used, 512)
+                self.assertIsNone(stats.cpu_usage)
 
     @patch("lib.proxmox_manage._ssh_run")
     def test_raises_when_verbose_status_fails(self, mock_run: MagicMock) -> None:

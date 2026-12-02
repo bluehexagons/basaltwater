@@ -16,8 +16,11 @@ basaltw vm stats build-agent --json
 ```
 
 `vm stats` reads Proxmox's provider-side counters and does not require the QEMU
-guest agent. It shows current CPU and memory use, disk allocation, cumulative
-disk/network I/O, and uptime. Warnings highlight high CPU, memory, disk, or
+guest agent. It shows recent CPU use from Proxmox's monitoring service, current
+memory use, disk allocation, cumulative disk/network I/O, and uptime. If no
+CPU sample is available, the display shows `unavailable` and JSON reports
+`cpu_usage: null`. QEMU guests use the same power state in `stats` and `status`,
+including when paused. Warnings highlight high CPU, memory, disk, or
 reported swap use. Treat one sample as a clue: compare several samples before
 resizing a VM, and check `proxmox top` to retain enough host memory for
 Proxmox itself.

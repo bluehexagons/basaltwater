@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 import shlex
 import subprocess
@@ -56,12 +57,12 @@ class ContainerInfo:
 
 @dataclass(frozen=True)
 class GuestStats:
-    """Live resource counters returned by ``pct/qm status --verbose``."""
+    """Current guest state and resource counters reported by Proxmox."""
 
     vmid: int
     guest_type: str
     status: str
-    cpu_usage: float = 0.0
+    cpu_usage: Optional[float] = None
     cpu_count: int = 0
     memory_used: int = 0
     memory_total: int = 0
@@ -419,10 +420,49 @@ def get_container_status(host: ProxmoxHost, vmid: int) -> str:
 
 
 def _nonnegative_number(data: dict[str, str], key: str) -> int:
+    raw = data.get(key, "0")
     try:
-        return max(0, int(float(data.get(key, "0"))))
-    except (TypeError, ValueError):
-        return 0
+        return max(0, int(raw))
+    except ValueError:
+        # Older output and fractional LXC CPU limits can use decimal notation.
+        try:
+            return max(0, int(float(raw)))
+        except (ValueError, OverflowError):
+            return 0
+
+
+def _get_guest_cpu_sample(host: ProxmoxHost, vmid: int, guest_type: str) -> Optional[float]:
+    """Read the CPU sample published by pvestatd for the running local guest."""
+    try:
+        result = _run_on_host(
+            host,
+            "hostname -s && pvesh get /cluster/resources --type vm --output-format json",
+            quiet=True,
+        )
+        if result.returncode != 0:
+            return None
+        node_name, _, resources_json = (result.stdout or "").partition("\n")
+        rows = json.loads(resources_json)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    if not validate_host(node_name) or not isinstance(rows, list):
+        return None
+    native_type = "qemu" if guest_type == "vm" else "lxc"
+    local = [
+        row for row in rows
+        if isinstance(row, dict) and row.get("vmid") == vmid
+        and row.get("node") == node_name and row.get("type") == native_type
+    ]
+    if len(local) != 1 or local[0].get("status") != "running":
+        return None
+    cpu = local[0].get("cpu")
+    if type(cpu) not in (int, float) or cpu < 0:
+        return None
+    try:
+        usage = float(cpu)
+    except OverflowError:
+        return None
+    return usage if math.isfinite(usage) else None
 
 
 def get_guest_stats(host: ProxmoxHost, vmid: int) -> GuestStats:
@@ -445,14 +485,16 @@ def get_guest_stats(host: ProxmoxHost, vmid: int) -> GuestStats:
             continue
         key, _, value = line.partition(":")
         values[key.strip().lower()] = value.strip()
-    try:
-        cpu_usage = max(0.0, float(values.get("cpu", "0")))
-    except (TypeError, ValueError):
-        cpu_usage = 0.0
+    status = values.get("qmpstatus") if guest_type == "vm" else None
+    status = status or values.get("status") or "unknown"
+    cpu_usage = 0.0 if status == "stopped" else None
+    if status == "running":
+        # These one-shot CLI calls have no prior CPU sample to measure against.
+        cpu_usage = _get_guest_cpu_sample(host, int(vmid), guest_type)
     return GuestStats(
         vmid=int(vmid),
         guest_type=guest_type,
-        status=values.get("status", "unknown"),
+        status=status,
         cpu_usage=cpu_usage,
         cpu_count=_nonnegative_number(values, "cpus"),
         memory_used=_nonnegative_number(values, "mem"),

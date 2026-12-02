@@ -70,7 +70,7 @@ class VMStats:
     kind: str
     name: str
     state: str
-    cpu_usage: float
+    cpu_usage: Optional[float]
     cpu_count: int
     memory_used: int
     memory_total: int

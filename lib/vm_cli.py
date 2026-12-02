@@ -641,7 +641,9 @@ def _stats_warnings(stats: GuestStats) -> list[str]:
     if stats.status != "running":
         warnings.append("Guest is not running; live counters may be zero")
         return warnings
-    if stats.cpu_usage >= 0.90:
+    if stats.cpu_usage is None:
+        warnings.append("Proxmox CPU sample is unavailable")
+    elif stats.cpu_usage >= 0.90:
         warnings.append("CPU usage is at or above 90%")
     if _usage_fraction(stats.memory_used, stats.memory_total) >= 0.85:
         warnings.append("Memory usage is at or above 85%")
@@ -719,7 +721,8 @@ def _cmd_stats(args: argparse.Namespace, workspace: Optional[str]) -> int:
     )
     cpu_label = "vCPU" if model.cpu_count == 1 else "vCPUs"
     cpu_context = f" across {model.cpu_count} {cpu_label}" if model.cpu_count else ""
-    print(f"  CPU:      {model.cpu_usage * 100:.1f}%{cpu_context}")
+    cpu_usage = "unavailable" if model.cpu_usage is None else f"{model.cpu_usage * 100:.1f}%"
+    print(f"  CPU:      {cpu_usage}{cpu_context}")
     print(
         f"  Memory:   {_format_bytes(model.memory_used)} / "
         f"{_format_bytes(model.memory_total)}"

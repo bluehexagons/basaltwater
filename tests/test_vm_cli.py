@@ -351,6 +351,19 @@ class VMCLITest(unittest.TestCase):
         self.assertIn("Memory usage is at or above 85%", resource["warnings"])
         self.assertIn("Guest disk usage is at or above 90%", resource["warnings"])
 
+    @patch("lib.vm_cli.get_guest_stats", return_value=GuestStats(101, "vm", "running"))
+    @patch("lib.vm_cli.list_containers", return_value=[ContainerInfo(101, "running", "build", guest_type="vm")])
+    def test_stats_reports_unavailable_cpu_sample(self, _list, _stats) -> None:
+        result, output = self._run("stats", "pve1", "101", "--json")
+        self.assertEqual(result, 0)
+        resource = json.loads(output)["resources"][0]
+        self.assertIsNone(resource["cpu_usage"])
+        self.assertIn("Proxmox CPU sample is unavailable", resource["warnings"])
+
+        result, output = self._run("stats", "pve1", "101")
+        self.assertEqual(result, 0)
+        self.assertIn("CPU:      unavailable", output)
+
     @patch("lib.vm_cli.get_guest_autostart")
     @patch("lib.vm_cli.get_container_ip", return_value="10.0.0.50")
     @patch("lib.vm_cli.list_containers")
