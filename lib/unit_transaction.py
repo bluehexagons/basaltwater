@@ -111,6 +111,24 @@ def inspect_unit_state(unit: str, *, allow_oneshot: bool = False) -> dict[str, s
     return state
 
 
+def disable_unit_links(
+    unit: str, unit_file_state: str, *, before_runtime_disable: Callable[[], None],
+) -> dict[str, str]:
+    """Disable a unit and report its state, including either enablement scope."""
+    if unit_file_state == "enabled-runtime":
+        before_runtime_disable()
+        _command("systemctl", "disable", "--runtime", unit)
+        return inspect_unit_state(unit)
+    _command("systemctl", "disable", unit)
+    state = inspect_unit_state(unit)
+    # Persistent enablement hides runtime links in UnitFileState.
+    if unit_file_state == "enabled" and state["UnitFileState"] == "enabled-runtime":
+        before_runtime_disable()
+        _command("systemctl", "disable", "--runtime", unit)
+        state = inspect_unit_state(unit)
+    return state
+
+
 def _activators_unchanged(units: dict[str, str], activate: tuple[str, ...], unit_dir: str) -> bool:
     """Recognize a loaded, healthy timer/path group without changing its schedule."""
     # Abstract templates have no inspectable running instance. Keep their
@@ -230,6 +248,15 @@ def _reconcile_units(units: dict[str, str], *, activate: tuple[str, ...], remove
                 _command("systemd-analyze", "verify", *candidates)
             store.transition(record.operation_id, "removing" if remove else "replacing", context=context)
             modified = True
+
+            def record_runtime_enablement(name: str) -> None:
+                if states[name]["UnitFileState"] == "enabled":
+                    # Runtime-only enablement is already in the snapshot.
+                    updated = [*context.get("also_runtime_enabled", []), name]
+                    store.transition(record.operation_id, "disabling-runtime-links",
+                                     context={**context, "also_runtime_enabled": updated})
+                    context["also_runtime_enabled"] = updated
+
             # Stop activators before their service, but retain every file until
             # the entire group is quiescent. A timed-out stop may have acted.
             for name in (*deactivate, *managed_removals):
@@ -244,9 +271,10 @@ def _reconcile_units(units: dict[str, str], *, activate: tuple[str, ...], remove
                 if stop_required:
                     _command("systemctl", "stop", name)
                 if disable_required:
-                    flags = ["--runtime"] if previous["UnitFileState"] == "enabled-runtime" else []
-                    _command("systemctl", "disable", *flags, name)
-                state = inspect_unit_state(name)
+                    state = disable_unit_links(name, previous["UnitFileState"],
+                                               before_runtime_disable=lambda: record_runtime_enablement(name))
+                else:
+                    state = inspect_unit_state(name)
                 if state["ActiveState"] in {"active", "activating"} or state["UnitFileState"] in {"enabled", "enabled-runtime"}:
                     raise RuntimeError(f"Unit removal failed verification: {name}")
             # A job can start while its old timer is being stopped. Preserve
@@ -370,6 +398,8 @@ def _reconcile_units(units: dict[str, str], *, activate: tuple[str, ...], remove
                         if state["UnitFileState"] in {"enabled", "enabled-runtime"}:
                             flags = ["--runtime"] if state["UnitFileState"] == "enabled-runtime" else []
                             attempt(lambda name=name, flags=flags: _command("systemctl", "enable", *flags, name))
+                        if name in context.get("also_runtime_enabled", []):
+                            attempt(lambda name=name: _command("systemctl", "enable", "--runtime", name))
                         if state["ActiveState"] == "active":
                             attempt(lambda name=name: _command("systemctl", "restart", name))
                 for name in rollback_units:

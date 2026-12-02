@@ -1004,6 +1004,48 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.states[self.steps.WEB]["UnitFileState"], "disabled")
         self.assertEqual(self.states[self.steps.WEB]["ActiveState"], "inactive")
 
+    def test_interrupted_broker_disable_restores_hidden_runtime_links(self):
+        self.steps.configure_privilege_broker(self.config)
+        original = self.broker_snapshot()
+        service = self.steps.WEB + ".service"
+        runtime_enabled = True
+        failed = False
+
+        def command(args, **kwargs):
+            nonlocal runtime_enabled, failed
+            result = self.system_command(args, **kwargs)
+            if args[:3] == ["systemctl", "show", service] and runtime_enabled:
+                result.stdout = result.stdout.replace("UnitFileState=disabled", "UnitFileState=enabled-runtime")
+            elif args == ["systemctl", "disable", service] and not failed:
+                failed = True
+                raise OSError("persistent disable interrupted after unlink")
+            elif args == ["systemctl", "disable", "--runtime", service]:
+                runtime_enabled = False
+            elif args == ["systemctl", "enable", "--runtime", service]:
+                self.states[self.steps.WEB]["UnitFileState"] = "enabled"
+                runtime_enabled = True
+            return result
+
+        self.run.side_effect = command
+        self.config.disable_privilege_broker = True
+        self.config.privilege_broker_auth = None
+        with self.assertRaisesRegex(OSError, "persistent disable interrupted"):
+            self.steps.configure_privilege_broker(self.config)
+        self.assertEqual(self.broker_snapshot(), original)
+        self.assertTrue(runtime_enabled)
+        self.assertEqual(self.states[self.steps.WEB]["UnitFileState"], "enabled")
+        result = json.loads((self.units / ".basaltwater-privilege-operation.json.last.json").read_text())
+        self.assertEqual(result["outcome"], "rolled_back")
+        self.assertEqual(result["operation"]["context"]["also_runtime_enabled"], [service])
+
+    def test_backup_cleanup_failure_does_not_reject_completed_broker_setup(self):
+        with patch.object(self.steps.shutil, "rmtree", side_effect=OSError("backup cleanup failed")):
+            self.steps.configure_privilege_broker(self.config)
+
+        self.assertTrue(all(state["ActiveState"] == "active" for state in self.states.values()))
+        self.assertFalse((self.units / ".basaltwater-privilege-operation.json").exists())
+        self.assertEqual(len(list(self.units.glob(".basaltwater-privilege-*/previous.json"))), 1)
+
     def test_first_install_interruption_removes_partial_credentials_and_units(self):
         self.directory.rmdir()
         write_json = self.steps.write_json_atomic

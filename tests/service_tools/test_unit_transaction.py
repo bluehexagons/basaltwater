@@ -684,6 +684,42 @@ class TestUnitRemoval(unittest.TestCase):
         result = json.loads((self.root / ".basaltwater-unit-operation.json.last.json").read_text())
         self.assertEqual(result["outcome"], "rolled_back")
 
+    def test_removal_and_rollback_handle_persistent_and_runtime_enablement(self):
+        self.previous["demo.timer"] = ("active", "enabled")
+        self.states["demo.timer"] = ["active", "enabled"]
+        runtime_enabled = True
+        marker = self.root / ".basaltwater-unit-operation.json"
+
+        def command(args, **kwargs):
+            nonlocal runtime_enabled
+            result = self.run_command(args, **kwargs)
+            if args[:3] == ["systemctl", "show", "demo.timer"] and runtime_enabled:
+                # systemd only reports runtime links once persistent links are gone.
+                result.stdout = result.stdout.replace("UnitFileState=disabled", "UnitFileState=enabled-runtime")
+            elif args == ["systemctl", "disable", "--runtime", "demo.timer"]:
+                context = json.loads(marker.read_text())["context"]
+                self.assertEqual(context["also_runtime_enabled"], ["demo.timer"])
+                runtime_enabled = False
+            elif args == ["systemctl", "enable", "--runtime", "demo.timer"]:
+                self.states["demo.timer"][1] = "enabled"
+                runtime_enabled = True
+            return result
+
+        def prepare():
+            self.assertFalse(runtime_enabled)
+            self.assertEqual(self.states["demo.timer"], ["inactive", "disabled"])
+            raise OSError("preparation failed")
+
+        with patch.object(units, "run", side_effect=command):
+            with self.assertRaisesRegex(OSError, "preparation failed"):
+                self.remove(prepare=prepare)
+            self.assert_restored()
+            self.assertTrue(runtime_enabled)
+            self.remove()
+
+        self.assertFalse(runtime_enabled)
+        self.assertTrue(all(not (self.root / name).exists() for name in self.names))
+
     def test_not_found_active_service_stops_before_removal_preparation(self):
         original = self.run_command
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import grp
+from collections.abc import Callable
 from contextlib import contextmanager
 import json
 import os
@@ -28,7 +29,7 @@ from lib.privilege_setup import approval_origin, broker_enabled, integrated_appr
 from lib.remote_utils import is_dry_run, is_service_active, run
 from lib.setup_directories import directory_fd
 from lib.software_requests import SOFTWARE_PROFILES
-from lib.unit_transaction import inspect_unit_state, snapshot_unit_file
+from lib.unit_transaction import disable_unit_links, inspect_unit_state, snapshot_unit_file
 from lib.validators import validate_username
 
 MARKER = "# Managed by basaltwater privilege broker"
@@ -142,20 +143,22 @@ WantedBy=multi-user.target
     }
 
 
-def _stop() -> None:
+def _stop(before_runtime_disable: Callable[[str], None]) -> None:
     # A missing fragment does not mean the manager unloaded the running unit
     # (including its LoadCredential copies). Inspect both names regardless.
     _check_managed_fragments()
     states = {name: inspect_unit_state(name + ".service") for name in (WEB, BROKER)}
     for name in (WEB, BROKER):
-        path = f"{UNIT_ROOT}/{name}.service"
+        unit = name + ".service"
+        path = f"{UNIT_ROOT}/{unit}"
         state = states[name]
         if state["LoadState"] != "not-found" or state["ActiveState"] != "inactive":
-            run(["systemctl", "stop", name + ".service"])
+            run(["systemctl", "stop", unit])
         if os.path.lexists(path) or state["UnitFileState"] in {"enabled", "enabled-runtime"}:
-            flags = ["--runtime"] if state["UnitFileState"] == "enabled-runtime" else []
-            run(["systemctl", "disable", *flags, name + ".service"])
-        actual = inspect_unit_state(name + ".service")
+            actual = disable_unit_links(unit, state["UnitFileState"],
+                                        before_runtime_disable=lambda: before_runtime_disable(name))
+        else:
+            actual = inspect_unit_state(unit)
         if actual["ActiveState"] != "inactive" or actual["UnitFileState"] in {"enabled", "enabled-runtime"}:
             raise RuntimeError("Privilege approval service did not stop and disable: " + name)
 
@@ -217,8 +220,21 @@ def _broker_transaction():
             directories = _snapshot_configuration_directories()
             states = {name: inspect_unit_state(name + ".service") for name in (BROKER, WEB)}
             backup_dir = tempfile.mkdtemp(prefix=".basaltwater-privilege-", dir=UNIT_ROOT)
-            store.transition(record.operation_id, "snapshotting", context={"backup_dir": backup_dir})
+            context = {"backup_dir": backup_dir}
+            store.transition(record.operation_id, "snapshotting", context=context)
             write_json_atomic(backup_dir + "/previous.json", dict(files=files, directories=directories, states=states), mode=0o600)
+
+            def record_runtime_enablement(name: str) -> None:
+                unit = name + ".service"
+                also_runtime_enabled = context.get("also_runtime_enabled", [])
+                if states[name]["UnitFileState"] == "enabled" and unit not in also_runtime_enabled:
+                    updated = [*also_runtime_enabled, unit]
+                    store.transition(record.operation_id, "disabling-runtime-links",
+                                     context={**context, "also_runtime_enabled": updated})
+                    context["also_runtime_enabled"] = updated
+
+            def stop() -> None:
+                _stop(record_runtime_enablement)
 
             def begin_changes(units=None):
                 nonlocal modified, directories
@@ -236,6 +252,7 @@ def _broker_transaction():
                 write_json_atomic(backup_dir + "/previous.json", dict(files=files, directories=directories, states=states), mode=0o600)
                 store.transition(record.operation_id, "replacing")
                 modified = True
+                return stop
 
             yield begin_changes
             store.complete(record.operation_id)
@@ -255,7 +272,7 @@ def _broker_transaction():
                 attempt(lambda: store.transition(record.operation_id, "rolling-back"))
                 # Never publish credentials or restart the old group unless
                 # every new process is observed quiescent first.
-                if attempt(_stop):
+                if attempt(stop):
                     for path, previous in files.items():
                         if previous is None:
                             attempt(lambda path=path: remove_file_durable(path))
@@ -280,6 +297,8 @@ def _broker_transaction():
                             if previous["UnitFileState"] in {"enabled", "enabled-runtime"}:
                                 flags = ["--runtime"] if previous["UnitFileState"] == "enabled-runtime" else []
                                 attempt(lambda name=name, flags=flags: run(["systemctl", "enable", *flags, name + ".service"]))
+                            if name + ".service" in context.get("also_runtime_enabled", []):
+                                attempt(lambda name=name: run(["systemctl", "enable", "--runtime", name + ".service"]))
                             if previous["ActiveState"] == "active":
                                 attempt(lambda name=name: run(["systemctl", "restart", name + ".service"]))
                         for name, previous in states.items():
@@ -304,7 +323,7 @@ def _broker_transaction():
                             attempt(ready)
             if errors:
                 store.transition(record.operation_id, "rollback-failed", status="recovery_required",
-                                 context={"backup_dir": backup_dir, "errors": errors})
+                                 context={**context, "errors": errors})
                 raise BrokerRecoveryError(f"Privilege broker recovery required; inspect {store.path} and {backup_dir}") from None
             store.complete(record.operation_id, outcome="rolled_back" if modified else "failed")
             resolved = True
@@ -312,7 +331,10 @@ def _broker_transaction():
     finally:
         store.close()
         if backup_dir and resolved:
-            shutil.rmtree(backup_dir)
+            try:
+                shutil.rmtree(backup_dir)
+            except OSError as exc:
+                print(f"  ⚠ Could not remove privilege broker backup {backup_dir} ({exc})")
 
 
 def _wait_ready(origin: str, *, panel: bool = False) -> None:
@@ -382,8 +404,8 @@ def configure_privilege_broker(config) -> None:
 
 def _configure_privilege_broker(config, begin_changes) -> None:
     if not broker_enabled(config):
-        begin_changes()
-        _stop()
+        stop = begin_changes()
+        stop()
         for path in (f"{UNIT_ROOT}/{WEB}.service", f"{UNIT_ROOT}/{BROKER}.service", POLKIT_PATH):
             if os.path.lexists(path):
                 protected_path(path)
@@ -396,7 +418,7 @@ def _configure_privilege_broker(config, begin_changes) -> None:
                 protected_path(path)
                 remove_file_durable(path)
         run(["systemctl", "daemon-reload"])
-        _stop()
+        stop()
         return
     standalone = config.privilege_broker_port is not None
     if standalone and not is_vm():
@@ -474,8 +496,8 @@ def _configure_privilege_broker(config, begin_changes) -> None:
     units = render_units(panel_origin=approval_origin(config) if integrated_approvals(config) else None,
                          standalone=standalone, standalone_origin=privilege_broker_origin(config) if standalone else None,
                          username=config.username, panel_origins=panel_origins)
-    begin_changes(units)
-    _stop()
+    stop = begin_changes(units)
+    stop()
     for directory in _configuration_directories():
         if not os.path.lexists(directory):
             protected_path(os.path.dirname(directory), directory=True)

@@ -70,6 +70,10 @@ units before preparation, and disables enabled units even if they are unloaded.
 Callers remain responsible for active units whose managed files are missing,
 because grouped removal skips missing files.
 
+When persistent enablement hides runtime links, grouped unit deactivation and
+privilege broker setup record those links in their operation marker before
+removing them. Rollback restores enablement in both scopes.
+
 Manual teardown can hold `unit_ownership(unit_dir)` across preflight, service
 stops and file/data cleanup. Entry acquires the shared unit lock and refuses an
 unfinished, corrupt or unreadable operation marker before yielding. Pass the
