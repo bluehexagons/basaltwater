@@ -305,7 +305,7 @@ def enabled_nginx_hostnames() -> set[str]:
     return names
 
 
-def generate_config_yml(tunnel: JSONDict, sites: list[StrDict]) -> str:
+def generate_config_yml(tunnel: JSONDict, sites: list[StrDict], *, post_quantum: bool = False) -> str:
     """Generate cloudflared config.yml content."""
     tunnel_id = tunnel.get('id')
     credentials_file = tunnel.get('credentials_file')
@@ -317,9 +317,10 @@ def generate_config_yml(tunnel: JSONDict, sites: list[StrDict]) -> str:
     config_lines = [
         f"tunnel: {json.dumps(tunnel_id)}",
         f"credentials-file: {json.dumps(credentials_file)}",
-        "",
-        "ingress:"
     ]
+    if post_quantum:
+        config_lines.extend(["protocol: quic", "post-quantum: true"])
+    config_lines.extend(["", "ingress:"])
 
     for site in sites:
         hostname = site.get('hostname')
@@ -342,15 +343,19 @@ def save_state(
     tunnel: JSONDict, sites: list[StrDict], *, pending_activation: bool = False,
     allow_direct: bool = False, access_sources: list[str] | None = None,
     managed_hostnames: list[str] | None = None, hostnames: list[str] | None = None,
+    post_quantum: bool = False,
 ):
     """Save tunnel state for future runs."""
     if not isinstance(allow_direct, bool):
         raise ValueError("Cloudflare direct access must be a boolean")
+    if not isinstance(post_quantum, bool):
+        raise ValueError("Cloudflare post-quantum transport policy must be a boolean")
     state: JSONDict = {
         'tunnel': tunnel,
         'sites': sites,
         'allow_direct': allow_direct,
         'access_sources': normalize_access_sources(access_sources),
+        'post_quantum': post_quantum,
     }
     if pending_activation:
         state['pending_activation'] = True
@@ -380,6 +385,8 @@ def load_state() -> Optional[dict[str, Any]]:
         raise ValueError("Cloudflare tunnel state has an invalid pending_activation flag")
     if not isinstance(state.get('allow_direct', False), bool):
         raise ValueError("Cloudflare tunnel state has an invalid allow_direct flag")
+    if not isinstance(state.get('post_quantum', False), bool):
+        raise ValueError("Cloudflare tunnel state has an invalid post_quantum flag")
     if 'access_sources' in state and not isinstance(state['access_sources'], list):
         raise ValueError("Cloudflare tunnel state has an invalid access_sources list")
     normalize_access_sources(state.get('access_sources', []))
@@ -632,13 +639,18 @@ def main(
     interactive: bool = True, auto_update: bool = False, tunnel_name: Optional[str] = None,
     *, allow_direct: bool | None = None, access_sources: list[str] | None = None,
     managed_hostnames: list[str] | None = None, hostnames: list[str] | None = None,
-    preserve_managed_hostnames: bool = False,
+    preserve_managed_hostnames: bool = False, post_quantum: bool | None = None,
 ) -> bool:
     """Create or refresh a tunnel using only operator-selected origin hostnames."""
     check_root()
     state = load_state()
     if not state and not interactive:
         return False
+    old_post_quantum = (state or {}).get("post_quantum", False)
+    if post_quantum is None:
+        post_quantum = old_post_quantum
+    if not isinstance(post_quantum, bool):
+        raise ValueError("Cloudflare post-quantum transport policy must be a boolean")
     required = set(_normalize_hostnames(managed_hostnames)) if managed_hostnames is not None else set()
     if preserve_managed_hostnames and state is not None and "managed_hostnames" in state:
         managed_hostnames = [*state["managed_hostnames"], *(managed_hostnames or [])]
@@ -721,27 +733,35 @@ def main(
             break
         tunnel = create_tunnel(chosen_name)
         # A failed first run must be able to resume the already created tunnel.
-        save_state(tunnel, [], pending_activation=True, **selection, **policy)
+        save_state(tunnel, [], pending_activation=True, post_quantum=post_quantum, **selection, **policy)
 
     if interactive and not auto_update:
         show_tunnel_info(tunnel, sites)
+        if post_quantum:
+            print("Edge transport requires post-quantum QUIC (outbound UDP port 7844).")
         if setup_input("Apply these routes and start the tunnel service? (y/n): ").strip().lower() != "y":
             return False
 
     config_file = f"{CONFIG_DIR}/config.yml"
-    config_content = generate_config_yml(tunnel, sites)
+    config_content = generate_config_yml(tunnel, sites, post_quantum=post_quantum)
     old_sites = state["sites"] if state else []
     config_needs_update = (
         not state or state.get("pending_activation", False)
-        or old_sites != sites or not _config_is_current(config_file, config_content)
+        or old_post_quantum != post_quantum or old_sites != sites
+        or not _config_is_current(config_file, config_content)
     )
     if config_needs_update:
         if state:
-            # Record the route activation obligation with the last applied
-            # firewall policy. New firewall settings commit only after activation.
-            save_state(tunnel, old_sites, pending_activation=True, **selection, **old_policy)
+            # Retry the selected routes and transport with the last applied
+            # firewall policy until activation succeeds.
+            save_state(
+                tunnel, old_sites, pending_activation=True, post_quantum=post_quantum,
+                **selection, **old_policy,
+            )
         _write_config_file(config_file, config_content)
     if not install_and_start_service(restart=config_needs_update):
+        if post_quantum:
+            print("  ⚠ Post-quantum tunnel mode requires outbound QUIC on UDP port 7844.")
         if interactive:
             raise RuntimeError("cloudflared did not become active; the origin firewall policy was retained")
         return False
@@ -749,7 +769,7 @@ def main(
     if config_needs_update or any(
         state.get(key) != value for key, value in (selection | policy).items()
     ):
-        save_state(tunnel, sites, **selection, **policy)
+        save_state(tunnel, sites, post_quantum=post_quantum, **selection, **policy)
     if interactive:
         print("\nTunnel active. Configure DNS in Cloudflare for the selected hostnames.")
     return True
@@ -767,6 +787,8 @@ if __name__ == "__main__":
                        help='Suggested tunnel name for initial creation')
     parser.add_argument('--allow-direct', action=argparse.BooleanOptionalAction, default=None,
                         help='Allow unrestricted direct HTTP/HTTPS alongside the tunnel; otherwise preserve saved policy')
+    parser.add_argument('--post-quantum', action=argparse.BooleanOptionalAction, default=None,
+                        help='Require post-quantum QUIC to Cloudflare; --no-post-quantum restores automatic transport')
     source_group = parser.add_mutually_exclusive_group()
     source_group.add_argument('--access-source', dest='access_sources', action='append',
                               help='Allow direct HTTP/HTTPS from this IP/CIDR; repeat to replace saved web sources')
@@ -800,6 +822,7 @@ if __name__ == "__main__":
                 allow_direct=args.allow_direct, access_sources=args.access_sources,
                 managed_hostnames=args.managed_hostnames, hostnames=args.hostnames,
                 preserve_managed_hostnames=args.preserve_managed_hostnames,
+                post_quantum=args.post_quantum,
             )
         sys.exit(0 if success else 1)
     except KeyboardInterrupt:

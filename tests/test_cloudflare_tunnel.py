@@ -31,6 +31,7 @@ class TestCloudflareTunnelState(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Cloudflare Tunnel Setup", result.stdout)
+        self.assertIn("--post-quantum | --no-post-quantum", result.stdout)
 
     def test_missing_state_returns_none(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -110,6 +111,7 @@ class TestCloudflareTunnelState(unittest.TestCase):
                 },
                 "missing its sites list",
             ),
+            ({"post_quantum": "false"}, "invalid post_quantum flag"),
             (
                 {
                     "tunnel": {
@@ -621,6 +623,46 @@ class TestCloudflareTunnelRefresh(unittest.TestCase):
                 self.assertTrue(tunnel_setup.main(interactive=False))
                 self.assertNotIn("pending_activation", tunnel_setup.load_state())
                 self.assertEqual(ensure_service.call_args_list, [call(restart=True), call(restart=True)])
+
+    def test_post_quantum_policy_survives_failed_activation_and_refresh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            credentials = os.path.join(tmp, "tunnel.json")
+            with open(credentials, "w", encoding="utf-8") as handle:
+                handle.write("{}")
+            config_path = os.path.join(tmp, "config.yml")
+            tunnel = {"name": "example", "id": "id", "credentials_file": credentials}
+            sites = [{"hostname": "example.com", "service": "http://localhost:80"}]
+            validated = SimpleNamespace(returncode=0, stdout="", stderr="")
+            with patch.object(tunnel_setup, "STATE_FILE", os.path.join(tmp, "state.json")), \
+                    patch.object(tunnel_setup, "CONFIG_DIR", tmp), \
+                    patch.object(tunnel_setup, "check_root"), \
+                    patch.object(tunnel_setup, "install_cloudflared"), \
+                    patch.object(tunnel_setup, "enabled_nginx_hostnames", return_value={"example.com"}), \
+                    patch.object(tunnel_setup, "run_command", return_value=validated), \
+                    patch.object(tunnel_setup, "install_and_start_service", side_effect=[False, True, True, True]) as service, \
+                    patch.object(tunnel_setup, "_configure_firewall") as firewall:
+                tunnel_setup.save_state(tunnel, sites, hostnames=["example.com"])
+                self.assertFalse(tunnel_setup.main(interactive=False, post_quantum=True))
+                saved = tunnel_setup.load_state()
+                self.assertTrue(saved["post_quantum"])
+                self.assertTrue(saved["pending_activation"])
+                firewall.assert_not_called()
+
+                self.assertTrue(tunnel_setup.main(interactive=False))
+                self.assertNotIn("pending_activation", tunnel_setup.load_state())
+                self.assertTrue(tunnel_setup.main(interactive=False))
+                with open(config_path, encoding="utf-8") as handle:
+                    self.assertIn("\nprotocol: quic\npost-quantum: true\n", handle.read())
+                self.assertTrue(tunnel_setup.load_state()["post_quantum"])
+
+                self.assertTrue(tunnel_setup.main(interactive=False, post_quantum=False))
+                self.assertFalse(tunnel_setup.load_state()["post_quantum"])
+                with open(config_path, encoding="utf-8") as handle:
+                    self.assertEqual(handle.read(), tunnel_setup.generate_config_yml(tunnel, sites))
+                self.assertEqual(
+                    service.call_args_list,
+                    [call(restart=True), call(restart=True), call(restart=False), call(restart=True)],
+                )
 
     def test_missing_credentials_fail_before_config_or_service_mutation(self):
         state = {

@@ -218,6 +218,32 @@ configured in the Cloudflare account. The generated ingress uses
 generated `/etc/cloudflared/README.md` for manual configuration steps and
 [Cloudflare's DNS instructions](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/dns/).
 
+## Require post-quantum tunnel transport
+
+On a managed tunnel host with working outbound UDP port 7844, require hybrid
+post-quantum key exchange for the connector's QUIC connections to Cloudflare:
+
+```bash
+sudo setup-cloudflare-tunnel --non-interactive --post-quantum
+```
+
+The helper writes `protocol: quic` and `post-quantum: true`, restarts the
+connector, and checks service readiness. Strict mode disables classical key
+exchange and HTTP/2 fallback on this connection. Setup and refresh preserve
+the selection. If startup fails, they retain the selected transport for retry
+and defer origin firewall changes. Check the cloudflared journal and UDP
+reachability, or explicitly restore automatic transport:
+
+```bash
+sudo setup-cloudflare-tunnel --non-interactive --no-post-quantum
+```
+
+The setting covers the connector-to-edge connection. Check each replica if
+the tunnel uses multiple connectors. On a customized service, check for unit
+arguments or environment settings that override `protocol` or `post-quantum`.
+Verify the [browser-facing TLS key exchange](client-ca-trust.md#check-hybrid-tls-key-exchange)
+separately. [Cloudflare tunnel run parameters](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/run-parameters/#post-quantum)
+
 ## Verify public routes after setup
 
 Choose a static entry page or the application's documented service health path.

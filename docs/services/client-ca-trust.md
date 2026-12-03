@@ -168,11 +168,10 @@ error. Fully restart the client after installation. Obtain first-enrollment
 instructions and the expected hash through a trusted channel; do not trust
 a script or checksum from a page opened past a certificate warning.
 
-Use `--notification-strict-https` to verify the certificate chain and hostname
-for webhook delivery. For a private CA, independently verify its fingerprint
-and install the CA in the sender's trust store, or pass its absolute PEM path
-with `--notification-ca-file` to enable verification with that additional CA
-for webhook delivery. [Notification delivery](notifications.md)
+Webhook delivery verifies the certificate chain and hostname by default.
+For a private CA, independently verify its fingerprint and install the CA in
+the sender's trust store, or pass its absolute PEM path with
+`--notification-ca-file` to add it for webhook delivery. [Notification delivery](notifications.md)
 
 Compare the downloaded file with the `SHA-256` value printed on the VM. On
 Linux:
@@ -387,3 +386,26 @@ Certification Authorities** on Windows, remove the imported authority or its
 managed policy on ChromeOS, disable full trust and remove its profile on
 iPhone/iPad, or remove it from **Trusted credentials > User** on Android.
 Restart affected applications after removal.
+
+## Check hybrid TLS key exchange
+
+Use OpenSSL 3.5 or newer to test a TLS endpoint with certificate and hostname
+verification and require the X25519 plus ML-KEM-768 hybrid group:
+
+```bash
+openssl s_client -connect app.example.com:443 -servername app.example.com \
+  -verify_hostname app.example.com -verify_return_error -tls1_3 \
+  -groups X25519MLKEM768 -brief </dev/null
+```
+
+Check for `Verification: OK` and `Negotiated TLS1.3 group: X25519MLKEM768`.
+Omit `-groups X25519MLKEM768` to see what this client negotiates with its
+normal group list. The group describes key exchange. The peer certificate and
+signature report describe authentication separately.
+[OpenSSL client options](https://docs.openssl.org/3.5/man1/openssl-s_client/)
+
+For a direct origin or internal gateway, change `-connect` to the origin
+address and port. Keep SNI and hostname verification pointed at the name on
+the certificate. For an IP-only certificate, use `-verify_ip` with its IP in
+place of `-verify_hostname` and omit `-servername`. If the CA is private,
+add `-CAfile /path/to/verified-ca.pem` with the verified public CA.
