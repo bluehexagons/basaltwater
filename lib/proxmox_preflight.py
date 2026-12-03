@@ -8,6 +8,7 @@ import shutil
 from urllib.parse import urlsplit
 
 from lib.apt_sources import inspect_apt_sources
+from lib.proxmox_ha import HA_STATUS_COMMAND, parse_ha_maintenance
 from lib.proxmox_maintenance import ProxmoxMaintenanceReport, collect_local_maintenance_report
 from lib.remote_utils import read_os_release, run
 from lib.validation import validate_filesystem_path
@@ -18,6 +19,7 @@ SUPPORTED_DEBIAN_CODENAME = "trixie"
 PROXMOX_PACKAGE_POLICY_COMMAND = (
     "LC_ALL=C apt-cache -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= policy pve-manager"
 )
+PROXMOX_QUORUM_COMMAND = "LC_ALL=C pvecm status"
 
 
 def is_proxmox_host() -> bool:
@@ -147,11 +149,26 @@ def check_proxmox_package_state() -> None:
         raise RuntimeError("Held Proxmox packages require review: " + ", ".join(held_core))
 
 
+def require_proxmox_reboot_quorum(status: str) -> None:
+    """Require enough current votes to take the reporting node offline."""
+    if not re.search(r"^Quorate:[ \t]+Yes[ \t]*$", status, re.M):
+        raise RuntimeError("Proxmox cluster is no longer confirmed quorate")
+    total = re.search(r"^Total votes:[ \t]+(\d+)[ \t]*$", status, re.M)
+    quorum = re.search(r"^Quorum:[ \t]+(\d+)[ \t]*$", status, re.M)
+    local = re.findall(r"^[ \t]*0x[0-9a-fA-F]+[ \t]+(\d+)[ \t]+.* \(local\)[ \t]*$", status, re.M)
+    if not total or not quorum or len(local) != 1 or int(quorum[1]) < 1:
+        raise RuntimeError("Could not confirm Proxmox reboot quorum from pvecm status")
+    if int(total[1]) - int(local[0]) < int(quorum[1]):
+        raise RuntimeError("Rebooting this Proxmox node would leave too few votes for quorum")
+
+
 def check_proxmox_update_safety(
     *, require_evacuated: bool = False, allow_inactive_storage: bool = False,
+    allow_drained_ha: bool = False,
 ) -> ProxmoxMaintenanceReport:
     """Gate node maintenance and return its audit without coordinating other nodes."""
-    if _read_config("/etc/pve/ha/resources.cfg").strip():
+    has_ha = bool(_read_config("/etc/pve/ha/resources.cfg").strip())
+    if has_ha and not allow_drained_ha:
         raise RuntimeError("HA resources require operator-managed Proxmox maintenance")
     storage = _read_config("/etc/pve/storage.cfg", required=True)
     if re.search(r"^\s*(rbd|cephfs)\s*:", storage, re.MULTILINE) or any(
@@ -165,6 +182,12 @@ def check_proxmox_update_safety(
     )
     if not report.healthy:
         raise RuntimeError("Proxmox maintenance checks failed: " + "; ".join(report.errors))
-    if require_evacuated and not report.reboot_safe:
+    if (require_evacuated or has_ha) and not report.reboot_safe:
         raise RuntimeError("Proxmox reboot blocked: " + "; ".join(report.reboot_blockers()))
+    if has_ha:
+        native = run(HA_STATUS_COMMAND, check=False, capture_output=True, timeout=30)
+        if native.returncode != 0 or not report.node_name or not parse_ha_maintenance(
+            native.stdout or "", report.node_name,
+        ).drained:
+            raise RuntimeError("Proxmox HA maintenance has not evacuated this node")
     return report

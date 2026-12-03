@@ -105,7 +105,7 @@ def upgrade_proxmox_packages(config: SetupConfig) -> None:
 
     check_proxmox_installation()
     check_proxmox_upgrade_candidate()
-    report = check_proxmox_update_safety(allow_inactive_storage=True)
+    report = check_proxmox_update_safety(allow_inactive_storage=True, allow_drained_ha=True)
     for warning in report.warnings:
         print(f"  ⚠ {warning}")
     if not can_modify_kernel():
@@ -123,7 +123,7 @@ def upgrade_proxmox_packages(config: SetupConfig) -> None:
         raise RuntimeError("Proxmox package upgrade failed: " + detail[-2000:])
     check_proxmox_installation()
     check_proxmox_upgrade_candidate(require_current=True)
-    report = check_proxmox_update_safety(allow_inactive_storage=True)
+    report = check_proxmox_update_safety(allow_inactive_storage=True, allow_drained_ha=True)
     for warning in report.warnings:
         print(f"  ⚠ {warning}")
     print("  ✓ Proxmox packages upgraded and node health verified")

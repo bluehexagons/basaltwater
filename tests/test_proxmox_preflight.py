@@ -343,7 +343,9 @@ class TestSetupUpgrade(unittest.TestCase):
         upgrade_proxmox_packages(self.config)
         self.assertEqual(events, ["health", "hook", "upgrade", "health"])
         self.assertEqual(self.installation.call_count, 2)
-        self.assertEqual(self.health.call_args_list, [call(allow_inactive_storage=True)] * 2)
+        self.assertEqual(
+            self.health.call_args_list, [call(allow_inactive_storage=True, allow_drained_ha=True)] * 2,
+        )
 
     def test_upgrade_is_in_the_profile_before_version_dependent_configuration(self) -> None:
         from plugins.proxmox import build_server_proxmox_steps
@@ -385,7 +387,7 @@ class TestSetupUpgrade(unittest.TestCase):
             upgrade_proxmox_packages(self.config)
         self.assertEqual(self.installation.call_count, 1)
         self.candidate.assert_called_once_with()
-        self.health.assert_called_once_with(allow_inactive_storage=True)
+        self.health.assert_called_once_with(allow_inactive_storage=True, allow_drained_ha=True)
 
     def test_stale_manager_and_failed_post_upgrade_health_cannot_report_success(self) -> None:
         self.candidate.side_effect = [None, RuntimeError("did not reach its APT candidate")]

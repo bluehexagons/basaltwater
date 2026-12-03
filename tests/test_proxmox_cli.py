@@ -222,6 +222,7 @@ class TestProxmoxCliHosts(_CliFixture):
             dry_run=False,
             reboot_timeout=180,
             resume=False,
+            ha_maintenance=False,
         )
 
 

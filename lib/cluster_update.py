@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import secrets
 import shlex
 import subprocess
@@ -18,9 +17,13 @@ from lib.cache import load_setup_command
 from lib.config import SetupConfig
 from lib.debian_rolling_update import DEBIAN_RELEASES, DEBIAN_UPDATE_BLOCKED, debian_update_command
 from lib.operation_state import OperationStateStore
+from lib.proxmox_ha import HA_STATUS_COMMAND, HAMaintenanceState, parse_ha_maintenance
 from lib.proxmox_hosts import ProxmoxHost
 from lib.proxmox_maintenance import ProxmoxMaintenanceReport, collect_maintenance_report
-from lib.proxmox_preflight import PROXMOX_PACKAGE_POLICY_COMMAND, parse_proxmox_package_policy
+from lib.proxmox_preflight import (
+    PROXMOX_PACKAGE_POLICY_COMMAND, PROXMOX_QUORUM_COMMAND, parse_proxmox_package_policy,
+    require_proxmox_reboot_quorum,
+)
 from lib.remote_utils import run
 from lib.setup_common import prepare_validated_runtime_config
 from lib.setup_reboot import _REMOTE_HOST_RESTART, _validated_boot_id
@@ -31,6 +34,7 @@ from lib.workspace import get_workspace_dir, set_workspace_dir
 _LOCALHOSTS = {"localhost", "127.0.0.1", "::1"}
 _SSH_POLL_INTERVAL = 5
 _DEBIAN_INSTALL_TIMEOUT = 3600
+_HA_WAIT_TIMEOUT = 1800
 # Wait for systemd's initial transaction before looking for a new boot ID.
 # The role-specific audit checks health separately, including degraded states.
 _BOOT_ID_COMMAND = "systemctl is-system-running --wait >/dev/null; cat /proc/sys/kernel/random/boot_id"
@@ -62,6 +66,7 @@ class _UpdateTarget:
     config: SetupConfig
     fingerprint: str
     debian_codename: str | None
+    ha_node: str | None = None
 
 
 def _ssh_result(
@@ -170,8 +175,8 @@ print(json.dumps({'ha': any(line.strip() and not line.lstrip().startswith('#') f
 """
 
 
-def _rolling_policy(config: SetupConfig) -> None:
-    """Reject topologies requiring operator-owned HA/Ceph maintenance."""
+def _rolling_policy(config: SetupConfig, *, allow_ha: bool = False) -> bool:
+    """Detect HA and reject topologies outside the selected workflow."""
     result = _ssh_result(config, "python3 -c " + shlex.quote(_POLICY_PROBE))
     if result.returncode != 0:
         raise RuntimeError("Could not establish HA/Ceph maintenance policy")
@@ -181,38 +186,118 @@ def _rolling_policy(config: SetupConfig) -> None:
         raise RuntimeError("Invalid HA/Ceph policy probe") from exc
     if not isinstance(policy, dict) or set(policy) != {"ha", "ceph"} or any(type(value) is not bool for value in policy.values()):
         raise RuntimeError("Invalid HA/Ceph policy probe")
-    if policy["ha"] or policy["ceph"]:
-        raise RuntimeError("HA/Ceph requires operator-managed maintenance; rolling-update does not evacuate or manage HA/Ceph")
+    if policy["ceph"]:
+        raise RuntimeError("Ceph requires operator-managed maintenance")
+    if policy["ha"] and not allow_ha:
+        raise RuntimeError("HA requires explicit --ha-maintenance or operator-managed maintenance")
+    return policy["ha"]
 
 
-def _preflight(target: str, config: SetupConfig, *, evacuated: bool = True) -> ProxmoxMaintenanceReport:
+def _preflight(
+    target: str, config: SetupConfig, *, evacuated: bool = True, ha_mode: bool = False,
+) -> ProxmoxMaintenanceReport:
     report = _maintenance_report(target, config)
     if not report.healthy:
         raise RuntimeError("Maintenance preflight failed: " + _maintenance_errors(report))
     if evacuated and not report.reboot_safe:
         raise RuntimeError("Evacuate or shut down guests before updating: " + "; ".join(report.reboot_blockers()))
-    _rolling_policy(config)
-    if evacuated and report.clustered:
-        result = _ssh_result(config, "LC_ALL=C pvecm status")
+    if ha_mode:
+        if not report.clustered or not _rolling_policy(config, allow_ha=True):
+            raise RuntimeError("Proxmox HA topology changed during maintenance")
+    else:
+        _rolling_policy(config)
+    if (evacuated or ha_mode) and report.clustered:
+        result = _ssh_result(config, PROXMOX_QUORUM_COMMAND)
         if result.returncode:
             raise _command_error(result, "Could not confirm Proxmox reboot quorum")
-        status = result.stdout or ""
-        if not re.search(r"^Quorate:[ \t]+Yes[ \t]*$", status, re.M):
-            raise RuntimeError("Proxmox cluster is no longer confirmed quorate")
-        total = re.search(r"^Total votes:[ \t]+(\d+)[ \t]*$", status, re.M)
-        quorum = re.search(r"^Quorum:[ \t]+(\d+)[ \t]*$", status, re.M)
-        local = re.findall(r"^[ \t]*0x[0-9a-fA-F]+[ \t]+(\d+)[ \t]+.* \(local\)[ \t]*$", status, re.M)
-        if not total or not quorum or len(local) != 1 or int(quorum[1]) < 1:
-            raise RuntimeError("Could not confirm Proxmox reboot quorum from pvecm status")
-        if int(total[1]) - int(local[0]) < int(quorum[1]):
-            raise RuntimeError("Rebooting this Proxmox node would leave too few votes for quorum")
+        require_proxmox_reboot_quorum(result.stdout or "")
     return report
 
 
 def _update_health(target: _UpdateTarget, *, evacuated: bool) -> bool:
     if target.debian_codename:
         return _debian_probe(target.config, "health", target.debian_codename)[2]
-    return _preflight(target.name, target.config, evacuated=evacuated).reboot_required is True
+    report = _preflight(
+        target.name, target.config, evacuated=evacuated or target.ha_node is not None,
+        ha_mode=target.ha_node is not None,
+    )
+    if target.ha_node and (report.node_name != target.ha_node
+                           or not _ha_status(target.config, target.ha_node).drained):
+        raise RuntimeError("Native HA drain is no longer verified")
+    return report.reboot_required is True
+
+
+def _ha_status(config: SetupConfig, node: str, *, timeout: float = 30) -> HAMaintenanceState:
+    result = _ssh_result(config, HA_STATUS_COMMAND, timeout=timeout)
+    if result.returncode:
+        raise _command_error(result, "Could not read native HA status")
+    return parse_ha_maintenance(result.stdout or "", node)
+
+
+def _ha_request(target: _UpdateTarget, action: str) -> None:
+    command = shlex.join(["ha-manager", "crm-command", "node-maintenance", action, target.ha_node])
+    result = _ssh_result(target.config, command, timeout=30)
+    if result.returncode:
+        raise _command_error(result, f"Native HA maintenance {action} request failed")
+
+
+def _wait_for_ha(target: _UpdateTarget, *, drained: bool, timeout: int = _HA_WAIT_TIMEOUT) -> None:
+    deadline = time.monotonic() + timeout
+    last_error = None
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            state = _ha_status(target.config, target.ha_node, timeout=min(30, remaining))
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            last_error = exc
+        else:
+            reached = state.drained if drained else state.available
+            if reached:
+                return
+            last_error = None
+        time.sleep(min(_SSH_POLL_INTERVAL, max(0, deadline - time.monotonic())))
+    transition = "evacuation" if drained else "return to scheduling"
+    detail = f": {last_error}" if last_error else ""
+    raise RuntimeError(f"Timed out waiting for Proxmox HA to confirm {transition}{detail}")
+
+
+def _require_ha_start(report: ProxmoxMaintenanceReport, state: HAMaintenanceState) -> None:
+    if report.node_name != state.node or not state.available:
+        raise RuntimeError("Node is already in HA maintenance or transitioning")
+    running = {f"{'vm' if guest.guest_type == 'vm' else 'ct'}:{guest.vmid}"
+               for guest in report.running_guests}
+    if running - state.local_services:
+        raise RuntimeError("Shut down or evacuate non-HA guests before entering HA maintenance")
+
+
+def _begin_ha(target: _UpdateTarget, node: dict, checkpoint) -> None:
+    stage = node.get("ha_phase")
+    if stage is None:
+        report = _preflight(target.name, target.config, evacuated=False, ha_mode=True)
+        _require_ha_start(report, _ha_status(target.config, target.ha_node))
+        node["ha_phase"] = "enabling"
+        checkpoint()
+        print(f"  Requesting native HA maintenance for {target.ha_node}", flush=True)
+        _ha_request(target, "enable")
+        node["ha_phase"] = "draining"
+        checkpoint()
+    if node.get("ha_phase") == "draining":
+        _wait_for_ha(target, drained=True)
+        node["ha_phase"] = "drained"
+        checkpoint()
+
+
+def _finish_ha(target: _UpdateTarget, node: dict, checkpoint) -> None:
+    if node["ha_phase"] == "drained":
+        node["ha_phase"] = "disabling"
+        checkpoint()
+        print(f"  Returning {target.ha_node} to native HA scheduling", flush=True)
+        _ha_request(target, "disable")
+        node["ha_phase"] = "releasing"
+        checkpoint()
+    if node["ha_phase"] == "releasing":
+        _wait_for_ha(target, drained=False)
+        node["ha_phase"] = "released"
+        checkpoint()
 
 
 def _read_boot_id(config: SetupConfig, timeout: float) -> str | None:
@@ -220,20 +305,22 @@ def _read_boot_id(config: SetupConfig, timeout: float) -> str | None:
     return _validated_boot_id(result.stdout or "") if result.returncode == 0 else None
 
 
-def _reboot_and_wait(config: SetupConfig, timeout: int) -> None:
+def _reboot_and_wait(config: SetupConfig, timeout: int, *, evacuated_ha: bool = False) -> None:
     deadline = time.monotonic() + timeout
     old_boot_id = _read_boot_id(config, min(15, timeout))
     if old_boot_id is None:
         raise RuntimeError(f"Could not read the boot ID on {config.host} before reboot")
     unit = f"basaltwater-rolling-reboot-{secrets.token_hex(6)}"
-    reboot_command = shlex.join([
+    reboot_command = [
         "/usr/bin/systemd-run", "--quiet", "--unit", unit, "--on-active=2s",
         "/usr/bin/python3", "-IB", "-c", _REMOTE_HOST_RESTART,
-    ])
+    ]
+    if evacuated_ha:
+        reboot_command.append("--evacuated-ha")
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise RuntimeError(f"Reboot deadline expired before requesting restart on {config.host}")
-    requested = _ssh_result(config, reboot_command, connect_timeout=15, timeout=min(30, remaining))
+    requested = _ssh_result(config, shlex.join(reboot_command), connect_timeout=15, timeout=min(30, remaining))
     if requested.returncode:
         raise _command_error(requested, f"{config.host} rejected the reboot request")
     print(f"  Restart scheduled on {config.host} as {unit}.service", flush=True)
@@ -271,7 +358,7 @@ def _print_summary(results: list[ClusterUpdateResult]) -> None:
 def run_cluster_update(
     targets: list[str], *, workspace: Optional[str] = None,
     dry_run: bool = False, reboot_timeout: int = 300, resume: bool = False,
-    include_debian: bool = False,
+    include_debian: bool = False, ha_maintenance: bool = False,
 ) -> int:
     if workspace:
         set_workspace_dir(workspace)
@@ -298,11 +385,24 @@ def run_cluster_update(
             config.dry_run = dry_run
             fingerprint_data = json.dumps(config.to_dict(), sort_keys=True)
             debian_codename = None
+            ha_node = None
             if is_proxmox:
                 prepare_validated_runtime_config(config, workspace)
                 if dry_run:
                     _print_package_preview(target, config)
-                _preflight(target, config, evacuated=not resume)
+                if ha_maintenance and _rolling_policy(config, allow_ha=True):
+                    report = _preflight(target, config, evacuated=False, ha_mode=True)
+                    ha_node = report.node_name
+                    if not ha_node:
+                        raise RuntimeError("Could not identify HA node")
+                    state = _ha_status(config, ha_node)
+                    if not resume:
+                        _require_ha_start(report, state)
+                    if dry_run:
+                        print(f"  Would drain {ha_node} through Proxmox HA before updating")
+                    fingerprint_data += f"\nProxmox HA {ha_node}"
+                else:
+                    _preflight(target, config, evacuated=not resume)
                 if include_debian:
                     command = shlex.join(["/usr/bin/python3", "-IB", "-c", _PROXMOX_RELEASE_CHECK])
                     probe = _ssh_result(config, command, timeout=90)
@@ -316,7 +416,7 @@ def run_cluster_update(
                     print(f"  {target} [{config.host}] Debian {DEBIAN_RELEASES[debian_codename]} ({debian_codename}), "
                           f"{packages} package(s) from cached APT{pending}")
             fingerprint = hashlib.sha256(fingerprint_data.encode()).hexdigest()
-            prepared.append(_UpdateTarget(target, config, fingerprint, debian_codename))
+            prepared.append(_UpdateTarget(target, config, fingerprint, debian_codename, ha_node))
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
             results.append(ClusterUpdateResult(target, config.host if config else None, "failed", str(exc)))
     if len(prepared) != len(targets):
@@ -344,11 +444,20 @@ def run_cluster_update(
             saved = previous.context.get("nodes")
             if not isinstance(saved, list) or len(saved) != len(nodes):
                 raise ValueError("Invalid rolling-update checkpoint")
-            for expected, node in zip(nodes, saved):
+            for target, expected, node in zip(prepared, nodes, saved):
                 if not isinstance(node, dict) or any(node.get(key) != expected[key] for key in ("target", "host", "fingerprint")):
                     raise ValueError("Resume requires the original ordered targets and unchanged saved configurations")
                 if node.get("phase") not in {"pending", "patch-failed", "patched", "rebooted", "complete"}:
                     raise ValueError("Interrupted mutation requires manual recovery before resume; inspect cluster-update.json")
+                stages = {
+                    "pending": {None, "draining", "drained"},
+                    "patch-failed": {"drained"},
+                    "patched": {"drained", "releasing", "released"},
+                    "rebooted": {"drained", "releasing", "released"},
+                    "complete": {"released"},
+                }
+                if node.get("ha_phase") not in (stages[node["phase"]] if target.ha_node else {None}):
+                    raise ValueError("Uncertain HA maintenance transition; inspect native HA state and cluster-update.json")
                 try:
                     result = ClusterUpdateResult(**node["result"])
                 except (TypeError, KeyError) as exc:
@@ -372,6 +481,18 @@ def run_cluster_update(
             if node["phase"] == "complete":
                 continue
             try:
+                if target.ha_node and node.get("ha_phase") in {"releasing", "released"}:
+                    _finish_ha(target, node, checkpoint)
+                    result.status = "updated"
+                    result.details = "Host update and HA release verified"
+                    node["phase"] = "complete"
+                    node["result"] = asdict(result)
+                    checkpoint()
+                    continue
+                if target.ha_node:
+                    _begin_ha(target, node, checkpoint)
+                    if node["phase"] == "rebooted":
+                        _wait_for_ha(target, drained=True, timeout=120)
                 _update_health(target, evacuated=node["phase"] != "rebooted")
                 if node["phase"] in {"pending", "patch-failed"}:
                     node["phase"] = "patching"
@@ -398,15 +519,24 @@ def run_cluster_update(
                         raise RuntimeError("Reboot-required marker remains after reboot")
                     node["phase"] = "rebooting"
                     checkpoint()
-                    _reboot_and_wait(target.config, reboot_timeout)
+                    if target.ha_node:
+                        _reboot_and_wait(target.config, reboot_timeout, evacuated_ha=True)
+                    else:
+                        _reboot_and_wait(target.config, reboot_timeout)
                     result.rebooted = True
                     node["phase"] = "rebooted"
                     node["result"] = asdict(result)
                     checkpoint()
+                    if target.ha_node:
+                        _wait_for_ha(target, drained=True, timeout=120)
                     if _update_health(target, evacuated=False):
                         raise RuntimeError("Reboot-required marker remains after reboot")
+                if target.ha_node:
+                    _finish_ha(target, node, checkpoint)
                 result.status = "updated"
                 result.details = "Rebooted, reconnected, and verified" if result.rebooted else "No reboot required"
+                if target.ha_node:
+                    result.details += ". Native HA scheduling restored"
                 node["phase"] = "complete"
                 node["result"] = asdict(result)
                 checkpoint()

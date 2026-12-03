@@ -159,7 +159,7 @@ basaltw proxmox probe <host>
 basaltw proxmox probe-cluster <address> [--user USER] [--key PATH] [--tag TAG]
 basaltw proxmox join-cluster <host> --via <member> [--link INDEX=IP]... [--join-address HOST] [--timeout SECONDS] [--dry-run] [--yes]
 basaltw proxmox audit <host> [<host> ...] [--json]
-basaltw proxmox rolling-update <target> [<target> ...] [--dry-run] [--resume] [--reboot-timeout SECONDS]
+basaltw proxmox rolling-update <target> [<target> ...] [--dry-run | --resume] [--reboot-timeout SECONDS] [--ha-maintenance]
 basaltw proxmox top <host> [<host> ...]
 basaltw proxmox plan place [options]
 basaltw proxmox plan rebalance [options]
@@ -208,6 +208,7 @@ basaltw vm snapshot list <local-name> [--json]
 basaltw vm snapshot list <host> <id> [--json]
 basaltw vm backup list <local-name> [--json]
 basaltw vm backup list <host> <id> [--json]
+basaltw vm backup audit <target> [<id>] --storage POOL [--max-age-hours HOURS] [--offsite-storage POOL] [--json]
 basaltw vm destroy <local-name> [-y] [--force]
 basaltw vm destroy <host> <id> [-y] [--force]
 ```
@@ -325,6 +326,17 @@ operations](../operations/proxmox.md) for manual recovery. Mutating subcommands
 accept `--dry-run` where supported. A rolling update dry run reports the
 installed `pve-manager` version and the cached APT candidate without refreshing
 package lists, then performs the read-only preflight audits.
+
+`proxmox rolling-update --ha-maintenance` opts in to native HA evacuation and
+return to scheduling on each node of a non-Ceph cluster. Guests outside HA
+must already be stopped or evacuated. Supply the same flag on resume. See
+[HA maintenance and recovery](../operations/proxmox-recovery.md#cluster-and-notifications).
+
+`vm backup audit` checks the newest backup on the selected active storage (24
+hours by default), the native verification record on PBS, and an optional
+matching verified snapshot on a second PBS server. It returns nonzero when
+backup evidence fails the requested checks. See the [backup audit and restore
+drill](../operations/proxmox-placement.md#backup-audit-and-restore-drill).
 
 ### Interactive Shell
 

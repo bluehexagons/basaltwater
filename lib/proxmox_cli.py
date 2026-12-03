@@ -186,6 +186,7 @@ def add_proxmox_subparser(subparsers: argparse._SubParsersAction) -> argparse.Ar
     )
     rolling_update.set_defaults(_handler=_cmd_rolling_update)
     rolling_update.add_argument("--resume", action="store_true", help="Resume inspected checkpoints with the original ordered targets")
+    rolling_update.add_argument("--ha-maintenance", action="store_true", help="Use and verify native HA node maintenance")
 
     ls = sub.add_parser("ls", aliases=["list"], help="List guests on a host")
     ls.add_argument("host", help="Registered host name or address")
@@ -880,6 +881,7 @@ def _cmd_rolling_update(args: argparse.Namespace, workspace: Optional[str]) -> i
         dry_run=args.dry_run,
         reboot_timeout=args.reboot_timeout,
         resume=args.resume,
+        ha_maintenance=args.ha_maintenance,
     )
 
 

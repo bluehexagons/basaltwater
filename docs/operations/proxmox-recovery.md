@@ -92,11 +92,30 @@ host registry. `rolling-update` reuses saved setup commands and workspace
 credentials. It audits every target before changing any node, repeats the audit
 immediately before each node update, after each update and reboot, and advances
 only after verification. Evacuate or shut down guests before starting; running
-or locked guests block updates even without a pending reboot. HA resources,
-local Ceph configuration, and RBD/CephFS storage require operator-managed
-maintenance and are rejected by this command. It does not automate evacuation,
-HA maintenance mode or Ceph flags. These configuration locations follow the
-[Proxmox administration guide](https://pve.proxmox.com/pve-docs/pve-admin-guide.pdf).
+or locked guests block package updates even without a pending reboot. Proxmox
+clusters with local Ceph configuration or RBD/CephFS storage require operator-managed
+maintenance.
+
+On a cluster with HA and without Ceph, opt in to
+[native HA node maintenance](https://pve.proxmox.com/pve-docs/chapter-ha-manager.html#ha_manager_node_maintenance).
+
+```bash
+basaltw proxmox rolling-update pve1 pve2 pve3 --ha-maintenance --dry-run
+basaltw proxmox rolling-update pve1 pve2 pve3 --ha-maintenance
+```
+
+Shut down or evacuate any running guests outside HA before starting and confirm
+that HA has suitable destination nodes for the workloads. Keep other maintenance
+and HA configuration changes paused for the run. Basaltwater checks that quorum
+can survive losing each target and that the target is eligible for maintenance.
+For each node, it requests maintenance and waits up to 30 minutes for the native
+manager and local HA agent to confirm the drain. The host audit must also see no
+running or locked guests and no active tasks. After package updates and any
+required reboot, Basaltwater verifies health and requests return to HA scheduling
+before advancing to the next node. The target-side reboot job also rechecks the
+drain and quorum after acquiring its maintenance lock. Placement and failback
+follow native HA rules. An update failure leaves the node in its observed
+maintenance state.
 
 Use `rolling-update` for point updates within Proxmox VE 9 and Debian 13.
 For a batch including Debian guests hosted on other nodes, use the top-level
@@ -141,6 +160,15 @@ set it to `rebooted`. Resume repeats health/policy checks before proceeding.
 Archive checkpoints privately if abandoning the operation; leave the stable
 lock file in place. Success writes `cluster-update-last.json` and clears the
 active marker. Dry runs do not create or consume checkpoints.
+
+Keep `--ha-maintenance` on resume for an HA run. The checkpoint also records
+the native request and confirmation phases. After `draining` or `releasing`,
+resume waits for the existing request. The `enabling` and `disabling` phases
+require operator recovery because the SSH command may have been accepted even
+though its result was lost. Inspect `ha-manager status`, native tasks and
+`pve-ha-crm`/`pve-ha-lrm` journals. Finish and verify the native transition
+before setting only that node's `ha_phase` to `drained` or `released`, as
+appropriate. Resume with the original target order and options.
 
 `notifications install-webhook` configures Proxmox's native notification
 matcher; repeat `--severity` to limit routing, and use `--dry-run` before

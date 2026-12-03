@@ -43,11 +43,13 @@ _REMOTE_HOST_RESTART = r"""
 import sys
 sys.path.insert(0, "/opt/basaltwater")
 from lib.setup_reboot import _restart_local_host
+if sys.argv[1:] == ["--evacuated-ha"]:
+    raise SystemExit(_restart_local_host(evacuated_ha=True))
 raise SystemExit(_restart_local_host())
 """
 
 
-def _restart_local_host() -> int:
+def _restart_local_host(*, evacuated_ha: bool = False) -> int:
     """Reacquire idle capacity after setup, retaining intent until reboot."""
     try:
         if os.geteuid() != 0:
@@ -57,6 +59,18 @@ def _restart_local_host() -> int:
                 raise RuntimeError("setup, maintenance or a build is running; retry restart when idle")
             if not can_restart_system():
                 raise RuntimeError("target cannot reboot itself")
+            if evacuated_ha:
+                from lib.proxmox_preflight import (
+                    PROXMOX_QUORUM_COMMAND, check_proxmox_update_safety, require_proxmox_reboot_quorum,
+                )
+
+                report = check_proxmox_update_safety(require_evacuated=True, allow_drained_ha=True)
+                if not report.clustered:
+                    raise RuntimeError("HA maintenance requires a clustered Proxmox node")
+                status = run(PROXMOX_QUORUM_COMMAND, capture_output=True, check=False, timeout=30)
+                if status.returncode:
+                    raise RuntimeError("Could not confirm Proxmox reboot quorum")
+                require_proxmox_reboot_quorum(status.stdout or "")
             retain_reboot_drain()
             result = run(["/usr/bin/systemctl", "reboot", "--no-wall"],
                          capture_output=True, text=True, check=False, timeout=30)

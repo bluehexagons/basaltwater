@@ -20,6 +20,7 @@ from lib.cluster_update import run_cluster_update
 from lib import cluster_update
 from lib.config import SetupConfig
 from lib.debian_rolling_update import DEBIAN_UPDATE_BLOCKED, debian_update_command
+from lib.proxmox_ha import HAMaintenanceState
 from lib.proxmox_maintenance import ProxmoxMaintenanceReport
 from lib.proxmox_manage import ContainerInfo
 
@@ -182,6 +183,79 @@ class TestClusterUpdate(unittest.TestCase):
         self.assertIn("UPDATED   pve1 [10.0.0.10] (reboot-required, rebooted)", output)
         self.assertIn("verified", output)
         self.assertIn("UPDATED   pve2 [10.0.0.11] - No reboot required", output)
+
+    def test_ha_waits_for_native_drain_and_release_in_target_order(self) -> None:
+        configs = {"pve1": _config("192.0.2.10"), "pve2": _config("192.0.2.11")}
+        states = dict.fromkeys(configs, False)
+        pending = set()
+        events = []
+
+        def report(name, _config):
+            health = _maintenance_report(reboot_required=name in pending)
+            health.clustered = True
+            health.node_name = name
+            if not states[name]:
+                health.running_guests = [ContainerInfo(101, "running", "guest", guest_type="vm")]
+            return health
+
+        def status(_config, name, **_kwargs):
+            drained = states[name]
+            return HAMaintenanceState(
+                name, drained, "maintenance" if drained else "online", "maintenance" if drained else "active",
+                frozenset() if drained else frozenset({"vm:101"}),
+            )
+
+        def request(target, action):
+            events.append((target.name, action))
+            states[target.name] = action == "enable"
+
+        def apply(config):
+            name = next(name for name, saved in configs.items() if saved is config)
+            self.assertTrue(states[name])
+            events.append((name, "patch"))
+            if name == "pve1":
+                pending.add(name)
+            return 0
+
+        def reboot(_config, _timeout, *, evacuated_ha):
+            self.assertTrue(evacuated_ha)
+            self.assertTrue(states["pve1"])
+            events.append(("pve1", "reboot"))
+            pending.remove("pve1")
+
+        votes = "Quorate: Yes\nTotal votes: 3\nQuorum: 2\n0x00000001 1 pve (local)\n"
+        with patch.object(cluster_update, "load_setup_command", side_effect=configs.get), \
+             patch.object(cluster_update, "prepare_validated_runtime_config"), \
+             patch.object(cluster_update, "_maintenance_report", side_effect=report), \
+             patch.object(cluster_update, "_ssh_result", return_value=subprocess.CompletedProcess([], 0, votes)), \
+             patch.object(cluster_update, "_ha_status", side_effect=status), \
+             patch.object(cluster_update, "_ha_request", side_effect=request), \
+             patch.object(cluster_update, "_reboot_and_wait", side_effect=reboot), \
+             patch("basaltwater._execute_patch_config", side_effect=apply), redirect_stdout(io.StringIO()):
+            self.assertEqual(run_cluster_update(list(configs), ha_maintenance=True), 0)
+        self.assertEqual(events, [
+            ("pve1", "enable"), ("pve1", "patch"), ("pve1", "reboot"), ("pve1", "disable"),
+            ("pve2", "enable"), ("pve2", "patch"), ("pve2", "disable"),
+        ])
+
+    def test_ha_does_not_retry_an_unconfirmed_enable_on_resume(self) -> None:
+        config = _config("192.0.2.10")
+        report = _maintenance_report()
+        report.clustered = True
+        ready = HAMaintenanceState("pve", False, "online", "active", frozenset())
+        votes = "Quorate: Yes\nTotal votes: 3\nQuorum: 2\n0x00000001 1 pve (local)\n"
+        with patch.object(cluster_update, "load_setup_command", return_value=config), \
+             patch.object(cluster_update, "prepare_validated_runtime_config"), \
+             patch.object(cluster_update, "_maintenance_report", return_value=report), \
+             patch.object(cluster_update, "_ssh_result", return_value=subprocess.CompletedProcess([], 0, votes)), \
+             patch.object(cluster_update, "_ha_status", return_value=ready), \
+             patch.object(cluster_update, "_ha_request", side_effect=TimeoutError) as native, \
+             patch("basaltwater._execute_patch_config") as execute, redirect_stdout(io.StringIO()):
+            self.assertEqual(run_cluster_update(["pve"], ha_maintenance=True), 1)
+            with self.assertRaisesRegex(ValueError, "Uncertain HA maintenance transition"):
+                run_cluster_update(["pve"], ha_maintenance=True, resume=True)
+        native.assert_called_once()
+        execute.assert_not_called()
 
     @patch("lib.cluster_update._maintenance_report", return_value=_maintenance_report())
     @patch("lib.cluster_update.prepare_validated_runtime_config")
