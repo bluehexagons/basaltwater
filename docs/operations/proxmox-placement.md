@@ -64,9 +64,8 @@ The backup command defaults to the first backup-capable storage pool, snapshot
 mode, and zstd compression. `suspend` and `stop` modes trade availability for
 stronger consistency where the guest workload requires it. Always verify that
 the selected storage has enough capacity and a retention policy outside
-Basaltwater. These commands create and list immediate backups; they do not
-schedule backups, manage retention or off-host copies, audit scheduled-backup
-freshness or archive integrity, or prove an isolated restore.
+Basaltwater. Configure scheduled backups, retention, and off-host copies in
+Proxmox.
 
 Backup listing reports failed or malformed storage inventories as errors,
 including a failure in one pool after another pool was read successfully.
@@ -77,6 +76,61 @@ booleans, fractional values, and duplicate volume identities are rejected.
 These checks also apply to the fresh inventory used to verify backup completion.
 An empty result means the queried active pools contained no matching backups;
 it does not establish that offline pools contain none.
+
+### Backup audit and restore drill
+
+Audit backup evidence for a saved QEMU VM or an explicit host and VMID.
+
+```bash
+basaltw vm backup audit pve1 101 --storage local --max-age-hours 24
+basaltw vm backup audit agent-dev-01 --storage pbs-primary \
+  --offsite-storage pbs-recovery --max-age-hours 12 --json
+```
+
+The audit is read-only and checks the newest timestamped archive in the selected
+pool, which must be active on the queried host. An explicit host and VMID also
+works when the original guest is gone. It uses the controller's clock and exits
+nonzero for a missing, empty, future-dated, or over-age backup.
+On Proxmox Backup Server (PBS) storage it also requires a successful verification
+record on that snapshot. With `--offsite-storage`, it checks for the matching
+snapshot identifier, creation time, size, and format on a second configured PBS
+server and requires successful verification there too. Select a destination that
+you know is in a separate failure domain. The command can detect identical server
+names or configured TLS fingerprints, while aliases and physical placement have
+to be checked when configuring the sync target. JSON reports observed evidence
+and issues even when the audit fails its policy. SSH or inventory errors go to
+standard error in JSON mode.
+
+Use a separate Proxmox host to test actual recovery from the selected copy.
+
+1. On the recovery host, make the copy readable and confirm that its credentials
+   and any PBS encryption key are available without relying on the source node.
+   Choose a free VMID and a lab storage pool with enough capacity. Use an isolated
+   host or network with no guest route to production. Keep the original VM intact.
+2. For a QEMU guest, restore from the recovery copy with a unique identity and
+   startup disabled. Use the archive's volume ID as listed on the recovery host
+   (or an absolute path to a local copy of a file archive).
+
+   ```bash
+   qmrestore 'pbs-recovery:backup/vm/101/2026-01-15T02:00:00Z' 9101 \
+     --storage lab-images --unique 1 --start 0
+   qm set 9101 --onboot 0
+   qm config 9101
+   ```
+
+3. While stopped, review the full restored configuration. Remove NICs or attach
+   them to a lab-only network. Remove production devices, shared mounts, and host
+   mappings, and review hooks and custom QEMU arguments before starting. Keep the
+   drill VM out of HA. Boot using the recovery host's console and check the data
+   and workload, such as starting the application and reading known records.
+4. Record the snapshot identity, recovery host, elapsed time, and workload
+   checks in a private drill record. Shut down the drill VM and clean up the
+   confirmed lab VM and its volumes through Proxmox.
+
+PBS verification covers backup data integrity. The drill covers access to the
+independent copy, decryption when required, and whether the workload recovers.
+
+### Migration
 
 Migrate a guest between registered cluster nodes by VMID or exact Proxmox name:
 
@@ -219,5 +273,5 @@ the workspace's saved setups satisfy the current setup schema. Migration does
 not upgrade retired setup policy; loading or rerunning those full configurations
 still requires the [setup-version upgrade](../migration-guide.md).
 Workspaces on other controllers cannot be discovered or
-rewritten by this command; use the verified out-of-band rebind workflow above
+rewritten by this command; use the [provider rebind workflow](proxmox-managed-guest-reconciliation.md)
 on each additional controller.

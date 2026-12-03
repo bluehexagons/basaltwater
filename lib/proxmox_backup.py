@@ -7,13 +7,15 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from typing import Optional
 
 from lib.proxmox_guest import _proxmox_ssh_command, _ssh_opts, _ssh_run
 from lib.proxmox_hosts import ProxmoxHost
 from lib.proxmox_tasks import parse_guest_task_id, read_task_exit_status
-from lib.validation import validate_positive_integer, validate_proxmox_storage_name
+from lib.validation import validate_network_ip, validate_positive_integer, validate_proxmox_storage_name
+from lib.validators import validate_host
 
 
 class ProxmoxBackupError(Exception):
@@ -30,6 +32,7 @@ class BackupInfo:
     ctime: Optional[int] = None
     format: str = ""
     notes: str = ""
+    verification: str | None = None
 
     @property
     def storage(self) -> str:
@@ -56,6 +59,8 @@ def _run(
         return _ssh_run(host.address, host.user, _ssh_opts(host.ssh_key), cmd, dry_run=dry_run)
     except subprocess.TimeoutExpired as exc:
         raise ProxmoxBackupError(f"Backup inspection timed out on {host.address}") from exc
+    except OSError as exc:
+        raise ProxmoxBackupError(f"Backup SSH failed on {host.address}: {exc}") from exc
 
 
 def _backup_storages(host: ProxmoxHost) -> list[str]:
@@ -107,7 +112,7 @@ def _storage_backups(host: ProxmoxHost, storage: str, vmid: int) -> list[BackupI
     backups: list[BackupInfo] = []
     cmd = (
         f"pvesh get /nodes/$(hostname -s)/storage/{shlex.quote(storage)}/content"
-        f" --content backup --output-format json"
+        f" --content backup --vmid {vmid} --output-format json"
     )
     entries = _inventory(_run(host, cmd), f"backups in {storage} on {host.address}")
     seen: set[str] = set()
@@ -127,6 +132,7 @@ def _storage_backups(host: ProxmoxHost, storage: str, vmid: int) -> list[BackupI
         seen.add(volid)
         if entry_vmid != vmid:
             continue
+        verification = entry.get("verification")
         backups.append(BackupInfo(
             volid=volid,
             vmid=vmid,
@@ -134,6 +140,8 @@ def _storage_backups(host: ProxmoxHost, storage: str, vmid: int) -> list[BackupI
             ctime=ctime,
             format=str(entry.get("format", "")),
             notes=str(entry.get("notes", "")),
+            verification=verification.get("state") if isinstance(verification, dict)
+            and verification.get("state") in ("ok", "failed") else None,
         ))
     return backups
 
@@ -144,6 +152,98 @@ def list_backups(host: ProxmoxHost, vmid: int) -> list[BackupInfo]:
     backups = [backup for storage in _backup_storages(host)
                for backup in _storage_backups(host, storage, vmid)]
     return sorted(backups, key=lambda b: b.ctime or 0)
+
+
+def _backup_pool_config(host: ProxmoxHost, storage: str) -> dict:
+    result = _run(host, shlex.join(["pvesh", "get", f"/storage/{storage}", "--output-format", "json"]))
+    try:
+        data = json.loads(result.stdout)
+        if result.returncode or not isinstance(data, dict) or not isinstance(data.get("type"), str):
+            raise ValueError
+    except (TypeError, ValueError) as exc:
+        raise ProxmoxBackupError(f"Could not read configuration for backup storage {storage}") from exc
+    return data
+
+
+def _check_offsite_storage(primary: dict, offsite: dict) -> None:
+    servers = []
+    fingerprints = []
+    for pool in (primary, offsite):
+        server = pool.get("server")
+        if pool.get("type") != "pbs" or not isinstance(server, str):
+            raise ProxmoxBackupError("Off-site copy checks require two PBS storage endpoints")
+        try:
+            servers.append(server.lower().rstrip(".") if validate_host(server) else validate_network_ip(server))
+        except ValueError as exc:
+            raise ProxmoxBackupError("Invalid server in PBS storage configuration") from exc
+        fingerprint = pool.get("fingerprint", "")
+        if not isinstance(fingerprint, str):
+            raise ProxmoxBackupError("Invalid fingerprint in PBS storage configuration")
+        fingerprints.append(fingerprint.lower())
+    if servers[0] == servers[1] or fingerprints[0] and fingerprints[0] == fingerprints[1]:
+        raise ProxmoxBackupError("Off-site storage must identify a different PBS server")
+
+
+def audit_backups(
+    host: ProxmoxHost, vmid: int, storage: str, *, max_age_hours: int = 24,
+    offsite_storage: str | None = None,
+) -> dict:
+    """Read evidence for the newest backup and its optional configured PBS copy."""
+    vmid = validate_positive_integer(str(vmid), "VMID")
+    max_age_hours = validate_positive_integer(str(max_age_hours), "--max-age-hours")
+    validate_proxmox_storage_name(storage, "--storage")
+    if offsite_storage is not None:
+        validate_proxmox_storage_name(offsite_storage, "--offsite-storage")
+    pools = _backup_storages(host)
+    if storage not in pools or (offsite_storage is not None and offsite_storage not in pools):
+        raise ProxmoxBackupError("Selected backup storage is disabled, inaccessible, or lacks backup content")
+    primary = _backup_pool_config(host, storage)
+    replicas = []
+    if offsite_storage is not None:
+        _check_offsite_storage(primary, _backup_pool_config(host, offsite_storage))
+        replicas = _storage_backups(host, offsite_storage, vmid)
+    archives = _storage_backups(host, storage, vmid)
+    latest = max((item for item in archives if item.ctime), key=lambda item: item.ctime, default=None)
+    now = int(time.time())
+    age = now - latest.ctime if latest else None
+    issues = []
+    if latest is None:
+        issues.append("No backup with a creation time")
+    elif age < 0:
+        issues.append("Newest backup timestamp is in the future")
+    elif age > max_age_hours * 3600:
+        issues.append("Newest backup exceeds the maximum allowed age")
+    if latest and not latest.size:
+        issues.append("Newest backup is empty")
+    if latest and primary["type"] == "pbs" and latest.verification != "ok":
+        issues.append("Newest backup has failed verification" if latest.verification == "failed"
+                      else "Newest backup has no successful PBS verification record")
+    copy = None
+    if offsite_storage is not None:
+        matches = [
+            item for item in replicas if latest and latest.size and item.filename == latest.filename
+            and item.ctime == latest.ctime and item.size == latest.size and item.format == latest.format
+        ]
+        if len(matches) == 1:
+            copy = matches[0]
+            if copy.verification != "ok":
+                issues.append("Off-site copy has no successful PBS verification record")
+        else:
+            issues.append("No matching snapshot on the selected off-site PBS storage")
+    return {
+        "id": str(vmid),
+        "storage": storage,
+        "storage_type": primary["type"],
+        "volume": latest.volid if latest else None,
+        "created": latest.ctime if latest else None,
+        "age_seconds": age,
+        "verification": latest.verification if latest else None,
+        "offsite_storage": offsite_storage,
+        "offsite_volume": copy.volid if copy else None,
+        "offsite_verification": copy.verification if copy else None,
+        "healthy": not issues,
+        "issues": issues,
+    }
 
 
 def _require_local_guest(host: ProxmoxHost, vmid: int) -> None:
@@ -282,6 +382,7 @@ __all__ = [
     "BackupInfo",
     "DEFAULT_BACKUP_TIMEOUT",
     "ProxmoxBackupError",
+    "audit_backups",
     "create_backup",
     "list_backups",
 ]

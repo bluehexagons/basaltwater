@@ -6,13 +6,15 @@ import json
 import os
 import re
 import shlex
+import subprocess
 from contextlib import ExitStack
 from typing import Any
 
 from lib.concurrency import ResourceBusyError, resource_lock
 from lib.operation_state import OperationStateError, OperationStateStore
 from lib.proxmox_guest import ProvisionError, remote_proxmox_locks
-from lib.proxmox_hosts import ProxmoxHost
+from lib.proxmox_hosts import ProxmoxHost, load_proxmox_hosts
+from lib.proxmox_manage import ContainerInfo, ProxmoxManageError, list_containers
 from lib.proxmox_migration_setups import (
     apply_setup_updates, drive_parts, guest_address, prepare_setup_updates, provider_size_bytes,
     validate_setup_updates,
@@ -122,6 +124,56 @@ def _guests(host: ProxmoxHost, workspace: str) -> list[dict[str, Any]]:
             raise ProxmoxMigrateError("Invalid or duplicate cluster guest identity")
         seen.add(vmid)
     return rows
+
+
+def locate_moved_vm(
+    source: ProxmoxHost, name: str, address: str, workspace: str | None = None,
+) -> tuple[ProxmoxHost, ContainerInfo]:
+    """Resolve a saved VM on a registered peer of its original cluster."""
+    workspace = normalize_workspace_dir(workspace)
+    try:
+        origin = _cluster(source, workspace)
+        matches = [
+            row for row in _guests(source, workspace)
+            if row["type"] == "qemu" and row["name"].lower() == name.lower()
+        ]
+        if len(matches) != 1:
+            raise ProxmoxMigrateError("VM name is missing or ambiguous in the cluster inventory")
+        guest = matches[0]
+        node, vmid = guest["node"], guest["vmid"]
+        member = next((row for row in origin["nodes"] if row["name"] == node), {})
+        if node == origin["name"] or member.get("online") != 1:
+            raise ProxmoxMigrateError("Cluster inventory does not identify an online peer holding the VM")
+        hosts = [
+            host for host in load_proxmox_hosts(workspace)
+            if host.name.lower() == node.lower()
+            or host.address.lower().rstrip(".") in {node.lower(), member.get("ip")}
+            or (host.facts and host.facts.node_name == node)
+        ]
+        if len(hosts) != 1:
+            raise ProxmoxMigrateError(f"Expected one registered host for {node}; register and probe the peer")
+        host = hosts[0]
+        peer = _cluster(host, workspace)
+        _verify_cluster(origin, peer)
+        if peer["name"] != node:
+            raise ProxmoxMigrateError("Registered peer does not match the VM's current node")
+        identity = ("type", "name", "node", "uid")
+        observed = next((row for row in _guests(host, workspace) if row["vmid"] == vmid), {})
+        if any(observed.get(key) != guest.get(key) for key in identity):
+            raise ProxmoxMigrateError("Cluster peers disagree on the VM's identity or location")
+        config = _api(host, f"/nodes/{node}/qemu/{vmid}/config", workspace, "--current", "1")
+        if (not isinstance(config, dict) or config.get("name") != guest["name"]
+                or guest_address(config, "qemu") != address):
+            raise ProxmoxMigrateError("Current VM configuration does not match the saved name and address")
+        local = [
+            row for row in list_containers(host)
+            if row.vmid == vmid and row.guest_type == "vm" and row.name == guest["name"]
+        ]
+        if len(local) != 1:
+            raise ProxmoxMigrateError("The VM is no longer verified on the peer")
+        return host, local[0]
+    except (ProxmoxMigrateError, ProxmoxManageError, OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise ValueError(f"Could not locate saved VM {name!r} through {source.name}: {exc}") from exc
 
 
 def _guest(rows: list[dict[str, Any]], selector: int | str) -> dict[str, Any]:
@@ -605,4 +657,4 @@ def migrate_guest(
             store.close()
 
 
-__all__ = ["ProxmoxMigrateError", "migrate_guest"]
+__all__ = ["ProxmoxMigrateError", "locate_moved_vm", "migrate_guest"]

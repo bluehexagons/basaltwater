@@ -13,9 +13,10 @@ from typing import Optional, TextIO
 
 from lib.cache import load_all_setup_commands
 from lib.config import SetupConfig
-from lib.proxmox_backup import BackupInfo, ProxmoxBackupError, list_backups
+from lib.proxmox_backup import BackupInfo, ProxmoxBackupError, audit_backups, list_backups
 from lib.proxmox_guest import _build_guest_hostname
 from lib.proxmox_hosts import ProxmoxHost, find_proxmox_host
+from lib.proxmox_migrate import locate_moved_vm
 from lib.proxmox_manage import (
     ContainerInfo,
     GuestStats,
@@ -217,6 +218,15 @@ def add_vm_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argumen
     _add_vm_target_arguments(backup_list)
     backup_list.add_argument("--json", action="store_true", help="Output JSON")
     backup_list.set_defaults(_handler=_cmd_backup_list)
+    backup_audit = backup_commands.add_parser(
+        "audit", help="Check backup freshness, PBS verification, and a selected off-site copy",
+    )
+    _add_vm_target_arguments(backup_audit)
+    backup_audit.add_argument("--storage", required=True, help="Primary backup storage")
+    backup_audit.add_argument("--max-age-hours", type=int, default=24, help="Maximum backup age (default: 24)")
+    backup_audit.add_argument("--offsite-storage", help="Configured backup storage on a separate PBS server")
+    backup_audit.add_argument("--json", action="store_true", help="Output JSON")
+    backup_audit.set_defaults(_handler=_cmd_backup_audit)
 
     destroy_parser = commands.add_parser(
         "destroy",
@@ -370,17 +380,16 @@ def _resolve_local_vm(target: str, workspace: Optional[str]) -> _ResolvedVM:
         for guest in list_containers(host)
         if guest.guest_type == "vm" and guest.name.lower() == expected_name.lower()
     ]
-    if not matches:
-        raise ValueError(
-            f"No QEMU VM named '{expected_name}' found on {host.name} for "
-            f"saved setup '{target}'"
-        )
     if len(matches) > 1:
         ids = ", ".join(str(guest.vmid) for guest in matches)
         raise ValueError(
             f"Multiple QEMU VMs named '{expected_name}' found on {host.name} "
             f"(IDs: {ids}); use HOST ID explicitly"
         )
+
+    if not matches:
+        host, guest = locate_moved_vm(host, expected_name, config.host, workspace)
+        return _ResolvedVM(host=host, guest=guest, local_name=config.friendly_name or config.host)
 
     guest = matches[0]
     observed_ip = get_container_ip(host, guest.vmid)
@@ -902,6 +911,36 @@ def _cmd_backup_list(args: argparse.Namespace, workspace: Optional[str]) -> int:
         for backup in backups:
             print(f"{backup['storage']}: {backup['filename']} ({backup['size']} bytes)")
     return 0
+
+
+def _cmd_backup_audit(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    if args.vmid is None:
+        resolved = _resolve_local_vm(args.target, workspace)
+        host, vmid = resolved.host, resolved.guest.vmid
+    else:
+        host, vmid = _resolve_host(args.target, workspace), args.vmid
+    report = audit_backups(
+        host, vmid, args.storage,
+        max_age_hours=args.max_age_hours, offsite_storage=args.offsite_storage,
+    )
+    if args.json:
+        _print_result(envelope(
+            provider=host.provider, host=host.name,
+            operation="backup.audit", resources=[report],
+        ), json_output=True)
+    else:
+        print(f"Backup audit for {host.name}/{vmid}")
+        print(f"  Newest: {report['volume'] or 'unavailable'}")
+        if report["age_seconds"] is not None:
+            print(f"  Age: {report['age_seconds'] / 3600:.1f} hours")
+        if report["storage_type"] == "pbs":
+            print(f"  PBS verification: {report['verification'] or 'unavailable'}")
+        if args.offsite_storage:
+            print(f"  Off-site snapshot: {report['offsite_volume'] or 'unavailable'}")
+            print(f"  Off-site verification: {report['offsite_verification'] or 'unavailable'}")
+        for issue in report["issues"]:
+            print(f"  Warning: {issue}")
+    return 0 if report["healthy"] else 1
 
 
 def _cmd_destroy(args: argparse.Namespace, workspace: Optional[str]) -> int:

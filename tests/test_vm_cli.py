@@ -214,6 +214,16 @@ class VMCLITest(unittest.TestCase):
             "local",
         )
 
+    @patch("lib.vm_cli.audit_backups")
+    @patch("lib.vm_cli.list_containers")
+    def test_backup_audit_accepts_archives_for_a_missing_guest(self, mock_list, audit) -> None:
+        audit.return_value = {"id": "100", "healthy": False, "issues": ["Backup is stale"]}
+        result, output = self._run("backup", "audit", "pve1", "100", "--storage", "local", "--json")
+        self.assertEqual(result, 1)
+        self.assertEqual(json.loads(output)["resources"], [audit.return_value])
+        self.assertEqual(audit.call_args.args[1:], (100, "local"))
+        mock_list.assert_not_called()
+
     @patch("lib.vm_cli.get_container_config", return_value={"cores": "4"})
     @patch("lib.vm_cli.get_container_status", return_value="running")
     @patch("lib.vm_cli.get_container_ip", return_value="10.0.0.50")
@@ -271,6 +281,21 @@ class VMCLITest(unittest.TestCase):
         self.assertEqual(payload["operation"], "status")
         self.assertEqual(payload["resources"][0]["id"], "101")
         self.assertEqual(payload["resources"][0]["state"], "running")
+
+    @patch("lib.vm_cli.get_container_status", return_value="running")
+    @patch("lib.vm_cli.locate_moved_vm")
+    @patch("lib.vm_cli.list_containers", return_value=[])
+    @patch("lib.vm_cli.load_all_setup_commands")
+    def test_saved_name_follows_verified_cluster_location(
+        self, setups, _inventory, locate, status,
+    ) -> None:
+        setups.return_value = [self.saved_vm]
+        peer = ProxmoxHost("pve2", "192.0.2.2")
+        locate.return_value = (peer, ContainerInfo(101, "running", "agent-node", guest_type="vm"))
+        result, output = self._run("status", "agent-dev-01", "--json")
+        self.assertEqual(result, 0)
+        self.assertEqual(json.loads(output)["host"], "pve2")
+        status.assert_called_once_with(peer, 101)
 
     @patch("lib.vm_cli.get_container_status", return_value="running")
     @patch("lib.vm_cli.start_container")
