@@ -82,6 +82,31 @@ SSH activation failures restore the previous daemon policy, report failure
 and leave role recovery guards in force. Mocked checks do not qualify live SSH;
 validate new connections separately during native deployment.
 
+## Check SSH key exchange
+
+Run a fresh session through the workspace's enrolled host key and saved
+credentials. Use the strict option when testing a host before relying on hybrid
+key exchange for sensitive sessions:
+
+```bash
+basaltw ssh host.example.com --require-post-quantum -- true
+```
+
+To see what an ordinary OpenSSH connection negotiates, use the same destination,
+trust file, identity and port as your real session. Disable connection sharing
+so the client performs a new handshake:
+
+```bash
+ssh -v -o ControlPath=none -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile=/path/to/workspace/known_hosts admin@host.example.com true
+```
+
+Read `kex: algorithm` for the negotiated key exchange. OpenSSH 10.0 and later
+prefer `mlkem768x25519-sha256` with compatible peers. Older clients and servers
+can agree on `sntrup761x25519-sha512` or its `@openssh.com` variant.
+`ssh -Q kex` lists the local client's capabilities. Read `kex: host key
+algorithm` separately for server authentication. [OpenSSH post-quantum cryptography](https://www.openssh.org/pq.html)
+
 ## Troubleshooting
 
 An older setup can change the firewall successfully and then fail in a later

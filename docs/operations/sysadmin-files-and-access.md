@@ -64,6 +64,7 @@ basaltw ssh <host> [options] [-- <remote_command>]
 | `-u, --username U` | SSH username (overrides saved config) |
 | `-i, --key PATH` | SSH identity file (overrides saved config) |
 | `-p, --port N` | SSH port |
+| `--require-post-quantum` | Require a fresh connection with hybrid post-quantum key exchange |
 | `-- cmd ...` | Run a remote command instead of opening a shell |
 
 ```bash
@@ -71,6 +72,7 @@ basaltw ssh myserver
 basaltw ssh myserver -- journalctl -f
 basaltw ssh myserver -- systemctl status nginx
 basaltw ssh myserver -u root -- id
+basaltw ssh myserver --require-post-quantum -- id
 basaltw ssh -u root myserver -- python3 /opt/basaltwater/basaltwater.py headscale-client status --url https://control.example.com
 ```
 
@@ -80,6 +82,12 @@ command, including flags and later literal `--` tokens. Unknown connection
 options before it are errors. An explicit `--` requires a command; omit it
 to open an interactive session. The direct form `basaltw ssh myserver id -u`
 also works: the first command word ends connection-option parsing.
+
+Use `--require-post-quantum` to verify a host supports hybrid key exchange or to
+require it for a sensitive session. SSH fails if the server and client have no
+hybrid algorithm in common. The option applies to the destination session.
+Check any SSH jump host and the host and user signature algorithms separately.
+See [SSH negotiation checks](ssh-hardening-and-diagnostics.md#check-ssh-key-exchange).
 
 Fresh service VMs may not have a `basaltw` launcher. For root-local commands,
 use `python3 /opt/basaltwater/basaltwater.py` as root on the VM, as above.

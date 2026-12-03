@@ -81,7 +81,25 @@ class TestSysadminCliDispatch(SysadminCliTestCase):
         args = self._parse("ssh", "server", "--", "journalctl", "-f")
         with patch("lib.sysadmin_ssh.run_ssh", return_value=5) as run_ssh:
             self.assertEqual(run_sysadmin_command(args), 5)
-        run_ssh.assert_called_once_with("server", username=None, ssh_key=None, port=None, remote_command=["journalctl", "-f"])
+        run_ssh.assert_called_once_with(
+            "server", username=None, ssh_key=None, port=None, remote_command=["journalctl", "-f"],
+            require_post_quantum=False,
+        )
+
+    def test_main_dispatches_hybrid_ssh_and_preserves_remote_arguments(self) -> None:
+        remote = ["echo", "--require-post-quantum"]
+        for connection in (["--require-post-quantum", "server"], ["server", "--require-post-quantum"]):
+            with (
+                self.subTest(connection=connection),
+                patch("sys.argv", ["basaltw", "ssh", *connection, "--", *remote]),
+                patch("basaltwater.argcomplete", None),
+                patch("lib.sysadmin_ssh.run_ssh", return_value=0) as run_ssh,
+            ):
+                self.assertEqual(main(), 0)
+            run_ssh.assert_called_once_with(
+                "server", username=None, ssh_key=None, port=None, remote_command=remote,
+                require_post_quantum=True,
+            )
 
     def test_transfer_dispatch(self) -> None:
         push_args = self._parse("push", "./dist", "server:/srv", "--delete", "--dry-run")
@@ -176,7 +194,7 @@ class TestSysadminCliDispatch(SysadminCliTestCase):
                         self.assertEqual(run_sysadmin_command(args), 8)
                     run.assert_called_once_with(
                         "h1", username="root", ssh_key="/tmp/key", port=2222,
-                        remote_command=remote,
+                        remote_command=remote, require_post_quantum=False,
                     )
 
     def test_ssh_direct_command_and_interactive_forms(self) -> None:
@@ -191,6 +209,7 @@ class TestSysadminCliDispatch(SysadminCliTestCase):
                         self.assertEqual(run_sysadmin_command(args), 0)
                     run.assert_called_once_with(
                         "h1", username="root", ssh_key=None, port=None, remote_command=remote,
+                        require_post_quantum=False,
                     )
 
     def test_unknown_connection_options_and_missing_hosts_fail(self) -> None:
@@ -219,7 +238,7 @@ class TestSysadminCliDispatch(SysadminCliTestCase):
                         self.assertEqual(run_sysadmin_command(args), 0)
                     run.assert_called_once_with(
                         "h1", username="root", ssh_key=None, port=None,
-                        remote_command=remote,
+                        remote_command=remote, require_post_quantum=False,
                     )
                     with (
                         patch("sys.argv", ["basaltw", *argv]),
@@ -229,7 +248,7 @@ class TestSysadminCliDispatch(SysadminCliTestCase):
                         self.assertEqual(main(), 0)
                     run.assert_called_once_with(
                         "h1", username="root", ssh_key=None, port=None,
-                        remote_command=remote,
+                        remote_command=remote, require_post_quantum=False,
                     )
 
     def test_explicit_empty_commands_never_connect(self) -> None:
@@ -262,7 +281,10 @@ class TestSysadminCliDispatch(SysadminCliTestCase):
                 if command == "fan":
                     run.assert_called_once_with(hosts, ["id", "--", "-u"], username="root", ssh_key=None)
                 else:
-                    run.assert_called_once_with("h1", username="root", ssh_key=None, port=None, remote_command=["id", "--", "-u"])
+                    run.assert_called_once_with(
+                        "h1", username="root", ssh_key=None, port=None, remote_command=["id", "--", "-u"],
+                        require_post_quantum=False,
+                    )
 
     def test_help_before_delimiter_stays_local(self) -> None:
         for command in ("ssh", "fan"):

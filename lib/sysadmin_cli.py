@@ -153,6 +153,8 @@ def _add_ssh_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--username", "-u", help="SSH username (overrides saved config)")
     p.add_argument("--key", "-i", dest="ssh_key", help="SSH identity file (overrides saved config)")
     p.add_argument("--port", "-p", type=int, help="SSH port")
+    p.add_argument("--require-post-quantum", action="store_true",
+                   help="Require a fresh SSH connection with hybrid post-quantum key exchange")
     p.usage = "%(prog)s [options] host [-- command ...]"
     p.set_defaults(_sysadmin_cmd="ssh")
 
@@ -566,6 +568,7 @@ def run_sysadmin_command(args: argparse.Namespace) -> int:
             ssh_key=getattr(args, "ssh_key", None),
             port=getattr(args, "port", None),
             remote_command=remote_command or None,
+            require_post_quantum=getattr(args, "require_post_quantum", False),
         )
 
     if cmd == "push":

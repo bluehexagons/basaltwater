@@ -330,7 +330,48 @@ class TestSysadminSsh(unittest.TestCase):
         build.assert_called_once_with("server", "saved", "/tmp/key", port=2200, batch_mode=False, connect_timeout=30, server_alive_interval=30)
         command = execvp.call_args.args[1]
         self.assertIn("ControlMaster=auto", command)
-        self.assertEqual(command[-1], "journalctl -f")
+        self.assertEqual(command[-3:], ["--", "saved@server", "journalctl -f"])
+
+    def test_hybrid_ssh_uses_supported_algorithms_and_disables_connection_reuse(self) -> None:
+        supported = completed(stdout=(
+            "curve25519-sha256\nsntrup761x25519-sha512@openssh.com\nmlkem768x25519-sha256\n"
+        ))
+        with (
+            patch.object(sysadmin_ssh, "load_setup_command", return_value=None),
+            patch.object(sysadmin_ssh, "run_command", return_value=supported) as query,
+            patch.object(sysadmin_ssh.os, "execvp") as execute,
+        ):
+            self.assertEqual(sysadmin_ssh.run_ssh(
+                "example.com", require_post_quantum=True, remote_command=["-example"],
+            ), 0)
+        query.assert_called_once_with(["ssh", "-Q", "kex"], capture_output=True, timeout=5)
+        command = execute.call_args.args[1]
+        self.assertEqual(command[1:3], [
+            "-o", "KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com",
+        ])
+        self.assertIn("ControlMaster=no", command)
+        self.assertIn("ControlPath=none", command)
+        self.assertIn("ControlPersist=no", command)
+        self.assertIn("GSSAPIKeyExchange=no", command)
+        self.assertIn("StrictHostKeyChecking=yes", command)
+        self.assertEqual(command[-3:], ["--", "root@example.com", "-example"])
+
+    def test_hybrid_ssh_refuses_an_unavailable_or_classical_only_client(self) -> None:
+        for result, error in (
+            (completed(124), "could not query"),
+            (completed(stdout="curve25519-sha256\n"), "no supported hybrid key exchange"),
+        ):
+            stderr = io.StringIO()
+            with (
+                self.subTest(result=result),
+                patch.object(sysadmin_ssh, "load_setup_command", return_value=None),
+                patch.object(sysadmin_ssh, "run_command", return_value=result),
+                patch.object(sysadmin_ssh.os, "execvp") as execute,
+                redirect_stderr(stderr),
+            ):
+                self.assertEqual(sysadmin_ssh.run_ssh("example.com", require_post_quantum=True), 1)
+            execute.assert_not_called()
+            self.assertIn(error, stderr.getvalue())
 
 
 class TestSysadminTransfer(unittest.TestCase):
