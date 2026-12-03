@@ -202,7 +202,7 @@ class TestClusterUpdate(unittest.TestCase):
             drained = states[name]
             return HAMaintenanceState(
                 name, drained, "maintenance" if drained else "online", "maintenance" if drained else "active",
-                frozenset() if drained else frozenset({"vm:101"}),
+                "maintenance" if drained else "active", frozenset() if drained else frozenset({"vm:101"}),
             )
 
         def request(target, action):
@@ -242,7 +242,7 @@ class TestClusterUpdate(unittest.TestCase):
         config = _config("192.0.2.10")
         report = _maintenance_report()
         report.clustered = True
-        ready = HAMaintenanceState("pve", False, "online", "active", frozenset())
+        ready = HAMaintenanceState("pve", False, "online", "active", "active", frozenset())
         votes = "Quorate: Yes\nTotal votes: 3\nQuorum: 2\n0x00000001 1 pve (local)\n"
         with patch.object(cluster_update, "load_setup_command", return_value=config), \
              patch.object(cluster_update, "prepare_validated_runtime_config"), \

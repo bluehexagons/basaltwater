@@ -89,8 +89,10 @@ basaltw vm backup audit agent-dev-01 --storage pbs-primary \
 
 The audit is read-only and checks the newest timestamped archive in the selected
 pool, which must be active on the queried host. An explicit host and VMID also
-works when the original guest is gone. It uses the controller's clock and exits
-nonzero for a missing, empty, future-dated, or over-age backup.
+works when the original guest is gone. If both QEMU and LXC archives use that
+ID, select `--guest-type qemu` or `--guest-type lxc`. Saved VM names select QEMU
+archives. The audit uses the controller's clock and exits nonzero for a missing,
+empty, future-dated, or over-age backup.
 On Proxmox Backup Server (PBS) storage it also requires a successful verification
 record on that snapshot. With `--offsite-storage`, it checks for the matching
 snapshot identifier, creation time, size, and format on a second configured PBS

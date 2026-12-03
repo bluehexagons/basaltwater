@@ -27,7 +27,8 @@ class TestBackupAudit(unittest.TestCase):
             "/nodes/$(hostname -s)/storage/primary/content": [self.archive("primary")],
             "/nodes/$(hostname -s)/storage/recovery/content": [self.archive("recovery")],
             "/nodes/$(hostname -s)/storage/local/content": [
-                self.archive("local", format="vma.zst", verification=None),
+                self.archive("local", volid="local:backup/vzdump-qemu-101-2026_01_15-02_00_00.vma.zst",
+                             format="vma.zst", verification=None),
             ],
         }
         self.enterContext(patch("lib.proxmox_backup.time.time", return_value=self.now))
@@ -78,3 +79,15 @@ class TestBackupAudit(unittest.TestCase):
         report = audit_backups(self.host, 101, "local")
         self.assertEqual(report["volume"], latest["volid"])
         self.assertEqual(report["issues"], ["Newest backup is empty"])
+
+    def test_reused_vmid_requires_an_archive_type_when_both_are_present(self) -> None:
+        made_for_container = self.archive(
+            "primary", volid="primary:backup/ct/101/2026-01-15T03:00:00Z", format="pbs-ct", ctime=self.now,
+        )
+        self.responses["/nodes/$(hostname -s)/storage/primary/content"].append(made_for_container)
+        with self.assertRaisesRegex(ProxmoxBackupError, "Select one with --guest-type"):
+            audit_backups(self.host, 101, "primary")
+        vm = audit_backups(self.host, 101, "primary", guest_type="qemu")
+        self.assertEqual(vm["volume"], f"primary:{self.snapshot}")
+        ct = audit_backups(self.host, 101, "primary", guest_type="lxc")
+        self.assertEqual(ct["volume"], made_for_container["volid"])

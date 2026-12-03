@@ -27,8 +27,8 @@ class TestHAMaintenance(unittest.TestCase):
         self.lrm = {"state": "wait_for_agent_lock", "mode": "maintenance", "timestamp": 1000}
         self.quorum = {"node": "pve1", "quorate": 1}
 
-    def status(self):
-        return parse_ha_maintenance("1000\n" + json.dumps({
+    def status(self, queue=""):
+        return parse_ha_maintenance(f"1000\n{queue}\n--end-ha-queue--\n" + json.dumps({
             "manager_status": self.manager, "lrm_status": {"pve1": self.lrm}, "quorum": self.quorum,
         }), "pve1")
 
@@ -40,6 +40,9 @@ class TestHAMaintenance(unittest.TestCase):
         self.assertFalse(self.status().drained)
         outgoing.update(state="started", target=None)
         self.assertTrue(self.status().drained)
+        self.assertFalse(self.status("disable-node-maintenance pve1").drained)
+        self.lrm["state"] = "active"
+        self.assertFalse(self.status().drained)
 
     def test_release_requires_native_manager_and_agent_agreement(self) -> None:
         self.manager["node_request"].clear()
@@ -48,6 +51,10 @@ class TestHAMaintenance(unittest.TestCase):
         self.assertFalse(self.status().available)
         self.lrm["mode"] = "active"
         self.assertTrue(self.status().available)
+        self.assertFalse(self.status("enable-node-maintenance pve1").available)
+        self.assertFalse(self.status("disarm-ha freeze").available)
+        self.lrm["state"] = "maintenance"
+        self.assertFalse(self.status().available)
 
     def test_unsafe_native_states_are_rejected(self) -> None:
         for source, key, invalid in (

@@ -114,16 +114,42 @@ def _verify_cluster(source: dict[str, Any], target: dict[str, Any]) -> None:
             raise ProxmoxMigrateError("Cannot verify reciprocal online cluster membership")
 
 
-def _guests(host: ProxmoxHost, workspace: str) -> list[dict[str, Any]]:
+def _guests(host: ProxmoxHost, workspace: str, *, require_names: bool = True) -> list[dict[str, Any]]:
     rows = _rows(_api(host, "/cluster/resources", workspace, "--type", "vm"), "guest")
     seen = set()
     for row in rows:
         vmid = row.get("vmid")
         if (type(vmid) is not int or vmid <= 0 or vmid in seen or row.get("type") not in {"qemu", "lxc"}
-                or not validate_host(row.get("node")) or not isinstance(row.get("name"), str)):
+                or not validate_host(row.get("node"))
+                or (require_names and not isinstance(row.get("name"), str))):
             raise ProxmoxMigrateError("Invalid or duplicate cluster guest identity")
         seen.add(vmid)
     return rows
+
+
+def _configured_guest_names(host: ProxmoxHost, workspace: str) -> dict[int, str]:
+    # The cluster resource API gets names from sampled statistics. Read the
+    # current config property from pmxcfs, excluding snapshots and pending edits.
+    command = shlex.join([
+        "perl", "-MPVE::Cluster", "-MJSON", "-e",
+        'print encode_json(PVE::Cluster::get_guest_config_properties(["name"]))',
+    ])
+    try:
+        data = json.loads(_run(host, command, workspace))
+        if not isinstance(data, dict):
+            raise ValueError
+        names = {}
+        for vmid, properties in data.items():
+            if not re.fullmatch(r"[1-9][0-9]*", vmid) or not isinstance(properties, dict):
+                raise ValueError
+            name = properties.get("name")
+            if name is not None:
+                if not isinstance(name, str):
+                    raise ValueError
+                names[int(vmid)] = name
+        return names
+    except ValueError as exc:
+        raise ProxmoxMigrateError("Invalid current Proxmox guest name inventory") from exc
 
 
 def locate_moved_vm(
@@ -133,9 +159,10 @@ def locate_moved_vm(
     workspace = normalize_workspace_dir(workspace)
     try:
         origin = _cluster(source, workspace)
+        names = _configured_guest_names(source, workspace)
         matches = [
-            row for row in _guests(source, workspace)
-            if row["type"] == "qemu" and row["name"].lower() == name.lower()
+            row for row in _guests(source, workspace, require_names=False)
+            if row["type"] == "qemu" and names.get(row["vmid"], "").lower() == name.lower()
         ]
         if len(matches) != 1:
             raise ProxmoxMigrateError("VM name is missing or ambiguous in the cluster inventory")
@@ -157,17 +184,17 @@ def locate_moved_vm(
         _verify_cluster(origin, peer)
         if peer["name"] != node:
             raise ProxmoxMigrateError("Registered peer does not match the VM's current node")
-        identity = ("type", "name", "node", "uid")
-        observed = next((row for row in _guests(host, workspace) if row["vmid"] == vmid), {})
+        identity = ("type", "node", "uid")
+        observed = next((row for row in _guests(host, workspace, require_names=False) if row["vmid"] == vmid), {})
         if any(observed.get(key) != guest.get(key) for key in identity):
             raise ProxmoxMigrateError("Cluster peers disagree on the VM's identity or location")
         config = _api(host, f"/nodes/{node}/qemu/{vmid}/config", workspace, "--current", "1")
-        if (not isinstance(config, dict) or config.get("name") != guest["name"]
+        if (not isinstance(config, dict) or config.get("template") or config.get("name") != names[vmid]
                 or guest_address(config, "qemu") != address):
             raise ProxmoxMigrateError("Current VM configuration does not match the saved name and address")
         local = [
             row for row in list_containers(host)
-            if row.vmid == vmid and row.guest_type == "vm" and row.name == guest["name"]
+            if row.vmid == vmid and row.guest_type == "vm" and row.name == names[vmid]
         ]
         if len(local) != 1:
             raise ProxmoxMigrateError("The VM is no longer verified on the peer")

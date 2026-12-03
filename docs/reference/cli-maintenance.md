@@ -208,7 +208,7 @@ basaltw vm snapshot list <local-name> [--json]
 basaltw vm snapshot list <host> <id> [--json]
 basaltw vm backup list <local-name> [--json]
 basaltw vm backup list <host> <id> [--json]
-basaltw vm backup audit <target> [<id>] --storage POOL [--max-age-hours HOURS] [--offsite-storage POOL] [--json]
+basaltw vm backup audit <target> [<id>] --storage POOL [--guest-type {qemu,lxc}] [--max-age-hours HOURS] [--offsite-storage POOL] [--json]
 basaltw vm destroy <local-name> [-y] [--force]
 basaltw vm destroy <host> <id> [-y] [--force]
 ```

@@ -110,7 +110,8 @@ and HA configuration changes paused for the run. Basaltwater checks that quorum
 can survive losing each target and that the target is eligible for maintenance.
 For each node, it requests maintenance and waits up to 30 minutes for the native
 manager and local HA agent to confirm the drain. The host audit must also see no
-running or locked guests and no active tasks. After package updates and any
+running or locked guests and no active tasks. A queued native change for the node
+blocks confirmation until Proxmox processes it. After package updates and any
 required reboot, Basaltwater verifies health and requests return to HA scheduling
 before advancing to the next node. The target-side reboot job also rechecks the
 drain and quorum after acquiring its maintenance lock. Placement and failback

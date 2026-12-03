@@ -225,6 +225,7 @@ def add_vm_subparser(subparsers: argparse._SubParsersAction) -> argparse.Argumen
     backup_audit.add_argument("--storage", required=True, help="Primary backup storage")
     backup_audit.add_argument("--max-age-hours", type=int, default=24, help="Maximum backup age (default: 24)")
     backup_audit.add_argument("--offsite-storage", help="Configured backup storage on a separate PBS server")
+    backup_audit.add_argument("--guest-type", choices=("qemu", "lxc"), help="Archive type for an explicit host and ID")
     backup_audit.add_argument("--json", action="store_true", help="Output JSON")
     backup_audit.set_defaults(_handler=_cmd_backup_audit)
 
@@ -914,14 +915,18 @@ def _cmd_backup_list(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 
 def _cmd_backup_audit(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    guest_type = args.guest_type
     if args.vmid is None:
+        if guest_type == "lxc":
+            raise ValueError("Select an explicit host and VMID to audit an LXC backup")
         resolved = _resolve_local_vm(args.target, workspace)
         host, vmid = resolved.host, resolved.guest.vmid
+        guest_type = "qemu"
     else:
         host, vmid = _resolve_host(args.target, workspace), args.vmid
     report = audit_backups(
         host, vmid, args.storage,
-        max_age_hours=args.max_age_hours, offsite_storage=args.offsite_storage,
+        max_age_hours=args.max_age_hours, offsite_storage=args.offsite_storage, guest_type=guest_type,
     )
     if args.json:
         _print_result(envelope(

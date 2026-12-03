@@ -42,6 +42,15 @@ class BackupInfo:
     def filename(self) -> str:
         return self.volid.split(":", 1)[1] if ":" in self.volid else self.volid
 
+    @property
+    def guest_type(self) -> str | None:
+        prefix = self.filename.removeprefix("backup/")
+        if prefix.startswith((f"vzdump-qemu-{self.vmid}-", f"vm/{self.vmid}/")):
+            return "qemu"
+        if prefix.startswith((f"vzdump-lxc-{self.vmid}-", f"vzdump-openvz-{self.vmid}-", f"ct/{self.vmid}/")):
+            return "lxc"
+        return None
+
 
 _VALID_MODES = ("snapshot", "suspend", "stop")
 _VALID_COMPRESS = ("zstd", "gzip", "lzo", "0")
@@ -186,11 +195,13 @@ def _check_offsite_storage(primary: dict, offsite: dict) -> None:
 
 def audit_backups(
     host: ProxmoxHost, vmid: int, storage: str, *, max_age_hours: int = 24,
-    offsite_storage: str | None = None,
+    offsite_storage: str | None = None, guest_type: str | None = None,
 ) -> dict:
     """Read evidence for the newest backup and its optional configured PBS copy."""
     vmid = validate_positive_integer(str(vmid), "VMID")
     max_age_hours = validate_positive_integer(str(max_age_hours), "--max-age-hours")
+    if guest_type not in (None, "qemu", "lxc"):
+        raise ValueError("--guest-type must be qemu or lxc")
     validate_proxmox_storage_name(storage, "--storage")
     if offsite_storage is not None:
         validate_proxmox_storage_name(offsite_storage, "--offsite-storage")
@@ -203,6 +214,11 @@ def audit_backups(
         _check_offsite_storage(primary, _backup_pool_config(host, offsite_storage))
         replicas = _storage_backups(host, offsite_storage, vmid)
     archives = _storage_backups(host, storage, vmid)
+    kinds = {archive.guest_type for archive in archives} - {None}
+    if guest_type is None and len(kinds) > 1:
+        raise ProxmoxBackupError("Both QEMU and LXC backups use this VMID. Select one with --guest-type")
+    if guest_type:
+        archives = [archive for archive in archives if archive.guest_type == guest_type]
     latest = max((item for item in archives if item.ctime), key=lambda item: item.ctime, default=None)
     now = int(time.time())
     age = now - latest.ctime if latest else None
@@ -232,6 +248,7 @@ def audit_backups(
             issues.append("No matching snapshot on the selected off-site PBS storage")
     return {
         "id": str(vmid),
+        "guest_type": latest.guest_type if latest else guest_type,
         "storage": storage,
         "storage_type": primary["type"],
         "volume": latest.volid if latest else None,

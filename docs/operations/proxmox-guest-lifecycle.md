@@ -81,8 +81,9 @@ state after the provider operation completes.
 When a saved QEMU name is absent from its original host, `vm` commands can
 follow it to a registered peer in the same quorate Proxmox cluster. Both SSH
 endpoints must agree on cluster membership and the guest's current location.
-Basaltwater checks the live VM name and configured IPv4 address against the
-saved setup. Probe the destination if its registration uses a different alias
+Basaltwater reads names from the current cluster configuration and checks
+the destination's VM name and configured IPv4 address against the saved setup.
+Probe the destination if its registration uses a different alias
 or management address. To update the saved setup, follow the [provider rebind
 workflow](proxmox-managed-guest-reconciliation.md). If the original host is
 unavailable, use an explicit registered host and VMID.

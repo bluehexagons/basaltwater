@@ -9,8 +9,11 @@ from dataclasses import dataclass
 from lib.validators import validate_host
 
 
-HA_STATUS_COMMAND = "date +%s && pvesh get /cluster/ha/status/manager_status --output-format json"
-_PASSIVE = {"stopped"}
+_QUEUE_END = "--end-ha-queue--"
+HA_STATUS_COMMAND = (
+    "date +%s && (if [ -e /etc/pve/ha/crm_commands ]; then cat /etc/pve/ha/crm_commands; fi)"
+    f" && printf '\\n{_QUEUE_END}\\n' && pvesh get /cluster/ha/status/manager_status --output-format json"
+)
 
 
 @dataclass(frozen=True)
@@ -19,22 +22,27 @@ class HAMaintenanceState:
     requested: bool
     node_state: str
     lrm_mode: str
+    lrm_state: str
     local_services: frozenset[str]
+    queued: bool = False
 
     @property
     def drained(self) -> bool:
-        return (self.requested and self.node_state == "maintenance"
-                and self.lrm_mode == "maintenance" and not self.local_services)
+        return (self.requested and not self.queued and self.node_state == "maintenance"
+                and self.lrm_mode == "maintenance" and self.lrm_state in {"maintenance", "wait_for_agent_lock"}
+                and not self.local_services)
 
     @property
     def available(self) -> bool:
-        return not self.requested and self.node_state == "online" and self.lrm_mode == "active"
+        return (not self.requested and not self.queued and self.node_state == "online"
+                and self.lrm_mode == "active" and self.lrm_state in {"active", "wait_for_agent_lock"})
 
 
 def parse_ha_maintenance(stdout: str, expected_node: str) -> HAMaintenanceState:
     """Read current quorum, CRM/LRM heartbeats, and active services on one node."""
     try:
-        clock, _, payload = stdout.partition("\n")
+        clock, _, rest = stdout.partition("\n")
+        queue, _, payload = rest.partition(f"\n{_QUEUE_END}\n")
         now = int(clock)
         data = json.loads(payload)
         quorum = data["quorum"]
@@ -53,8 +61,9 @@ def parse_ha_maintenance(stdout: str, expected_node: str) -> HAMaintenanceState:
                 raise ValueError
         node_state = nodes[expected_node]
         mode = agent.get("mode") or "active"
+        agent_state = agent.get("state")
         if (node_state not in {"online", "maintenance"} or mode not in {"active", "maintenance"}
-                or agent.get("state") not in {"active", "maintenance", "wait_for_agent_lock"}):
+                or agent_state not in {"active", "maintenance", "wait_for_agent_lock"}):
             raise ValueError
         request = manager.get("node_request", {}).get(expected_node, {}).get("maintenance", 0)
         if request not in (0, 1):
@@ -68,8 +77,13 @@ def parse_ha_maintenance(stdout: str, expected_node: str) -> HAMaintenanceState:
                     or not isinstance(service["state"], str)
                     or service["state"] in {"error", "fence", "freeze", "unknown"}):
                 raise ValueError
-            if expected_node in (service["node"], destination) and service["state"] not in _PASSIVE:
+            if expected_node in (service["node"], destination) and service["state"] != "stopped":
                 local.add(sid)
-        return HAMaintenanceState(expected_node, bool(request), node_state, mode, frozenset(local))
+        queued = any(
+            command in (["enable-node-maintenance", expected_node], ["disable-node-maintenance", expected_node])
+            or command[:1] == ["disarm-ha"]
+            for command in map(str.split, queue.splitlines())
+        )
+        return HAMaintenanceState(expected_node, bool(request), node_state, mode, agent_state, frozenset(local), queued)
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise RuntimeError("Cannot verify a healthy Proxmox HA manager and local maintenance state") from exc

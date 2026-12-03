@@ -263,6 +263,8 @@ def _wait_for_ha(target: _UpdateTarget, *, drained: bool, timeout: int = _HA_WAI
 def _require_ha_start(report: ProxmoxMaintenanceReport, state: HAMaintenanceState) -> None:
     if report.node_name != state.node or not state.available:
         raise RuntimeError("Node is already in HA maintenance or transitioning")
+    if report.locked_guests:
+        raise RuntimeError("Inspect guest locks before entering HA maintenance")
     running = {f"{'vm' if guest.guest_type == 'vm' else 'ct'}:{guest.vmid}"
                for guest in report.running_guests}
     if running - state.local_services:
@@ -294,8 +296,8 @@ def _finish_ha(target: _UpdateTarget, node: dict, checkpoint) -> None:
         _ha_request(target, "disable")
         node["ha_phase"] = "releasing"
         checkpoint()
+    _wait_for_ha(target, drained=False)
     if node["ha_phase"] == "releasing":
-        _wait_for_ha(target, drained=False)
         node["ha_phase"] = "released"
         checkpoint()
 
