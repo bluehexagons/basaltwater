@@ -84,8 +84,10 @@ to open an interactive session. The direct form `basaltw ssh myserver id -u`
 also works: the first command word ends connection-option parsing.
 
 Use `--require-post-quantum` to verify a host supports hybrid key exchange or to
-require it for a sensitive session. SSH fails if the server and client have no
-hybrid algorithm in common. The option applies to the destination session.
+require it for a sensitive session. The option restricts the destination
+session to hybrid algorithms allowed by the invocation's effective SSH client
+configuration, in the configured order. The session requires a common
+eligible algorithm on both peers.
 Check any SSH jump host and the host and user signature algorithms separately.
 See [SSH negotiation checks](ssh-hardening-and-diagnostics.md#check-ssh-key-exchange).
 

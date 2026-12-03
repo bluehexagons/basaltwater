@@ -332,34 +332,41 @@ class TestSysadminSsh(unittest.TestCase):
         self.assertIn("ControlMaster=auto", command)
         self.assertEqual(command[-3:], ["--", "saved@server", "journalctl -f"])
 
-    def test_hybrid_ssh_uses_supported_algorithms_and_disables_connection_reuse(self) -> None:
-        supported = completed(stdout=(
-            "curve25519-sha256\nsntrup761x25519-sha512@openssh.com\nmlkem768x25519-sha256\n"
-        ))
-        with (
-            patch.object(sysadmin_ssh, "load_setup_command", return_value=None),
-            patch.object(sysadmin_ssh, "run_command", return_value=supported) as query,
-            patch.object(sysadmin_ssh.os, "execvp") as execute,
-        ):
-            self.assertEqual(sysadmin_ssh.run_ssh(
-                "example.com", require_post_quantum=True, remote_command=["-example"],
-            ), 0)
-        query.assert_called_once_with(["ssh", "-Q", "kex"], capture_output=True, timeout=5)
-        command = execute.call_args.args[1]
-        self.assertEqual(command[1:3], [
-            "-o", "KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com",
-        ])
-        self.assertIn("ControlMaster=no", command)
-        self.assertIn("ControlPath=none", command)
-        self.assertIn("ControlPersist=no", command)
-        self.assertIn("GSSAPIKeyExchange=no", command)
-        self.assertIn("StrictHostKeyChecking=yes", command)
-        self.assertEqual(command[-3:], ["--", "root@example.com", "-example"])
+    def test_hybrid_ssh_preserves_effective_policy_and_disables_connection_reuse(self) -> None:
+        for supports_gssapi in (False, True):
+            effective = completed(stdout=(
+                "host example.com\n"
+                "kexalgorithms curve25519-sha256,sntrup761x25519-sha512@openssh.com,mlkem768x25519-sha256\n"
+                + ("gssapikeyexchange yes\n" if supports_gssapi else "")
+            ))
+            with (
+                self.subTest(supports_gssapi=supports_gssapi),
+                patch.object(sysadmin_ssh, "load_setup_command", return_value=None),
+                patch.object(sysadmin_ssh, "run_command", return_value=effective) as query,
+                patch.object(sysadmin_ssh.os, "execvp") as execute,
+            ):
+                self.assertEqual(sysadmin_ssh.run_ssh(
+                    "example.com", username="admin", port=2222, require_post_quantum=True,
+                    remote_command=["-example"],
+                ), 0)
+                command = execute.call_args.args[1]
+                options = ["-o", "KexAlgorithms=sntrup761x25519-sha512@openssh.com,mlkem768x25519-sha256"]
+                if supports_gssapi:
+                    options.extend(["-o", "GSSAPIKeyExchange=no"])
+                self.assertEqual(command[1:1 + len(options)], options)
+                query.assert_called_once_with(["ssh", "-G", *command[1 + len(options):]],
+                                              capture_output=True, timeout=5)
+                self.assertIn("ControlMaster=no", command)
+                self.assertIn("ControlPath=none", command)
+                self.assertIn("ControlPersist=no", command)
+                self.assertNotIn("IgnoreUnknown=GSSAPIKeyExchange", command)
+                self.assertIn("StrictHostKeyChecking=yes", command)
+                self.assertEqual(command[-3:], ["--", "admin@example.com", "-example"])
 
     def test_hybrid_ssh_refuses_an_unavailable_or_classical_only_client(self) -> None:
         for result, error in (
-            (completed(124), "could not query"),
-            (completed(stdout="curve25519-sha256\n"), "no supported hybrid key exchange"),
+            (completed(124), "could not read"),
+            (completed(stdout="kexalgorithms curve25519-sha256\n"), "permits no hybrid key exchange"),
         ):
             stderr = io.StringIO()
             with (

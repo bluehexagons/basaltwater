@@ -49,35 +49,36 @@ def run_ssh(
         server_alive_interval=30,
     )
 
-    if require_post_quantum:
-        try:
-            supported = run_command([cmd[0], "-Q", "kex"], capture_output=True, timeout=5)
-        except OSError:
-            print("Error: could not query the local OpenSSH client", file=sys.stderr)
-            return 1
-        if supported.returncode != 0:
-            print("Error: could not query the local OpenSSH client's key exchanges", file=sys.stderr)
-            return 1
-        available = set(supported.stdout.splitlines())
-        hybrid = [algorithm for algorithm in _HYBRID_KEY_EXCHANGES if algorithm in available]
-        if not hybrid:
-            print("Error: this SSH client offers no supported hybrid key exchange; update OpenSSH", file=sys.stderr)
-            return 1
-
-        # A reused session may have negotiated a different key exchange.
-        options = [
-            "-o", f"KexAlgorithms={','.join(hybrid)}",
-            "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no",
-            "-o", "IgnoreUnknown=GSSAPIKeyExchange", "-o", "GSSAPIKeyExchange=no",
-        ]
-    else:
-        options = ["-o", "ControlMaster=auto", "-o", "ControlPersist=60s"]
-
-    cmd[1:1] = options
     cmd.insert(-1, "--")
-
     if remote_command:
         cmd.append(shlex.join(remote_command))
+
+    if require_post_quantum:
+        # A reused session may have negotiated a different key exchange.
+        cmd[1:1] = [
+            "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no",
+        ]
+        try:
+            effective = run_command([cmd[0], "-G", *cmd[1:]], capture_output=True, timeout=5)
+        except OSError:
+            print("Error: could not read the effective OpenSSH configuration", file=sys.stderr)
+            return 1
+        if effective.returncode != 0:
+            print("Error: could not read the effective OpenSSH configuration", file=sys.stderr)
+            return 1
+        settings = dict(line.split(" ", 1) for line in effective.stdout.splitlines() if " " in line)
+        # Keep the invocation's effective allowlist and preference order.
+        allowed = settings.get("kexalgorithms", "").split(",")
+        hybrid = [algorithm for algorithm in allowed if algorithm in _HYBRID_KEY_EXCHANGES]
+        if not hybrid:
+            print("Error: this host's effective SSH configuration permits no hybrid key exchange", file=sys.stderr)
+            return 1
+        # Some distributions add GSSAPI as a separate key exchange option.
+        if "gssapikeyexchange" in settings:
+            cmd[1:1] = ["-o", "GSSAPIKeyExchange=no"]
+        cmd[1:1] = ["-o", f"KexAlgorithms={','.join(hybrid)}"]
+    else:
+        cmd[1:1] = ["-o", "ControlMaster=auto", "-o", "ControlPersist=60s"]
 
     os.execvp(cmd[0], cmd)
     # execvp replaces the process; this line is never reached
