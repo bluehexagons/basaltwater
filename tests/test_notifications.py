@@ -398,7 +398,7 @@ class TestNotificationSender(unittest.TestCase):
         self.assertNotIn(token, request.full_url)
 
     @patch('lib.notifications._open_webhook_request')
-    def test_webhook_defaults_to_accepting_unverified_tls(self, mock_open):
+    def test_webhook_requires_verified_tls_by_default(self, mock_open):
         response = unittest.mock.MagicMock()
         response.__enter__.return_value.status = 202
         response.__exit__.return_value = False
@@ -413,7 +413,7 @@ class TestNotificationSender(unittest.TestCase):
             )
         )
 
-        self.assertFalse(mock_open.call_args.kwargs['strict_https'])
+        self.assertTrue(mock_open.call_args.kwargs['strict_https'])
 
     @patch('lib.notifications._open_webhook_request')
     def test_webhook_private_ca_is_forwarded_to_request(self, mock_open):
@@ -565,7 +565,7 @@ class TestNotificationSender(unittest.TestCase):
         )
 
     @patch('urllib.request.build_opener')
-    def test_webhook_requests_install_unverified_tls_handler_by_default(self, mock_build):
+    def test_webhook_requests_install_verified_tls_handler_by_default(self, mock_build):
         response = unittest.mock.MagicMock()
         mock_build.return_value.open.return_value = response
         request = urllib.request.Request(
@@ -578,8 +578,8 @@ class TestNotificationSender(unittest.TestCase):
 
         https_handler = mock_build.call_args.args[1]
         self.assertIsInstance(https_handler, urllib.request.HTTPSHandler)
-        self.assertEqual(https_handler._context.verify_mode, ssl.CERT_NONE)
-        self.assertFalse(https_handler._context.check_hostname)
+        self.assertEqual(https_handler._context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(https_handler._context.check_hostname)
 
     def test_webhook_tls_context_allows_unverified_certificates_on_opt_out(self):
         context = _webhook_ssl_context(False)
@@ -615,7 +615,7 @@ class TestParseNotificationArgs(unittest.TestCase):
         configs = parse_notification_args([['webhook', 'https://example.com/hook']])
         self.assertEqual(len(configs), 1)
         self.assertEqual(configs[0].type, 'webhook')
-        self.assertFalse(configs[0].strict_https)
+        self.assertTrue(configs[0].strict_https)
 
     def test_strict_https_is_applied_to_webhook_targets(self):
         configs = parse_notification_args(
@@ -938,14 +938,14 @@ class TestSendNotificationSafe(unittest.TestCase):
 
 
 class TestLoadNotificationConfigsFromState(unittest.TestCase):
-    def test_saved_verification_policy_keeps_strict_settings_and_accepts_legacy_defaults(self):
+    def test_saved_verification_policy_preserves_only_explicit_opt_out(self):
         saved = {
             "notify_specs": [["webhook", "https://panel.example/hook"]],
             "notification_strict_https": False,
         }
         for extra, strict in (
-            ({}, False),
-            ({"notification_strict_https": None}, False),
+            ({}, True),
+            ({"notification_strict_https": None}, True),
             ({"notification_strict_https": True}, True),
             ({"notification_allow_unverified_https": True}, False),
             ({"notification_ca_file": "/fixture/private-ca.pem"}, True),
