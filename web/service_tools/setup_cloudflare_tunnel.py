@@ -25,11 +25,12 @@ from lib.atomic_io import write_json_atomic, write_text_atomic
 from lib.machine_state import can_manage_firewall
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
 from lib.remote_utils import CommandTimeoutError, run as run_bounded_command
+from lib.setup_directories import directory_fd
 from lib.validators import validate_host, validate_ip_address
 from lib.validation import validate_cloudflare_tunnel_name
 from lib.setup_prompts import setup_input
 from web.cloudflare_firewall import normalize_access_sources, reconcile_tunnel_firewall
-from web.cloudflared_runtime import refresh_cloudflared_service
+from web.cloudflared_runtime import CLOUDFLARED_BINARY, PROC_ROOT, refresh_cloudflared_service
 
 
 CONFIG_DIR = "/etc/cloudflared"
@@ -44,9 +45,16 @@ CLOUDFLARE_APT_SOURCE_CONTENT = (
 )
 SERVICE_STARTUP_DROP_IN = "/etc/systemd/system/cloudflared.service.d/50-basaltwater-startup.conf"
 SERVICE_STARTUP_CONTENT = (
-    "# Allow DNS retries and automatic tunnel transport fallback before readiness.\n"
+    "# Allow time for edge connectivity before readiness.\n"
     "[Service]\n"
     "TimeoutStartSec=120s\n"
+)
+_TUNNEL_OVERRIDE_ENVIRONMENT = frozenset({
+    "TUNNEL_TRANSPORT_PROTOCOL", "TUNNEL_POST_QUANTUM", "TUNNEL_TOKEN", "TUNNEL_TOKEN_FILE",
+})
+STRICT_SERVICE_STARTUP_CONTENT = (
+    SERVICE_STARTUP_CONTENT
+    + "UnsetEnvironment=" + " ".join(sorted(_TUNNEL_OVERRIDE_ENVIRONMENT)) + "\n"
 )
 SERVICE_COMMAND_TIMEOUT = 240
 ORIGIN_SERVICE = "http://localhost:80"
@@ -556,7 +564,72 @@ def _configure_firewall(*, allow_direct: bool, access_sources: list[str]) -> Non
     )
 
 
-def install_and_start_service(*, restart: bool = False) -> bool:
+def _verify_strict_service(config_file: str) -> list[str]:
+    """Verify the loaded unit will use the managed local configuration."""
+    unit = _run_service_command(
+        ["systemctl", "show", "cloudflared.service", "--property=Type,UnsetEnvironment"],
+    )
+    properties = dict(line.split("=", 1) for line in unit.stdout.splitlines() if "=" in line)
+    if (unit.returncode != 0 or properties.get("Type") != "notify"
+            or not _TUNNEL_OVERRIDE_ENVIRONMENT.issubset(properties.get("UnsetEnvironment", "").split())):
+        raise RuntimeError("Strict tunnel transport requires Type=notify and the managed environment restrictions")
+
+    # Query the actual argv array so custom quoting or credentials in a unit
+    # cannot be mistaken for the expected command or printed in an error.
+    result = _run_service_command([
+        "busctl", "--system", "--json=short", "get-property", "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1/unit/cloudflared_2eservice",
+        "org.freedesktop.systemd1.Service", "ExecStart",
+    ])
+    try:
+        payload = json.loads(result.stdout)
+        (entry,) = payload["data"]
+        path, argv, ignore_failure, *_ = entry
+    except (ValueError, TypeError, KeyError):
+        raise RuntimeError("Could not verify cloudflared's loaded service command") from None
+    managed_arguments = ["--config", config_file, "tunnel", "run"]
+    if (result.returncode != 0 or payload.get("type") != "a(sasbttttuii)"
+            or path != CLOUDFLARED_BINARY or ignore_failure is not False
+            or argv not in (
+                [CLOUDFLARED_BINARY, "--no-autoupdate", *managed_arguments],
+                [CLOUDFLARED_BINARY, *managed_arguments],
+            )):
+        raise RuntimeError("Strict tunnel transport requires cloudflared's local-config service command")
+    return argv
+
+
+def _verify_running_strict_service(argv: list[str]) -> None:
+    """Check the live process, which may predate the loaded unit settings."""
+    service = _run_service_command(
+        ["systemctl", "show", "cloudflared.service", "--property=MainPID", "--value"],
+    )
+    pid = service.stdout.strip()
+    if service.returncode != 0 or not re.fullmatch(r"[1-9][0-9]{0,9}", pid):
+        raise RuntimeError("Could not identify the running strict cloudflared process")
+    limit = 1024 * 1024
+    try:
+        with directory_fd(os.path.join(PROC_ROOT, pid)) as proc:
+            with os.fdopen(os.open("cmdline", os.O_RDONLY, dir_fd=proc), "rb") as command_file:
+                command = command_file.read(limit)
+            with os.fdopen(os.open("environ", os.O_RDONLY, dir_fd=proc), "rb") as env_file:
+                environment = env_file.read(limit)
+    except (OSError, ValueError):
+        raise RuntimeError("Could not verify the running strict cloudflared process") from None
+    expected_command = b"\0".join(os.fsencode(argument) for argument in argv) + b"\0"
+    environment_names = {item.partition(b"=")[0] for item in environment.split(b"\0")}
+    if (command != expected_command or len(environment) == limit
+            or any(name.encode("ascii") in environment_names for name in _TUNNEL_OVERRIDE_ENVIRONMENT)):
+        raise RuntimeError("Running cloudflared does not match the strict transport settings; restart and retry")
+
+
+def _strict_startup_is_current() -> bool:
+    try:
+        return Path(SERVICE_STARTUP_DROP_IN).read_text(encoding="utf-8") == STRICT_SERVICE_STARTUP_CONTENT
+    except FileNotFoundError:
+        return False
+
+
+def install_and_start_service(*, restart: bool = False, post_quantum: bool = False) -> bool:
     """Recover incomplete installs and verify readiness without restarting a new service."""
     print("\nInstalling cloudflared service...")
 
@@ -564,7 +637,8 @@ def install_and_start_service(*, restart: bool = False) -> bool:
     # first so both that initial start and later retries receive a finite grace
     # period, retaining Type=notify's connection readiness check.
     os.makedirs(os.path.dirname(SERVICE_STARTUP_DROP_IN), mode=0o755, exist_ok=True)
-    write_text_atomic(SERVICE_STARTUP_DROP_IN, SERVICE_STARTUP_CONTENT, mode=0o644)
+    startup_content = STRICT_SERVICE_STARTUP_CONTENT if post_quantum else SERVICE_STARTUP_CONTENT
+    write_text_atomic(SERVICE_STARTUP_DROP_IN, startup_content, mode=0o644)
     result = _run_service_command(['systemctl', 'daemon-reload'])
     if result.returncode != 0:
         print(f"  ⚠ Could not reload cloudflared service configuration: {_redact_service_output(result.stderr or result.stdout)}")
@@ -579,15 +653,24 @@ def install_and_start_service(*, restart: bool = False) -> bool:
         print(f"  ⚠ Could not inspect cloudflared service: {_redact_service_output(existing.stderr or load_state)}")
         _show_service_diagnostics()
         return False
+    config_file = f"{CONFIG_DIR}/config.yml"
     newly_installed = load_state == 'not-found'
     if newly_installed:
         result = _run_service_command(
-            ['cloudflared', '--config', f'{CONFIG_DIR}/config.yml', 'service', 'install'],
+            ['cloudflared', '--config', config_file, 'service', 'install'],
             timeout=SERVICE_COMMAND_TIMEOUT,
         )
         if result.returncode != 0:
             print(f"  ⚠ Cloudflared service installation or initial startup failed: {_redact_service_output(result.stderr or result.stdout)}")
             _show_service_diagnostics()
+            return False
+
+    strict_argv = None
+    if post_quantum:
+        try:
+            strict_argv = _verify_strict_service(config_file)
+        except RuntimeError as exc:
+            print(f"  ⚠ {exc}")
             return False
     
     print("✓ Service installed")
@@ -607,6 +690,12 @@ def install_and_start_service(*, restart: bool = False) -> bool:
         print(f"  ⚠ Could not activate the cloudflared package: {exc}")
         _show_service_diagnostics()
         return False
+    if strict_argv is not None:
+        try:
+            _verify_running_strict_service(strict_argv)
+        except RuntimeError as exc:
+            print(f"  ⚠ {exc}")
+            return False
 
     print("✓ Service started and enabled")
     return True
@@ -750,7 +839,8 @@ def main(
         or old_post_quantum != post_quantum or old_sites != sites
         or not _config_is_current(config_file, config_content)
     )
-    if config_needs_update:
+    needs_activation = config_needs_update or (post_quantum and not _strict_startup_is_current())
+    if needs_activation:
         if state:
             # Retry the selected routes and transport with the last applied
             # firewall policy until activation succeeds.
@@ -758,15 +848,21 @@ def main(
                 tunnel, old_sites, pending_activation=True, post_quantum=post_quantum,
                 **selection, **old_policy,
             )
-        _write_config_file(config_file, config_content)
-    if not install_and_start_service(restart=config_needs_update):
+        if config_needs_update:
+            _write_config_file(config_file, config_content)
+    if not install_and_start_service(restart=needs_activation, post_quantum=post_quantum):
         if post_quantum:
+            if not needs_activation:
+                save_state(
+                    tunnel, old_sites, pending_activation=True, post_quantum=True,
+                    **selection, **old_policy,
+                )
             print("  ⚠ Post-quantum tunnel mode requires outbound QUIC on UDP port 7844.")
         if interactive:
             raise RuntimeError("cloudflared did not become active; the origin firewall policy was retained")
         return False
     _configure_firewall(**policy)
-    if config_needs_update or any(
+    if needs_activation or any(
         state.get(key) != value for key, value in (selection | policy).items()
     ):
         save_state(tunnel, sites, post_quantum=post_quantum, **selection, **policy)
@@ -809,8 +905,6 @@ if __name__ == "__main__":
     
     try:
         from fcntl import LOCK_EX, LOCK_NB, flock
-        from lib.setup_directories import directory_fd
-
         check_root()
         with directory_fd(CONFIG_DIR, create=True) as config_directory:
             try:

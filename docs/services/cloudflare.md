@@ -228,19 +228,26 @@ sudo setup-cloudflare-tunnel --non-interactive --post-quantum
 ```
 
 The helper writes `protocol: quic` and `post-quantum: true`, restarts the
-connector, and checks service readiness. Strict mode disables classical key
-exchange and HTTP/2 fallback on this connection. Setup and refresh preserve
-the selection. If startup fails, they retain the selected transport for retry
-and defer origin firewall changes. Check the cloudflared journal and UDP
-reachability, or explicitly restore automatic transport:
+connector, and checks service readiness. Its systemd drop-in clears the
+transport and token environment overrides in strict mode. Setup verifies that
+the loaded service uses Cloudflare's locally managed command with
+`/etc/cloudflared/config.yml` and `Type=notify`. It also checks the running
+process so a daemon launched under older settings cannot pass verification.
+Modified units that bypass these settings need to be reconciled before setup
+can proceed.
+
+Strict mode disables classical key exchange and HTTP/2 fallback on this
+connection. Setup and refresh preserve the selection. If activation fails,
+they retain the selected transport for retry and defer origin firewall
+changes. Check the cloudflared journal and UDP reachability, or restore the
+automatic transport policy:
 
 ```bash
 sudo setup-cloudflare-tunnel --non-interactive --no-post-quantum
 ```
 
 The setting covers the connector-to-edge connection. Check each replica if
-the tunnel uses multiple connectors. On a customized service, check for unit
-arguments or environment settings that override `protocol` or `post-quantum`.
+the tunnel uses multiple connectors.
 Verify the [browser-facing TLS key exchange](client-ca-trust.md#check-hybrid-tls-key-exchange)
 separately. [Cloudflare tunnel run parameters](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/run-parameters/#post-quantum)
 

@@ -238,7 +238,9 @@ class TestCloudflareTunnelRefresh(unittest.TestCase):
                 self.assertFalse(tunnel_setup.load_state()['allow_direct'])
                 self.assertEqual(tunnel_setup.load_state()['access_sources'], [])
                 write_config.assert_not_called()
-                self.assertEqual(service.call_args_list, [call(restart=False), call(restart=False)])
+                self.assertEqual(service.call_args_list, [
+                    call(restart=False, post_quantum=False), call(restart=False, post_quantum=False),
+                ])
 
     def test_initial_creation_uses_suggested_name_and_applies_policy_after_activation(self):
         tunnel = {"name": "example_droplet", "id": "id", "credentials_file": "/etc/cloudflared/id.json"}
@@ -435,6 +437,60 @@ class TestCloudflareTunnelRefresh(unittest.TestCase):
                 self.refresh_package.assert_called_once()
                 self.assertEqual(diagnostics.call_count, int(fails))
 
+    def test_strict_service_checks_loaded_and_running_transport_settings(self):
+        managed_command = ["/usr/bin/cloudflared", "--no-autoupdate",
+                           "--config", "/etc/cloudflared/config.yml", "tunnel", "run"]
+        overridden_command = [*managed_command, "--protocol", "http2"]
+        unset_environment = "TUNNEL_POST_QUANTUM TUNNEL_TOKEN TUNNEL_TOKEN_FILE TUNNEL_TRANSPORT_PROTOCOL"
+        for argv, service_type, unset, live_argv, live_env, can_start, accepted in (
+            (managed_command, "notify", unset_environment, managed_command, b"LANG=C\0", True, True),
+            (managed_command, "notify", unset_environment, managed_command,
+             b"TUNNEL_TRANSPORT_PROTOCOL=http2\0", True, False),
+            (managed_command, "notify", unset_environment, overridden_command, b"", True, False),
+            (overridden_command, "notify", unset_environment, managed_command, b"", False, False),
+            (managed_command, "notify", "TUNNEL_POST_QUANTUM", managed_command, b"", False, False),
+            (managed_command, "simple", unset_environment, managed_command, b"", False, False),
+        ):
+            with (
+                self.subTest(argv=argv, service_type=service_type, unset=unset, live_argv=live_argv, live_env=live_env),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                startup_path = os.path.join(tmp, "startup.conf")
+                proc = os.path.join(tmp, "123")
+                os.mkdir(proc)
+                with open(os.path.join(proc, "cmdline"), "wb") as handle:
+                    handle.write(b"\0".join(os.fsencode(argument) for argument in live_argv) + b"\0")
+                with open(os.path.join(proc, "environ"), "wb") as handle:
+                    handle.write(live_env)
+                service = SimpleNamespace(returncode=0, stdout=(
+                    f"Type={service_type}\nUnsetEnvironment={unset}\n"
+                ), stderr="")
+                command = SimpleNamespace(returncode=0, stdout=json.dumps({
+                    "type": "a(sasbttttuii)",
+                    "data": [[argv[0], argv, False, 0, 0, 0, 0, 0, 0, 0]],
+                }), stderr="")
+                loaded = SimpleNamespace(returncode=0, stdout="loaded\n", stderr="")
+                responses = [loaded, loaded, service]
+                if service_type == "notify" and unset == unset_environment:
+                    responses.append(command)
+                if can_start:
+                    responses.extend([loaded, SimpleNamespace(returncode=0, stdout="123\n", stderr="")])
+                with (
+                    patch.object(tunnel_setup, "SERVICE_STARTUP_DROP_IN", startup_path),
+                    patch.object(tunnel_setup, "PROC_ROOT", tmp),
+                    patch.object(tunnel_setup, "_run_service_command", side_effect=responses) as run,
+                    patch.object(tunnel_setup, "_ensure_service_running", return_value=True) as start,
+                ):
+                    self.assertEqual(tunnel_setup.install_and_start_service(restart=True, post_quantum=True), accepted)
+
+                with open(startup_path, encoding="utf-8") as handle:
+                    self.assertIn(f"UnsetEnvironment={unset_environment}\n", handle.read())
+                if can_start:
+                    start.assert_called_once_with(restart=True)
+                else:
+                    start.assert_not_called()
+                    self.assertNotIn(call(["systemctl", "enable", "cloudflared"]), run.call_args_list)
+
     def test_new_service_keeps_initial_connection_and_has_grace_before_install(self):
         with tempfile.TemporaryDirectory() as tmp:
             drop_in = os.path.join(tmp, "cloudflared.service.d", "50-basaltwater-startup.conf")
@@ -596,7 +652,9 @@ class TestCloudflareTunnelRefresh(unittest.TestCase):
                 self.assertFalse(saved["allow_direct"])
                 firewall.assert_not_called()
                 self.assertTrue(tunnel_setup.main(interactive=False))
-                self.assertEqual(service.call_args_list, [call(restart=True), call(restart=True)])
+                self.assertEqual(service.call_args_list, [
+                    call(restart=True, post_quantum=False), call(restart=True, post_quantum=False),
+                ])
                 firewall.assert_called_once_with(allow_direct=False, access_sources=[])
                 self.assertEqual(tunnel_setup.load_state()["sites"][0]["hostname"], "new.example.com")
 
@@ -622,7 +680,9 @@ class TestCloudflareTunnelRefresh(unittest.TestCase):
                 self.assertTrue(tunnel_setup.load_state()["pending_activation"])
                 self.assertTrue(tunnel_setup.main(interactive=False))
                 self.assertNotIn("pending_activation", tunnel_setup.load_state())
-                self.assertEqual(ensure_service.call_args_list, [call(restart=True), call(restart=True)])
+                self.assertEqual(ensure_service.call_args_list, [
+                    call(restart=True, post_quantum=False), call(restart=True, post_quantum=False),
+                ])
 
     def test_post_quantum_policy_survives_failed_activation_and_refresh(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -633,13 +693,26 @@ class TestCloudflareTunnelRefresh(unittest.TestCase):
             tunnel = {"name": "example", "id": "id", "credentials_file": credentials}
             sites = [{"hostname": "example.com", "service": "http://localhost:80"}]
             validated = SimpleNamespace(returncode=0, stdout="", stderr="")
+            startup_path = os.path.join(tmp, "startup.conf")
+            outcomes = iter([False, True, True, False, True, True, True])
+
+            def activate(*, restart, post_quantum):
+                content = (
+                    tunnel_setup.STRICT_SERVICE_STARTUP_CONTENT if post_quantum
+                    else tunnel_setup.SERVICE_STARTUP_CONTENT
+                )
+                with open(startup_path, "w", encoding="utf-8") as handle:
+                    handle.write(content)
+                return next(outcomes)
+
             with patch.object(tunnel_setup, "STATE_FILE", os.path.join(tmp, "state.json")), \
                     patch.object(tunnel_setup, "CONFIG_DIR", tmp), \
+                    patch.object(tunnel_setup, "SERVICE_STARTUP_DROP_IN", startup_path), \
                     patch.object(tunnel_setup, "check_root"), \
                     patch.object(tunnel_setup, "install_cloudflared"), \
                     patch.object(tunnel_setup, "enabled_nginx_hostnames", return_value={"example.com"}), \
                     patch.object(tunnel_setup, "run_command", return_value=validated), \
-                    patch.object(tunnel_setup, "install_and_start_service", side_effect=[False, True, True, True]) as service, \
+                    patch.object(tunnel_setup, "install_and_start_service", side_effect=activate) as service, \
                     patch.object(tunnel_setup, "_configure_firewall") as firewall:
                 tunnel_setup.save_state(tunnel, sites, hostnames=["example.com"])
                 self.assertFalse(tunnel_setup.main(interactive=False, post_quantum=True))
@@ -655,13 +728,31 @@ class TestCloudflareTunnelRefresh(unittest.TestCase):
                     self.assertIn("\nprotocol: quic\npost-quantum: true\n", handle.read())
                 self.assertTrue(tunnel_setup.load_state()["post_quantum"])
 
+                self.assertFalse(tunnel_setup.main(interactive=False, allow_direct=True))
+                saved = tunnel_setup.load_state()
+                self.assertTrue(saved["pending_activation"])
+                self.assertFalse(saved["allow_direct"])
+                self.assertEqual(firewall.call_count, 2)
+                self.assertTrue(tunnel_setup.main(interactive=False))
+
+                # Migrating an already strict tunnel needs a fresh launch even
+                # when the generated ingress and transport YAML are current.
+                with open(startup_path, "w", encoding="utf-8") as handle:
+                    handle.write(tunnel_setup.SERVICE_STARTUP_CONTENT)
+                self.assertTrue(tunnel_setup.main(interactive=False))
+
                 self.assertTrue(tunnel_setup.main(interactive=False, post_quantum=False))
                 self.assertFalse(tunnel_setup.load_state()["post_quantum"])
                 with open(config_path, encoding="utf-8") as handle:
                     self.assertEqual(handle.read(), tunnel_setup.generate_config_yml(tunnel, sites))
                 self.assertEqual(
                     service.call_args_list,
-                    [call(restart=True), call(restart=True), call(restart=False), call(restart=True)],
+                    [
+                        call(restart=True, post_quantum=True), call(restart=True, post_quantum=True),
+                        call(restart=False, post_quantum=True), call(restart=False, post_quantum=True),
+                        call(restart=True, post_quantum=True), call(restart=True, post_quantum=True),
+                        call(restart=True, post_quantum=False),
+                    ],
                 )
 
     def test_missing_credentials_fail_before_config_or_service_mutation(self):

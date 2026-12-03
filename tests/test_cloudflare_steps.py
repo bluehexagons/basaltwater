@@ -363,7 +363,9 @@ class TestRunCloudflareTunnelSetup(unittest.TestCase):
                     "alias.example.com", "beta.example.com", "git.example.com", "manual.example.com", "site.example.com",
                 ])
                 self.assertIn('hostname: "beta.example.com"', config_file.read_text(encoding="utf-8"))
-                self.assertEqual(service.call_args_list, [call(restart=True), call(restart=False)])
+                self.assertEqual(service.call_args_list, [
+                    call(restart=True, post_quantum=False), call(restart=False, post_quantum=False),
+                ])
 
 
 if __name__ == "__main__":
