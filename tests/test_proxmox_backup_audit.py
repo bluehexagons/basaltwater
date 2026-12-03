@@ -35,8 +35,9 @@ class TestBackupAudit(unittest.TestCase):
         self.enterContext(patch("lib.proxmox_backup._ssh_run", side_effect=self.ssh))
 
     def archive(self, pool, **changes):
+        upid = f"UPID:pbs-{pool}:00004F37:0039E469:00000000:69689D30:verificationjob:store\\x3ajob:root@pam:"
         return {"vmid": 101, "volid": f"{pool}:{self.snapshot}", "size": 1024,
-                "ctime": self.now - 3600, "format": "pbs-vm", "verification": {"state": "ok"}, **changes}
+                "ctime": self.now - 3600, "format": "pbs-vm", "verification": {"state": "ok", "upid": upid}, **changes}
 
     def ssh(self, _address, _user, _opts, command, **_kwargs):
         path = command.removeprefix("pvesh get ").split(" --", 1)[0]
@@ -48,6 +49,29 @@ class TestBackupAudit(unittest.TestCase):
         self.assertEqual(report["age_seconds"], 3600)
         self.assertEqual(report["offsite_volume"], f"recovery:{self.snapshot}")
         self.assertEqual(report["offsite_verification"], "ok")
+        self.assertNotIn("root@pam", json.dumps(report))
+
+    def test_copied_verification_from_source_is_not_independent(self) -> None:
+        primary = self.responses["/nodes/$(hostname -s)/storage/primary/content"][0]["verification"]
+        recovery = self.responses["/nodes/$(hostname -s)/storage/recovery/content"][0]["verification"]
+        for upid in (primary["upid"], primary["upid"].replace("00004F37", "00003A30")):
+            with self.subTest(upid=upid):
+                recovery["upid"] = upid
+                report = audit_backups(self.host, 101, "primary", offsite_storage="recovery")
+                self.assertFalse(report["healthy"])
+                self.assertIn("names the primary verification node", report["issues"][0])
+
+    def test_successful_state_requires_a_native_verification_task_id(self) -> None:
+        primary = self.responses["/nodes/$(hostname -s)/storage/primary/content"][0]["verification"]
+        recovery = self.responses["/nodes/$(hostname -s)/storage/recovery/content"][0]["verification"]
+        primary.pop("upid")
+        recovery["upid"] = recovery["upid"].replace(":verificationjob:", ":backup:")
+        report = audit_backups(self.host, 101, "primary", offsite_storage="recovery")
+        self.assertFalse(report["healthy"])
+        self.assertEqual(report["issues"], [
+            "Newest backup has no valid PBS verification task ID",
+            "Off-site copy has no valid PBS verification task ID",
+        ])
 
     def test_failed_and_missing_verification_fail_policy(self) -> None:
         self.responses["/nodes/$(hostname -s)/storage/primary/content"][0]["verification"] = {"state": "failed"}

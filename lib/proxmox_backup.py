@@ -33,6 +33,7 @@ class BackupInfo:
     format: str = ""
     notes: str = ""
     verification: str | None = None
+    verification_node: str | None = None
 
     @property
     def storage(self) -> str:
@@ -54,6 +55,12 @@ class BackupInfo:
 
 _VALID_MODES = ("snapshot", "suspend", "stop")
 _VALID_COMPRESS = ("zstd", "gzip", "lzo", "0")
+# PBS task IDs have an extra task counter between process and task start times.
+_PBS_VERIFY_UPID = re.compile(
+    r"UPID:([a-zA-Z0-9-]+):[0-9A-Fa-f]{8}:[0-9A-Fa-f]{8,9}:"
+    r"[0-9A-Fa-f]{8,16}:[0-9A-Fa-f]{8}:"
+    r"(?:verify|verify_group|verify_snapshot|verificationjob):[^:\s]*:[^:\s]+:"
+)
 DEFAULT_BACKUP_TIMEOUT = 86400
 MAX_BACKUP_TIMEOUT = 604800
 
@@ -142,6 +149,10 @@ def _storage_backups(host: ProxmoxHost, storage: str, vmid: int) -> list[BackupI
         if entry_vmid != vmid:
             continue
         verification = entry.get("verification")
+        state = verification.get("state") if isinstance(verification, dict) else None
+        upid = verification.get("upid") if isinstance(verification, dict) else None
+        task = _PBS_VERIFY_UPID.fullmatch(upid) if isinstance(upid, str) else None
+        node = task[1] if task and validate_host(task[1]) else None
         backups.append(BackupInfo(
             volid=volid,
             vmid=vmid,
@@ -149,8 +160,8 @@ def _storage_backups(host: ProxmoxHost, storage: str, vmid: int) -> list[BackupI
             ctime=ctime,
             format=str(entry.get("format", "")),
             notes=str(entry.get("notes", "")),
-            verification=verification.get("state") if isinstance(verification, dict)
-            and verification.get("state") in ("ok", "failed") else None,
+            verification=state if state in ("ok", "failed") else None,
+            verification_node=node.lower() if node else None,
         ))
     return backups
 
@@ -231,9 +242,12 @@ def audit_backups(
         issues.append("Newest backup exceeds the maximum allowed age")
     if latest and not latest.size:
         issues.append("Newest backup is empty")
-    if latest and primary["type"] == "pbs" and latest.verification != "ok":
-        issues.append("Newest backup has failed verification" if latest.verification == "failed"
-                      else "Newest backup has no successful PBS verification record")
+    if latest and primary["type"] == "pbs":
+        if latest.verification != "ok":
+            issues.append("Newest backup has failed verification" if latest.verification == "failed"
+                          else "Newest backup has no successful PBS verification record")
+        elif not latest.verification_node:
+            issues.append("Newest backup has no valid PBS verification task ID")
     copy = None
     if offsite_storage is not None:
         matches = [
@@ -244,6 +258,11 @@ def audit_backups(
             copy = matches[0]
             if copy.verification != "ok":
                 issues.append("Off-site copy has no successful PBS verification record")
+            elif not copy.verification_node:
+                issues.append("Off-site copy has no valid PBS verification task ID")
+            elif copy.verification_node == latest.verification_node:
+                issues.append("Off-site verification names the primary verification node. "
+                              "Run verification on the destination PBS with a distinct node name")
         else:
             issues.append("No matching snapshot on the selected off-site PBS storage")
     return {

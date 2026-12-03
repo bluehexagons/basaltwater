@@ -93,15 +93,20 @@ works when the original guest is gone. If both QEMU and LXC archives use that
 ID, select `--guest-type qemu` or `--guest-type lxc`. Saved VM names select QEMU
 archives. The audit uses the controller's clock and exits nonzero for a missing,
 empty, future-dated, or over-age backup.
-On Proxmox Backup Server (PBS) storage it also requires a successful verification
-record on that snapshot. With `--offsite-storage`, it checks for the matching
-snapshot identifier, creation time, size, and format on a second configured PBS
-server and requires successful verification there too. Select a destination that
-you know is in a separate failure domain. The command can detect identical server
-names or configured TLS fingerprints, while aliases and physical placement have
-to be checked when configuring the sync target. JSON reports observed evidence
-and issues even when the audit fails its policy. SSH or inventory errors go to
-standard error in JSON mode.
+On Proxmox Backup Server (PBS) storage the audit also requires a successful
+verification record with a native verification task ID for that snapshot. With
+`--offsite-storage`, it checks the matching snapshot identifier, creation time,
+size, and format on a second configured PBS server. The verification task IDs
+must name different PBS nodes because a synced manifest can carry the source's
+verification record. Use distinct PBS node names and run verification on the
+destination after sync. If it inherited a successful record, configure the
+destination verification job to reverify already verified snapshots.
+
+Confirm that the destination is in a separate failure domain when configuring
+sync. The audit compares configured server names, configured TLS fingerprints,
+and the node names reported in the verification records. JSON reports observed
+evidence and issues even when the audit fails its policy. SSH or inventory errors
+go to standard error in JSON mode.
 
 Use a separate Proxmox host to test actual recovery from the selected copy.
 
