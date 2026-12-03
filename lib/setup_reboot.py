@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from typing import Optional
 from uuid import UUID
 
@@ -45,11 +46,15 @@ sys.path.insert(0, "/opt/basaltwater")
 from lib.setup_reboot import _restart_local_host
 if sys.argv[1:] == ["--evacuated-ha"]:
     raise SystemExit(_restart_local_host(evacuated_ha=True))
+if sys.argv[1:] == ["--rolling-proxmox"]:
+    raise SystemExit(_restart_local_host(rolling_proxmox=True))
+if sys.argv[1:]:
+    raise SystemExit("Unknown host restart arguments")
 raise SystemExit(_restart_local_host())
 """
 
 
-def _restart_local_host(*, evacuated_ha: bool = False) -> int:
+def _restart_local_host(*, rolling_proxmox: bool = False, evacuated_ha: bool = False) -> int:
     """Reacquire idle capacity after setup, retaining intent until reboot."""
     try:
         if os.geteuid() != 0:
@@ -59,18 +64,19 @@ def _restart_local_host(*, evacuated_ha: bool = False) -> int:
                 raise RuntimeError("setup, maintenance or a build is running; retry restart when idle")
             if not can_restart_system():
                 raise RuntimeError("target cannot reboot itself")
-            if evacuated_ha:
+            if rolling_proxmox or evacuated_ha:
                 from lib.proxmox_preflight import (
                     PROXMOX_QUORUM_COMMAND, check_proxmox_update_safety, require_proxmox_reboot_quorum,
                 )
 
-                report = check_proxmox_update_safety(require_evacuated=True, allow_drained_ha=True)
-                if not report.clustered:
+                report = check_proxmox_update_safety(require_evacuated=True, allow_drained_ha=evacuated_ha)
+                if evacuated_ha and not report.clustered:
                     raise RuntimeError("HA maintenance requires a clustered Proxmox node")
-                status = run(PROXMOX_QUORUM_COMMAND, capture_output=True, check=False, timeout=30)
-                if status.returncode:
-                    raise RuntimeError("Could not confirm Proxmox reboot quorum")
-                require_proxmox_reboot_quorum(status.stdout or "")
+                if report.clustered:
+                    status = run(PROXMOX_QUORUM_COMMAND, capture_output=True, check=False, timeout=30)
+                    if status.returncode:
+                        raise RuntimeError("Could not confirm Proxmox reboot quorum")
+                    require_proxmox_reboot_quorum(status.stdout or "")
             retain_reboot_drain()
             result = run(["/usr/bin/systemctl", "reboot", "--no-wall"],
                          capture_output=True, text=True, check=False, timeout=30)
@@ -368,12 +374,16 @@ def _request_restart(
     return False
 
 
-def _restart_job_failed(config: SetupConfig, restart_unit: str, *, timeout: float) -> bool:
+def _restart_job_failed(
+    config: SetupConfig, restart_unit: str, *, timeout: float,
+    ssh_result: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> bool:
     """Report a failed target-side job while its original host is reachable."""
     deadline = time.monotonic() + timeout
     unit = shlex.quote(restart_unit + ".service")
+    ssh_result = ssh_result or _ssh_result
     try:
-        result = _ssh_result(
+        result = ssh_result(
             config,
             f"systemctl show {unit} --property=ActiveState --property=Result --property=ExecMainStatus",
             timeout=min(10, timeout),
@@ -382,7 +392,7 @@ def _restart_job_failed(config: SetupConfig, restart_unit: str, *, timeout: floa
         return False
     if result.returncode != 0:
         return False
-    properties = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    properties = dict(line.split("=", 1) for line in (result.stdout or "").splitlines() if "=" in line)
     if properties.get("ActiveState") != "failed":
         return False
     print(
@@ -392,7 +402,7 @@ def _restart_job_failed(config: SetupConfig, restart_unit: str, *, timeout: floa
     remaining = deadline - time.monotonic()
     if remaining > 0:
         try:
-            journal = _ssh_result(
+            journal = ssh_result(
                 config,
                 f"journalctl -u {unit} --no-pager --lines=20 --output=cat",
                 timeout=min(10, remaining),
@@ -400,7 +410,7 @@ def _restart_job_failed(config: SetupConfig, restart_unit: str, *, timeout: floa
         except (CommandTimeoutError, OSError, subprocess.SubprocessError):
             pass  # The failed unit is authoritative even if SSH disconnects.
         else:
-            if journal.returncode == 0 and journal.stdout.strip():
+            if journal.returncode == 0 and journal.stdout and journal.stdout.strip():
                 print(journal.stdout.strip())
     print(f"  Inspect journalctl -u {restart_unit}.service --no-pager on the node")
     return True

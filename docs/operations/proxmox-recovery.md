@@ -113,10 +113,8 @@ manager and local HA agent to confirm the drain. The host audit must also see no
 running or locked guests and no active tasks. A queued native change for the node
 blocks confirmation until Proxmox processes it. After package updates and any
 required reboot, Basaltwater verifies health and requests return to HA scheduling
-before advancing to the next node. The target-side reboot job also rechecks the
-drain and quorum after acquiring its maintenance lock. Placement and failback
-follow native HA rules. An update failure leaves the node in its observed
-maintenance state.
+before advancing to the next node. Placement and failback follow native HA rules.
+An update failure leaves the node in its observed maintenance state.
 
 Use `rolling-update` for point updates within Proxmox VE 9 and Debian 13.
 For a batch including Debian guests hosted on other nodes, use the top-level
@@ -140,9 +138,12 @@ selection and the candidate before installing packages. Verify backup recovery
 and follow [Proxmox's major-upgrade procedure](https://pve.proxmox.com/wiki/Upgrade_from_8_to_9)
 for a transition from Proxmox VE 8 and Debian 12.
 
-Reboot requests have a 30-second limit. Boot ID probes use at most 15 seconds
-and the remaining reboot budget. The first failure stops later
-nodes. The workspace `cluster-update.json` stores per-node phases/results under
+Reboot requests have a 30-second limit. On Proxmox, the target-side job checks
+evacuation, active tasks, and cluster quorum after acquiring the maintenance
+lock. For native HA it also checks the confirmed drain. Boot ID and job status
+probes share the overall reboot budget. When the target reports a failed reboot
+job, the controller prints its journal if available and stops the batch.
+The workspace `cluster-update.json` stores per-node phases/results under
 an exclusive lock. Inspect failed targets before resuming with the same ordered
 names and unchanged saved configuration:
 

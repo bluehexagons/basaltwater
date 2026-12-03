@@ -26,7 +26,7 @@ from lib.proxmox_preflight import (
 )
 from lib.remote_utils import run
 from lib.setup_common import prepare_validated_runtime_config
-from lib.setup_reboot import _REMOTE_HOST_RESTART, _validated_boot_id
+from lib.setup_reboot import _REMOTE_HOST_RESTART, _restart_job_failed, _validated_boot_id
 from lib.ssh_utils import build_ssh_command, ssh_batch_mode, ssh_process_timeout, workspace_pinned_ssh
 from lib.workspace import get_workspace_dir, set_workspace_dir
 
@@ -319,6 +319,8 @@ def _reboot_and_wait(config: SetupConfig, timeout: int, *, evacuated_ha: bool = 
     ]
     if evacuated_ha:
         reboot_command.append("--evacuated-ha")
+    elif config.system_type == "server_proxmox":
+        reboot_command.append("--rolling-proxmox")
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise RuntimeError(f"Reboot deadline expired before requesting restart on {config.host}")
@@ -334,6 +336,11 @@ def _reboot_and_wait(config: SetupConfig, timeout: int, *, evacuated_ha: bool = 
             new_boot_id = None
         if new_boot_id and new_boot_id != old_boot_id:
             return
+        remaining = deadline - time.monotonic()
+        if new_boot_id == old_boot_id and remaining > 0 and _restart_job_failed(
+            config, unit, timeout=remaining, ssh_result=_ssh_result,
+        ):
+            raise RuntimeError(f"Reboot job failed on {config.host}. Inspect journalctl -u {unit}.service")
         time.sleep(min(_SSH_POLL_INTERVAL, max(0, deadline - time.monotonic())))
     raise RuntimeError(f"{config.host} did not return with a new boot ID within {timeout} seconds. "
                        f"Inspect journalctl -u {unit}.service on the target")

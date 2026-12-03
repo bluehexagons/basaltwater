@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from lib.proxmox_ha import parse_ha_maintenance
 from lib.proxmox_maintenance import ProxmoxMaintenanceReport
+from lib.proxmox_manage import ContainerInfo
 from lib.setup_reboot import _restart_local_host
 
 
@@ -84,4 +85,22 @@ class TestHAMaintenance(unittest.TestCase):
             self.assertEqual(_restart_local_host(evacuated_ha=True), 1)
         safety.assert_called_once_with(require_evacuated=True, allow_drained_ha=True)
         run.assert_called_once()
+        retain.assert_not_called()
+
+    def test_target_side_rolling_restart_refuses_a_new_running_guest(self) -> None:
+        report = ProxmoxMaintenanceReport("pve1", "192.0.2.10", running_guests=[
+            ContainerInfo(101, "running", "guest", guest_type="vm"),
+        ])
+        output = StringIO()
+        with patch("lib.setup_reboot.os.geteuid", return_value=0), \
+             patch("lib.setup_reboot.maintenance_lock", return_value=nullcontext(True)), \
+             patch("lib.setup_reboot.can_restart_system", return_value=True), \
+             patch("lib.setup_reboot.retain_reboot_drain") as retain, \
+             patch("lib.proxmox_preflight._read_config", return_value=""), \
+             patch("lib.proxmox_preflight.check_proxmox_package_state"), \
+             patch("lib.proxmox_preflight.collect_local_maintenance_report", return_value=report), \
+             patch("lib.setup_reboot.run") as run, redirect_stdout(output):
+            self.assertEqual(_restart_local_host(rolling_proxmox=True), 1)
+        self.assertIn("running guests: 101", output.getvalue())
+        run.assert_not_called()
         retain.assert_not_called()

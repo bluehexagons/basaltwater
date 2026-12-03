@@ -580,6 +580,26 @@ class TestRollingPolicyAndDeadlines(unittest.TestCase):
             cluster_update._reboot_and_wait(_config("10.0.0.10"), 30)
         read.assert_called_once()
 
+    def test_poll_reports_target_job_failure_without_waiting_for_deadline(self):
+        responses = [
+            subprocess.CompletedProcess([], 0, ""),
+            subprocess.CompletedProcess([], 0, "ActiveState=failed\nResult=exit-code\nExecMainStatus=1\n"),
+            subprocess.CompletedProcess([], 0, "Proxmox reboot blocked: running guests: 101\n"),
+        ]
+        output = io.StringIO()
+        with patch.object(cluster_update, "_ssh_result", side_effect=responses) as ssh, \
+             patch.object(cluster_update.time, "sleep") as sleep, \
+             patch.object(cluster_update, "_read_boot_id", return_value="old"), redirect_stdout(output):
+            with self.assertRaisesRegex(RuntimeError, "Reboot job failed.*journalctl"):
+                cluster_update._reboot_and_wait(_config("192.0.2.10"), 30)
+        request, status, journal = (shlex.split(call.args[1]) for call in ssh.call_args_list)
+        self.assertEqual(request[-1], "--rolling-proxmox")
+        unit = request[3] + ".service"
+        self.assertEqual(status[:3], ["systemctl", "show", unit])
+        self.assertEqual(journal[:3], ["journalctl", "-u", unit])
+        self.assertIn("Proxmox reboot blocked: running guests: 101", output.getvalue())
+        sleep.assert_not_called()
+
     def test_poll_requires_new_boot_id_after_losing_ssh(self):
         with patch.object(cluster_update, "_ssh_result", return_value=subprocess.CompletedProcess([], 0)), \
              patch.object(cluster_update.time, "sleep"), \
