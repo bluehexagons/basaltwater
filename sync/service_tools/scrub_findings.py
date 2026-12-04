@@ -133,6 +133,11 @@ class Findings:
                                 {key: previous[key] for key in ("category", "last_checked", "recovery", "resolution") if key in previous}][-20:]
         entry.update(result)
         entry.update({"state": "resolved" if healthy else "open", "last_checked": now})
+        if any(entry.get(key, _UNREVIEWED) != previous.get(key, _UNREVIEWED)
+               for key in ("state", "category", "file_identity")):
+            entry["review_changed_at"] = now
+        else:
+            entry["review_changed_at"] = previous.get("review_changed_at", previous.get("last_checked", now))
         if healthy:
             entry.update({"resolved_at": now, "resolution": resolution})
             entry["advice"] = f"Resolved by {resolution}."

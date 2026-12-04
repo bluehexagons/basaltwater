@@ -19,12 +19,13 @@ FAILURE_LABELS = {
     "read_only": "The filesystem or snapshot is read-only. Recovery needs write access to the source or parity storage. Use a writable copy or manage the snapshot through the administrator tools.",
     "permission_denied": "The filesystem refused access. Check its permissions and mount restrictions before reviewing the action again.",
     "no_space": "The filesystem has no space or quota available for recovery data or results. Free space before reviewing the action again.",
+    "io_error": "Storage returned an I/O error during recovery. Check filesystem health and whether the source file and parity can be read.",
     "cross_device": "The filesystem refused an atomic move across a mount or subvolume boundary. Inspect the source and quarantine locations before retrying.",
     "unsafe_quarantine": "The quarantine directory has unsafe permissions, ownership, or a missing or invalid ownership marker. Inspect it from the administrator command line before retrying.",
     "mount_unavailable": "A required storage mount is unavailable. Restore the mount and verify the file before starting a fresh review.",
     "storage_busy": "A setup or storage operation held the lock. No recovery was started.",
     "setup_recovery_required": "An unfinished setup operation needs administrator recovery before file recovery can continue.",
-    "finding_changed": "The finding changed after review. Refresh the findings before reviewing it again.",
+    "finding_changed": "The recorded finding changed. Reload this task’s findings after the export refreshes, then start a new review.",
     "file_changed": "File metadata changed before recovery. Stop writers and review again. Quarantine verifies changed files automatically; other recovery actions require fresh verification first.",
     "identity_unavailable": "This older finding has no file identity. Verify it again before recovery.",
     "overlapping_scrubs": "Another scrub task covers this file. Quarantine and deletion require one protecting task; verification remains available. Coordinate recovery across the reports through the administrator command line.",
@@ -228,6 +229,7 @@ def render_status(status: dict) -> str:
         tone = {"succeeded": "success", "findings": "warning", "failed": "error", "interrupted": "error"}.get(result, "")
         badge_class = "badge" + (" " + tone if tone else "")
         body += f'<article class="event"><h3>{escape(label)}</h3><p><span class="{badge_class}">{escape(result)}</span></p>' + _task_context(parameters)
+        item_failures = set()
         if "items" in parameters:
             outcomes = {item["index"]: item for item in latest.get("items", []) if type(item.get("index")) is int}
             states = ("pending", "running", "completed", "skipped", "failed", "unresolved")
@@ -255,6 +257,7 @@ def render_status(status: dict) -> str:
                         elif category == "quarantine":
                             body += '<p>Moved into private quarantine; parity and mirror protection retained.</p>'
                 if failure := outcome.get("failure"):
+                    item_failures.add(failure)
                     body += '<p>' + escape(FAILURE_LABELS.get(failure, "Inspect before retrying.")) + '</p>'
                 body += '</li>'
             body += '</ol><p>Partial or interrupted batches are never replayed. Inspect unresolved items; individually review remaining files before retrying.</p>'
@@ -263,7 +266,8 @@ def render_status(status: dict) -> str:
         body += f'<p class="event-meta">Started: {_timestamp(latest.get("started"))} · Finished: {_timestamp(latest.get("finished")) if latest.get("finished") is not None else "Not recorded"}</p>'
         if category := latest.get("category"):
             body += f'<p>Recorded result: {escape(category.replace("_", " "))}</p>'
-        if failure := latest.get("failure"):
+        failure = latest.get("failure")
+        if failure and failure not in item_failures:
             body += f'<p>{escape(FAILURE_LABELS.get(failure, "Inspect the worker and scrub report before retrying."))}</p>'
-        body += '<p>Findings below follow the five-minute snapshot export. A completed recovery may appear there until the next export.</p></article>'
+        body += '<p>Reload this page after the background export to see updated findings. The scheduled export also runs every five minutes.</p></article>'
     return body + '</section>'

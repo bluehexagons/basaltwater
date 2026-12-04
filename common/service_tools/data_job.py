@@ -38,7 +38,7 @@ RESULTS = {"running", "succeeded", "findings", "failed", "interrupted"}
 FAILURES = {"", "storage_busy", "setup_recovery_required", "finding_changed", "file_changed",
             "identity_unavailable", "overlapping_scrubs", "reserved_path", "execution_rejected",
             "job_interrupted", "read_only", "permission_denied", "no_space", "cross_device",
-            "batch_preflight", "unsafe_quarantine", "mount_unavailable"}
+            "batch_preflight", "unsafe_quarantine", "mount_unavailable", "io_error"}
 
 
 class DataJobRejected(ValueError):
@@ -59,7 +59,8 @@ def _failure(exc: Exception) -> str:
     if isinstance(exc, OSError):
         return {errno.EROFS: "read_only", errno.EACCES: "permission_denied",
                 errno.EPERM: "permission_denied", errno.ENOSPC: "no_space",
-                errno.EDQUOT: "no_space", errno.EXDEV: "cross_device"}.get(exc.errno, "execution_rejected")
+                errno.EDQUOT: "no_space", errno.EXDEV: "cross_device",
+                errno.EIO: "io_error"}.get(exc.errno, "execution_rejected")
     return "execution_rejected"
 
 
@@ -401,7 +402,20 @@ def main() -> int:
     def interrupted(_signum, _frame):
         raise SystemExit(1)
     signal.signal(signal.SIGTERM, interrupted)
-    return run_action(consume_data_job(args.job_id))
+    code = run_action(consume_data_job(args.job_id))
+    # The worker result is already durable and storage locks are released.
+    # Refresh both the catalog and its matching summary through their exporter.
+    try:
+        subprocess.run(
+            ["/usr/bin/systemctl", "--no-ask-password", "--no-block", "start",
+             "basaltwater-web-panel-audit.service"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env=ENVIRONMENT, timeout=3, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        # The periodic export can still refresh the findings.
+        pass
+    return code
 
 
 if __name__ == "__main__":

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import copy
+import errno
 import http.client
 import io
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -43,6 +45,18 @@ def policy() -> dict:
 
 
 class DataActionContractTests(unittest.TestCase):
+    def test_worker_exit_requests_export_without_changing_recovery_result(self):
+        value = parameters()
+        with patch("sys.argv", ["data_job.py", value["job_id"]]), \
+             patch.object(data_job.os, "umask"), patch.object(data_job.signal, "signal"), \
+             patch.object(data_job, "consume_data_job", return_value=value), \
+             patch.object(data_job, "run_action", return_value=1) as recover, \
+             patch.object(data_job.subprocess, "run", side_effect=subprocess.TimeoutExpired([], 3)) as export:
+            self.assertEqual(data_job.main(), 1)
+        recover.assert_called_once_with(value)
+        export.assert_called_once()
+        self.assertEqual(export.call_args.args[0][-3:], ["--no-block", "start", "basaltwater-web-panel-audit.service"])
+
     def test_direct_dispatch_requires_the_new_worker_record(self):
         value = parameters()
         request = {"action": "data-submit", "parameters": value}
@@ -216,6 +230,20 @@ class DataRecoveryTests(unittest.TestCase):
         remediate.assert_called_once_with(str(self.file), str(self.directory), str(self.database), 10, "repair", backup=None,
                                           reviewed_identity=file_identity(str(self.file)))
 
+    def test_legacy_export_remains_reviewable_after_an_unchanged_recheck(self):
+        entry = self.report.data["files"]["file.bin"]
+        entry.pop("review_changed_at")
+        self.report.save()
+        value = {**self.value, "action": "accept", "finding": finding_revision(entry)}
+        identity = file_identity(str(self.file))
+        with patch("sync.service_tools.scrub_findings.stamp", return_value="2026-01-02T03:04:05+00:00"), \
+             patch("sync.service_tools.scrub_manage.remediate", return_value={"category": "healthy"}) as remediate:
+            self.report.record("file.bin", {"category": "repairable", "file_identity": identity})
+            self.assertEqual(self.report.data["files"]["file.bin"]["last_checked"], "2026-01-02T03:04:05+00:00")
+            self.assertEqual(data_job.recover(value, self.saved)[1], 0)
+        remediate.assert_called_once_with(str(self.file), str(self.directory), str(self.database), 10, "accept",
+                                          backup=None, reviewed_identity=identity)
+
     def test_remediation_rechecks_reviewed_identity_before_retaining_or_staging(self):
         reviewed = file_identity(str(self.file))
         self.file.write_bytes(b"changed in the handoff to remediation")
@@ -229,6 +257,9 @@ class DataRecoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(data_job.DataJobRejected, "file_changed"):
                 data_job.recover(self.value, self.saved)
             self.report.record("file.bin", {"category": "unrepairable"})
+            with self.assertRaisesRegex(data_job.DataJobRejected, "finding_changed"):
+                data_job.recover(self.value, self.saved)
+            self.report.record("file.bin", {"category": "repairable"})
             with self.assertRaisesRegex(data_job.DataJobRejected, "finding_changed"):
                 data_job.recover(self.value, self.saved)
             with self.assertRaisesRegex(ValueError, "No configured scrub job"):
@@ -292,6 +323,18 @@ class DataRecoveryTests(unittest.TestCase):
             self.assertEqual(self.run_root_job({**self.value, "action": "accept"}), 1)
         self.assertEqual(json.loads((self.root / "job.json").read_text())["failure"], "no_space")
         self.assertFalse(list((self.database / ".basaltwater-scrub").glob("recovery-*")))
+
+    def test_unreadable_original_reports_io_error_without_accepting_a_baseline(self):
+        self.run_job(recover=data_job.recover)
+        original = self.file.read_bytes()
+        with patch("sync.service_tools.scrub_findings.shutil.copy2", side_effect=OSError(errno.EIO, "PRIVATE path")):
+            self.assertEqual(self.run_root_job({**self.value, "action": "accept"}), 1)
+        latest = data_job._record()
+        self.assertEqual(latest["failure"], "io_error")
+        self.assertIn("Storage returned an I/O error", actions.render_status({**status(), "latest": latest}))
+        self.assertNotIn("PRIVATE", (self.root / "job.json").read_text())
+        self.assertEqual(self.file.read_bytes(), original)
+        self.assertFalse(list(self.database.rglob("active.json")))
 
     def test_interrupted_or_racing_status_never_reports_completion(self):
         record = {"parameters": self.value, "status": "running"}

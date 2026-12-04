@@ -24,8 +24,9 @@ followed by a controller command for reading its private evidence:
 
 Choose **Review recovery**, check the file, scrub root, parity directory and copy
 path and enter any required confirmation to start the worker. Check its result
-under **Recovery activity**. The worker rejects changed findings
-or changed file identities. A missing-file scan records absence as its reviewed
+under **Recovery activity**. The worker rejects changes to the recorded finding
+or file identity. A recheck that leaves the classification and identity unchanged
+preserves the review. A missing-file scan records absence as its reviewed
 identity; a file appearing afterward blocks recovery. Verify older findings
 without an identity before recovery. Verification that still detects damage
 reports **findings**, not success.
@@ -84,8 +85,10 @@ they share a device with their parent. Each file is checked again before acting.
 If its identity changes before any move is attempted, the worker skips it so it
 can be verified and reviewed again. Interruption can leave partial completion
 or an unresolved action. Inspect the actual state and review remaining files
-individually. The worker never replays batches automatically. Findings below
-follow the five-minute export.
+individually. The worker never replays batches automatically. The worker
+requests a fresh findings export after it records the result. Reload the task's
+findings after the export finishes before starting another review. The scheduled
+five-minute export also refreshes the findings.
 
 Disposed paths do not reopen as ordinary missing files on later scans. A new
 file appearing there requires fresh verification against retained parity.

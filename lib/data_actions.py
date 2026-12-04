@@ -86,8 +86,10 @@ def validate_data_action(value: object) -> dict:
 
 
 def finding_revision(entry: dict) -> str:
-    """Bind review to the recorded classification, check time and file identity."""
+    """Bind review to the last change in the finding's state, category or identity."""
     public = {key: entry.get(key) for key in ("state", "category", "last_checked", "file_identity")}
+    # Preserve the digest of existing exports until the report records a change.
+    public["last_checked"] = entry.get("review_changed_at", public["last_checked"])
     return hashlib.sha256(json.dumps(public, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 

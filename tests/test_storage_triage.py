@@ -497,6 +497,8 @@ class TriageTests(unittest.TestCase):
         quarantine.mkdir()
         quarantine.chmod(0o2700)
         self.value["action"] = "delete"
+        with patch.object(findings, "stamp", return_value="2026-01-02T03:04:05+00:00"):
+            self.report().record("one", {"category": "unrepairable", "file_identity": findings.file_identity(str(self.paths[0]))})
         self.assertEqual(data_job.run_action(self.value), 0)
         self.assertEqual(quarantine.stat().st_mode & 0o7777, 0o700)
         self.assertEqual((quarantine / ".owner").read_bytes(), b"basaltwater-quarantine-v1\n")
