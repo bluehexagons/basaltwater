@@ -101,6 +101,15 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
         _require_retained_path(path, evidence_root)
     validate_filesystem_path(str(path), must_exist=True)
     manifest = read_json_file(str(path), max_bytes=1024 * 1024)
+    return build_batch(manifest, path.parent, args.output, allow_incompatible=args.allow_incompatible,
+                       evidence_root=evidence_root)
+
+
+def build_batch(
+    manifest: object, base: Path, output: str | None, *, allow_incompatible: bool,
+    evidence_root: Path | None = None, required_settings: dict[str, list[str]] | None = None,
+    expected_hashes: dict[Path, str] | None = None, source_runs: dict | None = None,
+) -> dict:
     if not isinstance(manifest, dict) or type(manifest.get("version")) is not int or manifest["version"] != 1:
         raise ValueError("Batch manifest requires version: 1")
     json.dumps(manifest, allow_nan=False)
@@ -140,7 +149,11 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
             if field in entry:
                 pair[field] = _label(entry[field], f"Pair {field}")
         vary_keys = _keys(entry["vary_keys"], "vary_keys") if "vary_keys" in entry else []
-        if set(keys).intersection(vary_keys):
+        pair_keys = keys
+        if required_settings is not None:
+            pair_keys = list(dict.fromkeys([*keys, *required_settings[identity]]))
+            pair["compare_keys"] = pair_keys
+        if set(pair_keys).intersection(vary_keys):
             raise ValueError(f"{identity}: compare_keys and vary_keys must be disjoint")
         if CAPTURE_FIELDS.intersection(vary_keys):
             raise ValueError(f"{identity}: vary_keys must name project observations, excluding image path, hash and dimensions")
@@ -155,7 +168,7 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
                 raise ValueError(f"{identity}: {side} image path is required")
             validate_filesystem_path(image_path)
             image_path = Path(os.path.expanduser(image_path))
-            capture_path = Path(os.path.abspath(path.parent / image_path))
+            capture_path = Path(os.path.abspath(base / image_path))
             if evidence_root is not None:
                 if image_path.is_absolute():
                     raise ValueError(f"{identity}: {side} image path must be relative to the batch manifest")
@@ -163,6 +176,8 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
             pair[side] = _image(str(capture_path), capture["settings"])
             image = pair[side].pop("image")
             digest = pair[side]["metadata"]["sha256"]
+            if expected_hashes is not None and expected_hashes[capture_path] != digest:
+                raise ValueError(f"{identity}: capture differs from the saved report: {capture_path}")
             if captured_hashes.setdefault(capture_path, digest) != digest:
                 raise ValueError(f"{identity}: capture changed while building the batch: {capture_path}")
             if digest not in images:
@@ -170,7 +185,7 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
                 if total_bytes > MAX_BATCH_BYTES:
                     raise ValueError("Batch embedded images exceed 128 MiB; split the manifest")
                 images[digest] = image
-        pair["issues"] = _compatibility(pair["before"]["metadata"], pair["after"]["metadata"], keys)
+        pair["issues"] = _compatibility(pair["before"]["metadata"], pair["after"]["metadata"], pair_keys)
         before, after = (entry[side]["settings"] for side in ("before", "after"))
         pair["setting_changes"] = _setting_changes(before, after, vary_keys)
         changed_keys = {change["key"] for change in pair["setting_changes"]}
@@ -179,9 +194,9 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
                 pair["issues"].append(f"Missing observed setting: {key}")
             elif key not in changed_keys:
                 pair["issues"].append(f"Expected a changed observed setting: {key}")
-        if pair["issues"] and not args.allow_incompatible:
+        if pair["issues"] and not allow_incompatible:
             raise ValueError(f"{identity}: {'; '.join(pair['issues'])}; repair metadata/captures or use "
-                             "'visuals batch --allow-incompatible' for side-by-side inspection")
+                             "--allow-incompatible for side-by-side inspection")
         refs = entry.get("crop_refs", [])
         if not isinstance(refs, list) or len(refs) > 32:
             raise ValueError("crop_refs must contain at most 32 shared crop names")
@@ -219,11 +234,13 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
         result["expected_categories"] = categories
     if sequence is not None:
         result["sequence"] = sequence
+    if source_runs is not None:
+        result["source_runs"] = source_runs
     title = _label(manifest.get("title", "Batch visual review"), "Batch title")
-    directory = _directory(args.output, "batch-" + uuid.uuid4().hex[:12])
+    directory = _directory(output, "batch-" + uuid.uuid4().hex[:12])
     viewer = os.path.join(directory, "index.html")
     with os.fdopen(os.open(viewer, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:
         file.write(render_batch_viewer({**result, "title": title, "pairs": pairs, "images": images}))
-    result.update(viewer=viewer, directory=directory)
-    write_json_atomic(os.path.join(directory, "batch.json"), result, mode=0o600)
+    result.update(viewer=viewer, directory=directory, batch_report=os.path.join(directory, "batch.json"))
+    write_json_atomic(result["batch_report"], result, mode=0o600)
     return result

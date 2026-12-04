@@ -56,7 +56,16 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     compare.add_argument("--relative-floor", type=float, default=1e-6, help="PFM relative-error denominator floor (default 1e-6; not an acceptance threshold)")
     batch = actions.add_parser("batch", help="Build a review gallery from a project-owned capture manifest")
     batch.add_argument("manifest", help="Version 1 batch JSON; image paths are relative to this file")
-    batch.add_argument("--allow-incompatible", action="store_true", help="Retain mismatched pairs for side-by-side inspection only")
+    runs = actions.add_parser("compare-runs", help="Build a gallery from two saved runs of the same recipe")
+    runs.add_argument("before", metavar="BEFORE_CHECK.json")
+    runs.add_argument("after", metavar="AFTER_CHECK.json")
+    for action in (batch, runs):
+        action.add_argument("--allow-incompatible", action="store_true", help="Retain mismatched pairs for side-by-side inspection only")
+    sheet = actions.add_parser("contact-sheet", help="Export selected pairs and named crops from a saved gallery as a PNG")
+    sheet.add_argument("batch_report", metavar="BATCH.json")
+    sheet.add_argument("--pair", dest="selection", action="append", metavar="PAIR_ID", help="Include the full image pair; repeat to add rows")
+    sheet.add_argument("--crop", dest="selection", action="append", nargs=2, metavar=("PAIR_ID", "NAME"),
+                       help="Include a named crop for this pair; repeat to add rows")
     capture = actions.add_parser("capture", help="Run the same capture command in two managed worktrees")
     capture.add_argument("--repository", default=".")
     add_revision_options(capture)
@@ -76,7 +85,7 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     check.add_argument("--power-profile", choices=("performance", "power-saver"),
                        help="Hold this profile for the recipe using powerprofilesctl launch; implies --performance-session")
     add_evidence_options(capture)
-    for action in (compare, batch, capture, check, pair):
+    for action in (compare, batch, runs, sheet, capture, check, pair):
         action.add_argument("--output", help="New artifact directory; default: private managed state")
         action.add_argument("--json", action="store_true")
 
@@ -273,6 +282,14 @@ def run_visuals_command(args: argparse.Namespace) -> int:
             from lib.agent_visual_batch import review_batch
 
             result = review_batch(args)
+        elif args.visuals_command == "compare-runs":
+            from lib.agent_visual_run_compare import compare_runs
+
+            result = compare_runs(args)
+        elif args.visuals_command == "contact-sheet":
+            from lib.agent_visual_contact_sheet import export_contact_sheet
+
+            result = export_contact_sheet(args)
         else:
             result = capture_revisions(args) if args.visuals_command == "capture" else compare_captures(args)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
@@ -284,6 +301,7 @@ def run_visuals_command(args: argparse.Namespace) -> int:
                          error="The visual operation failed. Inspect its evidence.")
     if args.json:
         files = {"viewer": ("visual_review", "text/html"), "report": ("visual_report", "application/json"),
+                 "batch_report": ("visual_batch_report", "application/json"), "contact_sheet": ("contact_sheet", "image/png"),
                  "comparison_report": ("comparison_report", "application/json"), "log": ("job_log", "text/plain")}
         artifacts = report_artifacts(result, files)
         artifacts.extend(report_artifacts(result.get("review") or {}, files))
@@ -295,6 +313,8 @@ def run_visuals_command(args: argparse.Namespace) -> int:
         return write_result({**result, "artifacts": artifacts})
     elif result.get("viewer"):
         print(result["viewer"])
+    elif result.get("contact_sheet"):
+        print(result["contact_sheet"])
     elif result.get("comparison_report"):
         print(f"{result['status']}: {result['comparison_report']}")
         if result.get("error"):

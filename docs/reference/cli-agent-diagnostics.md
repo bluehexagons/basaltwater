@@ -103,6 +103,14 @@ switch the primary checkout or publish evidence. Read
 and per-pair `vary_keys` for intentionally changed observations. See
 [batch review](../workstations/visual-comparison-review.md#review-a-batch).
 
+`agent visuals compare-runs BEFORE_CHECK.json AFTER_CHECK.json` pairs the
+matching captures from two saved runs of one recipe. The JSON result includes
+`viewer` and `batch_report`. Use
+`agent visuals contact-sheet BATCH.json --pair ID --crop ID NAME` to export
+selected full views and crops as one compact PNG. See
+[saved recipe comparisons](../workstations/visual-comparison-review.md#compare-two-saved-recipe-runs)
+and [contact sheet exports](../workstations/visual-comparison-review.md#export-a-contact-sheet).
+
 `agent visuals check` runs a declared recipe and retains its private evidence.
 If the recipe declares a `version_check`, it checks the selected executable
 before launch and records the result in `tool_version`. See

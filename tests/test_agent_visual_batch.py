@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import redirect_stdout
+import importlib.util
+import io
 import json
 from pathlib import Path
 import shutil
@@ -13,7 +16,7 @@ from unittest.mock import patch
 
 from lib import agent_cli
 from lib.agent_visual_batch import review_batch
-from lib.agent_visuals import _image
+from lib.agent_visuals import _image, run_visuals_command
 from tests.test_agent_visuals import png_bytes
 
 
@@ -29,13 +32,102 @@ class BatchReviewTests(unittest.TestCase):
             "after": {"image": "b.png", "settings": {"camera": "rear", "quality": 1}},
             "crops": [{"name": "attachment", "rect": [1, 1, 2, 2]}],
         }]}
-        parser = argparse.ArgumentParser()
-        agent_cli.add_agent_subparser(parser.add_subparsers())
-        self.args = parser.parse_args(["agent", "visuals", "batch", str(self.path), "--output", str(self.root / "review")])
+        self.parser = argparse.ArgumentParser()
+        agent_cli.add_agent_subparser(self.parser.add_subparsers())
+        self.args = self.parser.parse_args(["agent", "visuals", "batch", str(self.path), "--output", str(self.root / "review")])
 
     def review(self):
         self.path.write_text(json.dumps(self.manifest))
         return review_batch(self.args)
+
+    def cli(self, *argv):
+        args = self.parser.parse_args(["agent", "visuals", *map(str, argv), "--json"])
+        with redirect_stdout(io.StringIO()) as stdout:
+            status = run_visuals_command(args)
+        return status, json.loads(stdout.getvalue())
+
+    def save_run(self, name, contrast, color, *, reverse=False):
+        root = self.root / name
+        root.mkdir()
+        (root / "reference.png").write_bytes(png_bytes(4, 4))
+        (root / "variant.png").write_bytes(png_bytes(4, 4, color))
+        (root / "alternate.png").write_bytes(png_bytes(4, 4, (0, 0, 0, 255)))
+        path = root / "review.json"
+        pairs = [{"id": identity, "group": "Prop", "variant": label, "crop_refs": ["trim"],
+                  "vary_keys": ["contrast"],
+                  "before": {"image": "reference.png", "settings": {"camera": "rear", "contrast": 4}},
+                  "after": {"image": image, "settings": {"camera": "rear", "contrast": level}}}
+                 for identity, label, image, level in (
+                     ("detail", "Low contrast", "variant.png", contrast),
+                     ("detail-high", "High contrast", "alternate.png", 6),
+                 )]
+        path.write_text(json.dumps({
+            "version": 1, "compare_keys": ["camera"], "shared_crops": [{"name": "trim", "rect": [1, 1, 2, 2]}],
+            "pairs": list(reversed(pairs)) if reverse else pairs,
+        }))
+        status, review = self.cli("batch", path, "--output", root / "review")
+        self.assertEqual(status, 0, review)
+        report = root / "check.json"
+        report.write_text(json.dumps({"schema_version": 1, "ok": True, "recipe": "capture-prop",
+                                      "review": {"batch_id": review["batch_id"], "batch_report": review["batch_report"]}}))
+        return report
+
+    def test_compare_runs_pairs_same_capture_sides_and_preserves_compatibility(self) -> None:
+        before = self.save_run("before", 1, (255, 0, 0, 255))
+        after = self.save_run("after", 1, (0, 255, 0, 255), reverse=True)
+        output = self.root / "combined"
+        status, result = self.cli("compare-runs", before, after, "--output", output)
+        self.assertEqual(status, 0, result)
+        baseline, variant, alternate = result["pairs"]
+        self.assertEqual([baseline["id"], variant["id"], alternate["id"]], ["detail/baseline", "detail", "detail-high"])
+        self.assertEqual(baseline["after"]["contrast"], 4)
+        self.assertEqual(variant["before"]["image_path"], str(before.parent / "variant.png"))
+        self.assertEqual(variant["after"]["image_path"], str(after.parent / "variant.png"))
+        self.assertEqual(alternate["after"]["contrast"], 6)
+        self.assertEqual(variant["crop_refs"], ["trim"])
+        self.assertEqual(variant["crops"][0]["rect"], [1, 1, 2, 2])
+        self.assertEqual(variant["compare_keys"], ["camera", "contrast"])
+        self.assertEqual(variant["issues"], [])
+        self.assertEqual(result["source_runs"]["before"]["report"], str(before))
+        self.assertIn(result["batch_report"], [item["path"] for item in result["artifacts"]])
+
+        other = self.save_run("different", 1.0, (0, 0, 255, 255))
+        output = self.root / "incompatible"
+        status, result = self.cli("compare-runs", before, other, "--output", output)
+        self.assertEqual(status, 2)
+        self.assertIn("Different observed setting: contrast", result["error"])
+        self.assertFalse(output.exists())
+        status, result = self.cli("compare-runs", before, other, "--output", output, "--allow-incompatible")
+        self.assertEqual(status, 0, result)
+        self.assertEqual(result["pairs"][1]["issues"], ["Different observed setting: contrast"])
+
+        (after.parent / "variant.png").write_bytes(png_bytes(5, 4))
+        output = self.root / "stale"
+        status, result = self.cli("compare-runs", before, after, "--output", output, "--allow-incompatible")
+        self.assertEqual(status, 2)
+        self.assertIn("capture differs from the saved report", result["error"])
+        self.assertFalse(output.exists())
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow is required to export a contact sheet")
+    def test_contact_sheet_exports_only_selected_full_images_and_crops(self) -> None:
+        from PIL import Image
+
+        review = self.review()
+        output = self.root / "sheet"
+        status, result = self.cli("contact-sheet", review["batch_report"], "--crop", "rear-high", "missing",
+                                  "--output", output)
+        self.assertEqual(status, 2)
+        self.assertIn("unknown crop", result["error"])
+        self.assertFalse(output.exists())
+
+        status, result = self.cli("contact-sheet", review["batch_report"], "--crop", "rear-high", "attachment",
+                                  "--pair", "rear-high", "--output", output)
+        self.assertEqual(status, 0, result)
+        self.assertEqual([row["crop"] for row in result["rows"]], ["attachment", None])
+        with Image.open(result["contact_sheet"]) as image:
+            self.assertEqual(image.size, (result["width"], result["height"]))
+            self.assertEqual(image.getpixel((564, 58)), (255, 0, 0))
+        self.assertTrue(Path(review["viewer"]).is_file())
 
     def test_gallery_records_hashes_observations_crops_and_missing_coverage(self) -> None:
         result = self.review()

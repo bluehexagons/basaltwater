@@ -219,6 +219,63 @@ pixel-difference computation can slow playback. Measure display cadence
 with the project's timing harness. Split longer transitions to stay within
 the batch limits of 256 pairs and 128 MiB of embedded image data.
 
+## Compare two saved recipe runs
+
+Run the same `visuals check` recipe twice with `--review-manifest` and retain
+each evidence directory. Pass their `check.json` files to the comparison:
+
+```bash
+basaltw agent visuals compare-runs before/check.json after/check.json \
+  --output run-comparison --json
+```
+
+The command reads each successful check report and its linked `batch.json`.
+It matches exact pair IDs, comparing the two runs' baseline captures and the
+two runs' variant captures. The variant comparison keeps the recipe's pair
+ID. The baseline comparison usually adds `/baseline`. Repeated baselines with
+identical observations and crop definitions can share one row. Named crops
+carry over, and a name used by both runs must have the same rectangle.
+
+The source galleries must have passed their checks and declare matching keys.
+Across runs, the recipe's `compare_keys` and the pair's `vary_keys` must now
+match in both value and type. This compares, for example, the observed low
+texture setting in one run with the observed low texture setting in the other.
+The command preserves observed values and checks the original PNG hashes and
+actual dimensions. `--allow-incompatible` permits cross-run setting or size
+differences for side-by-side review. The report retains the issues, and those
+pairs have no overlay or pixel difference mode.
+
+Use the returned `viewer` for the full gallery and pass `batch_report` to
+`contact-sheet`. The input reports are version 1 JSON, bounded to 16 MiB per
+file. Read the runs at their recorded paths, with their PNGs and linked batch
+reports inside their respective evidence directories. The combined gallery
+uses the same 256-pair and embedded image limits as `visuals batch`.
+
+## Export a contact sheet
+
+Use the `batch_report` from a batch, recipe gallery, or run comparison.
+Install Pillow in the Python environment running `basaltw`, for example with
+`python -m pip install '.[visuals]'` from a Basaltwater checkout in a virtual
+environment.
+
+```bash
+basaltw agent visuals contact-sheet run-comparison/batch.json \
+  --pair rear-high/baseline --crop rear-high 'attachment junction' \
+  --output compact-review --json
+```
+
+Repeat `--pair ID` for full captures or `--crop ID NAME` for named crops, in the
+desired order. Select 1–12 rows. The command checks the recorded SHA-256 of each
+selected PNG, applies crops in source pixels, and fits each tile within
+360 × 200 pixels without enlarging it. The `contact_sheet` result points to a
+standalone PNG with before and after columns. Rows with compatibility issues
+are labeled. Use the original gallery for full-resolution inspection and
+measurements.
+
+Generate these artifacts with Basaltwater's Linux CLI, including from WSL when
+the retained paths are available there. The HTML and PNG outputs can be opened
+on other platforms without Basaltwater or Blender.
+
 ## Export and inspect the consumer
 
 Keep interchange recipes in the asset's project. Use the existing declared

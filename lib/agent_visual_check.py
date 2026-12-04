@@ -335,7 +335,7 @@ def check_recipe(args: argparse.Namespace, *, expected_revision: str | None = No
                 evidence_root=Path(directory),
             )
             review.update(viewer=gallery["viewer"], batch_id=gallery["batch_id"],
-                          batch_report=os.path.join(gallery["directory"], "batch.json"))
+                          batch_report=gallery["batch_report"])
         except (OSError, RuntimeError, ValueError) as exc:
             report.update(ok=False, status="failed", failure_stage="review", error=f"Review gallery failed: {exc}")
         except KeyboardInterrupt:
