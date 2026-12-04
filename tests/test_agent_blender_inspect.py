@@ -7,10 +7,11 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from desktop.blender_inspect_findings import Findings, uv_metrics
+from desktop.blender_inspect_findings import Findings, observe_uv, uv_metrics
 from desktop.blender_inspect_scene import auto_views, bounds, load_geometry, support_gaps, topology
 from lib.blender_inputs import assembly_inputs, uv_settings, view_plan
 from lib import agent_blender_inspect, agent_cli
@@ -146,9 +147,23 @@ class BlenderInspectionTests(unittest.TestCase):
         self.assertEqual(uv_metrics(points, [(0, 0)] * 3, [512, 512]), (0, None))
         self.assertIsNone(uv_metrics([points[0]] * 3, uv, [512, 512]))
 
-    def test_finding_budget_leaves_room_for_other_categories(self) -> None:
-        from types import SimpleNamespace
+    def test_invalid_uv_is_localized_and_other_uv_triangles_remain_measured(self) -> None:
+        vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+        layer = SimpleNamespace(name="UVMap", uv=[SimpleNamespace(vector=uv)
+                                                 for uv in [(0, 0), (1, 0), (0, 1), (float("nan"), 0)]])
+        triangles = [
+            SimpleNamespace(index=0, polygon_index=0, vertices=[0, 1, 2], loops=[0, 1, 3]),
+            SimpleNamespace(index=1, polygon_index=1, vertices=[0, 1, 2], loops=[0, 1, 2]),
+        ]
+        mesh = SimpleNamespace(uv_layers={"UVMap": layer}, loop_triangles=triangles, calc_loop_triangles=lambda: None)
+        findings = Findings()
+        report = observe_uv(mesh, vertices, "Prop", {"layer": "UVMap", "max_stretch": 2}, findings)
+        self.assertEqual(report["counts"], {"invalid_uv": 1, "measured": 1})
+        self.assertEqual(report["maximum_stretch"], 1)
+        self.assertEqual(findings.samples["invalid_uv"][0]["index"], 0)
+        json.dumps(report, allow_nan=False)
 
+    def test_finding_budget_leaves_room_for_other_categories(self) -> None:
         findings = Findings()
         for _ in range(100):
             findings.add("boundary_edge", "Prop", "edge", 0)

@@ -79,7 +79,8 @@ def uv_metrics(points: list, uv: list, texture_size: list) -> tuple[float, float
     aa, bb = (sum(value * value for value in column) for column in (first, second))
     ab = sum(x * y for x, y in zip(first, second))
     largest = (aa + bb + math.hypot(aa - bb, 2 * ab)) / 2
-    return math.sqrt(determinant), max(1.0, largest / determinant)
+    stretch = largest / determinant
+    return math.sqrt(determinant), 1.0 if stretch < 1.0 else stretch
 
 
 def observe_uv(mesh, vertices: list, name: str, settings: dict, findings: Findings) -> dict:
@@ -95,14 +96,22 @@ def observe_uv(mesh, vertices: list, name: str, settings: dict, findings: Findin
     for triangle in mesh.loop_triangles:
         points = [vertices[index] for index in triangle.vertices]
         coordinates = [layer.uv[index].vector for index in triangle.loops]
+        details = {"triangle": triangle.index, "layer": layer.name}
+        if not all(math.isfinite(component) for corner in coordinates for component in corner):
+            counts["invalid_uv"] += 1
+            findings.add("invalid_uv", name, "face", triangle.polygon_index, **details)
+            continue
         measured = uv_metrics(points, coordinates, texture_size)
         if measured is None:
             counts["zero_world_area"] += 1
             continue
         density, stretch = measured
+        if not math.isfinite(density) or (stretch is not None and not math.isfinite(stretch)):
+            counts["unrepresentable_metrics"] += 1
+            findings.add("invalid_uv", name, "face", triangle.polygon_index, reason="unrepresentable_metrics", **details)
+            continue
         min_density, max_density = min(min_density, density), max(max_density, density)
         counts["measured"] += 1
-        details = {"triangle": triangle.index, "layer": layer.name}
         if stretch is None:
             counts["degenerate_uv"] += 1
             findings.add("degenerate_uv", name, "face", triangle.polygon_index, **details)
@@ -114,7 +123,10 @@ def observe_uv(mesh, vertices: list, name: str, settings: dict, findings: Findin
         if density_range and not density_range[0] <= density <= density_range[1]:
             counts["density_outside_tolerance"] += 1
             findings.add("texel_density", name, "face", triangle.polygon_index, texels_per_world_unit=density, **details)
-    result = {"status": "observed", "layer": layer.name, "triangles": len(mesh.loop_triangles), "counts": dict(counts)}
+    result = {"status": "observed" if counts["measured"] else "unverified",
+              "layer": layer.name, "triangles": len(mesh.loop_triangles), "counts": dict(counts)}
+    if not counts["measured"]:
+        result["reason"] = "No measurable UV triangles"
     if max_stretch is not None:
         result["maximum_stretch"] = worst_stretch
     if density_range is not None:

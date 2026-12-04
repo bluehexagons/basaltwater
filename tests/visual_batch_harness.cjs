@@ -39,6 +39,7 @@ const context = {document:{getElementById:get, querySelector:get, createElement:
   Image:class {
     constructor() { this.naturalWidth = this.naturalHeight = 4; }
     set src(value) {
+      assert.match(value, /^data:image\/png;base64,/);
       if (deferDecode) pendingImages.push(this);
       else Promise.resolve().then(() => this.onload());
     }
@@ -67,7 +68,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
     assert.equal(get('pair').children[0].label, data.pairs[1].group);
     assert.equal(get('crop').value, 'attachment');
     assert.match(get('afterTitle').textContent, /High contrast/);
-    assert.match(get('changesList').textContent, /contrast \(planned\)/);
+    assert.match(get('changesList').textContent, /contrast \(planned\)\n  Before: 1\n  After:  1\.0\n/);
     assert.match(get('changesList').textContent, /quality/);
   }
   get('previous').click(); await flush();
@@ -84,6 +85,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   assert.ok(record.pairs[0].views['Full image'].inspected_at);
   assert.equal(record.pairs[0].views.attachment.inspected_at, null);
   assert.deepEqual(record.pairs[1].setting_changes, data.pairs[1].setting_changes);
+  assert.equal(record.pairs[1].setting_changes.find(change => change.key === 'contrast').after_json, '1.0');
   assert.equal(record.visual_correctness, 'unverified');
   assert.deepEqual(record.expected_categories, data.expected_categories);
   assert.deepEqual(record.missing_categories, data.missing_categories);

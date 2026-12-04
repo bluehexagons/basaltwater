@@ -17,6 +17,7 @@ from lib.visual_compare_viewer import render_batch_viewer
 
 MAX_BATCH_BYTES = 128 * 1024 * 1024
 CATEGORIES = ("silhouette", "underside", "junction", "detail")
+CAPTURE_FIELDS = {"image_path", "sha256", "width", "height"}
 
 
 def _label(value: object, name: str) -> str:
@@ -63,11 +64,14 @@ def _compatibility(before: dict, after: dict, keys: list[str]) -> list[str]:
 
 def _setting_changes(before: dict, after: dict, vary_keys: list[str]) -> list[dict]:
     changes = []
-    for key in sorted(before.keys() | after.keys()):
+    for key in sorted((before.keys() | after.keys()) - CAPTURE_FIELDS):
         observations = {side: settings[key] for side, settings in (("before", before), ("after", after))
                         if key in settings}
-        if len(observations) < 2 or json.dumps(before[key], sort_keys=True) != json.dumps(after[key], sort_keys=True):
-            changes.append({"key": key, "planned": key in vary_keys, **observations})
+        # Keep Python's JSON spelling in the viewer and in downloaded records.
+        encoded = {side + "_json": json.dumps(value, sort_keys=True, ensure_ascii=False)
+                   for side, value in observations.items()}
+        if encoded.get("before_json") != encoded.get("after_json"):
+            changes.append({"key": key, "planned": key in vary_keys, **observations, **encoded})
     return changes
 
 
@@ -122,6 +126,7 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
     if not isinstance(entries, list) or not 1 <= len(entries) <= 256:
         raise ValueError("Batch manifest requires 1–256 pairs")
     pairs, ids, total_bytes = [], set(), 0
+    images, captured_hashes = {}, {}
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError("Each pair must be an object")
@@ -137,6 +142,8 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
         vary_keys = _keys(entry["vary_keys"], "vary_keys") if "vary_keys" in entry else []
         if set(keys).intersection(vary_keys):
             raise ValueError(f"{identity}: compare_keys and vary_keys must be disjoint")
+        if CAPTURE_FIELDS.intersection(vary_keys):
+            raise ValueError(f"{identity}: vary_keys must name project observations, excluding image path, hash and dimensions")
         if vary_keys:
             pair["vary_keys"] = vary_keys
         for side in ("before", "after"):
@@ -154,9 +161,15 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
                     raise ValueError(f"{identity}: {side} image path must be relative to the batch manifest")
                 _require_retained_path(capture_path, evidence_root)
             pair[side] = _image(str(capture_path), capture["settings"])
-            total_bytes += len(pair[side]["image"])
-            if total_bytes > MAX_BATCH_BYTES:
-                raise ValueError("Batch embedded images exceed 128 MiB; split the manifest")
+            image = pair[side].pop("image")
+            digest = pair[side]["metadata"]["sha256"]
+            if captured_hashes.setdefault(capture_path, digest) != digest:
+                raise ValueError(f"{identity}: capture changed while building the batch: {capture_path}")
+            if digest not in images:
+                total_bytes += len(image)
+                if total_bytes > MAX_BATCH_BYTES:
+                    raise ValueError("Batch embedded images exceed 128 MiB; split the manifest")
+                images[digest] = image
         pair["issues"] = _compatibility(pair["before"]["metadata"], pair["after"]["metadata"], keys)
         before, after = (entry[side]["settings"] for side in ("before", "after"))
         pair["setting_changes"] = _setting_changes(before, after, vary_keys)
@@ -210,7 +223,7 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
     directory = _directory(args.output, "batch-" + uuid.uuid4().hex[:12])
     viewer = os.path.join(directory, "index.html")
     with os.fdopen(os.open(viewer, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:
-        file.write(render_batch_viewer({**result, "title": title, "pairs": pairs}))
+        file.write(render_batch_viewer({**result, "title": title, "pairs": pairs, "images": images}))
     result.update(viewer=viewer, directory=directory)
     write_json_atomic(os.path.join(directory, "batch.json"), result, mode=0o600)
     return result

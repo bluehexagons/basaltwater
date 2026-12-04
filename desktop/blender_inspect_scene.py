@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from colorsys import hsv_to_rgb
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -140,6 +141,7 @@ def diagnostic_material(bpy, mode: str, highlight: bool = False, color: tuple | 
     if color is None:
         color = (1, 0.22, 0.02, 1) if highlight else (0.12, 0.65, 0.62, 1)
     emission.inputs["Color"].default_value = color
+    surface = emission.outputs[0]
     if mode in {"wire", "orientation"}:
         mix = nodes.new("ShaderNodeMixRGB")
         mix.inputs[1].default_value = (0.08, 0.3, 0.85, 1) if mode == "orientation" else color
@@ -153,7 +155,17 @@ def diagnostic_material(bpy, mode: str, highlight: bool = False, color: tuple | 
             socket = nodes.new("ShaderNodeNewGeometry").outputs["Backfacing"]
         links.new(socket, mix.inputs[0])
         links.new(mix.outputs[0], emission.inputs["Color"])
-    links.new(emission.outputs[0], output.inputs["Surface"])
+    if mode == "context-wire":
+        wire = nodes.new("ShaderNodeWireframe")
+        wire.use_pixel_size = True
+        wire.inputs["Size"].default_value = 1
+        transparent = nodes.new("ShaderNodeBsdfTransparent")
+        mix = nodes.new("ShaderNodeMixShader")
+        links.new(wire.outputs["Fac"], mix.inputs[0])
+        links.new(transparent.outputs[0], mix.inputs[1])
+        links.new(surface, mix.inputs[2])
+        surface = mix.outputs[0]
+    links.new(surface, output.inputs["Surface"])
     return material
 
 
@@ -171,6 +183,18 @@ def section_mesh(mesh, matrix, plane: dict):
     from mathutils import Vector
 
     clipped = mesh.copy()
+    # Pull the world plane back into mesh space. Keep the object's transform so
+    # Cycles still handles mirrored winding and nonuniform scale as usual.
+    normal = Vector(plane["normal"]).normalized()
+    local_normal = matrix.to_3x3().transposed() @ normal
+    distance = normal.dot(Vector(plane["point"]) - matrix.translation)
+    length = math.hypot(*local_normal)
+    if not length:
+        # A singular transform can collapse the entire mesh onto a parallel plane.
+        if distance > 0:
+            clipped.clear_geometry()
+        return clipped, range(len(clipped.polygons))
+    local_normal = Vector([component / length for component in local_normal])
     attribute = clipped.attributes.get("inspection_source_face")
     if attribute is not None:
         clipped.attributes.remove(attribute)
@@ -180,9 +204,8 @@ def section_mesh(mesh, matrix, plane: dict):
         source_face = bm.faces.layers.int.new("inspection_source_face")
         for face in bm.faces:
             face[source_face] = face.index
-        bm.transform(matrix)
         bmesh.ops.bisect_plane(bm, geom=[*bm.verts, *bm.edges, *bm.faces], dist=0.0,
-                               plane_co=Vector(plane["point"]), plane_no=Vector(plane["normal"]).normalized(),
+                               plane_co=local_normal * (distance / length), plane_no=local_normal,
                                clear_inner=True)
         bm.to_mesh(clipped)
     finally:
@@ -209,8 +232,11 @@ def apply_diagnostic_materials(mesh, source, face_indices, membership, highlight
                                          or (mode == "islands" and membership[source.polygons[source_index].vertices[0]] > 0))
 
 
-def render_views(bpy, directory: Path, meshes: dict, highlights: dict, extent, request: dict, findings: list) -> list[dict]:
-    from mathutils import Matrix, Vector
+def render_views(
+    bpy, directory: Path, meshes: dict, highlights: dict, extent, request: dict, findings: list,
+    frame: int, subframe: float,
+) -> list[dict]:
+    from mathutils import Vector
 
     size = request["size"]
     views = request["views"]
@@ -225,6 +251,7 @@ def render_views(bpy, directory: Path, meshes: dict, highlights: dict, extent, r
 
     scene = bpy.data.scenes.new("Asset inspection diagnostics")
     bpy.context.window.scene = scene
+    scene.frame_set(frame, subframe=subframe)
     objects = {}
     for name, (mesh, matrix, _) in meshes.items():
         obj = bpy.data.objects.new(name + " inspection", mesh.copy())
@@ -253,6 +280,12 @@ def render_views(bpy, directory: Path, meshes: dict, highlights: dict, extent, r
     materials = {(mode, flag): diagnostic_material(bpy, mode, flag)
                  for mode in ("solid", "wire", "orientation", "islands") for flag in (False, True)}
     materials["unassigned", False] = diagnostic_material(bpy, "unassigned", color=(0.35, 0.35, 0.35, 1))
+    if findings:
+        gray = (0.36, 0.42, 0.5, 1)
+        context_materials = {
+            "overlap_face": diagnostic_material(bpy, "context-wire", color=gray),
+            "support": diagnostic_material(bpy, "context", color=gray),
+        }
     palette = []
     if "materials" in request["modes"]:
         slots = max((len(mesh.materials) for mesh, _, _ in meshes.values()), default=0)
@@ -272,6 +305,7 @@ def render_views(bpy, directory: Path, meshes: dict, highlights: dict, extent, r
         if "FINISHED" not in bpy.ops.render.render(write_still=True):
             raise RuntimeError(f"Blender did not finish rendering {filename}")
         images.append({"image": filename, "camera": view["name"], "mode": mode,
+                       "frame": scene.frame_current, "frame_subframe": scene.frame_subframe,
                        "camera_position": list(camera.location), "target": view["target"],
                        "camera_rotation_euler": list(camera.rotation_euler),
                        "ortho_scale": camera.data.ortho_scale, "clip_start": camera.data.clip_start,
@@ -288,7 +322,6 @@ def render_views(bpy, directory: Path, meshes: dict, highlights: dict, extent, r
             if "section" in view:
                 original_meshes[name] = obj.data
                 obj.data, face_indices[name] = section_mesh(source, matrix, view["section"])
-                obj.matrix_world = Matrix.Identity(4)
         for mode in request["modes"]:
             for name, obj in objects.items():
                 source, _, membership = meshes[name]
@@ -299,19 +332,25 @@ def render_views(bpy, directory: Path, meshes: dict, highlights: dict, extent, r
             obj = objects[name]
             clipped = obj.data
             obj.data = mesh
-            source, matrix, membership = meshes[name]
-            obj.matrix_world = matrix
+            source, _, membership = meshes[name]
             apply_diagnostic_materials(mesh, source, range(len(source.polygons)), membership, highlights.get(name, ()),
                                        request["modes"][-1], materials, palette)
             bpy.data.meshes.remove(clipped)
 
     for finding in findings:
         name = finding["object"]
+        context_name = finding.get("other_object")
         obj = objects[name]
         source, matrix, membership = meshes[name]
         center = Vector(finding["location"])
         low, high = finding["bounds"]["min"], finding["bounds"]["max"]
         span = max(b - a for a, b in zip(low, high))
+        segment = None
+        gap = finding.get("gap")
+        if gap is not None:
+            segment = Vector((0, 0, -gap))
+            center += segment / 2
+            span = max(span, gap)
         if not span:
             span = max(bounds([matrix @ Vector(corner) for corner in obj.bound_box])["dimensions"]) * 0.015
         span = max(span * 1.6, 1e-4)
@@ -324,8 +363,17 @@ def render_views(bpy, directory: Path, meshes: dict, highlights: dict, extent, r
             if normal.length:
                 direction = normal.normalized()
             highlighted = (index,)
+        if finding["element"] == "edge":
+            a, b = (matrix @ source.vertices[index].co for index in source.edges[finding["index"]].vertices)
+            segment = b - a
+        visible = [name]
+        if context_name is not None:
+            visible.append(context_name)
+            context = objects[context_name].data
+            context.materials.clear()
+            context.materials.append(context_materials["overlap_face" if finding["kind"] == "overlap_face" else "support"])
         for other, detail in objects.items():
-            detail.hide_render = other != name
+            detail.hide_render = other not in visible
         apply_diagnostic_materials(obj.data, source, range(len(source.polygons)), membership,
                                    highlighted, "finding", materials, palette)
         view = {"name": f"finding-{finding['id']:03}", "position": list(center + direction * span * 3),
@@ -338,9 +386,7 @@ def render_views(bpy, directory: Path, meshes: dict, highlights: dict, extent, r
         points = [marker_center + rotation @ Vector(point) * span * 0.024
                   for point in ((1, 0, 0), (0, 1, 0), (-1, 0, 0), (0, -1, 0))]
         faces = [(0, 1, 2, 3)]
-        if finding["element"] == "edge":
-            a, b = (matrix @ source.vertices[index].co for index in source.edges[finding["index"]].vertices)
-            segment = b - a
+        if segment is not None:
             segment -= direction * segment.dot(direction)
             if segment.length:
                 side = direction.cross(segment).normalized() * span * 0.008
@@ -352,7 +398,7 @@ def render_views(bpy, directory: Path, meshes: dict, highlights: dict, extent, r
         marker = bpy.data.objects.new("Finding marker", marker_mesh)
         scene.collection.objects.link(marker)
         filename = view["name"] + ".png"
-        capture(filename, view, "finding", finding_id=finding["id"])
+        capture(filename, view, "finding", finding_id=finding["id"], objects=visible)
         finding["close_up"] = filename
         bpy.data.objects.remove(marker, do_unlink=True)
         bpy.data.meshes.remove(marker_mesh)
@@ -497,7 +543,8 @@ def main() -> None:
 
         supports.append({"objects": [first, second], **support_gaps(surfaces[first][0], cast, request["support_tolerance"], observe_gap)})
     result = {"schema_version": 1, "blender_version": bpy.app.version_string, "scene": scene.name,
-              "frame": scene.frame_current, "evaluation": "viewport dependency graph", "objects": records,
+              "frame": scene.frame_current, "frame_subframe": scene.frame_subframe,
+              "evaluation": "viewport dependency graph", "objects": records,
               "intersections": intersections, "supports": supports, "findings": findings.locate(meshes, surfaces),
               "uv_settings": request["uv"], "images": [],
               "limits": ["Instances are not expanded; inspect source scene mesh objects.",
@@ -515,7 +562,8 @@ def main() -> None:
             if max(identities) > len(items):
                 raise ValueError(f"Finding IDs must be present among this inspection's {len(items)} items")
             close_ups = [items[identity - 1] for identity in identities]
-        result["images"] = render_views(bpy, directory, meshes, highlights, bounds(extents), request, close_ups)
+        result["images"] = render_views(bpy, directory, meshes, highlights, bounds(extents), request,
+                                        close_ups, result["frame"], result["frame_subframe"])
         (directory / "inspection.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
 
 

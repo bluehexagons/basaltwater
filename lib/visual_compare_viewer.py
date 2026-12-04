@@ -111,7 +111,7 @@ const load = capture => new Promise((resolve, reject) => {
   const image = new Image();
   image.onload = () => resolve(image);
   image.onerror = () => reject(new Error('Invalid PNG capture'));
-  image.src = capture.image;
+  image.src = data.images ? data.images[capture.metadata.sha256] : capture.image;
 });
 function scale(value) {
   for (const canvas of [beforeCanvas, afterCanvas]) {
@@ -286,7 +286,7 @@ if (data.pairs) {
         pair.crop_refs?.includes(oldCrop) && previousPair.crop_refs?.includes(oldCrop)) get('crop').value = oldCrop;
     previousPair = pair;
     const changes = pair.setting_changes ?? [];
-    const observed = (change, side) => Object.hasOwn(change, side) ? JSON.stringify(change[side]) : '(missing)';
+    const observed = (change, side) => change[`${side}_json`] ?? '(missing)';
     get('changesSummary').textContent = changes.length ? `Observed setting changes (${changes.length})` : 'No observed setting changes';
     get('changesList').textContent = changes.map(change =>
       `${change.key}${change.planned ? ' (planned)' : ''}\n  Before: ${observed(change, 'before')}\n  After:  ${observed(change, 'after')}`

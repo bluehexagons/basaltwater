@@ -154,7 +154,8 @@ when the review needs no category check. Category presence is coverage
 metadata. Inspect each capture for the relevant defects.
 
 Batches accept 1–256 pairs, up to 32 named crops per pair, a 1 MiB manifest,
-and at most 128 MiB of embedded image data. Split larger runs. PNG limits and
+and at most 128 MiB of embedded image data. Identical PNG bytes count once,
+so multiple variants can share a baseline. Split larger runs. PNG limits and
 private output rules match individual comparisons. `batch.json` records
 observations, hashes, crops, compatibility issues and missing categories;
 `index.html` embeds the images without external resources.
@@ -179,12 +180,15 @@ The two key lists must be disjoint. Missing observations and unchanged planned
 settings follow the same strict refusal and side-by-side override as mismatched
 invariants. Equal-size captures with matching invariants and the expected
 change retain overlays and differences. Both key lists accept up to 32 keys.
+Use `vary_keys` for project observations. The viewer derives image dimensions,
+paths and hashes from the captures.
 
 Expand **Observed setting changes** to see before and after values, missing
 observations and planned changes. This includes differences in settings outside
 the key lists. Add any setting that must remain fixed to `compare_keys`.
 `batch.json` and the downloaded inspection record retain the change list and
-variant labels.
+variant labels. The `before_json` and `after_json` strings preserve values such
+as `1.0` or large integer IDs through browser serialization.
 
 ### Review transition sequences
 

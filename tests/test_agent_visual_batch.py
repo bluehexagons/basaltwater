@@ -9,9 +9,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from lib import agent_cli
 from lib.agent_visual_batch import review_batch
+from lib.agent_visuals import _image
 from tests.test_agent_visuals import png_bytes
 
 
@@ -47,6 +49,34 @@ class BatchReviewTests(unittest.TestCase):
         self.assertIn(result["batch_id"], html)
         self.assertEqual(Path(result["viewer"]).stat().st_mode & 0o777, 0o600)
         self.assertEqual(json.loads((self.root / "review/batch.json").read_text()), result)
+
+    def test_reused_baselines_and_identical_files_share_embedding_budget(self) -> None:
+        (self.root / "copy.png").write_bytes((self.root / "a.png").read_bytes())
+        pair = self.manifest["pairs"][0]
+        self.manifest["pairs"].extend([{**pair, "id": str(i), "before": {**pair["before"], "image": "copy.png"}}
+                                       for i in range(6)])
+        with patch("lib.agent_visual_batch.MAX_BATCH_BYTES", 512):
+            result = self.review()
+        self.assertEqual(len(result["pairs"]), 7)
+        self.assertEqual(Path(result["viewer"]).read_text().count("data:image/png;base64,"), 2)
+        self.assertNotEqual(result["pairs"][0]["before"]["image_path"], result["pairs"][1]["before"]["image_path"])
+
+    def test_changed_shared_capture_is_rejected_before_creating_gallery(self) -> None:
+        pair = self.manifest["pairs"][0]
+        self.manifest["pairs"].append({**pair, "id": "another-variant"})
+        baseline = self.root / "a.png"
+        original = baseline.read_bytes()
+
+        def capture(path, settings):
+            result = _image(path, settings)
+            if path == str(baseline) and baseline.read_bytes() == original:
+                baseline.write_bytes(png_bytes(4, 4, (0, 255, 0, 255)))
+            return result
+
+        with patch("lib.agent_visual_batch._image", side_effect=capture):
+            with self.assertRaisesRegex(ValueError, "capture changed while building the batch"):
+                self.review()
+        self.assertFalse(Path(self.args.output).exists())
 
     def test_incompatible_observations_require_explicit_override(self) -> None:
         after = self.manifest["pairs"][0]["after"]["settings"]
@@ -169,9 +199,22 @@ class BatchReviewTests(unittest.TestCase):
         self.assertEqual(result["issues"], [])
         self.assertEqual(result["crops"], self.manifest["shared_crops"])
         self.assertEqual(result["setting_changes"], [
-            {"key": "contrast", "planned": True, "before": 1, "after": 2},
-            {"key": "extra", "planned": False, "after": None},
+            {"key": "contrast", "planned": True, "before": 1, "after": 2, "before_json": "1", "after_json": "2"},
+            {"key": "extra", "planned": False, "after": None, "after_json": "null"},
         ])
+
+    def test_capture_bookkeeping_cannot_be_a_planned_setting_change(self) -> None:
+        pair = self.manifest["pairs"][0]
+        pair["before"]["settings"]["width"] = 4
+        pair["after"]["settings"]["width"] = 5
+        pair["vary_keys"] = ["width"]
+        with self.assertRaisesRegex(ValueError, "vary_keys must name project observations"):
+            self.review()
+        del pair["vary_keys"]
+        result = self.review()["pairs"][0]
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["setting_changes"], [])
+        self.assertEqual(result["after"]["width"], 4)
 
     @unittest.skipUnless(shutil.which("node"), "Node is required for viewer behavior checks")
     def test_ui_switches_pairs_crops_and_exports_only_manual_inspections(self) -> None:
@@ -187,7 +230,7 @@ class BatchReviewTests(unittest.TestCase):
             entry.update(group="Rear", crop_refs=["attachment"])
         pair.update(variant="High contrast", vary_keys=["contrast"])
         pair["before"]["settings"]["contrast"] = 1
-        pair["after"]["settings"]["contrast"] = 2
+        pair["after"]["settings"]["contrast"] = 1.0
         scenarios = {
             "still": None,
             "all-frames": {"fps": 12},
