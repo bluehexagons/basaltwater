@@ -149,6 +149,94 @@ orange, along with faces in non-intentional designated overlaps. Intentional
 parts can also be disconnected. `diagnostics.blend` retains the diagnostic scene
 and source scenes for further inspection. No live viewport overlay is toggled.
 
+`--material-slots` adds a materials view to each camera. Colors are keyed by
+zero-based evaluated material slot index and stay consistent when the slot
+order stays fixed. Faces on meshes without slots appear gray. The
+`material_colors` array in each object's evaluated record gives the linear RGBA
+colors in the same order as `materials`, including empty slots.
+
+### Lock framing across revisions
+
+Keep the `views.json` from a baseline render and pass it to later inspections
+with `--view-plan VIEWS.json`. The command renders those cameras directly.
+An optional `--size` overrides the plan's square resolution. A project can
+also write a version 1 plan (64 KiB maximum) with 1–12 uniquely named views.
+Names are 1–40 lowercase ASCII letters, digits, hyphens or underscores and
+start with a letter or digit. All coordinates and distances use Blender world
+units.
+
+```json
+{
+  "version": 1,
+  "size": 512,
+  "views": [{
+    "name": "attachment-section",
+    "position": [0, -7, 1],
+    "target": [0, 0, 1],
+    "ortho_scale": 3.5,
+    "section": {"point": [0, 0, 1], "normal": [0, 1, 0]}
+  }]
+}
+```
+
+Omit `section` for a full view. A section retains geometry on the plane and
+on its normal's side. Cuts have open faces and affect only that view's rendered
+copy. Geometry observations and the source blend use the full meshes. The
+optional `clip_start` and `clip_end` bound the camera's visible depth and must
+straddle its target distance. By default near is the greater of 0.000001
+and target distance divided by 3000, and far is ten thirds of target distance.
+Blender determines camera roll from the look direction using its Y-up track
+rotation. The image records retain the applied camera transform, clipping and
+section. Store plans with the project when they contain reusable public
+settings. Keep private scene coordinates and generated evidence outside Git.
+
+### Locate mesh and UV findings
+
+`inspection.json` includes `findings.items` with each finding's object name,
+evaluated face/edge/vertex index, world-space center and bounds, and material
+slots. Edges and vertices list adjacent slots, and loose features can have
+none. Findings include boundary, loose and nonmanifold edges, marked seams,
+degenerate faces, a representative face or vertex on each smaller island,
+non-intentional overlap faces, and sampled support gaps and misses. Overlap
+and support findings name the other object. Findings are
+observations for review. A marked seam or boundary can be intentional.
+
+Use `--close-ups 12` to render the first 12 findings, up to 32 per run.
+To render specific findings, repeat `--close-up FINDING_ID` with IDs from
+the report. Rerun against the same source, object selection and check
+settings since IDs are assigned for each inspection.
+Each rendered finding links its PNG in `close_up`. Orange marks the location
+and highlights the flagged face or edge on the evaluated mesh. These use
+local framing without applying the overview section plane. The finding list
+takes turns across kinds, retains at most 64 samples per kind and 256 total,
+and gives total counts and a truncation flag. Restrict `--object` when focusing
+on a particular mesh, and include both objects for designated pair checks.
+
+Use `--uv-settings UV.json` with a project-owned version 1 JSON object
+(64 KiB maximum). Specify an exact layer name and at least one tolerance.
+
+```json
+{
+  "version": 1,
+  "layer": "UVMap",
+  "max_stretch": 1.5,
+  "texture_size": [1024, 1024],
+  "density_range": [180, 220]
+}
+```
+
+Stretch is the ratio of maximum to minimum directional scale within each
+evaluated triangle, where 1 means uniform scale. With `texture_size`, stretch
+is measured in texel space, which accounts for rectangular textures. Density
+is the square root of texel area divided by world-space area, in texels per
+world unit. `density_range` requires `texture_size`. The dimensions describe
+the project's intended texture for the inspected meshes. Missing layers,
+zero world-space areas and collapsed UVs are reported separately. UV findings
+identify the evaluated triangle and its parent face. These measurements use
+mesh UVs independently of shader mapping or texture loading.
+
+### Interpret the observations
+
 `--intersect A B` checks designated evaluated world-space surfaces using BVH
 overlap. `--allow-intersection A B` records an intentional pair already designated
 by `--intersect`; it suppresses that pair's orange highlight, retaining counts.
@@ -163,9 +251,8 @@ Optional render failure retains geometry observations and a failed report.
 Successful inspection does not mean an asset passed visual review. Include
 silhouettes, undersides, attachment junctions and close-ups in the project-owned
 batch manifest for `basaltw agent visuals batch`; compare observed camera
-position/target/ortho scale, frame, resolution and diagnostic mode across runs.
-Different bounds change auto framing. Use a project-owned fixed camera recipe
-when framing must remain identical.
+position, target, orthographic scale, clipping, frame, resolution and diagnostic
+mode across runs. Use the saved view plan when revisions change the bounds.
 
 `basaltw agent blender smoke --json` uses private configuration/scripts/data,
 cache and temporary paths to render a bundled 128x128 Cycles CPU scene. Inspect

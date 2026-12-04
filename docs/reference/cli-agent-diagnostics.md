@@ -74,6 +74,15 @@ failures and retains available failure evidence. `--json` prints the report.
 Success verifies this CPU render path; desktop editing, Eevee, add-ons and GPU
 backends remain separate checks. See [Blender workflows](../workstations/desktop-development.md#blender).
 
+`agent blender inspect SOURCE` reports evaluated mesh, material and topology
+details for a blend, interchange asset or declarative assembly. Add
+`--render-views` to save an orthographic camera plan, or reuse one with
+`--view-plan VIEWS.json`. `--material-slots` adds a slot-color view.
+`--close-ups COUNT` renders localized findings and `--uv-settings UV.json`
+supplies project stretch or texel-density tolerances. The JSON result gives
+paths in `view_plan`, `inspection_file` and `images`. See
+[asset inspection](../../common/agent_skills/basaltwater-cachyos-desktop/references/blender.md#render-and-compare).
+
 `agent visuals compare` embeds two PNGs and optional `--before-settings` and
 `--after-settings` JSON in a standalone viewer with synchronized zoom/scroll,
 overlays and pixel differences. `capture` resolves both revisions to commits

@@ -37,7 +37,14 @@ def add_blender_parser(commands: argparse._SubParsersAction) -> None:
     inspect.add_argument("--support", nargs=2, action="append", default=[], metavar=("OBJECT", "SUPPORT"), help="Observe downward support gaps at an object's lowest vertices")
     inspect.add_argument("--support-tolerance", type=float, default=0.001, help="World-space contact tolerance (default 0.001); vertical axis is Z")
     inspect.add_argument("--render-views", action="store_true", help="Render front/rear/underside CPU diagnostic views")
-    inspect.add_argument("--size", type=validate_positive_integer, default=512, help="Square diagnostic resolution, 64–2048 (default 512)")
+    inspect.add_argument("--view-plan", metavar="VIEWS.json", help="Render saved orthographic cameras and optional section planes")
+    inspect.add_argument("--material-slots", action="store_true", help="Add material-slot colors to the diagnostic views")
+    closeups = inspect.add_mutually_exclusive_group()
+    closeups.add_argument("--close-ups", type=int, default=0, metavar="COUNT", help="Render the first COUNT mesh findings (0–32, default 0)")
+    closeups.add_argument("--close-up", type=validate_positive_integer, action="append", default=[], metavar="FINDING_ID",
+                          help="Render a finding from a matching inspection; repeat for up to 32 IDs")
+    inspect.add_argument("--uv-settings", metavar="UV.json", help="Observe a named UV layer with project stretch or texel-density tolerances")
+    inspect.add_argument("--size", type=validate_positive_integer, help="Square diagnostic resolution, 64–2048 (default from plan or 512)")
     inspect.add_argument("--output", help="New private evidence directory")
     inspect.add_argument("--timeout", type=validate_positive_integer, default=300, help="Process deadline, 1–3600 seconds")
     inspect.add_argument("--json", action="store_true")
@@ -161,13 +168,14 @@ def run_blender_command(args: argparse.Namespace) -> int:
     result = from_report(result, ok=result["ok"], issue="blender_check_failed", error="Blender could not complete the check")
     if args.json:
         files = {"report": ("blender_report", "application/json"), "log": ("job_log", "text/plain"),
-                 "scene": ("blender_scene", "application/x-blender")}
+                 "scene": ("blender_scene", "application/x-blender"), "view_plan": ("blender_view_plan", "application/json"),
+                 "inspection_file": ("blender_inspection", "application/json")}
         artifacts = report_artifacts(result, files)
         images = list(result.get("images", {}).values())
         if result.get("image"):
             images.append(result["image"])
         for image in images:
-            artifacts.extend(report_artifacts(image, {"path": ("render", "image/png")}))
+            artifacts.extend(report_artifacts(image, {"image_path": ("render", "image/png")}))
         return write_result({**result, "artifacts": artifacts})
     elif result["ok"]:
         if args.blender_command == "inspect":

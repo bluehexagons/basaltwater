@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from colorsys import hsv_to_rgb
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ def bounds(vertices: list) -> dict | None:
     return {"min": low, "max": high, "dimensions": [b - a for a, b in zip(low, high)]}
 
 
-def topology(vertices: list, edges: list, polygons: list) -> tuple[dict, list[int]]:
+def topology(vertices: list, edges: list, polygons: list, observe_edge=None) -> tuple[dict, list[int]]:
     """Return vertex-connected islands, including loose vertices and edges."""
     parents = list(range(len(vertices)))
 
@@ -41,11 +42,18 @@ def topology(vertices: list, edges: list, polygons: list) -> tuple[dict, list[in
         if index < 64:
             records.append({"id": index, "vertices": len(group), "bounds": bounds([vertices[v] for v in group])})
     uses = Counter(tuple(sorted((a, b))) for poly in polygons for a, b in zip(poly, [*poly[1:], poly[0]]))
+    edge_counts = dict.fromkeys(("boundary_edge", "nonmanifold_edge", "loose_edge"), 0)
+    kinds = {0: "loose_edge", 1: "boundary_edge"}
+    for index, edge in enumerate(edges):
+        count = uses[tuple(sorted(edge))]
+        if count != 2:
+            kind = kinds.get(count, "nonmanifold_edge")
+            edge_counts[kind] += 1
+            if observe_edge is not None:
+                observe_edge(kind, index)
     return {"component_count": len(components), "components": records,
             "components_truncated": len(components) > 64,
-            "boundary_edges": sum(uses[tuple(sorted(edge))] == 1 for edge in edges),
-            "nonmanifold_edges": sum(uses[tuple(sorted(edge))] > 2 for edge in edges),
-            "loose_edges": sum(uses[tuple(sorted(edge))] == 0 for edge in edges)}, membership
+            **{kind + "s": count for kind, count in edge_counts.items()}}, membership
 
 
 def selected(elements) -> dict:
@@ -53,20 +61,26 @@ def selected(elements) -> dict:
     return {"count": len(indices), "indices": indices[:1000], "truncated": len(indices) > 1000}
 
 
-def support_gaps(vertices: list, cast, tolerance: float) -> dict:
+def support_gaps(vertices: list, cast, tolerance: float, observe=None) -> dict:
     """Sample at most 4096 base vertices along world -Z; misses stay explicit."""
     if not vertices:
         return {"status": "unverified", "reason": "empty object"}
     bottom = min(vertex[2] for vertex in vertices)
-    base = [vertex for vertex in vertices if vertex[2] <= bottom + tolerance]
+    base = [index for index, vertex in enumerate(vertices) if vertex[2] <= bottom + tolerance]
     gaps, misses = [], 0
-    for x, y, z in base[:4096]:
+    for index in base[:4096]:
+        x, y, z = vertices[index]
         # Offset above the base to observe contacts within tolerance as well.
         distance = cast((x, y, z + tolerance))
         if distance is None:
             misses += 1
+            if observe is not None:
+                observe("support_miss", index, None)
         else:
-            gaps.append(distance - tolerance)
+            gap = distance - tolerance
+            gaps.append(gap)
+            if gap > tolerance and observe is not None:
+                observe("support_gap", index, gap)
     return {"status": "observed", "axis": "world -Z", "tolerance": tolerance,
             "base_vertices": len(base), "sampled_vertices": min(len(base), 4096),
             "truncated": len(base) > 4096, "missed_support": misses,
@@ -112,14 +126,19 @@ def load_source(bpy, request: dict) -> None:
         bpy.context.view_layer.update()
 
 
-def diagnostic_material(bpy, mode: str, highlight: bool = False):
+def slot_color(index: int) -> tuple:
+    return (*hsv_to_rgb((index * 0.618033988749895 + 0.09) % 1, 0.78, 0.88), 1)
+
+
+def diagnostic_material(bpy, mode: str, highlight: bool = False, color: tuple | None = None):
     material = bpy.data.materials.new(f"Inspection {mode} {highlight}")
     material.use_nodes = True
     nodes, links = material.node_tree.nodes, material.node_tree.links
     nodes.clear()
     output = nodes.new("ShaderNodeOutputMaterial")
     emission = nodes.new("ShaderNodeEmission")
-    color = (1, 0.22, 0.02, 1) if highlight else (0.12, 0.65, 0.62, 1)
+    if color is None:
+        color = (1, 0.22, 0.02, 1) if highlight else (0.12, 0.65, 0.62, 1)
     emission.inputs["Color"].default_value = color
     if mode in {"wire", "orientation"}:
         mix = nodes.new("ShaderNodeMixRGB")
@@ -138,30 +157,83 @@ def diagnostic_material(bpy, mode: str, highlight: bool = False):
     return material
 
 
-def render_views(bpy, directory: Path, meshes: dict, highlights: dict, size: int) -> list[dict]:
+def auto_views(extent: dict) -> list[dict]:
+    center = [(a + b) / 2 for a, b in zip(extent["min"], extent["max"])]
+    span = max(max(extent["dimensions"]), 1e-6)
+    return [{"name": view, "position": [value + axis * span * 3 for value, axis in zip(center, direction)],
+             "target": center, "ortho_scale": span * 1.2, "clip_start": max(1e-6, span * 0.001),
+             "clip_end": span * 10}
+            for view, direction in (("front", (0, -1, 0)), ("rear", (0, 1, 0)), ("underside", (0, 0, -1)))]
+
+
+def section_mesh(mesh, matrix, plane: dict):
+    import bmesh
     from mathutils import Vector
+
+    clipped = mesh.copy()
+    attribute = clipped.attributes.get("inspection_source_face")
+    if attribute is not None:
+        clipped.attributes.remove(attribute)
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(clipped)
+        source_face = bm.faces.layers.int.new("inspection_source_face")
+        for face in bm.faces:
+            face[source_face] = face.index
+        bm.transform(matrix)
+        bmesh.ops.bisect_plane(bm, geom=[*bm.verts, *bm.edges, *bm.faces], dist=0.0,
+                               plane_co=Vector(plane["point"]), plane_no=Vector(plane["normal"]).normalized(),
+                               clear_inner=True)
+        bm.to_mesh(clipped)
+    finally:
+        bm.free()
+    face_indices = [entry.value for entry in clipped.attributes["inspection_source_face"].data]
+    return clipped, face_indices
+
+
+def apply_diagnostic_materials(mesh, source, face_indices, membership, highlights, mode, base, palette) -> None:
+    mesh.materials.clear()
+    if mode == "materials":
+        # Preserve the slot-index palette, including empty slots.
+        for index in range(len(source.materials)):
+            mesh.materials.append(palette[index])
+        mesh.materials.append(base["unassigned", False])
+        for polygon, source_index in zip(mesh.polygons, face_indices):
+            index = source.polygons[source_index].material_index
+            polygon.material_index = min(index, len(source.materials))
+    else:
+        mesh.materials.append(base["wire" if mode == "finding" else mode, False])
+        mesh.materials.append(base["solid" if mode == "finding" else mode, True])
+        for polygon, source_index in zip(mesh.polygons, face_indices):
+            polygon.material_index = int((mode in {"islands", "finding"} and source_index in highlights)
+                                         or (mode == "islands" and membership[source.polygons[source_index].vertices[0]] > 0))
+
+
+def render_views(bpy, directory: Path, meshes: dict, highlights: dict, extent, request: dict, findings: list) -> list[dict]:
+    from mathutils import Matrix, Vector
+
+    size = request["size"]
+    views = request["views"]
+    if request["render_views"] and views is None:
+        if extent is None or max(extent["dimensions"]) <= 0:
+            raise ValueError("No nonzero mesh bounds available for automatic diagnostic views")
+        views = auto_views(extent)
+    if views:
+        (directory / "views.json").write_text(json.dumps({"version": 1, "size": size, "views": views}, indent=2) + "\n")
+    if not views and not findings:
+        return []
 
     scene = bpy.data.scenes.new("Asset inspection diagnostics")
     bpy.context.window.scene = scene
-    objects = []
-    all_vertices = []
-    for name, (mesh, matrix, membership) in meshes.items():
+    objects = {}
+    for name, (mesh, matrix, _) in meshes.items():
         obj = bpy.data.objects.new(name + " inspection", mesh.copy())
         obj.matrix_world = matrix
         scene.collection.objects.link(obj)
-        objects.append((name, obj, membership))
-        all_vertices.extend(matrix @ vertex.co for vertex in mesh.vertices)
-    extent = bounds(all_vertices)
-    if extent is None or max(extent["dimensions"]) <= 0:
-        raise ValueError("No nonzero mesh bounds available for diagnostic views")
-    center = Vector([(a + b) / 2 for a, b in zip(extent["min"], extent["max"])])
-    span = max(extent["dimensions"])
+        objects[name] = obj
     camera = bpy.data.objects.new("Inspection camera", bpy.data.cameras.new("Inspection camera"))
     scene.collection.objects.link(camera)
     camera.data.type = "ORTHO"
-    camera.data.ortho_scale = span * 1.2
-    camera.data.clip_start = max(1e-6, span * 0.001)
-    camera.data.clip_end = span * 10
     scene.camera = camera
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
@@ -180,24 +252,112 @@ def render_views(bpy, directory: Path, meshes: dict, highlights: dict, size: int
     images = []
     materials = {(mode, flag): diagnostic_material(bpy, mode, flag)
                  for mode in ("solid", "wire", "orientation", "islands") for flag in (False, True)}
-    for view, direction in (("front", (0, -1, 0)), ("rear", (0, 1, 0)), ("underside", (0, 0, -1))):
-        camera.location = center + Vector(direction) * span * 3
-        camera.rotation_euler = (center - camera.location).to_track_quat("-Z", "Y").to_euler()
-        for mode in ("solid", "wire", "orientation", "islands"):
-            for name, obj, membership in objects:
-                obj.data.materials.clear()
-                obj.data.materials.append(materials[mode, False])
-                obj.data.materials.append(materials[mode, True])
-                for polygon in obj.data.polygons:
-                    polygon.material_index = int(mode == "islands" and (
-                        membership[polygon.vertices[0]] > 0 or polygon.index in highlights.get(name, set())))
-            filename = f"{view}-{mode}.png"
-            scene.render.filepath = str(directory / filename)
-            bpy.ops.render.render(write_still=True)
-            images.append({"image": filename, "camera": view, "mode": mode,
-                           "camera_position": list(camera.location), "target": list(center),
-                           "ortho_scale": camera.data.ortho_scale, "width": size, "height": size,
-                           "engine": "CYCLES", "device": "CPU", "samples": 4, "seed": 0})
+    materials["unassigned", False] = diagnostic_material(bpy, "unassigned", color=(0.35, 0.35, 0.35, 1))
+    palette = []
+    if "materials" in request["modes"]:
+        slots = max((len(mesh.materials) for mesh, _, _ in meshes.values()), default=0)
+        palette = [diagnostic_material(bpy, f"slot {index}", color=slot_color(index)) for index in range(slots)]
+
+    def aim(view):
+        # Derive rotation from the full-precision input before Blender stores the transform.
+        direction = Vector([target - position for target, position in zip(view["target"], view["position"])])
+        camera.location = view["position"]
+        camera.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+        camera.data.ortho_scale = view["ortho_scale"]
+        camera.data.clip_start = view["clip_start"]
+        camera.data.clip_end = view["clip_end"]
+
+    def capture(filename, view, mode, **details):
+        scene.render.filepath = str(directory / filename)
+        if "FINISHED" not in bpy.ops.render.render(write_still=True):
+            raise RuntimeError(f"Blender did not finish rendering {filename}")
+        images.append({"image": filename, "camera": view["name"], "mode": mode,
+                       "camera_position": list(camera.location), "target": view["target"],
+                       "camera_rotation_euler": list(camera.rotation_euler),
+                       "ortho_scale": camera.data.ortho_scale, "clip_start": camera.data.clip_start,
+                       "clip_end": camera.data.clip_end, "section": view.get("section"),
+                       "width": size, "height": size, "engine": "CYCLES", "device": "CPU", "samples": 4, "seed": 0,
+                       **details})
+
+    for view in views or []:
+        aim(view)
+        original_meshes, face_indices = {}, {}
+        for name, obj in objects.items():
+            source, matrix, _ = meshes[name]
+            face_indices[name] = range(len(source.polygons))
+            if "section" in view:
+                original_meshes[name] = obj.data
+                obj.data, face_indices[name] = section_mesh(source, matrix, view["section"])
+                obj.matrix_world = Matrix.Identity(4)
+        for mode in request["modes"]:
+            for name, obj in objects.items():
+                source, _, membership = meshes[name]
+                apply_diagnostic_materials(obj.data, source, face_indices[name], membership,
+                                           highlights.get(name, ()), mode, materials, palette)
+            capture(f"{view['name']}-{mode}.png", view, mode)
+        for name, mesh in original_meshes.items():
+            obj = objects[name]
+            clipped = obj.data
+            obj.data = mesh
+            source, matrix, membership = meshes[name]
+            obj.matrix_world = matrix
+            apply_diagnostic_materials(mesh, source, range(len(source.polygons)), membership, highlights.get(name, ()),
+                                       request["modes"][-1], materials, palette)
+            bpy.data.meshes.remove(clipped)
+
+    for finding in findings:
+        name = finding["object"]
+        obj = objects[name]
+        source, matrix, membership = meshes[name]
+        center = Vector(finding["location"])
+        low, high = finding["bounds"]["min"], finding["bounds"]["max"]
+        span = max(b - a for a, b in zip(low, high))
+        if not span:
+            span = max(bounds([matrix @ Vector(corner) for corner in obj.bound_box])["dimensions"]) * 0.015
+        span = max(span * 1.6, 1e-4)
+        direction = Vector((0.3, -1, 0.4)).normalized()
+        highlighted = ()
+        if finding["element"] == "face":
+            index = finding["index"]
+            polygon = source.polygons[index]
+            normal = matrix.to_3x3().inverted_safe().transposed() @ polygon.normal
+            if normal.length:
+                direction = normal.normalized()
+            highlighted = (index,)
+        for other, detail in objects.items():
+            detail.hide_render = other != name
+        apply_diagnostic_materials(obj.data, source, range(len(source.polygons)), membership,
+                                   highlighted, "finding", materials, palette)
+        view = {"name": f"finding-{finding['id']:03}", "position": list(center + direction * span * 3),
+                "target": list(center), "ortho_scale": span, "clip_start": span * 0.01, "clip_end": span * 8}
+        aim(view)
+        # Draw a small diamond in the camera plane to locate even loose or obscured geometry.
+        rotation = camera.rotation_euler.to_quaternion()
+        marker_center = center + direction * span * 2.98
+        marker_mesh = bpy.data.meshes.new("Finding marker")
+        points = [marker_center + rotation @ Vector(point) * span * 0.024
+                  for point in ((1, 0, 0), (0, 1, 0), (-1, 0, 0), (0, -1, 0))]
+        faces = [(0, 1, 2, 3)]
+        if finding["element"] == "edge":
+            a, b = (matrix @ source.vertices[index].co for index in source.edges[finding["index"]].vertices)
+            segment = b - a
+            segment -= direction * segment.dot(direction)
+            if segment.length:
+                side = direction.cross(segment).normalized() * span * 0.008
+                points.extend(marker_center + offset for offset in
+                              (-segment / 2 - side, segment / 2 - side, segment / 2 + side, -segment / 2 + side))
+                faces.append((4, 5, 6, 7))
+        marker_mesh.from_pydata(points, [], faces)
+        marker_mesh.materials.append(materials["solid", True])
+        marker = bpy.data.objects.new("Finding marker", marker_mesh)
+        scene.collection.objects.link(marker)
+        filename = view["name"] + ".png"
+        capture(filename, view, "finding", finding_id=finding["id"])
+        finding["close_up"] = filename
+        bpy.data.objects.remove(marker, do_unlink=True)
+        bpy.data.meshes.remove(marker_mesh)
+    for obj in objects.values():
+        obj.hide_render = False
     bpy.ops.wm.save_as_mainfile(filepath=str(directory / "diagnostics.blend"))
     return images
 
@@ -205,6 +365,10 @@ def render_views(bpy, directory: Path, meshes: dict, highlights: dict, size: int
 def main() -> None:
     import bpy
     from mathutils.bvhtree import BVHTree
+
+    # Background Blender runs with an isolated Python environment.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from desktop.blender_inspect_findings import Findings, observe_uv
 
     os.umask(0o077)
     directory = Path(sys.argv[sys.argv.index("--") + 1])
@@ -223,6 +387,8 @@ def main() -> None:
         raise ValueError("Scene exceeds 256 objects; restrict with --object")
     depsgraph = bpy.context.evaluated_depsgraph_get()
     records, meshes, surfaces, highlights = [], {}, {}, {}
+    findings = Findings()
+    extents = []
     total = 0
     for obj in objects:
         record = {"name": obj.name, "type": obj.type, "parent": obj.parent.name if obj.parent else None,
@@ -236,23 +402,61 @@ def main() -> None:
             continue
         record["source_selection"] = {"vertices": selected(obj.data.vertices), "edges": selected(obj.data.edges), "faces": selected(obj.data.polygons)}
         evaluated = obj.evaluated_get(depsgraph)
-        mesh = bpy.data.meshes.new_from_object(evaluated, depsgraph=depsgraph)
+        mesh = bpy.data.meshes.new_from_object(evaluated, preserve_all_data_layers=request["uv"] is not None,
+                                               depsgraph=depsgraph)
+        # Mesh copies carry data-linked slots. Resolve object overrides on the inspection copy.
+        for index, slot in enumerate(evaluated.material_slots):
+            if slot.link == "OBJECT" and index < len(mesh.materials):
+                mesh.materials[index] = slot.material
         total += len(mesh.vertices) + len(mesh.edges) + len(mesh.polygons)
         if total > 1000000:
             raise ValueError("Evaluated geometry exceeds one million elements; restrict with --object")
         matrix = evaluated.matrix_world.copy()
         vertices = [list(matrix @ vertex.co) for vertex in mesh.vertices]
         polygons = [list(polygon.vertices) for polygon in mesh.polygons]
-        graph, membership = topology(vertices, [list(edge.vertices) for edge in mesh.edges], polygons)
+
+        def observe_edge(kind, index):
+            findings.add(kind, obj.name, "edge", index)
+
+        graph, membership = topology(vertices, [list(edge.vertices) for edge in mesh.edges], polygons, observe_edge)
         meshes[obj.name] = mesh, matrix, membership
         surfaces[obj.name] = vertices, polygons
+        extent = bounds(vertices)
+        if extent:
+            extents.extend((extent["min"], extent["max"]))
+        seams = 0
+        for edge in mesh.edges:
+            if edge.use_seam:
+                seams += 1
+                observe_edge("marked_seam", edge.index)
+        zero_area = zero_normals = 0
+        located_components = {0}
+        for polygon in mesh.polygons:
+            component = membership[polygon.vertices[0]]
+            if component not in located_components:
+                findings.add("disconnected_island", obj.name, "face", polygon.index, component=component)
+                located_components.add(component)
+            if polygon.area <= 1e-12:
+                zero_area += 1
+                findings.add("zero_area_face", obj.name, "face", polygon.index)
+            if polygon.normal.length == 0:
+                zero_normals += 1
+                findings.add("zero_length_normal", obj.name, "face", polygon.index)
+        if len(located_components) < graph["component_count"]:
+            for index, component in enumerate(membership):
+                if component not in located_components:
+                    findings.add("disconnected_island", obj.name, "vertex", index, component=component)
+                    located_components.add(component)
         record.update(evaluated={"vertices": len(mesh.vertices), "edges": len(mesh.edges), "faces": len(mesh.polygons),
-                                 "bounds": bounds(vertices), **graph,
-                                 "zero_area_faces": sum(poly.area <= 1e-12 for poly in mesh.polygons),
-                                 "zero_length_normals": sum(poly.normal.length == 0 for poly in mesh.polygons),
+                                 "bounds": extent, **graph, "marked_seams": seams,
+                                 "zero_area_faces": zero_area, "zero_length_normals": zero_normals,
                                  "materials": [material.name if material else None for material in mesh.materials],
                                  "material_face_counts": dict(Counter(str(poly.material_index) for poly in mesh.polygons)),
                                  "uv_layers": [layer.name for layer in mesh.uv_layers]})
+        if request["uv"] is not None:
+            record["evaluated"]["uv_observations"] = observe_uv(mesh, vertices, obj.name, request["uv"], findings)
+        if "materials" in request["modes"]:
+            record["evaluated"]["material_colors"] = [slot_color(index) for index in range(len(mesh.materials))]
     intersections = []
     for first, second in request["intersections"]:
         if first not in meshes or second not in meshes:
@@ -268,8 +472,11 @@ def main() -> None:
         intersections.append({"objects": [first, second], "intentional": intentional, "status": "observed",
                               "overlapping_face_pairs": len(overlap), "face_pairs": overlap[:1000], "truncated": len(overlap) > 1000})
         if not intentional:
-            for name, indices in ((first, {pair[0] for pair in overlap}), (second, {pair[1] for pair in overlap})):
+            for name, other, side in ((first, second, 0), (second, first, 1)):
+                indices = {pair[side] for pair in overlap}
                 highlights.setdefault(name, set()).update(indices)
+                for index in sorted(indices):
+                    findings.add("overlap_face", name, "face", index, other_object=other)
     supports = []
     from mathutils import Vector
 
@@ -281,12 +488,18 @@ def main() -> None:
             supports.append({"objects": [first, second], "status": "unverified", "reason": "empty support"})
             continue
         tree = BVHTree.FromPolygons(vertices, polygons)
+
         def cast(origin):
             return tree.ray_cast(Vector(origin), Vector((0, 0, -1)))[3]
-        supports.append({"objects": [first, second], **support_gaps(surfaces[first][0], cast, request["support_tolerance"])})
+
+        def observe_gap(kind, index, gap):
+            findings.add(kind, first, "vertex", index, other_object=second, gap=gap)
+
+        supports.append({"objects": [first, second], **support_gaps(surfaces[first][0], cast, request["support_tolerance"], observe_gap)})
     result = {"schema_version": 1, "blender_version": bpy.app.version_string, "scene": scene.name,
               "frame": scene.frame_current, "evaluation": "viewport dependency graph", "objects": records,
-              "intersections": intersections, "supports": supports, "images": [],
+              "intersections": intersections, "supports": supports, "findings": findings.locate(meshes, surfaces),
+              "uv_settings": request["uv"], "images": [],
               "limits": ["Instances are not expanded; inspect source scene mesh objects.",
                          "Surface overlap does not detect full containment or prove a defect.",
                          "Coplanar overlap, unusual protrusions and outward normals need visual review.",
@@ -295,8 +508,14 @@ def main() -> None:
                              "Only declared inputs are hashed; undeclared companions and texture loading remain unverified."])
     # Retain geometry observations if optional rendering fails or times out.
     (directory / "inspection.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
-    if request["render_views"]:
-        result["images"] = render_views(bpy, directory, meshes, highlights, request["size"])
+    if request["render_views"] or request["close_ups"] or request["close_up_ids"]:
+        items = result["findings"]["items"]
+        close_ups = items[:request["close_ups"]]
+        if identities := request["close_up_ids"]:
+            if max(identities) > len(items):
+                raise ValueError(f"Finding IDs must be present among this inspection's {len(items)} items")
+            close_ups = [items[identity - 1] for identity in identities]
+        result["images"] = render_views(bpy, directory, meshes, highlights, bounds(extents), request, close_ups)
         (directory / "inspection.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
 
 
