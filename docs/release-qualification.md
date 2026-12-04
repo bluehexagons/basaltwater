@@ -89,6 +89,35 @@ private hostnames, personal data, or raw logs that contain them.
 Passing this gate permits a preview for feedback. It does not pass the live
 qualification matrix or authorize the final stable release.
 
+### Development verification after RC 6
+
+Disposable Debian 13 guests and controller accounts exercised development
+commit `12e83e63551df6045205517250354024fc58a30f` on 2026-12-04 UTC. Its
+package reports `2.0.0rc6`. The stable matrix still requires a tagged candidate.
+
+| Cases | Observations |
+| --- | --- |
+| REL-01, REL-02, INS-02 | The wheel installed outside the checkout. A controller installed RC 6, updated to the pinned development revision, followed `dev`, and returned to the pinned revision. A refused switch to `stable` left the installed revision intact. The private file and synthetic credential retained their bytes, ownership, and modes. |
+| INS-01, USR-01 | Fresh `agent_vm` and `server_web` VMs and an unprivileged `server_web` LXC passed setup and reboot. Rename refused while the panel and approval units referenced the old login. A configuration without those references preserved the numeric IDs, private file, Nginx, storage timer, and SSH access under the new login through reboot. |
+| INS-02, INS-03 | A killed setup process left the package-reconciliation operation marker. A normal rerun refused runtime activation. The saved setup and machine state, both mount identities, service state, Syncthing certificate, and fixture file contents and modes matched the baseline before the interrupted operation was archived. A saved-config deployment to development commit `6239b705340e450160b0fca7e6b4a91330e2aace` completed. The mounts, data, and services passed again after reboot. |
+| PRV-01 | The standalone HTTPS approval portal rejected anonymous access, a forged origin, and a replay. It ran the exact reviewed command once and recorded success. The resulting fixture had the expected root ownership and mode. |
+| T3-01 | The managed T3 Code 0.1.13 service started on a fresh VM, served private HTTPS pairing, granted the expected permissions, and rejected reuse of the pairing code. The service returned after reboot. The owner and V2 state databases passed integrity checks with the service stopped. The service then restarted successfully. |
+| BRW-01 | Native Debian Firefox 153.8.0 ESR rejected the managed gateway in a clean profile and reached it after the SSH-verified CA was enrolled in a disposable profile. The tagged candidate needs the full interactive ESR checklist. |
+| SEC-01, SEC-02, TLS-01 | The web VM passed audit-event and missing-source checks. Missing tools, stopped `auditd`, and a missing rule preserved cursors. Audit, Fail2ban, and SSH retention gaps remained visible after a healthy run. The certificate CLI correctly distinguished a configured CA, public trust, missing or unconfigured trust, and hostname mismatch. |
+| STO-01, STO-02, STO-03 | A clean Proxmox NAS mounted its cached data and separate backup disks, verified writethrough mode, and started Samba, Gogs, and Syncthing. An authenticated SMB3 client wrote and read a fixture. A failed data mount prevented all three services from starting. They recovered when the mount returned, preserving the filesystem IDs, file bytes and modes, and Syncthing device certificate. A missing backup mount blocked the mirror. After a parity check found damage, another mirror run preserved the healthy backup. The documented restore recovered the original bytes, ownership, and mode and passed verification. |
+
+The browser harness fixes in `6239b705340e450160b0fca7e6b4a91330e2aace`
+passed all 100 Chromium and Firefox cases with the required Guacamole fixture.
+The repository checks ran 10,951 tests with 25 skips and verified the installed
+wheel outside the source checkout.
+
+The remaining tagged checks include representative target upgrades, interrupted
+setup and recovery, the complete privileged refresh lifecycle, authenticated
+T3 client/provider and Connect workflows, native Firefox ESR and supported XRDP
+clients, storage fault and restore cases, signed build delivery and rollback,
+and prepublication sign-off. The [stable matrix](release-stable-matrix.md)
+defines the exact evidence required for each case.
+
 ## Choose a topic
 
 <a id="candidate-results"></a>

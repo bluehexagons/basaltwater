@@ -59,9 +59,10 @@ keeps using it instead of repeatedly trying the retired login and triggering
 failed-login protection.
 
 Preflight also rejects unmanaged systemd fragments and drop-ins that reference
-the old login or home, including overrides of managed services. Reconcile those
-references before retrying. A managed SMB mount whose mountpoint would change
-is rejected before services stop: its systemd mount and automount filenames
+the old login or home, including overrides of managed services. This includes
+web panel and privilege-approval units that reference the login. Reconcile
+those references before retrying. Preflight also rejects a managed SMB mount
+whose mountpoint would change. Its systemd mount and automount filenames
 must match their `Where=` path. Use `--keep-home` for a home-local mount, or
 remove and recreate the mount/automount pair outside the home before renaming.
 The rename command does not migrate mount unit names.
