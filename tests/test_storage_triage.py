@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import socket
 import tempfile
+from threading import BoundedSemaphore
 import unittest
 from unittest.mock import Mock, mock_open, patch
 
@@ -609,12 +610,13 @@ class TriageTests(unittest.TestCase):
             listener.bind(socket_path)
             listener.listen()
             listener.settimeout(3)
+            previews = BoundedSemaphore(2)
 
             def serve(count, uid):
                 for _ in range(count):
                     connection, _ = listener.accept()
                     with connection:
-                        data_control.handle(connection, uid)
+                        data_control.handle(connection, uid, previews)
 
             with patch.object(data_client, "DATA_SOCKET", socket_path), \
                  patch.object(data_job, "_unit_state", return_value="inactive"), \
