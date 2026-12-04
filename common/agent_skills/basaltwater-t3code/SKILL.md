@@ -17,7 +17,9 @@ Inspect the failed checks and the per-user `t3code.service`. Use
   access, and server-side Git credentials. Keep credentials and raw logs private.
 - [Updates and recovery](references/updates.md) covers refresh receipts,
   installed versus loaded policy, launcher repair, and downgrade guards.
-  For an upgrade from pre-0.1.0, use [thread migration](references/thread-migration.md).
+  For legacy Orchestrator V1 state, finish the deprecated
+  [thread migration](references/thread-migration.md) before upgrading to
+  Basaltwater v2.0.0.
 - [Execution environment](../basaltwater-project-development/references/t3-workflows.md#establish-the-execution-environment)
   covers account, provider, and skill discovery mismatches.
 - [Preview host troubleshooting](../basaltwater-project-development/references/collaborative-preview.md)

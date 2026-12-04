@@ -181,11 +181,10 @@ use the native updater as the target account. Replace `CLIENT_VERSION` with
 the exact stable version required by the client; omit the version only when
 both sides should use the latest stable release. Check `t3 --version` first;
 if another installation owns that command, use
-`~/.local/bin/basaltwater-t3code-pairing-provider` instead. Stable `0.1.0`
-introduces orchestration V2 and requires a compatible client; a `0.0.45`
-client cannot continue against that server. Read
-[the migration procedure](#orchestration-v2-thread-migration) before the first
-V2 upgrade and arrange the interruption and private recovery copy.
+`~/.local/bin/basaltwater-t3code-pairing-provider` instead. Basaltwater v2.0.0
+supports fresh T3 installs and updates of existing Orchestrator V2 installs.
+Complete any [legacy thread migration](#orchestration-v2-thread-migration) on
+a pre-v2 Basaltwater installation first.
 
 ```bash
 t3 update --channel stable CLIENT_VERSION
@@ -324,6 +323,11 @@ use the normal upstream update path; application data stays under
 `~/.t3/userdata`, and Basaltwater does not edit T3's database or schema versions.
 
 ### Orchestration V2 thread migration
+
+This procedure is deprecated ahead of Basaltwater v2.0.0. Use it on a
+pre-v2 Basaltwater installation to finish a legacy migration before moving
+to the stable v2 release. Preserve the private recovery copy and verify the
+migrated history in a compatible client before upgrading Basaltwater.
 
 Stable T3 `0.1.0` changes the client/server orchestration protocol from 1 to 2.
 Update the desktop/mobile client as well as the server; an old client can

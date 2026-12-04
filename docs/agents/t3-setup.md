@@ -92,8 +92,7 @@ Playwright/T3 skill when both capabilities are selected, plus focused T3 Code
 and HTTPS-gateway guidance. See
 [Managed agent workflow skills](agent-skills.md) for the installation matrix.
 Selected Claude Code receives the catalog under `~/.claude/skills`; Codex and
-OpenCode share `~/.agents/skills`. Bundled references ship with the entrypoint,
-so host-side migration instructions remain available outside this repository.
+OpenCode share `~/.agents/skills`. Bundled references ship with the entrypoint.
 Successful setup queues selected T3 startup/reload after provider configuration,
 skills, saved state and notifications. Debian's completion worker waits until
 the setup process exits, then starts/reloads the shared service and checks

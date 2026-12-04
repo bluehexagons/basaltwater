@@ -10,7 +10,11 @@ separately. This release retains Orchestrator V2 and service launcher protocol
 4, with support for protocol 3 launchers during remote updates. Use compatible
 V2 releases for the server and its desktop and mobile clients.
 [Upstream release notes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.13)
-· [V2 migration notes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.0)
+
+The Basaltwater v2.0.0 qualification starts with fresh T3 installations and
+existing Orchestrator V2 installations. See the
+[deprecated migration procedure](t3-service.md#orchestration-v2-thread-migration)
+for legacy T3 state.
 
 The release's recommended provider versions are Codex **0.159+**, Claude Code
 **2.1.301+**, Grok **1.0.13+**, OpenCode 2 **2.0.18+**, and Pi **1.0+**.
@@ -145,7 +149,7 @@ blocked step. Mocked tests and service HTTP readiness cannot qualify these paths
 
 | Case | Required evidence |
 | --- | --- |
-| Providers and migration | Fresh 0.1.13 setup, 0.1.12-to-0.1.13 upgrade, and V1-to-V2 copy migration with matching client, selected Codex/Claude combinations, private recovery copy, pairing permissions, authenticated provider turn, and terminal. Qualify OpenCode 2 separately before claiming support. |
+| Providers and updates | Fresh stable setup and a supported V2-to-V2 update with a matching client, selected Codex/Claude combinations, private recovery copy, pairing permissions, authenticated provider turn, and terminal. Qualify OpenCode 2 separately before claiming support. |
 | 0.1.13 workflows and worktrees | Verify subject lookup from issue/PR views, queueing and capacity release across workflow versions and named pools, and recovery across a managed restart. Verify isolated local delegation in a Git-rooted and a plain-folder project, including each child's actual base and checkout. Cancel worktree setup with edits in a side chat sharing the checkout and confirm they survive. |
 | 0.1.13 client and service | Verify device stop and stop-all against disposable simulators/emulators, file path copy, GBK/GB18030 display and diffs, full prompt stash handling, and host-side pairing instructions without credentials in boot logs. Exercise commit confirmation and backup retention during a native update. |
 | 0.1.12 projects and workflows | Verify automatic discovery, tracked and ignored folders, actual base and diff per checkout, shared paths, and custom layout approval, refusal and recovery. Check a workflow's opt-in gate, persisted results and human wait across restart, duplicate starts/deliveries, and safe resume/cancel. |

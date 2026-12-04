@@ -1,5 +1,9 @@
 # Stable T3 orchestration V2 upgrade
 
+This procedure is deprecated ahead of Basaltwater v2.0.0. Finish the migration
+on a pre-v2 Basaltwater installation and verify the migrated history before
+upgrading Basaltwater. Preserve the private recovery copy.
+
 Reviewed against stable `0.1.0`, published on 2026-10-15. Basaltwater setup
 uses npm's stable `t3@latest` channel, which now includes orchestration V2.
 Use the matching stable client's update action or the

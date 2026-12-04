@@ -22,7 +22,7 @@ procedures.
 
 <a id="service-and-update-model"></a>
 <a id="orchestration-v2-thread-migration"></a>
-- [Service operation and updates](t3-service.md) Systemd lifecycle, upgrade, rollback, and V2 thread migration.
+- [Service operation and updates](t3-service.md) Systemd lifecycle, Orchestrator V2 updates, rollback, and the deprecated thread migration procedure.
 
 <a id="network-behavior"></a>
 <a id="browser-authentication-diagnostics"></a>
