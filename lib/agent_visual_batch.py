@@ -170,6 +170,9 @@ def build_batch(
         if required_settings is not None:
             pair_keys = list(dict.fromkeys([*keys, *required_settings[identity]]))
             pair["compare_keys"] = pair_keys
+            if "baseline_pair" in entry:
+                pair["baseline_pair"] = entry["baseline_pair"]
+                pair["quality_keys"] = entry["quality_keys"]
         if set(pair_keys).intersection(vary_keys):
             raise ValueError(f"{identity}: compare_keys and vary_keys must be disjoint")
         if CAPTURE_FIELDS.intersection(vary_keys):

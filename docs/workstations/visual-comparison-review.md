@@ -136,14 +136,20 @@ for side-by-side inspection with a warning, disabling overlay and differences.
 It does not establish a controlled comparison or repair missing evidence.
 
 The gallery reuses synchronized zoom/scroll, overlays and pixel differences.
-Named crops frame a shared `[x, y, width, height]` rectangle in capture pixels;
-they must fit both captures. They focus the viewer and do not redact image
-content. Inspect the full view and each crop, enter observations or unresolved
-issues, then **Download inspection record** before closing/reloading the tab.
-The record includes each manual inspection timestamp and notes, the batch
-identity, image hashes and incompatibilities. State is held only in the tab;
-no inspection is marked automatically. Downloaded records are private evidence,
-not a correctness verdict, and are not written back to the source manifest.
+Named crops frame a shared `[x, y, width, height]` rectangle in capture pixels
+that fits both captures. **Copy link to this crop** includes the pair and crop
+in the address fragment. Recipients need access to the same gallery URL or
+file path. The link contains no notes.
+
+Use **Download inspection record** to save manual inspection timestamps, notes,
+the active pair and crop, zoom and scroll position. Use **Open inspection
+record** to resume after closing the tab or to carry notes to a regenerated
+gallery. The viewer matches exact pair IDs and crop names. A changed image
+hash or crop rectangle keeps the note visible and clears its inspected
+status. Older records without crop coordinates require a fresh look at named
+crops when the batch identity differs. Notes for removed views appear under
+**Notes for views no longer in this gallery**. Review records are private
+evidence and remain separate files.
 
 The viewer reports absent categories. For an asset review, the defaults are
 `silhouette`, `underside`, `junction`, and `detail`. Include front/rear
@@ -247,6 +253,12 @@ actual dimensions. `--allow-incompatible` permits cross-run setting or size
 differences for side-by-side review. The report retains the issues, and those
 pairs have no overlay or pixel difference mode.
 
+On a variant comparison, choose **Quality grid** to see before and after as
+columns, with the baseline above the variant. The headings show the observed
+values of the recipe's varied settings. All four captures share the chosen
+crop, zoom and scroll position. Review notes and inspection status apply to
+the active comparison. Select the baseline pair to mark its inspection.
+
 Use the returned `viewer` for the full gallery and pass `batch_report` to
 `contact-sheet`. The input reports are version 1 JSON, bounded to 16 MiB per
 file. A run directory can move together with its `check.json`, linked batch
@@ -259,6 +271,8 @@ and embedded image limits as `visuals batch`.
 ## Export a contact sheet
 
 Use the `batch_report` from a batch, recipe gallery, or run comparison.
+Use `basaltw agent visuals contact-sheet BATCH.json --list` to see the exact
+IDs and crop names. Add `--json` for the `choices` array.
 Install Pillow in the Python environment running `basaltw`, for example with
 `python -m pip install '.[visuals]'` from a Basaltwater checkout in a virtual
 environment.

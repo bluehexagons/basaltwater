@@ -118,6 +118,9 @@ def compare_runs(args: argparse.Namespace) -> dict:
                 entry.update(id=identity, label=current.get("label", identity))
                 if "variant" in current:
                     entry["variant"] = current["variant"]
+                if vary[0] or "variant" in current:
+                    entry["baseline_pair"] = baseline
+                    entry["quality_keys"] = vary[0]
             ordered.append(entry)
             required[entry["id"]] = vary[0].copy()
 

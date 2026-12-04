@@ -20,6 +20,13 @@ SHEET_WIDTH = 2 * TILE_WIDTH + 3 * PADDING
 
 
 def export_contact_sheet(args: argparse.Namespace) -> dict:
+    if args.list:
+        if args.selection or args.output:
+            raise ValueError("--list accepts a batch report without selections or --output")
+        path = report_path(args.batch_report)
+        batch, entries = read_batch_report(path)
+        return {"batch_report": str(path), "batch_id": batch["batch_id"],
+                "choices": [{"id": pair["id"], "crops": list(_crops(pair.get("crops")))} for pair in entries.values()]}
     if not args.selection or len(args.selection) > 12:
         raise ValueError("Select 1–12 rows with --pair PAIR_ID or --crop PAIR_ID NAME")
     path = report_path(args.batch_report)

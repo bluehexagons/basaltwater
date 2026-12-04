@@ -19,7 +19,10 @@ class Element {
   append(child) { this.children.push(child); if (this.children.length === 1) this.value = child.value; }
   replaceChildren() { this.children = []; this.value = ''; }
   addEventListener(event, handler) { this.handlers[event] = handler; }
+  setAttribute(name, value) { this[name] = value; }
   click() { if (this.id === 'a') downloaded = this; else this.handlers.click?.(); }
+  focus() {}
+  select() {}
   getContext() {
     return {clearRect() {}, drawImage() {}, putImageData() {}, createImageData: (w,h) => ({width:w,height:h,data:new Uint8ClampedArray(w*h*4)}),
       getImageData: (x,y,w,h) => ({width:w,height:h,data:new Uint8ClampedArray(w*h*4)})};
@@ -30,7 +33,7 @@ const get = id => { if (!elements.has(id)) elements.set(id, new Element(id)); re
 get('captureData').textContent = payload;
 for (const value of ['after','overlay','difference']) { const el = new Element(); el.value = value; get('mode').append(el); }
 get('opacity').value = '50'; get('gain').value = '1';
-let downloaded, blob, timerId = 0;
+let downloaded, blob, copied, timerId = 0;
 let deferDecode = false;
 const pendingImages = [];
 const timers = new Map(), documentHandlers = {};
@@ -45,12 +48,34 @@ const context = {document:{getElementById:get, querySelector:get, createElement:
     }
   },
   Blob, URL:{createObjectURL(value) { blob = value; return 'blob:test'; }, revokeObjectURL() {}},
+  URLSearchParams, location:{href:'file:///private/index.html', hash:''},
+  navigator:{clipboard:{writeText: async value => { copied = value; }}},
+  window:{addEventListener:(event, handler) => { documentHandlers[event] = handler; }, confirm:() => true},
   requestAnimationFrame:fn => fn(), setTimeout:fn => { timers.set(++timerId, fn); return timerId; },
   clearTimeout:id => timers.delete(id), Uint8ClampedArray};
 vm.runInNewContext(script, context);
 const flush = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
   await flush();
+  const variant = data.pairs.find(pair => pair.baseline_pair);
+  if (variant) {
+    get('pair').value = variant.id; get('pair').handlers.change(); await flush();
+    assert.equal(get('quality').hidden, false);
+    get('quality').click(); await flush();
+    assert.equal(get('qualityGrid').hidden, false);
+    assert.equal(get('mode').disabled, true);
+    assert.match(get('baselineBeforeTitle').textContent, /Before · Baseline · contrast: 4/);
+    assert.match(get('afterTitle').textContent, /After · Low contrast · contrast: 1/);
+    get('crop').selectedIndex = 1; get('crop').handlers.change(); await flush();
+    get('zoom').value = '175'; get('zoom').handlers.input();
+    assert.equal(get('baselineAfterCanvas').style.width, get('afterCanvas').style.width);
+    get('baselineAfterViewport').scrollLeft = 11; get('baselineAfterViewport').handlers.scroll();
+    assert.equal(get('beforeViewport').scrollLeft, 11);
+    get('quality').click(); await flush();
+    assert.equal(get('qualityGrid').hidden, true);
+    assert.equal(get('mode').disabled, false);
+    return;
+  }
   get('theme').value = 'roomy'; get('theme').handlers.change();
   assert.equal(get('viewer').dataset.theme, 'roomy');
   get('theme').value = 't3'; get('theme').handlers.change();
@@ -90,6 +115,41 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(record.expected_categories, data.expected_categories);
   assert.deepEqual(record.missing_categories, data.missing_categories);
   assert.deepEqual(record.sequence, data.sequence ?? undefined);
+  get('crop').selectedIndex = 1; get('crop').handlers.change(); await flush();
+  get('zoom').value = '144'; get('zoom').handlers.input();
+  get('beforeViewport').scrollLeft = 18; get('beforeViewport').scrollTop = 31;
+  get('notes').value = 'detail note'; get('notes').handlers.input();
+  get('inspected').checked = true; get('inspected').handlers.change();
+  get('export').click();
+  const resume = JSON.parse(await blob.text());
+  const loadRecord = async value => {
+    get('recordFile').files = [new Blob([JSON.stringify(value)])];
+    await get('recordFile').handlers.change(); await flush();
+  };
+  get('next').click(); await flush();
+  await loadRecord(resume);
+  assert.equal(get('pair').value, data.pairs[0].id);
+  assert.equal(get('crop').value, 'attachment');
+  assert.equal(get('notes').value, 'detail note');
+  assert.equal(get('zoom').value, '144');
+  assert.equal(get('afterViewport').scrollTop, 31);
+  assert.equal(get('inspected').checked, true);
+  resume.pairs[0].after_sha256 = 'old-capture';
+  await loadRecord(resume);
+  assert.equal(get('notes').value, 'detail note');
+  assert.equal(get('inspected').checked, false);
+  assert.equal(get('stale').hidden, false);
+  assert.match(get('progress').textContent, /need another look/);
+  await get('copyCrop').handlers.click();
+  assert.match(copied, /^file:\/\/\/private\/index\.html#pair=/);
+  get('next').click(); await flush();
+  context.location.hash = copied.slice(copied.indexOf('#'));
+  documentHandlers.hashchange(); await flush();
+  assert.equal(get('pair').value, data.pairs[0].id);
+  assert.equal(get('crop').value, 'attachment');
+  get('crop').selectedIndex = 0; get('crop').handlers.change(); await flush();
+  const exportTimers = [...timers.entries()];
+  for (const [id, cleanup] of exportTimers) { timers.delete(id); cleanup(); }
   if (data.sequence) {
     const frames = data.sequence.pair_ids ?? data.pairs.map(pair => pair.id);
     assert.equal(get('timeline').hidden, false);

@@ -65,6 +65,7 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
         action.add_argument("--allow-incompatible", action="store_true", help="Retain mismatched pairs for side-by-side inspection only")
     sheet = actions.add_parser("contact-sheet", help="Export selected pairs and named crops from a saved gallery as a PNG")
     sheet.add_argument("batch_report", metavar="BATCH.json")
+    sheet.add_argument("--list", action="store_true", help="List exact pair IDs and crop names without exporting")
     sheet.add_argument("--pair", dest="selection", action="append", metavar="PAIR_ID", help="Include the full image pair; repeat to add rows")
     sheet.add_argument("--crop", dest="selection", action="append", nargs=2, metavar=("PAIR_ID", "NAME"),
                        help="Include a named crop for this pair; repeat to add rows")
@@ -320,6 +321,11 @@ def run_visuals_command(args: argparse.Namespace) -> int:
         print(result["viewer"])
     elif result.get("contact_sheet"):
         print(result["contact_sheet"])
+    elif args.visuals_command == "contact-sheet" and result.get("ok"):
+        for pair in result["choices"]:
+            print(pair["id"])
+            for name in pair["crops"]:
+                print(f"  {name}")
     elif result.get("comparison_report"):
         print(f"{result['status']}: {result['comparison_report']}")
         if result.get("error"):

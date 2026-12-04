@@ -87,9 +87,16 @@ class BatchReviewTests(unittest.TestCase):
         self.assertEqual(variant["crop_refs"], ["trim"])
         self.assertEqual(variant["crops"][0]["rect"], [1, 1, 2, 2])
         self.assertEqual(variant["compare_keys"], ["camera", "contrast"])
+        self.assertEqual(variant["baseline_pair"], baseline["id"])
         self.assertEqual(variant["issues"], [])
         self.assertEqual(result["source_runs"]["before"]["report"], str(before))
         self.assertIn(result["batch_report"], [item["path"] for item in result["artifacts"]])
+        if node := shutil.which("node"):
+            completed = subprocess.run(
+                [node, str(Path(__file__).with_name("visual_batch_harness.cjs"))],
+                input=Path(result["viewer"]).read_text(), capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
 
         other = self.save_run("different", 1.0, (0, 0, 255, 255))
         output = self.root / "incompatible"
@@ -171,6 +178,13 @@ class BatchReviewTests(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("batch contents differ from the batch ID", result["error"])
         self.assertFalse(output.exists())
+
+    def test_contact_sheet_lists_exact_saved_pair_and_crop_ids(self) -> None:
+        review = self.review()
+        (self.root / "a.png").unlink()
+        status, result = self.cli("contact-sheet", review["batch_report"], "--list")
+        self.assertEqual(status, 0, result)
+        self.assertEqual(result["choices"], [{"id": "rear-high", "crops": ["attachment"]}])
 
     def test_gallery_records_hashes_observations_crops_and_missing_coverage(self) -> None:
         result = self.review()
