@@ -59,6 +59,8 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     runs = actions.add_parser("compare-runs", help="Build a gallery from two saved runs of the same recipe")
     runs.add_argument("before", metavar="BEFORE_CHECK.json")
     runs.add_argument("after", metavar="AFTER_CHECK.json")
+    runs.add_argument("--pair", action="append", metavar="PAIR_ID",
+                      help="Compare only this recipe pair ID; repeat to select a subset")
     for action in (batch, runs):
         action.add_argument("--allow-incompatible", action="store_true", help="Retain mismatched pairs for side-by-side inspection only")
     sheet = actions.add_parser("contact-sheet", help="Export selected pairs and named crops from a saved gallery as a PNG")
@@ -119,7 +121,7 @@ def _settings_unchanged(path: str, expected: dict) -> bool:
     )
 
 
-def _image(path: str, metadata: dict) -> dict:
+def read_png_capture(path: str) -> tuple[bytes, dict]:
     resolved = os.path.abspath(os.path.expanduser(path))
     validate_filesystem_path(resolved, must_exist=True)
     descriptor = os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -139,12 +141,15 @@ def _image(path: str, metadata: dict) -> dict:
     width, height = struct.unpack(">II", content[16:24])
     if not width or not height or max(width, height) > 16384 or width * height > MAX_IMAGE_PIXELS:
         raise ValueError("PNG dimensions must be positive, at most 16384 per side and 16 megapixels")
-    return {
-        "image": "data:image/png;base64," + base64.b64encode(content).decode("ascii"),
-        "label": str(metadata.get("revision") or os.path.basename(resolved)),
-        "metadata": {**metadata, "image_path": resolved, "width": width, "height": height,
-                     "sha256": hashlib.sha256(content).hexdigest()},
-    }
+    return content, {"image_path": resolved, "width": width, "height": height,
+                     "sha256": hashlib.sha256(content).hexdigest()}
+
+
+def _image(path: str, metadata: dict) -> dict:
+    content, observation = read_png_capture(path)
+    return {"image": "data:image/png;base64," + base64.b64encode(content).decode("ascii"),
+            "label": str(metadata.get("revision") or os.path.basename(observation["image_path"])),
+            "metadata": {**metadata, **observation}}
 
 
 def _directory(output: str | None, run_id: str) -> str:

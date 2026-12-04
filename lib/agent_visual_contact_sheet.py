@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import io
 import os
 import uuid
 
 from lib.agent_visual_batch import _crops
-from lib.agent_visuals import _directory, _image
+from lib.agent_visuals import _directory, read_png_capture
 from lib.atomic_io import write_bytes_atomic
 from lib.visual_batch_records import read_batch_report, recorded_capture, report_path
 
@@ -46,14 +45,15 @@ def export_contact_sheet(args: argparse.Namespace) -> dict:
         tiles = []
         for side in ("before", "after"):
             capture_path, digest = recorded_capture(pair, side)
-            capture = _image(str(capture_path), {})
-            if capture["metadata"]["sha256"] != digest:
+            data, capture = read_png_capture(str(capture_path))
+            if capture["sha256"] != digest:
                 raise ValueError(f"{pair['id']}: capture differs from the saved report: {capture_path}")
-            x, y, width, height = rect or (0, 0, capture["metadata"]["width"], capture["metadata"]["height"])
-            if x + width > capture["metadata"]["width"] or y + height > capture["metadata"]["height"]:
+            x, y, width, height = rect or (0, 0, capture["width"], capture["height"])
+            if x + width > capture["width"] or y + height > capture["height"]:
                 raise ValueError(f"{pair['id']}: crop {name!r} lies outside a capture")
-            data = base64.b64decode(capture["image"].partition(",")[2])
             with Image.open(io.BytesIO(data), formats=["PNG"]) as original:
+                if original.is_animated:
+                    raise ValueError(f"{pair['id']}: contact sheets require still PNG captures: {capture_path}")
                 # Decode the full PNG so a damaged image cannot yield a sheet.
                 original.load()
                 tile = original.crop((x, y, x + width, y + height)).convert("RGBA")

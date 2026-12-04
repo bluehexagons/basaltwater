@@ -93,6 +93,23 @@ def _crops(value: object) -> dict[str, list]:
     return crops
 
 
+def batch_identity(report: dict) -> str:
+    version = report.get("identity_version", 1)
+    identity = {"sequence": report.get("sequence")}
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError("Unsupported batch identity version")
+    if version == 1:
+        identity["pairs"] = [{key: value for key, value in pair.items() if key != "setting_changes"}
+                             for pair in report["pairs"]]
+    else:
+        identity.update(identity_version=version, compare_keys=report.get("compare_keys"), pairs=report["pairs"])
+        if "source_runs" in report:
+            identity["source_runs"] = report["source_runs"]
+    if "expected_categories" in report:
+        identity["expected_categories"] = report["expected_categories"]
+    return hashlib.sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
 def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None) -> dict:
     """Reject incomplete/incompatible inputs before writing any review artifacts."""
     path = Path(os.path.abspath(os.path.expanduser(args.manifest)))
@@ -222,12 +239,7 @@ def build_batch(
         raise ValueError("Unknown sequence pair IDs: " + ", ".join(sorted(unknown)))
     # Identity binds downloaded review records to the exact images, metadata and crops.
     records = [{**pair, "before": pair["before"]["metadata"], "after": pair["after"]["metadata"]} for pair in pairs]
-    identity_data = {"pairs": [{key: value for key, value in pair.items() if key != "setting_changes"}
-                              for pair in records], "sequence": sequence}
-    if "expected_categories" in manifest:
-        identity_data["expected_categories"] = categories
-    identity = hashlib.sha256(json.dumps(identity_data, sort_keys=True, allow_nan=False).encode()).hexdigest()
-    result = {"schema_version": 1, "batch_id": identity, "compare_keys": keys, "pairs": records,
+    result = {"schema_version": 1, "identity_version": 2, "compare_keys": keys, "pairs": records,
               "missing_categories": sorted(set(categories) - {pair["category"] for pair in pairs}),
               "visual_correctness": "unverified"}
     if "expected_categories" in manifest:
@@ -236,6 +248,7 @@ def build_batch(
         result["sequence"] = sequence
     if source_runs is not None:
         result["source_runs"] = source_runs
+    result["batch_id"] = batch_identity(result)
     title = _label(manifest.get("title", "Batch visual review"), "Batch title")
     directory = _directory(output, "batch-" + uuid.uuid4().hex[:12])
     viewer = os.path.join(directory, "index.html")

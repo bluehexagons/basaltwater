@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 
-from lib.agent_visual_batch import _label
+from lib.agent_visual_batch import _label, batch_identity
 from lib.atomic_io import read_json_file
 
 
@@ -28,6 +28,8 @@ def read_batch_report(path: Path) -> tuple[dict, dict[str, dict]]:
         if identity in entries:
             raise ValueError(f"Duplicate saved pair ID: {identity}")
         entries[identity] = pair
+    if batch_identity(report) != report["batch_id"]:
+        raise ValueError(f"Saved batch contents differ from the batch ID: {path}")
     return report, entries
 
 

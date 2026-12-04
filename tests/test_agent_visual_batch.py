@@ -68,7 +68,7 @@ class BatchReviewTests(unittest.TestCase):
         status, review = self.cli("batch", path, "--output", root / "review")
         self.assertEqual(status, 0, review)
         report = root / "check.json"
-        report.write_text(json.dumps({"schema_version": 1, "ok": True, "recipe": "capture-prop",
+        report.write_text(json.dumps({"schema_version": 1, "ok": True, "recipe": "capture-prop", "directory": str(root),
                                       "review": {"batch_id": review["batch_id"], "batch_report": review["batch_report"]}}))
         return report
 
@@ -128,6 +128,49 @@ class BatchReviewTests(unittest.TestCase):
             self.assertEqual(image.size, (result["width"], result["height"]))
             self.assertEqual(image.getpixel((564, 58)), (255, 0, 0))
         self.assertTrue(Path(review["viewer"]).is_file())
+
+    def test_compare_runs_rebases_moved_evidence_and_selects_pairs(self) -> None:
+        before = self.save_run("before", 1, (255, 0, 0, 255))
+        after = self.save_run("after", 1, (0, 255, 0, 255))
+        archive = self.root / "archive"
+        archive.mkdir()
+        moved = before.parent.rename(archive / "before")
+        output = self.root / "selected"
+        status, result = self.cli("compare-runs", moved / "check.json", after, "--pair", "detail-high", "--output", output)
+        self.assertEqual(status, 0, result)
+        self.assertEqual([pair["id"] for pair in result["pairs"]], ["detail-high/baseline", "detail-high"])
+        self.assertEqual(result["pairs"][1]["before"]["image_path"], str(moved / "alternate.png"))
+        self.assertFalse(before.exists())
+
+        (moved / "variant.png").unlink()
+        (moved / "variant.png").symlink_to(after.parent / "variant.png")
+        output = self.root / "escaped"
+        status, result = self.cli("compare-runs", moved / "check.json", after, "--pair", "detail", "--output", output)
+        self.assertEqual(status, 2)
+        self.assertIn("inside the recipe evidence directory", result["error"])
+        self.assertFalse(output.exists())
+
+    def test_reused_batch_reports_check_rules_and_crop_integrity(self) -> None:
+        before = self.save_run("before", 1, (255, 0, 0, 255))
+        after = self.save_run("after", 1, (0, 255, 0, 255))
+        path = after.parent / "review/batch.json"
+        report = json.loads(path.read_text())
+        report["compare_keys"] = ["contrast"]
+        path.write_text(json.dumps(report))
+        output = self.root / "invalid"
+        status, result = self.cli("compare-runs", before, after, "--output", output)
+        self.assertEqual(status, 2)
+        self.assertIn("batch contents differ from the batch ID", result["error"])
+        self.assertFalse(output.exists())
+
+        review = self.review()
+        path = Path(review["batch_report"])
+        review["pairs"][0]["crops"][0]["rect"][0] = 0
+        path.write_text(json.dumps(review))
+        status, result = self.cli("contact-sheet", path, "--crop", "rear-high", "attachment", "--output", output)
+        self.assertEqual(status, 2)
+        self.assertIn("batch contents differ from the batch ID", result["error"])
+        self.assertFalse(output.exists())
 
     def test_gallery_records_hashes_observations_crops_and_missing_coverage(self) -> None:
         result = self.review()

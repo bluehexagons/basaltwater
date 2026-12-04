@@ -235,6 +235,8 @@ two runs' variant captures. The variant comparison keeps the recipe's pair
 ID. The baseline comparison usually adds `/baseline`. Repeated baselines with
 identical observations and crop definitions can share one row. Named crops
 carry over, and a name used by both runs must have the same rectangle.
+By default the two runs must contain the same pair IDs. Repeat `--pair ID`
+to compare a subset of pairs present in both runs or split a large gallery.
 
 The source galleries must have passed their checks and declare matching keys.
 Across runs, the recipe's `compare_keys` and the pair's `vary_keys` must now
@@ -247,9 +249,12 @@ pairs have no overlay or pixel difference mode.
 
 Use the returned `viewer` for the full gallery and pass `batch_report` to
 `contact-sheet`. The input reports are version 1 JSON, bounded to 16 MiB per
-file. Read the runs at their recorded paths, with their PNGs and linked batch
-reports inside their respective evidence directories. The combined gallery
-uses the same 256-pair and embedded image limits as `visuals batch`.
+file. A run directory can move together with its `check.json`, linked batch
+report, and PNGs. Keep their relative layout. The comparison opens those
+files under the supplied run directory and verifies the saved batch identity
+and capture hashes. New batch identities also cover the comparison keys
+and recorded run provenance. The combined gallery uses the same 256-pair
+and embedded image limits as `visuals batch`.
 
 ## Export a contact sheet
 
@@ -265,8 +270,9 @@ basaltw agent visuals contact-sheet run-comparison/batch.json \
 ```
 
 Repeat `--pair ID` for full captures or `--crop ID NAME` for named crops, in the
-desired order. Select 1–12 rows. The command checks the recorded SHA-256 of each
-selected PNG, applies crops in source pixels, and fits each tile within
+desired order. Select 1–12 rows. The command verifies the batch identity and
+the recorded SHA-256 of each selected still PNG at the path in the batch
+report. It applies crops in source pixels and fits each tile within
 360 × 200 pixels without enlarging it. The `contact_sheet` result points to a
 standalone PNG with before and after columns. Rows with compatibility issues
 are labeled. Use the original gallery for full-resolution inspection and

@@ -11,31 +11,52 @@ from lib.atomic_io import read_json_file
 from lib.visual_batch_records import read_batch_report, recorded_capture, report_path
 
 
-def _load_run(path: Path) -> tuple[dict, dict, dict]:
+def _local_path(path: Path, recorded_root: Path, local_root: Path) -> Path:
+    if not path.is_absolute():
+        candidate = local_root / path
+    else:
+        normalized = report_path(str(path))
+        if not normalized.is_relative_to(recorded_root):
+            raise ValueError(f"Review input is outside the recorded recipe evidence directory: {path}")
+        candidate = local_root / normalized.relative_to(recorded_root)
+    _require_retained_path(candidate, local_root.resolve())
+    return candidate
+
+
+def _load_run(path: Path) -> tuple[dict, dict, dict, Path]:
     check = read_json_file(str(path), max_bytes=16 * 1024 * 1024)
     if (not isinstance(check, dict) or type(check.get("schema_version")) is not int
             or check["schema_version"] != 1 or check.get("ok") is not True
             or not isinstance(check.get("review"), dict) or not isinstance(check["review"].get("batch_report"), str)):
         raise ValueError(f"Expected a successful visual check report with a review gallery: {path}")
     recipe = _label(check.get("recipe"), "Recipe name")
-    batch_path = path.parent / check["review"]["batch_report"]
-    _require_retained_path(batch_path, path.parent.resolve())
+    directory = check.get("directory", str(path.parent))
+    if not isinstance(directory, str) or not Path(directory).is_absolute():
+        raise ValueError(f"Visual check report requires an absolute evidence directory: {path}")
+    recorded_root = report_path(directory)
+    batch_path = _local_path(Path(check["review"]["batch_report"]), recorded_root, path.parent)
     batch, pairs = read_batch_report(batch_path)
     if batch["batch_id"] != check["review"].get("batch_id"):
         raise ValueError(f"Saved batch ID does not match the visual check report: {path}")
     return {"recipe": recipe, "report": str(path), "batch_report": str(batch_path),
-            "batch_id": batch["batch_id"], "revision": check.get("revision")}, batch, pairs
+            "batch_id": batch["batch_id"], "revision": check.get("revision")}, batch, pairs, recorded_root
 
 
 def compare_runs(args: argparse.Namespace) -> dict:
     paths = {side: report_path(getattr(args, side)) for side in ("before", "after")}
-    sources, batches, pairs = {}, {}, {}
+    sources, batches, pairs, recorded_roots = {}, {}, {}, {}
     for side, path in paths.items():
-        sources[side], batches[side], pairs[side] = _load_run(path)
+        sources[side], batches[side], pairs[side], recorded_roots[side] = _load_run(path)
     if sources["before"]["recipe"] != sources["after"]["recipe"]:
         raise ValueError("Both reports must be for the same visual recipe")
     before, after = pairs["before"], pairs["after"]
-    if before.keys() != after.keys():
+    identities = args.pair or list(before)
+    if len(identities) > 256 or len(set(identities)) != len(identities):
+        raise ValueError("Select up to 256 distinct recipe pair IDs")
+    if args.pair:
+        if missing := set(identities) - (before.keys() & after.keys()):
+            raise ValueError(f"Selected pairs must exist in both runs: {sorted(missing)}")
+    elif before.keys() != after.keys():
         raise ValueError(f"Recipe pair IDs differ. Missing from before: {sorted(after.keys() - before.keys())}. "
                          f"Missing from after: {sorted(before.keys() - after.keys())}")
     keys = _keys(batches["before"].get("compare_keys"))
@@ -45,7 +66,8 @@ def compare_runs(args: argparse.Namespace) -> dict:
     ordered = []
     baselines, required, hashes = {}, {}, {}
     shared_crops: dict[str, list | None] = {}
-    for identity, prior in before.items():
+    for identity in identities:
+        prior = before[identity]
         current = after[identity]
         vary = [_keys(pair["vary_keys"], "vary_keys") if "vary_keys" in pair else [] for pair in (prior, current)]
         if (set(vary[0]) != set(vary[1]) or CAPTURE_FIELDS.intersection(vary[0])
@@ -72,7 +94,7 @@ def compare_runs(args: argparse.Namespace) -> dict:
             entry = dict(common)
             for run_side, pair in (("before", prior), ("after", current)):
                 path, digest = recorded_capture(pair, capture_side)
-                _require_retained_path(path, paths[run_side].parent.resolve())
+                path = _local_path(path, recorded_roots[run_side], paths[run_side].parent)
                 if hashes.setdefault(path, digest) != digest:
                     raise ValueError(f"{identity}: conflicting hashes for saved capture {path}")
                 entry[run_side] = {"image": str(path), "settings": {key: value for key, value in pair[capture_side].items()
@@ -115,6 +137,11 @@ def compare_runs(args: argparse.Namespace) -> dict:
     if sequence is not None:
         if not isinstance(sequence, dict):
             raise ValueError("Saved sequence must be an object")
-        manifest["sequence"] = {"pair_ids": list(after), **sequence}
+        selected = set(identities)
+        playback = [identity for identity in sequence.get("pair_ids", before) if identity in selected]
+        if "pair_ids" not in sequence and playback != [identity for identity in after if identity in selected]:
+            raise ValueError("Recipe reports declare different implicit playback orders")
+        if playback:
+            manifest["sequence"] = {**sequence, "pair_ids": playback}
     return build_batch(manifest, paths["before"].parent, args.output, allow_incompatible=args.allow_incompatible,
                        required_settings=required, expected_hashes=hashes, source_runs=sources)
