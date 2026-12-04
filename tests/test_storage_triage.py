@@ -78,14 +78,15 @@ class TriageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "10000 bytes"):
             validate_data_action(large)
 
-    def test_stale_whole_preflight_has_no_effects(self):
+    def test_delete_skips_changed_file_and_processes_the_other_file(self):
         self.value["action"] = "delete"
         self.paths[1].write_bytes(b"replacement")
         self.assertEqual(data_job.run_action(self.value), 1)
-        self.assertTrue(all(path.exists() for path in self.paths))
-        self.assertEqual([item["status"] for item in self.result()["items"]], ["skipped"] * 2)
-        self.assertEqual([item["failure"] for item in data_job._record()["items"]], ["batch_preflight", "file_changed"])
-        self.assertFalse(self.report().data.get("dispositions"))
+        self.assertFalse(self.paths[0].exists())
+        self.assertEqual(self.paths[1].read_bytes(), b"replacement")
+        self.assertEqual([item["status"] for item in self.result()["items"]], ["completed", "skipped"])
+        self.assertEqual([item["failure"] for item in data_job._record()["items"]], ["", "file_changed"])
+        self.assertFalse(self.report().disposed("two"))
 
     def test_preflight_retains_distinct_failures_without_processing_files(self):
         def reject(path, *args):
@@ -107,6 +108,18 @@ class TriageTests(unittest.TestCase):
         self.assertTrue(self.paths[0].exists())
         self.assertFalse(self.report().active("one"))
         self.assertEqual(self.result()["items"][0]["category"], "healthy")
+
+    def test_quarantine_resolves_rechecked_healthy_file_when_move_is_unavailable(self):
+        self.paths[0].write_bytes(b"possibly replaced with a healthy file")
+        identity = findings.file_identity(str(self.paths[0]))
+        with patch.object(data_job, "examine", return_value={"category": "healthy", "file_identity": identity}), \
+             patch.object(data_job, "disposition_preflight", side_effect=OSError(errno.EROFS, "read only")) as preflight:
+            self.assertEqual(data_job.run_action(self.value), 1)
+        preflight.assert_called_once_with(str(self.paths[1]), str(self.source), str(self.database), self.value["job_id"])
+        self.assertEqual([item["failure"] for item in self.result()["items"]], ["", "read_only"])
+        self.assertEqual(self.result()["items"][0]["category"], "healthy")
+        self.assertFalse(self.report().active("one"))
+        self.assertTrue(all(path.exists() for path in self.paths))
 
     def test_verify_batch_refreshes_changed_identity_before_quarantine(self):
         self.value["action"] = "verify"
@@ -234,15 +247,14 @@ class TriageTests(unittest.TestCase):
         self.assertEqual(data_job.run_action(self.value), 0)
         self.assertFalse(self.paths[0].exists())
 
-    def test_changed_finding_rejects_entire_batch(self):
+    def test_changed_finding_blocks_only_that_quarantine_item(self):
         self.report().record("two", {"category": "repairable"})
-        with patch.object(data_job, "dispose") as dispose:
-            self.assertEqual(data_job.run_action(self.value), 1)
-            dispose.assert_not_called()
-        self.assertTrue(all(path.exists() for path in self.paths))
+        self.assertEqual(data_job.run_action(self.value), 1)
+        self.assertFalse(self.paths[0].exists())
+        self.assertTrue(self.paths[1].exists())
         self.assertEqual(self.result()["failure"], "finding_changed")
 
-    def test_overlapping_scrubs_reject_disposition_before_any_effects(self):
+    def test_overlapping_scrubs_reject_disposition_for_protected_items(self):
         for index, directory in enumerate((self.source, self.root, self.source / "nested")):
             if index == 2:
                 directory.mkdir()
@@ -256,9 +268,12 @@ class TriageTests(unittest.TestCase):
                     self.value.update(action=action, job_id=f"{index * 2 + (action == 'delete'):032x}")
                     with patch.object(data_job, "dispose", return_value={"category": action}) as dispose:
                         self.assertEqual(data_job.run_action(self.value), 1)
-                        dispose.assert_not_called()
+                        if directory == self.source / "nested":
+                            self.assertEqual([call.args[0] for call in dispose.call_args_list], [str(self.paths[0])])
+                        else:
+                            dispose.assert_not_called()
                     self.assertEqual(data_job._record()["failure"], "overlapping_scrubs")
-                    self.assertEqual([item["status"] for item in self.result()["items"]], ["skipped"] * 2)
+                    self.assertEqual(self.result()["items"][1]["status"], "skipped")
                     self.assertTrue(all(path.exists() for path in self.paths))
 
     def test_overlapping_scrubs_still_allow_verification(self):
@@ -458,7 +473,7 @@ class TriageTests(unittest.TestCase):
         self.assertTrue(all(path.exists() for path in self.paths))
         self.assertNotIn("PRIVATE", self.state.read_text())
 
-    def test_unmounted_declared_subtree_blocks_quarantine_before_effects(self):
+    def test_unmounted_declared_subtree_blocks_only_its_quarantine_item(self):
         nested = self.source / "nested"
         nested.mkdir()
         self.paths[1] = self.paths[1].rename(nested / "two")
@@ -468,10 +483,11 @@ class TriageTests(unittest.TestCase):
         self.saved["storage_mounts"] = [["data", str(nested)]]
         with patch("lib.task_utils.os.path.ismount", return_value=False):
             self.assertEqual(data_job.run_action(self.value), 1)
-        self.assertEqual([item["failure"] for item in self.result()["items"]], ["batch_preflight", "mount_unavailable"])
-        self.assertTrue(all(path.exists() for path in self.paths))
+        self.assertEqual([item["failure"] for item in self.result()["items"]], ["", "mount_unavailable"])
+        self.assertFalse(self.paths[0].exists())
+        self.assertTrue(self.paths[1].exists())
 
-    def test_read_only_nested_mount_stops_the_whole_disposition_batch(self):
+    def test_read_only_nested_mount_blocks_only_its_disposition_item(self):
         nested = self.source / "snapshot"
         nested.mkdir()
         self.paths[1] = self.paths[1].rename(nested / "two")
@@ -489,9 +505,10 @@ class TriageTests(unittest.TestCase):
 
         with patch.object(findings.os, "statvfs", side_effect=readonly):
             self.assertEqual(data_job.run_action(self.value), 1)
-        self.assertEqual([item["failure"] for item in self.result()["items"]], ["batch_preflight", "read_only"])
-        self.assertTrue(all(path.exists() for path in self.paths))
-        self.assertFalse((self.source / findings.QUARANTINE_DIR).exists())
+        self.assertEqual([item["failure"] for item in self.result()["items"]], ["", "read_only"])
+        self.assertFalse(self.paths[0].exists())
+        self.assertTrue(self.paths[1].exists())
+        self.assertFalse((nested / findings.QUARANTINE_DIR).exists())
 
     def test_disposition_initializes_empty_private_quarantine_left_by_old_worker(self):
         quarantine = self.source / findings.QUARANTINE_DIR
@@ -645,13 +662,14 @@ class TriageTests(unittest.TestCase):
                     if case != "symlink":
                         self.report().record(path.name, {"category": "unrepairable", "file_identity": findings.file_identity(str(path))})
                         self.value["items"][index]["finding"] = finding_revision(self.report().data["files"][path.name])
-                with patch.object(data_job, "dispose") as dispose:
+                with patch.object(data_job, "dispose", return_value={"category": "quarantine"}) as dispose:
                     if self.state.exists():
                         self.state.unlink()
                     for claim in self.root.glob("*.claimed"):
                         claim.unlink()
                     self.assertEqual(data_job.run_action(self.value), 1)
-                    dispose.assert_not_called()
+                    expected = {"symlink": [str(self.paths[0])], "collision": [str(self.paths[1])]}
+                    self.assertEqual([call.args[0] for call in dispose.call_args_list], expected.get(case, []))
                 self.assertTrue(self.paths[0].exists())
 
     def test_reappearing_path_requires_verification_and_mirror_protection_survives_health(self):

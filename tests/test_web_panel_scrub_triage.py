@@ -140,6 +140,8 @@ class ScrubTriagePanelTests(unittest.TestCase):
         self.assertIn('class="badge error">failed', body)
         self.assertIn("This file passed preflight.", body)
         self.assertIn("read-only", body)
+        latest["items"][0] = {"index": 0, "status": "completed", "category": "quarantine"}
+        self.assertIn('class="badge warning">partially completed', actions.render_status({**status(), "latest": latest}))
 
     def test_batch_summary_counts_all_states_without_repeating_target_list(self):
         _, parameters = self.manager.prepare(self.fields(action="verify", count=7))

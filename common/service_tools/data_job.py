@@ -186,6 +186,16 @@ def job_recorded(job_id: str) -> bool:
     return _record().get("parameters", {}).get("job_id") == job_id
 
 
+def _reviewed_finding(report: Findings, relative: str, revision: str, action: str) -> dict:
+    entry = report.data["files"].get(relative, {})
+    # Verification observes current content and can refresh an open finding
+    # from an older export. Changes to source data or parity require review.
+    if entry.get("state") != "open" or (
+            action != "verify" and not secrets.compare_digest(finding_revision(entry), revision)):
+        raise DataJobRejected("finding_changed")
+    return entry
+
+
 def recover(parameters: dict, saved: dict) -> tuple[dict, int]:
     """Match a configured job, reject stale evidence, then use the CLI's guards."""
     parameters = validate_data_action(parameters)
@@ -197,9 +207,7 @@ def recover(parameters: dict, saved: dict) -> tuple[dict, int]:
     directory, database, _redundancy = jobs[0]
     report = Findings(directory, database)
     relative = os.path.relpath(parameters["file"], directory)
-    entry = report.data["files"].get(relative, {})
-    if entry.get("state") != "open" or not secrets.compare_digest(finding_revision(entry), parameters["finding"]):
-        raise DataJobRejected("finding_changed")
+    entry = _reviewed_finding(report, relative, parameters["finding"], args.action)
     if parameters["action"] != "verify":
         if "file_identity" not in entry:
             raise DataJobRejected("identity_unavailable")
@@ -228,20 +236,19 @@ def _save_record(value: dict) -> None:
 
 
 def recover_batch(parameters: dict, saved: dict, value: dict) -> None:
-    """Preflight all reviewed identities, then persist each boundary without replay."""
+    """Check and process each reviewed file independently without replay."""
     config = RuntimeConfig.from_dict(saved)
     directory, database = parameters["directory"], parameters["database"]
+    action = parameters["action"]
 
     def check(item: dict) -> dict:
-        args = SimpleNamespace(action=parameters["action"], directory=directory, database=database,
+        args = SimpleNamespace(action=action, directory=directory, database=database,
                                file=item["file"], backup=None)
         selected_jobs(config, args)
         report = Findings(directory, database)
         relative = os.path.relpath(item["file"], directory)
-        entry = report.data["files"].get(relative, {})
-        if entry.get("state") != "open" or not secrets.compare_digest(finding_revision(entry), item["finding"]):
-            raise DataJobRejected("finding_changed")
-        if parameters["action"] in {"verify", "quarantine"}:
+        entry = _reviewed_finding(report, relative, item["finding"], action)
+        if action in {"verify", "quarantine"}:
             # Verification refreshes stale (or legacy) identities. Pin the
             # current observation for examine's check immediately before PAR2.
             current = file_identity(item["file"])
@@ -253,7 +260,7 @@ def recover_batch(parameters: dict, saved: dict, value: dict) -> None:
                 raise DataJobRejected("identity_unavailable")
             if entry["file_identity"] != file_identity(item["file"]):
                 raise DataJobRejected("file_changed")
-        if parameters["action"] != "verify":
+        if action != "verify":
             # Disposition updates one report. Reject other protecting tasks,
             # including paused ones, rather than leave their evidence stale.
             path = Path(item["file"])
@@ -266,20 +273,8 @@ def recover_batch(parameters: dict, saved: dict, value: dict) -> None:
                     raise DataJobRejected("overlapping_scrubs")
             if report.disposition_blocked(relative, entry["file_identity"]):
                 raise DataJobRejected("execution_rejected")
-            if parameters["action"] != "quarantine" or entry["file_identity"] is not None:
-                disposition_preflight(item["file"], directory, database, parameters["job_id"])
         return entry
 
-    preflight_failures = {}
-    for index, item in enumerate(value["items"]):
-        try:
-            check(item)
-        except (OSError, ValueError, RuntimeError) as exc:
-            preflight_failures[index] = _failure(exc)
-    if preflight_failures:
-        for index, item in enumerate(value["items"]):
-            item.update(status="skipped", failure=preflight_failures.get(index, "batch_preflight"), finished=time.time())
-        raise DataJobRejected(next(iter(preflight_failures.values())))
     for item in value["items"]:
         try:
             entry = check(item)
@@ -289,12 +284,16 @@ def recover_batch(parameters: dict, saved: dict, value: dict) -> None:
             continue
         item.update(status="running", started=time.time())
         _save_record(value)
+        error_status = "failed" if action == "verify" else "skipped"
         try:
-            if parameters["action"] == "verify":
+            if action == "verify":
                 result = examine(item["file"], directory, database, reviewed_identity=entry["file_identity"])
                 Findings(directory, database).record(os.path.relpath(item["file"], directory), result)
             else:
-                if parameters["action"] == "quarantine" and entry["needs_verification"]:
+                if action == "delete" and entry["file_identity"] is None:
+                    item.update(status="skipped", category="missing_file")
+                    continue
+                if action == "quarantine" and entry["needs_verification"]:
                     result = examine(item["file"], directory, database, reviewed_identity=entry["file_identity"])
                     # Only a stable, conclusive comparison can authorize moving
                     # changed bytes. Healthy and inconclusive results stay put.
@@ -307,18 +306,21 @@ def recover_batch(parameters: dict, saved: dict, value: dict) -> None:
                         item.update(status="completed" if result["category"] == "healthy" else "skipped",
                                     category=result["category"])
                         continue
-                result = dispose(item["file"], directory, database, parameters["action"],
+                disposition_preflight(item["file"], directory, database, parameters["job_id"])
+                error_status = "unresolved"
+                result = dispose(item["file"], directory, database, action,
                                  entry["file_identity"], parameters["job_id"])
             item.update(status="completed", category=result["category"], destination=result.get("destination", ""))
         except DispositionSourceChanged as exc:
             item.update(status="skipped", failure=_failure(exc))
         except (OSError, ValueError, RuntimeError) as exc:
-            item.update(status="failed" if parameters["action"] == "verify" else "unresolved", failure=_failure(exc))
+            item.update(status=error_status, failure=_failure(exc))
         finally:
             item["finished"] = time.time()
             _save_record(value)
-    if any(item["failure"] for item in value["items"]):
-        value["status"] = "failed"
+    first_failure = next((item["failure"] for item in value["items"] if item["failure"]), "")
+    if first_failure:
+        value.update(status="failed", failure=first_failure)
     elif all(item["status"] == "completed" and item["category"] in {"healthy", "delete", "quarantine"} for item in value["items"]):
         value["status"] = "succeeded"
     else:

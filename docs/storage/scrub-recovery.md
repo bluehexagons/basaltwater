@@ -122,12 +122,11 @@ move is never automatically retried. Inspect per-file outcomes in activity.
 Permanent deletion still requires matching recorded identities; use **Verify
 selected files**, wait for the next export and review deletion again if needed.
 
-All selected paths are checked in preflight before any file is processed. If a check fails,
-activity identifies each failing file and marks the others as having passed
-preflight but skipped because the batch was stopped. This does not mean every
-selected file has the same problem. Worker badges distinguish success, findings
-and failure; per-file results distinguish files kept healthy from files moved
-into quarantine.
+Each selected path is checked before its action. If a file cannot be processed,
+activity identifies that file and the worker continues with the other reviewed
+files. A quarantine recheck can resolve a healthy file even if its source
+storage would prevent a move. Per-file results distinguish files kept healthy
+from files moved into quarantine.
 
 Quarantine retains corrupt bytes under the source root's private, root-owned
 `.basaltwater-quarantine` directory. For files in a nested mount, bind mount or

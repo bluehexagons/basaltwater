@@ -24,8 +24,9 @@ followed by a controller command for reading its private evidence:
 
 Choose **Review recovery**, check the file, scrub root, parity directory and copy
 path and enter any required confirmation to start the worker. Check its result
-under **Recovery activity**. The worker rejects changes to the recorded finding
-or file identity. A recheck that leaves the classification and identity unchanged
+under **Recovery activity**. Verification can refresh an open finding from an
+older export. File-changing actions check the reviewed finding and source
+identity. A recheck that leaves the classification and identity unchanged
 preserves the review. A missing-file scan records absence as its reviewed
 identity; a file appearing afterward blocks recovery. Verify older findings
 without an identity before recovery. Verification that still detects damage
@@ -80,13 +81,12 @@ Confirmation waits for the worker to record the submitted job. If that start
 cannot be confirmed, inspect Recovery activity and the recovery service journal
 before reviewing again. A worker that starts late can still finish.
 
-The whole selection is checked before effects, including required nested mounts
-and read-only mount flags. The worker recognizes active bind mounts even when
-they share a device with their parent. Each file is checked again before acting.
-If its identity changes before any move is attempted, the worker skips it so it
-can be verified and reviewed again. Interruption can leave partial completion
-or an unresolved action. Inspect the actual state and review remaining files
-individually. The worker never replays batches automatically. The worker
+Each file is checked before acting, including required nested mounts and
+read-only mount flags for files that need to be moved. The worker recognizes
+active bind mounts even when they share a device with their parent. Eligible
+files still proceed when another file is skipped, and the activity shows
+partial completion. If a file changes before its move, it can be verified and
+reviewed again. Inspect unresolved actions before retrying. The worker
 requests a fresh findings export after it records the result. Reload the task's
 findings after the export finishes before starting another review. The scheduled
 five-minute export also refreshes the findings.

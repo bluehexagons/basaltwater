@@ -209,7 +209,7 @@ def render_saved_review(ticket: str, parameters: dict, csrf: str) -> str:
     return f'''<section class="event data-review" aria-labelledby="recovery-review">{render_heading("Review: " + label, "security", heading_id="recovery-review")}
 <p>{html.escape(effect)}</p>{targets}<dl class="job-facts">{facts}</dl>
 <p>Confirm to start the worker. It checks the reviewed finding and file metadata, verifies changed files before quarantine, and runs independently for up to six hours.</p>
-<p>Batches report each file separately. Interrupted or uncertain work is never replayed automatically. Inspect outcomes and individually review remaining files before retrying.</p>
+<p>The worker checks each selected file before acting. Eligible files can proceed when another file is skipped. Inspect the per-file results before reviewing a retry.</p>
 <form method="post" action="/actions/data/submit" class="data-recovery-form">{csrf}<input type="hidden" name="ticket" value="{html.escape(ticket, quote=True)}">{confirmation}<button>{html.escape(label)}</button></form>
 <a href="{html.escape(_findings_url(parameters), quote=True)}">Cancel review</a></section>'''
 
@@ -227,6 +227,8 @@ def render_status(status: dict) -> str:
         label = DATA_ACTIONS.get(parameters.get("action"), ("Recovery job", ""))[0]
         result = latest.get("status", "unavailable")
         tone = {"succeeded": "success", "findings": "warning", "failed": "error", "interrupted": "error"}.get(result, "")
+        if result == "failed" and any(item.get("status") == "completed" for item in latest.get("items", [])):
+            result, tone = "partially completed", "warning"
         badge_class = "badge" + (" " + tone if tone else "")
         body += f'<article class="event"><h3>{escape(label)}</h3><p><span class="{badge_class}">{escape(result)}</span></p>' + _task_context(parameters)
         item_failures = set()

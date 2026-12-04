@@ -272,6 +272,7 @@ class DataRecoveryTests(unittest.TestCase):
         value = {**self.value, "finding": finding_revision(self.report.data["files"]["file.bin"])}
         with self.assertRaisesRegex(data_job.DataJobRejected, "identity_unavailable"):
             data_job.recover(value, self.saved)
+        self.report.record("file.bin", {"category": "unrepairable"})
         with patch("sync.service_tools.scrub_manage.examine", return_value={"category": "healthy"}):
             result, code = data_job.recover({**value, "action": "verify"}, self.saved)
         self.assertEqual(code, 0)
