@@ -239,13 +239,16 @@ class Scenario:
         if source != "/srv/archive/documents/notes.txt":
             return {"versions": [{"label": "Current file", "path": source, "note": "No preview in this fixture."},
                                  {"label": "Alternate version", "note": "No mirror copy in this fixture."}], "observation": ""}
-        dest = "/mnt/replica/archive/documents/notes.txt"
+        choices = [{"key": key, "label": "Mirror copy", "path": path} for key, path in (
+            ("a" * 64, "/mnt/replica/archive/documents/notes.txt"), ("b" * 64, "/srv/backups/archive/documents/notes.txt"))]
+        alternate = next((choice for choice in choices if choice["key"] == fields.get("alternate")), choices[0])
+        excerpt = "Meeting notes · November" if alternate == choices[0] else "Meeting notes · October"
         now = time.time_ns()
         return {"versions": [{"label": label, "path": path, "text": text, "size": len(text.encode()), "mtime_ns": now,
                               "can_restore": label == "Mirror copy"}
                              for label, path, text in (("Current file", source, "Meeting notes · December"),
-                                                       ("Mirror copy", dest, "Meeting notes · November"))],
-                "observation": "The versions differ in the bytes sampled."}
+                                                       (alternate["label"], alternate["path"], excerpt))],
+                "observation": "The versions differ in the bytes sampled.", "alternates": choices, "selected_alternate": alternate["key"]}
 
     def set_identity(self, name: str, email: str) -> None:
         with self.lock:

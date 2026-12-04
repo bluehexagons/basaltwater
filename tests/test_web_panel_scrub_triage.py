@@ -108,6 +108,13 @@ class ScrubTriagePanelTests(unittest.TestCase):
             self.assertIn("Review quarantine", body)
             self.assertIn('form="scrub-batch"', panel._scrubs(snapshot, {}, "example", controls=True))
             self.assertNotIn('id="scrub-batch"', panel._scrubs(snapshot, {"scope": "a" * 64}, "example", controls=False))
+            receipt = {"parameters": {"directory": job["directory"], "database": job["database"], "action": "verify",
+                                      "file": finding["path"], "finding": finding["revision"]},
+                       "status": "succeeded", "category": "healthy"}
+            resolved = panel._scrubs(snapshot, {}, "example", controls=True, latest=receipt)
+            self.assertIn("Verified against parity", resolved)
+            self.assertNotIn('id="scrub-batch"', resolved)
+            self.assertNotIn("Filter to one scrub task", resolved)
 
     def test_quick_verify_dispatches_only_verification(self):
         def exchange(message):
@@ -148,6 +155,17 @@ class ScrubTriagePanelTests(unittest.TestCase):
                                      {"path": "/srv/data/one", "revision": "a" * 64}, "CSRF")
         self.assertNotIn('value="delete"', body)
         self.assertNotIn('value="quarantine"', body)
+
+    def test_unusable_parity_retains_verify_accept_and_compare(self):
+        job = {"directory": "/srv/data", "database": "/srv/parity"}
+        for category in ("missing_parity", "invalid_parity"):
+            finding = {"path": "/srv/data/one", "revision": "a" * 64, "category": category}
+            body = actions.recovery_form(job, finding, "CSRF", comparison=actions.compare_form(job, finding, "CSRF"))
+            self.assertIn("Compare versions", body)
+            self.assertIn("Verify against parity", body)
+            self.assertIn("Review accepting current content", body)
+            self.assertNotIn("Review repair", body)
+            self.assertNotIn("Review restore", body)
 
     def test_quarantine_activity_distinguishes_healthy_from_moved_files(self):
         _, parameters = self.manager.prepare(self.fields(action="quarantine"))

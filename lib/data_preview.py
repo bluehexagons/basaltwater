@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from lib.data_actions import HEX_DIGEST
+
 TEXT_LIMIT = 24 * 1024
 MEDIA_LIMIT = 96 * 1024 * 1024
 IMAGE_LIMIT = 24 * 1024 * 1024
@@ -12,9 +14,11 @@ SAMPLE_BYTES = 4096
 COMPARE_REPLY_BYTES = 384 * 1024
 COMPARE_ACTION = "/actions/data/compare"
 COMPARE_FIELDS = {"directory", "database", "file", "finding"}
+ALTERNATE_FIELD = "alternate"
 MEDIA_PATH = "/shares-data/preview"
 
-TEXT_EXTENSIONS = {".txt", ".md", ".log", ".csv", ".tsv", ".json", ".xml", ".svg", ".ini", ".yaml", ".yml"}
+TEXT_EXTENSIONS = {".txt", ".md", ".rst", ".log", ".csv", ".tsv", ".json", ".xml", ".svg", ".ini", ".conf", ".toml", ".yaml", ".yml"}
+TEXT_FILENAMES = {".gitignore", ".gitattributes", ".dockerignore", "readme", "license", "makefile"}
 MEDIA_TYPES = {
     ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
     ".wav": "audio/wav", ".mp3": "audio/mpeg", ".oga": "audio/ogg", ".ogg": "audio/ogg", ".mp4": "video/mp4",
@@ -24,6 +28,23 @@ MEDIA_TYPES = {
 
 def identity(info: os.stat_result) -> list[int]:
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def valid_comparison_fields(fields: dict) -> bool:
+    if fields.keys() == COMPARE_FIELDS:
+        return True
+    return (fields.keys() == COMPARE_FIELDS | {ALTERNATE_FIELD}
+            and isinstance(fields[ALTERNATE_FIELD], str) and HEX_DIGEST.fullmatch(fields[ALTERNATE_FIELD]) is not None)
+
+
+def read_sample(descriptor: int, length: int, offset: int = 0) -> bytes:
+    """Reject incomplete reads before drawing conclusions from a sample."""
+    if length == 0:
+        return b""
+    sample = os.pread(descriptor, length, offset)
+    if len(sample) != length:
+        raise OSError("Incomplete file sample")
+    return sample
 
 
 def _matches(mime: str, start: bytes) -> bool:
@@ -44,11 +65,12 @@ def _matches(mime: str, start: bytes) -> bool:
 
 def observe(descriptor: int, path: str, size: int) -> dict[str, str]:
     """Read at most a small text excerpt or a media header and footer."""
-    extension = Path(path).suffix.casefold()
+    file = Path(path)
+    extension = file.suffix.casefold()
     if size == 0:
         return {"note": "This version is empty."}
-    if extension in TEXT_EXTENSIONS:
-        raw = os.pread(descriptor, min(size, TEXT_LIMIT), 0)
+    if extension in TEXT_EXTENSIONS or file.name.casefold() in TEXT_FILENAMES:
+        raw = read_sample(descriptor, min(size, TEXT_LIMIT))
         try:
             # A bounded excerpt can end partway through a valid UTF-8 character.
             from codecs import getincrementaldecoder
@@ -62,13 +84,13 @@ def observe(descriptor: int, path: str, size: int) -> dict[str, str]:
     mime = MEDIA_TYPES.get(extension)
     if mime is None:
         return {"note": "Preview is unavailable for this file type."}
-    start = os.pread(descriptor, 64, 0)
+    start = read_sample(descriptor, min(size, 64))
     if not _matches(mime, start):
         return {"note": "The file header does not match its extension. The file may be damaged or mislabeled."}
     if mime in {"image/webp", "audio/wav"} and int.from_bytes(start[4:8], "little") + 8 > size:
         return {"note": "The RIFF header declares more bytes than the file contains. It appears truncated."}
     if mime == "image/png" and (size < 45 or start[8:16] != b"\x00\x00\x00\rIHDR"
-            or os.pread(descriptor, 12, size - 12) != b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
+            or read_sample(descriptor, 12, size - 12) != b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
         return {"note": "The PNG header or end marker is incomplete. The file may be damaged or have extra data."}
     image = mime.startswith("image/")
     if size > (IMAGE_LIMIT if image else MEDIA_LIMIT):

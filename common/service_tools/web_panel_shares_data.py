@@ -448,18 +448,20 @@ def _scrubs(snapshot: dict, query: dict[str, str], host: str, *, csrf: str = "",
         body += f'<p class="count">Showing {offset + 1}–{min(offset + PAGE_SIZE, total)} of {total} matching findings</p>'
         visible = findings if complete else findings[offset:offset + PAGE_SIZE]
         groups = {(job["directory"], job.get("database")) for job, _ in visible}
-        bulk = controls and selection_available and len(groups) == 1 and bool(visible[0][0].get("database"))
+        outcomes = [finding_result(latest or {}, job, finding) for job, finding in visible]
+        actionable = any(job.get("database") and finding.get("revision") and not resolved
+                         for (job, finding), (_, resolved) in zip(visible, outcomes))
+        bulk = controls and selection_available and len(groups) == 1 and actionable
         if bulk:
             body += batch_form(visible[0][0], csrf)
-        elif controls:
+        elif controls and len(groups) > 1 and actionable:
             body += '<p class="data-notice">Filter to one scrub task to act on several files together.</p>'
         body += '<ul class="data-list">'
-        for job, finding in visible:
+        for (job, finding), (outcome, resolved) in zip(visible, outcomes):
             command = ["basaltw", "scrub", "inspect", host, "--directory", job["directory"]]
             if job.get("database"):
                 command += ["--database", job["database"]]
             command += ["--file", finding["path"]]
-            outcome, resolved = finding_result(latest or {}, job, finding)
             selectable = bulk and finding.get("revision") and not resolved
             badge = outcome if resolved else FINDING_LABELS[finding["category"]]
             comparison = compare_form(job, finding, csrf) if compare and not resolved else ''

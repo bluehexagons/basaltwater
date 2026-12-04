@@ -32,12 +32,13 @@ class ScrubComparisonTests(unittest.TestCase):
         operation_id = data_compare.get_sync_op_id(str(self.source), str(self.mirror))
         self.enterContext(patch.object(data_compare, "load_last_run", return_value={operation_id: 1700000000}))
 
-    def finding(self, name, source, mirror):
+    def finding(self, name, source, mirror, *, category="unrepairable"):
         self.file, self.copy = self.source / name, self.mirror / name
-        self.file.write_bytes(source)
+        if source is not None:
+            self.file.write_bytes(source)
         self.copy.write_bytes(mirror)
         report = Findings(str(self.source), str(self.parity))
-        report.record(name, {"category": "unrepairable", "file_identity": file_identity(str(self.file))})
+        report.record(name, {"category": category, "file_identity": file_identity(str(self.file))})
         return {"file": str(self.file), "directory": str(self.source), "database": str(self.parity),
                 "finding": finding_revision(report.data["files"][name])}
 
@@ -56,10 +57,74 @@ class ScrubComparisonTests(unittest.TestCase):
         fields = self.finding("file.txt", b"live", b"copy")
         with patch.object(data_compare, "_version") as open_version:
             for form in ({**fields, "finding": "0" * 64}, {**fields, "backup": str(self.copy)},
+                         {**fields, "alternate": str(self.copy)},
                          {**fields, "database": str(self.mirror)}):
                 with self.subTest(form=form), self.assertRaises(ValueError), data_compare.compare(form):
                     self.fail("Comparison should be rejected")
             open_version.assert_not_called()
+
+    def test_only_distinct_configured_copies_are_selectable_and_selection_does_not_fall_back(self):
+        fields = self.finding(".gitignore", b"live\n", b"mirror\n")
+        backup = self.root / "backup"
+        backup.mkdir()
+        backup_copy = backup / self.file.name
+        backup_copy.write_bytes(b"backup\n")
+        self.saved["backup_specs"] = [[str(self.source), str(self.mirror), "daily"],
+                                      [str(self.source), str(backup), "weekly"]]
+        with data_compare.compare(fields) as (response, _):
+            mirror, other = response["alternates"]
+            self.assertEqual(response["selected_alternate"], mirror["key"])
+            self.assertEqual(response["versions"][1]["text"], "mirror\n")
+            self.assertEqual(other["path"], str(backup_copy))
+        choice = {**fields, "alternate": other["key"]}
+        with data_compare.compare(choice) as (response, _):
+            self.assertEqual(response["selected_alternate"], other["key"])
+            self.assertEqual(response["versions"][1]["text"], "backup\n")
+        backup_copy.unlink()
+        with data_compare.compare(choice) as (response, _):
+            self.assertEqual(response["versions"][1]["path"], str(backup_copy))
+            self.assertIn("file is missing", response["versions"][1]["note"])
+        self.saved["backup_specs"].clear()
+        with data_compare.compare(choice) as (response, _):
+            self.assertIn("no longer available", response["versions"][1]["note"])
+            self.assertNotIn("text", response["versions"][1])
+
+    def test_short_sample_is_unavailable_instead_of_identical_or_truncated(self):
+        fields = self.finding("opaque.bin", b"live", b"copy")
+        with patch.object(data_compare.os, "pread", return_value=b""):
+            with data_compare.compare(fields) as (response, _):
+                self.assertFalse(response["observation"])
+                for version in response["versions"]:
+                    self.assertIn("did not return a readable sample", version["note"])
+                    self.assertNotIn("can_restore", version)
+
+    def test_copy_requires_usable_parity_and_current_review(self):
+        for category in ("missing_parity", "invalid_parity", "unrepairable"):
+            with self.subTest(category=category):
+                fields = self.finding("file.txt", b"live", b"copy", category=category)
+                if category == "unrepairable":
+                    self.file.write_bytes(b"changed after finding")
+                with data_compare.compare(fields) as (response, _):
+                    self.assertEqual(response["versions"][1]["text"], "copy")
+                    document = panel.render_comparison(fields, response, "csrf")
+                self.assertNotIn("Review restoring this copy", document)
+                self.assertIn("changed since the last check" if category == "unrepairable" else "requires usable parity", document)
+
+    def test_reviewed_missing_file_can_be_restored(self):
+        fields = self.finding("file.txt", None, b"copy", category="missing_file")
+        with data_compare.compare(fields) as (response, _):
+            self.assertTrue(response["versions"][1]["can_restore"])
+            self.assertFalse(response["restore_notice"])
+
+    def test_alias_of_current_inode_is_not_an_independent_copy(self):
+        fields = self.finding("file.txt", b"live", b"copy")
+        # Model a bind mount exposing the same singly linked inode at another path.
+        open_regular = data_compare._open_regular
+        with patch.object(data_compare, "_open_regular", side_effect=lambda path, stack:
+                          open_regular(self.file if path == self.copy else path, stack)):
+            with data_compare.compare(fields) as (response, _):
+                self.assertIn("points to the current file", response["versions"][1]["note"])
+                self.assertFalse(response["versions"][1].get("can_restore"))
 
     def test_symlinks_hardlinks_and_unavailable_mount_do_not_hide_other_version(self):
         fields = self.finding("file.txt", b"live", b"copy")
@@ -123,6 +188,7 @@ class ScrubComparisonTests(unittest.TestCase):
             self.copy.write_bytes(wave + b"changed")
             panel.serve_media(handler, previews, query)
             self.assertEqual(handler._send.call_args.args[0], 410)
+            self.assertFalse(previews.media)
         finally:
             for media in previews.media.values():
                 os.close(media.descriptor)
@@ -135,7 +201,9 @@ class CompareRouteTests(unittest.TestCase):
     def test_post_uses_csrf_and_rejects_arbitrary_alternate_paths(self):
         fields = {"directory": "/srv/data", "database": "/srv/parity", "file": "/srv/data/a.txt", "finding": "0" * 64}
         with patch.object(self.manager.previews, "prepare") as preview:
-            for form, code in ((fields, 403), ({**fields, "csrf": "csrf", "backup": "/elsewhere"}, 400)):
+            for form, code in ((fields, 403), ({**fields, "csrf": "csrf", "backup": "/elsewhere"}, 400),
+                               ({**fields, "csrf": "csrf", "alternate": "/elsewhere"}, 400),
+                               ({**fields, "csrf": "csrf", "alternate": ["a" * 64, "b" * 64]}, 400)):
                 handler = self.handler("/actions/data/compare", form)
                 handler.do_POST()
                 self.assertEqual(handler._send.call_args.args[0], code)

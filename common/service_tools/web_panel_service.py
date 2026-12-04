@@ -59,7 +59,7 @@ from common.service_tools import web_panel_status as status_model
 from common.service_tools import web_panel_refresh as refresh_ui
 from common.service_tools.web_panel_notification_details import render_security_findings
 from lib.data_client import RecoveryRequestUnconfirmed
-from lib.data_preview import COMPARE_ACTION, COMPARE_FIELDS, MEDIA_PATH
+from lib.data_preview import COMPARE_ACTION, MEDIA_PATH, valid_comparison_fields
 from lib.storage_diagnostics import StorageDiagnostics
 from common.service_tools.web_panel_github_runner import parse_runner_query, render_runner_page
 from common.service_tools.web_panel_features import AGENT_TOOLS, PanelFeatures, discover_features, unit_installed
@@ -2466,10 +2466,13 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _handle_data_comparison(self, values: dict[str, list[str]]) -> None:
-        if values.keys() != COMPARE_FIELDS | {"csrf"} or any(len(entries) != 1 for entries in values.values()):
+        if "csrf" not in values or any(len(entries) != 1 for entries in values.values()):
             self._send(HTTPStatus.BAD_REQUEST, "Invalid comparison request\n", "text/plain")
             return
-        fields = {key: values[key][0] for key in COMPARE_FIELDS}
+        fields = {key: entries[0] for key, entries in values.items() if key != "csrf"}
+        if not valid_comparison_fields(fields):
+            self._send(HTTPStatus.BAD_REQUEST, "Invalid comparison request\n", "text/plain")
+            return
         try:
             result = self.state.data.previews.prepare(fields)
         except (ValueError, OSError, RuntimeError) as exc:

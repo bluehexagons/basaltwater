@@ -142,15 +142,16 @@ def recovery_form(job: dict, finding: dict, csrf: str, submitted: dict | None = 
     backup = html.escape((submitted or {}).get("backup", ""), quote=True)
     hidden = _finding_fields(job, finding)
     category = finding.get("category")
+    parity_unavailable = category in {"missing_parity", "invalid_parity"}
     primary = "repair" if category in {"repairable", "missing_file"} else "verify"
     choices = {
         "verify": f'<button name="action" value="verify" formaction="{VERIFY_ACTION}">Verify against parity</button>',
         "repair": '<button name="action" value="repair">Review repair</button>',
         "accept": '<button name="action" value="accept">Review accepting current content</button>',
     }
-    secondary = (["verify"] if primary != "verify" else []) + (["accept"] if category in {"changed_unverified", "missing_parity", "invalid_parity"} else [])
+    secondary = (["verify"] if primary != "verify" else []) + (["accept"] if parity_unavailable or category == "changed_unverified" else [])
     main = ''.join(choices[key] for key in (primary, *secondary))
-    remaining = ([] if primary == "repair" or category in {"missing_parity", "invalid_parity"} else ["repair"])
+    remaining = ([] if primary == "repair" or parity_unavailable else ["repair"])
     if "accept" not in secondary and category != "missing_file":
         remaining.append("accept")
     other = ''.join(choices[key] for key in remaining)
@@ -167,6 +168,8 @@ def recovery_form(job: dict, finding: dict, csrf: str, submitted: dict | None = 
 <button name="action" value="restore">Review restore</button></form>'''
     if submitted:
         return restore
+    if parity_unavailable:
+        return f'<div class="scrub-actions">{main}{comparison}</div>'
     return (f'<div class="scrub-actions">{main}{comparison}</div>'
             f'<details class="scrub-other"><summary>Other recovery options</summary>{rest}<details><summary>Restore from backup</summary>{restore}</details></details>')
 
@@ -292,7 +295,7 @@ def render_status(status: dict) -> str:
         body += f'<p class="data-notice" role="status">{escape(reason)}</p>'
     latest = status.get("latest", {})
     if not latest and not unavailable_reason(status):
-        body += '<p class="data-notice">No recovery jobs recorded. Open a finding below to review verification or recovery.</p>'
+        body += '<p class="data-notice">No recovery jobs recorded. Select an action from Scrub findings to get started.</p>'
     if latest:
         parameters = latest.get("parameters", {})
         label = DATA_ACTIONS.get(parameters.get("action"), ("Recovery job", ""))[0]

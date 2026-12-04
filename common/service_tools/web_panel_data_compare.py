@@ -16,7 +16,7 @@ import time
 from common.service_tools.web_panel_findings import task_key
 from common.service_tools.web_panel_templates import render_heading
 from lib.data_client import compare_versions
-from lib.data_preview import MEDIA_LIMIT, MEDIA_PATH, MEDIA_TYPES, identity
+from lib.data_preview import ALTERNATE_FIELD, COMPARE_ACTION, COMPARE_FIELDS, MEDIA_LIMIT, MEDIA_PATH, MEDIA_TYPES, identity
 
 TTL = 300
 LIMIT = 16
@@ -28,6 +28,7 @@ STYLE = """
 .scrub-version pre { white-space:pre-wrap; overflow:auto; max-height:24rem; }
 .scrub-version img, .scrub-version audio, .scrub-version video { display:block; max-width:100%; margin-top:12px; }
 .scrub-version img, .scrub-version video { max-height:24rem; object-fit:contain; }
+.scrub-compare-picker { margin-bottom:14px; }
 """
 
 
@@ -54,7 +55,11 @@ class PanelPreviews:
             for version, descriptor in zip((item for item in result["versions"] if "mime" in item), descriptors):
                 reviewed = version["identity"]
                 mime = version["mime"]
-                if mime not in MEDIA_TYPES.values() or not 0 < reviewed[2] <= MEDIA_LIMIT or identity(os.fstat(descriptor)) != reviewed:
+                try:
+                    unchanged = identity(os.fstat(descriptor)) == reviewed
+                except OSError:
+                    unchanged = False
+                if mime not in MEDIA_TYPES.values() or not 0 < reviewed[2] <= MEDIA_LIMIT or not unchanged:
                     version["note"] = "This version changed or cannot be embedded. Compare again."
                     continue
                 token = secrets.token_hex(16)
@@ -68,16 +73,26 @@ class PanelPreviews:
 
     @contextmanager
     def open(self, token: str):
-        with self.lock:
-            self._expire()
-            media = self.media.get(token)
-            if media is None or identity(os.fstat(media.descriptor)) != media.reviewed:
-                raise FileNotFoundError("Comparison expired or the file changed")
-            descriptor = os.dup(media.descriptor)
+        descriptor = None
         try:
+            try:
+                with self.lock:
+                    self._expire()
+                    media = self.media.get(token)
+                    if media is None:
+                        raise FileNotFoundError(token)
+                    descriptor = os.dup(media.descriptor)
+                if identity(os.fstat(descriptor)) != media.reviewed:
+                    with self.lock:
+                        if self.media.get(token) is media:
+                            os.close(self.media.pop(token).descriptor)
+                    raise FileNotFoundError(token)
+            except OSError as exc:
+                raise FileNotFoundError("Comparison expired or the file changed") from exc
             yield descriptor, media
         finally:
-            os.close(descriptor)
+            if descriptor is not None:
+                os.close(descriptor)
 
 
 def _range(header: str, size: int) -> tuple[int, int]:
@@ -186,15 +201,27 @@ def render_comparison(fields: dict, result: dict, csrf: str) -> str:
     scope = task_key(fields["directory"], fields["database"])
     body = '<section id="scrub-comparison">' + render_heading("Compare file versions", "diagnostics")
     body += f'<p><a href="/shares-data?view=scrubs&amp;scope={scope}#findings-heading">Back to this task’s findings</a></p>'
+    token = f'<input type="hidden" name="csrf" value="{html.escape(csrf, quote=True)}">'
+    inputs = ''.join(f'<input type="hidden" name="{key}" value="{html.escape(fields[key], quote=True)}">'
+                     for key in sorted(COMPARE_FIELDS))
+    choices = result.get("alternates", [])
+    if len(choices) > 1 or (choices and not result.get("selected_alternate")):
+        selected = result.get("selected_alternate")
+        options = ''.join(f'<option value="{choice["key"]}"{" selected" if choice["key"] == selected else ""}>'
+                          f'{html.escape(choice["label"] + " · " + choice["path"])}</option>' for choice in choices)
+        body += (f'<form method="post" action="{COMPARE_ACTION}#scrub-comparison" class="diagnostic-filters data-filters scrub-compare-picker">'
+                 f'{token}{inputs}<div><label for="alternate-copy">Alternate copy</label>'
+                 f'<select id="alternate-copy" name="{ALTERNATE_FIELD}">{options}</select></div><button>Compare selected copy</button></form>')
     if observation := result["observation"]:
         body += '<p><strong>' + html.escape(observation) + '</strong></p>'
     body += '<p class="data-notice">File samples and format checks are clues. Verify against parity before relying on either copy.</p>'
+    if notice := result.get("restore_notice"):
+        body += f'<p class="data-notice">{html.escape(notice)}</p>'
     current, alternate = result["versions"]
     restore = ""
     if alternate.get("can_restore"):
-        inputs = ''.join(f'<input type="hidden" name="{key}" value="{html.escape(value, quote=True)}">'
-                         for key, value in {**fields, "action": "restore", "backup": alternate["path"]}.items())
-        token = html.escape(csrf, quote=True)
-        restore = (f'<form method="post" action="/actions/data/review" class="data-recovery-form">{inputs}'
-                   f'<input type="hidden" name="csrf" value="{token}"><button>Review restoring this copy</button></form>')
+        backup = html.escape(alternate["path"], quote=True)
+        restore = (f'<form method="post" action="/actions/data/review" class="data-recovery-form">{token}{inputs}'
+                   f'<input type="hidden" name="backup" value="{backup}">'
+                   '<button name="action" value="restore">Review restoring this copy</button></form>')
     return body + '<div class="scrub-compare-grid">' + _card(current) + _card(alternate, restore) + '</div></section>'

@@ -41,9 +41,13 @@ panel uses the same relative path under the paired roots. Each card gives the
 path, size and modification time when available. It also shows the scrub's
 recorded size and modification time and the last completed sync run when known.
 A completed sync run does not establish when it copied a particular file.
+If several copies are configured, choose **Alternate copy** and **Compare
+selected copy** to inspect another. The list offers up to eight distinct configured
+paths. When you select a copy, the panel shows its availability even if another
+copy can be read.
 
-The comparison shows up to 24 KiB of UTF-8 text. It displays SVG, XML and other
-supported markup as text. It shows supported raster images up to 24 MiB and
+The comparison shows up to 24 KiB of UTF-8 text, including files such as
+`.gitignore`, SVG and XML. It shows supported raster images up to 24 MiB and
 HTML5-compatible audio or video up to 96 MiB, depending on browser codec support.
 The server reads bounded samples only and does not transcode files. Previews
 expire after five minutes or if the version changes. Unavailable, missing or
@@ -53,7 +57,10 @@ The panel checks for simple clues such as differing sampled bytes, missing
 format markers and truncated RIFF files. Equal samples or a playable preview
 do not establish integrity. A mirror can contain old or damaged content.
 **Review restoring this copy** fills the normal restore review; recovery still
-verifies the selected copy against parity before publishing it.
+verifies the selected copy against parity before publishing it. If the current
+file changed since its last check, verify the finding again. Restore requires
+usable parity. If you recover the parity set, run a fresh verification from the
+finding.
 
 ## Triage selected findings
 
