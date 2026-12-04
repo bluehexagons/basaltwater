@@ -1071,37 +1071,31 @@ class TestInstallScript(unittest.TestCase):
             self.assertFalse(Path(log_path).exists())
             self.assertEqual(glob.glob(str(target) + ".backup.*"), [])
 
-    def test_channel_option_checks_out_release_tag(self):
+    def test_stable_skips_preview_and_exact_channel_can_install_it(self):
         with tempfile.TemporaryDirectory() as directory:
             _home, _log_path, environment = self._create_fixture(directory)
             install_dir = os.path.join(directory, "installed")
-            result = subprocess.run(
-                [
-                    "sh",
-                    INSTALL_SCRIPT,
-                    "--install-dir",
-                    install_dir,
-                    "--channel",
-                    "stable",
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-                env=environment,
-            )
+            preview_tag = "v1.1.0-rc.1"
+            git = ["git", "-C", environment["BASALTWATER_REPOSITORY_URL"]]
+            subprocess.run([
+                *git, "-c", "user.name=basaltwater tests", "-c", "user.email=tests@example.invalid",
+                "commit", "--allow-empty", "-m", "Preview fixture",
+            ], check=True, capture_output=True, text=True)
+            subprocess.run([*git, "tag", preview_tag], check=True, capture_output=True, text=True)
 
-            self.assertEqual(result.returncode, 0, result.stderr)
-            with open(os.path.join(install_dir, ".basaltwater", "channel.json"), encoding="utf-8") as file_obj:
-                self.assertEqual(json.load(file_obj)["channel"], "stable")
-            self.assertEqual(
-                subprocess.run(
-                    ["git", "-C", install_dir, "describe", "--tags", "--exact-match"],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                ).stdout.strip(),
-                "v1.0.0",
-            )
+            command = ["sh", INSTALL_SCRIPT, "--install-dir", install_dir, "--channel"]
+            channel_state = Path(install_dir, ".basaltwater", "channel.json")
+            for channel, tag in (("stable", "v1.0.0"), (preview_tag, preview_tag)):
+                with self.subTest(channel=channel):
+                    result = subprocess.run([*command, channel], env=environment, capture_output=True,
+                                            text=True, timeout=20)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    info = json.loads(channel_state.read_text(encoding="utf-8"))
+                    self.assertEqual(info["channel"], channel)
+                    checked_out = subprocess.check_output([
+                        "git", "-C", install_dir, "describe", "--tags", "--exact-match",
+                    ], text=True, timeout=20).strip()
+                    self.assertEqual(checked_out, tag)
 
     def test_bootstrap_failure_restores_previous_source(self):
         with tempfile.TemporaryDirectory() as directory:

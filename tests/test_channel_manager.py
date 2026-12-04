@@ -155,7 +155,7 @@ class TestChannelManager(unittest.TestCase):
             switch_channel(self.repo, "v0.2.0")
         self.assertEqual(_git(self.repo, "rev-parse", "HEAD"), previous)
 
-    def test_managed_preview_reports_project_version(self) -> None:
+    def test_exact_preview_tag_reports_version_and_stable_skips_preview(self) -> None:
         tag = "v1.2.0-rc.1"
         with open(os.path.join(self.seed, "pyproject.toml"), "w", encoding="utf-8") as metadata:
             metadata.write('[project]\nversion = "1.2.0rc1"\n')
@@ -167,7 +167,11 @@ class TestChannelManager(unittest.TestCase):
         switch_channel(self.repo, tag)
         info = get_channel_info(self.repo)
         self.assertEqual(info["channel"], tag)
+        self.assertEqual(info["commit"], _git(self.seed, "rev-parse", tag))
         self.assertEqual(info["version"], "1.2.0rc1")
+
+        stable = switch_channel(self.repo, "stable")
+        self.assertEqual(stable["commit"], _git(self.seed, "rev-parse", "v1.1.0"))
 
     def test_dev_upgrade_follows_main(self) -> None:
         switch_channel(self.repo, "dev")
