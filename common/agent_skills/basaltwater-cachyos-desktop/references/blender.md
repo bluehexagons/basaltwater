@@ -96,6 +96,12 @@ Only declared files are hashed; geometry import does not prove textures loaded
 or that a consumer uses the same axes/materials. Retain the relocated reimport
 and consumer checks above.
 
+For a `.blend`, use `--scene NAME` and `--view-layer NAME` to select the scene
+and viewport dependency graph. The report records both names. If an explicitly
+requested mesh is outside the graph, inspection fails with the affected mesh
+names. An unrestricted inspection inventories those meshes with
+`evaluation_status: "unavailable"` and omits them from diagnostic renders.
+
 For project-owned scene assemblies, pass a version 1 JSON file:
 
 ```json

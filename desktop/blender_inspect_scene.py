@@ -101,12 +101,13 @@ def load_geometry(bpy, source: str) -> None:
 
 def load_source(bpy, request: dict) -> None:
     """Import into an empty scene, preserving hierarchy under assembly transforms."""
-    from mathutils import Matrix
-
     source = request["source"]
     if Path(source).suffix.lower() == ".blend":
-        bpy.ops.wm.open_mainfile(filepath=source, load_ui=False, use_scripts=False)
+        if "FINISHED" not in bpy.ops.wm.open_mainfile(filepath=source, load_ui=False, use_scripts=False):
+            raise ValueError(f"Blend load did not finish: {source}")
         return
+    from mathutils import Matrix
+
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
     if not request["assembly"]:
@@ -421,6 +422,15 @@ def select_scene(bpy, request: dict) -> dict | None:
                              f"Available scenes{suffix}: {available[:32]}"}
         bpy.context.window.scene = scene
     scene = bpy.context.scene
+    if (name := request.get("view_layer")) is not None:
+        layer = scene.view_layers.get(name)
+        if layer is None:
+            available = sorted(scene.view_layers.keys())
+            return {"issue": "unknown_view_layer", "active_scene": scene.name, "requested_view_layer": name,
+                    "available_view_layers": available[:32], "output_truncated": len(available) > 32,
+                    "error": f"Unknown view layer {name!r} in scene {scene.name!r}. "
+                             f"Available layers (up to 32): {available[:32]}"}
+        bpy.context.window.view_layer = layer
     names = set(request["objects"])
     names.update(name for pair in request["intersections"] + request["supports"] for name in pair)
     missing = names - set(scene.objects.keys())
@@ -441,6 +451,11 @@ def select_scene(bpy, request: dict) -> dict | None:
     return None
 
 
+def report_failure(directory: Path, failure: dict) -> None:
+    (directory / "inspection.json").write_text(json.dumps({"schema_version": 1, **failure}, indent=2) + "\n")
+    raise ValueError(failure["error"])
+
+
 def main() -> None:
     import bpy
     from mathutils.bvhtree import BVHTree
@@ -454,9 +469,9 @@ def main() -> None:
     request = json.loads((directory / "request.json").read_text())
     load_source(bpy, request)
     if failure := select_scene(bpy, request):
-        (directory / "inspection.json").write_text(json.dumps({"schema_version": 1, **failure}, indent=2) + "\n")
-        raise ValueError(failure["error"])
+        report_failure(directory, failure)
     scene = bpy.context.scene
+    view_layer = bpy.context.view_layer
     # Synchronize edit selection back to the source mesh before evaluating it.
     if bpy.context.object and bpy.context.object.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
@@ -465,6 +480,18 @@ def main() -> None:
     if len(objects) > 256:
         raise ValueError("Scene exceeds 256 objects; restrict with --object")
     depsgraph = bpy.context.evaluated_depsgraph_get()
+    evaluated_objects = {obj.name: obj.evaluated_get(depsgraph) for obj in objects if obj.type == "MESH"}
+    unavailable = {name for name, obj in evaluated_objects.items() if not obj.is_evaluated}
+    explicitly_requested = names | {name for pair in request["intersections"] + request["supports"] for name in pair}
+    if missing_geometry := sorted(unavailable & explicitly_requested):
+        report_failure(directory, {
+            "issue": "unavailable_evaluated_meshes", "active_scene": scene.name, "view_layer": view_layer.name,
+            "unavailable_objects": missing_geometry,
+            "error": f"Meshes outside the viewport dependency graph in scene {scene.name!r}, "
+                     f"view layer {view_layer.name!r}: {missing_geometry[:8]}."
+                     f"{' See inspection.json for the full list.' if len(missing_geometry) > 8 else ''}"
+                     " Select a layer that evaluates these objects with --view-layer.",
+        })
     records, meshes, surfaces, highlights = [], {}, {}, {}
     findings = Findings()
     extents = []
@@ -480,7 +507,10 @@ def main() -> None:
         if obj.type != "MESH":
             continue
         record["source_selection"] = {"vertices": selected(obj.data.vertices), "edges": selected(obj.data.edges), "faces": selected(obj.data.polygons)}
-        evaluated = obj.evaluated_get(depsgraph)
+        if obj.name in unavailable:
+            record["evaluation_status"] = "unavailable"
+            continue
+        evaluated = evaluated_objects[obj.name]
         mesh = bpy.data.meshes.new_from_object(evaluated, preserve_all_data_layers=request["uv"] is not None,
                                                depsgraph=depsgraph)
         # Mesh copies carry data-linked slots. Resolve object overrides on the inspection copy.
@@ -575,7 +605,7 @@ def main() -> None:
             findings.add(kind, first, "vertex", index, other_object=second, gap=gap)
 
         supports.append({"objects": [first, second], **support_gaps(surfaces[first][0], cast, request["support_tolerance"], observe_gap)})
-    result = {"schema_version": 1, "blender_version": bpy.app.version_string, "scene": scene.name,
+    result = {"schema_version": 1, "blender_version": bpy.app.version_string, "scene": scene.name, "view_layer": view_layer.name,
               "frame": scene.frame_current, "frame_subframe": scene.frame_subframe,
               "evaluation": "viewport dependency graph", "objects": records,
               "intersections": intersections, "supports": supports, "findings": findings.locate(meshes, surfaces),

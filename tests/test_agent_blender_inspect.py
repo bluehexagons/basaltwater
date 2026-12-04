@@ -53,6 +53,7 @@ class BlenderInspectionTests(unittest.TestCase):
         (directory / "inspection.json").write_text(json.dumps({
             "schema_version": 1, "objects": [{"name": "Prop"}], "images": images, "findings": {"items": findings},
             "scene": request["scene"] or "Saved scene",
+            "view_layer": request["view_layer"] or "Default layer",
         }))
         return subprocess.CompletedProcess(command, 0)
 
@@ -89,7 +90,7 @@ class BlenderInspectionTests(unittest.TestCase):
     def test_invalid_requests_fail_before_launch(self) -> None:
         for attr, value in (("size", 63), ("timeout", 0), ("allow_intersection", [["a", "b"]]),
                             ("intersect", [["a", "a"]]), ("objects", ["bad\nname"]), ("close_ups", 33),
-                            ("material_slots", True), ("scene", "")):
+                            ("material_slots", True), ("scene", ""), ("view_layer", "bad\nname")):
             with self.subTest(attr=attr):
                 original = getattr(self.args, attr)
                 setattr(self.args, attr, value)
@@ -101,7 +102,8 @@ class BlenderInspectionTests(unittest.TestCase):
 
     def test_scene_selection_and_object_lookup(self) -> None:
         active = SimpleNamespace(name="Saved scene", objects={"Floor": object()})
-        other = SimpleNamespace(name="Other scene", objects={"Prop": object()})
+        layer = SimpleNamespace(name="Geometry")
+        other = SimpleNamespace(name="Other scene", objects={"Prop": object()}, view_layers={layer.name: layer})
         window = SimpleNamespace(scene=active)
         window.window = window
         bpy = SimpleNamespace(context=window, data=SimpleNamespace(scenes={active.name: active, other.name: other}))
@@ -117,16 +119,19 @@ class BlenderInspectionTests(unittest.TestCase):
         self.assertEqual(failure["missing_objects"], {"Prop": [other.name]})
         self.assertEqual(select_scene(bpy, dict(request, scene="wrong"))["available_scenes"],
                          [other.name, active.name])
-        self.assertIsNone(select_scene(bpy, dict(request, scene=other.name, objects=["Prop"], supports=[])))
+        chosen = dict(request, scene=other.name, objects=["Prop"], supports=[])
+        self.assertEqual(select_scene(bpy, dict(chosen, view_layer="wrong"))["available_view_layers"], [layer.name])
+        self.assertIsNone(select_scene(bpy, dict(chosen, view_layer=layer.name)))
         self.assertIs(window.scene, other)
+        self.assertIs(window.view_layer, layer)
 
     def test_cli_surfaces_scene_failure_without_reading_log(self) -> None:
         def fail(command, **options):
             request = json.loads((self.output / "request.json").read_text())
-            self.assertEqual(request["scene"], "Other scene")
+            self.assertEqual((request["scene"], request["view_layer"]), ("Other scene", "Geometry"))
             (self.output / "inspection.json").write_text(json.dumps({
-                "schema_version": 1, "issue": "unknown_scene_objects", "error": "Prop is in Saved scene",
-                "active_scene": "Other scene", "missing_objects": {"Prop": ["Saved scene"]},
+                "schema_version": 1, "issue": "unavailable_evaluated_meshes", "error": "Prop is excluded in Geometry",
+                "active_scene": "Other scene", "view_layer": "Geometry", "unavailable_objects": ["Prop"],
             }))
             return subprocess.CompletedProcess(command, 1)
 
@@ -134,14 +139,15 @@ class BlenderInspectionTests(unittest.TestCase):
         from lib.agent_blender import run_blender_command
 
         self.args.scene = "Other scene"
+        self.args.view_layer = "Geometry"
         self.args.json = True
         with redirect_stdout(io.StringIO()) as stdout:
             status = run_blender_command(self.args)
         result = json.loads(stdout.getvalue())
         self.assertEqual(status, 1)
-        self.assertEqual(result["issue"], "unknown_scene_objects")
+        self.assertEqual(result["issue"], "unavailable_evaluated_meshes")
         self.assertEqual(result["inspection"]["active_scene"], "Other scene")
-        self.assertIn("Saved scene", result["error"])
+        self.assertIn("Geometry", result["error"])
 
     def test_fixed_view_plan_and_close_up_are_verified_with_observations(self) -> None:
         plan_path = self.root / "views.json"

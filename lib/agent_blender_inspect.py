@@ -46,12 +46,13 @@ def inspect_blender(args: argparse.Namespace) -> dict:
     if is_dry_run():
         raise ValueError("Blender inspection requires execution")
     source = os.path.abspath(os.path.expanduser(args.source))
-    if args.scene is not None:
-        if Path(source).suffix.lower() != ".blend":
-            raise ValueError("--scene requires a .blend source")
-        if not args.scene or len(args.scene) > 200:
-            raise ValueError("Scene name must be a nonempty string of at most 200 characters")
-        validate_no_control_characters(args.scene, "Scene name")
+    for option, name in (("--scene", args.scene), ("--view-layer", args.view_layer)):
+        if name is not None:
+            if Path(source).suffix.lower() != ".blend":
+                raise ValueError(f"{option} requires a .blend source")
+            if not name or len(name) > 200:
+                raise ValueError(f"{option} must be a nonempty name of at most 200 characters")
+            validate_no_control_characters(name, option)
     validate_filesystem_path(source, must_exist=True)
     digest = _source_hash(source)
     assembly = assembly_inputs(source)
@@ -96,7 +97,8 @@ def inspect_blender(args: argparse.Namespace) -> dict:
     if not executable:
         raise RuntimeError("Blender is not on PATH; select --blender in setup")
     directory = _directory(args.output)
-    request = {"source": source, "scene": args.scene, "objects": objects, "intersections": pairs,
+    request = {"source": source, "scene": args.scene, "view_layer": args.view_layer,
+               "objects": objects, "intersections": pairs,
                "allowed_intersections": allowed, "render_views": render_views, "size": size,
                "views": plan.get("views"), "modes": modes, "close_ups": args.close_ups, "close_up_ids": args.close_up, "uv": uv,
                "assembly": assembly, "supports": args.support, "support_tolerance": args.support_tolerance}
@@ -120,14 +122,23 @@ def inspect_blender(args: argparse.Namespace) -> dict:
         if completed.returncode:
             if os.path.isfile(inspection_path):
                 failure = read_json_file(inspection_path, max_bytes=16 * 1024 * 1024)
-                if isinstance(failure, dict) and failure.get("issue") in ("unknown_scene", "unknown_scene_objects"):
+                if (isinstance(failure, dict) and failure.get("schema_version") == 1
+                        and failure.get("issue") in ("unknown_scene", "unknown_view_layer", "unknown_scene_objects",
+                                                     "unavailable_evaluated_meshes")
+                        and isinstance(failure.get("error"), str) and failure["error"]):
                     report["issue"] = failure["issue"]
                     report["inspection"] = failure
                     raise RuntimeError(failure["error"])
             raise RuntimeError(f"Blender exited with status {completed.returncode}; inspect {log_path}")
         inspection = read_json_file(inspection_path, max_bytes=16 * 1024 * 1024)
-        if not isinstance(inspection, dict) or inspection.get("schema_version") != 1 or not isinstance(inspection.get("objects"), list):
+        if (not isinstance(inspection, dict) or inspection.get("schema_version") != 1
+                or not isinstance(inspection.get("objects"), list)
+                or not isinstance(inspection.get("scene"), str) or not isinstance(inspection.get("view_layer"), str)):
             raise ValueError("Blender did not produce a supported inspection report")
+        if args.scene is not None and inspection["scene"] != args.scene:
+            raise ValueError("Blender inspected a different scene from the request")
+        if args.view_layer is not None and inspection["view_layer"] != args.view_layer:
+            raise ValueError("Blender inspected a different view layer from the request")
         report["inspection"] = inspection
         if render_views or args.close_ups or args.close_up:
             names = [view["name"] for view in plan["views"]] if plan else VIEW_NAMES

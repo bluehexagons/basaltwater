@@ -31,6 +31,7 @@ def add_blender_parser(commands: argparse._SubParsersAction) -> None:
     inspect = actions.add_parser("inspect", help="Inspect evaluated asset geometry without changing the source blend")
     inspect.add_argument("source", help="Existing .blend, OBJ, glTF/GLB or JSON assembly")
     inspect.add_argument("--scene", metavar="NAME", help="Exact scene name in a .blend file (default: saved active scene)")
+    inspect.add_argument("--view-layer", metavar="NAME", help="Exact view layer in the selected .blend scene")
     inspect.add_argument("--dependency", action="append", default=[], help="Companion file to hash before/after inspection; repeat for buffers, materials and textures")
     inspect.add_argument("--object", action="append", default=[], dest="objects", help="Exact scene mesh name; repeat to restrict inspection")
     inspect.add_argument("--intersect", nargs=2, action="append", default=[], metavar=("OBJECT", "OBJECT"), help="Check a designated object pair for surface overlap")
@@ -181,7 +182,10 @@ def run_blender_command(args: argparse.Namespace) -> int:
     elif result["ok"]:
         if args.blender_command == "inspect":
             inspection = result["inspection"]
-            print(f"Inspected {len(inspection['objects'])} objects in {inspection['scene']!r}; visual correctness remains unverified")
+            print(f"Inspected {len(inspection['objects'])} objects in {inspection['scene']!r}, "
+                  f"view layer {inspection['view_layer']!r}; visual correctness remains unverified")
+            if count := sum(obj.get("evaluation_status") == "unavailable" for obj in inspection["objects"]):
+                print(f"Evaluated geometry unavailable for {count} meshes")
         else:
             print(f"Blender {result['settings']['blender_version']}: Cycles CPU render passed ({result['elapsed_seconds']}s)")
         print(f"Evidence: {result['directory']}")
