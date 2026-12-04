@@ -159,6 +159,33 @@ private output rules match individual comparisons. `batch.json` records
 observations, hashes, crops, compatibility issues and missing categories;
 `index.html` embeds the images without external resources.
 
+### Review controlled variants
+
+Use the same project label in each pair's `group` field to group related
+views in the selector. Use `variant` to label the after capture, for example
+`"variant": "High contrast"`. For a baseline and several variants, declare one
+pair per variant and point each before capture at the baseline.
+
+Move any reused crop definitions to a top-level `shared_crops` list with
+the same `name` and `rect` fields. Add `"crop_refs": ["attachment junction"]`
+to each pair that uses that crop. Each reference must fit both images. Moving
+between pairs in the same group keeps a selected shared crop when both pairs
+reference it. Notes and inspection timestamps remain specific to each pair.
+
+For a one-setting-at-a-time comparison, put the invariant observations in
+`compare_keys` and add a pair-level `"vary_keys": ["contrast"]`. The setting
+must be observed on both sides, be non-null and differ in value or type.
+The two key lists must be disjoint. Missing observations and unchanged planned
+settings follow the same strict refusal and side-by-side override as mismatched
+invariants. Equal-size captures with matching invariants and the expected
+change retain overlays and differences. Both key lists accept up to 32 keys.
+
+Expand **Observed setting changes** to see before and after values, missing
+observations and planned changes. This includes differences in settings outside
+the key lists. Add any setting that must remain fixed to `compare_keys`.
+`batch.json` and the downloaded inspection record retain the change list and
+variant labels.
+
 ### Review transition sequences
 
 Add `"sequence": {"fps": 12}` at the top level of a batch manifest and list

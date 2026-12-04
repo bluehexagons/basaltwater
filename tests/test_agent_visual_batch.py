@@ -146,6 +146,33 @@ class BatchReviewTests(unittest.TestCase):
         result = self.review()
         self.assertNotIn(self.manifest["title"], Path(result["viewer"]).read_text())
 
+    def test_planned_variant_requires_observed_change_and_shared_crop_that_fits(self) -> None:
+        pair = self.manifest["pairs"][0]
+        self.manifest["shared_crops"] = pair.pop("crops")
+        pair.update(group="Rear", variant="High contrast", crop_refs=["attachment"], vary_keys=["contrast"])
+        with self.assertRaisesRegex(ValueError, "Missing observed setting: contrast"):
+            self.review()
+        pair["before"]["settings"]["contrast"] = pair["after"]["settings"]["contrast"] = 1
+        with self.assertRaisesRegex(ValueError, "Expected a changed observed setting: contrast"):
+            self.review()
+        pair["after"]["settings"]["contrast"] = 2
+        pair["after"]["settings"]["extra"] = None
+        pair["crop_refs"] = ["unknown"]
+        with self.assertRaisesRegex(ValueError, "shared crops"):
+            self.review()
+        pair["crop_refs"] = ["attachment"]
+        self.manifest["shared_crops"][0]["rect"][2] = 4
+        with self.assertRaisesRegex(ValueError, "outside a capture"):
+            self.review()
+        self.manifest["shared_crops"][0]["rect"][2] = 2
+        result = self.review()["pairs"][0]
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["crops"], self.manifest["shared_crops"])
+        self.assertEqual(result["setting_changes"], [
+            {"key": "contrast", "planned": True, "before": 1, "after": 2},
+            {"key": "extra", "planned": False, "after": None},
+        ])
+
     @unittest.skipUnless(shutil.which("node"), "Node is required for viewer behavior checks")
     def test_ui_switches_pairs_crops_and_exports_only_manual_inspections(self) -> None:
         pair = json.loads(json.dumps(self.manifest["pairs"][0]))
@@ -154,6 +181,13 @@ class BatchReviewTests(unittest.TestCase):
         self.manifest["pairs"].append(pair)
         self.manifest["expected_categories"] = ["silhouette", "settings"]
         self.args.allow_incompatible = True
+        self.manifest["shared_crops"] = self.manifest["pairs"][0]["crops"]
+        for entry in self.manifest["pairs"]:
+            del entry["crops"]
+            entry.update(group="Rear", crop_refs=["attachment"])
+        pair.update(variant="High contrast", vary_keys=["contrast"])
+        pair["before"]["settings"]["contrast"] = 1
+        pair["after"]["settings"]["contrast"] = 2
         scenarios = {
             "still": None,
             "all-frames": {"fps": 12},

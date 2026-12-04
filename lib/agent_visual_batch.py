@@ -26,12 +26,12 @@ def _label(value: object, name: str) -> str:
     return value
 
 
-def _keys(value: object) -> list[str]:
+def _keys(value: object, field: str = "compare_keys") -> list[str]:
     if not isinstance(value, list) or not 1 <= len(value) <= 32:
-        raise ValueError("compare_keys must contain 1–32 top-level observed settings keys")
+        raise ValueError(f"{field} must contain 1–32 top-level observed settings keys")
     keys = [_label(key, "Comparison key") for key in value]
     if len(set(keys)) != len(keys):
-        raise ValueError("compare_keys must be unique")
+        raise ValueError(f"{field} must be unique")
     return keys
 
 
@@ -61,6 +61,34 @@ def _compatibility(before: dict, after: dict, keys: list[str]) -> list[str]:
     return issues
 
 
+def _setting_changes(before: dict, after: dict, vary_keys: list[str]) -> list[dict]:
+    changes = []
+    for key in sorted(before.keys() | after.keys()):
+        observations = {side: settings[key] for side, settings in (("before", before), ("after", after))
+                        if key in settings}
+        if len(observations) < 2 or json.dumps(before[key], sort_keys=True) != json.dumps(after[key], sort_keys=True):
+            changes.append({"key": key, "planned": key in vary_keys, **observations})
+    return changes
+
+
+def _crops(value: object) -> dict[str, list]:
+    if not isinstance(value, list) or len(value) > 32:
+        raise ValueError("A crop list accepts at most 32 named crops")
+    crops = {}
+    for crop in value:
+        if not isinstance(crop, dict) or set(crop) != {"name", "rect"}:
+            raise ValueError("Each crop requires name and rect")
+        name = _label(crop["name"], "Crop name")
+        rect = crop["rect"]
+        if (name in crops or name == "Full image" or not isinstance(rect, list)
+                or len(rect) != 4 or any(type(n) is not int for n in rect)):
+            raise ValueError("Crops require unique names and integer [x, y, width, height]")
+        if min(rect[:2]) < 0 or min(rect[2:]) <= 0:
+            raise ValueError(f"Crop {name} requires a nonnegative origin and positive dimensions")
+        crops[name] = rect
+    return crops
+
+
 def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None) -> dict:
     """Reject incomplete/incompatible inputs before writing any review artifacts."""
     path = Path(os.path.abspath(os.path.expanduser(args.manifest)))
@@ -73,6 +101,7 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
         raise ValueError("Batch manifest requires version: 1")
     json.dumps(manifest, allow_nan=False)
     keys = _keys(manifest.get("compare_keys"))
+    shared_crops = _crops(manifest.get("shared_crops", []))
     categories = _expected_categories(manifest["expected_categories"]) if "expected_categories" in manifest else CATEGORIES
     sequence = manifest.get("sequence")
     frame_ids = []
@@ -102,6 +131,14 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
         ids.add(identity)
         pair = {"id": identity, "label": _label(entry.get("label", identity), "Pair label"),
                 "category": _label(entry.get("category", "other"), "View category")}
+        for field in ("group", "variant"):
+            if field in entry:
+                pair[field] = _label(entry[field], f"Pair {field}")
+        vary_keys = _keys(entry["vary_keys"], "vary_keys") if "vary_keys" in entry else []
+        if set(keys).intersection(vary_keys):
+            raise ValueError(f"{identity}: compare_keys and vary_keys must be disjoint")
+        if vary_keys:
+            pair["vary_keys"] = vary_keys
         for side in ("before", "after"):
             capture = entry.get(side)
             if not isinstance(capture, dict) or not isinstance(capture.get("settings"), dict):
@@ -121,35 +158,44 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
             if total_bytes > MAX_BATCH_BYTES:
                 raise ValueError("Batch embedded images exceed 128 MiB; split the manifest")
         pair["issues"] = _compatibility(pair["before"]["metadata"], pair["after"]["metadata"], keys)
+        before, after = (entry[side]["settings"] for side in ("before", "after"))
+        pair["setting_changes"] = _setting_changes(before, after, vary_keys)
+        changed_keys = {change["key"] for change in pair["setting_changes"]}
+        for key in vary_keys:
+            if before.get(key) is None or after.get(key) is None:
+                pair["issues"].append(f"Missing observed setting: {key}")
+            elif key not in changed_keys:
+                pair["issues"].append(f"Expected a changed observed setting: {key}")
         if pair["issues"] and not args.allow_incompatible:
             raise ValueError(f"{identity}: {'; '.join(pair['issues'])}; repair metadata/captures or use "
                              "'visuals batch --allow-incompatible' for side-by-side inspection")
-        crops = entry.get("crops", [])
-        if not isinstance(crops, list) or len(crops) > 32:
-            raise ValueError("Each pair accepts at most 32 named crops")
-        names = {"Full image"}
+        refs = entry.get("crop_refs", [])
+        if not isinstance(refs, list) or len(refs) > 32:
+            raise ValueError("crop_refs must contain at most 32 shared crop names")
+        refs = [_label(name, "Shared crop name") for name in refs]
+        if len(set(refs)) != len(refs) or set(refs) - shared_crops.keys():
+            raise ValueError(f"{identity}: crop_refs must name unique shared crops")
+        crops = _crops(entry.get("crops", []))
+        if set(refs).intersection(crops) or len(refs) + len(crops) > 32:
+            raise ValueError(f"{identity}: a pair accepts up to 32 unique local and shared crops")
+        if refs:
+            pair["crop_refs"] = refs
         pair["crops"] = []
-        for crop in crops:
-            if not isinstance(crop, dict):
-                raise ValueError("Each crop requires name and rect")
-            name = _label(crop.get("name"), "Crop name")
-            rect = crop.get("rect")
-            if name in names or not isinstance(rect, list) or len(rect) != 4 or any(type(n) is not int for n in rect):
-                raise ValueError("Crops require unique names and integer [x, y, width, height]")
+        for name, rect in {**{name: shared_crops[name] for name in refs}, **crops}.items():
             x, y, width, height = rect
-            if min(x, y) < 0 or min(width, height) <= 0 or any(
+            if any(
                 x + width > pair[side]["metadata"]["width"] or y + height > pair[side]["metadata"]["height"]
                 for side in ("before", "after")
             ):
                 raise ValueError(f"{identity}: crop {name} lies outside a capture")
-            names.add(name)
             pair["crops"].append({"name": name, "rect": rect})
         pairs.append(pair)
     if unknown := set(frame_ids) - ids:
         raise ValueError("Unknown sequence pair IDs: " + ", ".join(sorted(unknown)))
     # Identity binds downloaded review records to the exact images, metadata and crops.
     records = [{**pair, "before": pair["before"]["metadata"], "after": pair["after"]["metadata"]} for pair in pairs]
-    identity_data = {"pairs": records, "sequence": sequence}
+    identity_data = {"pairs": [{key: value for key, value in pair.items() if key != "setting_changes"}
+                              for pair in records], "sequence": sequence}
     if "expected_categories" in manifest:
         identity_data["expected_categories"] = categories
     identity = hashlib.sha256(json.dumps(identity_data, sort_keys=True, allow_nan=False).encode()).hexdigest()

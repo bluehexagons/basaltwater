@@ -76,6 +76,7 @@ body[data-theme=t3] .viewport { min-height:180px; background:repeating-conic-gra
     <span id="cadence"></span>
   </div>
   <p id="coverage"></p>
+  <details id="changes"><summary id="changesSummary">Observed setting changes</summary><pre id="changesList"></pre></details>
   <label><input id="inspected" type="checkbox"> I inspected this view at this crop</label>
   <label for="notes">Observations / unresolved issues</label>
   <textarea id="notes" rows="2"></textarea>
@@ -188,7 +189,7 @@ async function showPair(pair, rect = null, preserveView = false) {
   for (const [canvas, image, capture, side] of [[beforeCanvas, before, pair.before, 'before'], [afterCanvas, after, pair.after, 'after']]) {
     canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
     canvas.getContext('2d').drawImage(image, 0, 0);
-    get(`${side}Title`).textContent = `${side === 'before' ? 'Before' : 'After'} · ${capture.label}`;
+    get(`${side}Title`).textContent = `${side === 'before' ? 'Before' : pair.variant ?? 'After'} · ${capture.label}`;
     get(`${side}Settings`).textContent = JSON.stringify(capture.metadata, null, 2);
   }
   equalSize = beforeCanvas.width === afterCanvas.width && beforeCanvas.height === afterCanvas.height && !pair.issues?.length;
@@ -244,17 +245,27 @@ if (data.pairs) {
   get('coverage').textContent = data.missing_categories.length
     ? `Missing coverage categories: ${data.missing_categories.join(', ')}`
     : 'Review each view and crop.';
+  const groups = new Map();
   for (const pair of data.pairs) {
+    let parent = get('pair');
+    if (pair.group) {
+      if (!groups.has(pair.group)) {
+        const group = document.createElement('optgroup'); group.label = pair.group;
+        parent.append(group); groups.set(pair.group, group);
+      }
+      parent = groups.get(pair.group);
+    }
     const option = document.createElement('option'); option.value = pair.id;
-    option.textContent = `${pair.category} · ${pair.label}${pair.issues.length ? ' · incompatible' : ''}`;
-    get('pair').append(option);
+    option.textContent = [pair.category, pair.label, pair.variant, pair.issues.length ? 'incompatible' : null].filter(Boolean).join(' · ');
+    parent.append(option);
     records[pair.id] = Object.fromEntries(['Full image', ...pair.crops.map(crop => crop.name)].map(name => [name, {inspected_at:null, notes:''}]));
   }
+  get('pair').value = data.pairs[0].id;
   const currentPair = () => data.pairs.find(pair => pair.id === get('pair').value);
   const currentRecord = () => records[get('pair').value][get('crop').value];
   const frameIds = data.sequence ? (data.sequence.pair_ids ?? data.pairs.map(pair => pair.id)) : [];
   const currentFrame = () => frameIds.indexOf(get('pair').value);
-  let pairLoad;
+  let pairLoad, previousPair;
   function progress() {
     const all = Object.values(records).flatMap(Object.values);
     get('progress').textContent = `${all.filter(record => record.inspected_at).length} / ${all.length} views and crops inspected`;
@@ -266,10 +277,21 @@ if (data.pairs) {
     return pairLoad;
   }
   function selectPair(preserveView = false) {
+    const pair = currentPair(), oldCrop = get('crop').value;
     get('crop').replaceChildren();
-    for (const name of ['Full image', ...currentPair().crops.map(crop => crop.name)]) {
+    for (const name of ['Full image', ...pair.crops.map(crop => crop.name)]) {
       const option = document.createElement('option'); option.value = option.textContent = name; get('crop').append(option);
     }
+    if (pair.group && pair.group === previousPair?.group &&
+        pair.crop_refs?.includes(oldCrop) && previousPair.crop_refs?.includes(oldCrop)) get('crop').value = oldCrop;
+    previousPair = pair;
+    const changes = pair.setting_changes ?? [];
+    const observed = (change, side) => Object.hasOwn(change, side) ? JSON.stringify(change[side]) : '(missing)';
+    get('changesSummary').textContent = changes.length ? `Observed setting changes (${changes.length})` : 'No observed setting changes';
+    get('changesList').textContent = changes.map(change =>
+      `${change.key}${change.planned ? ' (planned)' : ''}\n  Before: ${observed(change, 'before')}\n  After:  ${observed(change, 'after')}`
+    ).join('\n\n');
+    get('changes').hidden = !changes.length;
     if (frameIds.length) {
       const index = currentFrame();
       get('scrub').value = String(Math.max(0, index));
@@ -327,7 +349,8 @@ if (data.pairs) {
   get('notes').addEventListener('input', () => { pause(); currentRecord().notes = get('notes').value; });
   get('export').addEventListener('click', () => {
     const report = {schema_version:1, batch_id:data.batch_id, sequence:data.sequence, exported_at:new Date().toISOString(), visual_correctness:'unverified', expected_categories:data.expected_categories, missing_categories:data.missing_categories,
-      pairs:data.pairs.map(pair => ({id:pair.id, before_sha256:pair.before.metadata.sha256, after_sha256:pair.after.metadata.sha256, issues:pair.issues, views:records[pair.id]}))};
+      pairs:data.pairs.map(pair => ({id:pair.id, group:pair.group, variant:pair.variant, setting_changes:pair.setting_changes,
+        before_sha256:pair.before.metadata.sha256, after_sha256:pair.after.metadata.sha256, issues:pair.issues, views:records[pair.id]}))};
     const url = URL.createObjectURL(new Blob([JSON.stringify(report,null,2)], {type:'application/json'}));
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'inspection.json'; anchor.click(); setTimeout(() => URL.revokeObjectURL(url),1000);
   });

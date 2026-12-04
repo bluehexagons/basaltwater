@@ -13,9 +13,9 @@ class Element {
     this.clientWidth = 600; this.clientHeight = 300; this.scrollLeft = this.scrollTop = 0;
     this.width = this.height = 4;
   }
-  get options() { return this.children; }
-  get selectedIndex() { return this.children.findIndex(child => child.value === this.value); }
-  set selectedIndex(index) { this.value = this.children[index].value; }
+  get options() { return this.children.flatMap(child => child.id === 'optgroup' ? child.options : [child]); }
+  get selectedIndex() { return this.options.findIndex(child => child.value === this.value); }
+  set selectedIndex(index) { this.value = this.options[index].value; }
   append(child) { this.children.push(child); if (this.children.length === 1) this.value = child.value; }
   replaceChildren() { this.children = []; this.value = ''; }
   addEventListener(event, handler) { this.handlers[event] = handler; }
@@ -63,8 +63,19 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   get('next').click(); await flush();
   assert.match(get('status').textContent, /Incompatible/);
   assert.equal(get('mode').options[1].disabled, true);
+  if (data.pairs[1].group) {
+    assert.equal(get('pair').children[0].label, data.pairs[1].group);
+    assert.equal(get('crop').value, 'attachment');
+    assert.match(get('afterTitle').textContent, /High contrast/);
+    assert.match(get('changesList').textContent, /contrast \(planned\)/);
+    assert.match(get('changesList').textContent, /quality/);
+  }
   get('previous').click(); await flush();
   assert.equal(get('mode').options[1].disabled, false);
+  if (data.pairs[1].group) {
+    assert.equal(get('crop').value, 'attachment');
+    get('crop').selectedIndex = 0; get('crop').handlers.change(); await flush();
+  }
   assert.equal(get('inspected').checked, true);
   assert.equal(get('notes').value, 'junction protrudes');
   get('export').click();
@@ -72,6 +83,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(downloaded.download, 'inspection.json');
   assert.ok(record.pairs[0].views['Full image'].inspected_at);
   assert.equal(record.pairs[0].views.attachment.inspected_at, null);
+  assert.deepEqual(record.pairs[1].setting_changes, data.pairs[1].setting_changes);
   assert.equal(record.visual_correctness, 'unverified');
   assert.deepEqual(record.expected_categories, data.expected_categories);
   assert.deepEqual(record.missing_categories, data.missing_categories);

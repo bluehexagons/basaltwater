@@ -85,6 +85,11 @@ Worktrees, logs and evidence are retained on success or failure; captures never
 switch the primary checkout or publish evidence. Read
 [visual comparisons](../workstations/visual-comparisons.md) for harness requirements and cleanup.
 
+`agent visuals batch REVIEW.json` builds a standalone PNG gallery. Its version
+1 manifest accepts project-labeled variant groups, shared crop references,
+and per-pair `vary_keys` for intentionally changed observations. See
+[batch review](../workstations/visual-comparison-review.md#review-a-batch).
+
 `agent visuals check` runs a declared recipe and retains its private evidence.
 If the recipe declares a `version_check`, it checks the selected executable
 before launch and records the result in `tool_version`. See
