@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from common.service_tools import web_panel_service as panel
+from lib import setup_release_notice
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.validation import validate_filesystem_path, validate_network_port
 from scripts.panel_scenarios import SCENARIOS, Scenario
@@ -282,6 +283,8 @@ def worker(directory: Path, descriptor: int) -> int:
             from scripts.panel_specialized import serve
 
             return serve(directory, descriptor, settings, done, stack)
+        # Release notices inspect the host and query upstream release metadata.
+        stack.enter_context(patch.object(setup_release_notice, "release_notices", return_value=[]))
         state = panel.WebPanelState({
             "host": "development.example.test", "username": "operator", "title": "Development machine",
             "system_type": "server_dev", "features": {}, "services": [], "access": [],

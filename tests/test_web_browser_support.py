@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import http.client
 from io import StringIO
 import json
@@ -48,6 +48,37 @@ class BrowserHarnessSafeguards(unittest.TestCase):
                     patch.object(run_browser_tests.subprocess, "Popen") as process, redirect_stderr(StringIO()):
                 self.assertEqual(run_browser_tests.main(["--guacamole-assets", str(asset)]), 1)
             process.assert_not_called()
+
+    def test_fixture_starts_with_empty_private_directory_and_separate_scratch(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "package.json").write_text('{"name":"playwright"}')
+        runtime = {"version": run_browser_tests.PLAYWRIGHT_VERSION, "module": str(root)}
+
+        def inspect_launch(command, *, env, **_kwargs):
+            fixture = Path(command[-1])
+            scratch = Path(env["TMPDIR"])
+            self.assertEqual(fixture.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(list(fixture.iterdir()), [])
+            self.assertEqual(scratch.parent, fixture.parent)
+            self.assertNotEqual(scratch, fixture)
+            self.assertEqual(scratch.stat().st_mode & 0o777, 0o700)
+            raise OSError("fixture launch stopped by test")
+
+        with (
+            patch.dict(os.environ, {"CI": "", "TMPDIR": str(root)}),
+            patch.object(Path, "home", return_value=root),
+            patch.object(run_browser_tests.os, "umask"),
+            patch.object(run_browser_tests, "RELEASE", str(root)),
+            patch.object(run_browser_tests, "_runtime", return_value=runtime),
+            patch.object(run_browser_tests, "browser_node", return_value="/tools/node"),
+            patch.object(run_browser_tests.shutil, "which", return_value="/tools/existing"),
+            patch.object(run_browser_tests.subprocess, "Popen", side_effect=inspect_launch) as process,
+            redirect_stderr(StringIO()) as errors,
+            redirect_stdout(StringIO()),
+        ):
+            self.assertEqual(run_browser_tests.main([]), 1)
+        process.assert_called_once()
+        self.assertIn("fixture launch stopped by test", errors.getvalue())
 
 
 class BrowserQualificationReports(unittest.TestCase):

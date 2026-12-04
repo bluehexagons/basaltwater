@@ -8,6 +8,7 @@ const modulePath = process.env.BASALTW_PLAYWRIGHT_MODULE;
 const { test: base, expect } = require(require(path.join(modulePath, 'package.json')).name === '@playwright/test' ? modulePath : path.join(modulePath, 'test'));
 const fixture = JSON.parse(fs.readFileSync(process.env.BASALTW_BROWSER_FIXTURE, 'utf8'));
 const origin = fixture.urls.headscale;
+const tabIcons = new Set([origin + '/favicon.svg', fixture.urls['headscale-review'] + '/favicon.svg']);
 const secret = 'synthetic_exact_AuthID_123456';
 
 const test = base.extend({
@@ -41,7 +42,13 @@ const test = base.extend({
       context.on('page', page => {
         page.on('pageerror', error => errors.push(error.message));
         page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-        page.on('requestfailed', request => errors.push(`${request.url()}: ${request.failure()?.errorText}`));
+        page.on('requestfailed', request => {
+          const url = request.url();
+          const error = request.failure()?.errorText;
+          // Firefox may cancel the local tab icon when the review page closes or reloads.
+          if (request.method() === 'GET' && tabIcons.has(url) && error === 'NS_BINDING_ABORTED') return;
+          errors.push(`${url}: ${error}`);
+        });
         page.on('response', response => { if (response.status() >= 400 && response.status() !== 401) errors.push(`HTTP ${response.status()} ${response.url()}`); });
         page.on('download', download => errors.push(`Unexpected download: ${download.url()}`));
       });

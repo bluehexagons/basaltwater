@@ -163,9 +163,10 @@ def main(argv: list[str] | None = None) -> int:
         scratch_parent = os.path.abspath(os.environ.get("TMPDIR") or (
             DEFAULT_SETUP_TMPDIR if os.path.isdir(DEFAULT_SETUP_TMPDIR) else tempfile.gettempdir()))
         with tempfile.TemporaryDirectory(prefix="basaltwater-browser-fixtures-", dir=scratch_parent) as temporary:
-            directory = Path(temporary)
-            scratch = directory / "scratch"
-            scratch.mkdir()
+            directory = Path(temporary) / "fixture"
+            scratch = Path(temporary) / "scratch"
+            directory.mkdir(mode=0o700)
+            scratch.mkdir(mode=0o700)
             command = [sys.executable, "-m", "tests.browser.fixtures", str(directory)]
             if asset:
                 command += ["--guacamole-assets", str(asset.resolve())]
