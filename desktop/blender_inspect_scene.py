@@ -616,6 +616,11 @@ def main() -> None:
                          "Diagnostic materials do not represent consumer appearance."]}
     result["limits"].extend(["Support rays sample lowest vertices along world -Z; misses and truncation do not prove stability.",
                              "Only declared inputs are hashed; undeclared companions and texture loading remain unverified."])
+    if request["render_views"] and not meshes:
+        report_failure(directory, {
+            **result, "issue": "no_evaluated_meshes",
+            "error": f"No evaluated meshes to render in scene {scene.name!r}, view layer {view_layer.name!r}.",
+        })
     # Retain geometry observations if optional rendering fails or times out.
     (directory / "inspection.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     if request["render_views"] or request["close_ups"] or request["close_up_ids"]:

@@ -101,6 +101,8 @@ and viewport dependency graph. The report records both names. If an explicitly
 requested mesh is outside the graph, inspection fails with the affected mesh
 names. An unrestricted inspection inventories those meshes with
 `evaluation_status: "unavailable"` and omits them from diagnostic renders.
+If the layer has no evaluated meshes, a view render fails and keeps the
+inventory in `inspection.json`.
 
 For project-owned scene assemblies, pass a version 1 JSON file:
 

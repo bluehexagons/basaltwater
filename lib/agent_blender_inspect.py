@@ -124,7 +124,7 @@ def inspect_blender(args: argparse.Namespace) -> dict:
                 failure = read_json_file(inspection_path, max_bytes=16 * 1024 * 1024)
                 if (isinstance(failure, dict) and failure.get("schema_version") == 1
                         and failure.get("issue") in ("unknown_scene", "unknown_view_layer", "unknown_scene_objects",
-                                                     "unavailable_evaluated_meshes")
+                                                     "unavailable_evaluated_meshes", "no_evaluated_meshes")
                         and isinstance(failure.get("error"), str) and failure["error"]):
                     report["issue"] = failure["issue"]
                     report["inspection"] = failure
