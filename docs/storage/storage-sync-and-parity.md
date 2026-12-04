@@ -37,9 +37,9 @@ and directory listing run in a separate supervised process with a 15-second
 probe deadline. If the kernel cannot stop a process blocked in CIFS I/O, its
 caller keeps supervising it until it exits; a timed-out write probe can leave
 its uniquely named temporary file behind.
-Sync source checks require only read access. SMB subdirectories are checked
-against their containing mount, and new sync destinations are created after
-mount validation before their write probe runs.
+Sync and scrub source checks require only read access. SMB subdirectories are
+checked against their containing mount, and new sync destinations are created
+after mount validation before their write probe runs.
 `mountpoint` and `findmnt` probes have a 15-second deadline; a timed-out probe
 is treated as an unavailable mount after its process exits. Uninterruptible
 kernel I/O can delay that exit too.
@@ -57,7 +57,8 @@ disappeared. A completed scan with unresolved findings advances scrub cadence
 while reporting failure. A timeout or other incomplete worker result leaves the
 completion time unchanged and retries after the one-hour-to-24-hour backoff, even
 when a manually run scan failed before the regular interval was due. Inline
-setup fails if its initial worker does not report a completed, clean result.
+setup requires its initial worker to complete. It reports existing open findings
+for review and continues setup when initial parity maintenance finishes.
 The standalone `scrub_par2.py` command shares the storage-operations lock and
 uses saved mount declarations when they are available.
 
@@ -288,6 +289,8 @@ Existing parity is no longer regenerated just because a source timestamp is
 newer. Such changes are marked uncertain until verified or explicitly accepted.
 Automatic repairs use staged copies and retain original data and parity; a
 newer source file is never automatically reverted to the old parity baseline.
+Read-only source mounts can still be verified. Repairable damage there stays
+open for review.
 Parity metadata lives under the configured database path; keep it on reliable
 storage separate from the data when possible.
 New parity is built in staging, independently verified against unchanged source

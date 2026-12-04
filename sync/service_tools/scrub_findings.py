@@ -39,8 +39,8 @@ class UnsafeQuarantine(ValueError):
     """The private quarantine directory cannot be trusted."""
 
 
-class DispositionSourceChanged(ValueError):
-    """The source changed before any move was attempted."""
+class ReviewedSourceChanged(ValueError):
+    """The source changed before its reviewed operation could start."""
 
 
 def stamp() -> str:
@@ -212,8 +212,10 @@ def _set_quarantine_mode(descriptor: int, mode: int) -> None:
 
 def _check_quarantine(descriptor: int, device: int, *, initialize: bool = False) -> None:
     info = os.fstat(descriptor)
-    if info.st_uid != 0 or info.st_dev != device:
-        raise UnsafeQuarantine("Unsafe or cross-filesystem quarantine")
+    if info.st_dev != device:
+        raise OSError(errno.EXDEV, "Cross-filesystem quarantine is unavailable")
+    if info.st_uid != 0:
+        raise UnsafeQuarantine("Quarantine directory is not root-owned")
     mode = stat.S_IMODE(info.st_mode)
     try:
         marker = os.open(".owner", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
@@ -279,8 +281,15 @@ def disposition_preflight(path: str, directory: str, database: str, job_id: str 
             raise OSError(errno.EROFS, "Disposition requires writable source and parity storage")
     quarantine_path = os.path.join(local_root, QUARANTINE_DIR)
     if os.path.lexists(quarantine_path):
-        descriptor = _open_directory(quarantine_path)
         try:
+            descriptor = _open_directory(quarantine_path)
+        except OSError as exc:
+            if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+                raise UnsafeQuarantine("Quarantine path is not a regular directory") from exc
+            raise
+        try:
+            if os.fstatvfs(descriptor).f_flag & os.ST_RDONLY:
+                raise OSError(errno.EROFS, "Quarantine storage is read-only")
             _check_quarantine(descriptor, info.st_dev)
             if job_id and os.path.lexists(os.path.join(quarantine_path, _quarantine_id(os.path.relpath(path, directory), job_id))):
                 raise ValueError("Quarantine path collision")
@@ -293,10 +302,10 @@ def _require_disposition_identity(parent: int, name: str, identity: list[int]) -
     try:
         info = os.stat(name, dir_fd=parent, follow_symlinks=False)
     except FileNotFoundError as exc:
-        raise DispositionSourceChanged("File disappeared before disposition") from exc
+        raise ReviewedSourceChanged("File disappeared before disposition") from exc
     current = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
     if current != identity or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise DispositionSourceChanged("File changed before disposition")
+        raise ReviewedSourceChanged("File changed before disposition")
 
 
 def dispose(path: str, directory: str, database: str, action: str,
@@ -358,7 +367,7 @@ def dispose(path: str, directory: str, database: str, action: str,
         report.save()
         try:
             _require_disposition_identity(parent, name, identity)
-        except DispositionSourceChanged:
+        except ReviewedSourceChanged:
             # Nothing has moved. Restore any previous disposition so a fresh
             # verification and review can proceed.
             if previous is None:
@@ -409,21 +418,28 @@ def examine(file_path: str, directory: str, database: str, *, repair: bool = Fal
     relative = os.path.relpath(file_path, directory)
     if Path(relative).parts[0] == METADATA_DIR:
         raise ValueError(f"{METADATA_DIR} is reserved for scrub metadata")
-    base, parity = locate(file_path, directory, database) if staged_base is None else (staged_base, _parity_files(staged_base))
     _confined_path(file_path, directory)
-    _confined_path(base, database)
-    for path in parity:
-        _confined_path(path, database)
-    if not parity:
-        identity = file_identity(file_path)
-        if reviewed_identity is not _UNREVIEWED and identity != reviewed_identity:
-            raise ValueError("File changed before reviewed verification")
-        return {"category": "missing_parity", "evidence": "No existing parity set", "returncode": None,
-                "file_identity": identity}
+    if Path(os.path.abspath(file_path)).is_relative_to(os.path.abspath(database)):
+        raise ValueError("Cannot verify the parity database as source data")
     try:
         before = file_identity(file_path)
         if reviewed_identity is not _UNREVIEWED and before != reviewed_identity:
-            raise ValueError("File changed before reviewed verification")
+            raise ReviewedSourceChanged("File changed before reviewed verification")
+        try:
+            if staged_base is None:
+                base, parity = locate(file_path, directory, database)
+            else:
+                _confined_path(staged_base, database)
+                base, parity = staged_base, _parity_files(staged_base)
+            _confined_path(base, database)
+            for path in parity:
+                _confined_path(path, database)
+        except ValueError as exc:
+            return {"category": "invalid_parity", "evidence": str(exc)[:8192],
+                    "returncode": None, "file_identity": before}
+        if not parity:
+            return {"category": "missing_parity", "evidence": "No existing parity set",
+                    "returncode": None, "file_identity": before}
         parity_before = [file_identity(path) for path in parity]
         # A temporary output file bounds memory even for verbose PAR2 output.
         with tempfile.TemporaryFile() as output:

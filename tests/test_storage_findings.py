@@ -147,6 +147,14 @@ class TestFindings(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), b"damaged")
         self.assertTrue(self.report().data["files"]["data.bin"]["content_change_uncertain"])
 
+    def test_read_only_source_can_be_verified_without_attempting_repair(self):
+        with self.run_par2(1), patch.object(scrub_par2.os, "statvfs", return_value=Mock(f_flag=os.ST_RDONLY)), \
+             patch.object(scrub_par2, "remediate") as repair:
+            result = scrub_par2.verify_repair(*self.args, "unused")
+        repair.assert_not_called()
+        self.assertEqual(result, scrub_par2.VERIFY_UNREPAIRABLE)
+        self.assertEqual(self.report().data["files"]["data.bin"]["category"], "repairable")
+
     def test_corrupt_report_fails_closed_before_parity_change(self):
         report = self.report()
         Path(report.root).mkdir()
@@ -195,7 +203,7 @@ class TestFindings(unittest.TestCase):
                     parameters = {"action": "restore", "directory": str(self.source), "database": str(self.database),
                                   "file": str(self.file), "backup": str(backup), "finding": finding_revision(entry),
                                   "job_id": "a" * 32}
-                    with patch.object(scrub_manage, "validate_mounts_for_operation", return_value=(True, "")), self.run_par2(0):
+                    with patch.object(storage_ops, "validate_mounts_for_operation", return_value=(True, "")), self.run_par2(0):
                         if changed:
                             with self.assertRaisesRegex(data_job.DataJobRejected, "file_changed"):
                                 data_job.recover(parameters, saved)
@@ -485,7 +493,7 @@ class TestFindings(unittest.TestCase):
         self.report().record("data.bin", {"category": "unrepairable", "evidence": "bad blocks"})
         before = Path(self.report().path).read_bytes()
         config = RuntimeConfig.from_dict({"scrub_specs": [[str(self.source), str(self.database), "10%", "weekly"]]})
-        with patch.object(scrub_manage, "validate_mounts_for_operation", return_value=(True, "")), patch.object(findings.subprocess, "run") as run:
+        with patch.object(storage_ops, "validate_mounts_for_operation", return_value=(True, "")), patch.object(findings.subprocess, "run") as run:
             args = argparse.Namespace(action="status", directory=None, database=None, all=False)
             result, code = scrub_manage.execute(args, config)
             self.assertEqual(code, 0)
@@ -497,10 +505,28 @@ class TestFindings(unittest.TestCase):
             run.assert_not_called()
         self.assertEqual(Path(self.report().path).read_bytes(), before)
 
+    def test_status_keeps_available_reports_when_one_mount_is_missing(self):
+        self.report().record("data.bin", {"category": "unrepairable"})
+        missing = str(self.root / "offline")
+        config = RuntimeConfig.from_dict({
+            "scrub_specs": [[missing, ".parity", "10%", "weekly"],
+                            [str(self.source), str(self.database), "10%", "weekly"]],
+            "storage_mounts": [["offline", missing]],
+        })
+        args = argparse.Namespace(action="status", directory=None, database=None, all=False)
+        with patch("lib.task_utils.os.path.ismount", return_value=False), \
+             patch.object(findings, "_mount_points", return_value=frozenset()):
+            result, code = scrub_manage.execute(args, config)
+        self.assertEqual(code, 1)
+        offline, available = result["jobs"]
+        self.assertEqual(offline["directory"], missing)
+        self.assertIn("error", offline)
+        self.assertEqual(available["files"]["data.bin"]["category"], "unrepairable")
+
     def test_target_json_output_and_unresolved_exit_status(self):
         config = {"scrub_specs": [[str(self.source), str(self.database), "10%", "weekly"]]}
         output = io.StringIO()
-        with patch.object(scrub_manage.os, "geteuid", return_value=0), patch.object(scrub_manage, "load_setup_config", return_value=config), patch.object(scrub_manage, "OperationLock") as lock, patch.object(scrub_manage, "validate_mounts_for_operation", return_value=(True, "")), self.run_par2(2), redirect_stdout(output):
+        with patch.object(scrub_manage.os, "geteuid", return_value=0), patch.object(scrub_manage, "load_setup_config", return_value=config), patch.object(scrub_manage, "OperationLock") as lock, patch.object(storage_ops, "validate_mounts_for_operation", return_value=(True, "")), self.run_par2(2), redirect_stdout(output):
             lock.return_value.__enter__.return_value.acquire.return_value = True
             self.assertEqual(scrub_manage.main(["verify", "--file", str(self.file), "--json"]), 1)
         self.assertEqual(json.loads(output.getvalue())["category"], "unrepairable")
@@ -508,7 +534,7 @@ class TestFindings(unittest.TestCase):
     def test_target_selection_and_confirmation(self):
         config = RuntimeConfig.from_dict({"scrub_specs": [[str(self.source), str(self.database), "10%", "weekly"]]})
         args = argparse.Namespace(action="repair", file=str(self.file), directory=None, database=None, yes=False)
-        with patch.object(scrub_manage, "validate_mounts_for_operation", return_value=(True, "")):
+        with patch.object(storage_ops, "validate_mounts_for_operation", return_value=(True, "")):
             with self.assertRaisesRegex(ValueError, "confirmation"):
                 scrub_manage.execute(args, config)
             config.scrub_specs.append([str(self.source), str(self.root / "other-db"), "10%", "weekly"])
@@ -516,9 +542,22 @@ class TestFindings(unittest.TestCase):
                 scrub_manage.selected_jobs(config, args)
             args.database = str(self.database)
             self.assertEqual(len(scrub_manage.selected_jobs(config, args)), 1)
-        with patch.object(scrub_manage, "validate_mounts_for_operation", return_value=(False, "mount offline")):
+        with patch.object(storage_ops, "validate_mounts_for_operation", return_value=(False, "mount offline")):
             with self.assertRaisesRegex(ValueError, "mount offline"):
                 scrub_manage.selected_jobs(config, args)
+
+    def test_targeted_verify_records_an_invalid_parity_entry(self):
+        self.parity.unlink()
+        self.parity.mkdir()
+        config = RuntimeConfig.from_dict({"scrub_specs": [[str(self.source), str(self.database), "10%", "weekly"]]})
+        args = argparse.Namespace(action="verify", file=str(self.file), directory=None, database=None)
+        with patch.object(findings.subprocess, "run") as run:
+            result, code = scrub_manage.execute(args, config)
+        run.assert_not_called()
+        self.assertEqual(code, 1)
+        self.assertEqual(result["category"], "invalid_parity")
+        self.assertEqual(self.report().data["files"]["data.bin"]["category"], "invalid_parity")
+        self.assertTrue(self.parity.is_dir())
 
     def test_management_refuses_busy_storage_lock(self):
         lock = Mock()

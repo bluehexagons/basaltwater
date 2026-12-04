@@ -28,7 +28,7 @@ from lib.privilege_execution import ENVIRONMENT
 from lib.privilege_policy import protected_path
 from lib.runtime_config import RuntimeConfig
 from sync.service_tools.scrub_findings import (
-    ADVICE, DispositionSourceChanged, Findings, UnsafeQuarantine,
+    ADVICE, Findings, ReviewedSourceChanged, UnsafeQuarantine,
     disposition_preflight, dispose, examine, file_identity,
 )
 from sync.service_tools.scrub_manage import ScrubMountUnavailable, execute, selected_jobs
@@ -48,7 +48,7 @@ class DataJobRejected(ValueError):
 def _failure(exc: Exception) -> str:
     if isinstance(exc, DataJobRejected):
         return str(exc)
-    if isinstance(exc, DispositionSourceChanged):
+    if isinstance(exc, ReviewedSourceChanged):
         return "file_changed"
     if isinstance(exc, UnsafeQuarantine):
         return "unsafe_quarantine"
@@ -311,7 +311,7 @@ def recover_batch(parameters: dict, saved: dict, value: dict) -> None:
                 result = dispose(item["file"], directory, database, action,
                                  entry["file_identity"], parameters["job_id"])
             item.update(status="completed", category=result["category"], destination=result.get("destination", ""))
-        except DispositionSourceChanged as exc:
+        except ReviewedSourceChanged as exc:
             item.update(status="skipped", failure=_failure(exc))
         except (OSError, ValueError, RuntimeError) as exc:
             item.update(status=error_status, failure=_failure(exc))

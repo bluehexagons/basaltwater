@@ -10,7 +10,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..'))
 
@@ -218,7 +218,7 @@ class TestScrubRunner(unittest.TestCase):
         detached_command.assert_not_called()
 
     def test_unavailable_endpoint_and_nested_mounts_fail_worker_preflight(self):
-        from sync.service_tools import storage_ops
+        from sync.service_tools import scrub_findings, storage_ops
 
         nested = str(self.root / "nested-mount")
         config = RuntimeConfig.from_dict({
@@ -228,25 +228,50 @@ class TestScrubRunner(unittest.TestCase):
                 ["nested", nested],
             ],
         })
-        with patch.object(
-            storage_ops, "validate_mounts_for_operation",
-            side_effect=[(False, "source mount unavailable")],
-        ) as validate:
-            with self.assertRaisesRegex(RuntimeError, "source mount unavailable"):
+        with patch.object(storage_ops, "validate_mounts_for_operation", return_value=(False, "source mount unavailable")) as validate, \
+             patch.object(scrub_findings, "_mount_points", return_value=frozenset()):
+            with self.assertRaisesRegex(ValueError, "source mount unavailable"):
                 scrub_runner._validate_worker_mounts(
                     str(self.root), str(self.root.parent / "parity"), config,
                 )
-        validate.assert_called_once()
+        self.assertEqual(validate.call_count, 2)
+        self.assertEqual(validate.call_args.kwargs["mounted_roots"], frozenset())
 
         with patch.object(
             storage_ops, "validate_mounts_for_operation",
-            side_effect=[(True, ""), (True, ""), (False, "nested mount unavailable")],
-        ) as validate:
-            with self.assertRaisesRegex(RuntimeError, "nested mount unavailable"):
+            side_effect=[(True, ""), (False, "nested mount unavailable"), (False, "nested mount unavailable")],
+        ) as validate, patch.object(scrub_findings, "_mount_points", return_value=frozenset({str(self.root)})):
+            with self.assertRaisesRegex(ValueError, "nested mount unavailable"):
                 scrub_runner._validate_worker_mounts(
                     str(self.root), str(self.root.parent / "parity"), config,
                 )
         self.assertEqual(validate.call_args.args[0], [nested])
+
+    def test_scheduled_scrub_recognizes_nested_same_device_bind_mount(self):
+        from sync.service_tools import scrub_findings
+
+        nested = self.root / "bind"
+        nested.mkdir()
+        config = RuntimeConfig.from_dict({"storage_mounts": [["nested", str(nested)]]})
+        with patch("lib.task_utils.os.path.ismount", return_value=False), \
+             patch.object(scrub_findings, "_mount_points", return_value=frozenset({str(nested)})) as mount_points:
+            scrub_runner._validate_worker_mounts(str(self.root), str(self.root / "parity"), config)
+        mount_points.assert_called_once_with(include_automounts=False)
+
+    def test_scrub_worker_probes_smb_source_without_writing(self):
+        directory, database = self.root / "data", self.root / "parity"
+        directory.mkdir()
+        database.mkdir()
+        request = scrub_runner._worker_request(str(directory), str(database), 10, True, self.config,
+                                              log_dir=str(self.root), log_file=None, suppress_notifications=True)
+        with patch.object(scrub_runner, "_validate_worker_mounts"), patch.object(scrub_runner.os, "write"), \
+             patch("lib.task_utils.check_path_on_smb_mount", return_value=True), \
+             patch("lib.mount_utils.validate_smb_connectivity", return_value=True) as probe, \
+             patch("lib.disk_utils.get_disk_usage_details", return_value={"usage_percent": 25}), \
+             patch("sync.service_tools.scrub_par2.scrub_directory", return_value={"ok": True, "completed": True}):
+            result = scrub_runner._perform_worker_scrub(request, started_fd=-1)
+        self.assertTrue(result["completed"])
+        self.assertEqual(probe.call_args_list, [call(str(directory), writable=False), call(str(database))])
 
     def test_invalid_lexical_path_never_launches_worker(self):
         with patch.object(scrub_runner.subprocess, "Popen") as start:
@@ -401,7 +426,7 @@ class TestScrubRunner(unittest.TestCase):
 
 
 class TestScrubStepPreflightBoundary(unittest.TestCase):
-    def test_setup_passes_current_mount_declarations_to_runner(self):
+    def test_setup_keeps_open_findings_and_passes_current_mount_declarations(self):
         from sync import scrub_steps
 
         config = SimpleNamespace(
@@ -416,14 +441,15 @@ class TestScrubStepPreflightBoundary(unittest.TestCase):
             complete=lambda *_args: None,
         )
         report = {
-            "ok": True, "completed": True,
+            "ok": False, "completed": True, "files_unrepairable_count": 1,
             "directory_disk_usage_percent": 25,
             "database_disk_usage_percent": 50,
         }
-        with patch.object(scrub_steps, "create_operation_logger", return_value=logger), \
+        with patch.object(scrub_steps, "create_operation_logger", return_value=logger), patch("builtins.print") as output, \
                 patch("sync.service_tools.scrub_runner.run_scrub_supervised", return_value=report) as runner:
             scrub_steps.create_scrub_service(config, ["/srv/data", ".db", "10%", "daily"])
 
+        self.assertTrue(any("1 open finding" in call.args[0] for call in output.call_args_list))
         runner.assert_called_once()
         self.assertIs(runner.call_args.kwargs["config"], config)
         self.assertEqual(runner.call_args.args[:3], ("/srv/data", "/srv/data/.db", 10))

@@ -20,14 +20,17 @@ from sync.service_tools import scrub_findings
 from sync.service_tools.scrub_findings import Findings, examine, file_identity, remediate
 from sync.service_tools.scrub_par2 import _confined_path
 from sync.service_tools.parity_sets import locate
-from sync.service_tools.storage_ops import LOCK_FILE, OperationLock, resolve_scrub_database_path, validate_mounts_for_operation
+from sync.service_tools.storage_ops import LOCK_FILE, OperationLock, resolve_scrub_database_path
 
 
 class ScrubMountUnavailable(ValueError):
     """A mount needed by a scrub management operation is unavailable."""
 
 
-def _require_mounts(paths: list[str], config: RuntimeConfig, operation: str) -> None:
+def require_scrub_mounts(paths: list[str], config: RuntimeConfig, operation: str) -> None:
+    """Require configured filesystems, including active same-device bind mounts."""
+    from sync.service_tools.storage_ops import validate_mounts_for_operation
+
     valid, error = validate_mounts_for_operation(paths, config, operation)
     if valid:
         return
@@ -60,14 +63,15 @@ def selected_jobs(config: RuntimeConfig, args: argparse.Namespace) -> list[tuple
         path = getattr(args, "file", None)
         if path and (not Path(path).is_relative_to(directory) or Path(path).is_relative_to(database) or path == directory):
             continue
-        paths = [directory, database]
-        if path:
-            paths.append(path)
-        _require_mounts(paths, config, "scrub management")
-        _confined_path(directory, directory)
-        _confined_path(database, database)
-        if path:
-            _confined_path(path, directory)
+        if args.action != "status":
+            paths = [directory, database]
+            if path:
+                paths.append(path)
+            require_scrub_mounts(paths, config, "scrub management")
+            _confined_path(directory, directory)
+            _confined_path(database, database)
+            if path:
+                _confined_path(path, directory)
         jobs.append((directory, database, int(redundancy.rstrip("%"))))
     if not jobs:
         raise ValueError("No configured scrub job matches; rerun setup with --scrub first")
@@ -81,14 +85,20 @@ def execute(args: argparse.Namespace, config: RuntimeConfig) -> tuple[dict, int]
     if args.action == "status":
         reports = []
         for directory, database, _ in jobs:
-            report = Findings(directory, database)
+            try:
+                require_scrub_mounts([directory, database], config, "scrub status")
+                _confined_path(directory, directory)
+                report = Findings(directory, database)
+            except (OSError, ValueError, RuntimeError) as exc:
+                reports.append({"directory": directory, "database": database, "error": str(exc)})
+                continue
             reports.append({"directory": directory, "database": database,
                             "recorded": os.path.exists(report.path),
                             "last_full_scan": report.data.get("last_full_scan"),
                             "last_parity_update": report.data.get("last_parity_update"),
                             "files": {path: entry for path, entry in report.data["files"].items()
                                       if args.all or entry["state"] == "open"}})
-        return {"jobs": reports}, 0
+        return {"jobs": reports}, int(any("error" in report for report in reports))
     directory, database, redundancy = jobs[0]
     path = os.path.normpath(args.file)
     relative = os.path.relpath(path, directory)
@@ -103,7 +113,7 @@ def execute(args: argparse.Namespace, config: RuntimeConfig) -> tuple[dict, int]
             raise ValueError("Single-file remediation requires explicit --yes confirmation")
         backup = getattr(args, "backup", None)
         if backup:
-            _require_mounts([backup], config, "scrub restore")
+            require_scrub_mounts([backup], config, "scrub restore")
         review = {"reviewed_identity": args.reviewed_identity} if hasattr(args, "reviewed_identity") else {}
         result = remediate(path, directory, database, redundancy, args.action, backup=backup, **review)
     else:
@@ -132,6 +142,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == "status":
             for job in result["jobs"]:
                 print(f"{job['directory']} (parity: {job['database']})")
+                if "error" in job:
+                    print(f"  Findings unavailable: {job['error']}")
+                    continue
                 if job["last_full_scan"]:
                     print(f"  Last full scan: {job['last_full_scan']['finished_at']}; completed: {job['last_full_scan']['completed']}")
                 if not job["recorded"]:

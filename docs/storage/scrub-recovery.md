@@ -19,7 +19,10 @@ basaltw scrub verify nas --file /srv/data/photo.jpg
 
 `status` lists open findings, classification, first detection, last check, and
 suggested action, plus the last full scan. Full scans and daily parity updates
-are recorded separately. `--all` includes resolved records. `inspect` shows the saved
+are recorded separately. `--all` includes resolved records. If a configured
+report is inaccessible, `status` still displays the other reports and exits
+with status one. JSON output identifies the affected job with an `error` field.
+`inspect` shows the saved
 finding, file identity, and parity paths without running PAR2. `verify` checks
 only the named file against existing parity and updates its finding; it does
 not repair or regenerate anything. Healthy verification resolves an existing

@@ -88,6 +88,7 @@ def create_scrub_service(config: SetupConfig, scrub_spec: Optional[list[str]] = 
         # Setup reports its own final success or failure. Avoid reading and
         # notifying with stale target state before this run saves its config.
         from sync.service_tools.scrub_runner import run_scrub_supervised
+        print("  ℹ Running initial parity maintenance...")
         result = run_scrub_supervised(
             directory,
             database_path,
@@ -98,7 +99,7 @@ def create_scrub_service(config: SetupConfig, scrub_spec: Optional[list[str]] = 
             log_file=log_file,
             suppress_notifications=True,
         )
-        if result.get("ok") is not True or result.get("completed") is not True:
+        if result.get("completed") is not True:
             raise RuntimeError(result.get("error") or "Initial par2 creation did not complete successfully")
         usage_metrics = (
             result.get("directory_disk_usage_percent"),
@@ -110,8 +111,13 @@ def create_scrub_service(config: SetupConfig, scrub_spec: Optional[list[str]] = 
         logger.log_step("validation", "completed", "Scrub inputs and mounts are valid")
         logger.log_metric("validation_success", True)
         print(f"  ✓ Scrub spec validated: {directory}")
-        print("  ℹ Performing initial par2 creation (fast mode)...")
-        logger.log_step("initial_par2", "completed", "Initial par2 successful")
+        findings = result.get("files_unrepairable_count", 0)
+        summary = "Initial parity maintenance completed"
+        if findings:
+            label = "finding" if findings == 1 else "findings"
+            summary += f" with {findings} open {label}. See basaltw scrub status HOST."
+            print(f"  ℹ {summary}")
+        logger.log_step("initial_par2", "completed", summary)
         logger.log_metric(
             "directory_disk_usage_percent", usage_metrics[0], "percent",
         )

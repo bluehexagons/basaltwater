@@ -201,19 +201,14 @@ def _ensure_directory(path: str, username: str) -> None:
 def _validate_worker_mounts(directory: str, database: str, config: Any) -> None:
     """Reject unavailable endpoints and every declared mount inside either tree."""
     from lib.task_utils import configured_storage_mounts
-    from sync.service_tools.storage_ops import validate_mounts_for_operation
+    from sync.service_tools.scrub_manage import require_scrub_mounts
 
-    for path, label in ((directory, "scrub"), (database, "scrub")):
-        valid, error = validate_mounts_for_operation([path], config, label)
-        if not valid:
-            raise RuntimeError(error)
+    require_scrub_mounts([directory, database], config, "scrub")
     endpoints = (os.path.abspath(directory), os.path.abspath(database))
     for mount in configured_storage_mounts(config):
         if any(mount != endpoint and os.path.commonpath([endpoint, mount]) == endpoint
                for endpoint in endpoints):
-            valid, error = validate_mounts_for_operation([mount], config, "nested scrub mount")
-            if not valid:
-                raise RuntimeError(error)
+            require_scrub_mounts([mount], config, "nested scrub mount")
 
 
 def _perform_worker_scrub(request: dict[str, Any], started_fd: int) -> dict[str, Any]:
@@ -242,15 +237,12 @@ def _perform_worker_scrub(request: dict[str, Any], started_fd: int) -> dict[str,
     database_parent = os.path.dirname(database) or os.path.sep
     _ensure_directory(database_parent, request["username"])
 
-    smb_checks = []
-    if check_path_on_smb_mount(directory, config):
-        smb_checks.append((directory, "Source"))
+    if check_path_on_smb_mount(directory, config) and not validate_smb_connectivity(directory, writable=False):
+        raise RuntimeError(f"Source SMB connectivity failed: {directory}")
     if check_path_on_smb_mount(database, config):
         probe_path = database if os.path.isdir(database) else database_parent
-        smb_checks.append((probe_path, "Database"))
-    for path, label in smb_checks:
-        if not validate_smb_connectivity(path):
-            raise RuntimeError(f"{label} SMB connectivity failed: {path}")
+        if not validate_smb_connectivity(probe_path):
+            raise RuntimeError(f"Database SMB connectivity failed: {probe_path}")
 
     os.makedirs(request["log_dir"], exist_ok=True)
     os.write(started_fd, WORKER_STARTED_MARKER)

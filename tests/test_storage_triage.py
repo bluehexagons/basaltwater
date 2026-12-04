@@ -565,6 +565,17 @@ class TriageTests(unittest.TestCase):
         self.assertEqual(marker.stat().st_mode & 0o777, 0o664)
         self.assertTrue(all(path.exists() for path in self.paths))
 
+    def test_worker_leaves_a_link_at_the_quarantine_path_untouched(self):
+        quarantine = self.source / findings.QUARANTINE_DIR
+        other = self.root / "other"
+        other.mkdir(mode=0o755)
+        quarantine.symlink_to(other, target_is_directory=True)
+        self.assertEqual(data_job.run_action(self.value), 1)
+        self.assertEqual(self.result()["failure"], "unsafe_quarantine")
+        self.assertTrue(quarantine.is_symlink())
+        self.assertFalse(list(other.iterdir()))
+        self.assertTrue(all(path.exists() for path in self.paths))
+
     def test_delete_retains_parity_and_intent_on_ambiguous_failure(self):
         self.value["action"] = "delete"
         (self.database / "one.par2").write_bytes(b"parity")

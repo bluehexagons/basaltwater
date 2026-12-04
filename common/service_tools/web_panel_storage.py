@@ -49,7 +49,8 @@ def collect_storage_snapshot(*, catalog_path: str | None = None) -> dict:
     from lib.runtime_config import RuntimeConfig
     from lib.validation import validate_scrub_specs
     from sync.service_tools.scrub_findings import ADVICE, Findings
-    from sync.service_tools.storage_ops import resolve_scrub_database_path, validate_mounts_for_operation
+    from sync.service_tools.scrub_manage import require_scrub_mounts
+    from sync.service_tools.storage_ops import resolve_scrub_database_path
     from common.service_tools.web_panel_findings import FindingCatalog
 
     result = {"version": 1, "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -84,9 +85,7 @@ def collect_storage_snapshot(*, catalog_path: str | None = None) -> dict:
             job_id = catalog.add_job(job) if catalog else None
             try:
                 database = resolve_scrub_database_path(directory, database)
-                valid, _error = validate_mounts_for_operation([directory, database], config, "storage snapshot")
-                if not valid:
-                    continue
+                require_scrub_mounts([directory, database], config, "storage snapshot")
                 report = Findings(directory, database)
                 scan = report.data.get("last_full_scan")
                 if scan is not None:

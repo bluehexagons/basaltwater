@@ -383,7 +383,8 @@ def verify_repair(file_path: str, directory: str, database: str, log_file: str) 
     report.record(relative_path, outcome)
     if outcome["category"] == "healthy":
         return VERIFY_OK
-    if outcome["category"] == "repairable" and not outcome.get("content_change_uncertain") and not report.disposed(relative_path):
+    if (outcome["category"] == "repairable" and not outcome.get("content_change_uncertain")
+            and not report.disposed(relative_path) and not os.statvfs(os.path.dirname(file_path)).f_flag & os.ST_RDONLY):
         outcome = remediate(file_path, directory, database, 1, "repair")
         if outcome["category"] == "healthy":
             log(f"✓ Repaired: {relative_path}; originals: {outcome['recovery']}", log_file)
