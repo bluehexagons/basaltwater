@@ -75,7 +75,11 @@ Success verifies this CPU render path; desktop editing, Eevee, add-ons and GPU
 backends remain separate checks. See [Blender workflows](../workstations/desktop-development.md#blender).
 
 `agent blender inspect SOURCE` reports evaluated mesh, material and topology
-details for a blend, interchange asset or declarative assembly. Add
+details for a blend, interchange asset or declarative assembly. For a blend,
+`--scene NAME` selects an exact scene in the background process and defaults
+to the saved active scene. An unknown scene lists available names. Missing
+objects report the active scene and any other scenes containing each object
+in the error and in `inspection.missing_objects` in the JSON result. Add
 `--render-views` to save an orthographic camera plan, or reuse one with
 `--view-plan VIEWS.json`. `--material-slots` adds a slot-color view.
 `--close-ups COUNT` renders localized findings and `--uv-settings UV.json`

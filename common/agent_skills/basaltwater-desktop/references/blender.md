@@ -108,8 +108,11 @@ renderer when testing its output.
 ## Automate project scenes
 
 `basaltw agent blender inspect SOURCE` accepts `.blend`, OBJ, glTF/GLB and
-declarative scene assemblies. Save or reuse orthographic cameras and section
-planes with `--view-plan`, add `--material-slots` to see slot assignments,
+declarative scene assemblies. For a blend, pass `--scene "Scene Name"` to
+inspect a scene other than the saved active one. Missing object errors identify
+the active scene and any other scenes containing those objects. Save or reuse
+orthographic cameras and section planes with `--view-plan`, add
+`--material-slots` to see slot assignments,
 and use `--close-ups` for overlap, support, topology or opt-in UV findings.
 See the shared
 [inspection contract](https://github.com/bluehexagons/basaltwater/blob/main/common/agent_skills/basaltwater-cachyos-desktop/references/blender.md#render-and-compare)

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -12,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from desktop.blender_inspect_findings import Findings, observe_uv, uv_metrics
-from desktop.blender_inspect_scene import auto_views, bounds, load_geometry, support_gaps, topology
+from desktop.blender_inspect_scene import auto_views, bounds, load_geometry, select_scene, support_gaps, topology
 from lib.blender_inputs import assembly_inputs, uv_settings, view_plan
 from lib import agent_blender_inspect, agent_cli
 from tests.test_agent_visuals import png_bytes
@@ -50,6 +52,7 @@ class BlenderInspectionTests(unittest.TestCase):
             (directory / image["image"]).write_bytes(png_bytes(request["size"], request["size"]))
         (directory / "inspection.json").write_text(json.dumps({
             "schema_version": 1, "objects": [{"name": "Prop"}], "images": images, "findings": {"items": findings},
+            "scene": request["scene"] or "Saved scene",
         }))
         return subprocess.CompletedProcess(command, 0)
 
@@ -85,7 +88,8 @@ class BlenderInspectionTests(unittest.TestCase):
 
     def test_invalid_requests_fail_before_launch(self) -> None:
         for attr, value in (("size", 63), ("timeout", 0), ("allow_intersection", [["a", "b"]]),
-                            ("intersect", [["a", "a"]]), ("objects", ["bad\nname"]), ("close_ups", 33), ("material_slots", True)):
+                            ("intersect", [["a", "a"]]), ("objects", ["bad\nname"]), ("close_ups", 33),
+                            ("material_slots", True), ("scene", "")):
             with self.subTest(attr=attr):
                 original = getattr(self.args, attr)
                 setattr(self.args, attr, value)
@@ -94,6 +98,50 @@ class BlenderInspectionTests(unittest.TestCase):
                 setattr(self.args, attr, original)
         self.assertFalse(self.output.exists())
         self.run.assert_not_called()
+
+    def test_scene_selection_and_object_lookup(self) -> None:
+        active = SimpleNamespace(name="Saved scene", objects={"Floor": object()})
+        other = SimpleNamespace(name="Other scene", objects={"Prop": object()})
+        window = SimpleNamespace(scene=active)
+        window.window = window
+        bpy = SimpleNamespace(context=window, data=SimpleNamespace(scenes={active.name: active, other.name: other}))
+        # Blender scene collections iterate over scenes, even when looked up by name.
+        class Scenes(dict):
+            def __iter__(self):
+                return iter(self.values())
+
+        bpy.data.scenes = Scenes(bpy.data.scenes)
+        request = {"scene": None, "objects": [], "intersections": [], "supports": [["Prop", "Floor"]]}
+        failure = select_scene(bpy, request)
+        self.assertEqual(failure["active_scene"], active.name)
+        self.assertEqual(failure["missing_objects"], {"Prop": [other.name]})
+        self.assertEqual(select_scene(bpy, dict(request, scene="wrong"))["available_scenes"],
+                         [other.name, active.name])
+        self.assertIsNone(select_scene(bpy, dict(request, scene=other.name, objects=["Prop"], supports=[])))
+        self.assertIs(window.scene, other)
+
+    def test_cli_surfaces_scene_failure_without_reading_log(self) -> None:
+        def fail(command, **options):
+            request = json.loads((self.output / "request.json").read_text())
+            self.assertEqual(request["scene"], "Other scene")
+            (self.output / "inspection.json").write_text(json.dumps({
+                "schema_version": 1, "issue": "unknown_scene_objects", "error": "Prop is in Saved scene",
+                "active_scene": "Other scene", "missing_objects": {"Prop": ["Saved scene"]},
+            }))
+            return subprocess.CompletedProcess(command, 1)
+
+        self.run.side_effect = fail
+        from lib.agent_blender import run_blender_command
+
+        self.args.scene = "Other scene"
+        self.args.json = True
+        with redirect_stdout(io.StringIO()) as stdout:
+            status = run_blender_command(self.args)
+        result = json.loads(stdout.getvalue())
+        self.assertEqual(status, 1)
+        self.assertEqual(result["issue"], "unknown_scene_objects")
+        self.assertEqual(result["inspection"]["active_scene"], "Other scene")
+        self.assertIn("Saved scene", result["error"])
 
     def test_fixed_view_plan_and_close_up_are_verified_with_observations(self) -> None:
         plan_path = self.root / "views.json"

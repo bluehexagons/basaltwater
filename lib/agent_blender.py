@@ -30,6 +30,7 @@ def add_blender_parser(commands: argparse._SubParsersAction) -> None:
     smoke.add_argument("--json", action="store_true")
     inspect = actions.add_parser("inspect", help="Inspect evaluated asset geometry without changing the source blend")
     inspect.add_argument("source", help="Existing .blend, OBJ, glTF/GLB or JSON assembly")
+    inspect.add_argument("--scene", metavar="NAME", help="Exact scene name in a .blend file (default: saved active scene)")
     inspect.add_argument("--dependency", action="append", default=[], help="Companion file to hash before/after inspection; repeat for buffers, materials and textures")
     inspect.add_argument("--object", action="append", default=[], dest="objects", help="Exact scene mesh name; repeat to restrict inspection")
     inspect.add_argument("--intersect", nargs=2, action="append", default=[], metavar=("OBJECT", "OBJECT"), help="Check a designated object pair for surface overlap")
@@ -179,7 +180,8 @@ def run_blender_command(args: argparse.Namespace) -> int:
         return write_result({**result, "artifacts": artifacts})
     elif result["ok"]:
         if args.blender_command == "inspect":
-            print(f"Inspected {len(result['inspection']['objects'])} objects; visual correctness remains unverified")
+            inspection = result["inspection"]
+            print(f"Inspected {len(inspection['objects'])} objects in {inspection['scene']!r}; visual correctness remains unverified")
         else:
             print(f"Blender {result['settings']['blender_version']}: Cycles CPU render passed ({result['elapsed_seconds']}s)")
         print(f"Evidence: {result['directory']}")

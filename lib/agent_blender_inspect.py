@@ -46,6 +46,12 @@ def inspect_blender(args: argparse.Namespace) -> dict:
     if is_dry_run():
         raise ValueError("Blender inspection requires execution")
     source = os.path.abspath(os.path.expanduser(args.source))
+    if args.scene is not None:
+        if Path(source).suffix.lower() != ".blend":
+            raise ValueError("--scene requires a .blend source")
+        if not args.scene or len(args.scene) > 200:
+            raise ValueError("Scene name must be a nonempty string of at most 200 characters")
+        validate_no_control_characters(args.scene, "Scene name")
     validate_filesystem_path(source, must_exist=True)
     digest = _source_hash(source)
     assembly = assembly_inputs(source)
@@ -90,7 +96,7 @@ def inspect_blender(args: argparse.Namespace) -> dict:
     if not executable:
         raise RuntimeError("Blender is not on PATH; select --blender in setup")
     directory = _directory(args.output)
-    request = {"source": source, "objects": objects, "intersections": pairs,
+    request = {"source": source, "scene": args.scene, "objects": objects, "intersections": pairs,
                "allowed_intersections": allowed, "render_views": render_views, "size": size,
                "views": plan.get("views"), "modes": modes, "close_ups": args.close_ups, "close_up_ids": args.close_up, "uv": uv,
                "assembly": assembly, "supports": args.support, "support_tolerance": args.support_tolerance}
@@ -112,6 +118,12 @@ def inspect_blender(args: argparse.Namespace) -> dict:
                             stdout=log, stderr=subprocess.STDOUT, input_data="")
         report["returncode"] = completed.returncode
         if completed.returncode:
+            if os.path.isfile(inspection_path):
+                failure = read_json_file(inspection_path, max_bytes=16 * 1024 * 1024)
+                if isinstance(failure, dict) and failure.get("issue") in ("unknown_scene", "unknown_scene_objects"):
+                    report["issue"] = failure["issue"]
+                    report["inspection"] = failure
+                    raise RuntimeError(failure["error"])
             raise RuntimeError(f"Blender exited with status {completed.returncode}; inspect {log_path}")
         inspection = read_json_file(inspection_path, max_bytes=16 * 1024 * 1024)
         if not isinstance(inspection, dict) or inspection.get("schema_version") != 1 or not isinstance(inspection.get("objects"), list):

@@ -408,6 +408,39 @@ def render_views(
     return images
 
 
+def select_scene(bpy, request: dict) -> dict | None:
+    active = bpy.context.scene
+    if (name := request.get("scene")) is not None:
+        scene = bpy.data.scenes.get(name)
+        if scene is None:
+            available = sorted(bpy.data.scenes.keys())
+            suffix = " (first 32)" if len(available) > 32 else ""
+            return {"issue": "unknown_scene", "active_scene": active.name, "requested_scene": name,
+                    "available_scenes": available[:32], "output_truncated": bool(suffix),
+                    "error": f"Unknown scene {name!r}. Saved active scene is {active.name!r}. "
+                             f"Available scenes{suffix}: {available[:32]}"}
+        bpy.context.window.scene = scene
+    scene = bpy.context.scene
+    names = set(request["objects"])
+    names.update(name for pair in request["intersections"] + request["supports"] for name in pair)
+    missing = names - set(scene.objects.keys())
+    if missing:
+        locations = {name: [] for name in sorted(missing)}
+        for other in bpy.data.scenes:
+            if other != scene:
+                for name in missing.intersection(other.objects.keys()):
+                    locations[name].append(other.name)
+        listed = {name: sorted(scenes)[:32] for name, scenes in locations.items()}
+        details = ", ".join(f"{name!r} (other scenes: {scenes[:8]}{' …' if len(scenes) > 8 else ''})"
+                            for name, scenes in list(listed.items())[:8])
+        if len(listed) > 8:
+            details += f", and {len(listed) - 8} more (see inspection.json)"
+        return {"issue": "unknown_scene_objects", "active_scene": scene.name, "saved_active_scene": active.name,
+                "missing_objects": listed, "output_truncated": any(len(scenes) > 32 for scenes in locations.values()),
+                "error": f"Unknown objects in active scene {scene.name!r}: {details}"}
+    return None
+
+
 def main() -> None:
     import bpy
     from mathutils.bvhtree import BVHTree
@@ -420,14 +453,14 @@ def main() -> None:
     directory = Path(sys.argv[sys.argv.index("--") + 1])
     request = json.loads((directory / "request.json").read_text())
     load_source(bpy, request)
+    if failure := select_scene(bpy, request):
+        (directory / "inspection.json").write_text(json.dumps({"schema_version": 1, **failure}, indent=2) + "\n")
+        raise ValueError(failure["error"])
     scene = bpy.context.scene
     # Synchronize edit selection back to the source mesh before evaluating it.
     if bpy.context.object and bpy.context.object.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     names = set(request["objects"])
-    missing = names - set(scene.objects.keys())
-    if missing:
-        raise ValueError(f"Unknown scene objects: {sorted(missing)}")
     objects = sorted((obj for obj in scene.objects if not names or obj.name in names), key=lambda obj: obj.name)
     if len(objects) > 256:
         raise ValueError("Scene exceeds 256 objects; restrict with --object")
