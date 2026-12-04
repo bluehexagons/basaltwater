@@ -47,9 +47,10 @@ class TriageTests(unittest.TestCase):
         self.mounts = self.enterContext(patch.object(findings, "_mount_points", return_value=frozenset()))
         original = os.fstat
         def owned(fd):
-            fields = list(original(fd))
+            info = original(fd)
+            fields = list(info)
             fields[4] = 0
-            return os.stat_result(fields)
+            return os.stat_result(fields, {"st_ctime_ns": info.st_ctime_ns})
         self.enterContext(patch.object(os, "fstat", side_effect=owned))
         self.enterContext(patch.object(os, "geteuid", return_value=0))
 
@@ -515,6 +516,36 @@ class TriageTests(unittest.TestCase):
         self.assertEqual(quarantine.stat().st_mode & 0o7777, 0o2700)
         self.assertEqual(list(quarantine.iterdir()), [previous_data])
         self.assertEqual(previous_data.read_bytes(), b"existing recovery data")
+        self.assertTrue(all(path.exists() for path in self.paths))
+
+    def test_recognized_quarantine_permissions_are_repaired_in_place(self):
+        quarantine = self.source / findings.QUARANTINE_DIR
+        quarantine.mkdir()
+        quarantine.chmod(0o2775)
+        marker = quarantine / ".owner"
+        marker.write_bytes(b"basaltwater-quarantine-v1\n")
+        marker.chmod(0o644)
+        previous_data = quarantine / "old.corrupt"
+        previous_data.write_bytes(b"existing recovery data")
+        previous_mode = previous_data.stat().st_mode
+        self.assertEqual(data_job.run_action(self.value), 0)
+        self.assertEqual(quarantine.stat().st_mode & 0o7777, 0o700)
+        self.assertEqual(marker.stat().st_mode & 0o7777, 0o600)
+        self.assertEqual(previous_data.read_bytes(), b"existing recovery data")
+        self.assertEqual(previous_data.stat().st_mode, previous_mode)
+        self.assertFalse(any(path.exists() for path in self.paths))
+
+    def test_quarantine_with_an_externally_writable_marker_is_rejected(self):
+        quarantine = self.source / findings.QUARANTINE_DIR
+        quarantine.mkdir()
+        quarantine.chmod(0o775)
+        marker = quarantine / ".owner"
+        marker.write_bytes(b"basaltwater-quarantine-v1\n")
+        marker.chmod(0o664)
+        self.assertEqual(data_job.run_action(self.value), 1)
+        self.assertEqual(self.result()["failure"], "unsafe_quarantine")
+        self.assertEqual(quarantine.stat().st_mode & 0o777, 0o775)
+        self.assertEqual(marker.stat().st_mode & 0o777, 0o664)
         self.assertTrue(all(path.exists() for path in self.paths))
 
     def test_delete_retains_parity_and_intent_on_ambiguous_failure(self):

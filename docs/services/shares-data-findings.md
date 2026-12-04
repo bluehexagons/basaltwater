@@ -63,10 +63,11 @@ line. Permanent deletion removes source bytes; it retains the finding/dispositio
 history, parity and mirror protection.
 
 An older worker could leave a root-owned, mode-2700 `.basaltwater-quarantine`
-directory with no `.owner` marker on a Samba share. When the directory is empty
-and private to root, the worker initializes it and normalizes its mode to 0700
-during disposition. A nonempty directory without a valid marker requires
-administrator inspection.
+directory with no `.owner` marker on a Samba share. During disposition, the
+worker initializes empty root-owned directories that only root can write.
+It also corrects permissions on recognized root-owned quarantine directories
+and their markers. A nonempty directory without a valid marker, or a marker
+writable by other users, requires administrator inspection.
 
 **Recovery activity** lists each file as pending, running, completed, skipped,
 failed or unresolved, with a count for each state. Completed means the action

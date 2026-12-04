@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import redirect_stdout
+import errno
 import io
 import json
 import os
@@ -216,6 +217,31 @@ class TestFindings(unittest.TestCase):
         # Orphan cleanup must never consume the retained recovery copy.
         scrub_par2._record_missing_files(str(self.source), str(self.database), {"data.bin"}, "unused")
         self.assertTrue((Path(result["recovery"]) / "parity/data.bin.par2").exists())
+
+    def test_restore_applies_the_live_access_policy_to_the_verified_copy(self):
+        backup = self.root / "backup"
+        backup.write_bytes(b"restored content")
+        backup.chmod(0o644)
+        acl = b"live file access ACL"
+        for original_acl in (acl, OSError(errno.ENODATA, "No access ACL")):
+            with self.subTest(acl=original_acl):
+                self.file.chmod(0o640)
+                with self.run_par2(0), \
+                     patch.object(findings.os, "getxattr", side_effect=[original_acl]) as read_acl, \
+                     patch.object(findings.os, "setxattr") as set_acl, \
+                     patch.object(findings.os, "removexattr") as remove_acl:
+                    result = findings.remediate(*self.args, 10, "restore", backup=str(backup))
+                self.assertEqual(result["category"], "healthy")
+                read_acl.assert_called_once_with(str(self.file), "system.posix_acl_access", follow_symlinks=False)
+                if original_acl is acl:
+                    set_acl.assert_called_once()
+                    self.assertEqual(set_acl.call_args.args[1:], ("system.posix_acl_access", acl))
+                    remove_acl.assert_not_called()
+                else:
+                    remove_acl.assert_called_once()
+                    self.assertEqual(remove_acl.call_args.args[1:], ("system.posix_acl_access",))
+                    set_acl.assert_not_called()
+                self.assertEqual(self.file.stat().st_mode & 0o777, 0o640)
 
     def test_live_change_during_restore_prevents_publication(self):
         backup = self.root / "backup"

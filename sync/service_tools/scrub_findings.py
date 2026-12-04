@@ -19,6 +19,7 @@ from lib.atomic_io import _fsync_directory, read_json_file, write_json_atomic
 METADATA_DIR = ".basaltwater-scrub"
 QUARANTINE_DIR = ".basaltwater-quarantine"
 _QUARANTINE_MARKER = b"basaltwater-quarantine-v1\n"
+_ACCESS_ACL = "system.posix_acl_access"
 _UNREVIEWED = object()
 ADVICE = {
     "unrepairable": "Restore from an independent copy; existing parity has insufficient recovery blocks.",
@@ -202,22 +203,30 @@ def quarantine_root(path: str, directory: str) -> str:
     return str(current)
 
 
+def _set_quarantine_mode(descriptor: int, mode: int) -> None:
+    if stat.S_IMODE(os.fstat(descriptor).st_mode) != mode:
+        os.fchmod(descriptor, mode)
+        if stat.S_IMODE(os.fstat(descriptor).st_mode) != mode:
+            raise UnsafeQuarantine("Unable to normalize quarantine permissions")
+
+
 def _check_quarantine(descriptor: int, device: int, *, initialize: bool = False) -> None:
     info = os.fstat(descriptor)
     if info.st_uid != 0 or info.st_dev != device:
         raise UnsafeQuarantine("Unsafe or cross-filesystem quarantine")
     mode = stat.S_IMODE(info.st_mode)
-    if mode not in {0o700, stat.S_ISGID | 0o700}:
-        raise UnsafeQuarantine("Unsafe quarantine directory mode")
     try:
         marker = os.open(".owner", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
     except FileNotFoundError:
         # Older workers could stop before writing the marker on setgid shares.
-        # Only initialize an empty directory that is already private to root.
+        # An unmarked directory must be empty and writable only by root.
+        if mode & 0o022:
+            raise UnsafeQuarantine("Unmarked quarantine is writable by other users")
         with os.scandir(descriptor) as entries:
             if next(entries, None) is not None:
                 raise UnsafeQuarantine("Nonempty quarantine directory has no ownership marker")
         if initialize:
+            _set_quarantine_mode(descriptor, 0o700)
             marker = os.open(".owner", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                              0o600, dir_fd=descriptor)
             with os.fdopen(marker, "wb") as stream:
@@ -232,15 +241,20 @@ def _check_quarantine(descriptor: int, device: int, *, initialize: bool = False)
         try:
             info = os.fstat(marker)
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
-                    or info.st_nlink != 1 or info.st_mode & 0o077
+                    or info.st_dev != device or info.st_nlink != 1 or info.st_mode & 0o022
                     or os.read(marker, 100) != _QUARANTINE_MARKER):
                 raise UnsafeQuarantine("Unrecognized quarantine ownership marker")
+            if initialize:
+                _set_quarantine_mode(descriptor, 0o700)
+                # The marker name may have changed before the directory was
+                # secured. Verify it still refers to the validated inode.
+                current = os.stat(".owner", dir_fd=descriptor, follow_symlinks=False)
+                if (current.st_dev, current.st_ino, current.st_ctime_ns) != (info.st_dev, info.st_ino, info.st_ctime_ns):
+                    raise UnsafeQuarantine("Quarantine ownership marker changed")
+                _set_quarantine_mode(marker, 0o600)
+                os.fsync(marker)
         finally:
             os.close(marker)
-    if initialize and mode != 0o700:
-        os.fchmod(descriptor, 0o700)
-        if stat.S_IMODE(os.fstat(descriptor).st_mode) != 0o700:
-            raise UnsafeQuarantine("Unable to normalize quarantine directory mode")
 
 
 def _quarantine_id(relative: str, job_id: str) -> str:
@@ -453,6 +467,23 @@ def _copy_durable(source: str, destination: str) -> None:
     _fsync_directory(os.path.dirname(destination))
 
 
+def _preserve_access_acl(source: str, destination: str) -> None:
+    """Apply the live path's ACL to the verified replacement."""
+    try:
+        acl = os.getxattr(source, _ACCESS_ACL, follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno not in {errno.ENODATA, errno.ENOTSUP}:
+            raise
+        # The staged candidate can carry permissions from an independent copy.
+        try:
+            os.removexattr(destination, _ACCESS_ACL, follow_symlinks=False)
+        except OSError as remove_error:
+            if remove_error.errno not in {errno.ENODATA, errno.ENOTSUP}:
+                raise
+    else:
+        os.setxattr(destination, _ACCESS_ACL, acl, follow_symlinks=False)
+
+
 def remediate(file_path: str, directory: str, database: str, redundancy: int,
               action: str, *, backup: str | None = None, reviewed_identity: object = _UNREVIEWED) -> dict:
     """Retain originals, work in isolation, verify, then publish one candidate."""
@@ -566,6 +597,7 @@ def remediate(file_path: str, directory: str, database: str, redundancy: int,
                 info = os.stat(file_path)
                 os.chown(temporary, info.st_uid, info.st_gid)
                 os.chmod(temporary, stat.S_IMODE(info.st_mode))
+                _preserve_access_acl(file_path, temporary)
             with open(temporary, "rb") as stream:
                 os.fsync(stream.fileno())
             expected_identity = file_identity(temporary)

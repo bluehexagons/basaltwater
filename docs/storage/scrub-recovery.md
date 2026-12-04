@@ -71,7 +71,7 @@ PAR2 repair there, then independently verifies the candidate. `restore` copies
 the supplied backup into that workspace and verifies it against existing parity.
 A rejected candidate leaves the live file intact. A successful candidate is
 published through a temporary file beside the live file and an atomic replace.
-Existing ownership and permissions are retained when replacing a file.
+Existing ownership, mode, and POSIX access ACL are retained when replacing a file.
 Recovery checks available space for retained copies and publication before
 staging. Repair and restore reject multiply hard-linked targets because replacing
 one name would leave the other names pointing at the old contents; separate the
@@ -137,9 +137,12 @@ mount inventory; unavailable or invalid inventory stops disposition before movin
 files. An operation directory preserves the source
 relative path with a `.corrupt` suffix. If the suffix would exceed the filesystem's
 filename limit, the operation directory stores `source.corrupt` and the report
-retains the original path. The worker can initialize an empty, root-owned
-directory on the source filesystem with mode 0700 or inherited setgid mode
-2700. Existing contents require a valid ownership marker. Disposition requires
+retains the original path. The worker restores mode 0700 on a root-owned
+quarantine directory with a valid root-owned marker and mode 0600 on the marker
+itself. An empty, root-owned directory writable only by root can be initialized
+when the marker is absent. Existing contents require a valid marker that other
+users cannot write. The worker preserves older quarantined contents and their
+permissions. Disposition requires
 a regular file with one hard link on a writable filesystem and Linux
 `renameat2` support. Deletion first moves the reviewed inode privately, rechecks
 it, then unlinks it. An uncertain move or deletion retains a durable intent and
