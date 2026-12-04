@@ -492,14 +492,27 @@ class TriageTests(unittest.TestCase):
         self.assertTrue(all(path.exists() for path in self.paths))
         self.assertFalse((self.source / findings.QUARANTINE_DIR).exists())
 
-    def test_unmarked_inherited_quarantine_is_reported_without_adopting_it(self):
+    def test_disposition_initializes_empty_private_quarantine_left_by_old_worker(self):
         quarantine = self.source / findings.QUARANTINE_DIR
         quarantine.mkdir()
         quarantine.chmod(0o2700)
+        self.value["action"] = "delete"
+        self.assertEqual(data_job.run_action(self.value), 0)
+        self.assertEqual(quarantine.stat().st_mode & 0o7777, 0o700)
+        self.assertEqual((quarantine / ".owner").read_bytes(), b"basaltwater-quarantine-v1\n")
+        self.assertFalse(any(path.exists() for path in self.paths))
+
+    def test_nonempty_unmarked_quarantine_is_preserved(self):
+        quarantine = self.source / findings.QUARANTINE_DIR
+        quarantine.mkdir()
+        quarantine.chmod(0o2700)
+        previous_data = quarantine / "old.corrupt"
+        previous_data.write_bytes(b"existing recovery data")
         self.assertEqual(data_job.run_action(self.value), 1)
         self.assertEqual(self.result()["failure"], "unsafe_quarantine")
         self.assertEqual(quarantine.stat().st_mode & 0o7777, 0o2700)
-        self.assertEqual(list(quarantine.iterdir()), [])
+        self.assertEqual(list(quarantine.iterdir()), [previous_data])
+        self.assertEqual(previous_data.read_bytes(), b"existing recovery data")
         self.assertTrue(all(path.exists() for path in self.paths))
 
     def test_delete_retains_parity_and_intent_on_ambiguous_failure(self):
@@ -584,7 +597,9 @@ class TriageTests(unittest.TestCase):
                 elif case == "directory":
                     self.paths[1].unlink()
                     self.paths[1].write_bytes(b"damaged bytes")
-                    (self.source / findings.QUARANTINE_DIR).mkdir(mode=0o700)
+                    quarantine = self.source / findings.QUARANTINE_DIR
+                    quarantine.mkdir(mode=0o700)
+                    (quarantine / ".owner").write_bytes(b"unrecognized")
                 else:
                     quarantine = self.source / findings.QUARANTINE_DIR
                     (quarantine / ".owner").write_bytes(b"basaltwater-quarantine-v1\n")

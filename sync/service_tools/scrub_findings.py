@@ -197,31 +197,45 @@ def quarantine_root(path: str, directory: str) -> str:
     return str(current)
 
 
-def _check_quarantine(descriptor: int, device: int, *, created: bool = False) -> None:
+def _check_quarantine(descriptor: int, device: int, *, initialize: bool = False) -> None:
     info = os.fstat(descriptor)
     if info.st_uid != 0 or info.st_dev != device:
         raise UnsafeQuarantine("Unsafe or cross-filesystem quarantine")
     mode = stat.S_IMODE(info.st_mode)
-    if created and mode == (stat.S_ISGID | 0o700):
-        # Samba share directories can pass setgid to a newly made child.
-        os.fchmod(descriptor, 0o700)
-        mode = stat.S_IMODE(os.fstat(descriptor).st_mode)
-    if mode != 0o700:
+    if mode not in {0o700, stat.S_ISGID | 0o700}:
         raise UnsafeQuarantine("Unsafe quarantine directory mode")
-    if created:
-        return
     try:
         marker = os.open(".owner", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
-    except (FileNotFoundError, IsADirectoryError) as exc:
-        raise UnsafeQuarantine("Quarantine ownership marker is missing or invalid") from exc
-    try:
-        info = os.fstat(marker)
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
-                or info.st_nlink != 1 or info.st_mode & 0o077
-                or os.read(marker, 100) != _QUARANTINE_MARKER):
-            raise UnsafeQuarantine("Unrecognized quarantine ownership marker")
-    finally:
-        os.close(marker)
+    except FileNotFoundError:
+        # Older workers could stop before writing the marker on setgid shares.
+        # Only initialize an empty directory that is already private to root.
+        with os.scandir(descriptor) as entries:
+            if next(entries, None) is not None:
+                raise UnsafeQuarantine("Nonempty quarantine directory has no ownership marker")
+        if initialize:
+            marker = os.open(".owner", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=descriptor)
+            with os.fdopen(marker, "wb") as stream:
+                stream.write(_QUARANTINE_MARKER)
+                stream.flush()
+                os.fsync(stream.fileno())
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise UnsafeQuarantine("Invalid quarantine ownership marker") from exc
+        raise
+    else:
+        try:
+            info = os.fstat(marker)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                    or info.st_nlink != 1 or info.st_mode & 0o077
+                    or os.read(marker, 100) != _QUARANTINE_MARKER):
+                raise UnsafeQuarantine("Unrecognized quarantine ownership marker")
+        finally:
+            os.close(marker)
+    if initialize and mode != 0o700:
+        os.fchmod(descriptor, 0o700)
+        if stat.S_IMODE(os.fstat(descriptor).st_mode) != 0o700:
+            raise UnsafeQuarantine("Unable to normalize quarantine directory mode")
 
 
 def _quarantine_id(relative: str, job_id: str) -> str:
@@ -287,20 +301,12 @@ def dispose(path: str, directory: str, database: str, action: str,
             try:
                 try:
                     os.mkdir(QUARANTINE_DIR, 0o700, dir_fd=root)
-                    created = True
                 except FileExistsError:
-                    created = False
+                    pass
                 quarantine = os.open(QUARANTINE_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
-                _check_quarantine(quarantine, identity[0], created=created)
-                if created:
-                    marker_fd = os.open(".owner", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=quarantine)
-                    try:
-                        os.write(marker_fd, _QUARANTINE_MARKER)
-                        os.fsync(marker_fd)
-                    finally:
-                        os.close(marker_fd)
-                    os.fsync(quarantine)
-                    os.fsync(root)
+                _check_quarantine(quarantine, identity[0], initialize=True)
+                os.fsync(quarantine)
+                os.fsync(root)
             finally:
                 os.close(root)
             # One private job directory retains the complete source relative path.

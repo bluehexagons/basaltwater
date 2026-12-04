@@ -137,8 +137,9 @@ mount inventory; unavailable or invalid inventory stops disposition before movin
 files. An operation directory preserves the source
 relative path with a `.corrupt` suffix. If the suffix would exceed the filesystem's
 filename limit, the operation directory stores `source.corrupt` and the report
-retains the original path. An existing directory needs the recognized
-ownership marker and mode 0700. Disposition requires
+retains the original path. The worker can initialize an empty, root-owned
+directory on the source filesystem with mode 0700 or inherited setgid mode
+2700. Existing contents require a valid ownership marker. Disposition requires
 a regular file with one hard link on a writable filesystem and Linux
 `renameat2` support. Deletion first moves the reviewed inode privately, rechecks
 it, then unlinks it. An uncertain move or deletion retains a durable intent and
