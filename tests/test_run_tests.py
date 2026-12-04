@@ -142,28 +142,34 @@ class TestDebianCI(unittest.TestCase):
 
 
 class TestPackageMetadata(unittest.TestCase):
-    def test_development_versions_and_exact_release_tag(self) -> None:
+    def test_development_versions_and_exact_or_planned_release_tag(self) -> None:
         with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()):
             root = Path(temp)
             reference = root / "docs/reference/command-line.md"
             reference.parent.mkdir(parents=True)
             reference.write_text("basaltw setup\n")
             with patch.object(check_package_metadata, "ROOT", root):
-                for version, ref_type, ref_name, expected in (
-                    ("3.4.5rc17", "branch", "main", 0),
-                    ("3.4.5rc0", "branch", "main", 1),
-                    ("3.4.5rc17", "tag", "v3.4.5-rc.17", 0),
-                    ("3.4.5rc17", "tag", "v3.4.5-rc.18", 1),
-                    ("3.4.5", "tag", "v3.4.5", 0),
-                    ("3.4.5", "tag", "v3.4.5-rc.0", 1),
+                for version, ref_type, ref_name, planned_tag, expected in (
+                    ("3.4.5rc17", "branch", "main", None, 0),
+                    ("3.4.5rc0", "branch", "main", None, 1),
+                    ("3.4.5rc17", "tag", "v3.4.5-rc.17", None, 0),
+                    ("3.4.5rc17", "tag", "v3.4.5-rc.18", None, 1),
+                    ("3.4.5", "tag", "v3.4.5", None, 0),
+                    ("3.4.5", "tag", "v3.4.5-rc.0", None, 1),
+                    ("3.4.5rc17", "branch", "main", "v3.4.5-rc.17", 0),
+                    ("3.4.5", "branch", "main", "v3.4.5", 0),
+                    ("3.4.5rc17", "branch", "main", "v3.4.5", 1),
+                    ("3.4.5", "branch", "main", "3.4.5", 1),
+                    ("3.4.5", "branch", "main", "", 1),
                 ):
-                    with self.subTest(version=version, ref_type=ref_type, ref_name=ref_name):
+                    with self.subTest(version=version, ref_type=ref_type, ref_name=ref_name,
+                                      planned_tag=planned_tag):
                         (root / "pyproject.toml").write_text(
                             f'[project]\nname = "basaltwater"\nversion = "{version}"\n'
                             '[project.scripts]\nbasaltw = "basaltwater:main"\n'
                         )
                         with patch.dict(os.environ, GITHUB_REF_TYPE=ref_type, GITHUB_REF_NAME=ref_name):
-                            self.assertEqual(check_package_metadata.main(), expected)
+                            self.assertEqual(check_package_metadata.main(release_tag=planned_tag), expected)
 
 
 class TestRunTestsSuites(unittest.TestCase):

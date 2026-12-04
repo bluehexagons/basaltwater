@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import tomllib
@@ -16,9 +17,8 @@ RELEASE_TAG_PATTERN = re.compile(
 )
 
 
-def expected_release_version() -> str | None:
+def expected_release_version(tag: str) -> str | None:
     """Return the package version required by a release tag."""
-    tag = os.environ.get("GITHUB_REF_NAME", "")
     match = RELEASE_TAG_PATTERN.fullmatch(tag)
     if match is None:
         return None
@@ -27,15 +27,17 @@ def expected_release_version() -> str | None:
     return f"{stable}rc{candidate}" if candidate else stable
 
 
-def main() -> int:
+def main(*, release_tag: str | None = None) -> int:
     with (ROOT / "pyproject.toml").open("rb") as file_obj:
         project = tomllib.load(file_obj)["project"]
     version = project.get("version")
     if not isinstance(version, str) or PACKAGE_VERSION_PATTERN.fullmatch(version) is None:
         print("pyproject.toml must declare a package version in X.Y.Z or X.Y.ZrcN form")
         return 1
-    if os.environ.get("GITHUB_REF_TYPE") == "tag":
-        expected_version = expected_release_version()
+    if release_tag is None and os.environ.get("GITHUB_REF_TYPE") == "tag":
+        release_tag = os.environ.get("GITHUB_REF_NAME", "")
+    if release_tag is not None:
+        expected_version = expected_release_version(release_tag)
         if version != expected_version:
             print(f"pyproject.toml version must match the exact release tag "
                   f"(expected {expected_version or 'a vX.Y.Z or vX.Y.Z-rc.N tag'})")
@@ -59,4 +61,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release-tag", help="planned vX.Y.Z or vX.Y.Z-rc.N release tag")
+    raise SystemExit(main(release_tag=parser.parse_args().release_tag))

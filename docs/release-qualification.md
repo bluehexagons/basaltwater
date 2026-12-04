@@ -73,6 +73,27 @@ qualify a release candidate. Test the exact candidate commit and retain a
 short, reviewed result for every required case. Never commit credentials,
 private hostnames, personal data, or raw logs that contain them.
 
+### Prepublication verification
+
+After preparing the candidate's package version, run the **Release** workflow
+manually on the branch containing the candidate. Enter the intended Git tag in
+`release_tag`. The following command targets the final `2.0.0` package on `main`.
+
+```bash
+gh workflow run release.yml --ref main -f release_tag=v2.0.0
+```
+
+Confirm the workflow's `headSha` matches the full commit under qualification.
+The manual run validates the planned tag, runs the Debian release checks on
+Python 3.11 and 3.15, and uploads an installation-tested wheel for review. The
+tag and GitHub release remain unpublished.
+
+Use `commit-<full-sha>` to exercise the candidate on disposable hosts before
+the tag exists. Exercise planned-tag resolution using a Git fixture. Complete
+the [stable matrix](release-stable-matrix.md) before pushing the final tag.
+The tag push reruns the checks and publishes the wheel from that run. Perform
+the public installer and download checks once the tag is visible.
+
 ### Preview publication gate
 
 - [x] `pyproject.toml` declares `2.0.0rc6` for `v2.0.0-rc.6`.
@@ -93,7 +114,8 @@ qualification matrix or authorize the final stable release.
 
 Disposable Debian 13 guests and controller accounts exercised development
 commit `12e83e63551df6045205517250354024fc58a30f` on 2026-12-04 UTC. Its
-package reports `2.0.0rc6`. The stable matrix still requires a tagged candidate.
+package reports `2.0.0rc6`. The stable matrix still requires the exact commit
+intended for `v2.0.0`.
 
 | Cases | Observations |
 | --- | --- |
@@ -111,12 +133,12 @@ passed all 100 Chromium and Firefox cases with the required Guacamole fixture.
 The repository checks ran 10,951 tests with 25 skips and verified the installed
 wheel outside the source checkout.
 
-The remaining tagged checks include representative target upgrades, interrupted
-setup and recovery, the complete privileged refresh lifecycle, authenticated
-T3 client/provider and Connect workflows, native Firefox ESR and supported XRDP
-clients, storage fault and restore cases, signed build delivery and rollback,
-and prepublication sign-off. The [stable matrix](release-stable-matrix.md)
-defines the exact evidence required for each case.
+The remaining candidate checks include representative target upgrades,
+interrupted setup and recovery, the complete privileged refresh lifecycle,
+authenticated T3 client/provider and Connect workflows, native Firefox ESR and
+supported XRDP clients, storage fault and restore cases, signed build delivery
+and rollback, and prepublication sign-off. The
+[stable matrix](release-stable-matrix.md) defines the evidence for each case.
 
 ## Choose a topic
 

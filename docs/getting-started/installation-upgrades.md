@@ -11,15 +11,15 @@ launcher stays installed while the worktree's channel changes:
 | --- | --- |
 | `stable` | Latest `vMAJOR.MINOR.PATCH` release tag |
 | `dev` | `main` branch |
-| `v<version>` | One exact tag, such as `v2.0.0` or `v2.0.0-rc.5` |
+| `v<version>` | One exact tag, such as `v2.0.0-rc.6` |
 | `branch-<branch>` | Any existing branch |
 | `commit-<hash>` | One exact commit |
 
 The v2.0 preview sequence uses Git tags `v2.0.0-rc.N`, with matching Python
-package versions `2.0.0rcN`. Select a published preview with
-`basaltw channel v2.0.0-rc.5` and update with `basaltw upgrade`. The `stable`
-selector matches plain three-part version tags. Release candidates are for
-qualification and feedback.
+package versions `2.0.0rcN`. Select the published preview with
+`basaltw channel v2.0.0-rc.6` and update with `basaltw upgrade`. The `stable`
+selector matches plain three-part version tags. See the
+[release qualification record](../release-qualification.md) for preview status.
 
 Inspect or change the selected channel:
 

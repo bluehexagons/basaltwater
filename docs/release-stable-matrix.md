@@ -4,7 +4,8 @@
 
 ### Stable qualification matrix
 
-Complete all rows except those marked **Deferred** before publishing `v2.0.0`.
+Complete all rows except those marked **Deferred** on the commit intended for
+`v2.0.0` before pushing the tag.
 Record **Pass** only when the exact candidate commit completed the listed
 operation and the result was checked. Use **Fail**, **Blocked**, or **Not run**
 for other outcomes.
@@ -13,8 +14,8 @@ candidate.
 
 | ID | Qualification case | Required evidence | Status |
 | --- | --- | --- | --- |
-| REL-01 | Source and wheel | Candidate CI passes; wheel installs outside the source tree; `basaltw --version` and packaged entry points match the candidate metadata. | **Pass** for `v2.0.0-rc.6` |
-| REL-02 | Installer channels | Fresh exact-tag install and upgrade work; `stable` does not select an `-rc.` tag; `dev` still selects `main`. | **Pass** for `v2.0.0-rc.6` on Debian 13 VM |
+| REL-01 | Source and wheel | The [release workflow preflight](release-qualification.md#prepublication-verification) passes on the candidate commit and planned tag. The wheel installs outside the source tree and its `basaltw --version` and entry points match candidate metadata. | **Pass** for `v2.0.0-rc.6` via the tagged release workflow |
+| REL-02 | Installer channels | Fresh install and upgrade work with the candidate commit pinned. A Git fixture confirms exact-tag selection, that `stable` skips `-rc.` tags, and that `dev` selects `main`. Verify public tag resolution after publication. | **Pass** for `v2.0.0-rc.6` on Debian 13 VM |
 | INS-01 | Clean Debian installations | Install controller, server, and agent profiles on disposable Debian VMs and on LXC where supported. Check commands, permissions, and selected services. Bare-metal qualification is **Deferred**. | **Not run** in full. Fresh Debian 13 controller, `agent_vm`, and unprivileged `server_web` LXC installations passed on RC 6. |
 | INS-02 | Existing-install upgrades | Upgrade a recent Basaltwater installation and verify user data, setup state, credentials, and owned runtime paths. | The maintainer reports successful upgrades through current development. RC 6 verified a controller upgrade from RC 5. Exact release-candidate evidence is still required for the supported controller and target upgrade paths. |
 | INS-03 | Interruption and recovery | Interrupt setup at documented safe test points. Confirm the operation marker blocks unsafe reruns, recovery guidance identifies retained state, and a successful retry preserves the prior working state. | Hard setup interruption, refusal, recovery and retry passed on RC 6 on a Debian 13 `agent_vm`. |
@@ -34,7 +35,7 @@ candidate.
 | STO-03 | Storage failure and restoration | Cause sync and scrub failures with disposable data; verify the failure is reported and exercise the documented restore path. A successful mirror alone is not recovery evidence. | **Pass** for `v2.0.0-rc.6` on a Debian 13 VM. Missing backup storage blocked sync, and parity failure protected the mirror until verified restore. |
 | APP-01 | HomeBox lifecycle | On a disposable amd64 Debian VM, test reboot and mounted-data recovery; certificate issuance/renewal and firewall reachability; browser login, items, attachments, and WebSockets; setup rerun, upgrade rollback, and full restore. | **Deferred** to a later release. RC 6 evidence covers mounted setup, reboot, mount-failure recovery, browser workflows and archive restore. Public HTTPS and upgrade rollback remain open. |
 | CICD-01 | Signed webhook builds, delivery and rollback | Submit a signed webhook and verify the resulting artifact. Separately authorize delivery of that artifact to an explicitly enrolled target and check its health. Force an unhealthy activation and confirm the previous working release is restored and the failure is reported. Automatic webhook-to-target delivery is deferred. | **Pass** for `v2.0.0-rc.5` on a Debian 13 VM. Both HTTPS routes served the verified signed artifact. Nginx isolated the unhealthy replacement until rollback restored the working release. |
-| REL-03 | Prepublication identifiers and assets | Confirm namespace/name clearance, the matching wheel and release notes, planned source/download URLs, and documented upgrade instructions before tagging. | **Not run** in full. The RC 6 wheel and source URLs were verified. Stable name clearance and publication sign-off remain open. |
+| REL-03 | Prepublication identifiers and assets | Confirm namespace/name clearance, the matching wheel and release notes, planned source/download URLs, and documented upgrade instructions before pushing the tag. | **Not run** in full. The RC 6 wheel and source URLs were verified. Stable name clearance and publication sign-off remain open. |
 
 The experimental CachyOS desktop profile is not expanded in this release pass
 and is not part of the Debian stable-support gate. No new CachyOS capabilities
@@ -51,17 +52,17 @@ before upgrading. See the [service guide](agents/t3-service.md#orchestration-v2-
 For each row, retain a redacted record with:
 
 - case ID, result, operator, and UTC date;
-- exact Git tag and commit, package version, host role, OS release, and machine
-  type (bare metal, VM, or LXC);
+- exact Git commit and planned or published tag, package version, host role,
+  OS release, and machine type (bare metal, VM, or LXC);
 - commands or workflow exercised, expected result, observed result, and any
   recovery performed; and
 - a private evidence location and linked issue for failures, if applicable.
 
 Keep raw evidence private when it contains host details or user data. Before
-tagging final `v2.0.0`, all required rows must pass, failures must be resolved
-and retested, known security-monitor gaps must have an explicit release
-decision, and the exact qualified commit must match the tag. Record the final
-sign-off here before publication.
+pushing the final `v2.0.0` tag, all required rows must pass, failures must be
+resolved and retested, known security-monitor gaps must have an explicit
+release decision, and the tag must point to the qualified commit. Record the
+final sign-off here before publication.
 
 ### Post-publication verification
 
