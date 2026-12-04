@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+from pathlib import PurePosixPath
 import shlex
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlencode
@@ -13,7 +14,10 @@ from common.service_tools.web_panel_filesystems import render_filesystem_snapsho
 from common.service_tools.web_panel_findings import MAX_PAGE, PAGE_SIZE, load_findings, task_key
 from common.service_tools.web_panel_templates import render_document, render_heading
 from sync.service_tools.scrub_findings import ADVICE
-from common.service_tools.web_panel_data_actions import batch_checkbox, batch_form, recovery_form, render_status, unavailable_reason
+from common.service_tools.web_panel_data_actions import (
+    FINDING_LABELS, batch_checkbox, batch_form, compare_form, finding_result, recovery_form, render_status, unavailable_reason,
+)
+from common.service_tools.web_panel_data_compare import STYLE as COMPARISON_STYLE
 from common.service_tools import web_panel_samba as samba
 from common.service_tools import web_panel_share_actions as shares
 from common.service_tools import web_panel_routine_actions as routines
@@ -51,9 +55,22 @@ STYLE = """
 .data-list .job-facts { margin-bottom:0; }
 .data-notice { margin:12px 0; color:var(--muted); }
 .data-finding { border-left:3px solid var(--warning); }
+.data-finding.is-resolved { border-left-color:var(--success); }
 .data-finding summary { width:100%; }
 .data-finding p { margin:6px 0; }
-.data-filters input { min-width:0; }
+.data-finding-head { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; align-items:center; }
+.data-finding-head h3 { overflow-wrap:anywhere; }
+.scrub-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.scrub-actions form { margin:0; min-width:0; }
+.data-secondary { background:var(--accent-soft); color:var(--accent); }
+.data-finding button, .scrub-batch button, .data-filters button { min-height:44px; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+.scrub-other { margin-top:12px; }
+.scrub-batch { margin:12px 0; }
+.scrub-batch details { margin-top:8px; }
+.scrub-select { display:inline-flex; gap:6px; min-height:44px; align-items:center; }
+.scrub-select input { width:20px; height:20px; margin:0; }
+.scrub-outcome { overflow-wrap:anywhere; }
+.data-filters input, .data-filters select { min-width:0; max-width:100%; }
 .data-pagination { display:flex; flex-wrap:wrap; align-items:center; gap:16px; }
 .data-list code { white-space:pre-wrap; }
 .data-recovery-form { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:8px; margin:12px 0; max-width:680px; }
@@ -89,6 +106,8 @@ def parse_shares_data_query(raw: str) -> dict[str, str]:
     if set(values) - {"view", "category", "q", "page", "task", "tasks_page", "scope", "edit", "form", "routine", "template"} or any(len(items) != 1 for items in values.values()):
         raise ValueError("Invalid Shares & Data filters")
     result = {key: items[0] for key, items in values.items()}
+    if result.get("scope") == "all" and result.get("view") == "scrubs":
+        result.pop("scope")
     if result.get("view", "overview") not in VIEWS:
         raise ValueError("Unknown Shares & Data view")
     if result.get("category", "") not in ("", *ADVICE):
@@ -369,31 +388,28 @@ def _task_health(snapshot: dict, catalog: dict, query: dict) -> str:
     return body + '</section>'
 
 
-def _scrubs(snapshot: dict, query: dict[str, str], host: str, *, csrf: str = "", controls: bool = False) -> str:
-    body = render_heading("Scrubs & findings", "security", heading_id="scrubs-heading")
-    body += '<p>These tasks and findings use PAR2 to check individual files. Native filesystem observations are shown separately below.</p>'
+def _scrubs(snapshot: dict, query: dict[str, str], host: str, *, csrf: str = "", controls: bool = False,
+            compare: bool = False, latest: dict | None = None) -> str:
+    body = '<section aria-labelledby="findings-heading">' + render_heading("Scrub findings", "security", heading_id="findings-heading")
     jobs = snapshot["jobs"]
     if not jobs and not query.get("scope"):
-        return body + '<p class="empty">No scrub integrity reports in this snapshot. Newly saved tasks appear after the next export; active tasks create reports when they run.</p>'
+        return body + '<p class="empty">No scrub reports yet. Active tasks create reports when they run.</p></section>'
     catalog = load_findings(snapshot, query)
     complete = catalog["available"]
     health = _task_health(snapshot, catalog, query)
-    body += '<p class="data-notice">Recorded scans describe integrity at scan time. Daily parity maintenance does not resolve open findings.</p>'
     if complete:
-        noun = "task" if catalog["tasks"] == 1 else "tasks"
-        if not query.get("scope"):
-            body += f'<p class="data-notice">The finding browser includes all {catalog["tasks"]} configured scrub {noun} in this export.</p>'
         if catalog["unavailable_jobs"]:
             body += f'<p class="event" role="status">{catalog["unavailable_jobs"]} scrub reports could not be fully exported. Results may be incomplete. Check their mounts and reports through the controller.</p>'
     elif catalog.get("legacy"):
         body += '<p class="data-notice">This older export includes up to twenty findings per task and eight tasks. Update the installed exporter to browse the complete report here.</p>'
     category, search = query.get("category", ""), query.get("q", "")
     options = '<option value="">All categories</option>' + ''.join(
-        f'<option value="{name}"{" selected" if name == category else ""}>{name.replace("_", " ").capitalize()}</option>' for name in ADVICE
+        f'<option value="{name}"{" selected" if name == category else ""}>{FINDING_LABELS[name]}</option>' for name in ADVICE
     )
-    body += '<section aria-labelledby="findings-heading">' + render_heading("Browse findings", "diagnostics", heading_id="findings-heading")
     selection_available = True
-    if scope := query.get("scope"):
+    selected = {}
+    scope = query.get("scope", "")
+    if scope:
         selected = (catalog.get("scope", {}) if complete else next((job for job in jobs
                     if job.get("database") and task_key(job["directory"], job["database"]) == scope), {}))
         selection_available = bool(selected.get("directory"))
@@ -403,9 +419,19 @@ def _scrubs(snapshot: dict, query: dict[str, str], host: str, *, csrf: str = "",
         else:
             body += '<p class="event" role="status">The selected task is not available in this export. Refresh or browse all scrub tasks.</p>'
         body += '<p>' + _clear_filters(query, {"category", "q", "task", "tasks_page"}, "findings-heading", "All scrub tasks") + '</p>'
+    task_options = {'all': 'All scrub tasks'}
+    for job in [*jobs, *catalog.get("health", {}).get("jobs", []), *(job for job, _ in catalog.get("findings", [])), selected]:
+        if job.get("database"):
+            task_options[task_key(job["directory"], job["database"])] = job["directory"] + " · " + job["database"]
+    if scope and scope not in task_options:
+        task_options[scope] = "Unavailable task"
+    tasks = ''.join(f'<option value="{key}"{" selected" if key == (scope or "all") else ""}>{html.escape(label)}</option>'
+                    for key, label in task_options.items())
     body += f'''
 <form class="diagnostic-filters data-filters" method="get" action="/shares-data#findings-heading">
-<input type="hidden" name="view" value="scrubs">{_hidden_filters(query, {"task", "tasks_page", "scope"})}<div><label for="finding-category">Category</label><select id="finding-category" name="category">{options}</select></div>
+<input type="hidden" name="view" value="scrubs">{_hidden_filters(query, {"task", "tasks_page"})}
+<div><label for="finding-scope">Scrub task</label><select id="finding-scope" name="scope">{tasks}</select></div>
+<div><label for="finding-category">Category</label><select id="finding-category" name="category">{options}</select></div>
 <div><label for="finding-search">File path contains</label><input id="finding-search" name="q" value="{html.escape(search, quote=True)}" maxlength="{SEARCH_LIMIT * 2}" pattern=".{{0,{SEARCH_LIMIT}}}" title="Use at most {SEARCH_LIMIT} characters" type="search"></div>
 <button>Filter findings</button>{_clear_filters(query, {"task", "tasks_page", "scope"}, "findings-heading", "Clear finding filters")}</form>'''
     if not complete and not catalog.get("legacy"):
@@ -419,29 +445,37 @@ def _scrubs(snapshot: dict, query: dict[str, str], host: str, *, csrf: str = "",
     if not findings and selection_available:
         body += '<p class="empty">No recorded findings match these filters in this snapshot.</p>'
     elif findings:
-        body += f'<p class="count">Showing {offset + 1}–{min(offset + PAGE_SIZE, total)} of {total} matching findings in this snapshot</p>'
-        bulk = controls and bool(query.get("scope")) and selection_available
-        if bulk:
-            body += batch_form(selected, csrf)
-        elif controls:
-            body += '<p class="data-notice">Choose “Browse this task’s findings” in Task health to select files for bulk triage.</p>'
-        body += '<ul class="data-list">'
+        body += f'<p class="count">Showing {offset + 1}–{min(offset + PAGE_SIZE, total)} of {total} matching findings</p>'
         visible = findings if complete else findings[offset:offset + PAGE_SIZE]
+        groups = {(job["directory"], job.get("database")) for job, _ in visible}
+        bulk = controls and selection_available and len(groups) == 1 and bool(visible[0][0].get("database"))
+        if bulk:
+            body += batch_form(visible[0][0], csrf)
+        elif controls:
+            body += '<p class="data-notice">Filter to one scrub task to act on several files together.</p>'
+        body += '<ul class="data-list">'
         for job, finding in visible:
             command = ["basaltw", "scrub", "inspect", host, "--directory", job["directory"]]
             if job.get("database"):
                 command += ["--database", job["database"]]
             command += ["--file", finding["path"]]
-            body += f'''<li class="event data-finding"><h3>{html.escape(finding["path"])}</h3>{batch_checkbox(finding) if bulk and finding.get("revision") else ''}
-<p class="event-meta">Scrub root: {html.escape(job["directory"])}</p>
-<p><span class="badge warning">{html.escape(finding["category"].replace("_", " "))}</span></p>
-<p>{html.escape(ADVICE.get(finding["category"], "Inspect the recorded evidence before changing data."))}</p>
+            outcome, resolved = finding_result(latest or {}, job, finding)
+            selectable = bulk and finding.get("revision") and not resolved
+            badge = outcome if resolved else FINDING_LABELS[finding["category"]]
+            comparison = compare_form(job, finding, csrf) if compare and not resolved else ''
+            actions = recovery_form(job, finding, csrf, comparison=comparison) if controls and not resolved else comparison
+            body += f'''<li class="event data-finding{' is-resolved' if resolved else ''}">
+<div class="data-finding-head"><h3>{html.escape(PurePosixPath(finding["path"]).name)}</h3>
+<span class="badge {'success' if resolved else 'warning'}">{html.escape(badge)}</span>
+{batch_checkbox(finding) if selectable else ''}</div>
+<p class="event-meta"><code>{html.escape(finding["path"])}</code></p>
+{f'<p class="scrub-outcome">{html.escape(outcome)}</p>' if outcome and not resolved else ''}
+{f'<p>{html.escape(ADVICE[finding["category"]])}</p>' if not resolved else ''}
+{actions}
+<details><summary>Evidence</summary>
 <p class="event-meta">First detected: {html.escape(_date(finding["first_seen"]))} · Last checked: {html.escape(_date(finding["last_checked"]))}</p>
-<details><summary>Inspect evidence and recovery options</summary>
-{recovery_form(job, finding, csrf) if controls else ''}
-<p>Run this on the controller to inspect the saved finding, current file identity and parity paths:</p>
+<p>Inspect the saved PAR2 evidence and file identity on the controller.</p>
 <pre><code>{html.escape(shlex.join(command))}</code></pre>
-<p>Targeted verify, repair, restore and acceptance are available through basaltw scrub. Repair and restore verify a staged candidate and retain originals. Accept establishes the current content as the new baseline; it requires your confirmation that the content is correct.</p>
 <a class="refresh-link" href="https://github.com/bluehexagons/basaltwater/blob/main/docs/storage/scrub-recovery.md">Read the scrub recovery guide ↗</a></details></li>'''
         body += '</ul>'
     return body + _pagination(query, page, total, "page", "findings") + '</section>' + health
@@ -493,7 +527,8 @@ def render_shares_data(state, style: str, query: dict[str, str], *, review: str 
         elif view == "scrubs":
             links = [("filesystem-observations", "Linux filesystems"), ("btrfs-health", "Btrfs health")]
             if snapshot.get("jobs"):
-                links = [("findings-heading", "Browse findings"), ("scrub-health", "Task health"), *links]
+                links = [("findings-heading", "Findings"), *([("recovery-status", "Recovery activity")] if manager is not None else []),
+                         ("scrub-health", "Task health"), *links]
             if snapshot.get("routine_management", {}).get("available"):
                 links.append(("routine-list-heading", "Manage scrub tasks"))
         if links:
@@ -517,7 +552,8 @@ def render_shares_data(state, style: str, query: dict[str, str], *, review: str 
     if routine_manager is not None and (view in {"routines", "scrubs"}
             or view == "overview" and (routine_status.get("requests") or routine_status.get("latest"))):
         activity.append((routine_status, routines.render_status(routine_status, csrf)))
-    body += _activity(activity, expand=bool(error))
+    if view != "scrubs" or not snapshot.get("available"):
+        body += _activity(activity, expand=bool(error))
     if query.get("template") and routine_reason and routine_fields is None:
         body += _template_preview(query, routine_reason)
     if share_fields is not None and view != "shares" and snapshot.get("available"):
@@ -559,7 +595,8 @@ def render_shares_data(state, style: str, query: dict[str, str], *, review: str 
         else:
             control = snapshot.get("routine_management", {})
             reports = _scrubs(snapshot, query, state.manifest["host"], csrf=csrf,
-                              controls=manager is not None and not unavailable_reason(status))
+                              controls=manager is not None and not unavailable_reason(status),
+                              compare=manager is not None and status.get("available", False), latest=status.get("latest"))
             editing = bool(query.get("form") or query.get("routine") or routine_fields)
             if not editing:
                 body += reports
@@ -570,7 +607,8 @@ def render_shares_data(state, style: str, query: dict[str, str], *, review: str 
                 body += '<p class="data-notice">Scrub editing needs a complete supported export of the configuration and pause controls. Existing integrity reports remain available.</p>'
             if editing:
                 body += reports
+            body += _activity(activity, expand=bool(error))
             body += render_filesystem_snapshot(snapshot.get("filesystems")) + render_btrfs(snapshot.get("btrfs"))
-    return render_document(title=f'Shares & Data · {state.manifest["host"]}', style=style + STYLE,
+    return render_document(title=f'Shares & Data · {state.manifest["host"]}', style=style + STYLE + COMPARISON_STYLE,
                            header=header, content=body, navigation=state.navigation("shares-data"),
                            footer='<footer><a href="/admin">Admin controls</a><span>Configuration and recorded integrity · no automatic refresh</span></footer>')

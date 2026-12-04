@@ -482,13 +482,13 @@ class DataReviewTests(unittest.TestCase):
 
     def test_invalid_review_explains_the_field_without_creating_a_request(self):
         with patch.object(actions, "exchange", return_value=status()) as exchange, patch.object(storage, "load_storage_snapshot", return_value={"available": False}):
-            handler = self.handler("/actions/data/review", {"csrf": "csrf", **self.fields(), "action": "verify", "backup": "/srv/backup/file.bin"})
+            handler = self.handler("/actions/data/review", {"csrf": "csrf", **self.fields(), "action": "restore", "backup": "relative copy.bin"})
             handler.do_POST()
             self.assertEqual(handler._send.call_args.args[0], 422)
-            self.assertIn("A backup path is allowed only for restore", handler._send.call_args.args[1])
+            self.assertIn("Data action paths must be absolute and normalized", handler._send.call_args.args[1])
             self.assertIn("Correct recovery inputs", handler._send.call_args.args[1])
-            self.assertIn('value="/srv/backup/file.bin"', handler._send.call_args.args[1])
-            self.assertIn('value="verify" selected', handler._send.call_args.args[1])
+            self.assertIn('value="relative copy.bin"', handler._send.call_args.args[1])
+            self.assertIn('value="restore">Review restore', handler._send.call_args.args[1])
             self.assertTrue(all(call.args[0]["action"] == "data-status" for call in exchange.call_args_list))
 
     def test_http_confirmation_error_retains_the_review_and_lost_response_consumes_it(self):

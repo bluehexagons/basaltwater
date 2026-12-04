@@ -24,7 +24,7 @@ def shares_data_snapshot(scenario: str, *, timestamp: str | None = None) -> dict
                                        ("documents/notes.txt", "changed_unverified"),
                                        ("media/missing.flac", "missing_file"))]
     for finding in findings:
-        finding["revision"] = finding_revision({"state": "open", **finding})
+        finding["revision"] = finding_revision({"state": "open", "review_changed_at": "2026-01-01T09:00:00Z", **finding})
     accounts = {"available": False} if scenario == "degraded" or empty else {"available": True, "accounts": [
         {"username": username, "uid": uid, "disabled": disabled, "locked": False,
          "manageable": uid >= 1000, "revision": "a" * 64}

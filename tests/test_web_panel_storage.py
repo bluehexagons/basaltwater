@@ -175,7 +175,7 @@ class StorageSnapshotTests(unittest.TestCase):
         self.assertIn("Showing 1–1 of 1 matching", page)
         self.assertIn("--database", page)
         self.assertIn("--file", page)
-        self.assertIn("new baseline", page)
+        self.assertIn("Inspect the saved PAR2 evidence", page)
 
     def test_finding_pagination_keeps_filters_and_unavailable_is_not_empty(self):
         snapshot = self.collect()

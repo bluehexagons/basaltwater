@@ -194,6 +194,7 @@ class Scenario:
         state.admin.approval_url = "/approvals"
         self.replace(admin, "exchange", side_effect=self.exchange)
         self.replace(data_actions, "exchange", side_effect=self.exchange)
+        self.replace(state.data.previews, "prepare", side_effect=self.compare_sample)
         self.replace(samba, "exchange", side_effect=self.exchange)
         self.replace(share_actions, "exchange", side_effect=self.exchange)
         self.replace(routine_actions, "exchange", side_effect=self.exchange)
@@ -232,6 +233,19 @@ class Scenario:
         return {"available": True, "git_error": "", "github_error": "", **{
             key: self.data[key] for key in ("name", "email", "github_present")
         }}
+
+    def compare_sample(self, fields: dict) -> dict:
+        source = fields["file"]
+        if source != "/srv/archive/documents/notes.txt":
+            return {"versions": [{"label": "Current file", "path": source, "note": "No preview in this fixture."},
+                                 {"label": "Alternate version", "note": "No mirror copy in this fixture."}], "observation": ""}
+        dest = "/mnt/replica/archive/documents/notes.txt"
+        now = time.time_ns()
+        return {"versions": [{"label": label, "path": path, "text": text, "size": len(text.encode()), "mtime_ns": now,
+                              "can_restore": label == "Mirror copy"}
+                             for label, path, text in (("Current file", source, "Meeting notes · December"),
+                                                       ("Mirror copy", dest, "Meeting notes · November"))],
+                "observation": "The versions differ in the bytes sampled."}
 
     def set_identity(self, name: str, email: str) -> None:
         with self.lock:
@@ -342,6 +356,8 @@ class Scenario:
                     category = "healthy" if parameters["action"] == "verify" else parameters["action"]
                     latest["items"] = [{"index": index, "status": "completed", "category": category}
                                        for index in range(len(parameters["items"]))]
+                else:
+                    latest["category"] = "healthy"
                 self.data["recovery_latest"] = latest
                 self.save()
                 return {"job_id": parameters["job_id"]}

@@ -43,9 +43,10 @@ from common.service_tools.web_panel_storage_usage import parse_storage_query, pa
 from common.service_tools import web_panel_storage_cleanup as storage_cleanup
 from common.service_tools.web_panel_shares_data import parse_shares_data_query, render_shares_data
 from common.service_tools.web_panel_data_actions import (
-    PanelData, render_review as render_data_review, render_failed_review as render_data_inputs,
+    PanelData, VERIFY_ACTION, findings_url, render_review as render_data_review, render_failed_review as render_data_inputs,
     render_saved_review as render_saved_data_review, unavailable_reason as data_unavailable,
 )
+from common.service_tools.web_panel_data_compare import render_comparison, serve_media
 from common.service_tools.web_panel_samba import (PanelSamba, PASSWORD_ACTIONS, render_review as render_samba_review,
                                                 render_saved_review as render_saved_samba_review, unavailable_reason as samba_unavailable)
 from common.service_tools.web_panel_share_actions import (
@@ -58,6 +59,7 @@ from common.service_tools import web_panel_status as status_model
 from common.service_tools import web_panel_refresh as refresh_ui
 from common.service_tools.web_panel_notification_details import render_security_findings
 from lib.data_client import RecoveryRequestUnconfirmed
+from lib.data_preview import COMPARE_ACTION, COMPARE_FIELDS, MEDIA_PATH
 from lib.storage_diagnostics import StorageDiagnostics
 from common.service_tools.web_panel_github_runner import parse_runner_query, render_runner_page
 from common.service_tools.web_panel_features import AGENT_TOOLS, PanelFeatures, discover_features, unit_installed
@@ -1928,6 +1930,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             "/maintenance-agent": "maintenance-agent", "/credentials": "credentials",
             "/publishing": "publishing", "/admin": "admin", "/shares-data": "shares-data",
             "/actions/data/review": "shares-data", "/actions/data/submit": "shares-data",
+            COMPARE_ACTION: "shares-data", VERIFY_ACTION: "shares-data", MEDIA_PATH: "shares-data",
             "/actions/samba/review": "shares-data", "/actions/samba/submit": "shares-data", "/actions/samba/cancel": "shares-data",
             "/actions/shares/review": "shares-data", "/actions/shares/submit": "shares-data", "/actions/shares/cancel": "shares-data",
             "/actions/routines/review": "shares-data", "/actions/routines/submit": "shares-data", "/actions/routines/cancel": "shares-data",
@@ -1970,7 +1973,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         script_policy = f"script-src {CA_SCRIPT_CSP} {refresh_ui.SCRIPT_CSP}; connect-src 'self'; " if content_type == "text/html" else ""
         if content_type == "text/html" and self.state.manifest.get("system_type") == "server_proxmox":
             script_policy = f"script-src {CA_SCRIPT_CSP} {PROXMOX_SCRIPT_CSP} {refresh_ui.SCRIPT_CSP}; connect-src 'self'; "
-        self.send_header("Content-Security-Policy", f"default-src 'none'; {script_policy}img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        media_policy = "media-src 'self'; " if content_type == "text/html" and self.path == COMPARE_ACTION else ""
+        self.send_header("Content-Security-Policy", f"default-src 'none'; {script_policy}img-src 'self'; {media_policy}style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
@@ -1978,7 +1982,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         try:
             self.end_headers()
-            if payload:
+            if payload and getattr(self, "command", "") != "HEAD":
                 self.wfile.write(payload)
         except (BrokenPipeError, ConnectionResetError):
             # Navigation and hidden-tab suspension cancel passive GETs. A
@@ -2011,6 +2015,16 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         except status_model.StatusBusy:
             self._send(HTTPStatus.SERVICE_UNAVAILABLE, "Status busy; retry shortly\n", "text/plain", headers={"Retry-After": "5"})
 
+    def do_HEAD(self) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == MEDIA_PATH:
+            if self._feature_available(MEDIA_PATH):
+                serve_media(self, self.state.data.previews, parsed.query)
+            else:
+                self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        self.send_error(HTTPStatus.NOT_IMPLEMENTED, "Unsupported method ('HEAD')")
+
     def _get(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
@@ -2028,6 +2042,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         if not self._feature_available(path):
             self._send(HTTPStatus.NOT_FOUND, "Feature is not installed on this machine\n", "text/plain")
+            return
+        if path == MEDIA_PATH:
+            serve_media(self, self.state.data.previews, parsed.query)
             return
         if path == "/headscale":
             if not self._headscale_authorized():
@@ -2201,7 +2218,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         agent_paths = {"/actions/agent-task/save", "/actions/agent-task", "/actions/agent-diagnostics", "/actions/agent-tool/prepare"}
         admin_paths = {"/actions/admin/cancel", "/actions/headscale"}
-        data_paths = {"/actions/data/review", "/actions/data/submit"}
+        data_paths = {"/actions/data/review", "/actions/data/submit", COMPARE_ACTION, VERIFY_ACTION}
         samba_paths = {"/actions/samba/review", "/actions/samba/submit", "/actions/samba/cancel"}
         share_paths = {"/actions/shares/review", "/actions/shares/submit", "/actions/shares/cancel"}
         routine_paths = {"/actions/routines/review", "/actions/routines/submit", "/actions/routines/cancel"}
@@ -2234,8 +2251,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if path in publishing_paths:
             # Percent encoding can triple a 64 KiB draft before transport.
             request_limit = 256 * 1024
-        elif path in {"/actions/agent-task/save", "/actions/data/review"}:
-            # Allow encoded recovery batches up to the panel's proxy limit.
+        elif path in {"/actions/agent-task/save", "/actions/data/review", VERIFY_ACTION, COMPARE_ACTION}:
+            # Allow encoded recovery paths and batches up to the proxy limit.
             request_limit = 32 * 1024
         if not 0 <= length <= request_limit:
             self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Invalid request\n", "text/plain")
@@ -2317,7 +2334,10 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             self._handle_admin_cancel(values)
             return
         if path in data_paths:
-            self._handle_data_action(path, values)
+            if path == COMPARE_ACTION:
+                self._handle_data_comparison(values)
+            else:
+                self._handle_data_action(path, values)
             return
         if path in samba_paths:
             self._handle_samba_action(path, values)
@@ -2445,9 +2465,28 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
 
+    def _handle_data_comparison(self, values: dict[str, list[str]]) -> None:
+        if values.keys() != COMPARE_FIELDS | {"csrf"} or any(len(entries) != 1 for entries in values.values()):
+            self._send(HTTPStatus.BAD_REQUEST, "Invalid comparison request\n", "text/plain")
+            return
+        fields = {key: values[key][0] for key in COMPARE_FIELDS}
+        try:
+            result = self.state.data.previews.prepare(fields)
+        except (ValueError, OSError, RuntimeError) as exc:
+            message = (str(exc) if isinstance(exc, RecoveryRequestUnconfirmed) else
+                       "The versions could not be loaded. Reload the findings and check the task’s mounts. File recovery is still available.")
+            body = render_shares_data(self.state, _PAGE_STYLE, {"view": "scrubs"}, error=message)
+            self._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
+            return
+        body = render_shares_data(self.state, _PAGE_STYLE, {"view": "scrubs"},
+                                  review=render_comparison(fields, result, self.state.csrf_token))
+        self._send(HTTPStatus.OK, body, "text/html", headers={"X-Accel-Buffering": "no"})
+
     def _handle_data_action(self, path: str, values: dict[str, list[str]]) -> None:
-        batch = path.endswith("/review") and "items" in values
-        expected = ({"action", "directory", "database", "file", "backup", "finding"} if path.endswith("/review")
+        reviewing = path.endswith("/review")
+        verifying = path == VERIFY_ACTION
+        batch = (reviewing or verifying) and "items" in values
+        expected = ({"action", "directory", "database", "file", "backup", "finding"} if reviewing or verifying
                     else {"ticket", "confirmation"})
         if batch:
             expected = {"action", "directory", "database", "items"}
@@ -2459,25 +2498,32 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         try:
             fields = {key: entries if batch and key == "items" else entries[0]
                       for key, entries in values.items() if key != "csrf"}
-            if path.endswith("/review"):
+            if reviewing:
                 if reason := data_unavailable(self.state.data.snapshot()):
                     raise ValueError(reason)
                 review = render_data_review(self.state.data, fields, csrf)
                 self._send(HTTPStatus.OK, render_shares_data(self.state, _PAGE_STYLE, {"view": "scrubs"}, review=review), "text/html")
                 return
-            self.state.data.submit(fields["ticket"], fields["confirmation"])
+            if verifying:
+                if fields["action"] != "verify":
+                    raise ValueError("This action requires a separate recovery review")
+                ticket, parameters = self.state.data.prepare(fields)
+                self.state.data.submit(ticket, "")
+            else:
+                parameters = self.state.data.reviewed(fields["ticket"])
+                self.state.data.submit(fields["ticket"], fields["confirmation"])
         except (OSError, ValueError, RuntimeError) as exc:
             review = ""
             message = "The recovery request could not be confirmed. Check Recovery activity before trying again. Reviews expire after five minutes. A lost response is never replayed."
-            if path.endswith("/review"):
+            if reviewing:
                 message = "Recovery review could not be prepared: " + str(exc) if isinstance(exc, ValueError) else "Recovery review is unavailable. Check the snapshot and local recovery service."
                 try:
                     review = render_data_inputs(fields, csrf)
                 except ValueError:
                     pass
-            elif isinstance(exc, RecoveryRequestUnconfirmed):
+            elif isinstance(exc, RecoveryRequestUnconfirmed) or verifying and isinstance(exc, ValueError):
                 message = str(exc)
-            else:
+            elif not verifying:
                 try:
                     value = self.state.data.reviewed(fields["ticket"])
                     review = render_saved_data_review(fields["ticket"], value, csrf)
@@ -2485,10 +2531,10 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                         message = "The recovery request could not be confirmed: " + str(exc) + "."
                 except ValueError:
                     pass
-            self._send(HTTPStatus.UNPROCESSABLE_ENTITY if path.endswith("/review") else HTTPStatus.CONFLICT,
+            self._send(HTTPStatus.UNPROCESSABLE_ENTITY if reviewing else HTTPStatus.CONFLICT,
                        render_shares_data(self.state, _PAGE_STYLE, {"view": "scrubs"}, review=review, error=message), "text/html")
             return
-        self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/shares-data?view=scrubs#recovery-status"})
+        self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": findings_url(parameters, "recovery-status")})
 
     def _handle_routine_action(self, path: str, values: dict[str, list[str]]) -> None:
         action = path.rsplit("/", 1)[-1]

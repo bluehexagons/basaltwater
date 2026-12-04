@@ -9,10 +9,20 @@ import threading
 import time
 
 from common.service_tools.web_panel_admin import _timestamp
+from common.service_tools.web_panel_data_compare import PanelPreviews
 from common.service_tools.web_panel_findings import task_key
 from common.service_tools.web_panel_templates import render_heading
 from lib.data_actions import BATCH_LIMIT, DATA_ACTIONS, validate_data_action
 from lib.data_client import exchange
+from lib.data_preview import COMPARE_ACTION
+
+VERIFY_ACTION = "/actions/data/verify"
+FINDING_LABELS = {
+    "unrepairable": "Damage detected", "repairable": "Repair available", "repair_failed": "Repair failed",
+    "missing_parity": "No parity baseline", "invalid_parity": "Invalid parity", "missing_file": "File missing",
+    "changed_unverified": "Content needs verification", "changed_during_scan": "Changed during check",
+    "tool_error": "Verification error", "io_error": "Storage read error",
+}
 
 FAILURE_LABELS = {
     "batch_preflight": "This file passed preflight. No files were processed because another selected file failed its checks. Review the reported failures before selecting a new batch.",
@@ -39,6 +49,7 @@ class PanelData:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.tickets: dict[str, tuple[dict, float]] = {}
+        self.previews = PanelPreviews()
 
     def snapshot(self) -> dict:
         try:
@@ -112,20 +123,52 @@ def unavailable_reason(status: dict) -> str:
     return ""
 
 
-def recovery_form(job: dict, finding: dict, csrf: str, submitted: dict | None = None) -> str:
+def _finding_fields(job: dict, finding: dict) -> str:
+    fields = {"directory": job["directory"], "database": job["database"], "file": finding["path"], "finding": finding["revision"]}
+    return ''.join(f'<input type="hidden" name="{key}" value="{html.escape(value, quote=True)}">' for key, value in fields.items())
+
+
+def compare_form(job: dict, finding: dict, csrf: str) -> str:
+    if not job.get("database") or not finding.get("revision"):
+        return ""
+    return (f'<form method="post" action="{COMPARE_ACTION}">{csrf}{_finding_fields(job, finding)}'
+            '<button class="data-secondary">Compare versions</button></form>')
+
+
+def recovery_form(job: dict, finding: dict, csrf: str, submitted: dict | None = None, *, comparison: str = "") -> str:
     if not job.get("database") or not finding.get("revision"):
         return '<p>Refresh the installed snapshot exporter before using browser recovery for this finding.</p>'
     identifier = secrets.token_hex(8)
-    selected = (submitted or {}).get("action", "verify")
     backup = html.escape((submitted or {}).get("backup", ""), quote=True)
-    options = ''.join(f'<option value="{key}"{" selected" if key == selected else ""}>{html.escape(label)}</option>' for key, (label, _effect) in DATA_ACTIONS.items() if key not in {"quarantine", "delete"})
-    fields = {"directory": job["directory"], "database": job["database"], "file": finding["path"], "finding": finding["revision"]}
-    hidden = ''.join(f'<input type="hidden" name="{key}" value="{html.escape(value, quote=True)}">' for key, value in fields.items())
-    return f'''<form method="post" action="/actions/data/review" class="data-recovery-form">{csrf}{hidden}
-<label for="recovery-{identifier}">Recovery action</label><select id="recovery-{identifier}" name="action">{options}</select>
-<label for="backup-{identifier}">Independent copy path (restore only)</label><input id="backup-{identifier}" name="backup" value="{backup}" maxlength="1024" placeholder="/path/to/known-good-copy">
-<p>Review the action before starting it. Verify first if the file has changed since this finding was recorded.</p>
-<button>Review recovery</button></form>'''
+    hidden = _finding_fields(job, finding)
+    category = finding.get("category")
+    primary = "repair" if category in {"repairable", "missing_file"} else "verify"
+    choices = {
+        "verify": f'<button name="action" value="verify" formaction="{VERIFY_ACTION}">Verify against parity</button>',
+        "repair": '<button name="action" value="repair">Review repair</button>',
+        "accept": '<button name="action" value="accept">Review accepting current content</button>',
+    }
+    secondary = (["verify"] if primary != "verify" else []) + (["accept"] if category in {"changed_unverified", "missing_parity", "invalid_parity"} else [])
+    main = ''.join(choices[key] for key in (primary, *secondary))
+    remaining = ([] if primary == "repair" or category in {"missing_parity", "invalid_parity"} else ["repair"])
+    if "accept" not in secondary and category != "missing_file":
+        remaining.append("accept")
+    other = ''.join(choices[key] for key in remaining)
+    if not submitted:
+        main = (f'<form method="post" action="/actions/data/review" class="scrub-actions">{csrf}{hidden}'
+                f'<input type="hidden" name="backup" value="">{main}</form>')
+    else:
+        main = ""
+    rest = (f'<form method="post" action="/actions/data/review">{csrf}{hidden}'
+            f'<input type="hidden" name="backup" value="">{other}</form>') if other and not submitted else ""
+    restore = f'''<form method="post" action="/actions/data/review" class="data-recovery-form">{csrf}{hidden}
+<label for="backup-{identifier}">Absolute path to the backup on this host</label>
+<input id="backup-{identifier}" name="backup" value="{backup}" maxlength="1024" placeholder="/path/to/known-good-copy" required>
+<button name="action" value="restore">Review restore</button></form>'''
+    if submitted:
+        return restore
+    return (f'<div class="scrub-actions">{main}{comparison}</div>'
+            f'<details class="scrub-other"><summary>Other recovery options</summary>{rest}<details><summary>Restore from backup</summary>{restore}</details></details>')
 
 
 def render_review(manager: PanelData, fields: dict[str, str], csrf: str) -> str:
@@ -138,11 +181,12 @@ def render_failed_review(fields: dict, csrf: str) -> str:
     if "items" in fields:
         raise ValueError("Refresh and select the remaining files again")
     value = validate_data_action({**fields, "action": "verify", "backup": "", "job_id": secrets.token_hex(16)})
+    draft = fields if fields["action"] == "restore" else None
     return ('<section class="event data-review" aria-labelledby="recovery-inputs">'
             + render_heading("Correct recovery inputs", "security", heading_id="recovery-inputs")
             + '<p>File: <strong>' + html.escape(value["file"]) + '</strong></p>'
             + recovery_form({"directory": value["directory"], "database": value["database"]},
-                            {"path": value["file"], "revision": value["finding"]}, csrf, fields) + '</section>')
+                            {"path": value["file"], "revision": value["finding"]}, csrf, draft) + '</section>')
 
 
 def confirmation_phrase(parameters: dict) -> str:
@@ -154,21 +198,18 @@ def confirmation_phrase(parameters: dict) -> str:
 def batch_form(job: dict, csrf: str) -> str:
     hidden = ''.join(f'<input type="hidden" name="{key}" value="{html.escape(job[key], quote=True)}">'
                      for key in ("directory", "database"))
-    options = ''.join(f'<option value="{key}">{label}</option>' for key, label in
-                      (("verify", "Verify selected files"), ("quarantine", "Quarantine as corrupt (recommended)"),
-                       ("delete", "Permanently delete selected files")))
-    return f'''<form id="scrub-batch" method="post" action="/actions/data/review" class="event data-recovery-form">
+    return f'''<form id="scrub-batch" method="post" action="/actions/data/review" class="event scrub-batch">
 {csrf}{hidden}<input type="hidden" name="items" value="">
-<h3>Triage selected findings</h3><p>Select up to {BATCH_LIMIT} findings on this page. Selection clears when you change filters or pages. Review every path before starting the action.</p>
-<label for="batch-action">Action for all selected files</label><select id="batch-action" name="action">{options}</select>
-<p>Quarantine retains corrupt bytes privately. Permanent deletion removes source bytes. Both retain parity, history and mirror protection. Repair, restore and acceptance require individual review.</p>
-<button>Review selected findings</button></form>'''
+<p>Select up to {BATCH_LIMIT} files on this page.</p>
+<div class="scrub-actions"><button name="action" value="verify" formaction="{VERIFY_ACTION}">Verify selected files</button>
+<button name="action" value="quarantine">Review quarantine</button></div>
+<details><summary>Permanent deletion</summary><button name="action" value="delete">Review permanent deletion</button></details></form>'''
 
 
 def batch_checkbox(finding: dict) -> str:
     value = html.escape(json.dumps({"file": finding["path"], "finding": finding["revision"]}), quote=True)
-    return (f'<label class="share-user"><input type="checkbox" form="scrub-batch" name="items" value="{value}">'
-            f'Select <span>{html.escape(finding["path"])}</span></label>')
+    path = html.escape(finding["path"], quote=True)
+    return f'<label class="scrub-select"><input type="checkbox" form="scrub-batch" name="items" value="{value}" aria-label="Select {path}"><span aria-hidden="true">Select</span></label>'
 
 
 def _targets(parameters: dict) -> str:
@@ -178,9 +219,9 @@ def _targets(parameters: dict) -> str:
         '<li>' + html.escape(item["file"]) + '</li>' for item in parameters["items"]) + '</ol>'
 
 
-def _findings_url(parameters: dict) -> str:
+def findings_url(parameters: dict, anchor: str = "findings-heading") -> str:
     if parameters.get("directory") and parameters.get("database"):
-        return '/shares-data?view=scrubs&scope=' + task_key(parameters["directory"], parameters["database"]) + '#findings-heading'
+        return '/shares-data?view=scrubs&scope=' + task_key(parameters["directory"], parameters["database"]) + '#' + anchor
     return '/shares-data?view=scrubs'
 
 
@@ -191,7 +232,7 @@ def _task_context(parameters: dict) -> str:
     if not facts:
         return ''
     return ('<dl class="job-facts">' + facts + '</dl><p><a href="'
-            + html.escape(_findings_url(parameters), quote=True) + '">Browse this task’s findings</a></p>')
+            + html.escape(findings_url(parameters), quote=True) + '">Browse this task’s findings</a></p>')
 
 
 def render_saved_review(ticket: str, parameters: dict, csrf: str) -> str:
@@ -206,12 +247,42 @@ def render_saved_review(ticket: str, parameters: dict, csrf: str) -> str:
                     for label, key in (("File", "file"), ("Scrub root", "directory"), ("Parity directory", "database"), ("Independent copy", "backup"))
                     if parameters.get(key))
     targets = _targets(parameters) if "items" in parameters else ""
+    note = ('<p>Eligible files can proceed when another file is skipped. Check each result before retrying.</p>'
+            if "items" in parameters else "")
     return f'''<section class="event data-review" aria-labelledby="recovery-review">{render_heading("Review: " + label, "security", heading_id="recovery-review")}
-<p>{html.escape(effect)}</p>{targets}<dl class="job-facts">{facts}</dl>
-<p>Confirm to start the worker. It checks the reviewed finding and file metadata, verifies changed files before quarantine, and runs independently for up to six hours.</p>
-<p>The worker checks each selected file before acting. Eligible files can proceed when another file is skipped. Inspect the per-file results before reviewing a retry.</p>
+<p>{html.escape(effect)}</p>{targets}<dl class="job-facts">{facts}</dl>{note}
 <form method="post" action="/actions/data/submit" class="data-recovery-form">{csrf}<input type="hidden" name="ticket" value="{html.escape(ticket, quote=True)}">{confirmation}<button>{html.escape(label)}</button></form>
-<a href="{html.escape(_findings_url(parameters), quote=True)}">Cancel review</a></section>'''
+<a href="{html.escape(findings_url(parameters), quote=True)}">Cancel review</a></section>'''
+
+
+def finding_result(latest: dict, job: dict, finding: dict) -> tuple[str, bool]:
+    """Apply a worker receipt only to its exact task, path and reviewed revision."""
+    parameters = latest.get("parameters", {})
+    if (parameters.get("directory"), parameters.get("database")) != (job["directory"], job.get("database")):
+        return "", False
+    action = parameters.get("action")
+    result = latest
+    if "items" in parameters:
+        for index, item in enumerate(parameters["items"]):
+            if item.get("file") == finding["path"] and item.get("finding") == finding.get("revision"):
+                result = next((item for item in latest.get("items", []) if item.get("index") == index), {})
+                break
+        else:
+            return "", False
+    elif parameters.get("file") != finding["path"] or parameters.get("finding") != finding.get("revision"):
+        return "", False
+    status, category = result.get("status"), result.get("category")
+    if status in {"completed", "succeeded"} and category in {"healthy", "quarantine", "delete"}:
+        label = {"accept": "Parity baseline updated", "repair": "Repaired and verified", "restore": "Restored and verified",
+                 "quarantine": "Moved to quarantine", "delete": "Source deleted"}.get(action, "Verified against parity")
+        return ("Verified healthy and kept in place" if action == "quarantine" and category == "healthy" else label), True
+    if status in {"running", "pending"}:
+        return ("Recovery running" if status == "running" else "Queued for recovery"), False
+    if failure := result.get("failure"):
+        return "Latest attempt · " + FAILURE_LABELS.get(failure, "Inspect recovery activity before retrying."), False
+    if category in FINDING_LABELS:
+        return "Latest check · " + FINDING_LABELS[category], False
+    return "", False
 
 
 def render_status(status: dict) -> str:
@@ -271,5 +342,8 @@ def render_status(status: dict) -> str:
         failure = latest.get("failure")
         if failure and failure not in item_failures:
             body += f'<p>{escape(FAILURE_LABELS.get(failure, "Inspect the worker and scrub report before retrying."))}</p>'
-        body += '<p>Reload this page after the background export to see updated findings. The scheduled export also runs every five minutes.</p></article>'
+        if result == "running":
+            href = escape(findings_url(parameters, "recovery-status"), quote=True)
+            body += f'<p><a href="{href}">Refresh recovery result</a></p>'
+        body += '</article>'
     return body + '</section>'

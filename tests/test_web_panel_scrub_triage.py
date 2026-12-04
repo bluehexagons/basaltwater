@@ -105,9 +105,33 @@ class ScrubTriagePanelTests(unittest.TestCase):
             body = panel._scrubs(snapshot, {"scope": task_key(job["directory"], job["database"])}, "example", controls=True)
             self.assertIn('form="scrub-batch" name="items"', body)
             self.assertIn('id="scrub-batch"', body)
-            self.assertIn("Quarantine as corrupt (recommended)", body)
-            self.assertNotIn('form="scrub-batch"', panel._scrubs(snapshot, {}, "example", controls=True))
+            self.assertIn("Review quarantine", body)
+            self.assertIn('form="scrub-batch"', panel._scrubs(snapshot, {}, "example", controls=True))
             self.assertNotIn('id="scrub-batch"', panel._scrubs(snapshot, {"scope": "a" * 64}, "example", controls=False))
+
+    def test_quick_verify_dispatches_only_verification(self):
+        def exchange(message):
+            if message["action"] == "data-status":
+                return status()
+            self.assertEqual(message["parameters"]["action"], "verify")
+            return {"job_id": message["parameters"]["job_id"]}
+
+        with patch.object(actions, "exchange", side_effect=exchange) as dispatch, \
+             patch.object(panel.storage, "load_storage_snapshot", return_value={"available": False}):
+            for action, code in (("verify", 303), ("delete", 409)):
+                handler = self.handler(actions.VERIFY_ACTION, {"csrf": "csrf", **self.fields(action=action)})
+                handler.do_POST()
+                self.assertEqual(handler._send.call_args.args[0], code)
+            self.assertEqual(sum(call.args[0]["action"] == "data-submit" for call in dispatch.call_args_list), 1)
+
+    def test_latest_receipt_only_decorates_the_exact_task_and_revision(self):
+        finding = {"path": "/srv/data/one", "revision": "a" * 64}
+        job = {"directory": "/srv/data", "database": "/srv/parity"}
+        receipt = {"parameters": {**job, "file": finding["path"], "finding": finding["revision"], "action": "accept"},
+                   "status": "succeeded", "category": "healthy"}
+        self.assertEqual(actions.finding_result(receipt, job, finding), ("Parity baseline updated", True))
+        self.assertEqual(actions.finding_result(receipt, {**job, "database": "/srv/parity2"}, finding), ("", False))
+        self.assertEqual(actions.finding_result(receipt, job, {**finding, "revision": "b" * 64}), ("", False))
 
     def test_partial_results_show_every_target_and_no_replay_control(self):
         _, parameters = self.manager.prepare(self.fields(count=3))

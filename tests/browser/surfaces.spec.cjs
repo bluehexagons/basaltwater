@@ -1204,15 +1204,14 @@ test.describe('Shares & Data', () => {
     await expect(page.getByLabel('File path contains', { exact: true })).toHaveValue('holiday');
     await expect(health.getByLabel('Scrub root contains', { exact: true })).toHaveValue('ARCHIVE');
     const finding = page.locator('.data-finding');
-    await finding.locator('summary').focus();
+    await finding.getByText('Evidence', { exact: true }).focus();
     await page.keyboard.press('Enter');
     await expect(finding.locator('pre')).toContainText('basaltw scrub inspect');
     await expect(finding.locator('pre')).toContainText('--database /srv/parity/archive');
-    await expect(finding).toContainText('new baseline');
     await page.screenshot({ path: info.outputPath('shares-data-desktop.png'), fullPage: true });
 
-    await finding.getByLabel('Recovery action', { exact: true }).selectOption('accept');
-    await finding.getByRole('button', { name: 'Review recovery', exact: true }).click();
+    await finding.getByText('Other recovery options', { exact: true }).click();
+    await finding.getByRole('button', { name: 'Review accepting current content', exact: true }).click();
     const review = page.locator('.data-review');
     await expect(review).toContainText('Only accept content you have independently confirmed is correct');
     await expect(review).toContainText('/srv/archive/photos/holiday.jpg');
@@ -1234,21 +1233,26 @@ test.describe('Shares & Data', () => {
       has: page.getByRole('heading', { name: 'Accept current content', exact: true }),
     });
     await expect(recovery).toContainText('succeeded');
-    const firstFinding = page.locator('.data-finding').first();
-    await firstFinding.locator('summary').click();
-    await firstFinding.getByLabel('Recovery action', { exact: true }).selectOption('verify');
-    await firstFinding.getByRole('button', { name: 'Review recovery', exact: true }).click();
-    await page.locator('.data-review').getByRole('button', { name: 'Verify file', exact: true }).click();
+    await expect(page.locator('.data-finding').filter({ hasText: 'holiday.jpg' })).toContainText('Parity baseline updated');
+    const notes = page.locator('.data-finding').filter({ hasText: 'notes.txt' });
+    await notes.getByRole('button', { name: 'Compare versions', exact: true }).click();
+    const comparison = page.locator('#scrub-comparison');
+    await expect(comparison).toContainText('Meeting notes · December');
+    await expect(comparison).toContainText('Meeting notes · November');
+    await comparison.getByRole('button', { name: 'Review restoring this copy', exact: true }).click();
+    await expect(review).toContainText('/mnt/replica/archive/documents/notes.txt');
+    await review.getByRole('link', { name: 'Cancel review', exact: true }).click();
+    await notes.getByRole('button', { name: 'Verify against parity', exact: true }).click();
     await expect(activity.getByRole('heading', { name: 'Verify file', exact: true })).toBeVisible();
     await expect(activity).toContainText('succeeded');
-    for (const [action, phrase, button] of [
-      ['quarantine', 'CHANGE FILE', 'Quarantine corrupt files'],
-      ['delete', 'DELETE 1 FILES', 'Permanently delete files'],
+    for (const [action, phrase, button, reviewButton] of [
+      ['quarantine', 'CHANGE FILE', 'Quarantine corrupt files', 'Review quarantine'],
+      ['delete', 'DELETE 1 FILES', 'Permanently delete files', 'Review permanent deletion'],
     ]) {
       await page.goto(dev.url + '/shares-data?view=scrubs&scope=' + scope);
-      await page.locator('.data-finding').first().getByRole('checkbox').check();
-      await page.getByLabel('Action for all selected files', { exact: true }).selectOption(action);
-      await page.getByRole('button', { name: 'Review selected findings', exact: true }).click();
+      await page.locator('.data-finding').filter({ has: page.getByRole('checkbox') }).first().getByRole('checkbox').check();
+      if (action === 'delete') await page.getByText('Permanent deletion', { exact: true }).click();
+      await page.getByRole('button', { name: reviewButton, exact: true }).click();
       await review.getByLabel('Type ' + phrase + ' to confirm', { exact: true }).fill(phrase);
       await review.getByRole('button', { name: button, exact: true }).click();
       await expect(activity.getByRole('heading', { name: button, exact: true })).toBeVisible();
@@ -1261,19 +1265,18 @@ test.describe('Shares & Data', () => {
     await page.screenshot({ path: info.outputPath('recovery-activity-mobile.png'), fullPage: true });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(dev.url + '/shares-data?view=scrubs');
-    const draftFinding = page.locator('.data-finding').first();
-    await draftFinding.locator('summary').click();
-    await draftFinding.getByLabel('Recovery action', { exact: true }).selectOption('restore');
-    await draftFinding.getByLabel('Independent copy path (restore only)', { exact: true }).fill('relative copy path');
+    const draftFinding = page.locator('.data-finding').filter({ has: page.getByText('Other recovery options', { exact: true }) }).first();
+    await draftFinding.getByText('Other recovery options', { exact: true }).click();
+    await draftFinding.getByText('Restore from backup', { exact: true }).click();
+    await draftFinding.getByLabel('Absolute path to the backup on this host', { exact: true }).fill('relative copy path');
     diagnostics.allowed.add(dev.url + '/actions/data/review');
     diagnostics.expectedConsole.push('the server responded with a status of 422');
-    await draftFinding.getByRole('button', { name: 'Review recovery', exact: true }).click();
+    await draftFinding.getByRole('button', { name: 'Review restore', exact: true }).click();
     const recoveryInputs = page.getByRole('region', { name: 'Correct recovery inputs', exact: true });
-    await expect(recoveryInputs.getByLabel('Recovery action', { exact: true })).toHaveValue('restore');
-    await expect(recoveryInputs.getByLabel('Independent copy path (restore only)', { exact: true })).toHaveValue('relative copy path');
-    await recoveryInputs.getByLabel('Independent copy path (restore only)', { exact: true }).fill('/srv/backup/independent copy');
+    await expect(recoveryInputs.getByLabel('Absolute path to the backup on this host', { exact: true })).toHaveValue('relative copy path');
+    await recoveryInputs.getByLabel('Absolute path to the backup on this host', { exact: true }).fill('/srv/backup/independent copy');
     diagnostics.allowed.delete(dev.url + '/actions/data/review');
-    await recoveryInputs.getByRole('button', { name: 'Review recovery', exact: true }).click();
+    await recoveryInputs.getByRole('button', { name: 'Review restore', exact: true }).click();
     await expect(page.locator('.data-review')).toContainText('/srv/backup/independent copy');
     await page.locator('.data-review').getByRole('link', { name: 'Cancel review', exact: true }).click();
 

@@ -44,9 +44,10 @@ For share, account and routine changes, follow these steps.
 launched; it does not establish completion. Cancel an unclaimed request from
 activity. Cancellation cannot undo changes already made.
 
-Scrub recovery starts from the panel review using the local recovery service,
-including when the approval broker is disabled. Review the exact paths, enter
-the displayed confirmation and check the job under **Recovery activity**.
+Scrub verification starts from a finding or a selected batch using the local
+recovery service, including when the approval broker is disabled. File-changing
+actions require review and confirmation. Check the result on the finding or
+under **Recovery activity**.
 
 Reviews last five minutes and submit once. Input errors retain editable values;
 confirmation errors retain the review. If configuration changes or editing

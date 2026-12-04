@@ -345,7 +345,7 @@ class CompleteFindingBrowserTests(unittest.TestCase):
             document = page.render_shares_data(state, "", {"view": "scrubs", "page": "4"})
         self.assertIn("Showing 61–71 of 71", document)
         self.assertIn("data8", document)
-        self.assertIn("includes all 9 configured", document)
+        self.assertIn("All scrub tasks", document)
         self.assertNotIn("outside this snapshot", document)
         self.assertNotIn("PRIVATE", document)
         with patch.object(storage, "load_storage_snapshot", return_value=snapshot), patch.object(page, "load_findings", return_value={"available": False, "legacy": False}):

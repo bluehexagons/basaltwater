@@ -5,25 +5,25 @@ for recovery actions and inspect the exact worker result before retrying.
 
 ## Review and resolve one finding
 
-In **Scrubs & findings**, search file paths and categories under **Browse findings**.
-**Task health** has a separate scrub-root search. **Browse this task’s findings**
-selects its exact root and parity directory; **All scrub tasks** clears that
-selection. Each list shows twenty rows per page. Filtering, clearing and pagination
-preserve the other section's filters. Searches accept 200 Unicode characters,
+In **Scrubs & findings**, filter by scrub task, category or file path. Each
+finding offers the relevant next action. **Task health** has a separate scrub-root
+search. **Browse this task’s findings** selects its exact root and parity directory.
+Each list shows twenty rows per page. Searches accept 200 Unicode characters,
 match case-insensitively and treat punctuation literally.
 
-Open **Inspect evidence and recovery options** on a finding. Browser actions are
-followed by a controller command for reading its private evidence:
+Open **Evidence** for timestamps and a controller command for reading the PAR2
+report. **Other recovery options** includes restoration and actions that may be
+less relevant to the recorded classification.
 
 | Action | Effect / confirmation |
 | --- | --- |
-| **Verify file** | Check existing parity and update the finding; no typed confirmation |
+| **Verify against parity** | Start a targeted check and update the finding immediately when the result is recorded |
 | **Repair file** | Reconstruct and verify a staged candidate, retain originals; type `CHANGE FILE` |
 | **Restore file** | Stage an independent copy from an absolute path on this host, verify against parity and retain originals; type `CHANGE FILE` |
 | **Accept current content** | Replace the integrity baseline with content you independently confirmed is correct; type `ACCEPT CURRENT CONTENT` |
 
-Choose **Review recovery**, check the file, scrub root, parity directory and copy
-path and enter any required confirmation to start the worker. Check its result
+For changes, review the file, scrub root, parity directory and copy path, then
+enter the confirmation to start the worker. Check the result on the finding or
 under **Recovery activity**. Verification can refresh an open finding from an
 older export. File-changing actions check the reviewed finding and source
 identity. A recheck that leaves the classification and identity unchanged
@@ -33,16 +33,38 @@ without an identity before recovery. Verification that still detects damage
 reports **findings**, not success.
 Acceptance, repair and restoration remain file-specific.
 
+## Compare file versions
+
+Choose **Compare versions** to view the current file alongside the first readable
+corresponding version from a configured rsync mirror, backup or sync source. The
+panel uses the same relative path under the paired roots. Each card gives the
+path, size and modification time when available. It also shows the scrub's
+recorded size and modification time and the last completed sync run when known.
+A completed sync run does not establish when it copied a particular file.
+
+The comparison shows up to 24 KiB of UTF-8 text. It displays SVG, XML and other
+supported markup as text. It shows supported raster images up to 24 MiB and
+HTML5-compatible audio or video up to 96 MiB, depending on browser codec support.
+The server reads bounded samples only and does not transcode files. Previews
+expire after five minutes or if the version changes. Unavailable, missing or
+unsupported versions are described alongside any available version.
+
+The panel checks for simple clues such as differing sampled bytes, missing
+format markers and truncated RIFF files. Equal samples or a playable preview
+do not establish integrity. A mirror can contain old or damaged content.
+**Review restoring this copy** fills the normal restore review; recovery still
+verifies the selected copy against parity before publishing it.
+
 ## Triage selected findings
 
-Choose **Task health → Browse this task’s findings**, then apply category and path
-filters. Select up to ten visible findings and choose **Verify selected files**,
-**Quarantine as corrupt (recommended)** or **Permanently delete selected files**.
+When results belong to one scrub task, select up to ten visible files. If needed,
+use the **Scrub task** filter beside path and category. Choose **Verify selected
+files**, **Review quarantine** or open **Permanent deletion**.
 Selection clears when changing pages or filters; it never includes hidden matches.
 Long paths can require a smaller batch to fit the review limit.
 
-**Review selected findings** lists every exact path and one action. Quarantine
-requires `CHANGE FILE`; permanent deletion has its own review and requires
+Each change review lists every exact path and the chosen action. Quarantine
+requires `CHANGE FILE`; permanent deletion requires
 `DELETE N FILES`, with the displayed count in place of `N`. Submit the reviewed
 batch to start the worker.
 Acceptance of a new parity baseline is available for individual files only.
@@ -88,8 +110,8 @@ files still proceed when another file is skipped, and the activity shows
 partial completion. If a file changes before its move, it can be verified and
 reviewed again. Inspect unresolved actions before retrying. The worker
 requests a fresh findings export after it records the result. Reload the task's
-findings after the export finishes before starting another review. The scheduled
-five-minute export also refreshes the findings.
+findings for the newest catalog. The latest worker result appears next to a
+matching finding even while that catalog still reflects the previous check.
 
 Disposed paths do not reopen as ordinary missing files on later scans. A new
 file appearing there requires fresh verification against retained parity.

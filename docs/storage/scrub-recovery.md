@@ -109,8 +109,8 @@ require existing parity so a candidate cannot silently become a new baseline.
 
 The [Shares & Data triage controls](../services/shares-data.md#triage-selected-findings)
 support batches of up to ten findings from one scrub task: verify, quarantine or
-permanently delete. Exact paths and one action are reviewed and confirmed in the
-panel. The local recovery service starts the worker after submission. Deletion
+permanently delete. Verification starts as soon as it is requested. Quarantine
+and deletion show the exact paths and require confirmation. Deletion
 requires the displayed `DELETE N FILES` confirmation. Repair,
 restore and acceptance stay individual operations.
 
