@@ -271,8 +271,9 @@ and embedded image limits as `visuals batch`.
 ## Export a contact sheet
 
 Use the `batch_report` from a batch, recipe gallery, or run comparison.
-Use `basaltw agent visuals contact-sheet BATCH.json --list` to see the exact
-IDs and crop names. Add `--json` for the `choices` array.
+`basaltw agent visuals contact-sheet GALLERY/index.html --list` reads the
+adjacent `batch.json` and prints the exact IDs and crop names. You can also
+pass that JSON file directly. Add `--json` for the `choices` array.
 Install Pillow in the Python environment running `basaltw`, for example with
 `python -m pip install '.[visuals]'` from a Basaltwater checkout in a virtual
 environment.
@@ -296,6 +297,32 @@ Generate these artifacts with Basaltwater's Linux CLI, including from WSL when
 the retained paths are available there. The HTML and PNG outputs can be opened
 on other platforms without Basaltwater or Blender.
 
+## Measure capture repeatability
+
+Use `visuals repeat` to capture the same recipe twice from separate managed
+worktrees pinned to the same Git revision. Both runs receive the same settings
+snapshot. Pass a batch manifest emitted by the recipe and install the Pillow
+extra described above.
+
+```bash
+basaltw agent visuals repeat stage-materials --repository ~/repos/my-game \
+  --revision HEAD --settings ~/capture-settings.json \
+  --review-manifest captures/review.json --pair texture --json
+```
+
+Repeat `--pair ID` to select recipe pairs, or omit it to measure all pairs.
+Repeatability compares each matching capture setting across the two runs.
+The command checks the same observed settings, dimensions and image hashes
+as `compare-runs` and retains both check reports and a gallery. A failed
+capture or incompatible observation stops measurement and retains the reports.
+
+The `repeatability_report` records counts and percentages of changed pixels
+for the full view and each named crop. A pixel is changed when any decoded
+8-bit RGBA channel differs. Maximum and mean deltas use each pixel's largest
+absolute channel difference. These two runs measure one instance of variation
+under the observed settings. Projects can use it to interpret a revision
+comparison and choose their own acceptance thresholds.
+
 ## Export and inspect the consumer
 
 Keep interchange recipes in the asset's project. Use the existing declared
@@ -318,7 +345,9 @@ the result under `BASALTWATER_VISUAL_EVIDENCE`:
    Produce a batch manifest with silhouettes, undersides, junctions and details
    for before/after captures. Include both modeling diagnostics and consumer
    captures as appropriate, comparing each with compatible observations.
-6. Inspect those views and crops, download the inspection record, and report
+6. Write an asset lineage manifest referencing the source inspection report,
+   every exported file to verify, and the matching runtime gallery pairs.
+7. Inspect those views and crops, download the inspection record, and report
    geometry differences, appearance defects and unverified checks separately.
 
 The recipe owns export/import APIs, object identity mapping and consumer
@@ -329,12 +358,43 @@ manual execution too. Run the declared recipe deliberately, for example:
 
 ```bash
 basaltw agent visuals check asset-roundtrip --repository ~/repos/my-game \
-  --settings ~/asset-review-settings.json --timeout 600 --json
+  --settings ~/asset-review-settings.json --timeout 600 \
+  --review-manifest captures/review.json --asset-lineage lineage.json --json
 ```
 
-`check.json` establishes recipe completion and retained settings; the
-project's round-trip report and manual inspection establish the narrower
-checks actually performed. Fail the recipe for missing imports/captures or
+Write `lineage.json` under `BASALTWATER_VISUAL_EVIDENCE`. The version 1
+manifest accepts up to 64 assets and up to 64 export and capture references
+per asset. For example:
+
+```json
+{
+  "version": 1,
+  "assets": [{
+    "id": "prop",
+    "inspection": "blender/report.json",
+    "exports": [{
+      "path": "exports/prop.glb",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }],
+    "captures": [{"pair": "rear-high", "side": "after"}]
+  }]
+}
+```
+
+The recipe records the actual SHA-256 after export. Export paths default to
+the evidence directory. An export with `"root": "repository"` uses a
+repository-relative path. The successful Blender inspection must name a
+`.blend` checkpoint inside either directory. Runtime references name exact
+pair IDs and sides from that recipe's gallery. The manifest is bounded to
+1 MiB, and hashed checkpoints and exports are bounded to 512 MiB per file
+and 2 GiB total.
+
+`check.json` links the gallery and the verified `asset_lineage_report`.
+Together they retain checkpoint and export hashes, Blender scene, view layer
+and frame, and the runtime image hashes and observed settings. Basaltwater
+checks the bytes. The project recipe establishes which exporter options it
+used, which exports the runtime loaded, and whether interchange checks passed.
+Fail the recipe for missing imports/captures or
 unapplied settings. Keep intentional intersections configurable in project
 settings and pass designated pairs to Blender inspection as described in the
 [Blender reference](../../common/agent_skills/basaltwater-cachyos-desktop/references/blender.md).

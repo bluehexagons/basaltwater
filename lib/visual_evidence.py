@@ -14,6 +14,30 @@ from lib.atomic_io import read_json_file
 from lib.validation import validate_filesystem_path
 
 
+MAX_VISUAL_ARTIFACT_BYTES = 512 * 1024 * 1024
+MAX_VISUAL_ARTIFACT_TOTAL = 2 * 1024**3
+
+
+def verify_artifact_bytes(source: Path, digest: object, remaining_bytes: int, *, record: str = "recorded SHA-256") -> int:
+    validate_filesystem_path(str(source))
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("Artifact requires a lowercase SHA-256 build digest")
+    descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > min(MAX_VISUAL_ARTIFACT_BYTES, remaining_bytes):
+            raise ValueError("Artifact must be regular, at most 512 MiB; total at most 2 GiB")
+        hasher, count = hashlib.sha256(), 0
+        while chunk := file.read(1024 * 1024):
+            count += len(chunk)
+            if count > info.st_size:
+                raise ValueError("Artifact grew during verification")
+            hasher.update(chunk)
+        if count != info.st_size or hasher.hexdigest() != digest:
+            raise ValueError(f"Artifact differs from its {record}: {source}")
+        return count
+
+
 def add_evidence_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--verify-evidence", action="store_true",
                         help="Require a runtime settings and build artifact receipt")
@@ -64,22 +88,7 @@ def verify_receipt(path: str, repository: str, revision: str, settings: dict,
         if not resolved.is_relative_to(root) or resolved in seen:
             raise ValueError("Artifact paths must be unique and remain below the repository")
         seen.add(resolved)
-        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-            raise ValueError("Artifact requires a lowercase SHA-256 build digest")
-        descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(descriptor, "rb") as file:
-            info = os.fstat(file.fileno())
-            total += info.st_size
-            if not stat.S_ISREG(info.st_mode) or info.st_size > 512 * 1024 * 1024 or total > 2 * 1024**3:
-                raise ValueError("Artifact must be regular, at most 512 MiB; total at most 2 GiB")
-            hasher, count = hashlib.sha256(), 0
-            while chunk := file.read(1024 * 1024):
-                count += len(chunk)
-                if count > info.st_size:
-                    raise ValueError("Artifact grew during verification")
-                hasher.update(chunk)
-            if count != info.st_size or hasher.hexdigest() != digest:
-                raise ValueError(f"Artifact differs from its build receipt: {name}")
+        total += verify_artifact_bytes(source, digest, MAX_VISUAL_ARTIFACT_TOTAL - total, record="build receipt")
         kinds.add(kind)
     if missing := set(required_kinds) - kinds:
         raise ValueError("Missing required artifact kinds: " + ", ".join(sorted(missing)))

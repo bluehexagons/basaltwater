@@ -64,7 +64,7 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     for action in (batch, runs):
         action.add_argument("--allow-incompatible", action="store_true", help="Retain mismatched pairs for side-by-side inspection only")
     sheet = actions.add_parser("contact-sheet", help="Export selected pairs and named crops from a saved gallery as a PNG")
-    sheet.add_argument("batch_report", metavar="BATCH.json")
+    sheet.add_argument("batch_report", metavar="BATCH.json", help="Saved batch report, or gallery index.html next to its batch.json")
     sheet.add_argument("--list", action="store_true", help="List exact pair IDs and crop names without exporting")
     sheet.add_argument("--pair", dest="selection", action="append", metavar="PAIR_ID", help="Include the full image pair; repeat to add rows")
     sheet.add_argument("--crop", dest="selection", action="append", nargs=2, metavar=("PAIR_ID", "NAME"),
@@ -78,26 +78,33 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     check = actions.add_parser("check", help="Run a declared project recipe and retain environment evidence")
     check.add_argument("recipe", help="Recipe name in basaltwater-agent.json")
     check.add_argument("--repository", default=".")
+    check.add_argument("--asset-lineage", metavar="RELATIVE_JSON",
+                       help="Verify a recipe's Blender, export and runtime capture links alongside its review gallery")
+    repeat = actions.add_parser("repeat", help="Capture one recipe twice at the same revision and measure pixel variation")
+    repeat.add_argument("recipe", help="Capture recipe name in basaltwater-agent.json")
+    repeat.add_argument("--repository", default=".")
+    repeat.add_argument("--revision", default="HEAD", metavar="REVISION", help="Pinned Git revision (default: HEAD)")
+    repeat.add_argument("--pair", action="append", metavar="PAIR_ID", help="Measure only this recipe pair ID; repeat to select a subset")
     pair = actions.add_parser("check-revisions", help="Run the same declared recipe in two isolated worktrees and compare case outcomes")
     pair.add_argument("recipe", help="Recipe name declared at both revisions")
     pair.add_argument("--repository", default=".")
     add_revision_options(pair)
-    for action in (check, pair):
+    for action in (check, pair, repeat):
         add_check_options(action)
     check.add_argument("--performance-session", action="store_true", help="Retain before/active/after power, temperature, clock and workload snapshots")
     check.add_argument("--power-profile", choices=("performance", "power-saver"),
                        help="Hold this profile for the recipe using powerprofilesctl launch; implies --performance-session")
     add_evidence_options(capture)
-    for action in (compare, batch, runs, sheet, capture, check, pair):
+    for action in (compare, batch, runs, sheet, capture, check, pair, repeat):
         action.add_argument("--output", help="New artifact directory; default: private managed state")
         action.add_argument("--json", action="store_true")
 
 
-def validate_review_manifest(path: str) -> None:
+def validate_review_manifest(path: str, *, option: str = "--review-manifest") -> None:
     validate_filesystem_path(path)
     relative = Path(path)
     if relative.is_absolute() or not relative.parts or ".." in relative.parts:
-        raise ValueError("--review-manifest must name a file relative to the evidence directory")
+        raise ValueError(f"{option} must name a file relative to the evidence directory")
 
 
 def _settings(path: str | None) -> dict:
@@ -292,6 +299,10 @@ def run_visuals_command(args: argparse.Namespace) -> int:
             from lib.agent_visual_run_compare import compare_runs
 
             result = compare_runs(args)
+        elif args.visuals_command == "repeat":
+            from lib.agent_visual_repeat import repeat_recipe
+
+            result = repeat_recipe(args)
         elif args.visuals_command == "contact-sheet":
             from lib.agent_visual_contact_sheet import export_contact_sheet
 
@@ -308,6 +319,8 @@ def run_visuals_command(args: argparse.Namespace) -> int:
     if args.json:
         files = {"viewer": ("visual_review", "text/html"), "report": ("visual_report", "application/json"),
                  "batch_report": ("visual_batch_report", "application/json"), "contact_sheet": ("contact_sheet", "image/png"),
+                 "repeatability_report": ("repeatability_report", "application/json"),
+                 "asset_lineage_report": ("asset_lineage", "application/json"),
                  "comparison_report": ("comparison_report", "application/json"), "log": ("job_log", "text/plain")}
         artifacts = report_artifacts(result, files)
         artifacts.extend(report_artifacts(result.get("review") or {}, files))
@@ -317,6 +330,16 @@ def run_visuals_command(args: argparse.Namespace) -> int:
         for side in ("before", "after"):
             artifacts.extend(report_artifacts(result.get(side) or {}, {"path": ("render", "image/png")}))
         return write_result({**result, "artifacts": artifacts})
+    elif args.visuals_command == "repeat" and result.get("repeatability_report"):
+        if result["ok"]:
+            for pair in result["measurements"]:
+                overall = pair["overall"]
+                print(f"{pair['id']}  {overall['changed_pixels']:,} / {overall['pixels']:,} changed pixels")
+                for crop in pair["crops"]:
+                    print(f"  {crop['name']}  {crop['changed_pixels']:,} / {crop['pixels']:,} changed pixels")
+        else:
+            print(f"Error: {result['error']}")
+        print(f"Repeatability report: {result['repeatability_report']}")
     elif result.get("viewer"):
         print(result["viewer"])
     elif result.get("contact_sheet"):
@@ -335,6 +358,8 @@ def run_visuals_command(args: argparse.Namespace) -> int:
         print(f"Evidence: {result['directory']}")
         if result.get("review"):
             print(f"Review gallery: {result['review']['viewer']}")
+        if result.get("asset_lineage_report"):
+            print(f"Asset lineage: {result['asset_lineage_report']}")
         print("Review project observations for renderer, GPU and image-content verification")
     else:
         print(f"Error: {result['error']}")

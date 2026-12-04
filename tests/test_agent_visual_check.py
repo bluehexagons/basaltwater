@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 from contextlib import redirect_stdout
 from io import StringIO
 import json
@@ -658,6 +659,93 @@ class TestAgentVisualCheck(unittest.TestCase):
         self.assertEqual(batch["sequence"], {"fps": 12})
         self.assertEqual(batch["missing_categories"], ["settings"])
         self.assertEqual(batch["visual_correctness"], "unverified")
+
+    def test_asset_lineage_links_checked_blend_exports_and_runtime_capture(self) -> None:
+        for stale in (False, True):
+            self.output = self.root / ("stale" if stale else "verified")
+            def complete(argv, **kwargs):
+                self.write_review_fixture()
+                checkpoint = self.output / "prop.blend"
+                checkpoint.write_bytes(b"synthetic blend checkpoint")
+                export = self.output / "prop.glb"
+                export.write_bytes(b"current export")
+                (self.output / "inspect.json").write_text(json.dumps({
+                    "schema_version": 1, "ok": True, "source": str(checkpoint),
+                    "source_sha256": hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
+                    "inspection": {"scene": "Main", "view_layer": "Model", "frame": 8},
+                }))
+                (self.output / "asset-lineage.json").write_text(json.dumps({"version": 1, "assets": [{
+                    "id": "prop", "inspection": "inspect.json",
+                    "exports": [{"path": "prop.glb", "sha256":
+                                 hashlib.sha256(b"stale export" if stale else export.read_bytes()).hexdigest()}],
+                    "captures": [{"pair": "frame-8", "side": "after"}],
+                }]}))
+                return 0
+
+            self.execute.side_effect = complete
+            with redirect_stdout(output := StringIO()):
+                status = agent_cli.run_agent_command(self.args("--review-manifest", "captures/review.json",
+                                                              "--asset-lineage", "asset-lineage.json", "--json"))
+            result = json.loads(output.getvalue())
+            self.assertTrue(Path(result["review"]["viewer"]).is_file())
+            if stale:
+                self.assertEqual(status, 1)
+                self.assertEqual(result["failure_stage"], "asset-lineage")
+                self.assertIn("recorded SHA-256", result["error"])
+                continue
+            self.assertEqual(status, 0, result)
+            lineage = json.loads(Path(result["asset_lineage_report"]).read_text())
+            self.assertEqual(lineage["batch_id"], result["review"]["batch_id"])
+            asset = lineage["assets"][0]
+            self.assertEqual((asset["scene"], asset["view_layer"], asset["frame"]), ("Main", "Model", 8))
+            self.assertEqual(asset["checkpoint"]["sha256"], hashlib.sha256(b"synthetic blend checkpoint").hexdigest())
+            self.assertEqual(asset["exports"][0]["sha256"], hashlib.sha256(b"current export").hexdigest())
+            self.assertEqual(asset["captures"][0]["pair"], "frame-8")
+            self.assertEqual(asset["captures"][0]["sha256"], hashlib.sha256((self.output / "after.png").read_bytes()).hexdigest())
+            self.assertIn(result["asset_lineage_report"], [item["path"] for item in result["artifacts"]])
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow is required for repeatability metrics")
+    def test_repeatability_runs_both_checks_and_measures_alpha_inside_a_crop(self) -> None:
+        from PIL import Image
+
+        revision = self.manifest["workspace"]["commit"]
+        recipe_runs = []
+
+        def capture(argv, **kwargs):
+            root = Path(kwargs["env"]["BASALTWATER_VISUAL_EVIDENCE"])
+            recipe_runs.append(root)
+            still = Image.new("RGBA", (4, 4), (0, 0, 0, 255))
+            still.save(root / "first.png")
+            if root.name == "after":
+                still.putpixel((2, 2), (0, 0, 0, 223))
+            still.save(root / "second.png")
+            (root / "review.json").write_text(json.dumps({"version": 1, "compare_keys": ["frame"], "pairs": [{
+                "id": "scene", "before": {"image": "first.png", "settings": {"frame": 180}},
+                "after": {"image": "second.png", "settings": {"frame": 180}},
+                "crops": [{"name": "junction", "rect": [1, 1, 2, 2]}],
+            }]}))
+            return 0
+
+        self.execute.side_effect = capture
+        args = self.parser.parse_args(["agent", "visuals", "repeat", "graphics", "--repository", str(self.project),
+                                       "--output", str(self.output), "--settings", str(self.settings),
+                                       "--review-manifest", "review.json", "--json"])
+        with (patch.object(agent_workspace, "_repository_root", return_value=str(self.project)),
+              patch.object(agent_workspace, "_validate_base", return_value=revision),
+              patch.object(agent_workspace, "create_agent_worktree", return_value={"path": str(self.project)}) as create,
+              patch.object(agent_workspace, "_worktree_record", return_value={"head": revision, "dirty": False}),
+              redirect_stdout(output := StringIO())):
+            self.assertEqual(agent_cli.run_agent_command(args), 0, output.getvalue())
+        result = json.loads(output.getvalue())
+        self.assertEqual(recipe_runs, [self.output / "before", self.output / "after"])
+        self.assertEqual([call.kwargs["base"] for call in create.call_args_list], [revision, revision])
+        baseline, variant = result["measurements"]
+        self.assertEqual(baseline["overall"]["changed_pixels"], 0)
+        self.assertEqual(variant["overall"]["changed_pixels"], 1)
+        self.assertEqual(variant["overall"]["max_channel_delta"], 32)
+        self.assertEqual(variant["crops"][0]["changed_percent"], 25)
+        self.assertEqual(variant["crops"][0]["mean_peak_channel_delta"], 8)
+        self.assertEqual(json.loads(Path(result["repeatability_report"]).read_text())["measurements"], result["measurements"])
 
     def test_check_builds_gallery_after_performance_observations(self) -> None:
         from lib import agent_performance

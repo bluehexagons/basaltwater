@@ -130,6 +130,11 @@ def check_recipe(args: argparse.Namespace, *, expected_revision: str | None = No
         raise ValueError("A visual check requires execution; dry-run cannot verify rendering")
     if args.review_manifest is not None:
         validate_review_manifest(args.review_manifest)
+    asset_lineage = getattr(args, "asset_lineage", None)
+    if asset_lineage is not None:
+        if args.review_manifest is None:
+            raise ValueError("--asset-lineage requires --review-manifest")
+        validate_review_manifest(asset_lineage, option="--asset-lineage")
     prepare = getattr(args, "prepare", False)
     bundle = bundle_path(getattr(args, "asset_bundle", None), prepare=prepare)
     settings = _settings(args.settings) if settings_snapshot is None else settings_snapshot
@@ -181,6 +186,8 @@ def check_recipe(args: argparse.Namespace, *, expected_revision: str | None = No
     }
     if args.review_manifest is not None:
         report["review"] = {"manifest": os.path.join(directory, args.review_manifest)}
+    if asset_lineage is not None:
+        report["asset_lineage_manifest"] = os.path.join(directory, asset_lineage)
     if prepare:
         report["preparation"] = {"report": os.path.join(directory, "prepare.json"), "log": log_path}
     performance = None
@@ -340,6 +347,18 @@ def check_recipe(args: argparse.Namespace, *, expected_revision: str | None = No
             report.update(ok=False, status="failed", failure_stage="review", error=f"Review gallery failed: {exc}")
         except KeyboardInterrupt:
             report.update(ok=False, status="interrupted", failure_stage="review", error="Review gallery generation interrupted")
+        if report["ok"] and asset_lineage is not None:
+            from lib.visual_asset_lineage import verify_asset_lineage
+
+            try:
+                lineage = verify_asset_lineage(asset_lineage, directory, manifest["workspace"]["repository"], gallery)
+                lineage_path = os.path.join(gallery["directory"], "asset-lineage.json")
+                write_json_atomic(lineage_path, {**lineage, "revision": revision})
+                report["asset_lineage_report"] = lineage_path
+            except (OSError, RuntimeError, ValueError) as exc:
+                report.update(ok=False, status="failed", failure_stage="asset-lineage", error=f"Asset lineage failed: {exc}")
+            except KeyboardInterrupt:
+                report.update(ok=False, status="interrupted", failure_stage="asset-lineage", error="Asset lineage interrupted")
     report["elapsed_seconds"] = round(time.monotonic() - started, 3)
     report["finished_at"] = datetime.now(timezone.utc).isoformat()
     write_json_atomic(report_path, report)

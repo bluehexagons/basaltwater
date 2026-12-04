@@ -115,12 +115,18 @@ selected full views and crops as one compact PNG. See
 and [contact sheet exports](../workstations/visual-comparison-review.md#export-a-contact-sheet).
 
 `agent visuals check` runs a declared recipe and retains its private evidence.
+Use `--asset-lineage RELATIVE_JSON` with `--review-manifest` to verify and
+record the recipe's Blender checkpoint, exported files, and runtime captures.
+See [asset round-trip review](../workstations/visual-comparison-review.md#export-and-inspect-the-consumer).
 If the recipe declares a `version_check`, it checks the selected executable
 before launch and records the result in `tool_version`. See
 [recipe version preflight](../workstations/visual-comparison-capture.md#check-a-recipe-tool-version).
 When the recipe emits a batch manifest, `--review-manifest RELATIVE_JSON`
 also generates a gallery and links it in the check report. See
 [recipe gallery generation](../workstations/visual-comparison-capture.md#review-a-recipes-captures).
+`agent visuals repeat RECIPE --review-manifest RELATIVE_JSON` measures
+full-image and named-crop pixel differences between two runs at one pinned
+revision. See [capture repeatability](../workstations/visual-comparison-review.md#measure-capture-repeatability).
 `agent visuals check-revisions` runs the same named recipe in two pinned
 worktrees with identical requested settings and one case comparison report.
 Both commands support opt-in Godot preparation with `--prepare` and an

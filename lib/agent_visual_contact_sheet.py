@@ -8,9 +8,9 @@ import os
 import uuid
 
 from lib.agent_visual_batch import _crops
-from lib.agent_visuals import _directory, read_png_capture
+from lib.agent_visuals import _directory
 from lib.atomic_io import write_bytes_atomic
-from lib.visual_batch_records import read_batch_report, recorded_capture, report_path
+from lib.visual_batch_records import open_recorded_png, read_batch_report, report_path
 
 
 TILE_WIDTH = 360
@@ -20,17 +20,17 @@ SHEET_WIDTH = 2 * TILE_WIDTH + 3 * PADDING
 
 
 def export_contact_sheet(args: argparse.Namespace) -> dict:
-    if args.list:
-        if args.selection or args.output:
-            raise ValueError("--list accepts a batch report without selections or --output")
-        path = report_path(args.batch_report)
-        batch, entries = read_batch_report(path)
-        return {"batch_report": str(path), "batch_id": batch["batch_id"],
-                "choices": [{"id": pair["id"], "crops": list(_crops(pair.get("crops")))} for pair in entries.values()]}
-    if not args.selection or len(args.selection) > 12:
+    if args.list and (args.selection or args.output):
+        raise ValueError("--list accepts a saved gallery without selections or --output")
+    if not args.list and (not args.selection or len(args.selection) > 12):
         raise ValueError("Select 1–12 rows with --pair PAIR_ID or --crop PAIR_ID NAME")
     path = report_path(args.batch_report)
+    if path.name == "index.html":
+        path = path.with_name("batch.json")
     batch, entries = read_batch_report(path)
+    if args.list:
+        return {"batch_report": str(path), "batch_id": batch["batch_id"],
+                "choices": [{"id": pair["id"], "crops": list(_crops(pair.get("crops")))} for pair in entries.values()]}
     selections = []
     for selection in args.selection:
         identity, name = (selection, None) if isinstance(selection, str) else selection
@@ -51,18 +51,10 @@ def export_contact_sheet(args: argparse.Namespace) -> dict:
     for pair, name, rect in selections:
         tiles = []
         for side in ("before", "after"):
-            capture_path, digest = recorded_capture(pair, side)
-            data, capture = read_png_capture(str(capture_path))
-            if capture["sha256"] != digest:
-                raise ValueError(f"{pair['id']}: capture differs from the saved report: {capture_path}")
-            x, y, width, height = rect or (0, 0, capture["width"], capture["height"])
-            if x + width > capture["width"] or y + height > capture["height"]:
-                raise ValueError(f"{pair['id']}: crop {name!r} lies outside a capture")
-            with Image.open(io.BytesIO(data), formats=["PNG"]) as original:
-                if original.is_animated:
-                    raise ValueError(f"{pair['id']}: contact sheets require still PNG captures: {capture_path}")
-                # Decode the full PNG so a damaged image cannot yield a sheet.
-                original.load()
+            with open_recorded_png(pair, side) as original:
+                x, y, width, height = rect or (0, 0, original.width, original.height)
+                if x + width > original.width or y + height > original.height:
+                    raise ValueError(f"{pair['id']}: crop {name!r} lies outside a capture")
                 tile = original.crop((x, y, x + width, y + height)).convert("RGBA")
             tile.thumbnail((TILE_WIDTH, TILE_HEIGHT), Image.Resampling.LANCZOS)
             tiles.append(tile)

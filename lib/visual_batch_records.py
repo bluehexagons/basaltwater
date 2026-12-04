@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import io
 import os
 from pathlib import Path
 import re
 
 from lib.agent_visual_batch import _label, batch_identity
+from lib.agent_visuals import read_png_capture
 from lib.atomic_io import read_json_file
 
 
@@ -42,3 +45,18 @@ def recorded_capture(pair: dict, side: str) -> tuple[Path, str]:
     if not path.is_absolute():
         raise ValueError(f"{pair['id']}: {side} capture path must be absolute")
     return report_path(str(path)), capture["sha256"]
+
+
+@contextmanager
+def open_recorded_png(pair: dict, side: str):
+    from PIL import Image
+
+    path, expected = recorded_capture(pair, side)
+    content, actual = read_png_capture(str(path))
+    if actual["sha256"] != expected:
+        raise ValueError(f"{pair['id']}: capture differs from the saved report: {path}")
+    with Image.open(io.BytesIO(content), formats=["PNG"]) as image:
+        if image.is_animated:
+            raise ValueError(f"{pair['id']}: review exports require still PNG captures: {path}")
+        image.load()
+        yield image

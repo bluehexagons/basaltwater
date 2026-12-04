@@ -182,9 +182,12 @@ class BatchReviewTests(unittest.TestCase):
     def test_contact_sheet_lists_exact_saved_pair_and_crop_ids(self) -> None:
         review = self.review()
         (self.root / "a.png").unlink()
-        status, result = self.cli("contact-sheet", review["batch_report"], "--list")
-        self.assertEqual(status, 0, result)
-        self.assertEqual(result["choices"], [{"id": "rear-high", "crops": ["attachment"]}])
+        for source in (review["batch_report"], review["viewer"]):
+            with self.subTest(source=source):
+                status, result = self.cli("contact-sheet", source, "--list")
+                self.assertEqual(status, 0, result)
+                self.assertEqual(result["batch_report"], review["batch_report"])
+                self.assertEqual(result["choices"], [{"id": "rear-high", "crops": ["attachment"]}])
 
     def test_gallery_records_hashes_observations_crops_and_missing_coverage(self) -> None:
         result = self.review()
