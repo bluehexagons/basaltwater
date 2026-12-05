@@ -145,12 +145,14 @@ in the address fragment. Recipients need access to the same gallery URL or
 file path. The link contains no notes.
 
 Use **Download inspection record** to save manual inspection timestamps, notes,
-the active pair and crop, zoom and scroll position. Use **Open inspection
-record** to resume after closing the tab or to carry notes to a regenerated
-gallery. The viewer matches exact pair IDs and crop names. A changed image
-hash or crop rectangle keeps the note visible and clears its inspected
-status. Older records without crop coordinates require a fresh look at named
-crops when the batch identity differs. Notes for removed views appear under
+the active pair and crop, zoom and scroll position, and comparison mode and
+controls. Use **Open inspection record** to resume after closing the tab or
+to carry notes to a regenerated gallery. The viewer matches exact pair IDs
+and crop names. A changed image
+hash or crop rectangle keeps the note visible and clears its inspected status.
+A quality comparison also checks its linked baseline. Older records without
+crop coordinates require a fresh look at named crops when the batch identity
+differs. Notes for removed views appear under
 **Notes for views no longer in this gallery**. Review records are private
 evidence and remain separate files.
 
@@ -262,12 +264,18 @@ basaltw agent visuals import-captures pairs.json --mapping mapping.json --output
 ```
 
 The result's `review_manifest` is a standard batch manifest with absolute
-paths to the source PNGs. Pass it to `visuals batch` to rebuild the gallery,
-or open `viewer` and pass `batch_report` to `contact-sheet`. Import uses the
-same strict compatibility checks as a regular batch. It retains evidence
+paths to the source PNGs and their SHA-256 hashes. Pass it to `visuals batch`
+to rebuild the gallery, or open `viewer` and pass `batch_report` to
+`contact-sheet`. Import uses the same strict compatibility checks as a
+regular batch. It retains evidence
 with incompatible observations only when `--allow-incompatible` is given.
 The mapping is bounded to 64 KiB. The plan, each sidecar and the expanded
 manifest are each bounded to 1 MiB.
+
+Any batch capture can declare an optional lowercase `sha256` digest. A
+changed PNG is refused before output creation, including with
+`--allow-incompatible`. Reimport with matching sidecars to review replacement
+captures.
 
 ### Review transition sequences
 

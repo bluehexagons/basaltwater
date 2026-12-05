@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import uuid
 
 from lib.agent_visuals import _directory, _image
@@ -224,6 +225,9 @@ def build_batch(
             image_path = capture.get("image")
             if not isinstance(image_path, str) or not image_path:
                 raise ValueError(f"{identity}: {side} image path is required")
+            if "sha256" in capture and (not isinstance(capture["sha256"], str)
+                                        or not re.fullmatch(r"[0-9a-f]{64}", capture["sha256"])):
+                raise ValueError(f"{identity}: {side} sha256 must be a lowercase SHA-256 digest")
             validate_filesystem_path(image_path)
             image_path = Path(os.path.expanduser(image_path))
             capture_path = Path(os.path.abspath(base / image_path))
@@ -234,6 +238,8 @@ def build_batch(
             pair[side] = _image(str(capture_path), capture["settings"])
             image = pair[side].pop("image")
             digest = pair[side]["metadata"]["sha256"]
+            if "sha256" in capture and capture["sha256"] != digest:
+                raise ValueError(f"{identity}: {side} capture differs from the manifest SHA-256: {capture_path}")
             if expected_hashes is not None and expected_hashes[capture_path] != digest:
                 raise ValueError(f"{identity}: capture differs from the saved report: {capture_path}")
             if captured_hashes.setdefault(capture_path, digest) != digest:
@@ -302,7 +308,13 @@ def build_batch(
     result["batch_id"] = batch_identity(result)
     title = _label(manifest.get("title", "Batch visual review"), "Batch title")
     if retain_manifest:
-        manifest_bytes = (json.dumps(manifest, ensure_ascii=True, separators=(",", ":")) + "\n").encode()
+        retained = {**manifest, "pairs": []}
+        for entry, record in zip(entries, records, strict=True):
+            pair = dict(entry)
+            for side in ("before", "after"):
+                pair[side] = {**entry[side], "sha256": record[side]["sha256"]}
+            retained["pairs"].append(pair)
+        manifest_bytes = (json.dumps(retained, ensure_ascii=True, separators=(",", ":")) + "\n").encode()
         if len(manifest_bytes) > MAX_MANIFEST_BYTES:
             raise ValueError("Expanded review manifest exceeds 1 MiB; split the import plan")
     directory = _directory(output, "batch-" + uuid.uuid4().hex[:12])

@@ -224,7 +224,11 @@ async function showPair(pair, rect = null, preserveView = false, position = null
   }
   beforeImage = before; afterImage = after;
   changed = 0; delta = null;
-  get('mode').value = preserveView ? previousMode : 'after';
+  get('mode').value = position?.mode ?? (preserveView ? previousMode : 'after');
+  if (position) {
+    get('opacity').value = String(position.opacity);
+    get('gain').value = String(position.gain);
+  }
   for (const [canvas, image, capture, side] of [[beforeCanvas, before, pair.before, 'before'], [afterCanvas, after, pair.after, 'after']]) {
     canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
     canvas.getContext('2d').drawImage(image, 0, 0);
@@ -326,7 +330,7 @@ if (data.pairs) {
     get('shareUrl').hidden = true;
     get('inspected').checked = Boolean(record.inspected_at); get('notes').value = record.notes;
     get('stale').hidden = !record.needs_review;
-    get('stale').textContent = record.needs_review ? 'The capture or crop changed. Review this view again. The previous note is shown below.' : '';
+    get('stale').textContent = record.needs_review ? 'The capture, linked baseline, or crop changed. Review this view again. The previous note is shown below.' : '';
     const baseline = data.pairs.find(item => item.id === pair.baseline_pair);
     get('quality').hidden = !baseline;
     get('quality').setAttribute('aria-pressed', String(Boolean(baseline && gridRequested)));
@@ -441,17 +445,26 @@ if (data.pairs) {
       throw new Error('Choose a version 1 gallery inspection record.');
     }
     const current = new Map(data.pairs.map(pair => [pair.id, pair]));
-    const updates = new Map(), archivedNotes = [...(report.archived ?? [])], seen = new Set();
+    const saved = new Map(report.pairs.map(pair => [pair?.id, pair]));
+    if (saved.size !== report.pairs.length) throw new Error('Duplicate inspection pair ID.');
+    const sameCaptures = (pair, prior) => Boolean(pair && prior &&
+      pair.before.metadata.sha256 === prior.before_sha256 && pair.after.metadata.sha256 === prior.after_sha256);
+    const sameCrop = (pair, prior, name) => name === 'Full image' || report.batch_id === data.batch_id ||
+      JSON.stringify(pair.crops.find(crop => crop.name === name)?.rect) ===
+        JSON.stringify(Array.isArray(prior.crops) ? prior.crops.find(crop => crop?.name === name)?.rect : undefined);
+    const updates = new Map(), archivedNotes = [...(report.archived ?? [])];
     for (const prior of report.pairs) {
-      if (typeof prior?.id !== 'string' || seen.has(prior.id) || !prior.views ||
+      if (typeof prior?.id !== 'string' || !prior.views ||
           typeof prior.views !== 'object' || Array.isArray(prior.views) || Object.keys(prior.views).length > 33) {
         throw new Error('Invalid inspection pair or view list.');
       }
-      seen.add(prior.id);
       const pair = current.get(prior.id), views = Object.create(null);
-      const sameImages = pair?.before.metadata.sha256 === prior.before_sha256 &&
-        pair?.after.metadata.sha256 === prior.after_sha256;
-      const rectangles = new Map(Array.isArray(prior.crops) ? prior.crops.map(crop => [crop.name, crop.rect]) : []);
+      // Older records include the baseline captures but have no explicit link.
+      const baselineId = pair?.baseline_pair ?? null;
+      const savedBaselineId = Object.hasOwn(prior, 'baseline_pair') ? prior.baseline_pair : baselineId;
+      const baseline = current.get(baselineId), savedBaseline = saved.get(savedBaselineId);
+      const sameLink = baselineId === savedBaselineId && (baselineId === null || sameCaptures(baseline, savedBaseline));
+      const sameImages = sameCaptures(pair, prior);
       for (const [name, item] of Object.entries(prior.views)) {
         if (typeof item?.notes !== 'string' || (item.inspected_at !== null &&
             (typeof item.inspected_at !== 'string' || !Number.isFinite(Date.parse(item.inspected_at))))) {
@@ -461,9 +474,9 @@ if (data.pairs) {
           if (item.inspected_at || item.notes) archivedNotes.push({pair:prior.id, crop:name, notes:item.notes});
           continue;
         }
-        const sameCrop = name === 'Full image' || report.batch_id === data.batch_id ||
-          JSON.stringify(rectangles.get(name)) === JSON.stringify(pair.crops.find(crop => crop.name === name)?.rect);
-        const stale = item.needs_review === true || (!sameImages || !sameCrop) && Boolean(item.inspected_at || item.notes);
+        const matchingView = sameImages && sameCrop(pair, prior, name) && sameLink &&
+          (baselineId === null || sameCrop(baseline, savedBaseline, name));
+        const stale = item.needs_review === true || !matchingView && Boolean(item.inspected_at || item.notes);
         views[name] = {notes:item.notes, inspected_at:stale ? null : item.inspected_at};
         if (stale) views[name].needs_review = true;
       }
@@ -486,7 +499,12 @@ if (data.pairs) {
       get('pair').value = position.pair_id;
       gridRequested = position.grid === true;
       const savedView = [position.zoom, position.left, position.top].every(Number.isFinite) &&
-        position.zoom >= 1 && position.zoom <= 400 && position.left >= 0 && position.top >= 0 ? position : null;
+        position.zoom >= 1 && position.zoom <= 400 && position.left >= 0 && position.top >= 0 ? {
+          ...position,
+          mode:['overlay', 'difference'].includes(position.mode) ? position.mode : 'after',
+          opacity:Number.isInteger(position.opacity) && position.opacity >= 0 && position.opacity <= 100 ? position.opacity : 50,
+          gain:Number.isInteger(position.gain) && position.gain >= 1 && position.gain <= 8 ? position.gain : 1,
+        } : null;
       selectPair(false, position.crop ?? null, savedView);
     } else selectPair();
     dirty = false;
@@ -508,8 +526,10 @@ if (data.pairs) {
   get('export').addEventListener('click', () => {
     const report = {schema_version:1, batch_id:data.batch_id, sequence:data.sequence, exported_at:new Date().toISOString(), visual_correctness:'unverified', expected_categories:data.expected_categories, missing_categories:data.missing_categories,
       position:{pair_id:get('pair').value, crop:get('crop').value, zoom:Number(get('zoom').value),
-        left:beforeViewport.scrollLeft, top:beforeViewport.scrollTop, grid:qualityGrid}, archived,
+        left:beforeViewport.scrollLeft, top:beforeViewport.scrollTop, grid:qualityGrid, mode:get('mode').value,
+        opacity:Number(get('opacity').value), gain:Number(get('gain').value)}, archived,
       pairs:data.pairs.map(pair => ({id:pair.id, group:pair.group, variant:pair.variant, setting_changes:pair.setting_changes,
+        baseline_pair:pair.baseline_pair ?? null,
         before_sha256:pair.before.metadata.sha256, after_sha256:pair.after.metadata.sha256, crops:pair.crops,
         issues:pair.issues, views:records[pair.id]}))};
     const url = URL.createObjectURL(new Blob([JSON.stringify(report,null,2)], {type:'application/json'}));

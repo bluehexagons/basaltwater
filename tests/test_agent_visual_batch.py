@@ -230,6 +230,14 @@ class BatchReviewTests(unittest.TestCase):
         status, rebuilt = self.cli("batch", result["review_manifest"], "--output", self.root / "rebuilt")
         self.assertEqual(status, 0, rebuilt)
         self.assertEqual(rebuilt["batch_id"], result["batch_id"])
+        exported = json.loads(Path(result["review_manifest"]).read_text())
+        self.assertEqual(exported["pairs"][1]["after"]["sha256"], result["pairs"][1]["after"]["sha256"])
+        (self.root / "after" / "low.png").write_bytes(png_bytes(768, 432))
+        replaced = self.root / "replaced"
+        status, failure = self.cli("batch", result["review_manifest"], "--output", replaced, "--allow-incompatible")
+        self.assertEqual(status, 2, failure)
+        self.assertIn("low: after capture differs from the manifest SHA-256", failure["error"])
+        self.assertFalse(replaced.exists())
         sidecar = self.root / "after" / "sidecar.json"
         data = json.loads(sidecar.read_text())
         data["result"]["graphics"]["profiles"][0]["texture/size"] = 512
