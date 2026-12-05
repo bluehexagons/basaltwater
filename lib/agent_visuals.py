@@ -56,12 +56,15 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     compare.add_argument("--relative-floor", type=float, default=1e-6, help="PFM relative-error denominator floor (default 1e-6; not an acceptance threshold)")
     batch = actions.add_parser("batch", help="Build a review gallery from a project-owned capture manifest")
     batch.add_argument("manifest", help="Version 1 batch JSON; image paths are relative to this file")
+    imports = actions.add_parser("import-captures", help="Build a review manifest and gallery from existing PNGs and JSON sidecars")
+    imports.add_argument("plan", metavar="PLAN.json", help="Version 1 pairing plan; relative paths use its directory or the side's declared root")
+    imports.add_argument("--mapping", required=True, metavar="MAPPING.json", help="Version 1 project mapping from sidecar JSON Pointers to observations")
     runs = actions.add_parser("compare-runs", help="Build a gallery from two saved runs of the same recipe")
     runs.add_argument("before", metavar="BEFORE_CHECK.json")
     runs.add_argument("after", metavar="AFTER_CHECK.json")
     runs.add_argument("--pair", action="append", metavar="PAIR_ID",
                       help="Compare only this recipe pair ID; repeat to select a subset")
-    for action in (batch, runs):
+    for action in (batch, runs, imports):
         action.add_argument("--allow-incompatible", action="store_true", help="Retain mismatched pairs for side-by-side inspection only")
     sheet = actions.add_parser("contact-sheet", help="Export selected pairs and named crops from a saved gallery as a PNG")
     sheet.add_argument("batch_report", metavar="BATCH.json", help="Saved batch report, or gallery index.html next to its batch.json")
@@ -69,6 +72,10 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     sheet.add_argument("--pair", dest="selection", action="append", metavar="PAIR_ID", help="Include the full image pair; repeat to add rows")
     sheet.add_argument("--crop", dest="selection", action="append", nargs=2, metavar=("PAIR_ID", "NAME"),
                        help="Include a named crop for this pair; repeat to add rows")
+    sheet.add_argument("--tile-size", nargs=2, type=validate_positive_integer, metavar=("WIDTH", "HEIGHT"),
+                       help="Maximum tile dimensions in pixels, 64–2048 per side (default: 360 200)")
+    sheet.add_argument("--quality-grid", action="store_true",
+                       help="Put the linked baseline above each selected variant, with before and after as columns")
     capture = actions.add_parser("capture", help="Run the same capture command in two managed worktrees")
     capture.add_argument("--repository", default=".")
     add_revision_options(capture)
@@ -95,7 +102,7 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     check.add_argument("--power-profile", choices=("performance", "power-saver"),
                        help="Hold this profile for the recipe using powerprofilesctl launch; implies --performance-session")
     add_evidence_options(capture)
-    for action in (compare, batch, runs, sheet, capture, check, pair, repeat):
+    for action in (compare, batch, imports, runs, sheet, capture, check, pair, repeat):
         action.add_argument("--output", help="New artifact directory; default: private managed state")
         action.add_argument("--json", action="store_true")
 
@@ -295,6 +302,10 @@ def run_visuals_command(args: argparse.Namespace) -> int:
             from lib.agent_visual_batch import review_batch
 
             result = review_batch(args)
+        elif args.visuals_command == "import-captures":
+            from lib.agent_visual_import import import_captures
+
+            result = import_captures(args)
         elif args.visuals_command == "compare-runs":
             from lib.agent_visual_run_compare import compare_runs
 
@@ -318,6 +329,7 @@ def run_visuals_command(args: argparse.Namespace) -> int:
                          error="The visual operation failed. Inspect its evidence.")
     if args.json:
         files = {"viewer": ("visual_review", "text/html"), "report": ("visual_report", "application/json"),
+                 "review_manifest": ("visual_review_manifest", "application/json"),
                  "batch_report": ("visual_batch_report", "application/json"), "contact_sheet": ("contact_sheet", "image/png"),
                  "repeatability_report": ("repeatability_report", "application/json"),
                  "asset_lineage_report": ("asset_lineage", "application/json"),
@@ -340,6 +352,9 @@ def run_visuals_command(args: argparse.Namespace) -> int:
         else:
             print(f"Error: {result['error']}")
         print(f"Repeatability report: {result['repeatability_report']}")
+    elif result.get("review_manifest"):
+        print(result["review_manifest"])
+        print(result["viewer"])
     elif result.get("viewer"):
         print(result["viewer"])
     elif result.get("contact_sheet"):
@@ -347,6 +362,8 @@ def run_visuals_command(args: argparse.Namespace) -> int:
     elif args.visuals_command == "contact-sheet" and result.get("ok"):
         for pair in result["choices"]:
             print(pair["id"])
+            if "baseline_pair" in pair:
+                print(f"  Quality grid baseline: {pair['baseline_pair']}")
             for name in pair["crops"]:
                 print(f"  {name}")
     elif result.get("comparison_report"):

@@ -104,6 +104,13 @@ names. An unrestricted inspection inventories those meshes with
 If the layer has no evaluated meshes, a view render fails and keeps the
 inventory in `inspection.json`.
 
+When requested objects are in a different scene, `inspection.missing_objects`
+lists their individual locations and `inspection.matching_scenes` lists scenes
+containing every requested object. Use the printed retry command or the
+`retry_argv` array in JSON. The retry keeps the inspection options and uses a
+fresh managed output directory. It keeps an explicit view layer when a
+matching scene has it and otherwise uses the scene's default layer.
+
 For project-owned scene assemblies, pass a version 1 JSON file:
 
 ```json

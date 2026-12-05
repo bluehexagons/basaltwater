@@ -30,6 +30,34 @@ def _source_hash(path: str) -> str:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def _scene_retry(args: argparse.Namespace, source: str, dependencies: list[str], failure: dict) -> dict:
+    scenes_with_layer = failure.get("matching_scenes_with_view_layer", [])
+    candidates = [*scenes_with_layer, *failure.get("matching_scenes", [])]
+    scene = next((name for name in candidates if isinstance(name, str) and 0 < len(name) <= 200
+                  and all(ord(character) >= 32 and character != "\x7f" for character in name)), None)
+    if scene is None:
+        return {}
+    layer = args.view_layer if scene in scenes_with_layer else None
+    argv = ["basaltw", "agent", "blender", "inspect", source, f"--scene={scene}"]
+    for option, value in (("view-layer", layer), ("size", args.size), ("timeout", args.timeout),
+                          ("support-tolerance", args.support_tolerance), ("close-ups", args.close_ups or None)):
+        if value is not None:
+            argv.append(f"--{option}={value}")
+    for option, path in (("view-plan", args.view_plan), ("uv-settings", args.uv_settings)):
+        if path is not None:
+            argv.append(f"--{option}={os.path.abspath(os.path.expanduser(path))}")
+    for option, values in (("dependency", dependencies), ("object", args.objects), ("close-up", args.close_up)):
+        argv.extend(f"--{option}={value}" for value in values)
+    for option, pairs in (("intersect", args.intersect), ("allow-intersection", args.allow_intersection), ("support", args.support)):
+        for pair in pairs:
+            argv.extend((f"--{option}", *pair))
+    for option, enabled in (("render-views", args.render_views), ("material-slots", args.material_slots), ("json", args.json)):
+        if enabled:
+            argv.append(f"--{option}")
+    # Use the default managed destination; the original output already exists.
+    return {"retry_scene": scene, "retry_view_layer": layer, "retry_argv": argv}
+
+
 def inspect_blender(args: argparse.Namespace) -> dict:
     if type(args.timeout) is not int or not 1 <= args.timeout <= 3600:
         raise ValueError("Inspection timeout must be 1–3600 seconds")
@@ -128,6 +156,8 @@ def inspect_blender(args: argparse.Namespace) -> dict:
                         and isinstance(failure.get("error"), str) and failure["error"]):
                     report["issue"] = failure["issue"]
                     report["inspection"] = failure
+                    if failure["issue"] == "unknown_scene_objects":
+                        report.update(_scene_retry(args, source, dependencies, failure))
                     raise RuntimeError(failure["error"])
             raise RuntimeError(f"Blender exited with status {completed.returncode}; inspect {log_path}")
         inspection = read_json_file(inspection_path, max_bytes=16 * 1024 * 1024)

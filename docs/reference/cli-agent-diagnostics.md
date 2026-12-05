@@ -80,6 +80,11 @@ details for a blend, interchange asset or declarative assembly. For a blend,
 to the saved active scene. An unknown scene lists available names. Missing
 objects report the active scene and any other scenes containing each object
 in the error and in `inspection.missing_objects` in the JSON result.
+`inspection.matching_scenes` lists up to 32 scenes containing every requested
+object. When a matching scene exists, the CLI prints a retry command and
+returns it as literal `retry_argv` in JSON. It uses a fresh managed output
+directory. If the requested view layer is unavailable in the matching scenes,
+the retry uses the selected scene's default layer.
 `--view-layer NAME` selects a view layer within the scene. Inspections report
 the layer and flag meshes unavailable to its viewport dependency graph.
 Explicitly requested meshes must be evaluated in that layer. Add
@@ -106,11 +111,17 @@ switch the primary checkout or publish evidence. Read
 and per-pair `vary_keys` for intentionally changed observations. See
 [batch review](../workstations/visual-comparison-review.md#review-a-batch).
 
+`agent visuals import-captures PLAN.json --mapping MAPPING.json` applies a
+project-defined sidecar mapping to existing PNG pairs and returns a validated
+`review_manifest` and gallery. See
+[sidecar imports](../workstations/visual-comparison-review.md#import-existing-captures-with-sidecars).
+
 `agent visuals compare-runs BEFORE_CHECK.json AFTER_CHECK.json` pairs the
 matching captures from two saved runs of one recipe. The JSON result includes
 `viewer` and `batch_report`. Use
 `agent visuals contact-sheet BATCH.json --pair ID --crop ID NAME` to export
-selected full views and crops as one compact PNG. See
+selected full views and crops as one PNG. Use `--tile-size WIDTH HEIGHT` for
+larger tiles and `--quality-grid` for variants linked to a baseline. See
 [saved recipe comparisons](../workstations/visual-comparison-review.md#compare-two-saved-recipe-runs)
 and [contact sheet exports](../workstations/visual-comparison-review.md#export-a-contact-sheet).
 

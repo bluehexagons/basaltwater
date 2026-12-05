@@ -7,6 +7,7 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -101,7 +102,7 @@ class BlenderInspectionTests(unittest.TestCase):
         self.run.assert_not_called()
 
     def test_scene_selection_and_object_lookup(self) -> None:
-        active = SimpleNamespace(name="Saved scene", objects={"Floor": object()})
+        active = SimpleNamespace(name="Saved scene", objects={"Floor": object()}, view_layers={})
         layer = SimpleNamespace(name="Geometry")
         other = SimpleNamespace(name="Other scene", objects={"Prop": object()}, view_layers={layer.name: layer})
         window = SimpleNamespace(scene=active)
@@ -117,9 +118,13 @@ class BlenderInspectionTests(unittest.TestCase):
         failure = select_scene(bpy, request)
         self.assertEqual(failure["active_scene"], active.name)
         self.assertEqual(failure["missing_objects"], {"Prop": [other.name]})
+        self.assertEqual(failure["matching_scenes"], [])
         self.assertEqual(select_scene(bpy, dict(request, scene="wrong"))["available_scenes"],
                          [other.name, active.name])
         chosen = dict(request, scene=other.name, objects=["Prop"], supports=[])
+        failure = select_scene(bpy, dict(chosen, scene=None, view_layer=layer.name))
+        self.assertEqual(failure["matching_scenes"], [other.name])
+        self.assertEqual(failure["matching_scenes_with_view_layer"], [other.name])
         self.assertEqual(select_scene(bpy, dict(chosen, view_layer="wrong"))["available_view_layers"], [layer.name])
         self.assertIsNone(select_scene(bpy, dict(chosen, view_layer=layer.name)))
         self.assertIs(window.scene, other)
@@ -148,6 +153,48 @@ class BlenderInspectionTests(unittest.TestCase):
         self.assertEqual(result["issue"], "unavailable_evaluated_meshes")
         self.assertEqual(result["inspection"]["active_scene"], "Other scene")
         self.assertIn("Geometry", result["error"])
+
+    def test_scene_retry_command_reparses_with_matching_scene_and_requested_checks(self) -> None:
+        scene = "Prop's detail scene"
+        failure = {"schema_version": 1, "issue": "unknown_scene_objects", "error": "Unknown objects in saved scene",
+                   "matching_scenes": [scene], "matching_scenes_with_view_layer": ["Prop's detail scene"]}
+        self.args.objects = ["Prop with spaces"]
+        self.args.support = [["Prop with spaces", "Floor"]]
+        self.args.view_layer = "Geometry layer"
+        self.args.render_views = True
+        self.args.close_up = [21]
+
+        def fail(command, **options):
+            (Path(command[-1]) / "inspection.json").write_text(json.dumps(failure))
+            return subprocess.CompletedProcess(command, 1)
+
+        self.run.side_effect = fail
+        for json_mode in (False, True):
+            with self.subTest(json_mode=json_mode):
+                self.args.json = json_mode
+                self.args.output = str(self.root / f"failed-{json_mode}")
+                with redirect_stdout(io.StringIO()) as stdout:
+                    status = agent_cli.run_agent_command(self.args)
+                self.assertEqual(status, 1)
+                if json_mode:
+                    result = json.loads(stdout.getvalue())
+                    self.assertEqual(result["inspection"]["matching_scenes"], [scene])
+                    self.assertIsNone(result["retry_view_layer"])
+                    argv = result["retry_argv"]
+                else:
+                    argv = shlex.split(stdout.getvalue().split("Retry command\n", 1)[1].splitlines()[0])
+                parser = argparse.ArgumentParser()
+                agent_cli.add_agent_subparser(parser.add_subparsers())
+                retry = parser.parse_args(argv[1:])
+                self.assertEqual(retry.scene, scene)
+                self.assertEqual(retry.view_layer, None if json_mode else self.args.view_layer)
+                self.assertEqual(retry.source, str(self.source))
+                self.assertEqual(retry.objects, self.args.objects)
+                self.assertEqual(retry.support, self.args.support)
+                self.assertEqual(retry.close_up, self.args.close_up)
+                self.assertTrue(retry.render_views)
+                self.assertIsNone(retry.output)
+                failure["matching_scenes_with_view_layer"] = []
 
     def test_fixed_view_plan_and_close_up_are_verified_with_observations(self) -> None:
         plan_path = self.root / "views.json"

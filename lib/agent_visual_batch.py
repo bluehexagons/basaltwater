@@ -10,14 +10,16 @@ from pathlib import Path
 import uuid
 
 from lib.agent_visuals import _directory, _image
-from lib.atomic_io import read_json_file, write_json_atomic
+from lib.atomic_io import read_json_file, write_bytes_atomic, write_json_atomic
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 from lib.visual_compare_viewer import render_batch_viewer
 
 
 MAX_BATCH_BYTES = 128 * 1024 * 1024
+MAX_MANIFEST_BYTES = 1024 * 1024
 CATEGORIES = ("silhouette", "underside", "junction", "detail")
 CAPTURE_FIELDS = {"image_path", "sha256", "width", "height"}
+MISSING = object()
 
 
 def _label(value: object, name: str) -> str:
@@ -50,15 +52,46 @@ def _require_retained_path(path: Path, evidence_root: Path) -> None:
         raise ValueError(f"Review input must remain inside the recipe evidence directory: {path}")
 
 
+def _first_difference(before, after, path: str) -> tuple[str, object, object]:
+    """Locate a differing JSON value, preserving numeric types and missing fields."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        items = ((key, before.get(key, MISSING), after.get(key, MISSING))
+                 for key in sorted(before.keys() | after.keys()))
+    elif isinstance(before, list) and isinstance(after, list):
+        items = ((str(i), before[i] if i < len(before) else MISSING, after[i] if i < len(after) else MISSING)
+                 for i in range(max(len(before), len(after))))
+    else:
+        return path, before, after
+    for key, prior, current in items:
+        if prior is MISSING or current is MISSING or json.dumps(prior, sort_keys=True) != json.dumps(current, sort_keys=True):
+            token = key.replace("~", "~0").replace("/", "~1")
+            return _first_difference(prior, current, f"{path}/{token}")
+    return path, before, after
+
+
+def _observed_values(before, after) -> str:
+    def display(value):
+        if value is MISSING:
+            return "<missing>"
+        rendered = json.dumps(value, sort_keys=True)
+        return rendered if len(rendered) <= 240 else rendered[:239] + "…"
+
+    return f"before {display(before)}, after {display(after)}"
+
+
 def _compatibility(before: dict, after: dict, keys: list[str]) -> list[str]:
     issues = []
     for key in keys:
-        if key not in before or key not in after or before[key] is None or after[key] is None:
-            issues.append(f"Missing observed setting: {key}")
-        elif json.dumps(before[key], sort_keys=True) != json.dumps(after[key], sort_keys=True):
-            issues.append(f"Different observed setting: {key}")
-    if (before["width"], before["height"]) != (after["width"], after["height"]):
-        issues.append("Different image dimensions")
+        prior, current = before.get(key, MISSING), after.get(key, MISSING)
+        if any(value is MISSING or value is None for value in (prior, current)):
+            issues.append(f"Missing observed setting: {key} ({_observed_values(prior, current)})")
+        elif json.dumps(prior, sort_keys=True) != json.dumps(current, sort_keys=True):
+            path, prior, current = _first_difference(prior, current, key)
+            path = json.dumps(path)[1:-1]
+            issues.append(f"Different observed setting: {path} ({_observed_values(prior, current)})")
+    prior, current = [before["width"], before["height"]], [after["width"], after["height"]]
+    if prior != current:
+        issues.append(f"Different image dimensions ({_observed_values(prior, current)})")
     return issues
 
 
@@ -117,7 +150,7 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
         evidence_root = evidence_root.resolve()
         _require_retained_path(path, evidence_root)
     validate_filesystem_path(str(path), must_exist=True)
-    manifest = read_json_file(str(path), max_bytes=1024 * 1024)
+    manifest = read_json_file(str(path), max_bytes=MAX_MANIFEST_BYTES)
     return build_batch(manifest, path.parent, args.output, allow_incompatible=args.allow_incompatible,
                        evidence_root=evidence_root)
 
@@ -125,7 +158,7 @@ def review_batch(args: argparse.Namespace, *, evidence_root: Path | None = None)
 def build_batch(
     manifest: object, base: Path, output: str | None, *, allow_incompatible: bool,
     evidence_root: Path | None = None, required_settings: dict[str, list[str]] | None = None,
-    expected_hashes: dict[Path, str] | None = None, source_runs: dict | None = None,
+    expected_hashes: dict[Path, str] | None = None, source_runs: dict | None = None, retain_manifest: bool = False,
 ) -> dict:
     if not isinstance(manifest, dict) or type(manifest.get("version")) is not int or manifest["version"] != 1:
         raise ValueError("Batch manifest requires version: 1")
@@ -170,9 +203,14 @@ def build_batch(
         if required_settings is not None:
             pair_keys = list(dict.fromkeys([*keys, *required_settings[identity]]))
             pair["compare_keys"] = pair_keys
-            if "baseline_pair" in entry:
-                pair["baseline_pair"] = entry["baseline_pair"]
-                pair["quality_keys"] = entry["quality_keys"]
+        if "baseline_pair" in entry:
+            pair["baseline_pair"] = _label(entry["baseline_pair"], "Baseline pair ID")
+            quality_keys = entry.get("quality_keys", [])
+            pair["quality_keys"] = _keys(quality_keys, "quality_keys") if quality_keys != [] else []
+            if set(pair["quality_keys"]) - set(pair_keys) or CAPTURE_FIELDS.intersection(pair["quality_keys"]):
+                raise ValueError(f"{identity}: quality_keys must name compared project observations")
+        elif "quality_keys" in entry:
+            raise ValueError(f"{identity}: quality_keys requires baseline_pair")
         if set(pair_keys).intersection(vary_keys):
             raise ValueError(f"{identity}: compare_keys and vary_keys must be disjoint")
         if CAPTURE_FIELDS.intersection(vary_keys):
@@ -210,10 +248,11 @@ def build_batch(
         pair["setting_changes"] = _setting_changes(before, after, vary_keys)
         changed_keys = {change["key"] for change in pair["setting_changes"]}
         for key in vary_keys:
+            observed = _observed_values(before.get(key, MISSING), after.get(key, MISSING))
             if before.get(key) is None or after.get(key) is None:
-                pair["issues"].append(f"Missing observed setting: {key}")
+                pair["issues"].append(f"Missing observed setting: {key} ({observed})")
             elif key not in changed_keys:
-                pair["issues"].append(f"Expected a changed observed setting: {key}")
+                pair["issues"].append(f"Expected a changed observed setting: {key} ({observed})")
         if pair["issues"] and not allow_incompatible:
             raise ValueError(f"{identity}: {'; '.join(pair['issues'])}; repair metadata/captures or use "
                              "--allow-incompatible for side-by-side inspection")
@@ -240,6 +279,15 @@ def build_batch(
         pairs.append(pair)
     if unknown := set(frame_ids) - ids:
         raise ValueError("Unknown sequence pair IDs: " + ", ".join(sorted(unknown)))
+    by_id = {pair["id"]: pair for pair in pairs}
+    for pair in pairs:
+        if "baseline_pair" in pair:
+            baseline = by_id.get(pair["baseline_pair"])
+            if baseline is None or "baseline_pair" in baseline:
+                raise ValueError(f"{pair['id']}: baseline_pair must name a different pair without a baseline")
+            baseline_crops = _crops(baseline["crops"])
+            if any(baseline_crops.get(crop["name"]) != crop["rect"] for crop in pair["crops"]):
+                raise ValueError(f"{pair['id']}: each grid crop must use the same name and rectangle in the baseline")
     # Identity binds downloaded review records to the exact images, metadata and crops.
     records = [{**pair, "before": pair["before"]["metadata"], "after": pair["after"]["metadata"]} for pair in pairs]
     result = {"schema_version": 1, "identity_version": 2, "compare_keys": keys, "pairs": records,
@@ -253,10 +301,17 @@ def build_batch(
         result["source_runs"] = source_runs
     result["batch_id"] = batch_identity(result)
     title = _label(manifest.get("title", "Batch visual review"), "Batch title")
+    if retain_manifest:
+        manifest_bytes = (json.dumps(manifest, ensure_ascii=True, separators=(",", ":")) + "\n").encode()
+        if len(manifest_bytes) > MAX_MANIFEST_BYTES:
+            raise ValueError("Expanded review manifest exceeds 1 MiB; split the import plan")
     directory = _directory(output, "batch-" + uuid.uuid4().hex[:12])
     viewer = os.path.join(directory, "index.html")
     with os.fdopen(os.open(viewer, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:
         file.write(render_batch_viewer({**result, "title": title, "pairs": pairs, "images": images}))
     result.update(viewer=viewer, directory=directory, batch_report=os.path.join(directory, "batch.json"))
     write_json_atomic(result["batch_report"], result, mode=0o600)
+    if retain_manifest:
+        result["review_manifest"] = os.path.join(directory, "review.json")
+        write_bytes_atomic(result["review_manifest"], manifest_bytes, mode=0o600)
     return result

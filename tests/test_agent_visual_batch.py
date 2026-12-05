@@ -106,7 +106,7 @@ class BatchReviewTests(unittest.TestCase):
         self.assertFalse(output.exists())
         status, result = self.cli("compare-runs", before, other, "--output", output, "--allow-incompatible")
         self.assertEqual(status, 0, result)
-        self.assertEqual(result["pairs"][1]["issues"], ["Different observed setting: contrast"])
+        self.assertEqual(result["pairs"][1]["issues"], ["Different observed setting: contrast (before 1, after 1.0)"])
 
         (after.parent / "variant.png").write_bytes(png_bytes(5, 4))
         output = self.root / "stale"
@@ -189,6 +189,92 @@ class BatchReviewTests(unittest.TestCase):
                 self.assertEqual(result["batch_report"], review["batch_report"])
                 self.assertEqual(result["choices"], [{"id": "rear-high", "crops": ["attachment"]}])
 
+    def capture_import(self):
+        plan, mapping = self.root / "plan.json", self.root / "mapping.json"
+        for side in ("before", "after"):
+            (self.root / side).mkdir()
+        mapping.write_text(json.dumps({
+            "version": 1, "compare_keys": ["frame", "graphics", "renderer"],
+            "settings": {"frame": "/result/frame", "graphics": "/result/graphics", "renderer": "/result/gpu/0/device~1name"},
+        }))
+        plan.write_text(json.dumps({
+            "version": 1, "before_dir": "before", "after_dir": "after",
+            "shared_crops": [{"name": "seam", "rect": [1, 2, 640, 320]}],
+            "pairs": [
+                {"id": "max", "image": "max.png", "variant": "Max", "crop_refs": ["seam"]},
+                {"id": "low", "before": "low.png", "after": {"image": "low.png", "sidecar": "sidecar.json"},
+                 "variant": "Low", "crop_refs": ["seam"], "baseline_pair": "max"},
+            ],
+        }))
+        for side, level, color in (
+            ("before", "max", (255, 0, 0, 255)), ("after", "max", (0, 255, 0, 255)),
+            ("before", "low", (0, 0, 255, 255)), ("after", "low", (255, 255, 0, 255)),
+        ):
+            root = self.root / side
+            (root / f"{level}.png").write_bytes(png_bytes(768, 432, color))
+            filename = "sidecar.json" if (side, level) == ("after", "low") else f"{level}.png.capture.json"
+            (root / filename).write_text(json.dumps({
+                "result": {"frame": 180, "graphics": {"profiles": [{"texture/size": 256 if level == "low" else 2048}]},
+                           "gpu": [{"device/name": "Test GPU"}]},
+            }))
+        return plan, mapping
+
+    def test_import_normalizes_sidecars_and_rejects_nested_drift_before_output(self) -> None:
+        plan, mapping = self.capture_import()
+        output = self.root / "imported"
+        status, result = self.cli("import-captures", plan, "--mapping", mapping, "--output", output)
+        self.assertEqual(status, 0, result)
+        self.assertEqual(result["pairs"][1]["before"]["renderer"], "Test GPU")
+        self.assertEqual(result["pairs"][1]["baseline_pair"], "max")
+        self.assertIn(result["review_manifest"], [item["path"] for item in result["artifacts"]])
+        status, rebuilt = self.cli("batch", result["review_manifest"], "--output", self.root / "rebuilt")
+        self.assertEqual(status, 0, rebuilt)
+        self.assertEqual(rebuilt["batch_id"], result["batch_id"])
+        sidecar = self.root / "after" / "sidecar.json"
+        data = json.loads(sidecar.read_text())
+        data["result"]["graphics"]["profiles"][0]["texture/size"] = 512
+        sidecar.write_text(json.dumps(data))
+        output = self.root / "rejected"
+        status, failure = self.cli("import-captures", plan, "--mapping", mapping, "--output", output)
+        self.assertEqual(status, 2, failure)
+        self.assertIn("low: Different observed setting: graphics/profiles/0/texture~1size (before 256, after 512)", failure["error"])
+        self.assertFalse(output.exists())
+
+        del data["result"]["gpu"]
+        sidecar.write_text(json.dumps(data))
+        status, failure = self.cli("import-captures", plan, "--mapping", mapping, "--output", output)
+        self.assertEqual(status, 2, failure)
+        self.assertIn("no value at /result/gpu/0/device~1name", failure["error"])
+        self.assertFalse(output.exists())
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow is required to export a contact sheet")
+    def test_large_quality_grid_keeps_four_crops_in_revision_and_quality_order(self) -> None:
+        from PIL import Image
+
+        plan, mapping = self.capture_import()
+        status, gallery = self.cli("import-captures", plan, "--mapping", mapping, "--output", self.root / "imported")
+        self.assertEqual(status, 0, gallery)
+        status, result = self.cli("contact-sheet", gallery["viewer"], "--list")
+        self.assertEqual(status, 0, result)
+        self.assertEqual(result["choices"][1], {"id": "low", "baseline_pair": "max", "crops": ["seam"]})
+        output = self.root / "sheet"
+        for options, error in (
+            (("--quality-grid", "--crop", "max", "seam"), "linked baseline"),
+            (("--pair", "low", "--tile-size", "2049", "360"), "64–2048"),
+        ):
+            status, result = self.cli("contact-sheet", gallery["viewer"], *options, "--output", output)
+            self.assertEqual(status, 2, result)
+            self.assertIn(error, result["error"])
+            self.assertFalse(output.exists())
+        status, result = self.cli("contact-sheet", gallery["viewer"], "--quality-grid", "--crop", "low", "seam",
+                                  "--tile-size", "640", "360", "--output", output)
+        self.assertEqual(status, 0, result)
+        self.assertEqual([(r["pair_id"], r["quality_role"]) for r in result["rows"]], [("max", "baseline"), ("low", "variant")])
+        with Image.open(result["contact_sheet"]) as image:
+            self.assertEqual(image.size, (1316, 744))
+            self.assertEqual([image.getpixel(point) for point in ((100, 80), (750, 80), (100, 434), (750, 434))],
+                             [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)])
+
     def test_gallery_records_hashes_observations_crops_and_missing_coverage(self) -> None:
         result = self.review()
         self.assertEqual(result["missing_categories"], ["detail", "junction", "underside"])
@@ -241,7 +327,7 @@ class BatchReviewTests(unittest.TestCase):
         del after["quality"]
         self.args.allow_incompatible = True
         result = self.review()
-        self.assertEqual(result["pairs"][0]["issues"], ["Missing observed setting: quality"])
+        self.assertEqual(result["pairs"][0]["issues"], ["Missing observed setting: quality (before 1, after <missing>)"])
         self.assertEqual(result["visual_correctness"], "unverified")
 
     def test_invalid_manifest_and_crops_do_not_create_output(self) -> None:

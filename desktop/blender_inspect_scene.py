@@ -422,6 +422,31 @@ def select_scene(bpy, request: dict) -> dict | None:
                              f"Available scenes{suffix}: {available[:32]}"}
         bpy.context.window.scene = scene
     scene = bpy.context.scene
+    names = set(request["objects"])
+    names.update(name for pair in request["intersections"] + request["supports"] for name in pair)
+    missing = names - set(scene.objects.keys())
+    if missing:
+        locations = {name: [] for name in sorted(missing)}
+        matches, matches_with_layer = [], []
+        for other in bpy.data.scenes:
+            if other != scene:
+                other_names = set(other.objects.keys())
+                for name in missing.intersection(other_names):
+                    locations[name].append(other.name)
+                if names <= other_names:
+                    matches.append(other.name)
+                    if request.get("view_layer") and request["view_layer"] in other.view_layers:
+                        matches_with_layer.append(other.name)
+        listed = {name: sorted(scenes)[:32] for name, scenes in locations.items()}
+        details = ", ".join(f"{name!r} (other scenes: {scenes[:8]}{' …' if len(scenes) > 8 else ''})"
+                            for name, scenes in list(listed.items())[:8])
+        if len(listed) > 8:
+            details += f", and {len(listed) - 8} more (see inspection.json)"
+        return {"issue": "unknown_scene_objects", "active_scene": scene.name, "saved_active_scene": active.name,
+                "missing_objects": listed, "matching_scenes": sorted(matches)[:32],
+                "matching_scenes_with_view_layer": sorted(matches_with_layer)[:32],
+                "output_truncated": len(matches) > 32 or any(len(scenes) > 32 for scenes in locations.values()),
+                "error": f"Unknown objects in active scene {scene.name!r}: {details}"}
     if (name := request.get("view_layer")) is not None:
         layer = scene.view_layers.get(name)
         if layer is None:
@@ -431,23 +456,6 @@ def select_scene(bpy, request: dict) -> dict | None:
                     "error": f"Unknown view layer {name!r} in scene {scene.name!r}. "
                              f"Available layers (up to 32): {available[:32]}"}
         bpy.context.window.view_layer = layer
-    names = set(request["objects"])
-    names.update(name for pair in request["intersections"] + request["supports"] for name in pair)
-    missing = names - set(scene.objects.keys())
-    if missing:
-        locations = {name: [] for name in sorted(missing)}
-        for other in bpy.data.scenes:
-            if other != scene:
-                for name in missing.intersection(other.objects.keys()):
-                    locations[name].append(other.name)
-        listed = {name: sorted(scenes)[:32] for name, scenes in locations.items()}
-        details = ", ".join(f"{name!r} (other scenes: {scenes[:8]}{' …' if len(scenes) > 8 else ''})"
-                            for name, scenes in list(listed.items())[:8])
-        if len(listed) > 8:
-            details += f", and {len(listed) - 8} more (see inspection.json)"
-        return {"issue": "unknown_scene_objects", "active_scene": scene.name, "saved_active_scene": active.name,
-                "missing_objects": listed, "output_truncated": any(len(scenes) > 32 for scenes in locations.values()),
-                "error": f"Unknown objects in active scene {scene.name!r}: {details}"}
     return None
 
 

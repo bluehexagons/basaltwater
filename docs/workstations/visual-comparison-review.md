@@ -134,6 +134,9 @@ Missing or different comparison settings and image dimensions refuse the batch
 before output creation. `--allow-incompatible` explicitly retains these pairs
 for side-by-side inspection with a warning, disabling overlay and differences.
 It does not establish a controlled comparison or repair missing evidence.
+The error names the pair and reports both values. For nested observations it
+identifies the first differing field or array index within each comparison key,
+such as `graphics/textures/resolution (before 1024, after 256)`.
 
 The gallery reuses synchronized zoom/scroll, overlays and pixel differences.
 Named crops frame a shared `[x, y, width, height]` rectangle in capture pixels
@@ -195,6 +198,76 @@ the key lists. Add any setting that must remain fixed to `compare_keys`.
 `batch.json` and the downloaded inspection record retain the change list and
 variant labels. The `before_json` and `after_json` strings preserve values such
 as `1.0` or large integer IDs through browser serialization.
+
+### Import existing captures with sidecars
+
+Use `visuals import-captures` when you already have before and after PNGs and
+JSON sidecars. Keep the mapping with the project and write a pairing plan for
+each pass. No declared recipe or new capture is required.
+
+`mapping.json` maps up to 64 named observations to JSON Pointers. For
+example, `/result/frame` selects `frame` inside `result`, and a pointer
+can use a zero-based index to select an array item.
+Choose the mapped keys to compare strictly. Map applied graphics values and
+stable renderer identity fields. Renderer timings and counters can vary
+between otherwise compatible captures.
+
+```json
+{
+  "version": 1,
+  "sidecar_suffix": ".capture.json",
+  "settings": {
+    "frame": "/result/frame",
+    "graphics": "/result/graphics",
+    "renderer": "/result/renderer/device",
+    "modelQuality": "/result/graphics/modelQuality"
+  },
+  "compare_keys": ["frame", "graphics", "renderer", "modelQuality"]
+}
+```
+
+Use `image` in `pairs.json` for a filename shared by both revisions. For
+different filenames, give `before` and `after` as image paths or as objects
+with `image` and an explicit `sidecar` path. Each path is relative to its side's
+directory, and the side directories are relative to the plan file. Omitted
+side directories default to the plan's directory. Absolute paths also work.
+By default, `view.png` uses `view.png.capture.json`. Each mapped pointer must
+exist in each sidecar.
+
+```json
+{
+  "version": 1,
+  "before_dir": "before",
+  "after_dir": "after",
+  "expected_categories": [],
+  "shared_crops": [{"name": "Trim seam", "rect": [120, 80, 540, 240]}],
+  "pairs": [
+    {"id": "max", "image": "max.png", "variant": "Max", "crop_refs": ["Trim seam"]},
+    {
+      "id": "low", "image": "low.png", "variant": "Low", "crop_refs": ["Trim seam"],
+      "baseline_pair": "max", "quality_keys": ["modelQuality"]
+    }
+  ]
+}
+```
+
+The plan accepts the batch's labels, groups, crops, sequence and `vary_keys`.
+`baseline_pair` links a quality variant to another pair in the same plan or
+batch. Both rows compare the same quality level across revisions. Each named
+crop on the variant must use the same name and rectangle on the baseline.
+Optional `quality_keys` select compared observations to display on the grid.
+
+```bash
+basaltw agent visuals import-captures pairs.json --mapping mapping.json --output review --json
+```
+
+The result's `review_manifest` is a standard batch manifest with absolute
+paths to the source PNGs. Pass it to `visuals batch` to rebuild the gallery,
+or open `viewer` and pass `batch_report` to `contact-sheet`. Import uses the
+same strict compatibility checks as a regular batch. It retains evidence
+with incompatible observations only when `--allow-incompatible` is given.
+The mapping is bounded to 64 KiB. The plan, each sidecar and the expanded
+manifest are each bounded to 1 MiB.
 
 ### Review transition sequences
 
@@ -285,13 +358,23 @@ basaltw agent visuals contact-sheet run-comparison/batch.json \
 ```
 
 Repeat `--pair ID` for full captures or `--crop ID NAME` for named crops, in the
-desired order. Select 1–12 rows. The command verifies the batch identity and
+desired order. Make 1–12 selections. The command verifies the batch identity and
 the recorded SHA-256 of each selected still PNG at the path in the batch
-report. It applies crops in source pixels and fits each tile within
-360 × 200 pixels without enlarging it. The `contact_sheet` result points to a
-standalone PNG with before and after columns. Rows with compatibility issues
-are labeled. Use the original gallery for full-resolution inspection and
-measurements.
+report. It applies crops in source pixels and fits each tile within 360 × 200
+pixels without enlarging it. Use `--tile-size WIDTH HEIGHT` for fine detail,
+with 64–2048 pixels per side and a 32-megapixel limit for the finished sheet.
+The `contact_sheet` result points to a standalone PNG with before and after
+columns. Rows with compatibility issues are labeled.
+
+Use `--quality-grid` with a variant pair that has a linked baseline, either
+from `compare-runs` or from a batch with `baseline_pair`. It puts the baseline
+above the variant and uses the requested crop for all four captures. The
+`--list` output shows the available baseline links.
+
+```bash
+basaltw agent visuals contact-sheet review/index.html --quality-grid \
+  --crop low 'Trim seam' --tile-size 960 540 --output seam-review --json
+```
 
 Generate these artifacts with Basaltwater's Linux CLI, including from WSL when
 the retained paths are available there. The HTML and PNG outputs can be opened

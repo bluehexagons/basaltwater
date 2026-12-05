@@ -6,6 +6,7 @@ import argparse
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import shlex
 import shutil
 import stat
 import subprocess
@@ -192,6 +193,10 @@ def run_blender_command(args: argparse.Namespace) -> int:
         print("UI and GPU readiness remain unverified")
     else:
         print(f"Error: {result['error']}")
+        if result.get("retry_argv"):
+            if args.view_layer and result["retry_view_layer"] is None:
+                print(f"{result['retry_scene']!r} has no layer named {args.view_layer!r}. The retry uses its default view layer.")
+            print(f"Retry command\n  {shlex.join(result['retry_argv'])}")
         if "directory" in result:
             print(f"Evidence: {result['directory']}")
     return exit_status(result)
