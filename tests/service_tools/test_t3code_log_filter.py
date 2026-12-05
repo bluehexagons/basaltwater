@@ -100,10 +100,15 @@ class T3CodeLogFilterTests(unittest.TestCase):
             b"\x1b[36mToken\x1b[0m: fixture-secret\n"
             b"Authorization=Basic fixture-secret\n"
             b"Cookie=session=fixture-secret; refresh=fixture-refresh\n"
+            b"App link: t3code://pair?pairingUrl="
+            b"https%3A%2F%2Fexample.test%2Fpair%23token%3Dfixture-app-secret\n"
+            b"T3 Code server is ready.\n"
         )
         output = io.BytesIO()
         log_filter.filter_stream(io.BytesIO(source), output)
         self.assertNotIn(b"fixture-", output.getvalue())
+        self.assertNotIn(b"t3code://pair", output.getvalue())
+        self.assertIn(b"App link: [redacted]\nT3 Code server is ready.\n", output.getvalue())
         with tempfile.TemporaryDirectory() as temporary:
             log_path = Path(temporary) / "boot-service.log"
             log_path.write_bytes(source)

@@ -41,7 +41,8 @@ _SENSITIVE_FIELD = re.compile(
     r"(?P<value>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\[redacted\]|[^\s,;}\]]+)"
 )
 _PLAIN_SECRET_LABEL = re.compile(
-    r"(?i)(?P<prefix>\b(?:access\s+token|authorization|cookie|credential|"
+    # Foreground T3 serves a pairing URL and wraps it in an app link.
+    r"(?i)(?P<prefix>\b(?:access\s+token|app\s+link|authorization|cookie|credential|"
     r"pairing\s+url|pairurl|password|refresh\s+token|token)\s*[:=]\s*).*$"
 )
 _BEARER_TOKEN = re.compile(r"(?i)(\bbearer\s+)\S+")
