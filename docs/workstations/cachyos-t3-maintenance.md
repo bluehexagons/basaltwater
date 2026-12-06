@@ -212,19 +212,26 @@ basaltw setup agent_cachyos localhost --web-interface t3code --codex
 
 Keep your selected host, port, and workspace options when rerunning. Each T3
 setup stages `t3@latest` in a separate release directory, checks its CLI and
-native terminal dependency, then validates the unit while the old service keeps
-running. After all steps, saved state and notifications finish, an independent
-user worker switches the CLI link and unit, starts the new runtime, and checks
-HTTP readiness. Inspect its printed unit/journal; queue acceptance does not mean
-activation succeeded. This ordering preserves local and remote T3 terminals
-through setup's package-review and sudo prompts.
+native terminal dependency, and checks whether it can open an existing isolated
+V2 web database. The old service keeps running through these checks and unit
+validation. After all steps, saved state and notifications finish, an independent
+user worker rechecks the database, switches the CLI link and unit, starts the new
+runtime, and checks HTTP readiness. Inspect the printed worker unit and its
+journal for the activation result. This ordering preserves local and remote T3
+terminals through setup's package-review and sudo prompts.
 Even an unchanged T3 version is rebuilt and restarted so a Node upgrade does
 not leave an incompatible native addon. Do not use `npm install --prefix` on
 the managed root; it bypasses staging and can replace the stable CLI link.
 
-Installation/validation failures leave the old service untouched. Activation
-failures restore the previous runtime, unit permissions, and enabled/running
-state. An interrupted activation leaves private recovery snapshots in
+Installation and validation failures before activation leave the old service
+as it was. Activation failures restore the previous runtime and unit permissions.
+Before returning an isolated web service to its previous enabled or running
+state, recovery checks the database with the previous runtime after stopping
+the candidate. If that check fails, the unit stays disabled and the staged
+release and application data remain available. Inspect the completion and
+service journals, then rerun setup with a compatible stable runtime.
+
+An interrupted activation leaves private recovery snapshots in
 `~/.local/share/basaltwater/cachyos-t3/.activation`; the next successfully staged
 setup retries recovery in its completion worker. If recovery is incomplete, retain that directory
 and both runtimes while resolving the reported service error. Changes or
@@ -238,7 +245,7 @@ setup after resolving the reload error; its completion worker recovers before
 activating web mode or switching to desktop mode. Keep `.activation` intact, and do not recreate
 the removed unit manually.
 
-Rollback covers runtime and service configuration, **not T3 database migrations**.
+Application data retains any migrations that finished during startup.
 Back up application data before updates that may change its schema. Successful
 updates retain the current and previous managed release, prune older marked
 releases, and leave legacy npm files and unmarked directories alone. New files

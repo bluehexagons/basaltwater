@@ -39,6 +39,9 @@ COMPLETION_LOCK_FD_ENV = "BASALTW_CACHYOS_COMPLETION_LOCK_FD"
 _T3_READINESS_TIMEOUT = 30 * 60
 _T3_READINESS_PROGRESS_INTERVAL = 30
 _T3_READINESS_STABLE_CHECKS = 3
+# The standalone runtime's read-only migration check also requires a launcher protocol.
+_T3_PREFLIGHT_PROTOCOL = 4
+_T3_PREFLIGHT_TIMEOUT = 180
 
 
 def _desktop_data_paths(home: Path) -> tuple[Path, Path, Path]:
@@ -338,6 +341,47 @@ def _check_runtime(prefix: Path, home: Path) -> str:
     return version
 
 
+def _web_database_issue(binary: Path, prefix: Path, home: Path) -> str | None:
+    """Check an existing isolated V2 database with the runtime that would open it."""
+    data = prefix / "data"
+    userdata = data / "userdata"
+    database = userdata / "statev2.sqlite"
+    unavailable = "T3 could not confirm compatibility with the existing web database"
+    try:
+        for path in (data, userdata, database):
+            info = path.lstat()
+            expected_type = stat.S_ISREG if path == database else stat.S_ISDIR
+            if not expected_type(info.st_mode) or info.st_uid != os.getuid():
+                return "T3 web database must use owned directories and a regular database file"
+    except FileNotFoundError:
+        return None  # Fresh installs have no migration history to check.
+    except OSError:
+        return unavailable
+    try:
+        result = _user_run([
+            str(binary), "__service-preflight", "--database-path", str(database),
+            "--launcher-protocol", str(_T3_PREFLIGHT_PROTOCOL),
+        ], home, capture_output=True, check=False, timeout=_T3_PREFLIGHT_TIMEOUT)
+        payload = json.loads(result.stdout) if result.returncode == 0 and result.stdout else None
+    except (OSError, ValueError):
+        return unavailable
+    if not isinstance(payload, dict) or not is_t3_service_version(payload.get("version")):
+        return unavailable
+    if payload.get("status") == "blocked":
+        # Upstream diagnostics can include database contents. Keep them private.
+        return "T3 preflight refused the existing web database"
+    protocol = payload.get("launcherProtocol")
+    if payload.get("status") == "ready" and type(protocol) is int and protocol == _T3_PREFLIGHT_PROTOCOL:
+        return None
+    return unavailable
+
+
+def _check_web_database(candidate: Path, prefix: Path, home: Path) -> None:
+    issue = _web_database_issue(candidate / "bin/t3", prefix, home)
+    if issue:
+        raise RuntimeError(issue)
+
+
 def _wait_for_ui(url: str) -> None:
     """Allow migrations to finish and require one stable service invocation."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -548,7 +592,7 @@ def complete_setup(
         if mode == "desktop":
             if restart_desktop is None:
                 raise ValueError("T3 desktop completion requires a relaunch handler")
-            _recover_activation(prefix, unit, start_previous=False)
+            _recover_activation(prefix, unit, home=home, start_previous=False)
             if unit.exists():
                 run(["systemctl", "--user", "disable", "--now", T3_SERVICE])
                 active = run(["systemctl", "--user", "is-active", T3_SERVICE], capture_output=True, check=False)
@@ -575,9 +619,10 @@ def complete_setup(
                     or not record["content"].startswith(_MARKER + "\n")):
                 raise ValueError("Unsafe staged T3 web runtime")
             _check_binary(candidate / "bin/t3", candidate)
-            _recover_activation(prefix, unit)
+            _check_web_database(candidate, prefix, home)
+            _recover_activation(prefix, unit, home=home)
             previous = (prefix / "bin/t3").resolve()
-            _activate(prefix, unit, candidate, record["content"], record["url"])
+            _activate(prefix, unit, candidate, record["content"], record["url"], home=home)
             desktop.disable_autostart(home)
             (prefix / "desktop-mode").unlink(missing_ok=True)
             keep = {candidate}
@@ -629,7 +674,7 @@ def _activation_state(transaction: Path) -> dict[str, bool | int] | None:
     return state
 
 
-def _recover_activation(prefix: Path, unit: Path, *, start_previous: bool = True) -> None:
+def _recover_activation(prefix: Path, unit: Path, *, home: Path, start_previous: bool = True) -> None:
     transaction = prefix / ".activation"
     state = _activation_state(transaction)
     if not transaction.exists():
@@ -640,9 +685,10 @@ def _recover_activation(prefix: Path, unit: Path, *, start_previous: bool = True
         return
     proposed = transaction / T3_SERVICE
     previous = transaction / "previous-unit"
+    previous_content = previous.read_text() if state["had_unit"] else ""
     allowed_units = [proposed.read_text()]
     if state["had_unit"]:
-        allowed_units.append(previous.read_text())
+        allowed_units.append(previous_content)
     unit_present = unit.exists() or unit.is_symlink()
     if state["had_unit"] and not unit_present:
         raise ValueError("T3 unit was removed outside setup; preserve and inspect .activation before retrying")
@@ -661,24 +707,51 @@ def _recover_activation(prefix: Path, unit: Path, *, start_previous: bool = True
     stopped = run(["systemctl", "--user", "stop", T3_SERVICE], check=False)
     if stopped.returncode not in (0, 5):
         raise RuntimeError("Cannot stop T3 for recovery; runtime snapshots retained in .activation")
-    if not state["was_enabled"] and unit.exists():
+    issue = None
+    previous_binary = transaction / "previous-t3"
+    if "--base-dir" in previous_content and (state["was_enabled"] or (state["was_active"] and start_previous)):
+        # Snapshot links are relative to the live CLI directory. Confirm that
+        # this is also the executable used by the saved service unit.
+        runtime = None
+        if previous_binary.is_symlink():
+            runtime = Path(os.path.normpath(binary.parent / os.readlink(previous_binary)))
+        if runtime is not None and any(
+            line.startswith("ExecStart=") and f"{_unit_exec_arg(str(runtime))} serve " in line
+            for line in previous_content.splitlines()
+        ):
+            _check_binary(runtime, prefix)
+            issue = _web_database_issue(runtime, prefix, home)
+        else:
+            issue = "T3 could not identify the previous web runtime for database preflight"
+    if (issue or not state["was_enabled"]) and unit.exists():
         run(["systemctl", "--user", "disable", T3_SERVICE])
+        if issue:
+            enabled = run(["systemctl", "--user", "is-enabled", T3_SERVICE], capture_output=True, check=False)
+            if enabled.returncode != 1 or enabled.stdout.strip() != "disabled":
+                raise RuntimeError("Cannot verify that T3 is disabled for recovery. Runtime snapshots retained in .activation")
     if state["had_binary"]:
-        _copy_entry(transaction / "previous-t3", binary)
+        _copy_entry(previous_binary, binary)
     else:
         binary.unlink(missing_ok=True)
     if state["had_unit"]:
-        write_text_atomic(str(unit), previous.read_text(), mode=state["unit_mode"])
+        write_text_atomic(str(unit), previous_content, mode=state["unit_mode"])
     else:
         unit.unlink(missing_ok=True)
     run(["systemctl", "--user", "daemon-reload"])
-    if state["was_active"] and start_previous:
-        run(["systemctl", "--user", "start", T3_SERVICE])
+    if not issue:
+        if state["was_enabled"] and start_previous:
+            run(["systemctl", "--user", "enable", T3_SERVICE])
+        if state["was_active"] and start_previous:
+            run(["systemctl", "--user", "start", T3_SERVICE])
     shutil.rmtree(transaction)
-    print("  Restored the previous T3 runtime and unit. Application data was not rolled back.")
+    if issue:
+        print(f"  {issue}. Restored the previous T3 runtime and unit with the service disabled. "
+              "Use a compatible T3 release to resume web service.", flush=True)
+    else:
+        print("  Restored the previous T3 runtime and unit. Application data was not rolled back.")
 
 
-def _activate(prefix: Path, unit: Path, candidate: Path, content: str, url: str) -> None:
+def _activate(prefix: Path, unit: Path, candidate: Path, content: str, url: str, *, home: Path) -> None:
     binary = prefix / "bin/t3"
     transaction = prefix / ".activation"
     transaction.mkdir(mode=0o700)
@@ -702,6 +775,9 @@ def _activate(prefix: Path, unit: Path, candidate: Path, content: str, url: str)
         })
         if had_unit or was_active:
             run(["systemctl", "--user", "stop", T3_SERVICE])
+        # The outgoing service may have written migrations after staging or
+        # after the completion worker's first check.
+        _check_web_database(candidate, prefix, home)
         link = transaction / "next-t3"
         link.symlink_to(os.path.relpath(candidate / "bin/t3", binary.parent))
         _copy_entry(link, binary)
@@ -713,7 +789,7 @@ def _activate(prefix: Path, unit: Path, candidate: Path, content: str, url: str)
         write_text_atomic(str(transaction / "committed"), "UI check passed\n")
     except BaseException:
         try:
-            _recover_activation(prefix, unit)
+            _recover_activation(prefix, unit, home=home)
         except Exception as exc:
             raise RuntimeError("T3 recovery is incomplete; snapshots and runtimes retained in "
                                f"{transaction}. Resolve the service error and rerun setup to retry recovery.") from exc
@@ -748,6 +824,7 @@ def _install_locked(config: SetupConfig, home: Path, prefix: Path, unit: Path) -
         host = config.web_interface_host or "127.0.0.1"
         data = prefix / "data"
         _directory(data)
+        _check_web_database(candidate, prefix, home)
         service_arguments = (
             "serve",
             "--host",

@@ -528,6 +528,98 @@ class T3InstallTests(unittest.TestCase):
                 self.assertFalse(any("stop" in cmd for _, cmd in self.events))
                 self.assertEqual(list((self.prefix / "releases").iterdir()), [])
 
+    def test_web_database_preflight_can_reject_staging_or_completion_without_stopping_service(self):
+        t3.install(self.config)
+        target = self.binary.resolve()
+        content = self.unit.read_text()
+        database = self.prefix / "data/userdata/statev2.sqlite"
+        database.parent.mkdir()
+        database.write_text("migration history")
+        response = {"status": "blocked", "version": "0.1.14", "reason": "private fixture"}
+
+        def command(argv, home, **kwargs):
+            if argv[1:2] != ["__service-preflight"]:
+                return self.user_command(argv, home, **kwargs)
+            self.events.append(("user", argv))
+            self.assertEqual(argv[2:], ["--database-path", str(database), "--launcher-protocol", "4"])
+            self.assertTrue(Path(argv[0]).is_relative_to(self.prefix / "releases"))
+            self.assertTrue(kwargs["capture_output"])
+            return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+        self.user_run.side_effect = command
+        self.ui.reset_mock()
+        self.events.clear()
+        with self.assertRaisesRegex(RuntimeError, "^T3 preflight refused the existing web database$"):
+            self.stage_install(self.config)
+        self.assertFalse((self.prefix / "pending-completion.json").exists())
+
+        response = {"status": "ready", "version": "0.1.14", "launcherProtocol": 4}
+        self.stage_install(self.config)
+        response["launcherProtocol"] = 3
+        with self.assertRaisesRegex(RuntimeError, "could not confirm compatibility"):
+            t3.complete_setup(self.home, "web", self.config._cachyos_t3_completion_request)
+
+        self.assertEqual(self.binary.resolve(), target)
+        self.assertEqual(self.unit.read_text(), content)
+        self.assertTrue(self.active)
+        self.assertTrue(self.enabled)
+        self.assertTrue((self.prefix / "pending-completion.json").exists())
+        self.assertEqual(database.read_text(), "migration history")
+        self.assertFalse(any("stop" in cmd for _, cmd in self.events))
+        self.ui.assert_not_called()
+
+    def test_web_rollback_checks_previous_runtime_against_database_after_candidate_stops(self):
+        t3.install(self.config)
+        previous_cli = Path(os.path.normpath(self.binary.parent / os.readlink(self.binary)))
+        content = self.unit.read_text()
+        database = self.prefix / "data/userdata/statev2.sqlite"
+        database.parent.mkdir()
+        database.write_text("119")
+
+        def command(argv, home, **kwargs):
+            if argv[1:2] != ["__service-preflight"]:
+                return self.user_command(argv, home, **kwargs)
+            self.events.append(("user", argv))
+            old = Path(argv[0]) == previous_cli
+            response = {"status": "ready", "version": "0.1.13" if old else "0.1.14", "launcherProtocol": 4}
+            if old:
+                self.assertFalse(self.active, "Candidate must stop before checking the previous runtime")
+                if database.read_text() == "130":
+                    response = {"status": "blocked", "version": "0.1.13", "reason": "private fixture"}
+            return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
+
+        self.user_run.side_effect = command
+        for migrated in (False, True):
+            def fail_startup(_url):
+                if migrated:
+                    database.write_text("130")
+                raise RuntimeError("startup failure")
+
+            self.ui.side_effect = fail_startup
+            self.events.clear()
+            with self.subTest(migrated=migrated), patch("sys.stdout", new_callable=io.StringIO) as output:
+                with self.assertRaisesRegex(RuntimeError, "startup failure"):
+                    t3.install(self.config)
+                self.assertNotIn("private fixture", output.getvalue())
+                self.assertEqual(self.active, not migrated)
+                self.assertEqual(self.enabled, not migrated)
+                self.assertEqual(sum("start" in cmd for _, cmd in self.events), 1 if migrated else 2)
+                self.assertEqual(self.binary.resolve(), previous_cli.resolve())
+                self.assertEqual(self.unit.read_text(), content)
+                self.assertFalse((self.prefix / ".activation").exists())
+                pending = t3._pending_completion(self.prefix)
+                self.assertTrue(Path(pending["candidate"]).exists())
+                if migrated:
+                    self.assertIn("with the service disabled", output.getvalue())
+                    self.assertEqual(database.read_text(), "130")
+
+        self.ui.side_effect = None
+        self.assertTrue(t3.complete_setup(self.home, "web", self.config._cachyos_t3_completion_request))
+        self.assertTrue(self.active)
+        self.assertTrue(self.enabled)
+        self.assertEqual(database.read_text(), "130")
+        self.assertFalse((self.prefix / "pending-completion.json").exists())
+
     def test_startup_failure_restores_legacy_runtime_unit_mode_and_service(self):
         target, content = self.legacy()
         self.ui.side_effect = RuntimeError("UI fixture failure")
