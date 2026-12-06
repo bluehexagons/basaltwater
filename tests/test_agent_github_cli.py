@@ -85,12 +85,24 @@ class TestGitHubCliSetup(unittest.TestCase):
 
     def test_only_compares_package_versions_on_t3_hosts(self) -> None:
         self.config.web_interfaces = []
-        with patch("common.agent_steps.shutil.which", return_value="/usr/bin/gh"):
-            install_github_cli(self.config)
+        install_github_cli(self.config)
 
-        self.gh_path.assert_not_called()
+        self.gh_path.assert_called_once_with(self.config, "gh")
         self.run.assert_not_called()
         self.install_run.assert_not_called()
+
+    def test_standalone_install_ignores_cli_private_to_setup_user(self) -> None:
+        self.config.web_interfaces = []
+        self.gh_path.return_value = None
+        self.version = None
+        with (
+            patch("common.agent_steps.shutil.which", return_value="/root/.local/bin/gh"),
+            patch("lib.remote_utils.is_package_installed", side_effect=[False, True]),
+        ):
+            install_github_cli(self.config)
+
+        self.gh_path.assert_called_once_with(self.config, "gh")
+        self.install_run.assert_called_once_with(self.install, check=False)
 
     def test_dry_run_does_not_inspect_target_user_or_change_apt(self) -> None:
         self.dry_run.return_value = True

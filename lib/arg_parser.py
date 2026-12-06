@@ -957,6 +957,11 @@ def add_setup_arguments(
     parser.add_argument("--publishing-tool", dest="publishing_tools", action="append", choices=PUBLISHING_TOOLS,
                         help="Install a Debian VM publishing tool independently of Godot; repeat for butler and steamcmd")
 
+    parser.add_argument("--gh", dest="agent_tools", action="append_const", const="gh",
+                        help="Install GitHub CLI")
+    parser.add_argument("--no-gh", dest="no_agent_tools", action="append_const", const="gh",
+                        help="Clear the default or saved GitHub CLI selection")
+
     # Agent profiles default only to GitHub CLI; providers are explicit.
     parser.add_argument("--codex", dest="agent_tools", action="append_const", const="codex",
                         help="Install Codex CLI; combine with --claude and --opencode as needed")
@@ -981,7 +986,8 @@ def add_setup_arguments(
         allowed_values=AGENT_TOOLS,
         metavar="TOOL",
         help=(
-            "Install comma-separated agent tools; repeat as needed. Agent setups "
+            "Install comma-separated agent tools; repeat as needed. The legacy gh value "
+            "is equivalent to --gh. Agent setups "
             "require --codex, --claude, or --opencode; no provider is selected by default"
         ),
     )

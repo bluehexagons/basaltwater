@@ -19,6 +19,7 @@
 | `--godot` | Install the newest stable verified Godot Engine release for graphical or headless use |
 | `--godot-bundle BUNDLE` | Add `web` or `publishing`; repeatable and automatically enables `--godot` |
 | `--publishing-tool TOOL` | Independently install `butler` or `steamcmd` on Debian for a non-root user; repeatable, no Godot requirement; SteamCMD requires x86_64 |
+| `--gh` / `--no-gh` | Select GitHub CLI independently of coding tools, or clear the selection without uninstalling it. Existing `--agent-tool gh` and `--no-agent-tool gh` commands still work. |
 | `--gaming` | CachyOS `agent_cachyos` only: install the native gaming libraries, launchers, and tools bundle |
 | `--sunshine` | CachyOS `agent_cachyos` only: install Sunshine and enable/start its existing user service for the graphical session; pairing and stream configuration remain interactive |
 | `--moonlight` | CachyOS `agent_cachyos` only: install the native Moonlight Qt game-stream client package |

@@ -900,6 +900,9 @@ def _configure_service(config: SetupConfig, home: str) -> bool:
         config.username if config.username != "root" else _WEB_PANEL_SYSTEM_USER
     )
     service_home = home if service_user == config.username else "/nonexistent"
+    mount_dependency = ""
+    if config.username != "root" and config.storage_mounts:
+        mount_dependency = f"RequiresMountsFor={_systemd_quote(service_home.replace('%', '%%'))}\n"
     service_account = pwd.getpwnam(service_user)
     web_account = pwd.getpwnam("www-data")
     isolation = ""
@@ -912,7 +915,7 @@ def _configure_service(config: SetupConfig, home: str) -> bool:
 Description=basaltwater web panel
 After=network-online.target nginx.service
 Wants=network-online.target
-
+{mount_dependency}
 [Service]
 Type=simple
 User={service_user}

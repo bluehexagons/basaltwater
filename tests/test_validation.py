@@ -391,7 +391,7 @@ class TestValidateAgentGitSettings(unittest.TestCase):
             )
 
     def test_github_credentials_require_gh(self):
-        with self.assertRaisesRegex(ValueError, "requires --agent-tool gh"):
+        with self.assertRaisesRegex(ValueError, "requires --gh"):
             validate_agent_git_settings(
                 self._make_config(
                     agent_tools=["codex"],

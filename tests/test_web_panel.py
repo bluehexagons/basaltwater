@@ -613,11 +613,15 @@ class WebPanelLifecycleTest(unittest.TestCase):
                     return_value=True,
                 ),
             ):
-                _configure_service(_config(), "/home/agent workspace")
+                _configure_service(
+                    _config(storage_mounts=[["publisher-data", "/home", "ext4", "empty"]]),
+                    "/home/agent workspace",
+                )
 
             with open(service_file, encoding="utf-8") as file_obj:
                 content = file_obj.read()
             self.assertIn('Environment="HOME=/home/agent workspace"', content)
+            self.assertIn('RequiresMountsFor="/home/agent workspace"', content)
             self.assertIn("Group=1002", content)
             self.assertIn("SupplementaryGroups=www-data systemd-journal", content)
             self.assertIn("RuntimeDirectoryMode=0711", content)

@@ -1260,7 +1260,7 @@ def _patch_preserve_keys(args: argparse.Namespace) -> set[str]:
     if getattr(args, "default_web_ports", None) is None:
         preserve_keys.add("default_web_ports")
     if not getattr(args, "agent_tools", None) and not getattr(args, "no_agent_tools", None):
-        preserve_keys.update({"agent_tools", "agent_tools_removed"})
+        preserve_keys.update({"agent_tools", "agent_tools_removed", "install_gh"})
     if (
         not getattr(args, "access_sources", None)
         and not getattr(args, "clear_access_sources", False)
@@ -2469,6 +2469,15 @@ def run_patch_command(args: argparse.Namespace) -> int:
     try:
         resolve_approval_panel_args(args, saved_port=cached_config.privilege_broker_port)
         resolve_cli_selection(args, cached_config)
+        requested_tools = getattr(args, "agent_tools", None) or []
+        disabled_tools = getattr(args, "no_agent_tools", None) or []
+        if set(requested_tools + disabled_tools) == {"gh"}:
+            args.agent_tools = [
+                tool for tool in cached_config.selected_agent_tools() if tool != "gh"
+            ] + requested_tools
+            args.no_agent_tools = [
+                tool for tool in cached_config.agent_tools_removed or [] if tool != "gh"
+            ] + disabled_tools
         preserve_keys = _patch_preserve_keys(args)
         if (
             cached_config.system_type == "agent_vm_lite"
@@ -2477,6 +2486,9 @@ def run_patch_command(args: argparse.Namespace) -> int:
         ):
             args.agent_tools = cached_config.selected_agent_tools()
         new_config = SetupConfig.from_args(args, cached_config.system_type)
+        if "gh" in requested_tools and new_config.install_gh:
+            # An empty list explicitly clears the saved opt-out when reselecting gh.
+            new_config.agent_tools_removed = new_config.agent_tools_removed or []
         if (
             cached_config.system_type == "agent_vm_lite"
             and not cached_config.web_interfaces

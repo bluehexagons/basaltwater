@@ -967,7 +967,10 @@ def install_or_update_steamcmd(username: str) -> bool:
     launcher_dir = os.path.join(user_home, ".local", "bin")
     launcher_path = os.path.join(launcher_dir, "steamcmd")
     steamcmd_script = os.path.join(install_dir, "steamcmd.sh")
-    changed = not os.path.isfile(steamcmd_script)
+    changed = not all(
+        os.path.isfile(os.path.join(install_dir, entry))
+        for entry in _STEAMCMD_BOOTSTRAP_FILES
+    )
     if changed:
         with tempfile.TemporaryDirectory(
             prefix="basaltwater-steamcmd-bootstrap-"

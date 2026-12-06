@@ -130,6 +130,10 @@ def install_publishing_tools(config: SetupConfig) -> None:
     if is_dry_run():
         print("  [DRY-RUN] Would install publishing tools independently of Godot: " + ", ".join(tools))
         return
+    if config.storage_mounts:
+        from common.storage_steps import assert_declared_storage_mount
+
+        assert_declared_storage_mount(config, get_user_home(config.username))
     run("apt-get -o DPkg::Lock::Timeout=60 install -y -qq curl ca-certificates", check=True)
     install_selected_tools({config.username: tools})
     saved = selections()

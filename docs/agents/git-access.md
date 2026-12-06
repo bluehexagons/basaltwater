@@ -31,13 +31,13 @@ repositories; tokens in URLs can be exposed through command history and logs.
 
 A private GitHub repository needs all of these:
 
-- `gh` selected by the profile or `--agent-tool gh`;
+- GitHub CLI selected by the profile or `--gh`;
 - one GitHub auth source;
 - `--git-access read` or `read-write`; and
 - a token authorized for the repository.
 
 ```bash
---agent-tool gh \
+--gh \
 --git-access read \
 --git-auth-file /run/secrets/agent-1/github-hosts.yml \
 --repo https://github.com/example/private-project.git

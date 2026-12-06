@@ -500,7 +500,7 @@ class TestAgentProfiles(unittest.TestCase):
         command = " ".join(config.to_setup_command())
         self.assertIn("--agent-tool claude", command)
         self.assertIn("--agent-tool opencode", command)
-        self.assertNotIn("--agent-tool gh", command)
+        self.assertNotIn("--gh", command)
         self.assertNotIn("--agent-tool codex", command)
 
     def test_agent_tool_defaults_can_be_disabled(self) -> None:
@@ -510,7 +510,7 @@ class TestAgentProfiles(unittest.TestCase):
         )
 
         self.assertEqual(config.selected_agent_tools(), ["opencode"])
-        self.assertIn("--no-agent-tool gh", " ".join(config.to_setup_command()))
+        self.assertIn("--no-gh", config.to_setup_command())
 
     def test_empty_agent_tool_list_keeps_profile_defaults(self) -> None:
         config = SetupConfig.from_args(

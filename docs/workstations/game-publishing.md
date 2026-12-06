@@ -18,10 +18,44 @@ does not inspect credentials or establish provider readiness.
 
 ## Install and authenticate
 
-On the controller, add publishing tools independently of any game engine:
+For a dedicated publisher, provision a headless Debian VM from the controller.
+Replace the example IPs, Proxmox node, and QEMU storage pool names. Include the
+controller and each admin client in `--access-source`. Set `--key PATH` if the
+controller has no default SSH key pair. Use the setup username to sign in to
+the HTTPS panel and enroll the [VM's CA](../services/client-ca-trust.md) if needed.
 
 ```bash
-basaltw patch VM_HOST agent --publishing-tool butler --publishing-tool steamcmd
+read -rsp 'Publishing panel password: ' publishing_panel_password
+printf '\n'
+basaltw setup server_lite 192.168.20.45/24 publisher \
+  --provision-on pve1 --base debian-13 \
+  --name game-publisher --hostname game-publisher \
+  --cores 2 --memory 1.5G \
+  --storage root local-lvm 24G --disk-ssd root \
+  --storage publisher-data bulk-hdd 128G \
+  --storage-mount publisher-data /home ext4 empty \
+  --swap-file burst /swapfile 2G \
+  --access-source 192.168.20.10/32 192.168.20.12/32 \
+  --publishing-tool butler --publishing-tool steamcmd --gh \
+  --web-panel --ssl --web-panel-password="$publishing_panel_password"
+unset publishing_panel_password
+```
+
+The SSD holds the OS and swap. The HDD-backed `/home` holds publisher
+credentials, retained build snapshots and SteamCMD state. The 1.5 GiB RAM
+allocation is a starting point for a VM that consumes completed builds. Size
+the data disk for the largest build, its retained copies, and Steam build
+caches. Include the data disk in VM backups to retain publishing history.
+
+`--gh` prepares the **Git & credentials** page for private GitHub release
+imports. Save a token with access to the intended repository there, then
+enable **Use the VM’s GitHub login for this repository** on its publishing
+destination. Omit `--gh` for public GitHub releases or completed exports alone.
+
+On an existing Debian VM, add publishing tools with a patch:
+
+```bash
+basaltw patch VM_HOST publisher --publishing-tool butler --publishing-tool steamcmd --gh
 ```
 
 The repeatable flag accepts `butler` and `steamcmd` on Debian profiles with a

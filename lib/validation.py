@@ -1688,7 +1688,7 @@ def validate_agent_git_settings(config: Any) -> None:
 
     selected_tools = set(config.selected_agent_tools())
     if github_auth_requested and "gh" not in selected_tools:
-        raise ValueError("GitHub auth requires --agent-tool gh")
+        raise ValueError("GitHub auth requires --gh")
     for tool in selected_tools:
         if tool not in AGENT_TOOLS:
             raise ValueError(f"Unsupported --agent-tool: {tool}")

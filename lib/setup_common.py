@@ -1113,7 +1113,7 @@ def prepare_agent_payload(config: SetupConfig, payload_dir: str) -> None:
 
     if config.git_auth_source or config.git_auth_file or config.git_auth_token:
         if config.git_host != "github.com" or "gh" not in config.selected_agent_tools():
-            raise ValueError("GitHub auth requires --agent-tool gh and --git-host github.com")
+            raise ValueError("GitHub auth requires --gh and --git-host github.com")
         _stage_github_auth(config, payload_dir, local_home)
 
     for tool, source in config.agent_auth_files or []:

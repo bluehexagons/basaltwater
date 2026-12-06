@@ -1075,7 +1075,7 @@ class SetupConfig:
         selected = [tool for tool in selected if tool not in removed_tools]
         self.agent_tools = selected or None
         self.agent_tools_removed = removed_tools or None
-        self.install_gh = "gh" in selected or self.install_gh
+        self.install_gh = "gh" not in removed_tools and ("gh" in selected or self.install_gh)
         self.install_codex = "codex" in selected or self.install_codex
         self.install_claude = "claude" in selected or self.install_claude
         self.install_opencode = "opencode" in selected or self.install_opencode
@@ -2289,9 +2289,11 @@ class SetupConfig:
         default_agent_tools = list(system_type_defaults.default_agent_tools)
         for tool in selected_agent_tools:
             if tool not in default_agent_tools:
-                cmd_parts.append(f"--agent-tool {shlex.quote(tool)}")
+                cmd_parts.append("--gh" if tool == "gh" else f"--agent-tool {shlex.quote(tool)}")
         for tool in self.agent_tools_removed or []:
-            if tool in default_agent_tools:
+            if tool == "gh":
+                cmd_parts.append("--no-gh")
+            elif tool in default_agent_tools:
                 cmd_parts.append(f"--no-agent-tool {shlex.quote(tool)}")
 
         web_interfaces = self.web_interfaces or []
@@ -2854,6 +2856,7 @@ class SetupConfig:
             and not data.get('git_auth_credential')
             and not _has_agent_auth_file(data.get('agent_auth_files'), 'gh')
             and 'gh' in (data.get('agent_tools') or system_defaults.default_agent_tools)
+            and 'gh' not in (data.get('agent_tools_removed') or [])
         ):
             data['git_auth_source'] = system_defaults.default_git_auth_source
         if (

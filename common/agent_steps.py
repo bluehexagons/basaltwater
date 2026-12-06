@@ -335,16 +335,15 @@ def _github_cli_package_supports_t3() -> bool | None:
 def install_github_cli(config: SetupConfig) -> None:
     """Install GitHub CLI and reconcile older Debian packages for T3 Code."""
     t3_selected = "t3code" in (config.web_interfaces or ())
-    if not t3_selected and shutil.which("gh"):
-        print("  GitHub CLI already installed")
-        return
-
     if is_dry_run():
         action = "ensure T3-compatible GitHub CLI" if t3_selected else "install GitHub CLI"
         print(f"  [DRY-RUN] Would {action}")
         return
 
-    if t3_selected and (path := _tool_path(config, "gh")):
+    if path := _tool_path(config, "gh"):
+        if not t3_selected:
+            print("  GitHub CLI already installed")
+            return
         supports_t3 = (
             _github_cli_package_supports_t3() if os.path.realpath(path) == "/usr/bin/gh" else None
         )

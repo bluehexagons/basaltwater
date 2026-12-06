@@ -708,6 +708,8 @@ def merge_setup_configs(
         elif key == 'tags':
             if value is not None:
                 merged_dict[key] = value
+        elif key == 'publishing_tools' and value is not None:
+            merged_dict[key] = list(dict.fromkeys([*(merged_dict[key] or []), *value]))
         elif value is not None:
             merged_dict[key] = value
 

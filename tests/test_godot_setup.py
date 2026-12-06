@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+from pathlib import Path
+from types import SimpleNamespace
 import tarfile
 import tempfile
 import unittest
@@ -445,6 +447,21 @@ class TestGodotSetup(unittest.TestCase):
                         archive_path,
                         os.path.join(temporary_dir, "destination"),
                     )
+
+    def test_steamcmd_reinstalls_interrupted_bootstrap(self):
+        with tempfile.TemporaryDirectory() as home:
+            steam_dir = Path(home) / ".local/share/basaltwater/steamcmd"
+            (steam_dir / "linux32").mkdir(parents=True)
+            (steam_dir / "steamcmd.sh").touch()
+            (steam_dir / "linux32/steamcmd").touch()
+            with patch.object(godot_steps, "detect_release_arch", return_value="amd64"), \
+                    patch.object(godot_steps, "get_user_home", return_value=home), \
+                    patch.object(godot_steps, "run") as download, \
+                    patch.object(godot_steps, "_extract_steamcmd_bootstrap") as extract, \
+                    patch.object(godot_steps, "_run_as_login_user", return_value=SimpleNamespace(returncode=0)):
+                self.assertTrue(godot_steps.install_or_update_steamcmd("publisher"))
+            download.assert_called_once()
+            extract.assert_called_once()
 
     @patch("common.godot_steps.configure_maintenance_timer", return_value=True)
     def test_auto_update_timer_tracks_non_apt_release(self, mock_configure):

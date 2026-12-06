@@ -1220,7 +1220,7 @@ class TestSetupConfigToSetupCommand(unittest.TestCase):
         )
         parts = config.to_setup_command()
         cmd = ' '.join(parts)
-        self.assertIn('--agent-tool gh', parts)
+        self.assertIn('--gh', parts)
         self.assertIn('--agent-tool codex', parts)
         self.assertIn('--agent-tool claude', parts)
         self.assertIn('--agent-tool opencode', parts)

@@ -84,7 +84,7 @@ class GitHubSetupTokenTests(unittest.TestCase):
 
     def test_requires_gh_tool_git_access_and_supported_host(self) -> None:
         for overrides, message in (
-            ({"agent_tools": None, "install_gh": False}, "agent-tool gh"),
+            ({"agent_tools": None, "install_gh": False}, "requires --gh"),
             ({"git_access": "none"}, "git-access read"),
             ({"git_host": "git.example.test"}, "only --git-host github.com"),
             ({"agent_auth_files": [["gh", "/unused/token"]]}, "either --git-auth"),

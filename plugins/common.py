@@ -353,7 +353,13 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
     elif config.disable_device_pairing:
         steps.append(("Removing managed device-pairing portal", remove_device_pairing))
 
-    if config.has_agent_features():
+    agent_workload = bool(
+        config.system_type.startswith("agent_")
+        or config.install_codex or config.install_claude or config.install_opencode
+        or config.web_interfaces or config.agent_repos or config.agent_workspace
+        or config.browser_automation
+    )
+    if agent_workload:
         steps.append(("Reconciling agent storage", reconcile_agent_storage))
 
     # Run the agent updater after T3 and storage reconciliation so its
@@ -368,7 +374,7 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
 
         steps.append(("Installing agent browser automation", install_browser_automation))
     elif (
-        config.has_agent_features()
+        agent_workload
         and not config.disable_browser_automation
         and config.system_type != "agent_vm_lite"
     ):

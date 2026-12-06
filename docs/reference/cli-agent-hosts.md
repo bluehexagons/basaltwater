@@ -119,7 +119,7 @@ is disabled. Select the agent tools needed (GitHub CLI and Codex here):
 
 ```bash
 sudo basaltw setup workstation_dev localhost "$USER" \
-  --control-plane --agent-tool gh --codex --desktop xfce --rdp --rdp-existing-password
+  --control-plane --gh --codex --desktop xfce --rdp --rdp-existing-password
 ```
 
 | Flag | Description |
@@ -132,7 +132,7 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 | `--harden-agent` / `--no-harden-agent` | Apply or remove administrator/root-equivalent supplementary-group restrictions and the stricter agent policy |
 | `--harden-user` / `--no-harden-user` | Apply or remove the password lock, private home, sensitive system-data/device-group restrictions, SSH forwarding/user-rc restrictions, and disabled lingering; enabling implies agent hardening and is incompatible with RDP |
 | `--codex`, `--claude`, `--opencode` | Select coding providers; combine flags to install more than one; agent setups require at least one |
-| `--agent-tool TOOL[,TOOL...]` | General tool selector (`gh`, `codex`, `claude`, or `opencode`), also accepted by existing saved commands |
+| `--agent-tool TOOL[,TOOL...]` | General tool selector (`gh`, `codex`, `claude`, or `opencode`). The `gh` value remains equivalent to `--gh`. |
 | `--no-agent-tool TOOL[,TOOL...]` | Disable one or more default or saved agent tools |
 | `--web-interface INTERFACE` | Install an explicit headless web interface; currently `t3code`; CachyOS uses its local user service |
 | `--t3code-desktop` | Latest CachyOS only: install or check/update `t3code-bin` through the default Shelly CLI (paru/yay if absent), preserving package-review prompts; disable the Basaltwater web service and preserve data; mutually exclusive with `--web-interface` |
