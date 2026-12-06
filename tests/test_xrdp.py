@@ -179,25 +179,40 @@ class TestXrdpListenerPolicy(unittest.TestCase):
         config = SetupConfig(host="vm", username="agent", system_type="workstation_dev")
         with patch("desktop.xrdp_steps.pwd.getpwnam", return_value=SimpleNamespace(pw_uid=100)), \
              patch("desktop.xrdp_steps.grp.getgrnam", return_value=SimpleNamespace(gr_gid=101)), \
-             patch("desktop.xrdp_steps.time.monotonic", side_effect=[0, 5, 0, 5, 0]), \
+             patch("desktop.xrdp_steps.time.monotonic", side_effect=[0, 5, 0, 5, 0, 5, 0]), \
              patch("desktop.xrdp_steps.run") as run:
-            for bind, identity, should_pass in (
-                ("0.0.0.0", "Uid:\t100\t100\t100\t100\nGid:\t101\t101\t101\t101\n", False),
-                ("127.0.0.1", "Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\n", False),
-                ("127.0.0.1", "Uid:\t100\t100\t100\t100\nGid:\t101\t101\t101\t101\n", True),
+            unprivileged = "Uid:\t100\t100\t100\t100\nGid:\t101\t101\t101\t101\n"
+            for bind, owner, identity, error in (
+                ("0.0.0.0", 42, unprivileged, "a different or additional TCP listener"),
+                ("127.0.0.1", 23, unprivileged, "no TCP listener could be attributed"),
+                ("127.0.0.1", 42, "Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\n", "did not assume"),
+                ("127.0.0.1", 42, unprivileged, None),
             ):
-                with self.subTest(bind=bind, identity=identity):
+                with self.subTest(bind=bind, owner=owner, identity=identity):
                     run.side_effect = [
-                        SimpleNamespace(stdout="42\n"),
-                        SimpleNamespace(stdout=f'LISTEN 0 50 {bind}:3389 0.0.0.0:* users:(("xrdp",pid=42,fd=9))\n'),
+                        SimpleNamespace(stdout="ActiveState=active\nResult=success\nMainPID=42\n"),
+                        SimpleNamespace(stdout=f'LISTEN 0 50 {bind}:3389 0.0.0.0:* users:(("xrdp",pid={owner},fd=9))\n'),
                         SimpleNamespace(stdout=""),
                         SimpleNamespace(stdout=identity),
                     ]
-                    if should_pass:
+                    if error is None:
                         _verify_xrdp_listener(config)
                     else:
-                        with self.assertRaisesRegex(RuntimeError, "Could not verify unprivileged xRDP listener"):
+                        with self.assertRaisesRegex(RuntimeError, error):
                             _verify_xrdp_listener(config)
+
+    def test_listener_failure_reports_the_service_exit_state(self):
+        config = SetupConfig(host="vm", username="agent", system_type="workstation_dev")
+        with (
+            patch("desktop.xrdp_steps.pwd.getpwnam", return_value=SimpleNamespace(pw_uid=100)),
+            patch("desktop.xrdp_steps.grp.getgrnam", return_value=SimpleNamespace(gr_gid=101)),
+            patch("desktop.xrdp_steps.time.monotonic", side_effect=[0, 5]),
+            patch("desktop.xrdp_steps.run", return_value=SimpleNamespace(
+                stdout="MainPID=0\nResult=exit-code\nActiveState=failed\n",
+            )),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "no main process .*state=failed, result=exit-code"):
+                _verify_xrdp_listener(config)
 
     def test_headless_setup_stops_only_a_managed_frontend(self):
         config = SetupConfig(host="vm", username="admin", system_type="server_lite")
@@ -788,9 +803,9 @@ class TestInstallXrdp(unittest.TestCase):
         install_xrdp(config)
 
         run_commands = [call.args[0] for call in mock_run.call_args_list]
-        self.assertIn("systemctl reload-or-restart xrdp-sesman xrdp", run_commands)
-        self.assertNotIn("systemctl restart xrdp-sesman", run_commands)
-        self.assertNotIn("systemctl restart xrdp", run_commands)
+        self.assertEqual([command for command in run_commands if "restart xrdp" in command], [
+            "systemctl reload-or-restart xrdp-sesman", "systemctl restart xrdp",
+        ])
 
 
 class TestInstallDesktop(unittest.TestCase):

@@ -17,6 +17,23 @@ The Xwrapper output should contain `allowed_users=anybody` and
 `needs_root_rights=no`. Confirm that the Xorg backend uses `xrdpdev`, not
 Xvnc.
 
+### Setup cannot verify the listener
+
+Setup refreshes sesman and restarts the xRDP frontend to apply its configured
+bind address and runtime identity. If verification fails, setup stops and
+disables the frontend. The SysV synchronization message is part of that
+cleanup. Read the startup messages immediately before it and check for another
+process on the configured port:
+
+```bash
+sudo journalctl -b -u xrdp -u xrdp-sesman -n 80 --no-pager
+sudo ss -ltnp 'sport = :3389'
+dpkg-query -W xrdp xorgxrdp
+```
+
+If the journal lacks the startup error, check `/var/log/xrdp.log`. When sharing
+log excerpts, redact client addresses and usernames.
+
 ### Inspect logs
 
 ```bash

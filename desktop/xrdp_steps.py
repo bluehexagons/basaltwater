@@ -432,8 +432,14 @@ def _verify_xrdp_listener(config: SetupConfig) -> None:
     expected_gid = grp.getgrnam("xrdp").gr_gid
     deadline = time.monotonic() + 5
     while True:
-        process = run(["systemctl", "show", "--property=MainPID", "--value", "xrdp"], capture_output=True)
-        pid = process.stdout.strip()
+        process = run(
+            ["systemctl", "show", "--property=ActiveState,Result,MainPID", "xrdp.service"],
+            capture_output=True,
+        )
+        properties = dict(line.split("=", 1) for line in process.stdout.splitlines() if "=" in line)
+        pid = properties.get("MainPID", "")
+        reason = (f"xrdp.service has no main process (state={properties.get('ActiveState', 'unknown')}, "
+                  f"result={properties.get('Result', 'unknown')})")
         if pid.isdecimal() and int(pid) > 0:
             bound = set()
             for family in (4, 6):
@@ -445,14 +451,24 @@ def _verify_xrdp_listener(config: SetupConfig) -> None:
                         bound.add(fields[3].replace("*:", f"{wildcard}:", 1))
             status = run(["cat", f"/proc/{pid}/status"], check=False, capture_output=True)
             identities = {line.partition(":")[0]: line.partition(":")[2].split() for line in status.stdout.splitlines()}
-            if (
-                bound == {endpoint}
-                and expected_uid != 0 and identities.get("Uid") == [str(expected_uid)] * 4
-                and expected_gid != 0 and identities.get("Gid") == [str(expected_gid)] * 4
+            if not bound:
+                reason = "no TCP listener could be attributed to the xRDP main process"
+            elif bound != {endpoint}:
+                reason = "the xRDP main process has a different or additional TCP listener"
+            elif not identities.get("Uid") or not identities.get("Gid"):
+                reason = "the xRDP main process credentials could not be read"
+            elif (
+                expected_uid == 0 or identities["Uid"] != [str(expected_uid)] * 4
+                or expected_gid == 0 or identities["Gid"] != [str(expected_gid)] * 4
             ):
+                reason = "the xRDP main process did not assume the configured non-root user and group"
+            else:
                 return
         if time.monotonic() >= deadline:
-            raise RuntimeError(f"Could not verify unprivileged xRDP listener on {endpoint}")
+            raise RuntimeError(
+                f"Could not verify unprivileged xRDP listener on {endpoint}: {reason}. "
+                "Inspect the startup logs with journalctl -u xrdp -u xrdp-sesman."
+            )
         time.sleep(0.2)
 
 
@@ -629,7 +645,9 @@ needs_root_rights=no
     
     install_session_runtime(config)
     try:
-        _refresh_services("xrdp-sesman", "xrdp")
+        _refresh_services("xrdp-sesman")
+        # The frontend reads its bind and runtime identity at process startup.
+        run("systemctl restart xrdp")
         _verify_xrdp_listener(config)
     except Exception:
         run("systemctl disable --now xrdp")
