@@ -41,7 +41,9 @@ An explicitly saved opt-out remains in effect. Use
 `--notification-allow-unverified-https` (or `--no-notification-strict-https`)
 to override a saved strict setting. Clear any saved CA bundle in the same
 command. The policy applies to setup and scheduled notifications. Tokenless
-HTTP targets remain available on trusted networks.
+HTTP targets remain available on trusted networks. The setup summary labels
+HTTP webhooks as unencrypted and shows the certificate verification policy
+next to each HTTPS webhook.
 
 ## CachyOS workstation webhooks
 

@@ -87,6 +87,28 @@ class TestRdpDisplay(unittest.TestCase):
 
         self.assertIn("strict HTTPS", output.getvalue())
 
+    def test_setup_summary_distinguishes_http_and_https_notification_targets(self) -> None:
+        for strict, ca_file, tls_label in (
+            (True, "/etc/basaltwater/example-ca.pem", "strict HTTPS with additional CA trust"),
+            (False, None, "HTTPS certificate verification disabled"),
+        ):
+            with self.subTest(strict=strict):
+                config = SetupConfig(
+                    host="agent-vm", username="agent", system_type="server_dev",
+                    notify_specs=[
+                        ["webhook", "http://legacy.example/event"],
+                        ["webhook", "https://hooks.example/event"],
+                    ],
+                    notification_strict_https=strict,
+                    notification_ca_file=ca_file,
+                )
+                with redirect_stdout(io.StringIO()) as output:
+                    print_setup_summary(config)
+                rendered = output.getvalue()
+                self.assertIn("Notifications: 2 target(s) (level: normal)\n", rendered)
+                self.assertIn("webhook: http://legacy.example (unencrypted HTTP)\n", rendered)
+                self.assertIn(f"webhook: https://hooks.example ({tls_label})\n", rendered)
+
     def test_setup_summary_warns_only_for_an_enabled_http_panel(self) -> None:
         for port, tls, remove, warns in (
             (80, False, False, True),

@@ -593,23 +593,21 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
         ca_file=config.notification_ca_file,
     )
     if notification_configs:
-        tls_mode = "strict HTTPS"
-        if not notification_configs[0].strict_https:
-            tls_mode = "unverified HTTPS allowed"
-        elif config.notification_ca_file:
-            tls_mode = "strict HTTPS with additional CA trust"
-        print(
-            f"Notifications: {len(notification_configs)} target(s) "
-            f"(level: {notification_level}; {tls_mode})"
-        )
+        print(f"Notifications: {len(notification_configs)} target(s) (level: {notification_level})")
         for notification_config in notification_configs:
-            print(
-                f"  - {notification_config.type}: "
-                + notification_target_summary(
-                    notification_config.type,
-                    notification_config.target,
-                )
+            target = notification_target_summary(
+                notification_config.type, notification_config.target,
             )
+            if target.startswith("http://"):
+                target += " (unencrypted HTTP)"
+            elif target.startswith("https://"):
+                if not notification_config.strict_https:
+                    target += " (HTTPS certificate verification disabled)"
+                elif notification_config.ca_file:
+                    target += " (strict HTTPS with additional CA trust)"
+                else:
+                    target += " (strict HTTPS)"
+            print(f"  - {notification_config.type}: {target}")
     elif config.notification_level is not None:
         print(f"Notifications: no targets (level: {notification_level})")
 
