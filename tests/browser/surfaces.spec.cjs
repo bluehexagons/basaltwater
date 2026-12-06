@@ -409,7 +409,22 @@ test('panel development forms, scenarios, reload, reset and cleanup', async ({ p
     const waitForRestart = async previous => {
       await expect.poll(generation, { timeout: 20000 }).not.toBe(previous);
     };
-    await page.goto(settings.url);
+    const t3Health = page.getByRole('region', { name: 'T3 Code', exact: true });
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(settings.url);
+      if (width === 320) await page.addStyleTag({ content: 'html { font-size: 200%; }' });
+      await expect(t3Health.getByText('Running', { exact: true })).toBeVisible();
+      await expect(t3Health.getByText('0.1.14', { exact: true })).toBeVisible();
+      await expect(t3Health.getByText('Upstream responding', { exact: true })).toBeVisible();
+      await expect(t3Health.locator('time')).toHaveCount(2);
+      await expect(t3Health.getByRole('link', { name: 'Open T3 Code ↗', exact: true }))
+        .toHaveAttribute('href', 'https://coding.example.test:8445/');
+      expect(await t3Health.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      await t3Health.getByRole('link', { name: 'T3 service diagnostics', exact: true }).click();
+      await expect(page.getByLabel('Service', { exact: true })).toHaveValue('t3code.service');
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(settings.url + '/agents?view=tasks');
     const sample = page.getByRole('article', { name: 'Example inspection', exact: true });
     await sample.getByRole('button', { name: 'Run once', exact: true }).click();
@@ -479,7 +494,12 @@ test('panel development forms, scenarios, reload, reset and cleanup', async ({ p
         await page.goto(settings.url + '/agent-inbox');
         await expect(page.getByText('No unread messages.', { exact: true })).toBeVisible();
       }
-      if (scenario === 'degraded') await expect(page.getByRole('meter', { name: 'Memory used' })).toHaveAttribute('value', '94');
+      if (scenario === 'degraded') {
+        await expect(page.getByRole('meter', { name: 'Memory used' })).toHaveAttribute('value', '94');
+        await expect(t3Health.getByText('Failed', { exact: true })).toBeVisible();
+        await expect(t3Health.getByText('Upstream not responding', { exact: true })).toBeVisible();
+        await expect(t3Health.getByRole('link', { name: 'T3 access help', exact: true })).toHaveAttribute('href', '/agents?view=t3');
+      }
     }
     expect(stderr, 'No development worker exceptions').toBe('');
     // Leave the page before shutdown so background reload polling stops cleanly.

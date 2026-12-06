@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
+import json
+import socket
 import ssl
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -31,6 +36,44 @@ def open_direct(request: str | urllib.request.Request, *, timeout: float):
     """Open a URL with normal certificate verification, no proxy and no redirects."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     return opener.open(request, timeout=timeout)
+
+
+def read_loopback_json(host: str, port: int, path: str, *, timeout: float, max_bytes: int) -> object:
+    """Read a bounded local HTTP response without proxying or following redirects."""
+    if not ipaddress.ip_address(host).is_loopback:
+        raise ValueError("Probe requires a literal loopback address")
+    connection = http.client.HTTPConnection(host, port, timeout=timeout)
+    deadline = None
+    started = time.monotonic()
+    try:
+        connection.connect()
+        transport = connection.sock
+        remaining = timeout - (time.monotonic() - started)
+        if transport is None or remaining <= 0:
+            return None
+
+        def interrupt() -> None:
+            try:
+                transport.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        # A socket timeout by itself does not bound a slow stream of bytes.
+        deadline = threading.Timer(remaining, interrupt)
+        deadline.daemon = True
+        deadline.start()
+        connection.request("GET", path)
+        response = connection.getresponse()
+        if response.status != 200:
+            return None
+        body = response.read(max_bytes + 1)
+        return json.loads(body) if len(body) <= max_bytes else None
+    except (OSError, UnicodeError, http.client.HTTPException, json.JSONDecodeError, RecursionError):
+        return None
+    finally:
+        if deadline is not None:
+            deadline.cancel()
+        connection.close()
 
 
 def http_status_is_healthy(status: int, headers: dict[str, str]) -> bool:

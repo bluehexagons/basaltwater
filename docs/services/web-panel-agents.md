@@ -130,6 +130,14 @@ and the terminal-worker protocol.
 
 ## T3 Code workspace
 
+The main dashboard's **T3 Code** card shows the panel account's service state,
+the version reported by the running server, and the managed HTTPS route's
+upstream status. The card dates each reading and links to **T3 service diagnostics**
+and **Open T3 Code**. Use **Refresh dashboard** to see the latest cached
+readings. The version is available when the managed route has a loopback target
+that responds with T3 environment information. The gateway checks its upstream
+with a TCP connection from the host and identifies host-only addresses.
+
 When T3 is selected and installed, open **Agents → T3 Code** or the
 **Coding workspace** card on the Agents dashboard. **Open T3 Code** opens the
 HTTPS route registered as `t3code` by the gateway in a separate tab. The public

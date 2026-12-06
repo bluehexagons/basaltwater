@@ -77,6 +77,7 @@ from common.service_tools.web_panel_proxmox import STYLE as PROXMOX_STYLE, SCRIP
 from common.service_tools.web_panel_proxmox_views import ProxmoxQuery, parse_proxmox_query
 from lib.proxmox_panel import load_snapshot as load_proxmox_snapshot
 from common.service_tools.web_panel_agents import AgentDiagnostics, parse_agent_query, render_agent_activity, render_agents
+from common.service_tools.web_panel_t3 import render_dashboard as render_t3_dashboard
 from common.service_tools.web_panel_templates import (
     BRAND_NETWORK, NavigationItem, panel_navigation, render_document, render_favicon, render_heading, render_icon,
 )
@@ -94,6 +95,7 @@ from common.service_tools.web_panel_maintenance import (
     inbox_action, maintenance_action, render_inbox, render_maintenance,
 )
 from lib.agent_inbox import mailbox_name
+from lib.local_http import read_loopback_json
 from common.web_panel_events import (
     WEB_PANEL_AUDIT_SNAPSHOT,
     WEB_PANEL_INGEST_TOKEN,
@@ -632,40 +634,10 @@ def _homebox_probe_port(record: dict[str, Any]) -> int | None:
 def _probe_homebox(port: int) -> tuple[str, str]:
     """Read the bounded public HomeBox status endpoint over loopback."""
 
-    connection = http.client.HTTPConnection(
-        "127.0.0.1", port, timeout=_SERVICE_PROBE_TIMEOUT_SECONDS
+    status = read_loopback_json(
+        "127.0.0.1", port, "/api/v1/status",
+        timeout=_SERVICE_PROBE_TIMEOUT_SECONDS, max_bytes=_MAX_SERVICE_PROBE_BYTES,
     )
-    deadline = None
-    try:
-        connection.request("GET", "/api/v1/status")
-        # A socket timeout alone restarts on every received byte. Bound the
-        # complete response too, including a peer that dribbles its headers.
-        transport = connection.sock
-        def interrupt() -> None:
-            try:
-                transport.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-        deadline = threading.Timer(_SERVICE_PROBE_TIMEOUT_SECONDS, interrupt)
-        deadline.daemon = True
-        deadline.start()
-        response = connection.getresponse()
-        body = response.read(_MAX_SERVICE_PROBE_BYTES + 1)
-        if response.status != HTTPStatus.OK or len(body) > _MAX_SERVICE_PROBE_BYTES:
-            return "unavailable", "HomeBox is not responding"
-        status = json.loads(body)
-    except (
-        OSError,
-        UnicodeDecodeError,
-        http.client.HTTPException,
-        json.JSONDecodeError,
-    ):
-        return "unavailable", "HomeBox is not responding"
-    finally:
-        if deadline is not None:
-            deadline.cancel()
-        connection.close()
-
     if not isinstance(status, dict) or status.get("health") is not True:
         return "unavailable", "HomeBox is not responding"
     if status.get("allowRegistration") is True:
@@ -1668,6 +1640,7 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     manifest = state.manifest
     features = state.features()
     web_reading = state.web_services()
+    t3_section = render_t3_dashboard(state.status_cache, web_reading) if features.t3 else ""
     services = web_reading.value or []
     service_cards = ""
     gateway_routes = False
@@ -1862,6 +1835,8 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
 <div><dt>User</dt><dd>{username}</dd></div></dl></div>
 <a class="refresh-link" href="/">Refresh dashboard</a></header>'''
     dashboard_sections = [("overview-heading", "System overview")]
+    if t3_section:
+        dashboard_sections.append(("t3-health-heading", "T3 Code"))
     if proxmox_section:
         dashboard_sections.append(("proxmox-heading", "Proxmox"))
     if filesystem_section:
@@ -1893,7 +1868,7 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
 {render_heading("System overview", "dashboard", heading_id="overview-heading")}</div>
 <span class="count">Host readings · cached up to 30 seconds</span></div>
 {refresh_ui.region("host", "System overview", '<dl class="overview-grid host-overview">' + overview_cards + '</dl>' + pressure_section, status_model.host_snapshot(overview_reading))}</section>
-{proxmox_section}{filesystem_section}
+{t3_section}{proxmox_section}{filesystem_section}
 {refresh_ui.state_region(state, "agents", "Agent activity", '<p class="panel-summary" data-panel-summary>Saved agent activity</p><span data-panel-elapsed hidden></span><p class="filesystem-note">Summary updates automatically. Activity cards and run links reflect the page-load snapshot. Open Agents to inspect changed runs and review decisions.</p>' + render_agent_activity(state)) if features.prompts else ""}
 {services_section}
 {audit_section}{notification_section}

@@ -5,6 +5,7 @@ from __future__ import annotations
 from io import BytesIO
 from types import SimpleNamespace
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -12,6 +13,7 @@ from common.service_tools import web_panel_agents as agents
 from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_t3 as t3
 from common.service_tools.web_panel_features import PanelFeatures, t3_selected
+from common.service_tools.web_panel_status import Reading, StatusCache
 
 collect_routes = panel.discover_basaltwater_web_services
 
@@ -86,6 +88,69 @@ class T3WorkspaceTest(unittest.TestCase):
         with patch.object(self.state, "web_services") as discover:
             self.assertEqual(t3.render_workspace(self.state), "")
         discover.assert_not_called()
+
+    def test_main_dashboard_reads_running_t3_version_and_links_to_the_discovered_route(self) -> None:
+        self.state.manifest.update(system_type="agent", access=[])
+        route = "https://coding.example.test:8457/"
+        self.routes.return_value = [{
+            "application": "t3code", "label": "T3 Code", "url": route,
+            "upstream": "http://127.0.0.1:3773", "description": "live", "access_scope": "host",
+        }]
+        with (
+            patch.object(t3, "_bounded_command", return_value=(
+                "Id=t3code.service\nLoadState=loaded\nActiveState=active\n", "",
+            )) as systemctl,
+            patch.object(t3, "read_loopback_json", return_value={
+                "environmentId": "fixture", "serverVersion": "0.1.14", "label": "private fixture",
+            }) as probe,
+            patch.object(self.state, "system_overview", return_value=Reading([], time.time())),
+            patch.object(self.state, "certificate_trust", return_value=None),
+            patch.object(self.state, "audit_snapshot", return_value={"status": "ok", "events": []}),
+        ):
+            page = panel.render_page(self.state)
+            panel.render_page(self.state)
+            self.features.return_value = PanelFeatures()
+            self.assertNotIn("t3-health-heading", panel.render_page(self.state))
+        card = page.split('<section aria-labelledby="t3-health-heading">', 1)[1].split("</section>", 1)[0]
+        for text in ("Running", "0.1.14", "Upstream responding", "TCP check from this host",
+                     "Host-only address", "Last service check", "Last route check", "Open T3 Code", "T3 service diagnostics"):
+            self.assertIn(text, card)
+        self.assertIn('href="#t3-health-heading"', page)
+        self.assertIn(f'href="{route}" target="_blank" rel="noopener noreferrer"', card)
+        self.assertIn('href="/logs?service=t3code.service"', card)
+        self.assertNotIn("private fixture", card)
+        systemctl.assert_called_once()
+        self.assertEqual(systemctl.call_args.args[0][:4], ["systemctl", "--user", "show", "t3code.service"])
+        probe.assert_called_once_with("127.0.0.1", 3773, "/.well-known/t3/environment", timeout=1, max_bytes=8192)
+
+    def test_dashboard_does_not_offer_an_ambiguous_or_stale_route(self) -> None:
+        routes = [{"application": "t3code", "url": f"https://{host}.example.test/", "status": "ready"}
+                  for host in ("coding", "other")]
+        now = time.time()
+        cache = StatusCache()
+        with patch.object(t3, "_bounded_command", return_value=(
+            "Id=t3code.service\nLoadState=loaded\nActiveState=inactive\n", "",
+        )), patch.object(t3, "read_loopback_json") as probe:
+            for reading in (Reading(routes, now), Reading(routes[:1], now - 200), Reading(routes[:1], now, True)):
+                with self.subTest(reading=reading):
+                    card = t3.render_dashboard(cache, reading)
+                    self.assertIn("Stopped", card)
+                    self.assertIn("Address unavailable", card)
+                    self.assertIn("T3 access help", card)
+                    self.assertNotIn("Open T3 Code", card)
+        probe.assert_not_called()
+
+    def test_version_probe_ignores_nonlocal_targets_and_invalid_versions(self) -> None:
+        with patch.object(t3, "read_loopback_json", return_value={
+            "environmentId": "fixture", "serverVersion": "<script>",
+        }) as probe:
+            for upstream in ("http://example.test:3773", "http://127.0.0.1:3773/pair",
+                             "http://user@127.0.0.1:3773", "https://127.0.0.1:3773"):
+                with self.subTest(upstream=upstream):
+                    self.assertIsNone(t3._running_version(upstream))
+            probe.assert_not_called()
+            self.assertIsNone(t3._running_version("http://[::1]:3773"))
+        probe.assert_called_once_with("::1", 3773, "/.well-known/t3/environment", timeout=1, max_bytes=8192)
 
     def test_retired_update_post_cannot_spawn_commands_or_queue_work(self) -> None:
         handler = object.__new__(panel.WebPanelHandler)

@@ -26,6 +26,7 @@ from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_storage as storage
 from common.service_tools import web_panel_storage_cleanup as cleanup
 from common.service_tools import web_panel_shares_data as shares_data
+from common.service_tools import web_panel_t3 as t3
 from common.service_tools.web_panel_features import PanelFeatures
 from lib import agent_tasks
 from lib import agent_task_followups
@@ -149,10 +150,18 @@ class Scenario:
             {"label": "Synthetic web service", "value": "failed" if self.name == "degraded" else "active",
              "description": "Simulated service; no host query"},
         ])
-        self.replace(state, "diagnostic_sources", return_value={"nginx.service": "Synthetic web service"})
+        sources = {"nginx.service": "Synthetic web service"}
+        if self.features.t3:
+            sources["t3code.service"] = "T3 Code"
+        self.replace(state, "diagnostic_sources", return_value=sources)
+        t3_state = "failed" if self.name == "degraded" else "active"
+        self.replace(t3, "_collect_health", side_effect=lambda upstream: (
+            t3_state, "0.1.14" if t3_state == "active" else None, upstream,
+        ))
         self.replace(panel, "discover_basaltwater_web_services", return_value=[{
             "label": "HTTPS service: t3code", "url": "https://coding.example.test:8445/",
-            "description": "Synthetic coding workspace", "application": "t3code",
+            "description": "not responding" if self.name == "degraded" else "live",
+            "application": "t3code", "upstream": "http://127.0.0.1:3773",
         }] if self.features.t3 else [])
         self.replace(panel, "discover_certificate_trust", return_value=None)
         if self.name == "proxmox":
