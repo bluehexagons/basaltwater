@@ -255,6 +255,50 @@ class BatchReviewTests(unittest.TestCase):
         self.assertIn("no value at /result/gpu/0/device~1name", failure["error"])
         self.assertFalse(output.exists())
 
+    def test_compare_cases_pairs_by_id_and_checks_sidecars(self) -> None:
+        _, mapping = self.capture_import()
+        (self.root / "after/sidecar.json").rename(self.root / "after/low.png.capture.json")
+        before, after = [self.root / side / "cases.json" for side in ("before", "after")]
+        entries = [{"id": name, "status": "passed", "captures": [f"{name}.png"]} for name in ("max", "low")]
+        before.write_text(json.dumps({"version": 1, "complete": True, "cases": entries}))
+        after.write_text(json.dumps({"version": 1, "complete": True, "cases": entries[::-1]}))
+        options = ("compare-cases", before, after, "--mapping", mapping)
+        status, result = self.cli(*options, "--output", self.root / "compared")
+        self.assertEqual(status, 0, result)
+        self.assertEqual([pair["id"] for pair in result["pairs"]], ["max", "low"])
+        self.assertEqual(result["pairs"][0]["after"]["image_path"], str(after.parent / "max.png"))
+        self.assertNotEqual(result["pairs"][0]["before"]["sha256"], result["pairs"][0]["after"]["sha256"])
+        self.assertTrue(Path(result["review_manifest"]).is_file())
+
+        rejected = self.root / "rejected"
+        sidecar = after.parent / "max.png.capture.json"
+        data = json.loads(sidecar.read_text())
+        data["result"]["frame"] = 181
+        sidecar.write_text(json.dumps(data))
+        status, result = self.cli(*options, "--output", rejected)
+        self.assertEqual(status, 2, result)
+        self.assertIn("max: Different observed setting: frame", result["error"])
+        self.assertFalse(rejected.exists())
+
+        after.write_text(json.dumps({"version": 1, "complete": True, "cases": entries[1:]}))
+        status, result = self.cli(*options, "--output", rejected)
+        self.assertEqual(status, 2, result)
+        self.assertIn("Missing from after: ['max']", result["error"])
+        self.assertFalse(rejected.exists())
+
+        after.write_text(json.dumps({"version": 1, "complete": False,
+                                     "cases": [{"id": "max", "status": "incomplete"}, entries[1]]}))
+        for selection, message in (((), "checkpoint is incomplete"),
+                                   (("--case", "max"), "must contain a passed case"),
+                                   (("--case", "low", "--case", "low"), "distinct case IDs")):
+            status, result = self.cli(*options, *selection, "--output", rejected)
+            self.assertEqual(status, 2, result)
+            self.assertIn(message, result["error"])
+            self.assertFalse(rejected.exists())
+        status, result = self.cli(*options, "--case", "low", "--output", self.root / "selected")
+        self.assertEqual(status, 0, result)
+        self.assertEqual([pair["id"] for pair in result["pairs"]], ["low"])
+
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow is required to export a contact sheet")
     def test_large_quality_grid_keeps_four_crops_in_revision_and_quality_order(self) -> None:
         from PIL import Image

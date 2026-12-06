@@ -18,3 +18,27 @@
 <a id="export-and-inspect-the-consumer"></a>
 
 - [Compare and review visual captures](visual-comparison-review.md) Compare LDR and HDR captures, import PNGs with sidecars, pair saved recipe runs, and export contact sheets.
+
+## Compare named recipe cases
+
+When a recipe saves one PNG with a JSON sidecar per named case, compare two
+[case checkpoints](visual-comparison-capture.md#retain-case-results-and-captures)
+directly. Use the version 1
+[sidecar mapping](visual-comparison-review.md#import-existing-captures-with-sidecars)
+from the project to select the observed settings to compare.
+
+```bash
+basaltw agent visuals compare-cases before/basaltwater-case-checkpoint.json \
+  after/basaltwater-case-checkpoint.json --mapping sidecars.json --output review --json
+```
+
+By default, both checkpoints must be complete, contain the same IDs, and
+have no reported renderer error.
+Gallery order follows the before checkpoint. Repeat `--case CASE_ID` to
+compare only selected cases, including passed cases in a partial run. Each
+selected case must have passed and reference exactly one PNG in each run.
+Keep the entire evidence directory with its checkpoint, images, and sidecars.
+The command records review image hashes and checks mapped observations before
+creating the gallery. Use `--allow-incompatible` for side-by-side inspection
+when corresponding captures use different settings. Use `import-captures` if
+you need to specify shared crops or quality-grid relationships.

@@ -12,6 +12,7 @@ from lib.agent_visual_batch import CAPTURE_FIELDS, MAX_MANIFEST_BYTES, _keys, _l
 from lib.atomic_io import read_json_file
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 from lib.visual_batch_records import report_path
+from lib.visual_case_results import read_case_checkpoint
 
 
 def _object(value: object, fields: set[str], label: str) -> dict:
@@ -64,16 +65,53 @@ def _extract(value: object, pointer: str):
 
 def import_captures(args: argparse.Namespace) -> dict:
     plan_path = report_path(args.plan)
+    plan = read_json_file(str(plan_path), max_bytes=MAX_MANIFEST_BYTES)
+    return _import_plan(plan, plan_path.parent, args)
+
+
+def compare_case_captures(args: argparse.Namespace) -> dict:
+    paths = {side: report_path(getattr(args, side)) for side in ("before", "after")}
+    cases = {}
+    for side, path in paths.items():
+        checkpoint = read_case_checkpoint(path)
+        if not args.case:
+            if not checkpoint["complete"]:
+                raise ValueError(f"{side}: checkpoint is incomplete; select passed cases explicitly with --case")
+            if "renderer_error" in checkpoint:
+                raise ValueError(f"{side}: checkpoint reported a renderer error; select passed cases explicitly with --case")
+        cases[side] = {case["id"]: case for case in checkpoint["cases"]}
+    before, after = cases["before"], cases["after"]
+    identities = args.case or list(before)
+    if not 1 <= len(identities) <= 128 or len(set(identities)) != len(identities):
+        raise ValueError("Select 1–128 distinct case IDs")
+    if not args.case and before.keys() != after.keys():
+        raise ValueError(f"Case IDs differ. Missing from before: {sorted(after.keys() - before.keys())}. "
+                         f"Missing from after: {sorted(before.keys() - after.keys())}. Select a subset with --case")
+    pairs = []
+    for identity in identities:
+        pair = {"id": identity}
+        for side in paths:
+            case = cases[side].get(identity)
+            if case is None or case["status"] != "passed":
+                raise ValueError(f"{identity}: {side} checkpoint must contain a passed case")
+            captures = case["captures"]
+            if len(captures) != 1 or Path(captures[0]).suffix.lower() != ".png":
+                raise ValueError(f"{identity}: {side} case must reference exactly one PNG")
+            pair[side] = captures[0]
+        pairs.append(pair)
+    return _import_plan({"version": 1, "expected_categories": [], "pairs": pairs}, paths["before"].parent, args)
+
+
+def _import_plan(plan: object, base: Path, args: argparse.Namespace) -> dict:
     mapping, keys, suffix = _mapping(report_path(args.mapping))
-    plan = _object(read_json_file(str(plan_path), max_bytes=MAX_MANIFEST_BYTES),
-                   {"version", "title", "expected_categories", "sequence", "shared_crops", "before_dir", "after_dir", "pairs"},
+    plan = _object(plan, {"version", "title", "expected_categories", "sequence", "shared_crops", "before_dir", "after_dir", "pairs"},
                    "Import plan")
     if type(plan.get("version")) is not int or plan["version"] != 1:
         raise ValueError("Import plan requires version: 1")
     if not isinstance(plan.get("pairs"), list) or not 1 <= len(plan["pairs"]) <= 256:
         raise ValueError("Import plan requires 1–256 pairs")
     sides = ("before", "after")
-    roots = {side: _path(plan_path.parent, plan.get(side + "_dir", "."), side + "_dir") for side in sides}
+    roots = {side: _path(base, plan.get(side + "_dir", "."), side + "_dir") for side in sides}
     manifest = {key: value for key, value in plan.items() if key not in {"before_dir", "after_dir", "pairs"}}
     manifest.update(compare_keys=keys, pairs=[])
     expanded_bytes = 0
@@ -110,4 +148,4 @@ def import_captures(args: argparse.Namespace) -> dict:
         if expanded_bytes > MAX_MANIFEST_BYTES:
             raise ValueError("Expanded review manifest exceeds 1 MiB; split the import plan")
         manifest["pairs"].append(pair)
-    return build_batch(manifest, plan_path.parent, args.output, allow_incompatible=args.allow_incompatible, retain_manifest=True)
+    return build_batch(manifest, base, args.output, allow_incompatible=args.allow_incompatible, retain_manifest=True)

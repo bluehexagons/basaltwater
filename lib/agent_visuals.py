@@ -58,13 +58,20 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     batch.add_argument("manifest", help="Version 1 batch JSON; image paths are relative to this file")
     imports = actions.add_parser("import-captures", help="Build a review manifest and gallery from existing PNGs and JSON sidecars")
     imports.add_argument("plan", metavar="PLAN.json", help="Version 1 pairing plan; relative paths use its directory or the side's declared root")
-    imports.add_argument("--mapping", required=True, metavar="MAPPING.json", help="Version 1 project mapping from sidecar JSON Pointers to observations")
+    cases = actions.add_parser("compare-cases", help="Compare PNGs from two recipe case checkpoints by case ID")
+    cases.add_argument("before", metavar="BEFORE_CASES.json")
+    cases.add_argument("after", metavar="AFTER_CASES.json")
+    cases.add_argument("--case", action="append", metavar="CASE_ID",
+                       help="Compare this passed case only; repeat to select a subset, including from partial checkpoints")
+    for action in (imports, cases):
+        action.add_argument("--mapping", required=True, metavar="MAPPING.json",
+                            help="Version 1 project mapping from sidecar JSON Pointers to observations")
     runs = actions.add_parser("compare-runs", help="Build a gallery from two saved runs of the same recipe")
     runs.add_argument("before", metavar="BEFORE_CHECK.json")
     runs.add_argument("after", metavar="AFTER_CHECK.json")
     runs.add_argument("--pair", action="append", metavar="PAIR_ID",
                       help="Compare only this recipe pair ID; repeat to select a subset")
-    for action in (batch, runs, imports):
+    for action in (batch, runs, imports, cases):
         action.add_argument("--allow-incompatible", action="store_true", help="Retain mismatched pairs for side-by-side inspection only")
     sheet = actions.add_parser("contact-sheet", help="Export selected pairs and named crops from a saved gallery as a PNG")
     sheet.add_argument("batch_report", metavar="BATCH.json", help="Saved batch report, or gallery index.html next to its batch.json")
@@ -102,7 +109,7 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     check.add_argument("--power-profile", choices=("performance", "power-saver"),
                        help="Hold this profile for the recipe using powerprofilesctl launch; implies --performance-session")
     add_evidence_options(capture)
-    for action in (compare, batch, imports, runs, sheet, capture, check, pair, repeat):
+    for action in (compare, batch, imports, cases, runs, sheet, capture, check, pair, repeat):
         action.add_argument("--output", help="New artifact directory; default: private managed state")
         action.add_argument("--json", action="store_true")
 
@@ -306,6 +313,10 @@ def run_visuals_command(args: argparse.Namespace) -> int:
             from lib.agent_visual_import import import_captures
 
             result = import_captures(args)
+        elif args.visuals_command == "compare-cases":
+            from lib.agent_visual_import import compare_case_captures
+
+            result = compare_case_captures(args)
         elif args.visuals_command == "compare-runs":
             from lib.agent_visual_run_compare import compare_runs
 
