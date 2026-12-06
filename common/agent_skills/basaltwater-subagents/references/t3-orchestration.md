@@ -2,16 +2,18 @@
 
 Follow the active T3 instructions and live schemas. For native delegation,
 thread controls, queue operations, and tool results, use the
-[tagged T3 tool definitions](https://github.com/pingdotgg/t3code/tree/v0.1.13/apps/server/src/mcp/toolkits).
+[tagged T3 tool definitions](https://github.com/pingdotgg/t3code/tree/v0.1.14/apps/server/src/mcp/toolkits).
 Basaltwater's installed guidance does not grant access to those tools.
 
 ## Discovery and delegation fallback
 
 Use the live provider catalog when the task calls for delegation. Discovery
 reflects the selected environment and provider account. Authentication,
-runtime modes, and options may differ on another machine. Apply the subagent
-skill's cost policy to the selected options. A fresh worker needs a
-self-contained brief, relevant paths and bounded evidence. If the active
+runtime modes, and options may differ on another machine. The 0.1.14 catalog
+can mark the user's favorite models. Use the requested model and the live
+tool's option keys, and apply the subagent skill's cost policy to the selected
+options. A fresh worker needs a self-contained brief, relevant paths and
+bounded evidence. If the active
 session supplies an ACP bridge, use its instructions for reaching T3 tools.
 
 ## Linked environments

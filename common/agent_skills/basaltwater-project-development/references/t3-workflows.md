@@ -2,7 +2,7 @@
 
 Use these integrations when the active T3 session exposes the relevant tools.
 Follow its injected instructions and live schemas. This reference follows
-[T3 Code 0.1.13](https://github.com/pingdotgg/t3code/releases/tag/v0.1.13).
+[T3 Code 0.1.14](https://github.com/pingdotgg/t3code/releases/tag/v0.1.14).
 
 ## Establish the execution environment
 
@@ -104,6 +104,11 @@ layout execution also needs Full access within the applicable host policy.
 
 ### Action lifecycle
 
+T3 0.1.14 checks project-command permission before starting a worktree setup
+script. A worktree handoff can succeed with setup skipped. Check the reported
+script status and the setup terminal before running commands that depend on it.
+[Worktree handoff](https://github.com/pingdotgg/t3code/blob/v0.1.14/apps/server/src/mcp/WorktreeMcpService.ts)
+
 T3 0.1.13 preserves a checkout shared by a side chat when worktree setup
 is cancelled. Check the actual checkout and Git diff before retrying setup
 or removing its files.
@@ -133,6 +138,12 @@ Contract: [project file schema](https://github.com/pingdotgg/t3code/blob/v0.1.9/
 and [settings and cleanup](https://github.com/pingdotgg/t3code/blob/v0.1.8/docs/user/project-settings.md).
 
 ## Files and prompts
+
+T3 0.1.14 can download files from the Files panel and chat file links, preview
+rendered Markdown from the file tree, and annotate images in the composer.
+Confirm which environment owns a file before sharing its path or downloading
+it to the client.
+[0.1.14 client changes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.14)
 
 In the 0.1.13 Files panel, copy the full path from a file or folder's menu
 when referring to an item in the selected environment. Use the Files Viewer

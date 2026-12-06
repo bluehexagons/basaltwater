@@ -58,6 +58,11 @@ backups are created only by its own update flow. See the upstream
 and [release notes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.0)
 for the global update action.
 
+T3 0.1.14 asks before reading each provider's local usage history. Review
+**Settings → Providers → Usage access** on the owning environment. Some
+account matching and quota features also need this consent. Setup preserves
+the owner's choice. [Usage access and retention](https://github.com/pingdotgg/t3code/blob/v0.1.14/docs/user/usage.md#understand-your-usage)
+
 **No project** threads use individual folders under `~/.t3/scratch` on the
 managed Debian service. T3's enabled native retention can remove projectless
 folders; without a Git repository their files may have no recovery. The host doctor
@@ -95,6 +100,12 @@ PRs created through `gh` and each layer of a stack.
   skills the session lists. [T3 Antigravity provider](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/providers-antigravity.md#skills-and-attachments)
   · [Google's interactive ACP guidance](https://discuss.ai.google.dev/t/tos-clarification-is-human-supervised-codex-to-antigravity-acp-delegation-permitted/200697/2)
   · [Standalone integration plan](../plans/antigravity-integration.md)
+- **Grok Build.** T3 0.1.14 uses its bundled Cursor SDK and retains the
+  `cursor` provider ID for existing SDK configurations. Legacy Grok Build ACP
+  threads remain readable. To continue one, select a supported provider and
+  start a new provider session with the conversation context. Grok Build
+  instances use their own T3 sign-in or `CURSOR_API_KEY`.
+  [Upstream Grok Build guide](https://github.com/pingdotgg/t3code/blob/v0.1.14/docs/user/providers-grok.md)
 - **MCP sign-in in Codex and Claude.** With T3 0.1.12, an affected thread
   can offer **Sign in** for an MCP server configured on its provider
   instance. Confirm the selected instance and account before approving.
@@ -104,6 +115,23 @@ PRs created through `gh` and each layer of a stack.
   that provider instance. [Codex MCP sign-in](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/providers-codex.md#sign-in-to-an-mcp-server)
   · [Claude MCP sign-in](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/providers-claude.md#sign-in-to-an-mcp-server)
 
+### T3-managed MCP servers
+
+In 0.1.14, enable **Settings → Labs → MCP gateway** on the owning environment
+to expose **Settings → Tools** for importing, adding, and signing in to MCP
+servers. T3 stores imported server definitions separately from provider
+configuration. Imported OAuth servers need a new sign-in. Use the private
+credential prompt or a reference to an environment variable available to
+the T3 service. Keep credentials out of project files and `settings.json`.
+
+Review the scope before adding a server. Environment defaults apply across
+supported agents, and a project override can add or disable a server only
+for that project. Review the chosen thread's tools and skills after a session
+restart. Basaltwater setup preserves the owner's gateway setting and manages
+its own skill files and provider configuration through the existing paths.
+[Basaltwater permissions guide](agent-security.md)
+· [Tagged T3 Tools guide](https://github.com/pingdotgg/t3code/blob/v0.1.14/docs/user/tools.md)
+
 ### Native mobile device workflows
 
 T3 also offers a Device panel and `device_*` tools for native mobile testing.
@@ -111,11 +139,11 @@ Basaltwater does not provision their SDKs, emulators, or simulator hosts and
 does not enable agent device access during setup. Existing `--device-pairing`
 enrolls T3 clients; it does not grant simulator control. See the
 [mobile support plan](../plans/mobile-agent-support.md) and the
-[upstream device workflow](https://github.com/pingdotgg/t3code/blob/v0.1.4/docs/user/devices.md)
-for ownership and prerequisites. The new Simlock pool integration is an opt-in
-alpha; Basaltwater does not install its gateway/workers, create leases, or
-provision agent tokens. Returning a lease wipes its device. Responsive browser
-presets remain browser coverage rather than native-device verification.
+[upstream device workflow](https://github.com/pingdotgg/t3code/blob/v0.1.14/docs/user/devices.md)
+for ownership and prerequisites. Simlock pools are opt-in. The operator owns
+their gateway, workers, leases, and credentials. Returning a simulator or
+emulator wipes it. Enrolled physical devices can retain accounts, files,
+settings, and app data between leases.
 
 ### Server-side Git checks
 
@@ -193,6 +221,11 @@ host capability reports memory, swap, filesystem and agent-storage headroom,
 T3 cgroup usage, recurring maintenance state, and pending reboots. Capacity
 warnings do not make an otherwise healthy service fail; critical disk pressure
 and recorded maintenance failures do.
+
+T3 0.1.14 surfaces memory, disk, and machine load warnings in the client.
+Check the named environment with Basaltwater's host doctor for swap,
+filesystem, and maintenance details.
+[Upstream host diagnostics](https://github.com/pingdotgg/t3code/blob/v0.1.14/docs/user/background-service.md#keep-the-server-responsive-under-memory-pressure-linux)
 
 Swap occupancy alone is not a pressure warning: idle swapped pages can remain
 while plenty of RAM is available. When swap is configured, the host doctor

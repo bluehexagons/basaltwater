@@ -128,6 +128,13 @@ Basaltwater and rerun the saved setup command to apply the readiness fix.
 
 ## Release tracks and archive layout
 
+Stable 0.1.14 retains launcher protocol 4 and accepts protocol 3 during remote
+updates. Its database advances from migration 119 to 130. The 0.1.14 launcher
+can recreate a missing `service-state.json` from an installed runtime. After
+that recovery, verify the selected version and service readiness. For invalid
+state or an incomplete runtime, use the launcher recovery procedure above.
+[0.1.14 operator record](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-releases/0.1.14.md)
+
 Stable 0.1.13 retains launcher protocol 4 and accepts protocol 3 launchers for
 remote updates. Database migrations advance from 117 to 119 for workflow pools
 and subjects. Before an arranged restart, review active turns, terminals and

@@ -11,12 +11,13 @@ errors, then publish with `html_render` using the measured content height and
 the live tool's theme/layout rules. Check a narrow viewport when relevant.
 Follow the session's instruction for the accompanying final reply.
 
-Stable 0.1.8 also accepts `path` with an absolute `.html` file path in both
-tools. Follow the live schema and retain the file when an export is useful;
-a file on disk alone does not publish an inline result.
+In 0.1.14 both tools require Full access to read an absolute `.html` path or
+embed an image from a local path. In other modes, pass inline `html` and
+include authorized images as `data:` URLs. Follow the live schema and retain
+the file when an export is useful. A file on disk alone does not publish an
+inline result.
 
-Local image paths are embedded when published; remote URLs remain remote
-dependencies. Keep needed images local and exclude private material from the
+Remote URLs remain remote dependencies. Exclude private material from the
 page. The sandboxed page is a thread artifact: it does not deploy a site,
 provide a backend, or verify a real application's behavior. For requested
 product changes, implement and test the actual project. For exportable or
@@ -30,5 +31,5 @@ automation stack or disable the sandbox to repair an HTML preview. If preview
 is unavailable, report that validation gap; publishing itself does not require
 Chrome. Independent terminal tasks do not inherit these tools or rendered pages.
 
-Contracts: [visual replies](https://github.com/pingdotgg/t3code/blob/v0.1.8/docs/user/html-renders.md)
-and [HTML tools](https://github.com/pingdotgg/t3code/blob/v0.1.8/apps/server/src/mcp/toolkits/html/tools.ts).
+[Visual replies](https://github.com/pingdotgg/t3code/blob/v0.1.14/docs/user/html-renders.md)
+· [HTML tool permissions](https://github.com/pingdotgg/t3code/blob/v0.1.14/apps/server/src/mcp/toolkits/html/handlers.ts)

@@ -28,10 +28,12 @@ replies, and merges within the requested scope. T3 can settle a thread when a
 linked PR merges, so read its worktree action settings before relying on logs
 or a long-running command after merge.
 
-If an authorized 0.1.13 workflow handles the item, use its issue or PR as
-the run subject. Find the existing run from the item or use the
+If an authorized workflow handles the item, use its issue or PR as the run
+subject. In 0.1.14, the item's workflow list can also include runs that opened
+or touched it. Use the item's workflow list or the
 [subject filter and queue guidance](https://github.com/bluehexagons/basaltwater/blob/main/common/agent_skills/basaltwater-subagents/references/t3-scheduling.md#durable-workflows)
-before retrying an uncertain trigger.
+to find the run. Check its ID and subject before resuming it or retrying an
+uncertain trigger.
 
 If an expected tool or account is missing, check the selected T3 environment
 and the thread repository's remote. Connect the account on the environment
@@ -42,5 +44,10 @@ GitHub CLI version 2.81.0 or newer. If using the CLI, run `gh --version` and
 Git transport credentials. Connect Linear in the same settings and select its
 team for the project. Remote tracker writes require `source-control:write`.
 
-[T3 source control](https://github.com/pingdotgg/t3code/blob/v0.1.11/docs/user/source-control.md)
+T3 0.1.14 also supports Jira Cloud. Connect the site and account on the owning
+environment and bind the Jira project. For Jira Service Management, check
+whether a comment is an **Internal note** or a **Reply to customer** before an
+authorized send.
+
+[T3 source control](https://github.com/pingdotgg/t3code/blob/v0.1.14/docs/user/source-control.md)
 · [Project actions and worktrees](t3-workflows.md#project-commands-and-worktree-setup)

@@ -4,12 +4,12 @@
 
 ## Stable feature baseline
 
-As checked on **2026-11-26 UTC**, GitHub and npm both report **0.1.13** as
+As checked on **2026-12-05 UTC**, GitHub and npm both report **0.1.14** as
 stable. Check AUR/WinGet availability and the installed desktop version
 separately. This release retains Orchestrator V2 and service launcher protocol
 4, with support for protocol 3 launchers during remote updates. Use compatible
 V2 releases for the server and its desktop and mobile clients.
-[Upstream release notes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.13)
+[Upstream release notes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.14)
 
 The Basaltwater v2.0.0 qualification starts with fresh T3 installations and
 existing Orchestrator V2 installations. See the
@@ -17,14 +17,14 @@ existing Orchestrator V2 installations. See the
 for legacy T3 state.
 
 The release's recommended provider versions are Codex **0.159+**, Claude Code
-**2.1.301+**, Grok **1.0.13+**, OpenCode 2 **2.0.18+**, and Pi **1.0+**.
-The [provider compatibility manifest](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/provider/model-manifest.json)
+**2.1.301+**, OpenCode 2 **2.0.18+**, and Pi **1.0+**.
+The [provider compatibility manifest](https://github.com/pingdotgg/t3code/blob/v0.1.14/apps/server/src/provider/model-manifest.json)
 also marks Codex 0.156+, Claude Code 2.1.280+ and Pi 0.84.3+ supported; distinguish recommended
 versions from minimum support. Inspect **Settings → Providers** for the selected account,
 binary, version, and readiness. Setup manages only selected Basaltwater
-providers; T3's additional Pi, Muse Code, Cursor SDK, and ACP Registry choices
+providers; T3's additional Pi, Muse Code, Grok Build, and ACP Registry choices
 do not imply that Basaltwater installed, authenticated, or qualified them.
-Antigravity recommends **1.5.12 to below 2**. The manifest marks
+Antigravity recommends **1.5.22 to below 2**. The manifest marks
 Antigravity versions below **1.5.0** broken.
 
 On a host with Codex 0.169.1 and T3 0.1.10, the live
@@ -43,9 +43,9 @@ again before assigning work.
 
 ### Agent workflow integration
 
-The [0.1.13 integration](t3-releases/0.1.13.md) records the current runtime,
+The [0.1.14 integration](t3-releases/0.1.14.md) records the current runtime,
 feature coverage and disposable upgrade checks. Earlier checks are in the
-[0.1.12](t3-releases/0.1.12.md), [0.1.11](t3-releases/0.1.11.md), [0.1.10](t3-releases/0.1.10.md),
+[0.1.13](t3-releases/0.1.13.md), [0.1.12](t3-releases/0.1.12.md), [0.1.11](t3-releases/0.1.11.md), [0.1.10](t3-releases/0.1.10.md),
 [0.1.9](t3-releases/0.1.9.md), and [0.1.8](t3-releases/0.1.8.md) records.
 
 In disposable Linux tests, a T3 0.1.11 server relayed the nested path and query
@@ -150,6 +150,8 @@ blocked step. Mocked tests and service HTTP readiness cannot qualify these paths
 | Case | Required evidence |
 | --- | --- |
 | Providers and updates | Fresh stable setup and a supported V2-to-V2 update with a matching client, selected Codex/Claude combinations, private recovery copy, pairing permissions, authenticated provider turn, and terminal. Qualify OpenCode 2 separately before claiming support. |
+| 0.1.14 tools and provider access | On the owning environment, verify the MCP gateway opt-in, import without copying credentials, project override, private sign-in, and effective tools after session restart. Confirm provider usage history and account matching honor each provider's consent. |
+| 0.1.14 workflows and client permissions | Check run lookup for an issue or PR opened by a workflow, worktree setup with and without project-command permission, and HTML preview and publication with inline content and with local files under Full access. Exercise Jira Cloud tracker binding and check public versus internal comment scope on a disposable service project. |
 | 0.1.13 workflows and worktrees | Verify subject lookup from issue/PR views, queueing and capacity release across workflow versions and named pools, and recovery across a managed restart. Verify isolated local delegation in a Git-rooted and a plain-folder project, including each child's actual base and checkout. Cancel worktree setup with edits in a side chat sharing the checkout and confirm they survive. |
 | 0.1.13 client and service | Verify device stop and stop-all against disposable simulators/emulators, file path copy, GBK/GB18030 display and diffs, full prompt stash handling, and host-side pairing instructions without credentials in boot logs. Exercise commit confirmation and backup retention during a native update. |
 | 0.1.12 projects and workflows | Verify automatic discovery, tracked and ignored folders, actual base and diff per checkout, shared paths, and custom layout approval, refusal and recovery. Check a workflow's opt-in gate, persisted results and human wait across restart, duplicate starts/deliveries, and safe resume/cancel. |
