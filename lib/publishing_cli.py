@@ -134,7 +134,7 @@ def run_publishing_command(args: argparse.Namespace) -> int:
 
                 preparation = queue_preparation(publisher, args.project, tag=args.tag, asset=args.asset)
                 stage = "start_worker"
-                publisher.start_worker()
+                publisher.start_worker(queue="preparation")
                 result = {"preparation": preparation}
             else:
                 result = publisher.prepare(args.project)

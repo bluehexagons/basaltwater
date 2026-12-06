@@ -1,4 +1,4 @@
-"""Detached, bounded publishing supervisor; output is parsed then discarded."""
+"""Detached publishing and preparation workers."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import time
 from lib.atomic_io import write_text_atomic
 from lib.publishing import Publishing
 from lib.publishing_auth import credential_paths, environment, executable
-from lib.publishing_preparation import recover_preparations, work_preparation
+from lib.publishing_preparation import allow_separate_preparation_worker, work_preparations
 from lib.publishing_store import file_lock, now, private_directory
 
 
@@ -112,12 +112,19 @@ def execute(publishing: Publishing, run: dict, command: list[str], *, timeout: f
             "message": "Upload completed" if build_id else "Inspect the provider before retrying; the outcome needs reconciliation"}
 
 
-def work(publishing: Publishing) -> None:
+def work(publishing: Publishing, *, queue: str = "all") -> None:
     if os.geteuid() == 0:
-        raise RuntimeError("Uploads require a non-root account")
+        raise RuntimeError("Publishing workers require a non-root account")
+    if queue in {"dispatch", "all"}:
+        _dispatch(publishing)
+    if queue in {"preparation", "all"}:
+        work_preparations(publishing)
+
+
+def _dispatch(publishing: Publishing) -> None:
     root = private_directory(publishing.store.root)
     with file_lock(root / "worker.lock"):
-        recover_preparations(publishing)
+        allow_separate_preparation_worker(publishing)
         # Holding the supervisor lease proves prior supervisors have stopped.
         # A running record is never reset to queued after a crash.
         with publishing.store.transaction() as db:
@@ -133,9 +140,7 @@ def work(publishing: Publishing) -> None:
             with publishing.store.transaction() as db:
                 queued = [run for run in publishing.store.records(db, "runs") if run["state"] == "queued"]
             if not queued:
-                if not work_preparation(publishing):
-                    return
-                continue
+                return
             progress = False
             for saved in reversed(queued):
                 try:
@@ -211,16 +216,17 @@ def work(publishing: Publishing) -> None:
                         progress = True
                 except RuntimeError:
                     continue
-            if not progress and not work_preparation(publishing):
+            if not progress:
                 return
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home")
+    parser.add_argument("--queue", choices=("dispatch", "preparation", "all"), default="all")
     args = parser.parse_args()
     try:
-        work(Publishing(args.home))
+        work(Publishing(args.home), queue=args.queue)
         return 0
     except (OSError, RuntimeError, ValueError):
         return 1

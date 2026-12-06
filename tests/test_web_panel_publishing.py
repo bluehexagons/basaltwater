@@ -241,7 +241,7 @@ class PublishingPanelTests(unittest.TestCase):
             handler = self.handler("/actions/publishing/prepare", {"csrf": csrf, "project": "web", "tag": "v1.2.3", "asset": "web.zip"})
             handler.do_POST()
             self.assertEqual(handler.send_response.call_args.args[0].value, 303)
-            start.assert_called_once_with()
+            start.assert_called_once_with(queue="preparation")
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
         self.assertIn("example/game / v1.2.3 / web.zip", page)
         self.assertIn('href="https://github.com/example/game/releases"', page)

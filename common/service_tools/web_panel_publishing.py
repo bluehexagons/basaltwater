@@ -346,7 +346,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         from lib.publishing_preparation import queue_preparation
 
         queue_preparation(manager, values["project"], tag=values.get("tag", ""), asset=values.get("asset", ""))
-        manager.start_worker()
+        manager.start_worker(queue="preparation")
     elif action == "upload":
         manager.upload(values["artifact"], principal=principal)
         manager.start_worker()

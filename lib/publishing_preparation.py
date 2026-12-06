@@ -10,7 +10,7 @@ import zipfile
 from lib.publishing import Publishing, project_revision
 from lib.publishing_artifacts import scan
 from lib.publishing_github import ReleaseImportError, asset_name, download_release, extract_zip
-from lib.publishing_store import digest, identifier, now, private_directory
+from lib.publishing_store import digest, file_lock, identifier, now, private_directory
 from lib.release_management import validate_release_tag
 
 
@@ -50,11 +50,35 @@ def recover_preparations(publishing: Publishing) -> None:
             staging, destination = _paths(publishing, request)
             if staging.exists():
                 shutil.rmtree(staging)
-            if not db.execute("SELECT 1 FROM records WHERE kind='artifacts' AND id=?", (request["id"],)).fetchone():
+            if db.execute("SELECT 1 FROM records WHERE kind='artifacts' AND id=?", (request["id"],)).fetchone():
+                request.update(state="prepared", artifact=request["id"], message="Ready for build review.")
+            else:
                 if destination.exists():
                     shutil.rmtree(destination)
-            request.update(state="failed", finished=now(), message="Preparation was interrupted. Prepare the build again.")
+                request.update(state="failed", message="Preparation was interrupted. Prepare the build again.")
+            request["finished"] = now()
             publishing.store.put(db, "preparations", request)
+
+
+def allow_separate_preparation_worker(publishing: Publishing) -> None:
+    """Call while holding worker.lock to exclude pre-upgrade shared workers."""
+    with publishing.store.transaction() as db:
+        publishing.store.put(db, "settings", {"id": "separate-preparation-worker"})
+
+
+def work_preparations(publishing: Publishing) -> None:
+    root = private_directory(publishing.store.root)
+    with publishing.store.transaction() as db:
+        separated = db.execute("SELECT 1 FROM records WHERE kind='settings' AND id='separate-preparation-worker'").fetchone()
+    if not separated:
+        # An older dispatcher may have been detached before the upgrade. Give
+        # it time to finish before recovering or claiming its preparation queue.
+        with file_lock(root / "worker.lock"):
+            allow_separate_preparation_worker(publishing)
+    with file_lock(root / "preparation-worker.lock"):
+        recover_preparations(publishing)
+        while work_preparation(publishing):
+            pass
 
 
 def _import_github(publishing: Publishing, project: dict, request: dict) -> dict:

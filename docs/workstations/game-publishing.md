@@ -203,8 +203,10 @@ In **Prepared builds**, open a build and check its version, checksum and
 destination. Check the approval box before uploading it. Upload history keeps
 the build version, destination, approval, and provider BuildID after snapshot
 cleanup. An itch.io receipt confirms the upload; verify availability on itch.io.
-Steam beta promotion requires its own approval after upload. Detached uploads
-survive a panel restart; preparation schedules require the panel service.
+Steam beta promotion requires its own approval after upload. Manual imports and
+approved uploads use separate workers and survive a panel restart. If a worker
+itself stops, the panel recovers committed preparations and flags interrupted
+dispatches for reconciliation. Preparation schedules require the panel service.
 
 Each project can create one schedule at a time, including a paused schedule.
 Repeated creation is rejected; use the existing job's controls instead. The panel

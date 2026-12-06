@@ -7,6 +7,7 @@ import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
+import shutil
 import stat
 from types import SimpleNamespace
 import unittest
@@ -16,7 +17,7 @@ import zipfile
 from lib.publishing_artifacts import complete_record
 from lib.publishing_github import ReleaseImportError, _response, extract_zip
 from lib.publishing_preparation import queue_preparation
-from lib.publishing_store import private_directory
+from lib.publishing_store import file_lock, private_directory
 from lib.publishing_worker import receipt, work
 from tests import test_publishing as fixtures
 
@@ -146,6 +147,59 @@ class PreparationTests(unittest.TestCase):
         self.assertFalse(partial.exists())
         self.assertTrue(all(request["state"] == "failed" for request in status["preparations"]))
         self.assertEqual(status["artifacts"], [])
+
+    def test_worker_leases_allow_parallel_preparation_and_dispatch_after_upgrade(self):
+        request = queue_preparation(self.publisher, "game")
+        root = self.publisher.store.root
+        with file_lock(root / "worker.lock"), self.assertRaises(RuntimeError):
+            work(self.publisher, queue="preparation")
+        self.assertEqual(self.publisher.status()["preparations"][0]["state"], "queued")
+        work(self.publisher, queue="dispatch")
+        with file_lock(root / "worker.lock"):
+            work(self.publisher, queue="preparation")
+        run = self.publisher.upload(request["id"], principal="operator")
+        with file_lock(root / "preparation-worker.lock"), \
+                patch("lib.publishing_worker.upload_command", return_value=["/fake/butler"]), \
+                patch("lib.publishing_worker.execute", return_value={"state": "uploaded", "receipt": "42"}):
+            work(self.publisher, queue="dispatch")
+        self.assertEqual(self.publisher.status()["runs"][0]["id"], run["id"])
+        self.assertEqual(self.publisher.status()["runs"][0]["state"], "uploaded")
+
+    def test_restart_recovers_committed_preparation_and_orphaned_dispatch(self):
+        request = queue_preparation(self.publisher, "game")
+        request["state"] = "running"
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "preparations", request)
+        artifact = self.publisher.prepare("game", request=request)
+        run = self.publisher.upload(artifact["id"], principal="operator")
+        run["state"] = "running"
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", run)
+        with patch.object(self.publisher, "start_worker") as start:
+            self.publisher.tick()
+        self.assertEqual([call.kwargs["queue"] for call in start.call_args_list], ["preparation", "dispatch"])
+        work(self.publisher)
+        status = self.publisher.status()
+        self.assertEqual(status["preparations"][0]["artifact"], artifact["id"])
+        self.assertEqual(status["preparations"][0]["state"], "prepared")
+        self.assertEqual(status["runs"][0]["state"], "unknown")
+        self.assertEqual(self.publisher.upload(artifact["id"])["id"], run["id"])
+
+    def test_missing_snapshot_can_be_removed_without_losing_legacy_history(self):
+        artifact = self.publisher.prepare("game")
+        run = self.publisher.upload(artifact["id"], principal="operator")
+        self.publisher.cancel(run["id"])
+        with self.publisher.store.transaction() as db:
+            run = self.publisher.store.get(db, "runs", run["id"])
+            for key in ("build_id", "artifact_digest", "source"):
+                run.pop(key, None)
+            self.publisher.store.put(db, "runs", run)
+        shutil.rmtree(artifact["snapshot"])
+        self.publisher.remove_artifact(artifact["id"])
+        status = self.publisher.status()
+        self.assertEqual(status["artifacts"], [])
+        self.assertEqual(status["runs"][0]["build_id"], artifact["build_id"])
+        self.assertEqual(status["runs"][0]["artifact_digest"], artifact["digest"])
 
     def test_tampered_retained_build_never_reaches_either_native_step(self):
         artifact = self.publisher.prepare("game")

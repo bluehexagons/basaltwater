@@ -18,7 +18,7 @@ import urllib.parse
 from lib.project_manifest import load_manifest
 from lib.publishing_artifacts import checked_directory, load_completion, relative_path, scan, snapshot
 from lib.publishing_languages import language_tag, parse_publishing
-from lib.publishing_store import PublishingStore, digest, identifier, now, private_directory, private_file, safe_text
+from lib.publishing_store import PublishingStore, digest, file_lock, identifier, now, private_directory, private_file, safe_text
 from lib.validation import validate_github_runner_repository
 from lib.validators import validate_steam_account_name
 
@@ -357,9 +357,15 @@ class Publishing:
                 raise ValueError("Resolve active or ambiguous runs before removing their artifact")
             if any(release["run"] in {run["id"] for run in runs} for release in self.store.records(db, "releases")):
                 raise ValueError("Release artifacts are retained; remove only builds without release records")
-            path = self.store.root / "artifacts" / identifier(artifact_id)
-            checked_directory(str(path))
-            shutil.rmtree(path)
+            path = private_directory(self.store.root / "artifacts") / identifier(artifact_id)
+            if path.exists() or path.is_symlink():
+                shutil.rmtree(checked_directory(str(path)))
+            # Old runs read version metadata from the artifact. Preserve it
+            # before removing a retained snapshot created by an older release.
+            for run in runs:
+                if not run.get("build_id"):
+                    run.update(build_id=artifact["build_id"], artifact_digest=artifact["digest"], source=artifact.get("source"))
+                    self.store.put(db, "runs", run)
             db.execute("DELETE FROM records WHERE kind='artifacts' AND id=?", (artifact_id,))
 
     def writing_task(self, project_id: str, language: str, instructions: str, *, source: str = "") -> dict:
@@ -632,6 +638,10 @@ class Publishing:
                 SELECT 1 FROM records WHERE kind='preparations'
                 AND json_extract(document,'$.state') IN ('queued', 'running') LIMIT 1
                 """).fetchone()
+            pending_recovery = db.execute("""
+                SELECT 1 FROM records WHERE kind='runs'
+                AND json_extract(document,'$.state')='running' LIMIT 1
+                """).fetchone()
             for run in self.store.records(db, "runs"):
                 if run["state"] == "queued" and run.get("job"):
                     self._cancel_queued(db, run)
@@ -640,7 +650,9 @@ class Publishing:
                 job["next_at"] = now() + job["interval"]
                 self.store.put(db, "jobs", job)
         if pending_preparation:
-            self.start_worker()
+            self._wake_idle_worker("preparation-worker.lock", queue="preparation")
+        if pending_recovery:
+            self._wake_idle_worker("worker.lock", queue="dispatch")
         for job in due:
             try:
                 with self.store.transaction() as db:
@@ -681,8 +693,16 @@ class Publishing:
                         draft["state"] = "window-expired"
                         self.store.put(db, "drafts", draft)
 
-    def start_worker(self) -> None:
-        """Detached worker survives a panel restart; flock prevents duplicates."""
-        subprocess.Popen([sys.executable, "-m", "lib.publishing_worker", "--home", str(self.home)],
+    def _wake_idle_worker(self, lease: str, *, queue: str) -> None:
+        try:
+            with file_lock(self.store.root / lease):
+                pass
+        except RuntimeError:
+            return
+        self.start_worker(queue=queue)
+
+    def start_worker(self, *, queue: str = "dispatch") -> None:
+        """Detached workers survive a panel restart; leases prevent duplicates."""
+        subprocess.Popen([sys.executable, "-m", "lib.publishing_worker", "--home", str(self.home), "--queue", queue],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True, cwd=str(Path(__file__).resolve().parent.parent), close_fds=True)
