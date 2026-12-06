@@ -36,6 +36,7 @@ class BrandAssetTest(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             patch("subprocess.run", side_effect=AssertionError("Host command during asset export")),
+            patch("subprocess.Popen", side_effect=AssertionError("Host process during asset export")),
             patch.object(AgentTasks, "_load", side_effect=AssertionError("Private task storage read")),
             patch.object(AgentGitSettings, "_read", side_effect=AssertionError("Private account settings read")),
             patch.object(agents.AgentDiagnostics, "snapshot", side_effect=AssertionError("Host diagnostic state read")),

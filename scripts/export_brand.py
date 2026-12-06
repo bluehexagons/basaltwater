@@ -30,6 +30,7 @@ from common.service_tools import web_panel_storage as storage
 from common.service_tools import web_panel_shares_data as shares_data
 from common.service_tools import web_panel_host as host
 from common.service_tools import web_panel_maintenance as maintenance
+from common.service_tools import web_panel_t3 as t3
 from common.service_tools.web_panel_features import PanelFeatures
 from lib.maintenance_agent_config import DEFAULTS as MAINTENANCE_DEFAULTS
 from scripts.panel_samples import finding_catalog_page, job_rows, shares_data_snapshot
@@ -227,12 +228,14 @@ def export_assets(assets: Path) -> None:
             content=content, navigation=tuple((url, label, url if url == filename else None) for url, label, _ in navigation),
             footer='<footer>Review specimen · Apache-2.0 assets · bluehexagons</footer>', favicon_href="favicon.svg")
         (assets / filename).write_text(document + "\n", encoding="utf-8")
+    t3_upstream = "http://127.0.0.1:3773"
     state = panel.WebPanelState({
         "title": "Workshop", "host": "workshop.example.test", "username": "operator",
         "system_type": "server_dev", "features": {},
         "services": [
             {"label": "Project library", "url": "https://projects.example.test", "description": "Repositories and shared work"},
-            {"label": "HTTPS service: t3code", "url": "https://workshop.example.test:8444/", "description": "live"},
+            {"label": "HTTPS service: t3code", "url": "https://workshop.example.test:8444/", "description": "live",
+             "application": "t3code", "upstream": t3_upstream},
             {"label": "Published site: team-handbook", "url": "https://workshop.example.test:8445/", "description": "live"},
             {"label": "HTTPS service: review", "url": "https://workshop.example.test:8446/", "description": "not responding"},
         ],
@@ -242,6 +245,7 @@ def export_assets(assets: Path) -> None:
     patchers = (
         patch("common.service_tools.web_panel_status.time.time", return_value=1767258000),
         patch.object(panel, "discover_basaltwater_web_services", return_value=[]),
+        patch.object(t3, "_collect_health", return_value=("active", "0.1.14", t3_upstream)),
         patch.object(panel, "discover_certificate_trust", return_value=None),
         patch.object(panel, "collect_system_overview", return_value=[
             {"label": "Uptime", "value": "2d 6h", "description": "Since the last boot"},
