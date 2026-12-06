@@ -198,8 +198,8 @@ replaces the file and reloads Nginx only after `nginx -t` succeeds.
 Reconciliation also retains the last validated primary T3 HTTPS port until the
 gateway confirms its current named endpoints, avoiding an HTTP-link window
 while the managed routes are refreshed.
-Setup also tracks the broker implementation revision and restarts that broker
-when its code changes, even if provider and networking settings are unchanged.
+Setup restarts the broker when its code or its shared templates change, even
+if provider and networking settings are unchanged.
 A pending restart marker keeps broker configuration and HTTPS-port changes
 retryable if service activation fails. Rerun setup after resolving the service
 error; unchanged files do not suppress the pending restart. Nginx validation or

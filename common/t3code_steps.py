@@ -94,6 +94,9 @@ DEVICE_PAIRING_SCRIPT = (
 DEVICE_PAIRING_SOURCE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "service_tools", "device_pairing_service.py"
 )
+DEVICE_PAIRING_TEMPLATES_SOURCE = os.path.join(
+    os.path.dirname(DEVICE_PAIRING_SOURCE), "web_panel_templates.py"
+)
 T3_ADMIN_PAIR_SCRIPT = (
     "/opt/basaltwater/common/service_tools/t3code_admin_pair.py"
 )
@@ -1809,10 +1812,13 @@ def _configure_device_pairing(
     )
     os.chown(DEVICE_PAIRING_PROVIDERS_FILE, 0, web_account.pw_gid)
 
-    validate_filesystem_path(DEVICE_PAIRING_SOURCE, must_exist=True)
-    with open(DEVICE_PAIRING_SOURCE, "rb") as broker_file:
-        broker_revision = hashlib.sha256(broker_file.read()).hexdigest()
-    service_content = f"""# Pairing broker revision {broker_revision}
+    # The broker keeps the imported templates in memory until it restarts.
+    broker_revision = hashlib.sha256()
+    for path in (DEVICE_PAIRING_SOURCE, DEVICE_PAIRING_TEMPLATES_SOURCE):
+        validate_filesystem_path(path, must_exist=True)
+        with open(path, "rb") as source_file:
+            broker_revision.update(hashlib.file_digest(source_file, "sha256").digest())
+    service_content = f"""# Pairing broker revision {broker_revision.hexdigest()}
 [Unit]
 Description=basaltwater protected device-pairing broker
 After=network-online.target nginx.service

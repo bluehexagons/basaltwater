@@ -631,6 +631,8 @@ class DevicePairingRemoteSetupTest(unittest.TestCase):
         payload.write_text("agent:$6$salt$hash\n", encoding="utf-8")
         broker = Path(temporary, "broker.py")
         broker.write_text("# broker fixture\n", encoding="utf-8")
+        templates = Path(temporary, "web_panel_templates.py")
+        templates.write_text("# templates fixture\n", encoding="utf-8")
         paths = {
             "DEVICE_PAIRING_CONFIG_DIR": str(config_dir),
             "DEVICE_PAIRING_AUTH_FILE": str(config_dir / "htpasswd"),
@@ -640,6 +642,7 @@ class DevicePairingRemoteSetupTest(unittest.TestCase):
             "DEVICE_PAIRING_NGINX_SITE": str(Path(temporary, "nginx-available")),
             "DEVICE_PAIRING_NGINX_LINK": str(Path(temporary, "nginx-enabled")),
             "DEVICE_PAIRING_SOURCE": str(broker),
+            "DEVICE_PAIRING_TEMPLATES_SOURCE": str(templates),
         }
         stack.enter_context(patch.multiple("common.t3code_steps", **paths))
         account = SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid())
@@ -648,6 +651,28 @@ class DevicePairingRemoteSetupTest(unittest.TestCase):
         stack.enter_context(patch("common.t3code_steps.configure_nginx_auth_failure_ban"))
         stack.enter_context(patch("web.web_steps.install_nginx"))
         return paths
+
+    def test_restarts_broker_when_only_imported_templates_change(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
+            paths = self._pairing_setup_paths(temporary, stack)
+            execute = stack.enter_context(patch("common.t3code_steps.run"))
+            execute.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+            arguments = (_config(), temporary, "/opt/t3", "127.0.0.1", 3773)
+            _configure_device_pairing(*arguments)
+
+            Path(paths["DEVICE_PAIRING_TEMPLATES_SOURCE"]).write_text(
+                "# updated templates\n", encoding="utf-8"
+            )
+            execute.reset_mock()
+            _configure_device_pairing(*arguments)
+            execute.assert_any_call("systemctl restart basaltwater-device-pairing.service")
+
+            execute.reset_mock()
+            _configure_device_pairing(*arguments)
+            self.assertNotIn(
+                "systemctl restart basaltwater-device-pairing.service",
+                [call.args[0] for call in execute.call_args_list],
+            )
 
     def test_broker_activation_failures_retry_even_with_an_active_old_process(self) -> None:
         for failed_command in (
