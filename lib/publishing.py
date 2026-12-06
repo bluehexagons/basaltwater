@@ -89,7 +89,9 @@ class Publishing:
                                     "post_delivery": POST_CAPABILITIES[name]})
         for project in result["projects"]:
             try:
-                project["languages"] = project_languages(project)
+                languages = project_languages(project)
+                project["revision"] = digest({"project": project, "languages": languages})
+                project["languages"] = languages
                 project["language_coverage"] = "English and Spanish structural coverage; provider rendering needs live qualification"
             except (ValueError, OSError):
                 project["languages"] = None
@@ -635,8 +637,9 @@ class Publishing:
         """Called by the panel's existing scheduler owner, never an LLM task."""
         with self.store.transaction() as db:
             pending_preparation = db.execute("""
-                SELECT 1 FROM records WHERE kind='preparations'
-                AND json_extract(document,'$.state') IN ('queued', 'running') LIMIT 1
+                SELECT 1 FROM records WHERE (kind='preparations'
+                AND json_extract(document,'$.state') IN ('queued', 'running')) OR (kind='runs'
+                AND json_extract(document,'$.itch_check.state') IN ('queued', 'running')) LIMIT 1
                 """).fetchone()
             pending_recovery = db.execute("""
                 SELECT 1 FROM records WHERE kind='runs'

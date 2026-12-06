@@ -202,7 +202,17 @@ their history and can be cancelled from **Publish history**.
 In **Prepared builds**, open a build and check its version, checksum and
 destination. Check the approval box before uploading it. Upload history keeps
 the build version, destination, approval, and provider BuildID after snapshot
-cleanup. An itch.io receipt confirms the upload; verify availability on itch.io.
+cleanup. A changed destination configuration requires a fresh preparation.
+Open **Publish history** to reconcile an uncertain upload or follow its provider
+link directly from the run.
+
+For an itch.io upload with a BuildID, select **Check this BuildID on itch.io**
+in its history entry. The panel queries the original channel with the VM's
+Butler session and records when the channel last reported the exact build as
+current, pending or failed. Refresh the run to see the result. Butler 15.32.0
+provides the structured status output this check uses. Confirm game and channel
+download access separately on itch.io.
+
 Steam beta promotion requires its own approval after upload. Manual imports and
 approved uploads use separate workers and survive a panel restart. If a worker
 itself stops, the panel recovers committed preparations and flags interrupted
@@ -327,7 +337,7 @@ detection cannot prove a binary or image contains no writing.
 | Native upload limits | Six hours, 16 MiB total stream, 64 KiB parser tail; raw output is discarded |
 | Writing | Title 200 characters, body 64 KiB UTF-8; panel agent prompts 4,000 bytes |
 | Publishing form transport | 256 KiB to accommodate percent-encoded UTF-8 drafts; text limits remain unchanged |
-| Panel/CLI status | Up to 200 selected records per kind, prioritizing enabled/paused jobs and actionable runs/drafts/releases; includes referenced projects and translation sources; panel displays 20 artifacts, 40 runs and 40 drafts |
+| Panel/CLI status | Up to 200 selected records per kind, prioritizing enabled/paused jobs and actionable runs/drafts/releases; includes referenced projects and translation sources; panel displays 40 drafts |
 
 Remove unused snapshots through the panel or `publish remove-artifact ARTIFACT_ID`.
 Active, ambiguous and release-linked artifacts cannot be removed. History,

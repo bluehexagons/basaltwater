@@ -247,6 +247,48 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('href="https://github.com/example/game/releases"', page)
         self.assertEqual(self.publisher.status()["runs"], [])
 
+    def test_history_checks_exact_itch_receipt_and_shows_pending_and_observed_status(self):
+        artifact = self.publisher.prepare("game")
+        run = self.publisher.upload(artifact["id"], principal="operator")
+        run.update(state="uploaded", receipt="42")
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", run)
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Check this BuildID on itch.io", page)
+        self.assertIn('id="run-' + run["id"] + '"', page)
+        self.assertIn('action="/actions/publishing/itch-status#run-' + run["id"] + '"', page)
+        path = "/actions/publishing/itch-status"
+        with patch.object(self.state.publishing, "start_worker") as start, \
+                patch("lib.publishing_itch.run_captured", side_effect=AssertionError("request ran Butler")):
+            handler = self.handler(path, {"csrf": "invalid", "run": run["id"]})
+            handler.do_POST()
+            self.assertEqual(handler._send.call_args.args[0].value, 403)
+            handler = self.handler(path, {"csrf": self.state.csrf_token, "run": run["id"]})
+            handler.do_POST()
+            self.assertEqual(handler.send_response.call_args.args[0].value, 303)
+            start.assert_called_once_with(queue="preparation")
+            page = view.render_publishing(self.state, panel._PAGE_STYLE)
+            self.assertIn('href="#run-' + run["id"] + '"', page)
+            self.assertIn("itch.io check queued", page)
+        with self.publisher.store.transaction() as db:
+            run = self.publisher.store.get(db, "runs", run["id"])
+            run.update(itch_check={"state": "observed"}, itch_observation={"result": "current", "head_build_id": "42", "at": 1})
+            self.publisher.store.put(db, "runs", run)
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Processed at last itch.io check", page)
+        self.assertIn("This is the current processed build on the channel", page)
+        self.assertIn("Check download access separately on itch.io", page)
+
+    def test_stale_build_points_to_repreparation_instead_of_approval(self):
+        artifact = self.publisher.prepare("game")
+        self.publisher.save_project("game", str(self.repo), "butler", "owner/game:changed")
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Reprepare for current destination", page)
+        self.assertIn('href="#project-game">Prepare a new snapshot', page)
+        self.assertIn('id="project-game"', page)
+        self.assertIn(artifact["digest"], page)
+        self.assertNotIn('action="/actions/publishing/upload', page)
+
     def test_time_requires_explicit_offset_and_spanish_source_can_translate_to_english(self):
         with self.assertRaises(ValueError):
             view.utc_instant("2026-10-05T10:00:00")

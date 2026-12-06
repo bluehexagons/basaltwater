@@ -10,6 +10,7 @@ import zipfile
 from lib.publishing import Publishing, project_revision
 from lib.publishing_artifacts import scan
 from lib.publishing_github import ReleaseImportError, asset_name, download_release, extract_zip
+from lib.publishing_itch import work_check
 from lib.publishing_store import digest, file_lock, identifier, now, private_directory
 from lib.release_management import validate_release_tag
 
@@ -77,7 +78,7 @@ def work_preparations(publishing: Publishing) -> None:
             allow_separate_preparation_worker(publishing)
     with file_lock(root / "preparation-worker.lock"):
         recover_preparations(publishing)
-        while work_preparation(publishing):
+        while work_check(publishing) or work_preparation(publishing):
             pass
 
 

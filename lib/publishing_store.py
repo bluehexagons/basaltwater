@@ -134,7 +134,12 @@ class PublishingStore:
             for kind in ("projects", "artifacts", "runs", "jobs", "drafts", "releases", "accounts", "preparations"):
                 records = []
                 states = actionable.get(kind, ())
-                priority = "CASE WHEN json_extract(document,'$.state') IN (" + ",".join("?" for _ in states) + ") THEN 0 ELSE 1 END," if states else ""
+                priority = ""
+                if states:
+                    state = "json_extract(document,'$.state') IN (" + ",".join("?" for _ in states) + ")"
+                    if kind == "runs":
+                        state += " OR json_extract(document,'$.itch_check.state') IN ('queued', 'running')"
+                    priority = "CASE WHEN " + state + " THEN 0 ELSE 1 END,"
                 for row in db.execute("SELECT document FROM records WHERE kind=? ORDER BY " + priority + " rowid DESC LIMIT 200", (kind, *states)):
                     value = json.loads(row[0])
                     if kind == "artifacts":

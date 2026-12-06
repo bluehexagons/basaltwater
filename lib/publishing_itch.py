@@ -1,0 +1,116 @@
+"""Read-only itch.io channel observations for recorded Butler uploads."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+
+from lib.publishing import Publishing, target
+from lib.publishing_auth import credential_paths, environment, executable
+from lib.publishing_store import file_lock, now
+from lib.streamed_process import run_captured
+
+
+def can_check(run: dict) -> bool:
+    receipt = run.get("receipt", "")
+    return (run["operation"] == "upload" and run["project_config"]["provider"] == "butler"
+            and run["state"] in {"uploaded", "operator-confirmed"}
+            and isinstance(receipt, str) and re.fullmatch(r"[1-9][0-9]{0,18}", receipt) is not None
+            and int(receipt) < 2**63)
+
+
+def queue_check(publishing: Publishing, run_id: str) -> None:
+    with publishing.store.transaction() as db:
+        run = publishing.store.get(db, "runs", run_id)
+        if not can_check(run):
+            raise ValueError("Select an itch.io upload with a numeric BuildID")
+        if run.get("itch_check", {}).get("state") not in {"queued", "running"}:
+            run["itch_check"] = {"state": "queued", "requested": now()}
+            publishing.store.put(db, "runs", run)
+
+
+def _reported_build(channel: dict, key: str) -> tuple[int, str]:
+    if key not in channel:
+        return 0, ""
+    record = channel[key]
+    if (not isinstance(record, dict) or type(record.get("id")) is not int or not 0 < record["id"] < 2**63
+            or not isinstance(record.get("state"), str)):
+        raise ValueError("Invalid Butler channel build")
+    return record["id"], record["state"]
+
+
+def channel_observation(output: str, destination: str, build_id: int) -> dict:
+    owner_game, channel_name = destination.split(":")
+    results = []
+    for line in output.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("type") == "result":
+            results.append(entry.get("value"))
+    if len(results) != 1 or not isinstance(results[0], dict) or results[0].get("target") != owner_game:
+        raise ValueError("Unexpected Butler status response")
+    channels = results[0].get("channels")
+    if channels == []:
+        return {"result": "channel-missing"}
+    if (not isinstance(channels, list) or len(channels) != 1 or not isinstance(channels[0], dict)
+            or channels[0].get("name") != channel_name):
+        raise ValueError("Unexpected Butler channel response")
+    head, head_state = _reported_build(channels[0], "head")
+    pending, pending_state = _reported_build(channels[0], "pending")
+    result = "not-reported"
+    if head == build_id and head_state == "completed":
+        result = "current"
+    elif pending == build_id or head == build_id:
+        matched_state = pending_state if pending == build_id else head_state
+        result = matched_state if matched_state in {"queued", "processing", "started", "failed"} else "reported"
+    return {"result": result, "head_build_id": str(head) if head else ""}
+
+
+def _observe(publishing: Publishing, run: dict) -> dict:
+    destination = target(run["project_config"]["target"], "butler")
+    with file_lock(publishing.store.root / "butler.lock"):
+        credentials = credential_paths("butler", publishing.home)
+        if not credentials.is_file():
+            return {"state": "failed", "message": "Sign in to itch.io in Accounts, then check again."}
+        command = [executable("butler", publishing.home), "-i", str(credentials), "--json", "status", destination]
+        result = run_captured(command, timeout=20, max_bytes=128 * 1024, cwd=str(publishing.home),
+                              env=environment(publishing.home), capture_stderr=False)
+    result.check_returncode()
+    return {"state": "observed", **channel_observation(result.stdout, destination, int(run["receipt"]))}
+
+
+def work_check(publishing: Publishing) -> bool:
+    # The preparation lease admits one worker. Repeating an interrupted status
+    # query is safe, so running checks can be reclaimed here.
+    with publishing.store.transaction() as db:
+        row = db.execute("""
+            SELECT document FROM records WHERE kind='runs'
+            AND json_extract(document,'$.itch_check.state') IN ('queued', 'running')
+            ORDER BY json_extract(document,'$.itch_check.requested') LIMIT 1
+            """).fetchone()
+        if row is None:
+            return False
+        run = json.loads(row[0])
+        check = run["itch_check"]
+        check["state"] = "running"
+        publishing.store.put(db, "runs", run)
+    try:
+        outcome = _observe(publishing, run)
+    except RuntimeError:
+        outcome = {"state": "failed", "message": "Finish any Butler operation, confirm Butler is installed, then check again."}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        outcome = {"state": "failed", "message": "Could not read itch.io status. Verify the session in Accounts and update Butler if needed."}
+    with publishing.store.transaction() as db:
+        current = publishing.store.get(db, "runs", run["id"])
+        finished = now()
+        current["itch_check"].update(state=outcome["state"], finished=finished)
+        if outcome["state"] == "failed":
+            current["itch_check"]["message"] = outcome["message"]
+        else:
+            current["itch_observation"] = {"at": finished, "result": outcome["result"],
+                                           "head_build_id": outcome.get("head_build_id", "")}
+        publishing.store.put(db, "runs", current)
+    return True

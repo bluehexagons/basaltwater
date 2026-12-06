@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -16,6 +17,7 @@ import zipfile
 
 from lib.publishing_artifacts import complete_record
 from lib.publishing_github import ReleaseImportError, _response, extract_zip
+from lib.publishing_itch import channel_observation, queue_check
 from lib.publishing_preparation import queue_preparation
 from lib.publishing_store import file_lock, private_directory
 from lib.publishing_worker import receipt, work
@@ -218,6 +220,60 @@ class PreparationTests(unittest.TestCase):
         result = '{"type":"result","value":{"buildId":42,"channel":"test"}}'
         self.assertEqual(receipt(result, "butler", destination="owner/game:test"), "42")
         self.assertEqual(receipt(result, "butler", destination="owner/game:public"), "")
+
+    def test_itch_status_distinguishes_exact_head_pending_and_other_builds(self):
+        channel = {"name": "web", "head": {"id": 42, "state": "completed"},
+                   "pending": {"id": 43, "state": "processing"}}
+        output = json.dumps({"type": "result", "value": {"target": "owner/game", "channels": [channel]}})
+        for build_id, result in ((42, "current"), (43, "processing"), (44, "not-reported")):
+            with self.subTest(build_id=build_id):
+                self.assertEqual(channel_observation(output, "owner/game:web", build_id),
+                                 {"result": result, "head_build_id": "42"})
+        for destination in ("owner/game:windows", "different/game:web"):
+            with self.subTest(destination=destination), self.assertRaises(ValueError):
+                channel_observation(output, destination, 42)
+        with self.assertRaises(ValueError):
+            channel_observation(output + "\n" + output, "owner/game:web", 42)
+
+    def test_itch_status_is_read_only_and_recovers_without_losing_observation(self):
+        artifact = self.publisher.prepare("game")
+        run = self.publisher.upload(artifact["id"], principal="operator")
+        with self.assertRaises(ValueError):
+            queue_check(self.publisher, run["id"])
+        run.update(state="uploaded", receipt="42")
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", run)
+        queue_check(self.publisher, run["id"])
+        first_request = self.publisher.status()["runs"][0]["itch_check"]
+        queue_check(self.publisher, run["id"])
+        self.assertEqual(self.publisher.status()["runs"][0]["itch_check"], first_request)
+        with self.publisher.store.transaction() as db:
+            interrupted = self.publisher.store.get(db, "runs", run["id"])
+            interrupted["itch_check"]["state"] = "running"
+            self.publisher.store.put(db, "runs", interrupted)
+        self.publisher.save_project("game", str(self.repo), "butler", "owner/game:other")
+        credentials = private_directory(self.home / ".config/itch") / "butler_creds"
+        credentials.touch(mode=0o600)
+        output = json.dumps({"type": "result", "value": {"target": "owner/game", "channels": [
+            {"name": "linux", "head": {"id": 42, "state": "completed", "userVersion": "FIXTURE_RAW_OUTPUT"}}]}})
+        with patch("lib.publishing_itch.executable", return_value="/fake/butler"), \
+                patch("lib.publishing_itch.run_captured", return_value=subprocess.CompletedProcess([], 0, output)) as native, \
+                patch("lib.publishing_worker.execute") as upload:
+            work(self.publisher, queue="preparation")
+        upload.assert_not_called()
+        self.assertEqual(native.call_args.args[0], ["/fake/butler", "-i", str(credentials), "--json", "status", "owner/game:linux"])
+        observed = self.publisher.status()["runs"][0]
+        self.assertEqual(observed["state"], "uploaded")
+        self.assertEqual(observed["receipt"], "42")
+        self.assertEqual(observed["itch_observation"]["result"], "current")
+        self.assertNotIn("FIXTURE_RAW_OUTPUT", str(observed))
+        queue_check(self.publisher, run["id"])
+        with file_lock(self.publisher.store.root / "butler.lock"), patch("lib.publishing_itch.executable") as executable:
+            work(self.publisher, queue="preparation")
+        executable.assert_not_called()
+        failed = self.publisher.status()["runs"][0]
+        self.assertEqual(failed["itch_check"]["state"], "failed")
+        self.assertEqual(failed["itch_observation"], observed["itch_observation"])
 
     def test_unknown_first_upload_holds_the_next_approved_version(self):
         first = self.publisher.upload(self.publisher.prepare("game")["id"])

@@ -8,6 +8,22 @@ import os
 
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import editor_link
+from lib.publishing_itch import can_check, queue_check
+
+
+_RECONCILE = {"unknown", "uploaded-unverified"}
+_IN_PROGRESS = {"queued", "running"}
+_RUN_STATES = {"unknown": "Needs reconciliation", "uploaded-unverified": "Upload receipt missing",
+               "uploaded": "Upload recorded", "operator-confirmed": "Operator confirmed",
+               "not-submitted": "Not submitted", "preflight-failed": "Preflight failed"}
+_ITCH_RESULTS = {"current": "This is the current processed build on the channel.",
+                 "queued": "This build is queued for processing.", "processing": "This build is processing.",
+                 "started": "itch.io reports that this upload has started.", "failed": "itch.io reports that processing failed for this build.",
+                 "reported": "itch.io reports this BuildID. Check the channel again for processing status.",
+                 "not-reported": "The channel did not report this BuildID as its current or pending build.",
+                 "channel-missing": "itch.io did not return this channel."}
+_ITCH_HISTORY = {"current": "Processed at last itch.io check", "queued": "Processing queued at last check",
+                 "processing": "Processing at last check", "failed": "Processing failed at last check"}
 
 
 def utc_instant(value: str) -> float:
@@ -47,6 +63,22 @@ def _source_label(source: dict | None) -> str:
     return "Completed export"
 
 
+def _run_detail(run: dict) -> str:
+    check = run.get("itch_check", {})
+    observation = run.get("itch_observation")
+    content = ""
+    if check.get("state") in _IN_PROGRESS:
+        content += '<p role="status">itch.io check ' + _escape(check["state"]) + '. <a href="/publishing#run-' + _escape(run["id"]) + '">Refresh this run</a></p>'
+    elif check.get("state") == "failed":
+        content += '<p>' + _escape(check["message"]) + '</p>'
+    if observation:
+        timestamp = datetime.fromtimestamp(observation["at"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        content += '<p>' + _escape(_ITCH_RESULTS[observation["result"]] + " Checked " + timestamp + ".") + '</p>'
+        if observation.get("head_build_id") and observation["result"] != "current":
+            content += '<p>Channel head BuildID <code>' + _escape(observation["head_build_id"]) + '</code></p>'
+    return content
+
+
 def render_publishing(state, page_style: str, *, error: str = "") -> str:
     """Render saved observations and exact text only; GET never runs a tool."""
     try:
@@ -57,10 +89,13 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
     secure = state.credential_transport_available() and os.geteuid() != 0
     features = state.features()
     steam = "steamcmd" in features.tools
-    def form(action: str, fields: str, label: str) -> str:
+    butler = "butler" in features.tools
+    def form(action: str, fields: str, label: str, *, fragment: str = "") -> str:
         if not secure:
             return '<p class="count">' + _escape(label) + ': requires HTTPS and a non-root panel account.</p>'
-        return ('<form method="post" action="/actions/publishing/' + action + '">' + _hidden("csrf", state.csrf_token) +
+        # The browser carries this fragment through the panel's 303 redirect.
+        url = "/actions/publishing/" + action + ("#" + fragment if fragment else "")
+        return ('<form method="post" action="' + _escape(url) + '">' + _hidden("csrf", state.csrf_token) +
                 fields + '<button>' + _escape(label) + '</button></form>')
     project_options = [(item["id"], item["id"] + " → " + item["target"]) for item in snapshot["projects"]]
     draft_options = [(item["id"], item["title"] + " · " + item["language"] + " · " + item["id"][:8]) for item in snapshot["drafts"]]
@@ -71,6 +106,20 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         content += '<p class="empty">Publishing changes and logins require the panel HTTPS address. Use the VM CLI over SSH for recovery.</p>'
     releases_link = '<a href="#releases">Releases</a>' if steam or snapshot["releases"] else ""
     intro = content + f'''<nav class="catalog-nav" aria-label="Publishing sections"><a href="#builds">Builds</a><a href="#history">History</a><a href="#projects">Projects</a><a href="#accounts">Accounts</a><a href="#jobs">Preparation schedules</a><a href="#writing">Writing &amp; translations</a>{releases_link}</nav>'''
+    attention = [run for run in snapshot["runs"] if run["state"] in _RECONCILE]
+    active = [run["id"] for run in snapshot["runs"]
+              if run["state"] in _IN_PROGRESS or run.get("itch_check", {}).get("state") in _IN_PROGRESS]
+    preparations = snapshot.get("preparations", [])
+    pending_preparations = any(request["state"] in _IN_PROGRESS for request in preparations)
+    if attention or active or pending_preparations:
+        intro += '<ul class="publishing-activity" aria-label="Release activity">'
+        if attention:
+            intro += f'<li><a href="#run-{_escape(attention[0]["id"])}">Runs needing reconciliation ({len(attention)})</a></li>'
+        if active:
+            intro += f'<li><a href="#run-{_escape(active[0])}">Publish operations or status checks in progress ({len(active)})</a></li>'
+        if pending_preparations:
+            intro += '<li><a href="#build-preparations">Build preparations in progress</a></li>'
+        intro += '</ul>'
     content = '<section id="accounts"><h2>Publishing accounts</h2><div class="grid">'
     accounts = {item["id"]: item for item in snapshot["accounts"]}
     for tool in snapshot["tools"]:
@@ -129,7 +178,7 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
 
     for project in projects.values():
         languages = project.get("languages")
-        content += '<article class="publishing-card"><h3>' + _escape(project["id"]) + '</h3><p>' + _escape(project["target"]) + '</p>'
+        content += '<article class="publishing-card" id="project-' + _escape(project["id"]) + '"><h3>' + _escape(project["id"]) + '</h3><p>' + _escape(project["target"]) + '</p>'
         if project["repository"]:
             content += '<p>' + (_escape("Writing languages · " + ", ".join(languages["supported"])) if languages else "Project manifest unavailable or invalid") + '</p>'
         if project["provider"] == "steamcmd":
@@ -140,11 +189,11 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         folder = project.get("build_root") or project["repository"]
         if folder:
             content += '<p>Completed exports from <code>' + _escape(folder) + '</code></p>'
-            content += form("prepare", _hidden("project", project["id"]), "Prepare completed build")
+            content += form("prepare", _hidden("project", project["id"]), "Prepare completed build", fragment="build-preparations")
         if project.get("github_repository"):
             content += '<p><a href="https://github.com/' + _escape(project["github_repository"]) + '/releases">GitHub releases</a> · ' + _escape(project["github_repository"]) + '</p>'
             content += form("prepare", _hidden("project", project["id"]) + _input("tag", "Release tag") +
-                            _input("asset", "Exact ZIP asset name"), "Import GitHub release build")
+                            _input("asset", "Exact ZIP asset name"), "Import GitHub release build", fragment="build-preparations")
         if jobs:
             content += '<p><a href="#job-' + _escape(jobs[0]["id"]) + '">Manage preparation schedule</a></p>'
         elif folder:
@@ -158,12 +207,10 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
     content += form("project", project_fields({}), "Save destination") + '</details></section>'
     settings = content
     content = intro + '<section id="builds"><h2>Prepared builds</h2><p>Review the exact build and destination before publishing. Steam uploads stage a build for separate beta promotion.</p>'
-    preparations = snapshot.get("preparations", [])
     if preparations:
-        pending = any(request["state"] in {"queued", "running"} for request in preparations)
-        if pending:
+        if pending_preparations:
             content += '<p role="status">Build preparation in progress. <a href="/publishing#builds">Refresh status</a></p>'
-        content += '<ul class="publishing-preparations">'
+        content += '<ul class="publishing-preparations" id="build-preparations">'
         artifact_ids = {artifact["id"] for artifact in snapshot["artifacts"]}
         for request in preparations[:10]:
             message = request.get("message", request["state"])
@@ -177,9 +224,15 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
     for artifact in snapshot["artifacts"]:
         project = projects[artifact["project"]]
         destination = project["target"] + (f' / depot {project["depot"]}' if project["provider"] == "steamcmd" else "")
-        content += '<details class="publishing-card" id="build-' + _escape(artifact["id"]) + '"><summary>' + _escape(artifact["build_id"] + " · " + project["id"] + " · " + destination) + '</summary><p>SHA-256 <code>' + _escape(artifact["digest"]) + '</code></p>'
+        stale = project.get("revision") != artifact["project_revision"]
+        summary = artifact["build_id"] + " · " + project["id"] + " · " + ("Reprepare for current destination" if stale else destination)
+        content += '<details class="publishing-card"><summary>' + _escape(summary) + '</summary><p id="build-' + _escape(artifact["id"]) + '">SHA-256 <code>' + _escape(artifact["digest"]) + '</code></p>'
         content += '<p>' + _escape(_source_label(artifact.get("source"))) + '</p>'
         content += '<p>' + str(artifact["file_count"]) + ' files · retained snapshot</p>'
+        if stale:
+            content += '<p>The destination configuration changed or is unavailable. <a href="#project-' + _escape(project["id"]) + '">Prepare a new snapshot</a> before publishing.</p>'
+            content += form("artifact-remove", _hidden("artifact", artifact["id"]), "Remove unused retained snapshot") + '</details>'
+            continue
         for path in artifact["public_text"]:
             content += '<p>Review required: ' + _escape(path) + '</p>'
             content += form("artifact-review", _hidden("artifact", artifact["id"]) + _hidden("path", path) + _select("draft", "Exact reviewed text revision", draft_options), "Attach reviewed release notes")
@@ -191,7 +244,7 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         else:
             content += form("upload", _hidden("artifact", artifact["id"]) +
                             _checkbox("confirmation", f'Approve {artifact["build_id"]} for {destination}', required=True),
-                            "Publish to itch.io" if project["provider"] == "butler" else "Upload to Steam")
+                            "Publish to itch.io" if project["provider"] == "butler" else "Upload to Steam", fragment="history")
         sibling_channels = [(candidate["id"], candidate["target"]) for candidate in projects.values()
                             if project["provider"] == candidate["provider"] == "butler"
                             and candidate["target"] != project["target"]
@@ -202,24 +255,38 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
     content += '</section><section id="history"><h2>Publish history</h2>'
     if not snapshot["runs"]:
         content += '<p class="empty">No uploads or promotions yet.</p>'
-    for run in snapshot["runs"]:
+    for run in sorted(snapshot["runs"], key=lambda row: row["state"] not in _RECONCILE):
         config = run["project_config"]
+        fragment = "run-" + run["id"]
         location = config["target"] + ((" / " + run["branch"]) if run.get("branch") else
                                        (f' / depot {config["depot"]}' if config.get("depot") else ""))
         operation = "Steam beta promotion" if run["operation"] == "promote-beta" else "Steam upload" if config["provider"] == "steamcmd" else "itch.io upload"
         timestamp = datetime.fromtimestamp(run.get("finished", run["created"]), timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        content += '<details class="publishing-card"><summary>' + _escape(" · ".join((run.get("build_id") or "Version unavailable",
-            run["project"], location, run["state"], timestamp))) + '</summary><p>' + _escape(operation + " · " + run.get("message", "")) + '</p>'
+        expanded = " open" if run["id"] in active or run["state"] in _RECONCILE else ""
+        history_state = _RUN_STATES.get(run["state"], run["state"])
+        observed_state = run.get("itch_observation", {}).get("result")
+        summary = " · ".join((run.get("build_id") or "Version unavailable", run["project"], location,
+                              _ITCH_HISTORY.get(observed_state, history_state), timestamp))
+        content += '<details class="publishing-card"' + expanded + '><summary>' + _escape(summary) + '</summary><p id="' + _escape(fragment) + '">' + _escape(operation + " · " + run.get("message", "")) + '</p>'
         content += '<p>Provider BuildID <code>' + _escape(run.get("receipt") or "unavailable") + '</code> · Run <code>' + _escape(run["id"]) + '</code></p>'
+        if config["provider"] == "steamcmd":
+            content += '<p><a href="https://partner.steamgames.com/apps/builds/' + _escape(config["target"]) + '">Steamworks Builds &amp; Betas</a></p>'
+        else:
+            content += '<p><a href="' + _escape(editor_link(config).removesuffix("/devlog")) + '">Open itch.io game</a></p>'
+            content += _run_detail(run)
+            if butler and can_check(run) and run.get("itch_check", {}).get("state") not in _IN_PROGRESS:
+                content += form("itch-status", _hidden("run", run["id"]), "Check this BuildID on itch.io", fragment=fragment)
+            if can_check(run):
+                content += '<p class="count">Check download access separately on itch.io.</p>'
         if run.get("source"):
             content += '<p>' + _escape(_source_label(run["source"])) + '</p>'
         if run.get("approved_by"):
             content += '<p>Approved by ' + _escape(run["approved_by"]) + '</p>'
-        if run["state"] in {"queued", "running"}:
-            content += form("cancel", _hidden("run", run["id"]), "Cancel upload")
-        if run["state"] in {"unknown", "uploaded-unverified"}:
-            content += form("reconcile", _hidden("run", run["id"]) + _select("outcome", "Observed outcome", [("uploaded", "Uploaded — I checked the provider"), ("not-submitted", "Not submitted — safe to retry")]) + _input("receipt", "BuildID / evidence from provider"), "Record reconciliation")
-        if run["operation"] == "upload" and run["state"] in {"uploaded", "operator-confirmed"} and run["project_config"]["provider"] == "steamcmd":
+        if run["state"] in _IN_PROGRESS:
+            content += form("cancel", _hidden("run", run["id"]), "Cancel beta promotion" if run["operation"] == "promote-beta" else "Cancel upload", fragment=fragment)
+        if run["state"] in _RECONCILE:
+            content += form("reconcile", _hidden("run", run["id"]) + _select("outcome", "Observed outcome", [("", "Choose an outcome"), ("uploaded", "Uploaded — I checked the provider"), ("not-submitted", "Not submitted — safe to retry")]) + _input("receipt", "BuildID / evidence from provider"), "Record reconciliation", fragment=fragment)
+        if steam and run["operation"] == "upload" and run["state"] in {"uploaded", "operator-confirmed"} and config["provider"] == "steamcmd":
             content += form("release", _hidden("run", run["id"]) + _input("branch", "Branch to release", "default"), "Prepare Steamworks release handoff")
             content += form("beta-prepare", _hidden("run", run["id"]) + _input("branch", "Explicit non-default beta branch"), "Observe and prepare beta promotion")
         content += '</details>'
@@ -298,7 +365,7 @@ FIELDS = {
     "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "github_repository", "github_private"},
     "prepare": {"project", "tag", "asset"},
     "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
-    "reconcile": {"run", "outcome", "receipt"}, "release": {"run", "branch"}, "release-confirm": {"release", "build_id"},
+    "reconcile": {"run", "outcome", "receipt"}, "itch-status": {"run"}, "release": {"run", "branch"}, "release-confirm": {"release", "build_id"},
     "schedule": {"project", "interval"}, "job": {"job", "action"}, "job-edit": {"job", "interval"}, "writing-task": {"project", "language", "source", "instructions"},
     "draft": {"project", "language", "title", "body", "source", "replaces", "release", "publish_at", "late_minutes"},
     "review": {"draft", "hash", "decision"}, "export": {"draft"}, "handoff": {"draft"}, "post-confirm": {"draft", "url", "confirmation"},
@@ -358,6 +425,11 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         manager.cancel(values["run"])
     elif action == "reconcile":
         manager.reconcile_from_panel(values["run"], values["outcome"], values["receipt"], principal)
+    elif action == "itch-status":
+        if "butler" not in state.features().tools:
+            raise ValueError("Install Butler before checking itch.io status")
+        queue_check(manager, values["run"])
+        manager.start_worker(queue="preparation")
     elif action == "release":
         manager.create_release(values["run"], values["branch"])
     elif action == "release-confirm":
@@ -392,6 +464,8 @@ _STYLE = '''
 .publishing-card {padding:18px; margin:12px 0; background:var(--panel); border:1px solid var(--line); border-radius:12px;}
 .publishing-card h3 {margin-top:0;}
 .publishing-card {overflow-wrap:anywhere;}
+.publishing-card:is(:target, :has(> :target)) {outline:2px solid var(--accent); outline-offset:2px;}
+.publishing-activity {display:flex; flex-wrap:wrap; gap:8px 24px; padding-inline-start:20px;}
 .publishing-preparations {overflow-wrap:anywhere;}
 .publishing-checkbox {display:flex; align-items:center; gap:8px;}
 .publishing-checkbox input {width:auto; min-height:0; margin:0;}
