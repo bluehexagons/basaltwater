@@ -1,7 +1,7 @@
 # Publishing games from a VM
 
 Open **Publishing** in the existing HTTPS web panel to manage VM-local Butler
-and SteamCMD sessions, prepare and upload builds, schedule unattended uploads,
+and SteamCMD sessions, prepare and approve uploads, schedule build preparation,
 and review release writing. Use `basaltw publish` on that VM for automation and
 recovery. Steam default/public releases and rollbacks always happen manually
 on Steamworks. Steam announcements and itch.io devlogs use reviewed text exports
@@ -91,6 +91,11 @@ basaltw publish project game-steam /home/agent/repos/game steamcmd APP_ID \
   --depot DEPOT_ID --username BUILD_ACCOUNT
 ```
 
+For a new itch.io channel, enable **request hidden visibility for new channels**
+to have Butler create it hidden. Clear that option for subsequent uploads to
+the same channel, whose visibility is managed on itch.io. Butler rejects a
+hidden creation request for an existing channel.
+
 Steam's first recipe maps one completed artifact to one depot. Additional depot
 destinations create separate app builds; they do **not** compose a multi-depot
 release. Projects needing an atomic multi-depot build should retain their native
@@ -117,7 +122,8 @@ The default record is `.basaltwater/publishing-complete.json`, configurable with
 ```
 
 Use `complete` to calculate the digest; it is not the hash of a ZIP or directory
-name. `build_id` is an internal operational identifier, not a public version.
+name. Use a version such as `v1.2.0` or a build identifier for `build_id`. It
+appears in publish history and is sent to itch.io as the user version.
 Build producers must finish the directory before writing the record. Changed
 files invalidate it. Preparation does not run repository code or contact a
 provider, and uploads use a retained private snapshot rather than live output.
@@ -139,7 +145,9 @@ uploaded-unverified, not proof that players can download the build.
 Steam upload receipts must identify the requested AppID and a nonzero BuildID;
 a success line for another app does not verify this upload.
 
-## Unattended uploads and promotion
+<a id="unattended-uploads-and-promotion"></a>
+
+## Preparation schedules and manual publishing
 
 ```bash
 basaltw publish schedule game-linux --interval 60
@@ -152,20 +160,20 @@ basaltw publish runs --json
 basaltw publish cancel RUN_ID
 ```
 
-The running panel polls deterministically every 15 seconds, independently of
-long agent prompts. Job intervals are 5–43,200 minutes. Each overdue job checks
-the latest completed artifact once; missed intervals are not replayed. Three
-consecutive preparation failures pause a job. Authentication failures pause
-provider jobs, and ambiguous outcomes block automatic retries. Resume is
-explicit and accepts the current project configuration, clears the failure count,
-and schedules the next poll one full interval from resuming. Preparations rejected
-before queueing are removed automatically, including builds with unreviewed
-notes; failed polls do not consume the retained-build quota. Active, ambiguous
-and release-linked artifacts remain protected. Pause stops future
-dispatch and cancels that schedule's queued uploads; cancel running work separately.
-Detached uploads survive a panel restart, but scheduling requires the panel
-service to be running. External build runners can invoke `prepare`/`upload`;
-`publish worker` processes the queue and does not become another schedule owner.
+The running panel polls every 15 seconds, independently of long agent prompts.
+Schedule intervals are 5–43,200 minutes. Each overdue job prepares the latest
+completed artifact once. Three consecutive preparation failures pause the job.
+Resume accepts the current project configuration and schedules the next poll
+one full interval later. Existing schedules now prepare only. Queued uploads
+from earlier schedules are cancelled on upgrade. In-flight uploads retain
+their history and can be cancelled from **Publish history**.
+
+In **Prepared builds**, open a build and check its version, checksum and
+destination. Check the approval box before uploading it. Upload history keeps
+the build version, destination, approval, and provider BuildID after snapshot
+cleanup. An itch.io receipt confirms the upload; verify availability on itch.io.
+Steam beta promotion requires its own approval after upload. Detached uploads
+survive a panel restart; preparation schedules require the panel service.
 
 Each project can create one schedule at a time, including a paused schedule.
 Repeated creation is rejected; use the existing job's controls instead. The panel
@@ -189,8 +197,9 @@ removed jobs. Existing duplicate schedules from an older version are preserved;
 pause/remove extras explicitly.
 
 For itch.io promotion, configure another channel of the same game and use
-**Promote retained artifact to channel**, or `publish promote-itch ARTIFACT_ID
-DESTINATION_PROJECT`. This re-uploads the exact retained bytes. Channel names
+**Prepare for another channel**, then approve the new prepared build. The CLI
+command `publish promote-itch ARTIFACT_ID DESTINATION_PROJECT` explicitly
+re-uploads the exact retained bytes. Channel names
 do not prove restricted visibility. Artifacts containing declared public writing
 need destination-bound preparation/review instead of this shortcut.
 

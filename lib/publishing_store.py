@@ -152,6 +152,14 @@ class PublishingStore:
                 row = db.execute("SELECT hash,principal,reviewed FROM reviews WHERE revision=?", (draft["id"],)).fetchone()
                 if row:
                     reviews[draft["id"]] = {"hash": row[0], "principal": row[1], "at": row[2]}
+            for run in result["runs"]:
+                if not run.get("build_id") and run.get("artifact"):
+                    row = db.execute("""
+                        SELECT json_extract(document,'$.build_id'), json_extract(document,'$.digest')
+                        FROM records WHERE kind='artifacts' AND id=?
+                        """, (run["artifact"],)).fetchone()
+                    if row:
+                        run["build_id"], run["artifact_digest"] = row
         for draft in result["drafts"]:
             draft["review"] = reviews.get(draft["id"])
         return result

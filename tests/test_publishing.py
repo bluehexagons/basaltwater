@@ -202,7 +202,7 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(receipt('{"type":"result","value":{"buildId":42}}', "butler"), "42")
         self.assertEqual(receipt("Successfully finished AppID 123 build (BuildID 456)", "steamcmd"), "456")
 
-    def test_scheduled_upload_reuses_exact_review_and_new_text_is_held(self):
+    def test_schedule_prepares_builds_and_never_dispatches_or_approves(self):
         text = "Reviewed notes\n"
         (self.output / "patch-notes.txt").write_text(text)
         draft = self.publisher.draft("game", "en", "Patch notes", text)
@@ -210,25 +210,27 @@ class PublishingTests(unittest.TestCase):
         self.complete()
         job = self.publisher.schedule("game", 5)
         self.publisher.tick()
-        self.assertEqual(self.publisher.status()["runs"][0]["state"], "queued")
-        self.publisher.cancel(self.publisher.status()["runs"][0]["id"])
+        prepared = self.publisher.status()["artifacts"][0]
+        self.assertEqual(prepared["text_reviews"]["patch-notes.txt"], draft["id"])
+        self.assertEqual(self.publisher.status()["runs"], [])
         (self.output / "patch-notes.txt").write_text("New unreviewed notes")
         self.complete()
         with self.publisher.store.transaction() as db:
             job["next_at"] = 0
             self.publisher.store.put(db, "jobs", job)
-        self.publisher.tick()
-        self.assertEqual(self.publisher.status()["jobs"][0]["failures"], 1)
-        self.assertEqual(len(self.publisher.status()["runs"]), 1)
-        for _ in range(2):
+        for _ in range(3):
+            self.publisher.tick()
             with self.publisher.store.transaction() as db:
                 job = self.publisher.store.get(db, "jobs", job["id"])
                 job["next_at"] = 0
                 self.publisher.store.put(db, "jobs", job)
-            self.publisher.tick()
-        self.assertEqual(self.publisher.status()["jobs"][0]["state"], "paused")
-        self.assertEqual(len(self.publisher.status()["artifacts"]), 1)
-        self.assertEqual(len(list((self.publisher.store.root / "artifacts").iterdir())), 1)
+        latest = self.publisher.status()["artifacts"][0]
+        self.assertEqual(self.publisher.status()["jobs"][0]["state"], "enabled")
+        self.assertEqual(self.publisher.status()["runs"], [])
+        self.assertEqual(len(self.publisher.status()["artifacts"]), 2)
+        self.assertEqual(len(list((self.publisher.store.root / "artifacts").iterdir())), 2)
+        with self.assertRaisesRegex(ValueError, "human review"):
+            self.publisher.upload(latest["id"])
 
 
 if __name__ == "__main__":

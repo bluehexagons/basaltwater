@@ -10,7 +10,7 @@ import urllib.parse
 
 from lib.atomic_io import write_text_atomic
 from lib.publishing import Publishing, project_revision
-from lib.publishing_store import digest, file_lock, now, private_directory, private_file
+from lib.publishing_store import digest, file_lock, now, private_directory, private_file, safe_text
 
 MAX_RESPONSE = 1024 * 1024
 
@@ -130,7 +130,7 @@ def prepare_beta(publishing: Publishing, run_id: str, branch: str) -> dict:
         return publishing.store.put(db, "releases", release)
 
 
-def queue_beta(publishing: Publishing, release_id: str) -> dict:
+def queue_beta(publishing: Publishing, release_id: str, *, principal: str = "") -> dict:
     with publishing.store.transaction() as db:
         release = publishing.store.get(db, "releases", release_id)
         beta_branch(release["branch"])
@@ -143,8 +143,14 @@ def queue_beta(publishing: Publishing, release_id: str) -> dict:
             return publishing.store.get(db, "runs", old[0])
         if release["state"] != "prepared-beta" or now() - release["observed_at"] > 300:
             raise ValueError("Promotion preparation is stale; observe and prepare again")
+        uploaded = publishing.store.get(db, "runs", release["run"])
         run = {"id": publishing.store.new_id(), "project": project["id"], "project_config": project, "release": release_id,
-               "identity": identity, "state": "queued", "created": now(), "job": "", "operation": "promote-beta"}
+               "identity": identity, "state": "queued", "created": now(), "job": "", "operation": "promote-beta",
+               "artifact": uploaded["artifact"], "build_id": uploaded.get("build_id"),
+               "artifact_digest": uploaded.get("artifact_digest"), "source": uploaded.get("source"),
+               "branch": release["branch"]}
+        if principal:
+            run["approved_by"] = safe_text(principal, limit=80)
         db.execute("INSERT INTO dispatches VALUES(?,?)", (identity, run["id"]))
         release["state"] = "promotion-queued"
         publishing.store.put(db, "releases", release)

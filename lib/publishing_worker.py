@@ -26,7 +26,11 @@ def upload_command(publishing: Publishing, run: dict, artifact: dict) -> list[st
     if service == "butler":
         if not native.is_file():
             raise RuntimeError("Sign in to itch.io first")
-        return [binary, "-i", str(native), "--json", "push", artifact["snapshot"], project["target"]]
+        command = [binary, "-i", str(native), "--json", "push", artifact["snapshot"], project["target"],
+                   "--userversion", artifact["build_id"]]
+        if project.get("hidden"):
+            command.append("--hidden")
+        return command
     directory = private_directory(publishing.store.root / "run-files" / run["id"])
     # All paths are generated local paths; VDF escaping is stricter than shell
     # quoting. No user-supplied VDF or SetLive is ever accepted.
@@ -134,12 +138,10 @@ def work(publishing: Publishing) -> None:
                             run = publishing.store.get(db, "runs", saved["id"])
                             if run["state"] != "queued":
                                 continue
-                            if run["job"]:
-                                job = publishing.store.get(db, "jobs", run["job"])
-                                if job["state"] != "enabled" or job.get("revision", 0) != run.get("job_revision", 0):
-                                    publishing._cancel_queued(db, run)
-                                    progress = True
-                                    continue
+                            if run.get("job"):
+                                publishing._cancel_queued(db, run)
+                                progress = True
+                                continue
                             try:
                                 if run["operation"] == "promote-beta":
                                     from lib.publishing_steam import beta_branch
@@ -158,9 +160,6 @@ def work(publishing: Publishing) -> None:
                                     release["state"] = "preflight-failed"
                                     publishing.store.put(db, "releases", release)
                                 db.execute("DELETE FROM dispatches WHERE identity=?", (run["identity"],))
-                                if run["job"]:
-                                    job = publishing.store.get(db, "jobs", run["job"])
-                                    publishing._stop_job(db, job, "paused")
                                 progress = True
                                 continue
                             run.update(state="running", started=now())
@@ -183,8 +182,7 @@ def work(publishing: Publishing) -> None:
                                 publishing.store.put(db, "releases", release)
                             for job in publishing.store.records(db, "jobs"):
                                 project = publishing.store.get(db, "projects", job["project"])
-                                if (outcome.get("needs_login") and project["provider"] == run["project_config"]["provider"]
-                                        or job["id"] == run["job"] and outcome["state"] in {"unknown", "uploaded-unverified"}):
+                                if outcome.get("needs_login") and project["provider"] == run["project_config"]["provider"]:
                                     publishing._stop_job(db, job, "paused")
                         progress = True
                 except RuntimeError:

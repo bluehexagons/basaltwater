@@ -35,6 +35,7 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("--depot", default="")
     command.add_argument("--username", default="")
     command.add_argument("--record", default=".basaltwater/publishing-complete.json")
+    command.add_argument("--hidden", action="store_true", help="Request hidden visibility when creating an itch.io channel")
     command = commands.add_parser("complete", help="Atomically declare a completed build")
     command.add_argument("repository")
     command.add_argument("path")
@@ -49,7 +50,7 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command = commands.add_parser("cancel")
     command.add_argument("run")
     commands.add_parser("worker", help="Process the durable queue (no schedule ownership)")
-    command = commands.add_parser("schedule")
+    command = commands.add_parser("schedule", help="Prepare completed builds for manual publication")
     command.add_argument("project")
     command.add_argument("--interval", type=int, default=60, help="Polling minutes; the running panel owns schedules")
     command = commands.add_parser("job")
@@ -115,7 +116,8 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             snapshot["runs"] = [_run_view(run) for run in snapshot["runs"]]
             result = snapshot if name == "status" else {name: snapshot[name]}
         elif name == "project":
-            result = publisher.save_project(args.id, args.repository, args.provider, args.target, depot=args.depot, username=args.username, record=args.record)
+            result = publisher.save_project(args.id, args.repository, args.provider, args.target,
+                                            depot=args.depot, username=args.username, record=args.record, hidden=args.hidden)
         elif name == "complete":
             result = complete_record(args.repository, args.path, args.build_id, args.record)
         elif name == "prepare":

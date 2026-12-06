@@ -10,7 +10,7 @@ and destination rendering remain unqualified on live test destinations.
 | Area | Current status | Qualification needed |
 | --- | --- | --- |
 | Tools and authentication | Butler and SteamCMD are managed per owner; login stays VM-local and secrets do not pass through the controller. | Verify supported CLI versions, remote login prompts, session reuse, and local logout on disposable accounts. |
-| Builds and jobs | Completed artifacts can be reviewed and uploaded; scheduled jobs retain durable dispatch and reconciliation state. | Exercise receipts, interruption, duplicate prevention, cancellation, and recovery against private test destinations. |
+| Builds and jobs | Scheduled jobs prepare and retain completed artifacts for approval; explicit uploads have durable dispatch and reconciliation state. | Exercise receipts, interruption, duplicate prevention, cancellation, and recovery against private test destinations. |
 | Promotion | itch.io channel uploads and non-default Steam beta promotion have explicit controls; Steam default release remains manual. | Verify provider readback, stale-target refusal, and manual Steamworks handoff with an authorized test app. |
 | Public writing | Drafts and translations require exact human review; editor handoffs are supported. | Verify provider rendering and language round trips; automatic post adapters remain unavailable until separately qualified. |
 

@@ -9,7 +9,8 @@ import shutil
 import stat
 
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.publishing_store import digest, identifier, private_directory
+from lib.publishing_store import digest, private_directory
+from lib.release_management import validate_release_tag
 from lib.validation import validate_filesystem_path
 
 MAX_FILES = 10000
@@ -102,7 +103,7 @@ def complete_record(repository: str, path: str, build_id: str, record_path: str)
     source = checked_directory(str(root / path))
     if (root / record_path).is_relative_to(source):
         raise ValueError("Completion record must be outside the artifact")
-    record = {"version": 1, "path": path, "build_id": identifier(build_id), "digest": digest(scan(source))}
+    record = {"version": 1, "path": path, "build_id": validate_release_tag(build_id), "digest": digest(scan(source))}
     target = root / record_path
     for ancestor in (*reversed(target.parents), target):
         if ancestor.is_symlink():
@@ -121,7 +122,7 @@ def snapshot(repository: str, record_path: str, destination: Path) -> dict:
     record = read_json_file(str(target), max_bytes=4096)
     if not isinstance(record, dict) or set(record) != {"version", "path", "build_id", "digest"} or type(record["version"]) is not int or record["version"] != 1:
         raise ValueError("Invalid version-1 completion record")
-    identifier(record["build_id"])
+    validate_release_tag(record["build_id"])
     source = checked_directory(str(root / relative_path(record["path"])))
     private_directory(destination)
     try:

@@ -28,9 +28,16 @@ class PublishingJobTests(unittest.TestCase):
         with self.publisher.store.transaction() as db:
             return self.publisher.store.get(db, kind, record_id)
 
+    def legacy_queue(self, job):
+        run = self.publisher.upload(self.publisher.prepare("game")["id"])
+        run["job"] = job["id"]
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", run)
+        return run
+
     def test_duplicate_schedule_rejected_and_removal_keeps_history(self):
         job = self.publisher.schedule("game", 60)
-        run = self.publisher.upload(self.publisher.prepare("game")["id"], job=job["id"])
+        run = self.legacy_queue(job)
         for action in (None, "pause"):
             if action:
                 self.publisher.job_action(job["id"], action)
@@ -50,7 +57,7 @@ class PublishingJobTests(unittest.TestCase):
         self.assertNotEqual(replacement["id"], job["id"])
         self.assertEqual(self.saved("runs", run["id"])["job"], job["id"])
         # Cancellation was pre-dispatch, so the exact artifact can be queued again.
-        retried = self.publisher.upload(run["artifact"], job=replacement["id"])
+        retried = self.publisher.upload(run["artifact"])
         self.assertNotEqual(retried["id"], run["id"])
 
     def test_edit_preserves_pause_authority_and_failures_until_resume(self):
@@ -81,7 +88,7 @@ class PublishingJobTests(unittest.TestCase):
 
     def test_edit_cancels_only_its_queued_work(self):
         job = self.publisher.schedule("game", 60)
-        scheduled = self.publisher.upload(self.publisher.prepare("game")["id"], job=job["id"])
+        scheduled = self.legacy_queue(job)
         (self.output / "game.bin").write_bytes(b"other build")
         self.complete()
         manual = self.publisher.upload(self.publisher.prepare("game")["id"])
@@ -95,13 +102,12 @@ class PublishingJobTests(unittest.TestCase):
         for action in ("pause", "remove", "edit"):
             job = self.publisher.schedule("game", 60)
 
-            def prepare_then_change(project):
-                artifact = prepare(project)
+            def prepare_then_change(project, **kwargs):
                 if action == "edit":
                     self.publisher.edit_schedule(job["id"], 30)
                 else:
                     self.publisher.job_action(job["id"], action)
-                return artifact
+                return prepare(project, **kwargs)
 
             with self.subTest(action=action), patch.object(self.publisher, "prepare", side_effect=prepare_then_change):
                 self.publisher.tick()
@@ -116,7 +122,7 @@ class PublishingJobTests(unittest.TestCase):
     def test_removal_during_failed_preparation_is_not_resurrected(self):
         job = self.publisher.schedule("game", 60)
 
-        def fail_after_removal(project):
+        def fail_after_removal(project, **kwargs):
             self.publisher.job_action(job["id"], "remove")
             raise ValueError("Preparation failed")
 
@@ -126,13 +132,9 @@ class PublishingJobTests(unittest.TestCase):
         self.assertEqual(saved["state"], "removed")
         self.assertEqual(saved["failures"], 0)
 
-    def test_worker_rejects_stale_schedule_revision_without_native_dispatch(self):
+    def test_worker_cancels_even_current_legacy_queue_without_native_dispatch(self):
         job = self.publisher.schedule("game", 60)
-        run = self.publisher.upload(self.publisher.prepare("game")["id"], job=job["id"])
-        # Simulate a stale durable queue from an earlier schedule revision.
-        with self.publisher.store.transaction() as db:
-            job["revision"] += 1
-            self.publisher.store.put(db, "jobs", job)
+        run = self.legacy_queue(job)
         with patch("lib.publishing_worker.os.geteuid", return_value=1000), \
                 patch("lib.publishing_worker.upload_command") as command, patch("lib.publishing_worker.execute") as execute:
             work(self.publisher)
@@ -140,27 +142,16 @@ class PublishingJobTests(unittest.TestCase):
         execute.assert_not_called()
         self.assertEqual(self.saved("runs", run["id"])["state"], "cancelled")
 
-    def test_job_upload_requires_enabled_matching_project_and_revision(self):
-        job = self.publisher.schedule("game", 60, enabled=False)
-        artifact = self.publisher.prepare("game")
-        with self.assertRaises(ValueError):
-            self.publisher.upload(artifact["id"], job=job["id"])
-        self.publisher.job_action(job["id"], "resume")
-        with self.assertRaises(ValueError):
-            self.publisher.upload(artifact["id"], job=job["id"], job_revision=0)
-        self.publisher.save_project("other", str(self.repo), "butler", "owner/game:other")
-        with self.assertRaises(ValueError):
-            self.publisher.upload(self.publisher.prepare("other")["id"], job=job["id"])
-        run = self.publisher.upload(artifact["id"], job=job["id"])
-        self.assertEqual(self.publisher.upload(artifact["id"], job=job["id"])["id"], run["id"])
-        (self.output / "game.bin").write_bytes(b"another build")
-        self.complete()
-        with self.assertRaises(ValueError):
-            self.publisher.upload(self.publisher.prepare("game")["id"], job=job["id"])
+    def test_manual_approval_replaces_a_legacy_queue(self):
+        run = self.legacy_queue(self.publisher.schedule("game", 60))
+        approved = self.publisher.upload(run["artifact"], principal="operator")
+        self.assertNotEqual(approved["id"], run["id"])
+        self.assertEqual(approved["approved_by"], "operator")
+        self.assertEqual(self.saved("runs", run["id"])["state"], "cancelled")
 
     def test_auth_failure_and_logout_keep_removed_jobs_removed(self):
         job = self.publisher.schedule("game", 60)
-        run = self.publisher.upload(self.publisher.prepare("game")["id"], job=job["id"])
+        run = self.publisher.upload(self.publisher.prepare("game")["id"])
 
         def failure_during_removal(*args, **kwargs):
             # The worker has already durably claimed the run. Removal cannot
@@ -185,7 +176,7 @@ class PublishingJobTests(unittest.TestCase):
 
     def test_logout_cancels_queued_uploads_and_pauses_schedule(self):
         job = self.publisher.schedule("game", 60)
-        run = self.publisher.upload(self.publisher.prepare("game")["id"], job=job["id"])
+        run = self.legacy_queue(job)
         PublishingAuth(self.publisher).logout("butler")
         self.assertEqual(self.saved("jobs", job["id"])["state"], "paused")
         self.assertEqual(self.saved("runs", run["id"])["state"], "cancelled")

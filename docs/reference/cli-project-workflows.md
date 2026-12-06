@@ -55,7 +55,7 @@ VM-local sessions; no controller credential transfer is involved.
 ```text
 basaltw publish status|projects|jobs|runs
 basaltw publish runs --id RUN_ID
-basaltw publish project ID REPOSITORY butler OWNER/GAME:CHANNEL [--record PATH]
+basaltw publish project ID REPOSITORY butler OWNER/GAME:CHANNEL [--record PATH] [--hidden]
 basaltw publish project ID REPOSITORY steamcmd APP_ID --depot DEPOT_ID --username ACCOUNT
 basaltw publish complete REPOSITORY ARTIFACT_SUBDIRECTORY INTERNAL_BUILD_ID [--record PATH]
 basaltw publish prepare PROJECT_ID
@@ -88,12 +88,14 @@ Provider dialogue uses stderr, and the final JSON result uses stdout.
 The HTTPS panel provides guided login and the sole managed human approval
 action. `draft` cannot import approval fields. `export --handoff` respects the
 reviewed timing window and release gate; it never publishes remotely.
-`schedule` rejects another non-removed job for the same project. `job edit`
-changes cadence without resuming or accepting changed project settings. Pause,
-edit and removal cancel queued scheduled uploads; running uploads require their
-separate cancellation action. Removal keeps job/run history and receipts.
+`schedule` prepares builds for human approval and rejects another non-removed
+job for the same project. `job edit` changes cadence without resuming or
+accepting changed project settings. Pausing, editing or removing a schedule
+invalidates its in-progress preparation. Removal keeps job/run history and
+receipts. `--hidden` is for creating an itch.io channel; Butler rejects it for
+existing channels.
 Steam default/public release and rollback always use the manual Steamworks
 handoff. Optional beta promotion requires a separately configured VM-local
 publisher key and observed branch/build state. Live provider qualification
 remains open. See [VM game publishing](../workstations/game-publishing.md) for the completed-build
-contract, unattended job ownership, exact-text review, recovery and limits.
+contract, preparation schedules, exact-text review, recovery and limits.

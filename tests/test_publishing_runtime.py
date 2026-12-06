@@ -93,9 +93,9 @@ class PublishingRuntimeTests(unittest.TestCase):
             self.assertEqual(outcome["receipt"], "456" if expected == "uploaded" else "")
 
     def test_auth_failure_pauses_all_provider_jobs(self):
-        job = self.publisher.schedule("game", 60)
+        self.publisher.schedule("game", 60)
         artifact = self.publisher.prepare("game")
-        self.publisher.upload(artifact["id"], job=job["id"])
+        self.publisher.upload(artifact["id"])
         with patch("lib.publishing_worker.os.geteuid", return_value=1000), patch("lib.publishing_worker.upload_command", return_value=["/fake/butler"]), \
                 patch("lib.publishing_worker.execute", return_value={"state": "unknown", "needs_login": True}):
             work(self.publisher)

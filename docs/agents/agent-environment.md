@@ -179,8 +179,8 @@ discovery does not direct provider sign-in or uploads here. CachyOS development
 records include `intended_use: development-and-testing` and
 `final_build_host: debian`. Development-scoped tool inventory includes native
 compiler/debugger, sanitizer-symbolizer, shader and capture prerequisites.
-Authorized unattended uploads on the publishing host use
-`basaltw publish`. Agents can prepare drafts and translations, while exact public
+Build preparation can run on a schedule. Use the Publishing panel to approve
+storefront uploads. Agents can prepare drafts and translations, while exact public
 text approval and confirmation belong to a human. Steam default/public releases
 stay manual on Steamworks. Reviewed post exports remain human editor handoffs.
 Storefront uploads and VM HTTPS game previews are separate workflows.

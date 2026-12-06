@@ -7,6 +7,7 @@ approval flags. Steam default releases and provider post editors are handoffs.
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 import re
 import shutil
@@ -94,7 +95,8 @@ class Publishing:
         return result
 
     def save_project(self, project_id: str, repository: str, service: str, destination: str,
-                     *, depot: str = "", username: str = "", record: str = ".basaltwater/publishing-complete.json") -> dict:
+                     *, depot: str = "", username: str = "", record: str = ".basaltwater/publishing-complete.json",
+                     hidden: bool = False) -> dict:
         service = provider(service)
         project = {"id": identifier(project_id), "repository": str(checked_directory(repository)),
                    "provider": service, "target": target(destination, service), "record": relative_path(record)}
@@ -102,28 +104,53 @@ class Publishing:
             if not validate_steam_account_name(username):
                 raise ValueError("Invalid Steam account name")
             project.update(depot=target(depot, service), username=username)
+        elif hidden:
+            project["hidden"] = True
         project_languages(project)
         with self.store.transaction() as db:
             return self.store.put(db, "projects", project)
 
-    def prepare(self, project_id: str) -> dict:
+    def prepare(self, project_id: str, *, job: dict | None = None) -> dict:
         with self.store.transaction() as db:
             project = self.store.get(db, "projects", project_id)
-            if db.execute("SELECT COUNT(*) FROM records WHERE kind='artifacts'").fetchone()[0] >= 100:
-                raise ValueError("Remove unused snapshots before preparing more builds (limit: 100)")
         artifact_id = self.store.new_id()
         directory = private_directory(self.store.root / "artifacts") / artifact_id
         revision = project_revision(project)
         artifact = snapshot(project["repository"], project["record"], directory)
         artifact.update(id=artifact_id, project=project_id, project_revision=revision, created=now())
+        return self._save_prepared(project, artifact, job=job)
+
+    def _save_prepared(self, project: dict, artifact: dict, *, job: dict | None = None) -> dict:
+        project_id = project["id"]
+        revision = artifact["project_revision"]
+        directory = Path(artifact["snapshot"])
         # Common public release-note files require a separately reviewed exact
         # revision. Other in-game writing remains the project's responsibility.
         artifact["public_text"] = [entry["path"] for entry in artifact["entries"]
                                    if Path(entry["path"]).name.lower().startswith(("changelog", "release-notes", "patch-notes"))]
+        kept = False
         try:
             with self.store.transaction() as db:
+                if project_revision(self.store.get(db, "projects", project_id)) != revision:
+                    raise ValueError("Project changed during preparation; prepare again")
+                if job is not None:
+                    current = self.store.get(db, "jobs", job["id"])
+                    if (current["state"] != "enabled" or current.get("revision", 0) != job.get("revision", 0)
+                            or current["project_revision"] != revision):
+                        raise ValueError("Preparation schedule changed or stopped")
+                duplicate = db.execute("""
+                    SELECT document FROM records WHERE kind='artifacts'
+                    AND json_extract(document,'$.project')=?
+                    AND json_extract(document,'$.project_revision')=?
+                    AND json_extract(document,'$.digest')=?
+                    AND json_extract(document,'$.build_id')=?
+                    AND json_extract(document,'$.source') IS json_extract(?, '$')
+                    LIMIT 1
+                    """, (project_id, revision, artifact["digest"], artifact["build_id"], json.dumps(artifact.get("source")))).fetchone()
+                if duplicate:
+                    return json.loads(duplicate[0])
                 if db.execute("SELECT COUNT(*) FROM records WHERE kind='artifacts'").fetchone()[0] >= 100:
-                    raise ValueError("Snapshot limit reached")
+                    raise ValueError("Remove unused snapshots before preparing more builds (limit: 100)")
                 # Reuse only an existing exact human-reviewed body for this
                 # destination. A build schedule never approves new writing.
                 for draft in self.store.records(db, "drafts"):
@@ -138,9 +165,10 @@ class Publishing:
                         if entry["path"] in artifact["public_text"] and entry["sha256"] == body_hash:
                             artifact.setdefault("text_reviews", {})[entry["path"]] = draft["id"]
                 self.store.put(db, "artifacts", artifact)
-        except BaseException:
-            shutil.rmtree(directory)
-            raise
+            kept = True
+        finally:
+            if not kept:
+                shutil.rmtree(directory)
         return artifact
 
     def draft(self, project_id: str, language: str, title: str, body: str, *, source: str = "",
@@ -332,8 +360,8 @@ class Publishing:
                 "network": False, "web_search": "disabled", "timeout_minutes": 30, "session_history": False,
                 "temporary_files": False, "failure_limit": 3, "repeat_minutes": 0}
 
-    def promote_itch(self, artifact_id: str, destination_project: str) -> dict:
-        """Re-upload exactly the retained bytes to an explicit sibling channel."""
+    def prepare_itch_promotion(self, artifact_id: str, destination_project: str) -> dict:
+        """Prepare exactly the retained bytes for review against a sibling channel."""
         with self.store.transaction() as db:
             artifact = self.store.get(db, "artifacts", artifact_id)
             source_project = self.store.get(db, "projects", artifact["project"])
@@ -344,8 +372,6 @@ class Publishing:
             self._valid_artifact(db, artifact)
             if destination["target"] == source_project["target"]:
                 raise ValueError("Choose a different itch.io channel")
-            if db.execute("SELECT COUNT(*) FROM records WHERE kind='artifacts'").fetchone()[0] >= 100:
-                raise ValueError("Snapshot limit reached")
             if artifact["public_text"]:
                 raise ValueError("Prepare destination-bound reviews for public text before channel promotion")
             new_id = self.store.new_id()
@@ -356,11 +382,13 @@ class Publishing:
                     raise ValueError("Source artifact changed during promotion")
                 retained = {**artifact, "id": new_id, "project": destination_project, "project_revision": project_revision(destination),
                             "snapshot": str(output), "created": now(), "promoted_from": artifact_id}
-                self.store.put(db, "artifacts", retained)
             except BaseException:
                 shutil.rmtree(output)
                 raise
-        return self.upload(new_id)
+        return self._save_prepared(destination, retained)
+
+    def promote_itch(self, artifact_id: str, destination_project: str) -> dict:
+        return self.upload(self.prepare_itch_promotion(artifact_id, destination_project)["id"])
 
     def _valid_artifact(self, db, artifact: dict, *, public: bool = False) -> dict:
         project = self.store.get(db, "projects", artifact["project"])
@@ -379,31 +407,34 @@ class Publishing:
             self._approved(db, draft)
             if public or project["provider"] == "butler":
                 self._dispatch_ready(db, draft)
+        if project["provider"] == "butler" and len(artifact["entries"]) == 1:
+            filename = artifact["entries"][0]["path"]
+            if "/" not in filename and filename.lower().endswith(".zip"):
+                raise ValueError("Prepare the unzipped game files so Butler uploads the reviewed contents")
         return project
 
-    def upload(self, artifact_id: str, *, job: str = "", job_revision: int | None = None) -> dict:
+    def upload(self, artifact_id: str, *, principal: str = "") -> dict:
         with self.store.transaction() as db:
             artifact = self.store.get(db, "artifacts", artifact_id)
             project = self._valid_artifact(db, artifact)
-            scheduled = None
-            if job:
-                scheduled = self.store.get(db, "jobs", job)
-                if (scheduled["state"] != "enabled" or scheduled["project"] != project["id"]
-                        or scheduled["project_revision"] != artifact["project_revision"]
-                        or job_revision is not None and scheduled.get("revision", 0) != job_revision):
-                    raise ValueError("Schedule changed or stopped before queueing")
             identity = digest({"provider": project["provider"], "destination": project["target"],
                                "depot": project.get("depot", ""), "digest": artifact["digest"]})
             previous = db.execute("SELECT run FROM dispatches WHERE identity=?", (identity,)).fetchone()
             if previous:
-                return self.store.get(db, "runs", previous[0])
-            if scheduled is not None and any(run["project"] == project["id"] and run["state"] in {"queued", "running", "unknown", "uploaded-unverified"}
-                                             for run in self.store.records(db, "runs")):
-                raise ValueError("Resolve the project's pending upload before scheduling another")
+                run = self.store.get(db, "runs", previous[0])
+                if not (run["state"] == "queued" and run.get("job")):
+                    return run
+                self._cancel_queued(db, run)
+            if any(run["state"] in {"unknown", "uploaded-unverified"} and run["operation"] == "upload"
+                   and run["project_config"]["provider"] == project["provider"]
+                   and run["project_config"]["target"] == project["target"] for run in self.store.records(db, "runs")):
+                raise ValueError("Reconcile the destination's previous upload before publishing another build")
             record = {"id": self.store.new_id(), "project": project["id"], "artifact": artifact_id, "project_config": project,
-                      "identity": identity, "state": "queued", "created": now(), "job": job, "operation": "upload"}
-            if scheduled is not None:
-                record["job_revision"] = scheduled.get("revision", 0)
+                      "identity": identity, "state": "queued", "created": now(), "job": "", "operation": "upload",
+                      "build_id": artifact["build_id"], "artifact_digest": artifact["digest"],
+                      "source": artifact.get("source")}
+            if principal:
+                record["approved_by"] = safe_text(principal, limit=80)
             db.execute("INSERT INTO dispatches VALUES(?,?)", (identity, record["id"]))
             return self.store.put(db, "runs", record)
 
@@ -537,12 +568,14 @@ class Publishing:
     def tick(self) -> None:
         """Called by the panel's existing scheduler owner, never an LLM task."""
         with self.store.transaction() as db:
+            for run in self.store.records(db, "runs"):
+                if run["state"] == "queued" and run.get("job"):
+                    self._cancel_queued(db, run)
             due = [job for job in self.store.records(db, "jobs") if job["state"] == "enabled" and job["next_at"] <= now()]
             for job in due:
                 job["next_at"] = now() + job["interval"]
                 self.store.put(db, "jobs", job)
         for job in due:
-            artifact = None
             try:
                 with self.store.transaction() as db:
                     current = self.store.get(db, "jobs", job["id"])
@@ -551,16 +584,7 @@ class Publishing:
                         continue
                     if job["project_revision"] != project_revision(project):
                         raise ValueError("Project configuration changed")
-                    if any(run["project"] == job["project"] and run["state"] in {"queued", "running", "unknown", "uploaded-unverified"} for run in self.store.records(db, "runs")):
-                        continue
-                artifact = self.prepare(job["project"])
-                run = self.upload(artifact["id"], job=job["id"], job_revision=job.get("revision", 0))
-                # Duplicate preparations can be discarded after the durable
-                # dispatch ledger has selected the existing operation.
-                if run["artifact"] != artifact["id"]:
-                    shutil.rmtree(artifact["snapshot"])
-                    with self.store.transaction() as db:
-                        db.execute("DELETE FROM records WHERE kind='artifacts' AND id=?", (artifact["id"],))
+                self.prepare(job["project"], job=job)
                 with self.store.transaction() as db:
                     current = self.store.get(db, "jobs", job["id"])
                     if current["state"] != "enabled" or current.get("revision", 0) != job.get("revision", 0):
@@ -569,14 +593,6 @@ class Publishing:
                     current.pop("last_error", None)
                     self.store.put(db, "jobs", current)
             except (OSError, RuntimeError, ValueError):
-                if artifact is not None:
-                    # A preparation rejected before queueing has no remote
-                    # effects. Do not consume the retained-build quota forever.
-                    # The remover refuses active, ambiguous or release-bound work.
-                    try:
-                        self.remove_artifact(artifact["id"])
-                    except (OSError, RuntimeError, ValueError):
-                        pass
                 with self.store.transaction() as db:
                     current = self.store.get(db, "jobs", job["id"])
                     if current["state"] != "enabled" or current.get("revision", 0) != job.get("revision", 0):
