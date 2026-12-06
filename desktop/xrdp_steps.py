@@ -6,6 +6,7 @@ import glob
 import grp
 import ipaddress
 import os
+from pathlib import Path
 import pwd
 import re
 import shlex
@@ -15,6 +16,7 @@ from desktop.session_steps import STARTWM, assert_desktop_idle, install_session_
 
 from lib.config import SetupConfig
 from lib.apt_sources import XRDP_SID_PREFERENCE, XRDP_SID_SOURCE
+from lib.atomic_io import remove_file_durable, write_text_atomic
 from lib.machine_state import can_manage_system_services
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
 from lib.remote_utils import (
@@ -35,6 +37,8 @@ _XRDP_XORG_LAUNCHER = "/usr/local/libexec/basaltwater-xrdp-Xorg"
 _XRDP_CONFIG = "/etc/xrdp/xrdp.ini"
 _XRDP_SESMAN_CONFIG = "/etc/xrdp/sesman.ini"
 _XRDP_CONFIG_MARKER = "; Managed by Basaltwater"
+_XRDP_FRONTEND_DROPIN = Path("/etc/systemd/system/xrdp.service.d/90-basaltwater-frontend.conf")
+_XRDP_FRONTEND_DROPIN_MARKER = "# Managed by Basaltwater\n"
 _XRDP_APPARMOR_LOCAL = "/etc/apparmor.d/local/Xorg"
 _XRDP_SID_SOURCES = "/etc/apt/sources.list.d/basaltwater-sid.sources"
 _XRDP_SID_PREFERENCES = "/etc/apt/preferences.d/basaltwater-sid.pref"
@@ -414,13 +418,42 @@ def _validate_xrdp_tls_certificate() -> None:
     print("  ✓ XRDP TLS certificate and private key validated")
 
 
-def _require_peer_authenticated_sesrun() -> None:
+def _require_peer_authenticated_sesrun() -> str:
     """Older XRDP releases cannot perform the passwordless local start flow."""
     version = run(["dpkg-query", "-W", "-f=${Version}", "xrdp"], capture_output=True)
     value = version.stdout.strip()
     if not value or run(["dpkg", "--compare-versions", value, "ge", "0.10.0"], check=False).returncode:
         raise RuntimeError("Shared desktops require XRDP 0.10 or newer; rerun setup with --refresh-packages")
     run(["test", "-x", "/usr/bin/xrdp-sesrun"])
+    return value
+
+
+def _configure_xrdp_frontend_identity(version: str) -> None:
+    """Run the frontend without a privileged listener process."""
+    # Since 0.10.7, a root-started frontend in fork mode keeps its startup
+    # identity in the listener and only drops privileges in connection workers.
+    comparison = run(["dpkg", "--compare-versions", version, "ge", "0.10.5"], check=False)
+    if comparison.returncode not in (0, 1):
+        raise RuntimeError("Could not compare the installed XRDP package version")
+    dropin = _XRDP_FRONTEND_DROPIN
+    if dropin.is_symlink() or (dropin.exists() and (
+        not dropin.is_file() or not dropin.read_text(encoding="utf-8").startswith(_XRDP_FRONTEND_DROPIN_MARKER)
+    )):
+        raise RuntimeError(f"Custom xrdp unit drop-in requires administrator migration: {dropin}")
+    if comparison.returncode == 1:
+        # Starting directly as a service account is supported from 0.10.5.
+        if remove_file_durable(str(dropin)):
+            run(["systemctl", "daemon-reload"])
+        return
+
+    write_text_atomic(str(dropin), _XRDP_FRONTEND_DROPIN_MARKER + "[Service]\nUser=xrdp\nGroup=xrdp\n", mode=0o644)
+    run(["systemctl", "daemon-reload"])
+    effective = run(["systemctl", "show", "--property=User,Group", "xrdp.service"], capture_output=True)
+    if not {"User=xrdp", "Group=xrdp"}.issubset(effective.stdout.splitlines()):
+        raise RuntimeError(
+            "xrdp.service is not configured to start as xrdp:xrdp. "
+            "Inspect conflicting overrides with systemctl cat xrdp.service."
+        )
 
 
 def _verify_xrdp_listener(config: SetupConfig) -> None:
@@ -461,7 +494,11 @@ def _verify_xrdp_listener(config: SetupConfig) -> None:
                 expected_uid == 0 or identities["Uid"] != [str(expected_uid)] * 4
                 or expected_gid == 0 or identities["Gid"] != [str(expected_gid)] * 4
             ):
-                reason = "the xRDP main process did not assume the configured non-root user and group"
+                reason = (
+                    "the xRDP main process did not assume the configured non-root user and group "
+                    f"(expected UID {expected_uid} and GID {expected_gid}; "
+                    f"found UIDs {' '.join(identities['Uid'])} and GIDs {' '.join(identities['Gid'])})"
+                )
             else:
                 return
         if time.monotonic() >= deadline:
@@ -558,7 +595,7 @@ def install_xrdp(config: SetupConfig) -> None:
             + ", ".join(missing_packages)
         )
     print("  ✓ xRDP packages installed (Xorg+xorgxrdp backend for dynamic resolution)")
-    _require_peer_authenticated_sesrun()
+    xrdp_version = _require_peer_authenticated_sesrun()
 
     # Debian's Xorg AppArmor profile denies XRDP's traditional
     # ~/.xorgxrdp.<display>.log path. Create the profile-approved log directory
@@ -645,12 +682,13 @@ needs_root_rights=no
     
     install_session_runtime(config)
     try:
+        _configure_xrdp_frontend_identity(xrdp_version)
         _refresh_services("xrdp-sesman")
         # The frontend reads its bind and runtime identity at process startup.
         run("systemctl restart xrdp")
         _verify_xrdp_listener(config)
     except Exception:
-        run("systemctl disable --now xrdp")
+        run("systemctl disable --now xrdp", check=False)
         raise
     run("systemctl enable xrdp")
 

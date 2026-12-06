@@ -27,9 +27,15 @@ process on the configured port:
 
 ```bash
 sudo journalctl -b -u xrdp -u xrdp-sesman -n 80 --no-pager
+systemctl show xrdp.service --property=User,Group
+systemctl cat xrdp.service
 sudo ss -ltnp 'sport = :3389'
 dpkg-query -W xrdp xorgxrdp
 ```
+
+With XRDP 0.10.5 and newer, expect `User=xrdp` and `Group=xrdp`. Rerun setup
+with an updated Basaltwater checkout to install the drop-in, and reconcile any
+local unit overrides that change the frontend identity.
 
 If the journal lacks the startup error, check `/var/log/xrdp.log`. When sharing
 log excerpts, redact client addresses and usernames.

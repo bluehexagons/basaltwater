@@ -6,10 +6,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from lib.config import SetupConfig
 from desktop.xrdp_steps import (
+    _configure_xrdp_frontend_identity,
     _detect_xrdp_glamor_render_node,
     _ensure_user_in_group,
     _generate_sesman_ini,
@@ -179,13 +180,16 @@ class TestXrdpListenerPolicy(unittest.TestCase):
         config = SetupConfig(host="vm", username="agent", system_type="workstation_dev")
         with patch("desktop.xrdp_steps.pwd.getpwnam", return_value=SimpleNamespace(pw_uid=100)), \
              patch("desktop.xrdp_steps.grp.getgrnam", return_value=SimpleNamespace(gr_gid=101)), \
-             patch("desktop.xrdp_steps.time.monotonic", side_effect=[0, 5, 0, 5, 0, 5, 0]), \
+             patch("desktop.xrdp_steps.time.monotonic", side_effect=[0, 5, 0, 5, 0, 5, 0, 5, 0]), \
              patch("desktop.xrdp_steps.run") as run:
             unprivileged = "Uid:\t100\t100\t100\t100\nGid:\t101\t101\t101\t101\n"
             for bind, owner, identity, error in (
                 ("0.0.0.0", 42, unprivileged, "a different or additional TCP listener"),
                 ("127.0.0.1", 23, unprivileged, "no TCP listener could be attributed"),
-                ("127.0.0.1", 42, "Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\n", "did not assume"),
+                ("127.0.0.1", 42, "Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\n",
+                 "found UIDs 0 0 0 0 and GIDs 0 0 0 0"),
+                ("127.0.0.1", 42, "Uid:\t100\t100\t0\t100\nGid:\t101\t101\t101\t101\n",
+                 "found UIDs 100 100 0 100 and GIDs 101 101 101 101"),
                 ("127.0.0.1", 42, unprivileged, None),
             ):
                 with self.subTest(bind=bind, owner=owner, identity=identity):
@@ -353,6 +357,57 @@ class TestValidateXrdpTlsCertificate(unittest.TestCase):
         )
 
 
+class TestXrdpFrontendIdentity(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.dropin = Path(directory) / "xrdp.service.d" / "90-basaltwater-frontend.conf"
+        self.enterContext(patch("desktop.xrdp_steps._XRDP_FRONTEND_DROPIN", self.dropin))
+        self.run = self.enterContext(patch("desktop.xrdp_steps.run"))
+
+    def test_installs_and_loads_the_frontend_identity_on_rerun(self):
+        commands = [
+            call(["dpkg", "--compare-versions", "0.10.7-1", "ge", "0.10.5"], check=False),
+            call(["systemctl", "daemon-reload"]),
+            call(["systemctl", "show", "--property=User,Group", "xrdp.service"], capture_output=True),
+        ]
+        self.run.return_value = Mock(returncode=0, stdout="Group=xrdp\nUser=xrdp\n")
+
+        _configure_xrdp_frontend_identity("0.10.7-1")
+        _configure_xrdp_frontend_identity("0.10.7-1")
+
+        self.assertEqual(self.dropin.read_text(), "# Managed by Basaltwater\n[Service]\nUser=xrdp\nGroup=xrdp\n")
+        self.assertEqual(self.run.call_args_list, commands * 2)
+
+    def test_reports_an_override_that_changes_the_effective_identity(self):
+        self.run.return_value = Mock(returncode=0, stdout="Group=custom\nUser=xrdp\n")
+
+        with self.assertRaisesRegex(RuntimeError, "conflicting overrides"):
+            _configure_xrdp_frontend_identity("0.10.7-1")
+
+    def test_legacy_xrdp_removes_the_managed_dropin(self):
+        self.dropin.parent.mkdir()
+        self.dropin.write_text("# Managed by Basaltwater\n[Service]\nUser=xrdp\nGroup=xrdp\n")
+        self.run.return_value = Mock(returncode=1)
+
+        _configure_xrdp_frontend_identity("0.10.1-3")
+        _configure_xrdp_frontend_identity("0.10.1-3")
+
+        compare = call(["dpkg", "--compare-versions", "0.10.1-3", "ge", "0.10.5"], check=False)
+        self.assertFalse(self.dropin.exists())
+        self.assertEqual(self.run.call_args_list, [compare, call(["systemctl", "daemon-reload"]), compare])
+
+    def test_preserves_an_administrators_dropin(self):
+        self.dropin.parent.mkdir()
+        self.dropin.write_text("[Service]\nUser=custom\n")
+        self.run.return_value = Mock(returncode=0)
+
+        with self.assertRaisesRegex(RuntimeError, "Custom xrdp unit drop-in"):
+            _configure_xrdp_frontend_identity("0.10.7-1")
+
+        self.assertEqual(self.dropin.read_text(), "[Service]\nUser=custom\n")
+        self.run.assert_called_once()
+
+
 class TestInstallXrdp(unittest.TestCase):
     @patch('desktop.xrdp_steps.run')
     @patch('desktop.xrdp_steps.os.remove')
@@ -366,11 +421,11 @@ class TestInstallXrdp(unittest.TestCase):
     """Test XRDP installation and configuration."""
 
     def setUp(self):
-        for name in ("assert_desktop_idle", "install_session_runtime", "_require_peer_authenticated_sesrun",
-                     "_verify_xrdp_listener"):
-            runtime_patcher = patch(f"desktop.xrdp_steps.{name}")
-            self.addCleanup(runtime_patcher.stop)
-            runtime_patcher.start()
+        for name in ("assert_desktop_idle", "install_session_runtime"):
+            self.enterContext(patch(f"desktop.xrdp_steps.{name}"))
+        self.enterContext(patch("desktop.xrdp_steps._require_peer_authenticated_sesrun", return_value="0.10.7-1"))
+        self.frontend_identity = self.enterContext(patch("desktop.xrdp_steps._configure_xrdp_frontend_identity"))
+        self.verify_listener = self.enterContext(patch("desktop.xrdp_steps._verify_xrdp_listener"))
         source_patcher = patch("desktop.xrdp_steps.get_os_id", return_value="")
         self.addCleanup(source_patcher.stop)
         source_patcher.start()
@@ -800,12 +855,35 @@ class TestInstallXrdp(unittest.TestCase):
             desktop="xfce"
         )
 
+        operations = Mock()
+        operations.attach_mock(self.frontend_identity, "identity")
+        operations.attach_mock(mock_run, "run")
+        operations.attach_mock(self.verify_listener, "verify")
+
         install_xrdp(config)
 
-        run_commands = [call.args[0] for call in mock_run.call_args_list]
-        self.assertEqual([command for command in run_commands if "restart xrdp" in command], [
-            "systemctl reload-or-restart xrdp-sesman", "systemctl restart xrdp",
+        self.assertEqual(operations.mock_calls[-5:], [
+            call.identity("0.10.7-1"),
+            call.run("systemctl reload-or-restart xrdp-sesman"),
+            call.run("systemctl restart xrdp"),
+            call.verify(config),
+            call.run("systemctl enable xrdp"),
         ])
+
+    @patch("desktop.xrdp_steps.run", return_value=Mock(returncode=0))
+    @patch("desktop.xrdp_steps.os.path.exists", return_value=False)
+    @patch("desktop.xrdp_steps.os.makedirs")
+    @patch("builtins.open", new_callable=unittest.mock.mock_open)
+    def test_configure_identity_failure_disables_the_frontend(self, _open, _mkdir, _exists, mock_run):
+        self.frontend_identity.side_effect = RuntimeError("conflicting overrides")
+        config = SetupConfig(host="vm", username="testuser", system_type="workstation_dev", desktop="xfce")
+
+        with self.assertRaisesRegex(RuntimeError, "conflicting overrides"):
+            install_xrdp(config)
+
+        mock_run.assert_called_with("systemctl disable --now xrdp", check=False)
+        self.assertNotIn(call("systemctl restart xrdp"), mock_run.call_args_list)
+        self.verify_listener.assert_not_called()
 
 
 class TestInstallDesktop(unittest.TestCase):

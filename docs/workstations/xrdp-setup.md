@@ -61,9 +61,11 @@ kind of source, XRDP remains reachable through the globally rate-limited rule.
 Use `--rdp-bind-address IP` to bind the listener to one local IPv4 or IPv6
 address. Direct RDP defaults to `0.0.0.0`, the IPv4 wildcard. An IPv6 wildcard
 (`::`) can also accept IPv4 on dual-stack builds. Setup verifies the actual
-listener and its unprivileged `xrdp` identity before enabling it at boot. The
-firewall reconciles rules tagged `basaltwater RDP` and leaves unrelated UFW
-rules in place.
+listener and its unprivileged `xrdp:xrdp` identity before enabling it at boot.
+With XRDP 0.10.5 and newer, a managed systemd drop-in starts the frontend
+with that identity. Older packages use the runtime identity in `xrdp.ini`.
+The firewall reconciles rules tagged `basaltwater RDP` and leaves unrelated
+UFW rules in place.
 This reconciliation also runs for `server_lite --rdp`, before starting XRDP.
 
 Client idle-disconnect and channel controls:
