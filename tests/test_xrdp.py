@@ -421,8 +421,8 @@ class TestInstallXrdp(unittest.TestCase):
     """Test XRDP installation and configuration."""
 
     def setUp(self):
-        for name in ("assert_desktop_idle", "install_session_runtime"):
-            self.enterContext(patch(f"desktop.xrdp_steps.{name}"))
+        self.desktop_idle = self.enterContext(patch("desktop.xrdp_steps.assert_desktop_idle"))
+        self.enterContext(patch("desktop.xrdp_steps.install_session_runtime"))
         self.enterContext(patch("desktop.xrdp_steps._require_peer_authenticated_sesrun", return_value="0.10.7-1"))
         self.frontend_identity = self.enterContext(patch("desktop.xrdp_steps._configure_xrdp_frontend_identity"))
         self.verify_listener = self.enterContext(patch("desktop.xrdp_steps._verify_xrdp_listener"))
@@ -841,11 +841,8 @@ class TestInstallXrdp(unittest.TestCase):
     @patch('desktop.xrdp_steps.os.path.exists')
     @patch('desktop.xrdp_steps.os.makedirs')
     @patch('builtins.open', new_callable=unittest.mock.mock_open)
-    @patch('desktop.xrdp_steps.is_service_active')
-    def test_refreshes_xrdp_services_once_after_configuration(self, mock_is_active, mock_open_func, mock_makedirs, mock_exists, mock_run):
-        """Should refresh xrdp services once after writing configuration."""
+    def test_restarts_both_xrdp_services_after_checking_desktop_is_idle(self, _open, _mkdir, mock_exists, mock_run):
         mock_exists.return_value = True
-        mock_is_active.return_value = True
         mock_run.return_value = Mock(returncode=0, stdout="", stderr="")
 
         config = SetupConfig(
@@ -856,15 +853,17 @@ class TestInstallXrdp(unittest.TestCase):
         )
 
         operations = Mock()
+        operations.attach_mock(self.desktop_idle, "desktop_idle")
         operations.attach_mock(self.frontend_identity, "identity")
         operations.attach_mock(mock_run, "run")
         operations.attach_mock(self.verify_listener, "verify")
 
         install_xrdp(config)
 
+        self.assertEqual(operations.mock_calls[0], call.desktop_idle(config))
         self.assertEqual(operations.mock_calls[-5:], [
             call.identity("0.10.7-1"),
-            call.run("systemctl reload-or-restart xrdp-sesman"),
+            call.run("systemctl restart xrdp-sesman"),
             call.run("systemctl restart xrdp"),
             call.verify(config),
             call.run("systemctl enable xrdp"),

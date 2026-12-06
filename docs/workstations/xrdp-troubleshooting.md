@@ -19,11 +19,12 @@ Xvnc.
 
 ### Setup cannot verify the listener
 
-Setup refreshes sesman and restarts the xRDP frontend to apply its configured
-bind address and runtime identity. If verification fails, setup stops and
-disables the frontend. The SysV synchronization message is part of that
-cleanup. Read the startup messages immediately before it and check for another
-process on the configured port:
+Setup restarts sesman and the xRDP frontend after the desktop is idle. Both
+processes load the installed package version, and the frontend applies its
+configured bind address and runtime identity. If verification fails, setup
+stops and disables the frontend. The SysV synchronization message is part of
+that cleanup. Read the startup messages immediately before it and check for
+another process on the configured port:
 
 ```bash
 sudo journalctl -b -u xrdp -u xrdp-sesman -n 80 --no-pager

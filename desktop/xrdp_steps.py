@@ -683,7 +683,8 @@ needs_root_rights=no
     install_session_runtime(config)
     try:
         _configure_xrdp_frontend_identity(xrdp_version)
-        _refresh_services("xrdp-sesman")
+        # A config reload can leave the old sesman binary running after apt upgrades it.
+        run("systemctl restart xrdp-sesman")
         # The frontend reads its bind and runtime identity at process startup.
         run("systemctl restart xrdp")
         _verify_xrdp_listener(config)
