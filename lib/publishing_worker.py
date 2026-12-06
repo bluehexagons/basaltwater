@@ -15,6 +15,7 @@ import time
 from lib.atomic_io import write_text_atomic
 from lib.publishing import Publishing
 from lib.publishing_auth import credential_paths, environment, executable
+from lib.publishing_preparation import recover_preparations, work_preparation
 from lib.publishing_store import file_lock, now, private_directory
 
 
@@ -50,7 +51,7 @@ def upload_command(publishing: Publishing, run: dict, artifact: dict) -> list[st
     return [binary, "+login", project["username"], "+run_app_build", str(app), "+quit"]
 
 
-def receipt(output: str, service: str, *, app_id: str = "") -> str:
+def receipt(output: str, service: str, *, destination: str = "") -> str:
     if service == "butler":
         for line in output.splitlines():
             try:
@@ -58,11 +59,13 @@ def receipt(output: str, service: str, *, app_id: str = "") -> str:
             except ValueError:
                 continue
             result = value.get("value", {}) if isinstance(value, dict) and value.get("type") == "result" else {}
-            if isinstance(result, dict) and type(result.get("buildId")) is int and result["buildId"] > 0 and not result.get("dryRun"):
-                return str(result["buildId"])
+            if isinstance(result, dict) and type(result.get("buildId")) is int and result["buildId"] > 0:
+                channel = destination.partition(":")[2]
+                if not (result.get("dryRun") or result.get("skipped")) and (not channel or result.get("channel", channel) == channel):
+                    return str(result["buildId"])
     else:
         for match in re.finditer(r"Successfully finished AppID ([0-9]+) build \(BuildID ([0-9]+)\)", output, re.IGNORECASE):
-            if (not app_id or match[1] == app_id) and int(match[2]) > 0:
+            if (not destination or match[1] == destination) and int(match[2]) > 0:
                 return match[2]
     return ""
 
@@ -102,7 +105,7 @@ def execute(publishing: Publishing, run: dict, command: list[str], *, timeout: f
             except ProcessLookupError:
                 pass
     text = output.decode("utf-8", errors="replace")
-    build_id = receipt(text, run["project_config"]["provider"], app_id=run["project_config"]["target"]) if code == 0 and not stopped else ""
+    build_id = receipt(text, run["project_config"]["provider"], destination=run["project_config"]["target"]) if code == 0 and not stopped else ""
     auth_failed = any(phrase in text.lower() for phrase in ("invalid password", "no credentials", "not logged", "login failure", "steam guard", "access denied"))
     return {"state": "uploaded" if build_id else "uploaded-unverified" if code == 0 and not stopped else "unknown",
             "receipt": build_id, "exit_code": code, "finished": now(), "needs_login": auth_failed,
@@ -114,6 +117,7 @@ def work(publishing: Publishing) -> None:
         raise RuntimeError("Uploads require a non-root account")
     root = private_directory(publishing.store.root)
     with file_lock(root / "worker.lock"):
+        recover_preparations(publishing)
         # Holding the supervisor lease proves prior supervisors have stopped.
         # A running record is never reset to queued after a crash.
         with publishing.store.transaction() as db:
@@ -129,11 +133,22 @@ def work(publishing: Publishing) -> None:
             with publishing.store.transaction() as db:
                 queued = [run for run in publishing.store.records(db, "runs") if run["state"] == "queued"]
             if not queued:
-                return
+                if not work_preparation(publishing):
+                    return
+                continue
             progress = False
             for saved in reversed(queued):
                 try:
                     with file_lock(root / (saved["project_config"]["provider"] + ".lock")) as lease_fd:
+                        snapshot_ok = False
+                        if saved["operation"] == "upload" and not saved.get("job"):
+                            try:
+                                with publishing.store.transaction() as db:
+                                    artifact = publishing.store.get(db, "artifacts", saved["artifact"])
+                                publishing.verify_snapshot(artifact)
+                                snapshot_ok = True
+                            except (OSError, RuntimeError, ValueError):
+                                pass
                         with publishing.store.transaction() as db:
                             run = publishing.store.get(db, "runs", saved["id"])
                             if run["state"] != "queued":
@@ -142,6 +157,7 @@ def work(publishing: Publishing) -> None:
                                 publishing._cancel_queued(db, run)
                                 progress = True
                                 continue
+                            failure = "Check authentication, tool installation, configuration and artifact reviews"
                             try:
                                 if run["operation"] == "promote-beta":
                                     from lib.publishing_steam import beta_branch
@@ -149,11 +165,19 @@ def work(publishing: Publishing) -> None:
                                     beta_branch(publishing.store.get(db, "releases", run["release"])["branch"])
                                     command = []
                                 else:
+                                    if publishing.has_unresolved_upload(db, run["project_config"]):
+                                        failure = "Reconcile the destination's earlier upload, then approve this build again"
+                                        raise ValueError(failure)
                                     artifact = publishing.store.get(db, "artifacts", run["artifact"])
+                                    if not snapshot_ok:
+                                        artifact["invalid_snapshot"] = True
+                                        publishing.store.put(db, "artifacts", artifact)
+                                        failure = "Retained build is unavailable or changed; prepare it again"
+                                        raise ValueError("Snapshot is unavailable or changed")
                                     publishing._valid_artifact(db, artifact)
                                     command = upload_command(publishing, run, artifact)
                             except (OSError, RuntimeError, ValueError):
-                                run.update(state="preflight-failed", message="Check authentication, tool installation, configuration and artifact reviews", finished=now())
+                                run.update(state="preflight-failed", message=failure, finished=now())
                                 publishing.store.put(db, "runs", run)
                                 if run.get("release"):
                                     release = publishing.store.get(db, "releases", run["release"])
@@ -187,7 +211,7 @@ def work(publishing: Publishing) -> None:
                         progress = True
                 except RuntimeError:
                     continue
-            if not progress:
+            if not progress and not work_preparation(publishing):
                 return
 
 

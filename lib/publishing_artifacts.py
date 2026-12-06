@@ -18,6 +18,12 @@ MAX_BYTES = 30 * 1024 ** 3
 _PRIVATE_NAMES = {".git", ".ssh", ".config", ".env", "butler_creds", "config.vdf", "loginusers.vdf", "ssfn"}
 
 
+def validate_artifact_name(name: str) -> None:
+    name = name.lower()
+    if name in _PRIVATE_NAMES or name.startswith((".env.", "ssfn")) or name.endswith((".pem", ".key")):
+        raise ValueError("Artifact includes a credential or private-state path")
+
+
 def checked_directory(value: str) -> Path:
     validate_filesystem_path(value, must_exist=True)
     path = Path(value).absolute()
@@ -45,9 +51,7 @@ def scan(source: Path, destination: Path | None = None) -> list[dict]:
     total = 0
     for directory, dirs, files, root_fd in os.fwalk(source, follow_symlinks=False):
         for name in dirs + files:
-            if (name.lower() in _PRIVATE_NAMES or name.lower().startswith((".env.", "ssfn"))
-                    or name.lower().endswith((".pem", ".key"))):
-                raise ValueError("Artifact includes a credential or private-state path")
+            validate_artifact_name(name)
             info = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
             if not stat.S_ISDIR(info.st_mode) and not stat.S_ISREG(info.st_mode):
                 raise ValueError("Artifact contains a link or special file")
@@ -112,7 +116,7 @@ def complete_record(repository: str, path: str, build_id: str, record_path: str)
     return record
 
 
-def snapshot(repository: str, record_path: str, destination: Path) -> dict:
+def load_completion(repository: str, record_path: str) -> tuple[dict, Path]:
     root = checked_directory(repository)
     record_path = relative_path(record_path)
     target = root / record_path
@@ -124,6 +128,12 @@ def snapshot(repository: str, record_path: str, destination: Path) -> dict:
         raise ValueError("Invalid version-1 completion record")
     validate_release_tag(record["build_id"])
     source = checked_directory(str(root / relative_path(record["path"])))
+    return record, source
+
+
+def snapshot(record: dict, source: Path, destination: Path) -> dict:
+    if destination.is_relative_to(source):
+        raise ValueError("Artifact source cannot contain its retained snapshot")
     private_directory(destination)
     try:
         entries = scan(source, destination)

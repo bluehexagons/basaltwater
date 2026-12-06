@@ -175,12 +175,15 @@ def execute_beta(publishing: Publishing, run: dict) -> dict:
         if observed["previous_build"] != release["previous_build"]:
             return preflight_failure("Branch changed or preparation expired; prepare promotion again")
         with publishing.store.transaction() as db:
+            uploaded = publishing.store.get(db, "runs", release["run"])
+            artifact = publishing.store.get(db, "artifacts", uploaded["artifact"])
+        publishing.verify_snapshot(artifact)
+        with publishing.store.transaction() as db:
             cancelled = publishing.store.get(db, "runs", run["id"]).get("cancel_requested")
             if not cancelled:
                 # Observations can take two network deadlines. Bind dispatch
                 # to current local authority after those requests, rather than
                 # carrying an earlier approval/configuration through them.
-                uploaded = publishing.store.get(db, "runs", release["run"])
                 artifact = publishing.store.get(db, "artifacts", uploaded["artifact"])
                 current = publishing._valid_artifact(db, artifact, public=True)
                 if (current != project or release["project_revision"] != project_revision(current)

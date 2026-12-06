@@ -125,12 +125,13 @@ class PublishingStore:
         with self.transaction() as db:
             result = {}
             actionable = {
+                "preparations": ("queued", "running"),
                 "jobs": ("enabled", "paused"),
                 "runs": ("queued", "running", "unknown", "uploaded-unverified"),
                 "drafts": ("needs-review", "changes-requested", "approved", "awaiting-editor"),
                 "releases": ("prepared-beta", "promotion-queued", "awaiting-steamworks", "unknown"),
             }
-            for kind in ("projects", "artifacts", "runs", "jobs", "drafts", "releases", "accounts"):
+            for kind in ("projects", "artifacts", "runs", "jobs", "drafts", "releases", "accounts", "preparations"):
                 records = []
                 states = actionable.get(kind, ())
                 priority = "CASE WHEN json_extract(document,'$.state') IN (" + ",".join("?" for _ in states) + ") THEN 0 ELSE 1 END," if states else ""
@@ -144,7 +145,7 @@ class PublishingStore:
             # project needed to interpret each selected revision or operation.
             sources = {draft["source"] for draft in result["drafts"] if draft["source"]} - {draft["id"] for draft in result["drafts"]}
             result["drafts"].extend(self.get(db, "drafts", source) for source in sorted(sources))
-            projects = {record["project"] for kind in ("artifacts", "runs", "jobs", "drafts", "releases") for record in result[kind]}
+            projects = {record["project"] for kind in ("artifacts", "runs", "jobs", "drafts", "releases", "preparations") for record in result[kind]}
             projects -= {project["id"] for project in result["projects"]}
             result["projects"].extend(self.get(db, "projects", project) for project in sorted(projects))
             reviews = {}

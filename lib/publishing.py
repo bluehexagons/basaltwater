@@ -16,9 +16,10 @@ import sys
 import urllib.parse
 
 from lib.project_manifest import load_manifest
-from lib.publishing_artifacts import checked_directory, relative_path, scan, snapshot
+from lib.publishing_artifacts import checked_directory, load_completion, relative_path, scan, snapshot
 from lib.publishing_languages import language_tag, parse_publishing
 from lib.publishing_store import PublishingStore, digest, identifier, now, private_directory, private_file, safe_text
+from lib.validation import validate_github_runner_repository
 from lib.validators import validate_steam_account_name
 
 PROVIDERS = ("butler", "steamcmd")
@@ -48,7 +49,7 @@ def target(value: str, service: str) -> str:
 
 
 def project_languages(project: dict) -> dict:
-    manifest = load_manifest(project["repository"])
+    manifest = load_manifest(project["repository"]) if project["repository"] else None
     return parse_publishing(manifest.publishing if manifest else {})["languages"]
 
 
@@ -96,10 +97,19 @@ class Publishing:
 
     def save_project(self, project_id: str, repository: str, service: str, destination: str,
                      *, depot: str = "", username: str = "", record: str = ".basaltwater/publishing-complete.json",
-                     hidden: bool = False) -> dict:
+                     hidden: bool = False, build_root: str = "", github_repository: str = "",
+                     github_private: bool = False) -> dict:
         service = provider(service)
-        project = {"id": identifier(project_id), "repository": str(checked_directory(repository)),
+        project = {"id": identifier(project_id), "repository": str(checked_directory(repository)) if repository else "",
                    "provider": service, "target": target(destination, service), "record": relative_path(record)}
+        if build_root:
+            project["build_root"] = str(checked_directory(build_root))
+        if github_repository:
+            project["github_repository"] = validate_github_runner_repository(github_repository)
+            if github_private:
+                project["github_private"] = True
+        if not (repository or build_root or github_repository):
+            raise ValueError("Configure a local or mounted build directory or a GitHub repository")
         if service == "steamcmd":
             if not validate_steam_account_name(username):
                 raise ValueError("Invalid Steam account name")
@@ -110,15 +120,49 @@ class Publishing:
         with self.store.transaction() as db:
             return self.store.put(db, "projects", project)
 
-    def prepare(self, project_id: str, *, job: dict | None = None) -> dict:
+    def prepare(self, project_id: str, *, job: dict | None = None, request: dict | None = None) -> dict:
         with self.store.transaction() as db:
             project = self.store.get(db, "projects", project_id)
-        artifact_id = self.store.new_id()
-        directory = private_directory(self.store.root / "artifacts") / artifact_id
         revision = project_revision(project)
-        artifact = snapshot(project["repository"], project["record"], directory)
+        if request is not None and request["project_revision"] != revision:
+            raise ValueError("Project changed after preparation was requested")
+        root = project.get("build_root") or project["repository"]
+        if not root:
+            raise ValueError("Configure a completed-build directory before preparing")
+        artifact_id = request["id"] if request is not None else self.store.new_id()
+        record, source = load_completion(root, project["record"])
+        provenance = {"kind": "directory", "record": project["record"]} if project.get("build_root") else None
+        if job is not None:
+            with self.store.transaction() as db:
+                existing = self._matching_prepared(db, {**record, "project": project_id,
+                                                        "project_revision": revision, "source": provenance})
+            if existing:
+                return existing
+        directory = private_directory(self.store.root / "artifacts") / artifact_id
+        artifact = snapshot(record, source, directory)
         artifact.update(id=artifact_id, project=project_id, project_revision=revision, created=now())
+        if provenance:
+            artifact["source"] = provenance
         return self._save_prepared(project, artifact, job=job)
+
+    @staticmethod
+    def _matching_prepared(db, artifact: dict) -> dict | None:
+        row = db.execute("""
+            SELECT document FROM records WHERE kind='artifacts'
+            AND json_extract(document,'$.project')=?
+            AND json_extract(document,'$.project_revision')=?
+            AND json_extract(document,'$.digest')=?
+            AND json_extract(document,'$.build_id')=?
+            AND json_extract(document,'$.source') IS json_extract(?, '$')
+            AND json_extract(document,'$.invalid_snapshot') IS NULL
+            ORDER BY rowid DESC LIMIT 1
+            """, (artifact["project"], artifact["project_revision"], artifact["digest"],
+                  artifact["build_id"], json.dumps(artifact.get("source")))).fetchone()
+        if row:
+            existing = json.loads(row[0])
+            if Path(existing["snapshot"]).is_dir():
+                return existing
+        return None
 
     def _save_prepared(self, project: dict, artifact: dict, *, job: dict | None = None) -> dict:
         project_id = project["id"]
@@ -138,17 +182,9 @@ class Publishing:
                     if (current["state"] != "enabled" or current.get("revision", 0) != job.get("revision", 0)
                             or current["project_revision"] != revision):
                         raise ValueError("Preparation schedule changed or stopped")
-                duplicate = db.execute("""
-                    SELECT document FROM records WHERE kind='artifacts'
-                    AND json_extract(document,'$.project')=?
-                    AND json_extract(document,'$.project_revision')=?
-                    AND json_extract(document,'$.digest')=?
-                    AND json_extract(document,'$.build_id')=?
-                    AND json_extract(document,'$.source') IS json_extract(?, '$')
-                    LIMIT 1
-                    """, (project_id, revision, artifact["digest"], artifact["build_id"], json.dumps(artifact.get("source")))).fetchone()
+                duplicate = self._matching_prepared(db, artifact)
                 if duplicate:
-                    return json.loads(duplicate[0])
+                    return duplicate
                 if db.execute("SELECT COUNT(*) FROM records WHERE kind='artifacts'").fetchone()[0] >= 100:
                     raise ValueError("Remove unused snapshots before preparing more builds (limit: 100)")
                 # Reuse only an existing exact human-reviewed body for this
@@ -332,6 +368,8 @@ class Publishing:
         language = language_tag(language)
         with self.store.transaction() as db:
             project = self.store.get(db, "projects", project_id)
+            if not project["repository"]:
+                raise ValueError("Configure a local project checkout before preparing an agent writing task")
             languages = project_languages(project)
             if language not in languages["supported"]:
                 raise ValueError("Select a configured project language")
@@ -377,7 +415,10 @@ class Publishing:
             new_id = self.store.new_id()
             output = private_directory(self.store.root / "artifacts" / new_id)
             try:
-                entries = scan(checked_directory(artifact["snapshot"]), output)
+                expected = self.store.root / "artifacts" / artifact["id"]
+                if artifact["snapshot"] != str(expected):
+                    raise ValueError("Invalid artifact snapshot")
+                entries = scan(checked_directory(str(expected)), output)
                 if digest(entries) != artifact["digest"]:
                     raise ValueError("Source artifact changed during promotion")
                 retained = {**artifact, "id": new_id, "project": destination_project, "project_revision": project_revision(destination),
@@ -390,15 +431,19 @@ class Publishing:
     def promote_itch(self, artifact_id: str, destination_project: str) -> dict:
         return self.upload(self.prepare_itch_promotion(artifact_id, destination_project)["id"])
 
-    def _valid_artifact(self, db, artifact: dict, *, public: bool = False) -> dict:
-        project = self.store.get(db, "projects", artifact["project"])
-        if project_revision(project) != artifact["project_revision"]:
-            raise ValueError("Project changed after preparation; prepare again")
+    def verify_snapshot(self, artifact: dict) -> None:
         expected = self.store.root / "artifacts" / artifact["id"]
         if artifact["snapshot"] != str(expected):
             raise ValueError("Invalid artifact snapshot")
         if digest(scan(checked_directory(str(expected)))) != artifact["digest"]:
             raise ValueError("Snapshot changed; prepare again")
+
+    def _valid_artifact(self, db, artifact: dict, *, public: bool = False) -> dict:
+        project = self.store.get(db, "projects", artifact["project"])
+        if project_revision(project) != artifact["project_revision"]:
+            raise ValueError("Project changed after preparation; prepare again")
+        if artifact.get("invalid_snapshot"):
+            raise ValueError("The retained snapshot was damaged; prepare again")
         for path in artifact["public_text"]:
             review = artifact.get("text_reviews", {}).get(path)
             if not review:
@@ -413,9 +458,22 @@ class Publishing:
                 raise ValueError("Prepare the unzipped game files so Butler uploads the reviewed contents")
         return project
 
+    @staticmethod
+    def has_unresolved_upload(db, project: dict) -> bool:
+        return bool(db.execute("""
+            SELECT 1 FROM records WHERE kind='runs'
+            AND json_extract(document,'$.state') IN ('unknown', 'uploaded-unverified')
+            AND json_extract(document,'$.operation')='upload'
+            AND json_extract(document,'$.project_config.provider')=?
+            AND json_extract(document,'$.project_config.target')=?
+            LIMIT 1
+            """, (project["provider"], project["target"])).fetchone())
+
     def upload(self, artifact_id: str, *, principal: str = "") -> dict:
         with self.store.transaction() as db:
             artifact = self.store.get(db, "artifacts", artifact_id)
+            # The durable worker verifies bytes immediately before dispatch.
+            # Hand the browser a receipt without hashing a large build inside its request.
             project = self._valid_artifact(db, artifact)
             identity = digest({"provider": project["provider"], "destination": project["target"],
                                "depot": project.get("depot", ""), "digest": artifact["digest"]})
@@ -425,9 +483,7 @@ class Publishing:
                 if not (run["state"] == "queued" and run.get("job")):
                     return run
                 self._cancel_queued(db, run)
-            if any(run["state"] in {"unknown", "uploaded-unverified"} and run["operation"] == "upload"
-                   and run["project_config"]["provider"] == project["provider"]
-                   and run["project_config"]["target"] == project["target"] for run in self.store.records(db, "runs")):
+            if self.has_unresolved_upload(db, project):
                 raise ValueError("Reconcile the destination's previous upload before publishing another build")
             record = {"id": self.store.new_id(), "project": project["id"], "artifact": artifact_id, "project_config": project,
                       "identity": identity, "state": "queued", "created": now(), "job": "", "operation": "upload",
@@ -467,6 +523,8 @@ class Publishing:
             run = self.store.get(db, "runs", run_id)
             if run["state"] not in {"unknown", "uploaded-unverified"}:
                 raise ValueError("Run does not need reconciliation")
+            if outcome == "uploaded" and run["project_config"]["provider"] == "steamcmd":
+                target(receipt, "steamcmd")
             if run.get("release") and outcome == "uploaded":
                 release = self.store.get(db, "releases", run["release"])
                 if receipt != release["build_id"]:
@@ -519,6 +577,8 @@ class Publishing:
         interval = polling_interval(interval_minutes)
         with self.store.transaction() as db:
             project = self.store.get(db, "projects", project_id)
+            if not (project.get("build_root") or project["repository"]):
+                raise ValueError("Preparation schedules require a completed-build directory")
             if any(job["project"] == project_id and job["state"] != "removed" for job in self.store.records(db, "jobs")):
                 raise ValueError("This project already has a schedule; edit, resume or remove it")
             record = {"id": self.store.new_id(), "project": project_id, "project_revision": project_revision(project),
@@ -568,6 +628,10 @@ class Publishing:
     def tick(self) -> None:
         """Called by the panel's existing scheduler owner, never an LLM task."""
         with self.store.transaction() as db:
+            pending_preparation = db.execute("""
+                SELECT 1 FROM records WHERE kind='preparations'
+                AND json_extract(document,'$.state') IN ('queued', 'running') LIMIT 1
+                """).fetchone()
             for run in self.store.records(db, "runs"):
                 if run["state"] == "queued" and run.get("job"):
                     self._cancel_queued(db, run)
@@ -575,6 +639,8 @@ class Publishing:
             for job in due:
                 job["next_at"] = now() + job["interval"]
                 self.store.put(db, "jobs", job)
+        if pending_preparation:
+            self.start_worker()
         for job in due:
             try:
                 with self.store.transaction() as db:

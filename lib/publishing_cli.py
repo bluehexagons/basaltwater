@@ -36,6 +36,9 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("--username", default="")
     command.add_argument("--record", default=".basaltwater/publishing-complete.json")
     command.add_argument("--hidden", action="store_true", help="Request hidden visibility when creating an itch.io channel")
+    command.add_argument("--build-root", default="", help="Completed export directory or mounted builder share")
+    command.add_argument("--github-repository", default="", help="GitHub OWNER/REPO used for release ZIP imports")
+    command.add_argument("--github-private", action="store_true", help="Use the VM account's GitHub CLI credentials")
     command = commands.add_parser("complete", help="Atomically declare a completed build")
     command.add_argument("repository")
     command.add_argument("path")
@@ -43,6 +46,8 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("--record", default=".basaltwater/publishing-complete.json")
     command = commands.add_parser("prepare")
     command.add_argument("project")
+    command.add_argument("--tag", default="", help="Queue an import of a specific GitHub release tag")
+    command.add_argument("--asset", default="", help="Exact ZIP asset name for --tag")
     command = commands.add_parser("upload")
     command.add_argument("artifact")
     command.add_argument("--wait", action="store_true")
@@ -104,6 +109,7 @@ def _run_view(run: dict) -> dict:
 def run_publishing_command(args: argparse.Namespace) -> int:
     name = args.publish_command
     admitted = None
+    preparation = None
     stage = "validate"
     try:
         publisher = Publishing()
@@ -117,11 +123,21 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             result = snapshot if name == "status" else {name: snapshot[name]}
         elif name == "project":
             result = publisher.save_project(args.id, args.repository, args.provider, args.target,
-                                            depot=args.depot, username=args.username, record=args.record, hidden=args.hidden)
+                                            depot=args.depot, username=args.username, record=args.record, hidden=args.hidden,
+                                            build_root=args.build_root, github_repository=args.github_repository,
+                                            github_private=args.github_private)
         elif name == "complete":
             result = complete_record(args.repository, args.path, args.build_id, args.record)
         elif name == "prepare":
-            result = publisher.prepare(args.project)
+            if args.tag or args.asset:
+                from lib.publishing_preparation import queue_preparation
+
+                preparation = queue_preparation(publisher, args.project, tag=args.tag, asset=args.asset)
+                stage = "start_worker"
+                publisher.start_worker()
+                result = {"preparation": preparation}
+            else:
+                result = publisher.prepare(args.project)
         elif name == "upload":
             timeout = args.timeout if args.timeout is not None else 600
             if args.timeout is not None and not args.wait or not 1 <= timeout <= 86400:
@@ -224,8 +240,10 @@ def run_publishing_command(args: argparse.Namespace) -> int:
         fields = {}
         if name not in {"status", "projects", "jobs", "runs"}:
             fields.update(stage=stage if stage != "validate" else name.replace("-", "_"),
-                          effect="applied" if admitted and stage == "start_worker" or stage == "read_cancellation"
+                          effect="applied" if (admitted or preparation) and stage == "start_worker" or stage == "read_cancellation"
                           else "none" if issue == "invalid_input" else "unknown")
         if admitted:
             fields["job"] = admitted
+        if preparation:
+            fields["preparation"] = preparation
         return write_result(failure(issue, "Publishing action failed. Inspect the project, artifact, review requirements and VM-local operation history", **fields))

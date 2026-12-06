@@ -83,7 +83,12 @@ upgraded before reading this additive version-1 extension. Create a minimal
 game manifest with `basaltw manifest init --kind publishing`. Edit language
 settings in the repository; the panel reads them without rewriting the file.
 
-Configure an explicit destination in **Projects**, or run these on the VM:
+Configure an explicit destination in **Projects → Add a destination**. Enter
+an itch.io `owner/game:channel` or a Steam AppID, DepotID and build account.
+Each destination can accept a completed export, a GitHub release asset, or both.
+A local checkout is optional for mounted exports and GitHub imports. Without
+one, release writing defaults to English and agent writing tasks require a
+checkout. Equivalent local destination commands are:
 
 ```bash
 basaltw publish project game-linux /home/agent/repos/game butler owner/game:linux
@@ -102,8 +107,34 @@ release. Projects needing an atomic multi-depot build should retain their native
 SteamPipe workflow until a coordinated recipe is supported. No repository VDF,
 shell hook, public version label, or public description is accepted.
 
-After the project's build and validation finish successfully, declare its
-completed export. Keep the record outside the exported directory:
+### Import a GitHub release
+
+Save the GitHub `owner/repo` on the destination. For a private repository, select
+**Use the VM’s GitHub login** and save a repository-scoped GitHub token with
+read access to Contents under the panel's GitHub account settings. GitHub CLI
+must be installed to use that login.
+
+From the destination card, enter the exact published release tag and ZIP asset
+name, then select **Import GitHub release build**. The worker checks GitHub's
+asset size and SHA-256 before extracting the archive. The tag becomes the
+version and the asset identity is retained in history. Import supports
+single-volume ZIPs up to 2 GiB with stored or deflated files. Preserve executable
+permissions when packaging Linux builds. The archive layout becomes the build
+layout, so put the game files at the desired distribution root. After the
+import succeeds, review and approve it under **Prepared builds**.
+
+### Import a completed local or builder export
+
+Use the finished export from a local build or an all-in-one build VM. For a
+separate VM, place the export and completion record on a directory mounted
+read-only on the publisher, or transfer both to a staging directory there.
+Point **Completed export directory** at that directory. [Build systems](../services/build-systems.md)
+describes the builder host; the publisher consumes its completed files.
+
+After the project's build and validation finish successfully, have the build
+recipe declare its completed export. Keep the record outside the exported
+directory. Select **Prepare completed build** on the destination or configure a
+preparation schedule. The CLI equivalent is:
 
 ```bash
 basaltw publish complete /home/agent/repos/game exports/linux internal-build-42
@@ -286,6 +317,7 @@ detection cannot prove a binary or image contains no writing.
 | --- | --- |
 | Operational records, approval authority and dispatch ledger | `~/.local/share/basaltwater/publishing/state.sqlite3`; private owner-only directory/files |
 | Prepared snapshots | `~/.local/share/basaltwater/publishing/artifacts/`; at most 100 retained artifacts |
+| GitHub import staging | Up to 2 GiB for the compressed download, plus the unpacked snapshot. Interrupted intake is shown in the panel and can be requested again. |
 | Native itch.io credentials | `~/.config/itch/butler_creds` |
 | Managed SteamCMD installation and native state | `~/.local/share/basaltwater/steamcmd/` |
 | Optional Steam beta publisher key | `~/.local/share/basaltwater/publishing/steam-api.key` |

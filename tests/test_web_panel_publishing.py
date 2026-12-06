@@ -231,6 +231,22 @@ class PublishingPanelTests(unittest.TestCase):
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
         self.assertIn("internal-1 · game · owner/game:linux · cancelled", page)
 
+    def test_github_destination_and_import_are_available_entirely_from_panel(self):
+        csrf = self.state.csrf_token
+        handler = self.handler("/actions/publishing/project", {"csrf": csrf, "id": "web", "provider": "butler",
+            "target": "owner/game:web", "record": "build.json", "github_repository": "example/game", "github_private": "yes"})
+        handler.do_POST()
+        self.assertEqual(handler.send_response.call_args.args[0].value, 303)
+        with patch.object(self.state.publishing, "start_worker") as start:
+            handler = self.handler("/actions/publishing/prepare", {"csrf": csrf, "project": "web", "tag": "v1.2.3", "asset": "web.zip"})
+            handler.do_POST()
+            self.assertEqual(handler.send_response.call_args.args[0].value, 303)
+            start.assert_called_once_with()
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("example/game / v1.2.3 / web.zip", page)
+        self.assertIn('href="https://github.com/example/game/releases"', page)
+        self.assertEqual(self.publisher.status()["runs"], [])
+
     def test_time_requires_explicit_offset_and_spanish_source_can_translate_to_english(self):
         with self.assertRaises(ValueError):
             view.utc_instant("2026-10-05T10:00:00")

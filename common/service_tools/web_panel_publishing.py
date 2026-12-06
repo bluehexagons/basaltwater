@@ -31,8 +31,8 @@ def _hidden(name: str, value: str) -> str:
     return f'<input type="hidden" name="{name}" value="{_escape(value)}">'
 
 
-def _checkbox(name: str, label: str, *, required: bool = False) -> str:
-    return f'<label class="publishing-checkbox"><input type="checkbox" name="{name}" value="yes" {"required" if required else ""}> {_escape(label)}</label>'
+def _checkbox(name: str, label: str, *, required: bool = False, checked: bool = False) -> str:
+    return f'<label class="publishing-checkbox"><input type="checkbox" name="{name}" value="yes" {"required" if required else ""} {"checked" if checked else ""}> {_escape(label)}</label>'
 
 
 def _select(name: str, label: str, items: list[tuple[str, str]], *, optional: bool = False) -> str:
@@ -41,12 +41,18 @@ def _select(name: str, label: str, items: list[tuple[str, str]], *, optional: bo
     return f'<label>{_escape(label)}<select name="{name}">{options}</select></label>'
 
 
+def _source_label(source: dict | None) -> str:
+    if source and source["kind"] == "github":
+        return source["repository"] + " / " + source["tag"] + " / " + source["asset"]
+    return "Completed export"
+
+
 def render_publishing(state, page_style: str, *, error: str = "") -> str:
     """Render saved observations and exact text only; GET never runs a tool."""
     try:
         snapshot = state.publishing.status()
     except (OSError, RuntimeError, ValueError):
-        snapshot = {key: [] for key in ("projects", "tools", "accounts", "artifacts", "runs", "jobs", "drafts", "releases")}
+        snapshot = {key: [] for key in ("projects", "tools", "accounts", "artifacts", "runs", "jobs", "drafts", "releases", "preparations")}
         error = "Publishing state is unavailable. Check the VM account's private state directory and permissions."
     secure = state.credential_transport_available() and os.geteuid() != 0
     features = state.features()
@@ -100,36 +106,79 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
     content += '</div><p class="count">Credentials stay in the VM account’s native store. Removing a local session does not revoke provider access; revoke compromised access on the provider website.</p></section>'
     content += '<section id="projects"><h2>Projects and destinations</h2>'
     projects = {item["id"]: item for item in snapshot["projects"]}
+    providers = [(name, label) for name, label in [("butler", "itch.io / Butler"), ("steamcmd", "Steam / SteamCMD")] if name in features.tools]
+
+    def project_fields(project: dict) -> str:
+        service = project.get("provider")
+        identity = _hidden("id", project["id"]) if project else _input("id", "Project / destination ID")
+        provider_field = _hidden("provider", service) if service else _select("provider", "Provider", providers)
+        steam_fields = (_input("depot", "Steam DepotID", project.get("depot", ""), required=bool(service)) +
+                        _input("username", "Steam account name", project.get("username", ""), required=bool(service))
+                        if service == "steamcmd" or (not service and steam) else "")
+        hidden_field = (_checkbox("hidden", "itch.io: create a new channel hidden", checked=project.get("hidden", False))
+                        if service == "butler" or (not service and "butler" in features.tools) else "")
+        return (identity + provider_field + _input("target", "itch.io owner/game:channel" if service == "butler" else
+                "Steam AppID" if service == "steamcmd" else "itch.io owner/game:channel or Steam AppID", project.get("target", "")) +
+                steam_fields + hidden_field +
+                _input("repository", "Local project checkout (optional)", project.get("repository", ""), required=False) +
+                _input("build_root", "Completed export directory on this VM or a mounted builder share", project.get("build_root", ""), required=False) +
+                _input("record", "Completion record relative to the export directory or checkout",
+                       project.get("record", ".basaltwater/publishing-complete.json")) +
+                _input("github_repository", "GitHub repository (owner/repo)", project.get("github_repository", ""), required=False) +
+                _checkbox("github_private", "Use the VM’s GitHub login for this repository", checked=project.get("github_private", False)))
+
     for project in projects.values():
         languages = project.get("languages")
-        content += '<article class="publishing-card"><h3>' + _escape(project["id"]) + '</h3><p>' + _escape(project["target"]) + '</p><p><code>' + _escape(project["repository"]) + '</code></p>'
-        content += '<p>' + (_escape("Source: " + languages["source"] + " · Supported: " + ", ".join(languages["supported"])) if languages else "Manifest unavailable or invalid") + '</p>'
+        content += '<article class="publishing-card"><h3>' + _escape(project["id"]) + '</h3><p>' + _escape(project["target"]) + '</p>'
+        if project["repository"]:
+            content += '<p>' + (_escape("Writing languages · " + ", ".join(languages["supported"])) if languages else "Project manifest unavailable or invalid") + '</p>'
         if project["provider"] == "steamcmd":
             content += '<p><a href="' + _escape(editor_link(project)) + '">Steamworks App Admin</a> · <a href="https://partner.steamgames.com/apps/builds/' + _escape(project["target"]) + '">Steamworks Builds &amp; Betas</a></p>'
         else:
             content += '<p><a href="' + _escape(editor_link(project).removesuffix("/devlog")) + '">Open itch.io game</a></p>'
-        content += form("prepare", _hidden("project", project["id"]), "Prepare completed build")
         jobs = [job for job in snapshot["jobs"] if job["project"] == project["id"] and job["state"] != "removed"]
+        folder = project.get("build_root") or project["repository"]
+        if folder:
+            content += '<p>Completed exports from <code>' + _escape(folder) + '</code></p>'
+            content += form("prepare", _hidden("project", project["id"]), "Prepare completed build")
+        if project.get("github_repository"):
+            content += '<p><a href="https://github.com/' + _escape(project["github_repository"]) + '/releases">GitHub releases</a> · ' + _escape(project["github_repository"]) + '</p>'
+            content += form("prepare", _hidden("project", project["id"]) + _input("tag", "Release tag") +
+                            _input("asset", "Exact ZIP asset name"), "Import GitHub release build")
         if jobs:
             content += '<p><a href="#job-' + _escape(jobs[0]["id"]) + '">Manage preparation schedule</a></p>'
-        else:
-            content += form("schedule", _hidden("project", project["id"]) + _input("interval", "Polling interval (minutes)", "60", kind="number"), "Schedule build preparation")
+        elif folder:
+            content += '<details><summary>Schedule build preparation</summary>' + form("schedule",
+                _hidden("project", project["id"]) + _input("interval", "Polling interval (minutes)", "60", kind="number"),
+                "Save preparation schedule") + '</details>'
+        if project["provider"] in features.tools:
+            content += '<details><summary>Edit destination and sources</summary>' + form("project", project_fields(project), "Save changes") + '</details>'
         content += '</article>'
-    content += '<details><summary>Configure a project</summary><p>Changing a project invalidates prepared builds and writing reviews. Steam destinations support one depot per app build.</p>'
-    steam_fields = _input("depot", "Steam DepotID", required=False) + _input("username", "Steam account name", required=False) if steam else ""
-    content += form("project", _input("id", "Project/destination ID") + _input("repository", "Project directory on this VM") +
-                    _select("provider", "Provider", [(name, label) for name, label in [("butler", "itch.io / Butler"), ("steamcmd", "Steam / SteamCMD")] if name in features.tools]) +
-                    _input("target", "itch.io owner/game:channel or Steam AppID" if steam and "butler" in features.tools else "Steam AppID" if steam else "itch.io owner/game:channel") +
-                    steam_fields + (_checkbox("hidden", "itch.io: request hidden visibility for new channels") if "butler" in features.tools else "") +
-                    _input("record", "Completed build record", ".basaltwater/publishing-complete.json"), "Save destination") + '</details></section>'
+    content += '<details><summary>Add a destination</summary><p>Set at least one build source. Changing destination settings invalidates prepared builds and writing reviews.</p>'
+    content += form("project", project_fields({}), "Save destination") + '</details></section>'
     settings = content
     content = intro + '<section id="builds"><h2>Prepared builds</h2><p>Review the exact build and destination before publishing. Steam uploads stage a build for separate beta promotion.</p>'
+    preparations = snapshot.get("preparations", [])
+    if preparations:
+        pending = any(request["state"] in {"queued", "running"} for request in preparations)
+        if pending:
+            content += '<p role="status">Build preparation in progress. <a href="/publishing#builds">Refresh status</a></p>'
+        content += '<ul class="publishing-preparations">'
+        artifact_ids = {artifact["id"] for artifact in snapshot["artifacts"]}
+        for request in preparations[:10]:
+            message = request.get("message", request["state"])
+            content += '<li>' + _escape(" · ".join((request["project"], _source_label(request["source"]), message)))
+            if request.get("artifact") in artifact_ids:
+                content += ' <a href="#build-' + _escape(request["artifact"]) + '">View build</a>'
+            content += '</li>'
+        content += '</ul>'
     if not snapshot["artifacts"]:
         content += '<p class="empty">No prepared builds. Choose a source under <a href="#projects">Projects</a>.</p>'
     for artifact in snapshot["artifacts"]:
         project = projects[artifact["project"]]
         destination = project["target"] + (f' / depot {project["depot"]}' if project["provider"] == "steamcmd" else "")
-        content += '<details class="publishing-card"><summary>' + _escape(artifact["build_id"] + " · " + project["id"] + " · " + destination) + '</summary><p>SHA-256 <code>' + _escape(artifact["digest"]) + '</code></p>'
+        content += '<details class="publishing-card" id="build-' + _escape(artifact["id"]) + '"><summary>' + _escape(artifact["build_id"] + " · " + project["id"] + " · " + destination) + '</summary><p>SHA-256 <code>' + _escape(artifact["digest"]) + '</code></p>'
+        content += '<p>' + _escape(_source_label(artifact.get("source"))) + '</p>'
         content += '<p>' + str(artifact["file_count"]) + ' files · retained snapshot</p>'
         for path in artifact["public_text"]:
             content += '<p>Review required: ' + _escape(path) + '</p>'
@@ -137,14 +186,17 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         if project["provider"] == "butler":
             visibility = "This creates a hidden channel. For an existing channel, check its visibility on itch.io and clear the new-channel option in Projects." if project.get("hidden") else "This upload can become available to players immediately."
             content += '<p>' + visibility + '</p>'
-        content += form("upload", _hidden("artifact", artifact["id"]) +
-                        _checkbox("confirmation", f'Approve {artifact["build_id"]} for {destination}', required=True),
-                        "Publish to itch.io" if project["provider"] == "butler" else "Upload to Steam")
+        if artifact.get("invalid_snapshot"):
+            content += '<p>The snapshot changed. Prepare this version again from its source.</p>'
+        else:
+            content += form("upload", _hidden("artifact", artifact["id"]) +
+                            _checkbox("confirmation", f'Approve {artifact["build_id"]} for {destination}', required=True),
+                            "Publish to itch.io" if project["provider"] == "butler" else "Upload to Steam")
         sibling_channels = [(candidate["id"], candidate["target"]) for candidate in projects.values()
                             if project["provider"] == candidate["provider"] == "butler"
                             and candidate["target"] != project["target"]
                             and candidate["target"].split(":")[0] == project["target"].split(":")[0]]
-        if sibling_channels and not artifact["public_text"]:
+        if sibling_channels and not (artifact["public_text"] or artifact.get("invalid_snapshot")):
             content += form("promote-itch", _hidden("artifact", artifact["id"]) + _select("destination", "Another channel of this itch.io game", sibling_channels), "Prepare for another channel")
         content += form("artifact-remove", _hidden("artifact", artifact["id"]), "Remove unused retained snapshot") + '</details>'
     content += '</section><section id="history"><h2>Publish history</h2>'
@@ -159,6 +211,8 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         content += '<details class="publishing-card"><summary>' + _escape(" · ".join((run.get("build_id") or "Version unavailable",
             run["project"], location, run["state"], timestamp))) + '</summary><p>' + _escape(operation + " · " + run.get("message", "")) + '</p>'
         content += '<p>Provider BuildID <code>' + _escape(run.get("receipt") or "unavailable") + '</code> · Run <code>' + _escape(run["id"]) + '</code></p>'
+        if run.get("source"):
+            content += '<p>' + _escape(_source_label(run["source"])) + '</p>'
         if run.get("approved_by"):
             content += '<p>Approved by ' + _escape(run["approved_by"]) + '</p>'
         if run["state"] in {"queued", "running"}:
@@ -241,7 +295,8 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
 FIELDS = {
     "steam-api": {"key"}, "beta-prepare": {"run", "branch"}, "beta-promote": {"release", "confirmation"}, "promote-itch": {"artifact", "destination"},
     "login": {"provider", "username"}, "login-input": {"id", "response"}, "login-cancel": {"id"}, "logout": {"provider", "confirmation"},
-    "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden"}, "prepare": {"project"},
+    "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "github_repository", "github_private"},
+    "prepare": {"project", "tag", "asset"},
     "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
     "reconcile": {"run", "outcome", "receipt"}, "release": {"run", "branch"}, "release-confirm": {"release", "build_id"},
     "schedule": {"project", "interval"}, "job": {"job", "action"}, "job-edit": {"job", "interval"}, "writing-task": {"project", "language", "source", "instructions"},
@@ -283,11 +338,15 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
             raise ValueError("Confirm removal")
         state.publishing_auth.logout(values["provider"])
     elif action == "project":
-        manager.save_project(values["id"], values["repository"], values["provider"], values["target"],
+        manager.save_project(values["id"], values.get("repository", ""), values["provider"], values["target"],
                              depot=values.get("depot", ""), username=values.get("username", ""), record=values["record"],
-                             hidden=values.get("hidden") == "yes")
+                             hidden=values.get("hidden") == "yes", build_root=values.get("build_root", ""),
+                             github_repository=values.get("github_repository", ""), github_private=values.get("github_private") == "yes")
     elif action == "prepare":
-        manager.prepare(values["project"])
+        from lib.publishing_preparation import queue_preparation
+
+        queue_preparation(manager, values["project"], tag=values.get("tag", ""), asset=values.get("asset", ""))
+        manager.start_worker()
     elif action == "upload":
         manager.upload(values["artifact"], principal=principal)
         manager.start_worker()
@@ -333,6 +392,7 @@ _STYLE = '''
 .publishing-card {padding:18px; margin:12px 0; background:var(--panel); border:1px solid var(--line); border-radius:12px;}
 .publishing-card h3 {margin-top:0;}
 .publishing-card {overflow-wrap:anywhere;}
+.publishing-preparations {overflow-wrap:anywhere;}
 .publishing-checkbox {display:flex; align-items:center; gap:8px;}
 .publishing-checkbox input {width:auto; min-height:0; margin:0;}
 form {margin:12px 0; display:flex; flex-wrap:wrap; align-items:end; gap:12px;}

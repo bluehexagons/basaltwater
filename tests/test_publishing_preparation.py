@@ -1,0 +1,181 @@
+"""Build intake, source provenance and durable preparation recovery."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hashlib
+from io import BytesIO
+import json
+from pathlib import Path
+import stat
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import zipfile
+
+from lib.publishing_artifacts import complete_record
+from lib.publishing_github import ReleaseImportError, _response, extract_zip
+from lib.publishing_preparation import queue_preparation
+from lib.publishing_store import private_directory
+from lib.publishing_worker import receipt, work
+from tests import test_publishing as fixtures
+
+
+class PreparationTests(unittest.TestCase):
+    complete = fixtures.PublishingTests.complete
+
+    def setUp(self):
+        fixtures.PublishingTests.setUp(self)
+        self.enterContext(patch("lib.publishing_worker.os.geteuid", return_value=1000))
+
+    def setup_github(self, *, private=False):
+        self.publisher.save_project("remote", "", "butler", "owner/game:test",
+                                    github_repository="example/game", github_private=private)
+
+    def mock_release(self, payload, *, uploaded_digest=None):
+        release = {"tag_name": "v1.2.3", "draft": False, "assets": [
+            {"name": "game.zip", "state": "uploaded", "id": 42, "size": len(payload),
+             "digest": uploaded_digest or "sha256:" + hashlib.sha256(payload).hexdigest()}]}
+        calls = []
+
+        @contextmanager
+        def response(path, accept, token, *, download=False):
+            calls.append((path, accept, token))
+            yield BytesIO(payload if download else json.dumps(release).encode())
+
+        return calls, patch("lib.publishing_github._response", side_effect=response)
+
+    def test_mounted_export_queues_and_prepares_without_storefront_dispatch(self):
+        share = self.home / "mount"
+        export = share / "completed"
+        export.mkdir(parents=True)
+        (export / "index.html").write_text("Test export")
+        complete_record(str(share), "completed", "v1.2.3", "build.json")
+        self.publisher.save_project("builder", "", "butler", "owner/game:web", build_root=str(share), record="build.json")
+        request = queue_preparation(self.publisher, "builder")
+        self.assertEqual(queue_preparation(self.publisher, "builder")["id"], request["id"])
+        with patch("lib.publishing_worker.upload_command") as send:
+            work(self.publisher)
+        send.assert_not_called()
+        status = self.publisher.status()
+        self.assertEqual(status["preparations"][0]["state"], "prepared")
+        self.assertEqual(status["artifacts"][0]["build_id"], "v1.2.3")
+        self.assertEqual(status["runs"], [])
+        self.publisher.schedule("builder", 60)
+        with patch("lib.publishing.snapshot") as snapshot:
+            self.publisher.tick()
+        snapshot.assert_not_called()
+
+    def test_github_import_pins_asset_and_keeps_executable_modes(self):
+        self.setup_github(private=True)
+        payload = BytesIO()
+        executable = zipfile.ZipInfo("game")
+        executable.external_attr = (stat.S_IFREG | 0o755) << 16
+        with zipfile.ZipFile(payload, "w") as archive:
+            archive.writestr(executable, "game files")
+        calls, response = self.mock_release(payload.getvalue())
+        with response, patch("lib.publishing_github._github_token", return_value="fixture-token"):
+            for _ in range(2):
+                queue_preparation(self.publisher, "remote", tag="v1.2.3", asset="game.zip")
+                work(self.publisher)
+        self.assertEqual([path for path, _, _ in calls[:2]], [
+            "/repos/example/game/releases/tags/v1.2.3", "/repos/example/game/releases/assets/42"])
+        self.assertTrue(all(token == "fixture-token" for _, _, token in calls))
+        prepared = self.publisher.status()
+        self.assertEqual(len(prepared["artifacts"]), 1)
+        artifact = prepared["artifacts"][0]
+        self.assertEqual(artifact["source"]["asset_id"], 42)
+        self.assertEqual(Path(artifact["snapshot"], "game").stat().st_mode & 0o777, 0o700)
+        self.assertEqual(prepared["runs"], [])
+        self.assertNotIn("fixture-token", str(prepared))
+
+    def test_bad_archive_digest_does_not_retain_or_queue_a_build(self):
+        self.setup_github()
+        _, response = self.mock_release(b"unexpected data", uploaded_digest="sha256:" + "0" * 64)
+        with response:
+            queue_preparation(self.publisher, "remote", tag="v1.2.3", asset="game.zip")
+            work(self.publisher)
+        status = self.publisher.status()
+        self.assertIn("SHA-256", status["preparations"][0]["message"])
+        self.assertEqual(status["artifacts"], [])
+        self.assertEqual(status["runs"], [])
+        self.assertEqual(list((self.publisher.store.root / "imports").iterdir()), [])
+
+    def test_archive_rejects_traversal_secrets_and_links(self):
+        for filename, mode in (("../escape", stat.S_IFREG), ("game/.env", stat.S_IFREG), ("link", stat.S_IFLNK)):
+            with self.subTest(filename=filename):
+                archive_path = self.home / "sample.zip"
+                entry = zipfile.ZipInfo(filename)
+                entry.external_attr = (mode | 0o755) << 16
+                with zipfile.ZipFile(archive_path, "w") as archive:
+                    archive.writestr(entry, "payload")
+                with self.assertRaises(ValueError):
+                    extract_zip(archive_path, self.home)
+        self.assertFalse((self.home / "game").exists())
+        self.assertFalse((self.home / "link").exists())
+
+    def test_github_redirect_carries_no_token_and_rejects_other_hosts(self):
+        for host in ("release-assets.githubusercontent.com", "untrusted.example"):
+            with self.subTest(host=host), patch("lib.publishing_github.http.client.HTTPSConnection") as connect:
+                connect.return_value.getresponse.side_effect = [
+                    SimpleNamespace(status=302, getheader=lambda *_: "https://" + host + "/asset?signature=fixture"),
+                    SimpleNamespace(status=200),
+                ]
+                if host == "untrusted.example":
+                    with self.assertRaises(ReleaseImportError), _response("/asset", "application/octet-stream", "fixture", download=True):
+                        self.fail("Untrusted redirect was opened")
+                    self.assertEqual(connect.call_count, 1)
+                else:
+                    with _response("/asset", "application/octet-stream", "fixture", download=True):
+                        pass
+                    calls = connect.return_value.request.call_args_list
+                    self.assertEqual(calls[0].kwargs["headers"]["Authorization"], "Bearer fixture")
+                    self.assertNotIn("Authorization", calls[1].kwargs["headers"])
+
+    def test_worker_cleans_only_interrupted_staging_and_refuses_stale_request(self):
+        interrupted = queue_preparation(self.publisher, "game")
+        with self.publisher.store.transaction() as db:
+            interrupted["state"] = "running"
+            self.publisher.store.put(db, "preparations", interrupted)
+        partial = private_directory(self.publisher.store.root / "artifacts" / interrupted["id"])
+        self.publisher.save_project("other", str(self.repo), "butler", "owner/game:other")
+        queue_preparation(self.publisher, "other")
+        self.publisher.save_project("other", str(self.repo), "butler", "owner/game:new")
+        work(self.publisher)
+        status = self.publisher.status()
+        self.assertFalse(partial.exists())
+        self.assertTrue(all(request["state"] == "failed" for request in status["preparations"]))
+        self.assertEqual(status["artifacts"], [])
+
+    def test_tampered_retained_build_never_reaches_either_native_step(self):
+        artifact = self.publisher.prepare("game")
+        self.publisher.upload(artifact["id"], principal="operator")
+        Path(artifact["snapshot"], "game.bin").write_text("Changed after approval")
+        with patch("lib.publishing_worker.upload_command") as command, patch("lib.publishing_worker.execute") as execute:
+            work(self.publisher)
+        command.assert_not_called()
+        execute.assert_not_called()
+        self.assertEqual(self.publisher.status()["runs"][0]["state"], "preflight-failed")
+        replacement = self.publisher.prepare("game")
+        self.assertNotEqual(replacement["id"], artifact["id"])
+        self.assertEqual(self.publisher.upload(replacement["id"])["state"], "queued")
+
+    def test_butler_structured_receipt_must_match_reported_channel(self):
+        result = '{"type":"result","value":{"buildId":42,"channel":"test"}}'
+        self.assertEqual(receipt(result, "butler", destination="owner/game:test"), "42")
+        self.assertEqual(receipt(result, "butler", destination="owner/game:public"), "")
+
+    def test_unknown_first_upload_holds_the_next_approved_version(self):
+        first = self.publisher.upload(self.publisher.prepare("game")["id"])
+        (self.output / "game.bin").write_text("Next version")
+        self.complete()
+        second = self.publisher.upload(self.publisher.prepare("game")["id"])
+        with patch("lib.publishing_worker.upload_command", return_value=["/fake/butler"]) as command, \
+                patch("lib.publishing_worker.execute", return_value={"state": "unknown"}) as execute:
+            work(self.publisher)
+        command.assert_called_once()
+        execute.assert_called_once()
+        runs = {run["id"]: run for run in self.publisher.status()["runs"]}
+        self.assertEqual(runs[first["id"]]["state"], "unknown")
+        self.assertIn("Reconcile", runs[second["id"]]["message"])
+        self.assertEqual(runs[second["id"]]["state"], "preflight-failed")
