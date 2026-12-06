@@ -218,6 +218,10 @@ keeps that ID and offers the same read-only status check. Use the observation
 when reconciling the upload. The run continues to require human reconciliation
 before another upload can proceed to that destination.
 
+If the latest check reports processing failed for that exact BuildID, select
+**Record failed processing and allow retry**. The failed attempt and its BuildID
+stay in history. Open the retained build and approve a new upload explicitly.
+
 Steam beta promotion requires its own approval after upload. Manual imports and
 approved uploads use separate workers and survive a panel restart. If a worker
 itself stops, the panel recovers committed preparations and flags interrupted

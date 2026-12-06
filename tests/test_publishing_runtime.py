@@ -125,7 +125,7 @@ class PublishingRuntimeTests(unittest.TestCase):
                 select.return_value.__enter__.return_value = selector
                 result = execute(self.publisher, run, ["/fake/butler"])
             self.assertEqual((result["state"], result["receipt"]), ("uploaded-unverified", ""))
-            self.assertEqual(self.publisher.status()["runs"][0]["itch_assigned_build_id"], "42" if len(assigned) == 1 else "")
+            self.assertEqual(self.publisher.status()["runs"][0]["itch_assigned_build_id"], "")
 
     def test_in_flight_check_cannot_replace_a_different_reconciled_build(self):
         run = self.publisher.upload(self.publisher.prepare("game")["id"])

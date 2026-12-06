@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_publishing as view
 from common.service_tools.web_panel_features import PanelFeatures
-from lib.publishing_itch import work_check
+from lib.publishing_itch import queue_check, work_check
 from tests import test_publishing as fixtures
 
 
@@ -315,6 +315,57 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("Record reconciliation", page)
         self.publisher.reconcile_from_panel(run["id"], "uploaded", "42", "operator")
         self.assertEqual(self.publisher.status()["runs"][0]["itch_observation"], saved["itch_observation"])
+
+    def test_itch_processing_failure_allows_exact_retry_only_after_a_fresh_approval(self):
+        artifact = self.publisher.prepare("game")
+        run = self.publisher.upload(artifact["id"], principal="operator")
+        run.update(state="uploaded", receipt="42")
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", run)
+        path = "/actions/publishing/itch-allow-retry"
+        form = {"csrf": self.state.csrf_token, "run": run["id"], "observed_at": "0"}
+        unobserved = self.handler(path, form)
+        unobserved.do_POST()
+        self.assertEqual(unobserved._send.call_args.args[0].value, 422)
+        failure = {"state": "observed", "result": "failed", "head_build_id": "41"}
+        with patch("lib.publishing_itch._observe", return_value=failure):
+            queue_check(self.publisher, run["id"])
+            self.assertTrue(work_check(self.publisher))
+            first_check = self.publisher.status()["runs"][0]["itch_observation"]
+            page = view.render_publishing(self.state, panel._PAGE_STYLE)
+            self.assertIn("Record failed processing and allow retry", page)
+            queue_check(self.publisher, run["id"])
+            pending = self.handler(path, {**form, "observed_at": str(first_check["at"])})
+            pending.do_POST()
+            self.assertEqual(pending._send.call_args.args[0].value, 422)
+            self.assertTrue(work_check(self.publisher))
+        with patch.object(self.state.publishing, "start_worker") as start:
+            latest = self.publisher.status()["runs"][0]["itch_observation"]
+            self.assertEqual(self.publisher.upload(artifact["id"])["id"], run["id"])
+            retry_form = {**form, "observed_at": str(latest["at"])}
+            accepted = self.handler(path, retry_form)
+            accepted.do_POST()
+            self.assertEqual(accepted.send_response.call_args.args[0].value, 303)
+            start.assert_not_called()
+            failed, = self.publisher.status()["runs"]
+            self.assertEqual((failed["state"], failed["receipt"], failed["retry_authorized_by"]), ("processing-failed", "42", "operator"))
+            page = view.render_publishing(self.state, panel._PAGE_STYLE)
+            self.assertIn("Review the retained build for a new upload", page)
+            upload_form = {"csrf": self.state.csrf_token, "artifact": artifact["id"]}
+            unapproved = self.handler("/actions/publishing/upload", upload_form)
+            unapproved.do_POST()
+            self.assertEqual(unapproved._send.call_args.args[0].value, 422)
+            start.assert_not_called()
+            approved = self.handler("/actions/publishing/upload", {**upload_form, "confirmation": "yes"})
+            approved.do_POST()
+            self.assertEqual(approved.send_response.call_args.args[0].value, 303)
+            start.assert_called_once_with()
+            replay = self.handler(path, retry_form)
+            replay.do_POST()
+            self.assertEqual(replay._send.call_args.args[0].value, 422)
+        retry = next(item for item in self.publisher.status()["runs"] if item["id"] != run["id"])
+        self.assertEqual((retry["state"], retry["approved_by"]), ("queued", "operator"))
+        self.assertEqual(self.publisher.upload(artifact["id"])["id"], retry["id"])
 
     def test_time_requires_explicit_offset_and_spanish_source_can_translate_to_english(self):
         with self.assertRaises(ValueError):

@@ -98,7 +98,7 @@ def _run_view(run: dict) -> dict:
     native = view["state"]
     states = {"queued": "queued", "running": "running", "uploaded": "succeeded", "promoted": "succeeded",
               "operator-confirmed": "succeeded", "preflight-failed": "failed", "not-submitted": "failed",
-              "cancelled": "cancelled"}
+              "processing-failed": "failed", "cancelled": "cancelled"}
     view["schedule_id"] = view.get("job") or None
     view["job"] = {"id": view["id"], "state": states.get(native, "unknown"), "native_state": native}
     if "exit_code" in view:

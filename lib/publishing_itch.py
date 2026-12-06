@@ -8,7 +8,7 @@ import subprocess
 
 from lib.publishing import Publishing, target
 from lib.publishing_auth import credential_paths, environment, executable
-from lib.publishing_store import file_lock, now
+from lib.publishing_store import file_lock, now, safe_text
 from lib.streamed_process import run_captured
 
 
@@ -51,6 +51,30 @@ def queue_check(publishing: Publishing, run_id: str) -> None:
         if run.get("itch_check", {}).get("state") not in {"queued", "running"}:
             run["itch_check"] = {"state": "queued", "requested": now()}
             publishing.store.put(db, "runs", run)
+
+
+def failed_check(run: dict) -> dict | None:
+    build_id = status_build_id(run)
+    check = run.get("itch_check", {})
+    observation = run.get("itch_observation", {})
+    if (build_id and check.get("state") == "observed" and observation.get("result") == "failed"
+            and observation.get("build_id", run.get("receipt")) == build_id
+            and check.get("finished") == observation["at"]):
+        return observation
+    return None
+
+
+def allow_retry_from_panel(publishing: Publishing, run_id: str, observed_at: str, principal: str) -> None:
+    with publishing.store.transaction() as db:
+        run = publishing.store.get(db, "runs", run_id)
+        observation = failed_check(run)
+        if observation is None or str(observation["at"]) != observed_at:
+            raise ValueError("Check the itch.io BuildID again before allowing another upload")
+        if db.execute("DELETE FROM dispatches WHERE identity=? AND run=?", (run["identity"], run_id)).rowcount != 1:
+            raise ValueError("This upload no longer owns the retry reservation")
+        run.update(state="processing-failed", retry_authorized_by=safe_text(principal, limit=80),
+                   retry_authorized_at=now(), message="An operator recorded the processing failure and allowed a new approval.")
+        publishing.store.put(db, "runs", run)
 
 
 def _reported_build(channel: dict, key: str) -> tuple[int, str]:

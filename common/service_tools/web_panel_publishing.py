@@ -8,14 +8,15 @@ import os
 
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import editor_link
-from lib.publishing_itch import queue_check, status_build_id
+from lib.publishing_itch import allow_retry_from_panel, failed_check, queue_check, status_build_id
 
 
 _RECONCILE = {"unknown", "uploaded-unverified"}
 _IN_PROGRESS = {"queued", "running"}
 _RUN_STATES = {"unknown": "Needs reconciliation", "uploaded-unverified": "Upload receipt missing",
                "uploaded": "Upload recorded", "operator-confirmed": "Operator confirmed",
-               "not-submitted": "Not submitted", "preflight-failed": "Preflight failed"}
+               "not-submitted": "Not submitted", "preflight-failed": "Preflight failed",
+               "processing-failed": "Processing failed · retry allowed"}
 _ITCH_RESULTS = {"current": "This is the current processed build on the channel.",
                  "queued": "This build is queued for processing.", "processing": "This build is processing.",
                  "started": "itch.io reports that this upload has started.", "failed": "itch.io reports that processing failed for this build.",
@@ -207,11 +208,11 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
     content += form("project", project_fields({}), "Save destination") + '</details></section>'
     settings = content
     content = intro + '<section id="builds"><h2>Prepared builds</h2><p>Review the exact build and destination before publishing. Steam uploads stage a build for separate beta promotion.</p>'
+    artifact_ids = {artifact["id"] for artifact in snapshot["artifacts"]}
     if preparations:
         if pending_preparations:
             content += '<p role="status">Build preparation in progress. <a href="/publishing#builds">Refresh status</a></p>'
         content += '<ul class="publishing-preparations" id="build-preparations">'
-        artifact_ids = {artifact["id"] for artifact in snapshot["artifacts"]}
         for request in preparations[:10]:
             message = request.get("message", request["state"])
             content += '<li>' + _escape(" · ".join((request["project"], _source_label(request["source"]), message)))
@@ -264,7 +265,7 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         timestamp = datetime.fromtimestamp(run.get("finished", run["created"]), timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         expanded = " open" if run["id"] in active or run["state"] in _RECONCILE else ""
         history_state = _RUN_STATES.get(run["state"], run["state"])
-        if run["state"] not in _RECONCILE:
+        if run["state"] in {"uploaded", "operator-confirmed"}:
             observed_state = run.get("itch_observation", {}).get("result")
             history_state = _ITCH_HISTORY.get(observed_state, history_state)
         summary = " · ".join((run.get("build_id") or "Version unavailable", run["project"], location,
@@ -282,6 +283,14 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
                 if butler and run.get("itch_check", {}).get("state") not in _IN_PROGRESS:
                     content += form("itch-status", _hidden("run", run["id"]), "Check this BuildID on itch.io", fragment=fragment)
                 content += '<p class="count">Check download access separately on itch.io.</p>'
+            failure = failed_check(run)
+            if failure:
+                content += form("itch-allow-retry", _hidden("run", run["id"]) + _hidden("observed_at", str(failure["at"])),
+                                "Record failed processing and allow retry", fragment=fragment)
+            if run.get("retry_authorized_by"):
+                content += '<p>Retry allowed by ' + _escape(run["retry_authorized_by"]) + '.</p>'
+                if run.get("artifact") in artifact_ids:
+                    content += '<p><a href="#build-' + _escape(run["artifact"]) + '">Review the retained build for a new upload</a></p>'
         if run.get("source"):
             content += '<p>' + _escape(_source_label(run["source"])) + '</p>'
         if run.get("approved_by"):
@@ -369,7 +378,8 @@ FIELDS = {
     "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "github_repository", "github_private"},
     "prepare": {"project", "tag", "asset"},
     "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
-    "reconcile": {"run", "outcome", "receipt"}, "itch-status": {"run"}, "release": {"run", "branch"}, "release-confirm": {"release", "build_id"},
+    "reconcile": {"run", "outcome", "receipt"}, "itch-status": {"run"}, "itch-allow-retry": {"run", "observed_at"},
+    "release": {"run", "branch"}, "release-confirm": {"release", "build_id"},
     "schedule": {"project", "interval"}, "job": {"job", "action"}, "job-edit": {"job", "interval"}, "writing-task": {"project", "language", "source", "instructions"},
     "draft": {"project", "language", "title", "body", "source", "replaces", "release", "publish_at", "late_minutes"},
     "review": {"draft", "hash", "decision"}, "export": {"draft"}, "handoff": {"draft"}, "post-confirm": {"draft", "url", "confirmation"},
@@ -434,6 +444,8 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
             raise ValueError("Install Butler before checking itch.io status")
         queue_check(manager, values["run"])
         manager.start_worker(queue="preparation")
+    elif action == "itch-allow-retry":
+        allow_retry_from_panel(manager, values["run"], values["observed_at"], principal)
     elif action == "release":
         manager.create_release(values["run"], values["branch"])
     elif action == "release-confirm":

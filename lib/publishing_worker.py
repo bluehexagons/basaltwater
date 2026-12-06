@@ -85,6 +85,13 @@ def _butler_assignments(tail: bytearray, chunk: bytes, truncated: bool, channel:
             yield build_id
 
 
+def _save_assignment(publishing: Publishing, run_id: str, build_id: str) -> None:
+    with publishing.store.transaction() as db:
+        run = publishing.store.get(db, "runs", run_id)
+        run["itch_assigned_build_id"] = build_id
+        publishing.store.put(db, "runs", run)
+
+
 def execute(publishing: Publishing, run: dict, command: list[str], *, timeout: float = 21600, lease_fd: int | None = None) -> dict:
     """Never store raw output; failed post-dispatch outcomes are ambiguous."""
     output = bytearray()
@@ -117,10 +124,7 @@ def execute(publishing: Publishing, run: dict, command: list[str], *, timeout: f
                                 if build_id == assignment:
                                     continue
                                 assignment = build_id if assignment is None else ""
-                                with publishing.store.transaction() as db:
-                                    current = publishing.store.get(db, "runs", run["id"])
-                                    current["itch_assigned_build_id"] = assignment
-                                    publishing.store.put(db, "runs", current)
+                                _save_assignment(publishing, run["id"], assignment)
                                 if not assignment:
                                     break
                         received += len(chunk)
@@ -135,11 +139,15 @@ def execute(publishing: Publishing, run: dict, command: list[str], *, timeout: f
             except ProcessLookupError:
                 pass
     text = output.decode("utf-8", errors="replace")
-    build_id = receipt(text, service, destination=destination) if code == 0 and not stopped else ""
-    if assignment is not None and assignment != build_id:
-        build_id = ""
+    completed = code == 0 and not stopped
+    reported = receipt(text, service, destination=destination) if completed or assignment else ""
+    if reported and assignment is not None and assignment != reported:
+        if assignment:
+            _save_assignment(publishing, run["id"], "")
+        reported = ""
+    build_id = reported if completed else ""
     auth_failed = any(phrase in text.lower() for phrase in ("invalid password", "no credentials", "not logged", "login failure", "steam guard", "access denied"))
-    return {"state": "uploaded" if build_id else "uploaded-unverified" if code == 0 and not stopped else "unknown",
+    return {"state": "uploaded" if build_id else "uploaded-unverified" if completed else "unknown",
             "receipt": build_id, "exit_code": code, "finished": now(), "needs_login": auth_failed,
             "message": "Upload completed" if build_id else "Inspect the provider before retrying; the outcome needs reconciliation"}
 
