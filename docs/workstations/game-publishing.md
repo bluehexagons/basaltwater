@@ -213,6 +213,11 @@ current, pending or failed. Refresh the run to see the result. Butler 15.32.0
 provides the structured status output this check uses. Confirm game and channel
 download access separately on itch.io.
 
+If Butler reports an assigned BuildID before an upload stops, **Publish history**
+keeps that ID and offers the same read-only status check. Use the observation
+when reconciling the upload. The run continues to require human reconciliation
+before another upload can proceed to that destination.
+
 Steam beta promotion requires its own approval after upload. Manual imports and
 approved uploads use separate workers and survive a panel restart. If a worker
 itself stops, the panel recovers committed preparations and flags interrupted

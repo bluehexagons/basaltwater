@@ -537,6 +537,9 @@ class Publishing:
                 release = self.store.get(db, "releases", run["release"])
                 if receipt != release["build_id"]:
                     raise ValueError("Confirm the exact promoted BuildID")
+            if run["project_config"]["provider"] == "butler" and (outcome != "uploaded" or receipt != run.get("itch_assigned_build_id")):
+                run.pop("itch_check", None)
+                run.pop("itch_observation", None)
             run.update(state="operator-confirmed" if outcome == "uploaded" else "not-submitted", receipt=receipt,
                        confirmed_by=safe_text(principal, limit=80), confirmed_at=now())
             self.store.put(db, "runs", run)

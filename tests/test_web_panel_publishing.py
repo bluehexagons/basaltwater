@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_publishing as view
 from common.service_tools.web_panel_features import PanelFeatures
+from lib.publishing_itch import work_check
 from tests import test_publishing as fixtures
 
 
@@ -288,6 +289,32 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('id="project-game"', page)
         self.assertIn(artifact["digest"], page)
         self.assertNotIn('action="/actions/publishing/upload', page)
+
+    def test_interrupted_itch_upload_can_be_checked_and_still_requires_reconciliation(self):
+        run = self.publisher.upload(self.publisher.prepare("game")["id"], principal="operator")
+        run.update(state="unknown", receipt="", itch_assigned_build_id="42")
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", run)
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("BuildID assigned by Butler <code>42</code>", page)
+        self.assertIn("Check this BuildID on itch.io", page)
+        path = "/actions/publishing/itch-status"
+        handler = self.handler(path, {"csrf": self.state.csrf_token, "run": run["id"]})
+        with patch.object(self.state.publishing, "start_worker") as start:
+            handler.do_POST()
+            self.assertEqual(handler.send_response.call_args.args[0].value, 303)
+            start.assert_called_once_with(queue="preparation")
+        with patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "current", "head_build_id": "42"}) as observe:
+            self.assertTrue(work_check(self.publisher))
+        self.assertEqual(observe.call_args.args[2], "42")
+        saved = self.publisher.status()["runs"][0]
+        self.assertEqual((saved["state"], saved["receipt"], saved["itch_observation"]["build_id"]), ("unknown", "", "42"))
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Needs reconciliation", page)
+        self.assertIn("This is the current processed build on the channel", page)
+        self.assertIn("Record reconciliation", page)
+        self.publisher.reconcile_from_panel(run["id"], "uploaded", "42", "operator")
+        self.assertEqual(self.publisher.status()["runs"][0]["itch_observation"], saved["itch_observation"])
 
     def test_time_requires_explicit_offset_and_spanish_source_can_translate_to_english(self):
         with self.assertRaises(ValueError):

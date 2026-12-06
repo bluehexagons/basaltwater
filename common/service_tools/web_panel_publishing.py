@@ -8,7 +8,7 @@ import os
 
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import editor_link
-from lib.publishing_itch import can_check, queue_check
+from lib.publishing_itch import queue_check, status_build_id
 
 
 _RECONCILE = {"unknown", "uploaded-unverified"}
@@ -264,19 +264,23 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         timestamp = datetime.fromtimestamp(run.get("finished", run["created"]), timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         expanded = " open" if run["id"] in active or run["state"] in _RECONCILE else ""
         history_state = _RUN_STATES.get(run["state"], run["state"])
-        observed_state = run.get("itch_observation", {}).get("result")
+        if run["state"] not in _RECONCILE:
+            observed_state = run.get("itch_observation", {}).get("result")
+            history_state = _ITCH_HISTORY.get(observed_state, history_state)
         summary = " · ".join((run.get("build_id") or "Version unavailable", run["project"], location,
-                              _ITCH_HISTORY.get(observed_state, history_state), timestamp))
+                              history_state, timestamp))
         content += '<details class="publishing-card"' + expanded + '><summary>' + _escape(summary) + '</summary><p id="' + _escape(fragment) + '">' + _escape(operation + " · " + run.get("message", "")) + '</p>'
-        content += '<p>Provider BuildID <code>' + _escape(run.get("receipt") or "unavailable") + '</code> · Run <code>' + _escape(run["id"]) + '</code></p>'
+        assigned = run.get("itch_assigned_build_id") if not run.get("receipt") else ""
+        build_label = "BuildID assigned by Butler" if assigned else "Provider BuildID"
+        content += '<p>' + build_label + ' <code>' + _escape(assigned or run.get("receipt") or "unavailable") + '</code> · Run <code>' + _escape(run["id"]) + '</code></p>'
         if config["provider"] == "steamcmd":
             content += '<p><a href="https://partner.steamgames.com/apps/builds/' + _escape(config["target"]) + '">Steamworks Builds &amp; Betas</a></p>'
         else:
             content += '<p><a href="' + _escape(editor_link(config).removesuffix("/devlog")) + '">Open itch.io game</a></p>'
             content += _run_detail(run)
-            if butler and can_check(run) and run.get("itch_check", {}).get("state") not in _IN_PROGRESS:
-                content += form("itch-status", _hidden("run", run["id"]), "Check this BuildID on itch.io", fragment=fragment)
-            if can_check(run):
+            if status_build_id(run):
+                if butler and run.get("itch_check", {}).get("state") not in _IN_PROGRESS:
+                    content += form("itch-status", _hidden("run", run["id"]), "Check this BuildID on itch.io", fragment=fragment)
                 content += '<p class="count">Check download access separately on itch.io.</p>'
         if run.get("source"):
             content += '<p>' + _escape(_source_label(run["source"])) + '</p>'

@@ -12,18 +12,41 @@ from lib.publishing_store import file_lock, now
 from lib.streamed_process import run_captured
 
 
-def can_check(run: dict) -> bool:
-    receipt = run.get("receipt", "")
-    return (run["operation"] == "upload" and run["project_config"]["provider"] == "butler"
-            and run["state"] in {"uploaded", "operator-confirmed"}
-            and isinstance(receipt, str) and re.fullmatch(r"[1-9][0-9]{0,18}", receipt) is not None
-            and int(receipt) < 2**63)
+def status_build_id(run: dict) -> str:
+    if run["operation"] != "upload" or run["project_config"]["provider"] != "butler":
+        return ""
+    if run["state"] in {"unknown", "uploaded-unverified"}:
+        build_id = run.get("itch_assigned_build_id", "")
+    elif run["state"] in {"uploaded", "operator-confirmed"}:
+        build_id = run.get("receipt", "")
+    else:
+        return ""
+    if isinstance(build_id, str) and re.fullmatch(r"[1-9][0-9]{0,18}", build_id) and int(build_id) < 2**63:
+        return build_id
+    return ""
+
+
+def _native_build_id(value: object) -> bool:
+    return type(value) is int and 0 < value < 2**63
+
+
+def assigned_build_id(line: bytes, channel: str) -> str:
+    if b'"buildCreated"' not in line:
+        return ""
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return ""
+    if (isinstance(entry, dict) and entry.get("type") == "buildCreated"
+            and entry.get("channel") == channel and _native_build_id(entry.get("buildId"))):
+        return str(entry["buildId"])
+    return ""
 
 
 def queue_check(publishing: Publishing, run_id: str) -> None:
     with publishing.store.transaction() as db:
         run = publishing.store.get(db, "runs", run_id)
-        if not can_check(run):
+        if not status_build_id(run):
             raise ValueError("Select an itch.io upload with a numeric BuildID")
         if run.get("itch_check", {}).get("state") not in {"queued", "running"}:
             run["itch_check"] = {"state": "queued", "requested": now()}
@@ -34,7 +57,7 @@ def _reported_build(channel: dict, key: str) -> tuple[int, str]:
     if key not in channel:
         return 0, ""
     record = channel[key]
-    if (not isinstance(record, dict) or type(record.get("id")) is not int or not 0 < record["id"] < 2**63
+    if (not isinstance(record, dict) or not _native_build_id(record.get("id"))
             or not isinstance(record.get("state"), str)):
         raise ValueError("Invalid Butler channel build")
     return record["id"], record["state"]
@@ -69,7 +92,7 @@ def channel_observation(output: str, destination: str, build_id: int) -> dict:
     return {"result": result, "head_build_id": str(head) if head else ""}
 
 
-def _observe(publishing: Publishing, run: dict) -> dict:
+def _observe(publishing: Publishing, run: dict, build_id: str) -> dict:
     destination = target(run["project_config"]["target"], "butler")
     with file_lock(publishing.store.root / "butler.lock"):
         credentials = credential_paths("butler", publishing.home)
@@ -79,7 +102,7 @@ def _observe(publishing: Publishing, run: dict) -> dict:
         result = run_captured(command, timeout=20, max_bytes=128 * 1024, cwd=str(publishing.home),
                               env=environment(publishing.home), capture_stderr=False)
     result.check_returncode()
-    return {"state": "observed", **channel_observation(result.stdout, destination, int(run["receipt"]))}
+    return {"state": "observed", **channel_observation(result.stdout, destination, int(build_id))}
 
 
 def work_check(publishing: Publishing) -> bool:
@@ -97,20 +120,25 @@ def work_check(publishing: Publishing) -> bool:
         check = run["itch_check"]
         check["state"] = "running"
         publishing.store.put(db, "runs", run)
+    build_id = status_build_id(run)
     try:
-        outcome = _observe(publishing, run)
+        outcome = _observe(publishing, run, build_id)
     except RuntimeError:
         outcome = {"state": "failed", "message": "Finish any Butler operation, confirm Butler is installed, then check again."}
     except (OSError, ValueError, subprocess.SubprocessError):
         outcome = {"state": "failed", "message": "Could not read itch.io status. Verify the session in Accounts and update Butler if needed."}
     with publishing.store.transaction() as db:
         current = publishing.store.get(db, "runs", run["id"])
+        if (status_build_id(current) != build_id
+                or current.get("itch_check", {}).get("requested") != check["requested"]):
+            # Reconciliation can close or change this check while Butler runs.
+            return True
         finished = now()
         current["itch_check"].update(state=outcome["state"], finished=finished)
         if outcome["state"] == "failed":
             current["itch_check"]["message"] = outcome["message"]
         else:
-            current["itch_observation"] = {"at": finished, "result": outcome["result"],
+            current["itch_observation"] = {"at": finished, "build_id": build_id, "result": outcome["result"],
                                            "head_build_id": outcome.get("head_build_id", "")}
         publishing.store.put(db, "runs", current)
     return True

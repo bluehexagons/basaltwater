@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 
 from lib.agent_tasks import AgentTasks
 from lib.publishing_auth import PublishingAuth, credential_paths, executable
+from lib.publishing_itch import queue_check, work_check
 from lib.publishing_store import file_lock
 from lib.publishing_worker import execute, work
 from tests import test_publishing as fixtures
@@ -71,6 +72,80 @@ class PublishingRuntimeTests(unittest.TestCase):
         self.assertEqual(result["state"], "unknown")
         self.assertEqual(result["receipt"], "")
         self.assertTrue(kill.called)
+
+    def test_interrupted_butler_upload_keeps_assignment_before_output_tail_rotates(self):
+        artifact = self.publisher.prepare("game")
+        run = self.publisher.upload(artifact["id"], principal="operator")
+        process = MagicMock()
+        process.poll.side_effect = [None] * 20 + [1]
+        process.wait.return_value = 1
+        selector = MagicMock()
+        selector.get_map.return_value = {}
+        selector.select.return_value = [(SimpleNamespace(fd=42, fileobj=process.stdout), 1)]
+
+        def chunks():
+            yield b'{"type":"buildCreated","buildId":99,"channel":"other"}\n{"type":"buildCreated",'
+            yield b'"buildId":42,"channel":"linux","extra":"FIXTURE_RAW_OUTPUT"}\n'
+            with self.publisher.store.transaction() as db:
+                saved = self.publisher.store.get(db, "runs", run["id"])
+            self.assertEqual(saved["state"], "running")
+            self.assertEqual(saved["itch_assigned_build_id"], "42")
+            self.assertNotIn("FIXTURE_RAW_OUTPUT", str(saved))
+            yield from [b"x" * 4095 + b"\n"] * 17
+            yield b""
+
+        with patch("lib.publishing_worker.os.geteuid", return_value=1000), \
+                patch("lib.publishing_worker.upload_command", return_value=["/fake/butler"]), \
+                patch("lib.publishing_worker.subprocess.Popen") as popen, \
+                patch("lib.publishing_worker.selectors.DefaultSelector") as select, \
+                patch("lib.publishing_worker.os.read", side_effect=chunks()), patch("lib.publishing_worker.os.killpg"):
+            popen.return_value.__enter__.return_value = process
+            select.return_value.__enter__.return_value = selector
+            work(self.publisher, queue="dispatch")
+        failed = self.publisher.status()["runs"][0]
+        self.assertEqual((failed["state"], failed["receipt"], failed["itch_assigned_build_id"]), ("unknown", "", "42"))
+        self.assertEqual(failed["exit_code"], 1)
+        self.assertEqual(self.publisher.upload(artifact["id"])["id"], run["id"])
+
+    def test_butler_final_receipt_must_agree_with_saved_assignment(self):
+        run = self.publisher.upload(self.publisher.prepare("game")["id"])
+        for assigned in ((42,), (42, 43)):
+            process = MagicMock()
+            process.poll.side_effect = [None, 0]
+            process.wait.return_value = 0
+            selector = MagicMock()
+            selector.get_map.return_value = {}
+            selector.select.return_value = [(SimpleNamespace(fd=42, fileobj=process.stdout), 1)]
+            lines = [b'{"type":"buildCreated","buildId":%d,"channel":"linux"}\n' % build_id for build_id in assigned]
+            lines.append(b'{"type":"result","value":{"buildId":43,"channel":"linux"}}\n')
+            with self.subTest(assigned=assigned), patch("lib.publishing_worker.subprocess.Popen") as popen, \
+                    patch("lib.publishing_worker.selectors.DefaultSelector") as select, \
+                    patch("lib.publishing_worker.os.read", return_value=b"".join(lines)), patch("lib.publishing_worker.os.killpg"):
+                popen.return_value.__enter__.return_value = process
+                select.return_value.__enter__.return_value = selector
+                result = execute(self.publisher, run, ["/fake/butler"])
+            self.assertEqual((result["state"], result["receipt"]), ("uploaded-unverified", ""))
+            self.assertEqual(self.publisher.status()["runs"][0]["itch_assigned_build_id"], "42" if len(assigned) == 1 else "")
+
+    def test_in_flight_check_cannot_replace_a_different_reconciled_build(self):
+        run = self.publisher.upload(self.publisher.prepare("game")["id"])
+        run.update(state="unknown", receipt="", itch_assigned_build_id="42")
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", run)
+        queue_check(self.publisher, run["id"])
+
+        def reconcile_during_check(publishing, original, build_id):
+            self.assertEqual(build_id, "42")
+            publishing.reconcile_from_panel(original["id"], "uploaded", "99", "operator")
+            queue_check(publishing, original["id"])
+            return {"state": "observed", "result": "current", "head_build_id": "42"}
+
+        with patch("lib.publishing_itch._observe", side_effect=reconcile_during_check):
+            self.assertTrue(work_check(self.publisher))
+        reconciled = self.publisher.status()["runs"][0]
+        self.assertEqual((reconciled["state"], reconciled["receipt"]), ("operator-confirmed", "99"))
+        self.assertEqual(reconciled["itch_check"]["state"], "queued")
+        self.assertNotIn("itch_observation", reconciled)
 
     def test_steam_success_receipt_must_match_requested_app(self):
         self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")

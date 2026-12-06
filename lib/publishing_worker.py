@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ import time
 from lib.atomic_io import write_text_atomic
 from lib.publishing import Publishing
 from lib.publishing_auth import credential_paths, environment, executable
+from lib.publishing_itch import assigned_build_id
 from lib.publishing_preparation import allow_separate_preparation_worker, work_preparations
 from lib.publishing_store import file_lock, now, private_directory
 
@@ -70,12 +72,29 @@ def receipt(output: str, service: str, *, destination: str = "") -> str:
     return ""
 
 
+def _butler_assignments(tail: bytearray, chunk: bytes, truncated: bool, channel: str) -> Iterator[str]:
+    # Use the existing bounded tail for the incomplete line across reads.
+    # Ignore a cut-off initial line when the tail no longer contains its start.
+    line_start = tail.rfind(b"\n") + 1
+    lines = (bytes(tail[line_start:]) + chunk).split(b"\n")[:-1]
+    if not line_start and truncated:
+        lines = lines[1:]
+    for line in lines:
+        build_id = assigned_build_id(line, channel)
+        if build_id:
+            yield build_id
+
+
 def execute(publishing: Publishing, run: dict, command: list[str], *, timeout: float = 21600, lease_fd: int | None = None) -> dict:
     """Never store raw output; failed post-dispatch outcomes are ambiguous."""
     output = bytearray()
     started = time.monotonic()
     received = 0
     stopped = False
+    service = run["project_config"]["provider"]
+    destination = run["project_config"]["target"]
+    channel = destination.partition(":")[2] if service == "butler" else ""
+    assignment = None
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           env=environment(publishing.home), cwd=str(publishing.home), umask=0o077, start_new_session=True,
                           pass_fds=() if lease_fd is None else (lease_fd,)) as process:
@@ -93,6 +112,17 @@ def execute(publishing: Publishing, run: dict, command: list[str], *, timeout: f
                         chunk = os.read(key.fd, 4096)
                         if not chunk:
                             selector.unregister(key.fileobj)
+                        if channel and assignment != "" and b"\n" in chunk:
+                            for build_id in _butler_assignments(output, chunk, received > len(output), channel):
+                                if build_id == assignment:
+                                    continue
+                                assignment = build_id if assignment is None else ""
+                                with publishing.store.transaction() as db:
+                                    current = publishing.store.get(db, "runs", run["id"])
+                                    current["itch_assigned_build_id"] = assignment
+                                    publishing.store.put(db, "runs", current)
+                                if not assignment:
+                                    break
                         received += len(chunk)
                         output.extend(chunk)
                         del output[:-65536]
@@ -105,7 +135,9 @@ def execute(publishing: Publishing, run: dict, command: list[str], *, timeout: f
             except ProcessLookupError:
                 pass
     text = output.decode("utf-8", errors="replace")
-    build_id = receipt(text, run["project_config"]["provider"], destination=run["project_config"]["target"]) if code == 0 and not stopped else ""
+    build_id = receipt(text, service, destination=destination) if code == 0 and not stopped else ""
+    if assignment is not None and assignment != build_id:
+        build_id = ""
     auth_failed = any(phrase in text.lower() for phrase in ("invalid password", "no credentials", "not logged", "login failure", "steam guard", "access denied"))
     return {"state": "uploaded" if build_id else "uploaded-unverified" if code == 0 and not stopped else "unknown",
             "receipt": build_id, "exit_code": code, "finished": now(), "needs_login": auth_failed,
@@ -203,6 +235,7 @@ def _dispatch(publishing: Publishing) -> None:
                         except Exception:
                             outcome = {"state": "unknown", "message": "Worker interrupted; inspect provider state before retrying", "finished": now()}
                         with publishing.store.transaction() as db:
+                            run = publishing.store.get(db, "runs", run["id"])
                             run.update(outcome)
                             publishing.store.put(db, "runs", run)
                             if run.get("release") and outcome["state"] == "unknown":
