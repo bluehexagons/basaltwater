@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from io import BytesIO
 import json
+import re
 from types import SimpleNamespace
 import unittest
 import urllib.parse
@@ -162,16 +163,22 @@ class PublishingPanelTests(unittest.TestCase):
 
     def test_insecure_page_has_no_secret_input_or_mutation_forms(self):
         self.state.manifest["panel_url"] = "http://vm.example.test/"
+        self.state.publishing_auth.views = Mock(return_value=[{"provider": "butler", "state": "running",
+            "id": "fixture-session", "message": "Begin provider sign-in.", "challenge": "redirect",
+            "link": "https://itch.io/fixture"}])
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
         self.assertNotIn('type="password"', page)
         self.assertNotIn('method="post"', page)
+        self.assertNotIn("https://itch.io/fixture", page)
+        self.assertIn('Read-only access', page)
 
     def test_butler_only_page_omits_steam_and_agent_interfaces(self):
         with patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"butler"}))):
             page = view.render_publishing(self.state, panel._PAGE_STYLE)
             for text in ('name="depot"', 'name="key"', 'id="releases"', 'href="#releases"',
-                         '/actions/publishing/writing-task', '<option value="steamcmd"', 'Steam / SteamCMD</h3>'):
+                         '/actions/publishing/writing-task', 'Add Steam destination'):
                 self.assertNotIn(text, page)
+            self.assertIn('Add itch.io destination', page)
             for action in ("steam-api", "writing-task"):
                 handler = self.handler("/actions/publishing/" + action, {"csrf": self.state.csrf_token})
                 handler.do_POST()
@@ -230,7 +237,20 @@ class PublishingPanelTests(unittest.TestCase):
         self.publisher.cancel(run["id"])
         self.publisher.remove_artifact(artifact["id"])
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
-        self.assertIn("internal-1 · game · owner/game:linux · cancelled", page)
+        self.assertIn("<strong>internal-1</strong><span>game · owner/game:linux</span>", page)
+        self.assertIn('class="publishing-status neutral">Cancelled</span>', page)
+
+    def test_destination_forms_only_require_fields_for_the_selected_storefront(self):
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        forms = re.findall(r'<form [^>]+action="/actions/publishing/project#projects">(.*?)</form>', page)
+        self.assertEqual(len(forms), 2)
+        itch, steam = forms
+        self.assertIn('name="provider" value="butler"', itch)
+        self.assertIn('name="hidden"', itch)
+        self.assertNotIn('name="depot"', itch)
+        self.assertIn('name="provider" value="steamcmd"', steam)
+        self.assertIn('name="depot" type="text" value="" required', steam)
+        self.assertNotIn('name="hidden"', steam)
 
     def test_github_destination_and_import_are_available_entirely_from_panel(self):
         csrf = self.state.csrf_token
@@ -290,13 +310,27 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn(artifact["digest"], page)
         self.assertNotIn('action="/actions/publishing/upload', page)
 
+    def test_build_with_revoked_notes_review_points_back_to_writing(self):
+        body = "Fixture notes"
+        (self.output / "release-notes.txt").write_text(body)
+        self.complete()
+        draft = self.publisher.draft("game", "en", "Notes", body)
+        self.approve(draft)
+        self.publisher.prepare("game")
+        self.assertIn("Approve upload", view.render_publishing(self.state, panel._PAGE_STYLE))
+        self.publisher.review_from_panel(draft["id"], draft["hash"], "operator", approve=False)
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Release notes need review", page)
+        self.assertIn('href="#writing">Review the exact release text', page)
+        self.assertNotIn('action="/actions/publishing/upload', page)
+
     def test_interrupted_itch_upload_can_be_checked_and_still_requires_reconciliation(self):
         run = self.publisher.upload(self.publisher.prepare("game")["id"], principal="operator")
         run.update(state="unknown", receipt="", itch_assigned_build_id="42")
         with self.publisher.store.transaction() as db:
             self.publisher.store.put(db, "runs", run)
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
-        self.assertIn("BuildID assigned by Butler <code>42</code>", page)
+        self.assertIn("<dt>BuildID assigned by Butler</dt><dd><code>42</code></dd>", page)
         self.assertIn("Check this BuildID on itch.io", page)
         path = "/actions/publishing/itch-status"
         handler = self.handler(path, {"csrf": self.state.csrf_token, "run": run["id"]})
@@ -313,6 +347,8 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("Needs reconciliation", page)
         self.assertIn("This is the current processed build on the channel", page)
         self.assertIn("Record reconciliation", page)
+        self.assertIn(f'href="#run-{run["id"]}">Reconcile the previous upload', page)
+        self.assertNotIn('action="/actions/publishing/upload', page)
         self.publisher.reconcile_from_panel(run["id"], "uploaded", "42", "operator")
         self.assertEqual(self.publisher.status()["runs"][0]["itch_observation"], saved["itch_observation"])
 

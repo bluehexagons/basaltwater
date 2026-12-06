@@ -33,9 +33,10 @@ CachyOS keeps its existing package management; this management workflow has not
 been qualified there.
 
 Enable the [HTTPS web panel](../services/web-panel.md#install-and-sign-in), then select
-**Publishing → Accounts → Sign in**. Refresh saved status to see the current
-native prompt. Butler shows an itch.io authorization link and accepts its final
-localhost callback URL in a private input. SteamCMD accepts the account name,
+**Publishing → Accounts**, then sign in to the storefront you plan to use. Use
+**Refresh sign-in status** to fetch the latest prompt. Butler shows an itch.io
+authorization link and accepts the final localhost callback URL in a private
+input. SteamCMD accepts the account name,
 then password/Steam Guard challenges. Responses go directly to the native
 process's input and are not saved. Unknown prompts require a VM terminal;
 sessions expire after 15 minutes. HTTP and root-profile panels show information
@@ -57,8 +58,9 @@ that the provider accepted the login or a fresh account check.
 Actual uploads revalidate the session and never wait for interactive input.
 Use a provider-side build account with the needed application permissions.
 
-**Remove local session** pauses that provider's upload jobs and erases known
-local native credentials. Steam removal also removes the optional beta API key.
+Under **Remove saved session**, **Remove local session** pauses that provider's
+upload jobs and erases known local native credentials. Steam removal also
+removes the optional beta API key.
 It refuses a busy provider; cancel or finish its work first. This does not revoke
 remote tokens, website sessions, or credentials in other native installations.
 Revoke access on [itch.io](https://itch.io/user/settings/api-keys) or
@@ -83,8 +85,9 @@ upgraded before reading this additive version-1 extension. Create a minimal
 game manifest with `basaltw manifest init --kind publishing`. Edit language
 settings in the repository; the panel reads them without rewriting the file.
 
-Configure an explicit destination in **Projects → Add a destination**. Enter
-an itch.io `owner/game:channel` or a Steam AppID, DepotID and build account.
+Under **Projects → Add a destination**, choose **Add itch.io destination** or
+**Add Steam destination**. Enter an itch.io `owner/game:channel` or a Steam
+AppID, DepotID and build account.
 Each destination can accept a completed export, a GitHub release asset, or both.
 A local checkout is optional for mounted exports and GitHub imports. Without
 one, release writing defaults to English and agent writing tasks require a
@@ -96,7 +99,7 @@ basaltw publish project game-steam /home/agent/repos/game steamcmd APP_ID \
   --depot DEPOT_ID --username BUILD_ACCOUNT
 ```
 
-For a new itch.io channel, enable **request hidden visibility for new channels**
+For a new itch.io channel, enable **Create a new channel as hidden**
 to have Butler create it hidden. Clear that option for subsequent uploads to
 the same channel, whose visibility is managed on itch.io. Butler rejects a
 hidden creation request for an existing channel.
@@ -248,9 +251,10 @@ failure and local logout also cancel queued scheduled work without resurrecting
 removed jobs. Existing duplicate schedules from an older version are preserved;
 pause/remove extras explicitly.
 
-For itch.io promotion, configure another channel of the same game and use
-**Prepare for another channel**, then approve the new prepared build. The CLI
-command `publish promote-itch ARTIFACT_ID DESTINATION_PROJECT` explicitly
+For itch.io promotion, configure another channel of the same game and choose
+**Prepare for another channel** under **Other build actions**. Approve the new
+build in **Prepared builds**. The CLI command
+`publish promote-itch ARTIFACT_ID DESTINATION_PROJECT` explicitly
 re-uploads the exact retained bytes. Channel names
 do not prove restricted visibility. Artifacts containing declared public writing
 need destination-bound preparation/review instead of this shortcut.
@@ -264,8 +268,8 @@ Optional non-default beta promotion uses a separate publisher API key entered
 through Accounts. It stays in a private VM file and is not needed for uploads.
 **Observe and prepare beta promotion** checks app build history and current
 branches, records the previous BuildID, and expires after five minutes.
-**Promote** rechecks those observations, then validates current project settings,
-writing reviews, timing and cancellation immediately before dispatch. It reads
+**Promote to Steam beta** rechecks those observations, then validates current
+project settings, writing reviews, timing and cancellation before dispatch. It reads
 the branch back afterward. Repeated submission of the same prepared release
 returns its saved operation rather than dispatching again.
 `public`, `default`, implicit targets, unknown schemas and default aliases fail
@@ -284,15 +288,15 @@ initially export reviewed text for a human editor handoff; they do not advertise
 automatic remote publication. A recorded human receipt is labelled
 operator-confirmed, not provider-verified.
 
-1. Select **Prepare agent writing task** to draft source text or translate a
-   selected source revision. This opens the existing Agents form for review;
-   it does not start an agent automatically. Agents return unreviewed plain text.
+1. Open **Draft with an agent** and select **Prepare agent writing task** to
+   draft source text or translate a selected revision. Review the prompt in the
+   Agents form before starting the task. Agents return unreviewed plain text.
 2. Import the final title/body for one project and language. A translation names
    its current source revision; old destination/language configurations and
    translation chains are rejected. Select a release gate when the post claims
    an update is live. Optional timing must include `Z` or an explicit UTC offset.
-3. A human reviews the exact destination and each language, side by side with
-   the source. The decision defaults to changes requested. Approval binds the
+3. A human opens the revision, compares the source and final text, and chooses
+   a review decision for the exact destination and language. Approval binds the
    revision hash, project/language configuration, timing and release dependency.
 4. Export reviewed text or begin the editor handoff. At a scheduled time the
    panel makes the handoff ready only inside the reviewed window (default 60
@@ -327,8 +331,9 @@ text. Public itch.io uploads and automatic Steam beta promotions also respect
 that review's timing window and release gate. Steam uploads may stage approved
 notes before their public release; beta promotion rechecks approval immediately
 before dispatch, and the final default release review stays manual on Steamworks.
-Use **Attach reviewed release notes**, or `publish artifact-text ARTIFACT_ID
-PATH DRAFT_ID`, to declare another public text file and attach its review.
+Use **Attach reviewed release notes** to attach a review to a listed file.
+To declare another public text file and attach its review, use
+`publish artifact-text ARTIFACT_ID PATH DRAFT_ID`.
 Projects still own human review of other player-facing game content; filename
 detection cannot prove a binary or image contains no writing.
 
