@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import argparse
 import os
+from pathlib import Path
 import subprocess
 import uuid
 
 from lib import agent_workspace
 from lib.agent_reservations import termination_cleanup
 from lib.agent_visual_check import check_recipe
-from lib.agent_visuals import _directory, _settings, _settings_unchanged, resolve_revision_pair
+from lib.agent_visual_import import review_revision_cases
+from lib.agent_visuals import _directory, _settings, _settings_unchanged, resolve_revision_pair, validate_review_manifest
 from lib.atomic_io import write_json_atomic
 from lib.godot_qa_prepare import bundle_path
 from lib.remote_utils import is_dry_run
@@ -52,6 +54,8 @@ def check_revisions(args: argparse.Namespace) -> dict:
         raise ValueError("A revision check requires execution; use desktop develop compare --dry-run to inspect its plan")
     if type(args.timeout) is not int or not 1 <= args.timeout <= 3600:
         raise ValueError("Visual check timeout must be from 1 through 3600 seconds")
+    if args.case_review is not None:
+        validate_review_manifest(args.case_review, option="--case-review")
     bundle = bundle_path(getattr(args, "asset_bundle", None), prepare=getattr(args, "prepare", False))
     repository, commits = resolve_revision_pair(args.repository, args.before, args.after)
     settings = _settings(args.settings)
@@ -63,6 +67,8 @@ def check_revisions(args: argparse.Namespace) -> dict:
     report = {"schema_version": 1, "ok": False, "status": "running", "recipe": args.recipe,
               "comparison_report": report_path, "settings": settings_path, "directory": directory,
               "checks": {}, "cases": []}
+    if args.case_review is not None:
+        report["case_review"] = args.case_review
     checkpoints = {}
     baseline_recipe = None
     assertions_only = not (args.verify_evidence or args.require_artifact_kind or args.review_manifest)
@@ -110,6 +116,16 @@ def check_revisions(args: argparse.Namespace) -> dict:
         elif "regressed" in outcomes:
             report.update(status="regressed", error="One or more cases regressed")
         else:
+            if args.case_review:
+                try:
+                    review = review_revision_cases(
+                        {side: Path(record["path"]) for side, record in checkpoints.items()},
+                        args.case_review, os.path.join(directory, "review"),
+                    )
+                except (OSError, RuntimeError, ValueError) as exc:
+                    report["failure_stage"] = "case-review"
+                    raise ValueError(f"Could not create the revision case gallery: {exc}") from exc
+                report["review"] = {key: review[key] for key in ("viewer", "batch_report", "review_manifest", "batch_id")}
             report.update(ok=True, status="passed")
     except KeyboardInterrupt:
         report.update(status="interrupted", error="Revision check interrupted")

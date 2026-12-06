@@ -287,6 +287,106 @@ class TestAgentVisualCheck(unittest.TestCase):
         self.assertEqual(saved, {key: result[key] for key in saved})
         self.assertIn(result["comparison_report"], [entry["path"] for entry in result["artifacts"]])
 
+    def test_pair_builds_case_gallery_only_for_matching_review_evidence(self) -> None:
+        baseline, candidate = self.root / "baseline", self.root / "candidate"
+        baseline.mkdir()
+        candidate.mkdir()
+        worktrees = {str(baseline): "a" * 40, str(candidate): "b" * 40}
+        self.inspect.side_effect = lambda repository: {
+            **self.manifest, "workspace": {"repository": repository, "commit": worktrees[repository], "dirty": False},
+        }
+        outside = self.root / "outside"
+        outside.mkdir()
+        scenarios = {
+            "matched": None,
+            "mapping": "sidecar mappings differ",
+            "layout": "layouts differ",
+            "frame": "deck: Different observed setting: frame",
+            "escape": "after case review: Review input must remain inside",
+            "missing": "after case review: [Errno 2]",
+            "regression": "One or more cases regressed",
+        }
+        for scenario, error in scenarios.items():
+            with self.subTest(scenario=scenario):
+                pair_output = self.root / scenario
+                args = self.parser.parse_args([
+                    "agent", "visuals", "check-revisions", "graphics", "--repository", str(self.project),
+                    "--before", "main", "--after", "candidate", "--output", str(pair_output), "--json",
+                    "--case-review", "captures/case-review.json",
+                ])
+
+                def execute(argv, *, cwd, env, **kwargs):
+                    after = Path(cwd) == candidate
+                    change = scenario if after else None
+                    captures = Path(env["BASALTWATER_VISUAL_EVIDENCE"]) / "captures"
+                    captures.mkdir()
+                    # File names and whitespace may differ even when the rules match.
+                    mapping_name = "after-map.json" if after else "before-map.json"
+                    layout_name = "layout.json"
+                    (captures / mapping_name).write_text(json.dumps({
+                        "version": 1, "settings": {"frame": "/tick" if change == "mapping" else "/frame",
+                                                   "modelQuality": "/quality"},
+                        "compare_keys": ["frame", "modelQuality"],
+                    }, indent=2 if after else None))
+                    (captures / layout_name).write_text(json.dumps({"version": 1, "pairs": [
+                        {"id": "deck", "variant": "Max" if change == "layout" else "High"},
+                        {"id": "deck-low", "variant": "Low", "baseline_pair": "deck", "quality_keys": ["modelQuality"]},
+                    ]}))
+                    if change == "escape":
+                        (captures / "external").symlink_to(outside, target_is_directory=True)
+                        mapping_name = f"external/{mapping_name}"
+                    if change != "missing":
+                        (captures / "case-review.json").write_text(json.dumps({
+                            "version": 1, "mapping": mapping_name, "layout": layout_name,
+                        }))
+                    entries = []
+                    for identity, quality in (("deck", 1), ("deck-low", 0)):
+                        if change == "regression" and identity == "deck":
+                            entries.append({"id": identity, "status": "failed"})
+                            continue
+                        image = captures / f"{identity}.png"
+                        image.write_bytes(png_bytes(color=(20 if after else 10, 80, 120, 255)))
+                        image.with_suffix(".png.capture.json").write_text(json.dumps({
+                            "frame": 181 if change == "frame" else 180, "quality": quality,
+                        }))
+                        entries.append({"id": identity, "status": "passed", "captures": [f"captures/{image.name}"]})
+                    write_json_atomic(env["BASALTWATER_VISUAL_CASES"], {"version": 1, "complete": True, "cases": entries})
+                    return 1 if change == "regression" else 0
+
+                self.execute.side_effect = execute
+                with (patch.object(agent_workspace, "_repository_root", return_value=str(self.project)),
+                      patch.object(agent_workspace, "_validate_base", side_effect=list(worktrees.values())),
+                      patch.object(agent_workspace, "create_agent_worktree", side_effect=[{"path": path} for path in worktrees]),
+                      redirect_stdout(output := StringIO())):
+                    self.assertEqual(agent_cli.run_agent_command(args), 1 if error else 0)
+                report = json.loads(output.getvalue())
+                self.assertEqual(report["case_review"], "captures/case-review.json")
+                self.assertTrue(all(Path(check["check_report"]).is_file() for check in report["checks"].values()))
+                if scenario == "regression":
+                    self.assertEqual(report["status"], "regressed")
+                    self.assertEqual([case["outcome"] for case in report["cases"]], ["regressed", "passed"])
+                    self.assertIn(error, report["error"])
+                    self.assertNotIn("review", report)
+                    continue
+                self.assertEqual([case["outcome"] for case in report["cases"]], ["passed", "passed"])
+                if error:
+                    self.assertEqual(report["status"], "incomplete")
+                    self.assertEqual(report["failure_stage"], "case-review")
+                    self.assertIn(error, report["error"])
+                    self.assertNotIn("review", report)
+                    self.assertFalse((pair_output / "review").exists())
+                else:
+                    self.assertEqual(report["status"], "passed")
+                    review = report["review"]
+                    artifacts = [entry["path"] for entry in report["artifacts"]]
+                    for key in ("viewer", "batch_report", "review_manifest"):
+                        self.assertTrue(Path(review[key]).is_file())
+                        self.assertIn(review[key], artifacts)
+                    batch = json.loads(Path(review["batch_report"]).read_text())
+                    deck, low = batch["pairs"]
+                    self.assertNotEqual(deck["before"]["sha256"], deck["after"]["sha256"])
+                    self.assertEqual((low["baseline_pair"], low["quality_keys"]), ("deck", ["modelQuality"]))
+
     def test_pair_marks_cases_unverified_after_a_renderer_failure_or_recipe_change(self) -> None:
         baseline, candidate = self.root / "baseline", self.root / "candidate"
         baseline.mkdir()

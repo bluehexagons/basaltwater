@@ -103,6 +103,8 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     pair = actions.add_parser("check-revisions", help="Run the same declared recipe in two isolated worktrees and compare case outcomes")
     pair.add_argument("recipe", help="Recipe name declared at both revisions")
     pair.add_argument("--repository", default=".")
+    pair.add_argument("--case-review", metavar="RELATIVE_JSON",
+                      help="Build a cross-revision gallery from matching case review declarations in both evidence directories")
     add_revision_options(pair)
     for action in (check, pair, repeat):
         add_check_options(action)
@@ -380,6 +382,8 @@ def run_visuals_command(args: argparse.Namespace) -> int:
                 print(f"  {name}")
     elif result.get("comparison_report"):
         print(f"{result['status']}: {result['comparison_report']}")
+        if result.get("review"):
+            print(f"Review gallery: {result['review']['viewer']}")
         if result.get("error"):
             print(result["error"])
     elif result.get("ok"):

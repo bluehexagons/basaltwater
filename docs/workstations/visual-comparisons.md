@@ -61,3 +61,32 @@ quality keys among the sidecar mapping's `compare_keys`.
 Quality grids require both the variant and its baseline in the comparison.
 A variant selected on its own keeps its label and renders as a single pair.
 Use `import-captures` if you need to specify shared crops.
+
+## Capture and review named cases across revisions
+
+Use `--case-review` with [`check-revisions`](visual-comparison-capture.md#capture-two-revisions)
+to run both pinned checkouts with one settings snapshot and build the gallery
+as part of the check.
+
+```bash
+basaltw agent visuals check-revisions stage-shots --repository . \
+  --before BASE_REVISION --after CANDIDATE_REVISION --settings shots.json \
+  --case-review captures/case-review.json --output stage-revision-review --json
+```
+
+Both recipes write the declaration at that relative path under their own
+evidence directories. Its version 1 format supplies the sidecar `mapping`
+and, optionally, the case `layout`. Keep the declared files under the
+evidence directory and specify their paths relative to the declaration.
+
+```json
+{"version": 1, "mapping": "review-mapping.json", "layout": "review-layout.json"}
+```
+
+The recipes must complete the same set of passed cases and retain one PNG
+and its sidecar per case. The mapping and layout rules must match across
+revisions. Mismatched rules or capture observations leave the check incomplete
+and retain both runs for diagnosis. On success, `comparison.json` includes
+`review.viewer`, `review.batch_report`, and `review.review_manifest`.
+Use the batch report with `contact-sheet --quality-grid` when the layout
+links quality variants.

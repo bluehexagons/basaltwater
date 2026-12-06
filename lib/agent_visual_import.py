@@ -8,11 +8,14 @@ import os
 from pathlib import Path
 import re
 
-from lib.agent_visual_batch import CAPTURE_FIELDS, MAX_MANIFEST_BYTES, _keys, _label, build_batch
+from lib.agent_visual_batch import CAPTURE_FIELDS, MAX_MANIFEST_BYTES, _keys, _label, _require_retained_path, build_batch
+from lib.agent_visuals import validate_review_manifest
 from lib.atomic_io import read_json_file
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 from lib.visual_batch_records import report_path
 from lib.visual_case_results import read_case_checkpoint
+
+SidecarMapping = tuple[dict[str, str], list[str], str]
 
 
 def _object(value: object, fields: set[str], label: str) -> dict:
@@ -28,7 +31,7 @@ def _path(base: Path, value: object, label: str) -> Path:
     return base / Path(value).expanduser()
 
 
-def _mapping(path: Path) -> tuple[dict[str, str], list[str], str]:
+def _mapping(path: Path) -> SidecarMapping:
     data = _object(read_json_file(str(path), max_bytes=64 * 1024),
                    {"version", "settings", "compare_keys", "sidecar_suffix"}, "Sidecar mapping")
     settings = data.get("settings")
@@ -66,7 +69,8 @@ def _extract(value: object, pointer: str):
 def import_captures(args: argparse.Namespace) -> dict:
     plan_path = report_path(args.plan)
     plan = read_json_file(str(plan_path), max_bytes=MAX_MANIFEST_BYTES)
-    return _import_plan(plan, plan_path.parent, args)
+    return _import_plan(plan, plan_path.parent, _mapping(report_path(args.mapping)), args.output,
+                        allow_incompatible=args.allow_incompatible)
 
 
 def _case_layout(path: Path) -> dict[str, dict]:
@@ -80,9 +84,14 @@ def _case_layout(path: Path) -> dict[str, dict]:
         identity = _label(entry.get("id"), "Case layout ID")
         if identity in by_id:
             raise ValueError(f"Duplicate case layout ID: {identity}")
+        for field in ("label", "group", "variant"):
+            if field in entry:
+                _label(entry[field], f"Case layout {field}")
         if "baseline_pair" in entry:
             if _label(entry["baseline_pair"], "Baseline pair ID") == identity:
                 raise ValueError(f"{identity}: baseline_pair must name a different case")
+            if "quality_keys" in entry and entry["quality_keys"] != []:
+                _keys(entry["quality_keys"], "quality_keys")
         elif "quality_keys" in entry:
             raise ValueError(f"{identity}: quality_keys requires baseline_pair")
         by_id[identity] = entry
@@ -91,9 +100,53 @@ def _case_layout(path: Path) -> dict[str, dict]:
 
 def compare_case_captures(args: argparse.Namespace) -> dict:
     paths = {side: report_path(getattr(args, side)) for side in ("before", "after")}
-    selected = set(args.case) if args.case else None
-    if selected is not None and (len(selected) > 128 or len(selected) != len(args.case)):
+    layout = _case_layout(report_path(args.layout)) if args.layout else {}
+    return _compare_case_captures(paths, args.case, _mapping(report_path(args.mapping)), layout, args.output,
+                                  allow_incompatible=args.allow_incompatible)
+
+
+def _case_review_file(root: Path, base: Path, name: object) -> Path:
+    if not isinstance(name, str):
+        raise ValueError("Case review inputs must use relative file paths")
+    validate_review_manifest(name, option="Case review input")
+    path = base / name
+    _require_retained_path(path, root)
+    return path
+
+
+def _read_case_review(evidence_root: Path, declaration: str) -> tuple[SidecarMapping, dict[str, dict]]:
+    root = evidence_root.resolve()
+    path = _case_review_file(root, root, declaration)
+    review = _object(read_json_file(str(path), max_bytes=64 * 1024), {"version", "mapping", "layout"}, "Case review")
+    if type(review.get("version")) is not int or review["version"] != 1:
+        raise ValueError("Case review requires version: 1")
+    mapping = _mapping(_case_review_file(root, path.parent, review.get("mapping")))
+    layout = _case_layout(_case_review_file(root, path.parent, review["layout"])) if "layout" in review else {}
+    return mapping, layout
+
+
+def review_revision_cases(checkpoints: dict[str, Path], declaration: str, output: str) -> dict:
+    inputs = {}
+    for side, checkpoint in checkpoints.items():
+        try:
+            inputs[side] = _read_case_review(checkpoint.parent, declaration)
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"{side} case review: {exc}") from exc
+    mapping, layout = inputs["before"]
+    other_mapping, other_layout = inputs["after"]
+    if mapping != other_mapping:
+        raise ValueError("Case review sidecar mappings differ between revisions")
+    if layout != other_layout:
+        raise ValueError("Case review layouts differ between revisions")
+    return _compare_case_captures(checkpoints, None, mapping, layout, output, allow_incompatible=False)
+
+
+def _compare_case_captures(paths: dict[str, Path], case_ids: list[str] | None,
+                           mapping: SidecarMapping, layout: dict[str, dict], output: str | None, *,
+                           allow_incompatible: bool) -> dict:
+    if case_ids and (len(case_ids) > 128 or len(set(case_ids)) != len(case_ids)):
         raise ValueError("Select 1–128 distinct case IDs")
+    selected = set(case_ids) if case_ids else None
     cases = {}
     for side, path in paths.items():
         checkpoint = read_case_checkpoint(path, capture_ids=selected)
@@ -104,13 +157,12 @@ def compare_case_captures(args: argparse.Namespace) -> dict:
                 raise ValueError(f"{side}: checkpoint reported a renderer error; select passed cases explicitly with --case")
         cases[side] = {case["id"]: case for case in checkpoint["cases"]}
     before, after = cases["before"], cases["after"]
-    identities = args.case or list(before)
+    identities = case_ids or list(before)
     if not identities:
         raise ValueError("Both checkpoints must contain at least one case to compare")
     if selected is None and before.keys() != after.keys():
         raise ValueError(f"Case IDs differ. Missing from before: {sorted(after.keys() - before.keys())}. "
                          f"Missing from after: {sorted(before.keys() - after.keys())}. Select a subset with --case")
-    layout = _case_layout(report_path(args.layout)) if args.layout else {}
     included = set(identities)
     pairs = []
     for identity in identities:
@@ -127,11 +179,13 @@ def compare_case_captures(args: argparse.Namespace) -> dict:
                 raise ValueError(f"{identity}: {side} case must reference exactly one PNG")
             pair[side] = captures[0]
         pairs.append(pair)
-    return _import_plan({"version": 1, "expected_categories": [], "pairs": pairs}, paths["before"].parent, args)
+    return _import_plan({"version": 1, "expected_categories": [], "pairs": pairs}, paths["before"].parent,
+                        mapping, output, allow_incompatible=allow_incompatible)
 
 
-def _import_plan(plan: object, base: Path, args: argparse.Namespace) -> dict:
-    mapping, keys, suffix = _mapping(report_path(args.mapping))
+def _import_plan(plan: object, base: Path, observations: SidecarMapping, output: str | None, *,
+                 allow_incompatible: bool) -> dict:
+    mapping, keys, suffix = observations
     plan = _object(plan, {"version", "title", "expected_categories", "sequence", "shared_crops", "before_dir", "after_dir", "pairs"},
                    "Import plan")
     if type(plan.get("version")) is not int or plan["version"] != 1:
@@ -176,4 +230,4 @@ def _import_plan(plan: object, base: Path, args: argparse.Namespace) -> dict:
         if expanded_bytes > MAX_MANIFEST_BYTES:
             raise ValueError("Expanded review manifest exceeds 1 MiB; split the import plan")
         manifest["pairs"].append(pair)
-    return build_batch(manifest, base, args.output, allow_incompatible=args.allow_incompatible, retain_manifest=True)
+    return build_batch(manifest, base, output, allow_incompatible=allow_incompatible, retain_manifest=True)

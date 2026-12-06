@@ -139,8 +139,10 @@ for a foreground comparison in the caller's environment. It retains separate
 check reports, one settings snapshot and `comparison.json`. To use the existing
 desktop session and a supervised task, see
 [native revision comparison](cachyos-development-session.md#compare-the-native-check-across-revisions).
-When optional receipt verification or gallery generation is requested, each
-side must satisfy those gates to complete the comparison.
+When optional receipt verification or a per-run gallery is requested, each
+side must satisfy those gates to complete the comparison. To build one gallery
+that pairs the named PNGs across runs, use
+[`--case-review`](visual-comparisons.md#capture-and-review-named-cases-across-revisions).
 
 ## Check a recipe tool version
 
