@@ -69,7 +69,7 @@ def supervisor_environment(uid: int) -> tuple[dict[str, str], str]:
 OPTIONS = {"engine", "scene", "argv", "dry_run", "headless", "quit_after", "rendering_method",
            "script", "manager", "recipe", "settings", "timeout", "export_check", "review_manifest",
            "verify_evidence", "require_artifact_kind", "playtest", "prepare", "asset_bundle", "before", "after",
-           "browser", "url"}
+           "case_review", "browser", "url"}
 
 
 def handle_task(payload: dict, generation: str, *, recorder=None) -> dict:
@@ -139,6 +139,8 @@ def request_task(args: argparse.Namespace) -> dict:
     for key in ("verify_evidence", "require_artifact_kind", "prepare", "asset_bundle"):
         if not options.get(key):
             options.pop(key, None)
+    if options.get("case_review") is None:
+        options.pop("case_review", None)
     if args.development_command != "doctor":
         options["dry_run"] = options.get("dry_run", False) or development.is_dry_run()
     payload = {"action": "development", "operation": args.development_command,

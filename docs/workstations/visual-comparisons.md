@@ -90,3 +90,10 @@ and retain both runs for diagnosis. On success, `comparison.json` includes
 `review.viewer`, `review.batch_report`, and `review.review_manifest`.
 Use the batch report with `contact-sheet --quality-grid` when the layout
 links quality variants.
+
+To queue the same comparison in the active CachyOS KDE session, use
+`basaltw desktop --native develop compare` with `--project` instead of
+`--repository`. Omit `--output` so the task owns the private evidence directory.
+After the task finishes, read `comparison_report` from its status and open the
+`review.viewer` path in that report. The supervised Debian desktop supports the
+same option once its running supervisor has been refreshed.

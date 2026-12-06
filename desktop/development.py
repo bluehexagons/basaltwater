@@ -54,7 +54,7 @@ class _DevelopmentArgumentParser(argparse.ArgumentParser):
 
 
 def add_development_parser(commands: argparse._SubParsersAction) -> None:
-    from lib.agent_visuals import add_check_options, add_revision_options
+    from lib.agent_visuals import add_check_options, add_revision_check_options
 
     parser = commands.add_parser("develop", help="Check projects and supervise native development tasks without screen control")
     actions = parser.add_subparsers(dest="development_command", required=True,
@@ -93,7 +93,7 @@ def add_development_parser(commands: argparse._SubParsersAction) -> None:
         else:
             add_check_options(action)
             if name == "compare":
-                add_revision_options(action)
+                add_revision_check_options(action)
     playtest = actions.add_parser("playtest", help="Launch a declared disposable profile and attach it to the active recorder")
     playtest.add_argument("playtest", metavar="PROFILE")
     playtest.add_argument("--project", required=True)
@@ -711,6 +711,7 @@ def launch(project: str, kind: str, *, engine: str | None = None, scene: str | N
            settings: str | None = None, timeout: int = 600, review_manifest: str | None = None,
            verify_evidence: bool = False, require_artifact_kind: list[str] | None = None,
            prepare: bool = False, asset_bundle: str | None = None, before: str | None = None, after: str | None = None,
+           case_review: str | None = None,
            session_generation: str | None = None, control_revision: str | None = None,
            playtest: str | None = None, attach_playtest: Callable[[dict], str] | None = None,
            browser: str | None = None, url: str | None = None) -> dict:
@@ -738,6 +739,8 @@ def launch(project: str, kind: str, *, engine: str | None = None, scene: str | N
         raise ValueError("A revision comparison requires --before and --after")
     if kind != "compare" and (before is not None or after is not None):
         raise ValueError("--before and --after require a comparison task")
+    if kind != "compare" and case_review is not None:
+        raise ValueError("--case-review requires a comparison task")
     if kind not in ("editor", "run") and (headless or quit_after is not None or rendering_method is not None):
         raise ValueError("Godot run options require editor or run")
     if quit_after is not None and (type(quit_after) is not int or not 1 <= quit_after <= 1000000):
@@ -762,7 +765,7 @@ def launch(project: str, kind: str, *, engine: str | None = None, scene: str | N
         from desktop.development_workflows import check_command
         arguments = check_command(path, recipe, settings, timeout, review_manifest=review_manifest,
                                   verify_evidence=verify_evidence, require_artifact_kind=require_artifact_kind,
-                                  prepare=prepare, asset_bundle=asset_bundle,
+                                  prepare=prepare, asset_bundle=asset_bundle, case_review=case_review,
                                   revisions=(before, after) if kind == "compare" else None)
     elif kind == "exec":
         validate_argv(arguments)
@@ -974,6 +977,7 @@ def run_development_command(args: argparse.Namespace) -> int:
                 require_artifact_kind=getattr(args, "require_artifact_kind", None),
                 prepare=getattr(args, "prepare", False), asset_bundle=getattr(args, "asset_bundle", None),
                 before=getattr(args, "before", None), after=getattr(args, "after", None),
+                case_review=getattr(args, "case_review", None),
                 browser=getattr(args, "browser", None), url=getattr(args, "url", None))
     except DesktopRequestError as exc:
         result = {**exc.receipt, "ok": False}

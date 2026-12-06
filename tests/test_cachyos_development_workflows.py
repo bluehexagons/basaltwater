@@ -219,8 +219,10 @@ class TestDevelopmentWorkflows(unittest.TestCase):
         development.add_development_parser(parser.add_subparsers(dest="command"))
         bundle = self.home / "assets"
         bundle.mkdir()
+        review = "captures/case review.json"
         args = parser.parse_args(["develop", "compare", "smoke", "--project", str(self.project),
-                                  "--before", "main", "--after", "candidate", "--prepare", "--asset-bundle", str(bundle)])
+                                  "--before", "main", "--after", "candidate", "--prepare", "--asset-bundle", str(bundle),
+                                  "--case-review", review])
         args.native = True
         commits = {"before": "a" * 40, "after": "b" * 40}
         with (patch("lib.agent_visuals.resolve_revision_pair", return_value=(str(self.project), commits)) as resolve,
@@ -236,9 +238,49 @@ class TestDevelopmentWorkflows(unittest.TestCase):
         self.assertIn(f"--after={commits['after']}", command)
         self.assertIn("--prepare", command)
         self.assertIn(f"--asset-bundle={bundle}", command)
+        self.assertIn(f"--case-review={review}", command)
         self.assertEqual(command[-2:], ["--output", result["evidence"]])
         resolve.assert_called_once_with(str(self.project), "main", "candidate")
         self.inspect.assert_not_called()  # The primary checkout need not declare this recipe.
+
+    def test_debian_comparison_sends_case_review_only_when_requested(self):
+        parser = argparse.ArgumentParser()
+        development.add_development_parser(parser.add_subparsers(dest="command"))
+        base = ["develop", "compare", "smoke", "--project", str(self.project),
+                "--before", "main", "--after", "candidate", "--dry-run"]
+        generation = "a" * 32
+        status = {"state": "running", "generation": generation, "control_revision": "b" * 32,
+                  "capabilities": ["supervised-development"]}
+        commits = {"before": "a" * 40, "after": "b" * 40}
+        with (patch.object(debian_development.session_runtime, "status", return_value=status),
+              patch.object(debian_development.session_runtime, "request",
+                           side_effect=lambda payload: debian_development.handle_task(payload, generation)) as request,
+              patch.object(development, "_environment", return_value=({"DISPLAY": ":12"}, "available")),
+              patch("lib.agent_visuals.resolve_revision_pair", return_value=(str(self.project), commits))):
+            for review in (None, "captures/case review.json"):
+                with self.subTest(review=review):
+                    flags = ["--case-review", review] if review else []
+                    args = parser.parse_args([*base, *flags])
+                    command = debian_development.request_task(args)["argv"]
+                    options = request.call_args.args[0]["options"]
+                    if review is None:
+                        self.assertNotIn("case_review", options)
+                        self.assertFalse(any(arg.startswith("--case-review") for arg in command))
+                    else:
+                        self.assertEqual(options["case_review"], review)
+                        self.assertIn(f"--case-review={review}", command)
+        self.probe.assert_not_called()
+        self.assertFalse((self.home / ".local").exists())
+
+    def test_invalid_case_review_is_rejected_before_launch(self):
+        with self.assertRaisesRegex(ValueError, "requires a comparison task"):
+            self.launch("check", recipe="smoke", case_review="captures/review.json")
+        for path in ("", "../outside.json", "/outside.json"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "relative|empty"):
+                self.launch("compare", recipe="smoke", before="main", after="candidate", case_review=path)
+        self.inspect.assert_not_called()
+        self.probe.assert_not_called()
+        self.assertFalse((self.home / ".local").exists())
 
     def test_evidence_options_are_limited_to_check_tasks(self):
         for options in ({"verify_evidence": True}, {"require_artifact_kind": ["asset"]}):

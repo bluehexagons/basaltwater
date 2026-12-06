@@ -75,7 +75,8 @@ def node_command(project: Path, script: str, manager: str | None, arguments: lis
 def check_command(project: Path, recipe: str, settings: str | None, timeout: int,
                   *, review_manifest: str | None = None, verify_evidence: bool = False,
                   require_artifact_kind: list[str] | None = None, prepare: bool = False,
-                  asset_bundle: str | None = None, revisions: tuple[str, str] | None = None) -> list[str]:
+                  asset_bundle: str | None = None, revisions: tuple[str, str] | None = None,
+                  case_review: str | None = None) -> list[str]:
     from lib.agent_environment import inspect_environment
     from lib.agent_visuals import _settings, resolve_revision_pair, validate_review_manifest
     from lib.godot_qa_prepare import bundle_path, preparation_plan
@@ -97,6 +98,8 @@ def check_command(project: Path, recipe: str, settings: str | None, timeout: int
     _settings(settings)  # Validate before allocating a task or running project code.
     if review_manifest is not None:
         validate_review_manifest(review_manifest)
+    if case_review is not None:
+        validate_review_manifest(case_review, option="--case-review")
     bundle = bundle_path(asset_bundle, prepare=prepare)
     action = "check-revisions" if revisions is not None else "check"
     command = [*cli_prefix(), "agent", "visuals", action, recipe,
@@ -121,6 +124,8 @@ def check_command(project: Path, recipe: str, settings: str | None, timeout: int
         command.extend(["--settings", settings])
     if review_manifest is not None:
         command.append(f"--review-manifest={review_manifest}")
+    if case_review is not None:
+        command.append(f"--case-review={case_review}")
     if verify_evidence:
         command.append("--verify-evidence")
     command.extend(f"--require-artifact-kind={kind}" for kind in required_kinds)

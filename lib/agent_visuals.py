@@ -44,6 +44,12 @@ def add_revision_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--after", required=True, metavar="REVISION")
 
 
+def add_revision_check_options(parser: argparse.ArgumentParser) -> None:
+    add_revision_options(parser)
+    parser.add_argument("--case-review", metavar="RELATIVE_JSON",
+                        help="Build a cross-revision gallery from matching case review declarations in both evidence directories")
+
+
 def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     parser = commands.add_parser("visuals", help="Check project rendering, compare PNG/PFM images or capture Git revisions")
     actions = parser.add_subparsers(dest="visuals_command", required=True)
@@ -103,9 +109,7 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     pair = actions.add_parser("check-revisions", help="Run the same declared recipe in two isolated worktrees and compare case outcomes")
     pair.add_argument("recipe", help="Recipe name declared at both revisions")
     pair.add_argument("--repository", default=".")
-    pair.add_argument("--case-review", metavar="RELATIVE_JSON",
-                      help="Build a cross-revision gallery from matching case review declarations in both evidence directories")
-    add_revision_options(pair)
+    add_revision_check_options(pair)
     for action in (check, pair, repeat):
         add_check_options(action)
     check.add_argument("--performance-session", action="store_true", help="Retain before/active/after power, temperature, clock and workload snapshots")
