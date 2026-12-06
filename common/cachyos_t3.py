@@ -850,6 +850,8 @@ def _install_locked(config: SetupConfig, home: Path, prefix: Path, unit: Path) -
             f"Environment={_unit_quote('PATH=' + _tool_path(home))}\n"
             "UnsetEnvironment=T3CODE_STATE_DIR T3CODE_BASE_DIR T3CODE_HOME\n"
             f"{_filtered_exec_start(str(candidate / 'bin/t3'), service_arguments)}\n"
+            # The foreground CLI exits 130 after an orderly interrupt or stop.
+            "SuccessExitStatus=130\n"
             "Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
         )
         # Validate without replacing the effective unit or stopping its terminal

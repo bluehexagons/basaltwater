@@ -290,7 +290,7 @@ class T3InstallTests(unittest.TestCase):
         self.assertIn("UMask=0077", content)
         for directive in ("CPUWeight=1000", "IOWeight=1000", "MemoryLow=1536M",
                           "OOMScoreAdjust=100", "ManagedOOMPreference=avoid",
-                          "OOMPolicy=continue"):
+                          "OOMPolicy=continue", "SuccessExitStatus=130", "Restart=on-failure"):
             self.assertIn("\n" + directive + "\n", content)
         self.assertIn("WorkingDirectory=" + str(self.home / "repos"), content)
         self.assertNotIn('WorkingDirectory="', content)
