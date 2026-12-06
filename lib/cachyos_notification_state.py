@@ -12,20 +12,14 @@ import stat
 
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.config import SetupConfig
-from lib.notifications import WebhookFailure, normalize_notification_level, parse_notification_args
+from lib.notifications import (
+    WebhookFailure,
+    normalize_notification_level,
+    parse_notification_args,
+    webhook_failure_guidance,
+)
 from lib.remote_utils import is_dry_run
 from lib.validation import validate_filesystem_path
-
-
-_FAILURE_GUIDANCE = {
-    WebhookFailure.CA_FILE: "The sender could not load the configured CA file. Check --notification-ca-file.",
-    WebhookFailure.CERTIFICATE: "HTTPS certificate verification failed. Check the receiver hostname and chain. "
-    "For a private CA, verify it independently and supply its PEM with --notification-ca-file.",
-    WebhookFailure.TLS: "The HTTPS handshake failed. Check the receiver's TLS configuration.",
-    WebhookFailure.HTTP: "The receiver returned an unsuccessful HTTP status. Check the endpoint and token.",
-    WebhookFailure.CONNECTION: "The connection failed. Check DNS, routing, and receiver availability.",
-    WebhookFailure.UNKNOWN: "Check receiver connectivity, target/token, and setup output locally.",
-}
 
 
 def _path() -> Path:
@@ -144,8 +138,7 @@ def collect_notification_health(config: SetupConfig) -> tuple[str, str]:
                 raise ValueError("Inconsistent notification receipt")
             return "deferred", "Latest successful setup notification suppressed by delivery level; no receiver delivery attempted."
         if value["delivery"] == "failed":
-            guidance = " ".join(_FAILURE_GUIDANCE[failure] for failure in sorted(failures or {WebhookFailure.UNKNOWN}))
-            return "failed", f"Last setup webhook delivery incomplete. {guidance}"
+            return "failed", f"Last setup webhook delivery incomplete. {webhook_failure_guidance(failures)}"
         outcome = "successful" if value["setup_succeeded"] else "failed"
         return "available", f"Last {outcome} setup result accepted by all {count} configured webhook targets; downstream processing is not verified."
     except FileNotFoundError:

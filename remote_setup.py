@@ -32,7 +32,7 @@ from lib.machine_state import (
     save_machine_state,
     save_setup_config,
 )
-from lib.notifications import WebhookFailure, send_setup_notification
+from lib.notifications import WebhookFailure, send_setup_notification, webhook_failure_guidance
 from lib.operation_state import OperationRecord, OperationStateStore
 from lib.remote_utils import detect_os, is_dry_run, set_dry_run
 from lib.security_activity import record_setup_activity
@@ -236,7 +236,7 @@ def _send_setup_notification(
     webhook_failures: set[WebhookFailure] | None = None,
 ) -> bool:
     """Send the setup result and make best-effort delivery failures visible."""
-
+    failures = webhook_failures if webhook_failures is not None else set()
     try:
         delivered = send_setup_notification(
             notify_specs=notify_specs,
@@ -248,18 +248,19 @@ def _send_setup_notification(
             notification_level=notification_level,
             strict_https=strict_https,
             ca_file=ca_file,
-            webhook_failures=webhook_failures,
+            webhook_failures=failures,
         )
     except Exception:
         # Delivery must neither fail a completed setup nor mask its original
         # error. Exception text can contain a receiver URL or bearer token.
         delivered = False
     if not delivered:
-        print(
-            "  ⚠ Setup notification delivery was incomplete; check the saved "
-            "webhook URL, token, notification level, and receiver connectivity.",
-            file=sys.stderr,
+        guidance = (
+            webhook_failure_guidance(failures)
+            if failures
+            else "Check the saved notification targets, receiver connectivity, and local mail configuration."
         )
+        print(f"  ⚠ Setup notification delivery was incomplete. {guidance}", file=sys.stderr)
     return delivered
 
 

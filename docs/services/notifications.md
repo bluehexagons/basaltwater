@@ -264,9 +264,11 @@ Incomplete delivery is logged. Invalid saved targets are skipped without
 disabling other targets.
 
 Setup follows the same best-effort rule. If its completion or failure
-notification cannot be delivered, setup prints a warning with the checks to
-make; inspect the sender output and service logs before treating the receiver
-history as complete.
+notification cannot be delivered, setup prints the available failure categories
+and troubleshooting steps without including receiver URLs or tokens. If HTTPS
+certificate verification fails, check the receiver's hostname and certificate
+chain. For a private CA, supply its verified public PEM with
+`--notification-ca-file` on the sender.
 
 Common checks:
 

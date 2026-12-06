@@ -12,6 +12,7 @@ import socket
 import ssl
 import subprocess
 import time
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -59,6 +60,23 @@ class WebhookFailure(StrEnum):
     HTTP = "http"
     CONNECTION = "connection"
     UNKNOWN = "unknown"
+
+
+_WEBHOOK_FAILURE_GUIDANCE = {
+    WebhookFailure.CA_FILE: "The sender could not load the configured CA file. Check --notification-ca-file.",
+    WebhookFailure.CERTIFICATE: "HTTPS certificate verification failed. Check the receiver hostname and chain. "
+    "For a private CA, verify it independently and supply its PEM with --notification-ca-file.",
+    WebhookFailure.TLS: "The HTTPS handshake failed. Check the receiver's TLS configuration.",
+    WebhookFailure.HTTP: "The receiver returned an unsuccessful HTTP status. Check the endpoint and token.",
+    WebhookFailure.CONNECTION: "The connection failed. Check DNS, routing, and receiver availability.",
+    WebhookFailure.UNKNOWN: "Check receiver connectivity, target/token, and setup output locally.",
+}
+
+
+def webhook_failure_guidance(failures: Iterable[WebhookFailure]) -> str:
+    """Describe delivery failures without revealing targets or exception details."""
+    categories = sorted(set(failures) or {WebhookFailure.UNKNOWN})
+    return " ".join(_WEBHOOK_FAILURE_GUIDANCE[category] for category in categories)
 
 
 class _WebhookCAError(RuntimeError):
