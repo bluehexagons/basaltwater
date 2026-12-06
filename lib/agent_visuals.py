@@ -63,6 +63,7 @@ def add_visuals_parser(commands: argparse._SubParsersAction) -> None:
     cases.add_argument("after", metavar="AFTER_CASES.json")
     cases.add_argument("--case", action="append", metavar="CASE_ID",
                        help="Compare this passed case only; repeat to select a subset, including from partial checkpoints")
+    cases.add_argument("--layout", metavar="LAYOUT.json", help="Add labels and quality-grid links to the selected cases")
     for action in (imports, cases):
         action.add_argument("--mapping", required=True, metavar="MAPPING.json",
                             help="Version 1 project mapping from sidecar JSON Pointers to observations")

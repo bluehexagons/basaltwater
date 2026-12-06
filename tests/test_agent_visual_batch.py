@@ -299,6 +299,43 @@ class BatchReviewTests(unittest.TestCase):
         self.assertEqual(status, 0, result)
         self.assertEqual([pair["id"] for pair in result["pairs"]], ["low"])
 
+    def test_compare_cases_applies_layout_and_only_requires_selected_files(self) -> None:
+        _, mapping = self.capture_import()
+        (self.root / "after/sidecar.json").rename(self.root / "after/low.png.capture.json")
+        before, after = [self.root / side / "cases.json" for side in ("before", "after")]
+        entries = [{"id": name, "status": "passed", "captures": [f"{name}.png"]} for name in ("max", "low", "missing")]
+        for path in (before, after):
+            path.write_text(json.dumps({"version": 1, "complete": True, "cases": entries}))
+        layout = self.root / "layout.json"
+        layout.write_text(json.dumps({"version": 1, "pairs": [
+            {"id": "max", "variant": "High"},
+            {"id": "low", "variant": "Low", "baseline_pair": "max", "quality_keys": ["graphics"]},
+        ]}))
+        command = ("compare-cases", before, after, "--mapping", mapping, "--layout", layout)
+        status, result = self.cli(*command, "--case", "low", "--case", "max", "--output", self.root / "grid")
+        self.assertEqual(status, 0, result)
+        variant, baseline = result["pairs"]
+        self.assertEqual((variant["variant"], variant["baseline_pair"], variant["quality_keys"]), ("Low", "max", ["graphics"]))
+        self.assertEqual(baseline["variant"], "High")
+
+        status, result = self.cli(*command, "--case", "low", "--output", self.root / "variant-only")
+        self.assertEqual(status, 0, result)
+        self.assertEqual(result["pairs"][0]["variant"], "Low")
+        self.assertNotIn("baseline_pair", result["pairs"][0])
+
+        output = self.root / "rejected"
+        for selection in ((), ("--case", "missing")):
+            status, result = self.cli(*command, *selection, "--output", output)
+            self.assertNotEqual(status, 0, result)
+            self.assertIn("missing.png", result["error"])
+            self.assertFalse(output.exists())
+
+        layout.write_text(json.dumps({"version": 1, "pairs": [{"id": "low", "before": "other.png"}]}))
+        status, result = self.cli(*command, "--case", "low", "--output", output)
+        self.assertEqual(status, 2, result)
+        self.assertIn("Case layout pair", result["error"])
+        self.assertFalse(output.exists())
+
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow is required to export a contact sheet")
     def test_large_quality_grid_keeps_four_crops_in_revision_and_quality_order(self) -> None:
         from PIL import Image

@@ -23,13 +23,15 @@ def _text(value: object, name: str, limit: int = 512) -> str:
     return value
 
 
-def _capture(root: Path, value: object) -> str:
+def _capture(root: Path, value: object, *, require_file: bool) -> str:
     if not isinstance(value, str):
         raise ValueError("Case capture path must be a string")
     validate_filesystem_path(value)
     relative = Path(value)
     if relative.is_absolute() or ".." in relative.parts or relative.suffix.lower() not in CAPTURE_SUFFIXES:
         raise ValueError("Case captures must be relative PNG or PFM paths inside the evidence directory")
+    if not require_file:
+        return str(root / relative)
     path = root
     for part in relative.parts:
         path = path / part
@@ -40,7 +42,8 @@ def _capture(root: Path, value: object) -> str:
     return str(path)
 
 
-def read_case_checkpoint(path: Path) -> dict:
+def read_case_checkpoint(path: Path, *, capture_ids: set[str] | None = None) -> dict:
+    """Read all case records, checking files for all cases or just the selected IDs."""
     value = read_json_file(str(path), max_bytes=256 * 1024)
     if (not isinstance(value, dict) or set(value) - {"version", "complete", "cases", "renderer_error"}
             or type(value.get("version")) is not int or value["version"] != 1
@@ -58,8 +61,9 @@ def read_case_checkpoint(path: Path) -> dict:
         captures = case.get("captures", [])
         if not isinstance(captures, list) or len(captures) > 16:
             raise ValueError("Each case may reference at most 16 captures")
+        require_file = capture_ids is None or case_id in capture_ids
         cases[case_id] = {"id": case_id, "status": case["status"],
-                          "captures": [_capture(path.parent, capture) for capture in captures]}
+                          "captures": [_capture(path.parent, capture, require_file=require_file) for capture in captures]}
         if "message" in case:
             cases[case_id]["message"] = _text(case["message"], "Case message")
     result = {"complete": value["complete"], "cases": list(cases.values()),

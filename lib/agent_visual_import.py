@@ -69,12 +69,35 @@ def import_captures(args: argparse.Namespace) -> dict:
     return _import_plan(plan, plan_path.parent, args)
 
 
+def _case_layout(path: Path) -> dict[str, dict]:
+    layout = _object(read_json_file(str(path), max_bytes=MAX_MANIFEST_BYTES), {"version", "pairs"}, "Case layout")
+    pairs = layout.get("pairs")
+    if type(layout.get("version")) is not int or layout["version"] != 1 or not isinstance(pairs, list) or len(pairs) > 128:
+        raise ValueError("Case layout requires version: 1 and up to 128 pair entries")
+    by_id = {}
+    for entry in pairs:
+        entry = _object(entry, {"id", "label", "group", "variant", "baseline_pair", "quality_keys"}, "Case layout pair")
+        identity = _label(entry.get("id"), "Case layout ID")
+        if identity in by_id:
+            raise ValueError(f"Duplicate case layout ID: {identity}")
+        if "baseline_pair" in entry:
+            if _label(entry["baseline_pair"], "Baseline pair ID") == identity:
+                raise ValueError(f"{identity}: baseline_pair must name a different case")
+        elif "quality_keys" in entry:
+            raise ValueError(f"{identity}: quality_keys requires baseline_pair")
+        by_id[identity] = entry
+    return by_id
+
+
 def compare_case_captures(args: argparse.Namespace) -> dict:
     paths = {side: report_path(getattr(args, side)) for side in ("before", "after")}
+    selected = set(args.case) if args.case else None
+    if selected is not None and (len(selected) > 128 or len(selected) != len(args.case)):
+        raise ValueError("Select 1–128 distinct case IDs")
     cases = {}
     for side, path in paths.items():
-        checkpoint = read_case_checkpoint(path)
-        if not args.case:
+        checkpoint = read_case_checkpoint(path, capture_ids=selected)
+        if selected is None:
             if not checkpoint["complete"]:
                 raise ValueError(f"{side}: checkpoint is incomplete; select passed cases explicitly with --case")
             if "renderer_error" in checkpoint:
@@ -82,14 +105,19 @@ def compare_case_captures(args: argparse.Namespace) -> dict:
         cases[side] = {case["id"]: case for case in checkpoint["cases"]}
     before, after = cases["before"], cases["after"]
     identities = args.case or list(before)
-    if not 1 <= len(identities) <= 128 or len(set(identities)) != len(identities):
-        raise ValueError("Select 1–128 distinct case IDs")
-    if not args.case and before.keys() != after.keys():
+    if not identities:
+        raise ValueError("Both checkpoints must contain at least one case to compare")
+    if selected is None and before.keys() != after.keys():
         raise ValueError(f"Case IDs differ. Missing from before: {sorted(after.keys() - before.keys())}. "
                          f"Missing from after: {sorted(before.keys() - after.keys())}. Select a subset with --case")
+    layout = _case_layout(report_path(args.layout)) if args.layout else {}
+    included = set(identities)
     pairs = []
     for identity in identities:
-        pair = {"id": identity}
+        pair = {"id": identity, **layout.get(identity, {})}
+        if "baseline_pair" in pair and pair["baseline_pair"] not in included:
+            del pair["baseline_pair"]
+            pair.pop("quality_keys", None)
         for side in paths:
             case = cases[side].get(identity)
             if case is None or case["status"] != "passed":
