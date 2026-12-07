@@ -138,7 +138,7 @@ class PreparationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "save its name"):
             queue_preparation(self.publisher, "remote", latest=True)
         self.setup_github(asset="other.zip")
-        with self.assertRaisesRegex(ValueError, "saved ZIP asset"):
+        with self.assertRaisesRegex(ValueError, "saved archive filename"):
             queue_preparation(self.publisher, "remote", latest=True, asset="game.zip")
         calls, response = self.mock_release(b"unused")
         with response:
@@ -146,7 +146,7 @@ class PreparationTests(unittest.TestCase):
             work(self.publisher, queue="preparation")
         self.assertEqual([path for path, _, _ in calls], ["/repos/example/game/releases/latest"])
         status = self.publisher.status()
-        self.assertIn("named ZIP asset was not found", status["preparations"][0]["message"])
+        self.assertIn("configured archive was not found", status["preparations"][0]["message"])
         self.assertEqual(status["artifacts"], [])
 
     def test_latest_cli_prepares_only_and_rejects_a_prerelease_response(self):

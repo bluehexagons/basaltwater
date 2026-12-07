@@ -112,7 +112,8 @@ def _run_tone(run: dict) -> str:
 
 def _source_label(source: dict | None) -> str:
     if source and source["kind"] == "github":
-        return source["repository"] + " / " + (source["tag"] or "Latest release") + " / " + source["asset"]
+        label = "Latest prerelease" if source.get("prerelease") else "Latest release"
+        return source["repository"] + " / " + (source["tag"] or label) + " / " + source["asset"]
     if source and source["kind"] == "archive":
         return source.get("archive") or "Shared build ZIP"
     return "Completed export"
@@ -263,8 +264,12 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
                    _input("record", "Completion record", project.get("record", ".basaltwater/publishing-complete.json"),
                           hint="For unpacked exports. Relative to the export directory or checkout."))
         github = (_input("github_repository", "GitHub repository", project.get("github_repository", ""), required=False, hint="Use owner/repo.") +
-                  _input("github_asset", "Default ZIP asset name", project.get("github_asset", ""), required=False,
-                         hint="Use the exact filename published with each release, such as game-web.zip.") +
+                  _input("github_asset", "Release asset filename", project.get("github_asset", ""), required=False,
+                         hint="Use a .zip or .tar.gz filename. Use {tag} for v1.2.3 or {version} for 1.2.3.") +
+                  _checkbox("github_prerelease", "Track prereleases", checked=project.get("github_prerelease", False)) +
+                  _checkbox("github_unwrap", "Remove the outer archive folder", checked=project.get("github_unwrap", False)) +
+                  _input("github_storage", "Archive storage mount", project.get("github_storage", ""), required=False,
+                         hint="Optional. Keep compressed builds on a writable HDD or SMB mount such as /mnt/release-archives.") +
                   _checkbox("github_private", "Use the VM’s GitHub login for this repository", checked=project.get("github_private", False)))
         return (_fieldset("Destination", destination) + _fieldset("Local or shared builds", exports) + _fieldset("GitHub releases", github) +
                 _input("repository", "Local project checkout", project.get("repository", ""), required=False,
@@ -299,12 +304,14 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
             content += '<div><h4>GitHub release</h4><p><a href="https://github.com/' + _escape(repository) + '/releases">GitHub releases</a> · ' + _escape(repository) + '</p>'
             asset = project.get("github_asset", "")
             tagged_import = form("prepare", _hidden("project", project["id"]) + _input("tag", "Release tag") +
-                                 _input("asset", "ZIP asset name", asset), "Import GitHub release build",
+                                 _input("asset", "Archive filename override" if asset else "Release asset filename", required=not asset,
+                                        hint="Leave blank to use the saved filename." if asset else "Enter the exact .zip or .tar.gz filename."), "Import GitHub release build",
                                  fragment="build-preparations", style="primary")
             if asset:
                 content += '<p><code>' + _escape(asset) + '</code></p>'
                 content += form("prepare", _hidden("project", project["id"]) + _hidden("latest", "yes"),
-                                "Import latest GitHub release", fragment="build-preparations", style="primary")
+                                "Import latest GitHub prerelease" if project.get("github_prerelease") else "Import latest GitHub release",
+                                fragment="build-preparations", style="primary")
                 content += _disclose("Import a specific tag", tagged_import)
             else:
                 content += tagged_import
@@ -315,8 +322,10 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
             content += '<p class="empty">Add a build source in destination settings.</p>'
         if jobs:
             content += '<p><a href="#job-' + _escape(jobs[0]["id"]) + '">Manage preparation schedule</a></p>'
-        elif archive or folder:
-            content += _disclose("Schedule build preparation", form("schedule", _hidden("project", project["id"]) +
+        elif archive or folder or project.get("github_asset"):
+            sources = (_select("source", "Build source", [("github", "GitHub release"), ("completed", "Completed local or shared build")])
+                       if project.get("github_asset") and (archive or folder) else "")
+            content += _disclose("Schedule build preparation", form("schedule", _hidden("project", project["id"]) + sources +
                                  _input("interval", "Preparation interval (minutes)", "60", kind="number"), "Save preparation schedule", fragment="jobs"))
         if secure and service in features.tools:
             content += _disclose("Edit destination and sources", '<p class="publishing-muted">Prepare a fresh build and review any release text again after changing these settings.</p>' +
@@ -386,6 +395,10 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         content += _fact("Source", _escape(_source_label(source))) + _fact("Files", str(artifact["file_count"]))
         if source.get("kind") == "archive":
             content += _fact("ZIP SHA-256", '<code>' + _escape(source["sha256"]) + '</code>')
+        elif source.get("kind") == "github":
+            content += _fact("Archive SHA-256", '<code>' + _escape(source["sha256"]) + '</code>')
+            if storage := artifact.get("archive_storage"):
+                content += _fact("Archive mount", '<code>' + _escape(storage["mount"]) + '</code>')
         content += _fact("SHA-256", '<code>' + _escape(artifact["digest"]) + '</code>') + '</dl>'
         if stale or damaged:
             reason = "The destination configuration changed or is unavailable." if stale else "The retained snapshot changed or is unavailable."
@@ -397,12 +410,19 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
                 reviewed_options = [(key, label) for key, label in draft_options if key in eligible]
                 content += '<div class="publishing-block"><h3>Bundled release notes</h3>'
                 for path in artifact["public_text"]:
+                    attached = drafts.get(reviews.get(path), {})
                     content += '<p><code>' + _escape(path) + '</code> · ' + ("Needs an exact text review" if path in missing_notes else "Review attached") + '</p>'
+                    if path in missing_notes:
+                        if attached and attached["state"] not in {"stale", "superseded", "withdrawn"}:
+                            content += '<p><a href="#draft-' + _escape(attached["id"]) + '">Review the bundled text</a></p>'
+                        elif path in artifact.get("bundled_text", []):
+                            content += form("artifact-draft", _hidden("artifact", artifact["id"]) + _hidden("path", path),
+                                            "Prepare bundled text for review", fragment="writing")
                     if reviewed_options:
                         content += form("artifact-review", _hidden("artifact", artifact["id"]) + _hidden("path", path) +
                                         _select("draft", "Reviewed text revision", [("", "Choose a revision"), *reviewed_options]),
                                         "Attach reviewed release notes", fragment=fragment)
-                if missing_notes and not reviewed_options:
+                if missing_notes.difference(artifact.get("bundled_text", [])) and not reviewed_options:
                     content += '<p><a href="#writing">Review the exact release text</a> to attach it to this build.</p>'
                 content += '</div>'
             if unresolved:
@@ -514,11 +534,19 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         content += '<article class="publishing-card" id="' + _escape(fragment) + '"><div class="publishing-heading"><h3>' + _escape(job["project"]) + '</h3>'
         content += _status(job["state"].capitalize(), "success" if enabled else "neutral") + '</div>'
         content += '<dl class="publishing-facts">' + _fact("Interval", str(job["interval"] // 60) + " minutes")
+        if job.get("source") == "github":
+            content += _fact("Build source", "GitHub prereleases" if projects[job["project"]].get("github_prerelease")
+                             else "GitHub releases")
+            if job.get("last_checked"):
+                content += _fact("Last check", _time(job["last_checked"]))
+            if job.get("last_source"):
+                content += _fact("Last prepared", _escape(_source_label(job["last_source"])))
         if enabled:
             content += _fact("Next preparation check", _time(job["next_at"]))
         content += _fact("Failures", str(job["failures"])) + _fact("Schedule ID", '<code>' + _escape(job["id"]) + '</code>') + '</dl>'
         if job.get("last_error"):
-            content += '<p class="publishing-error">' + _escape(job["last_error"]) + '</p>'
+            css = 'publishing-error' if job["failures"] else 'publishing-muted'
+            content += f'<p class="{css}">' + _escape(job["last_error"]) + '</p>'
         if job["state"] == "removed":
             content += '<p>Schedule removed. Prior upload history is retained.</p>'
         else:
@@ -584,7 +612,7 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
                           "Record human review", fragment=fragment, style="primary")
             content += _disclose("Change the review decision", review) if draft["review"] else review
         if draft["review"]:
-            if draft["state"] == "approved":
+            if draft["state"] == "approved" and not draft.get("bundled_path"):
                 content += form("handoff", _hidden("draft", draft["id"]), "Begin storefront editor handoff", fragment=fragment, style="primary")
             content += form("export", _hidden("draft", draft["id"]), "Export reviewed text")
         if draft["state"] == "awaiting-editor":
@@ -632,12 +660,14 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
 FIELDS = {
     "steam-api": {"key"}, "beta-prepare": {"run", "branch"}, "beta-promote": {"release", "confirmation"}, "promote-itch": {"artifact", "destination"},
     "login": {"provider", "username"}, "login-input": {"id", "response"}, "login-cancel": {"id"}, "logout": {"provider", "confirmation"},
-    "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "archive_root", "github_repository", "github_asset", "github_private"},
+    "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "archive_root",
+                "github_repository", "github_asset", "github_private", "github_prerelease", "github_storage", "github_unwrap"},
     "prepare": {"project", "tag", "asset", "latest"},
-    "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
+    "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"},
+    "artifact-draft": {"artifact", "path"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
     "reconcile": {"run", "outcome", "receipt"}, "itch-status": {"run"}, "itch-allow-retry": {"run", "observed_at"},
     "release": {"run", "branch"}, "release-confirm": {"release", "build_id"},
-    "schedule": {"project", "interval"}, "job": {"job", "action"}, "job-edit": {"job", "interval"}, "writing-task": {"project", "language", "source", "instructions"},
+    "schedule": {"project", "interval", "source"}, "job": {"job", "action"}, "job-edit": {"job", "interval"}, "writing-task": {"project", "language", "source", "instructions"},
     "draft": {"project", "language", "title", "body", "source", "replaces", "release", "publish_at", "late_minutes"},
     "review": {"draft", "hash", "decision"}, "export": {"draft"}, "handoff": {"draft"}, "post-confirm": {"draft", "url", "confirmation"},
 }
@@ -680,7 +710,9 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
                              depot=values.get("depot", ""), username=values.get("username", ""), record=values["record"],
                              hidden=values.get("hidden") == "yes", build_root=values.get("build_root", ""),
                              archive_root=values.get("archive_root", ""), github_repository=values.get("github_repository", ""),
-                             github_asset=values.get("github_asset", ""), github_private=values.get("github_private") == "yes")
+                             github_asset=values.get("github_asset", ""), github_private=values.get("github_private") == "yes",
+                             github_prerelease=values.get("github_prerelease") == "yes", github_storage=values.get("github_storage", ""),
+                             github_unwrap=values.get("github_unwrap") == "yes")
     elif action == "prepare":
         from lib.publishing_preparation import queue_preparation
 
@@ -692,6 +724,8 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         manager.start_worker()
     elif action == "artifact-review":
         manager.authorize_artifact_text(values["artifact"], values["path"], values["draft"])
+    elif action == "artifact-draft":
+        manager.prepare_bundled_text(values["artifact"], values["path"])
     elif action == "artifact-remove":
         manager.remove_artifact(values["artifact"])
     elif action == "cancel":
@@ -710,7 +744,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
     elif action == "release-confirm":
         manager.confirm_release_from_panel(values["release"], values["build_id"], principal)
     elif action == "schedule":
-        manager.schedule(values["project"], int(values["interval"]))
+        manager.schedule(values["project"], int(values["interval"]), source=values.get("source", ""))
     elif action == "job":
         manager.job_action(values["job"], values["action"])
     elif action == "job-edit":

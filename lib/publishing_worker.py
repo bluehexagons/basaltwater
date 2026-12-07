@@ -16,7 +16,7 @@ import time
 
 from lib.atomic_io import write_text_atomic
 from lib.publishing import PROVIDERS, Publishing
-from lib.publishing_archive import archive_backed, clear_workspace, unpack_archive
+from lib.publishing_archive import archive_backed, clear_workspace, unpack_archive, unpack_retained_release
 from lib.publishing_artifacts import scan
 from lib.publishing_auth import credential_paths, environment, executable
 from lib.publishing_github import ReleaseImportError
@@ -201,15 +201,19 @@ def _dispatch(publishing: Publishing) -> None:
                     with file_lock(root / (service + ".lock")) as lease_fd, ExitStack() as workspace:
                         snapshot_ok = False
                         payload = None
-                        source_failure = "Could not stage the shared ZIP. Check its mount, permissions and VM free space."
+                        source_failure = "Could not stage the retained archive. Check its mount, permissions and VM free space."
                         if saved["operation"] == "upload" and not saved.get("job"):
                             try:
                                 with publishing.store.transaction() as db:
                                     artifact = publishing.store.get(db, "artifacts", saved["artifact"])
                                 if archive_backed(artifact):
-                                    payload = workspace.enter_context(unpack_archive(artifact["source"], root / "archive-work" / service))
+                                    workdir = root / "archive-work" / service
+                                    if storage := artifact.get("archive_storage"):
+                                        payload = workspace.enter_context(unpack_retained_release(storage, artifact["source"], workdir))
+                                    else:
+                                        payload = workspace.enter_context(unpack_archive(artifact["source"], workdir))
                                     if digest(scan(payload)) != artifact["digest"]:
-                                        raise ReleaseImportError("The unpacked ZIP does not match the prepared build.")
+                                        raise ReleaseImportError("The unpacked archive does not match the prepared build.")
                                 else:
                                     publishing.verify_snapshot(artifact)
                                 snapshot_ok = True

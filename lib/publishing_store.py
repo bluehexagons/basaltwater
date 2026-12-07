@@ -144,6 +144,8 @@ class PublishingStore:
                     value = json.loads(row[0])
                     if kind == "artifacts":
                         value["file_count"] = len(value.pop("entries"))
+                        if "bundled_text" in value:
+                            value["bundled_text"] = list(value["bundled_text"])
                     records.append(value)
                 result[kind] = records
             # A bounded history must still include the exact source text and

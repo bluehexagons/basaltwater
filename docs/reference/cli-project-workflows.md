@@ -64,11 +64,11 @@ basaltw publish archive-transfer SOURCE_DIRECTORY DESTINATION_DIRECTORY [--group
 basaltw publish submit EXPORT_DIRECTORY SMB_INBOX STREAM VERSION
 basaltw publish prepare PROJECT_ID
 basaltw publish prepare PROJECT_ID --latest
-basaltw publish prepare PROJECT_ID --tag TAG [--asset ZIP_ASSET_NAME]
+basaltw publish prepare PROJECT_ID --tag TAG [--asset ARCHIVE_FILENAME]
 basaltw publish upload ARTIFACT_ID [--wait [--timeout SECONDS]]
 basaltw publish cancel RUN_ID
 basaltw publish worker
-basaltw publish schedule PROJECT_ID [--interval MINUTES]
+basaltw publish schedule PROJECT_ID [--interval MINUTES] [--source completed|github]
 basaltw publish job JOB_ID pause|resume|remove
 basaltw publish job JOB_ID edit --interval MINUTES
 basaltw publish draft PROJECT_ID JSON_FILE
@@ -98,11 +98,15 @@ to write `publishing-archive.json`. Run `archive-transfer` on the storage host t
 verify that ZIP, copy it into a local release directory, and advance the record.
 With `--group`, it grants that local group read access. Use
 `--github-repository OWNER/REPO` for release imports,
-`--github-asset ZIP_ASSET_NAME` for a saved filename, and `--github-private`
-to use the VM's GitHub CLI login. Omit the repository argument if the game
-has no local checkout. `prepare --latest` imports the saved asset from the
-latest published, non-prerelease release. `prepare --tag TAG` imports a
-specific release and uses the saved filename unless `--asset` is supplied.
+`--github-asset ARCHIVE_FILENAME` for a `.zip` or `.tar.gz` filename, and
+`--github-private` to use the VM's GitHub CLI login. A saved filename can use
+`{tag}` for the full tag or `{version}` to strip one leading `v`. Add
+`--github-prerelease` to follow the prerelease track, `--github-unwrap` to strip
+a single outer folder, and `--github-storage MOUNT_POINT` to retain the
+compressed archives on a writable HDD or SMB mount. Omit the repository
+argument if the game has no local checkout. `prepare --latest` uses the
+configured track (stable by default). `prepare --tag TAG` imports a specific
+published release and uses the saved filename unless `--asset` is supplied.
 Both commands return a preparation ID. Check `status` for the artifact or
 failure. The import leaves the artifact awaiting approval.
 
@@ -112,7 +116,10 @@ The HTTPS panel provides guided login and the sole managed human approval
 action. `draft` cannot import approval fields. `export --handoff` respects the
 reviewed timing window and release gate; it never publishes remotely.
 `schedule` prepares builds for human approval and rejects another non-removed
-job for the same project. `job edit` changes cadence without resuming or
+job for the same project. Use `--source github` for GitHub releases or
+`--source completed` for a local export or shared ZIP. The default is the
+configured source, or `completed` when both are available. GitHub schedules
+skip unchanged assets. `job edit` changes cadence without resuming or
 accepting changed project settings. Pausing, editing or removing a schedule
 invalidates its in-progress preparation. Removal keeps job/run history and
 receipts. `--hidden` is for creating an itch.io channel; Butler rejects it for

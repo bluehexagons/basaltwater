@@ -18,20 +18,31 @@ import urllib.parse
 from lib.project_manifest import load_manifest
 from lib.publishing_archive import ArchivePending, archive_backed, archive_directory, load_archive, unpack_archive
 from lib.publishing_artifacts import checked_directory, load_completion, relative_path, scan, snapshot
-from lib.publishing_github import ReleaseImportError, asset_name
+from lib.publishing_github import ReleaseImportError, release_asset_pattern
 from lib.publishing_languages import language_tag, parse_publishing
+from lib.publishing_release_storage import queue_archive_cleanup, release_mount
 from lib.publishing_store import PublishingStore, digest, file_lock, identifier, now, private_directory, private_file, safe_text
 from lib.validation import validate_github_runner_repository
 from lib.validators import validate_steam_account_name
 
 PROVIDERS = ("butler", "steamcmd")
 POST_CAPABILITIES = {"steamcmd": "human-editor-handoff", "butler": "human-editor-handoff"}
+MAX_DRAFT_BYTES = 64 * 1024
 
 
 def polling_interval(minutes: int) -> int:
     if type(minutes) is not int or not 5 <= minutes <= 43200:
         raise ValueError("Polling interval must be 5–43200 minutes")
     return minutes * 60
+
+
+def schedule_source(project: dict, source: str = "") -> str:
+    local = bool(project.get("archive_root") or project.get("build_root") or project["repository"])
+    github = bool(project.get("github_asset"))
+    source = source or ("completed" if local else "github")
+    if source == "completed" and local or source == "github" and github:
+        return source
+    raise ValueError("Configure a completed build source or save a GitHub release asset before scheduling preparation.")
 
 
 def provider(value: str) -> str:
@@ -102,7 +113,8 @@ class Publishing:
     def save_project(self, project_id: str, repository: str, service: str, destination: str,
                      *, depot: str = "", username: str = "", record: str = ".basaltwater/publishing-complete.json",
                      hidden: bool = False, build_root: str = "", github_repository: str = "",
-                     github_private: bool = False, github_asset: str = "", archive_root: str = "") -> dict:
+                     github_private: bool = False, github_asset: str = "", archive_root: str = "",
+                     github_prerelease: bool = False, github_storage: str = "", github_unwrap: bool = False) -> dict:
         service = provider(service)
         project = {"id": identifier(project_id), "repository": str(checked_directory(repository)) if repository else "",
                    "provider": service, "target": target(destination, service), "record": relative_path(record)}
@@ -115,11 +127,17 @@ class Publishing:
         if github_repository:
             project["github_repository"] = validate_github_runner_repository(github_repository)
             if github_asset:
-                project["github_asset"] = asset_name(github_asset)
+                project["github_asset"] = release_asset_pattern(github_asset)
             if github_private:
                 project["github_private"] = True
-        elif github_asset:
-            raise ValueError("Configure a GitHub repository before saving a release asset")
+            if github_prerelease:
+                project["github_prerelease"] = True
+            if github_storage:
+                project["github_storage"] = release_mount(github_storage)
+            if github_unwrap:
+                project["github_unwrap"] = True
+        elif github_asset or github_prerelease or github_storage or github_unwrap:
+            raise ValueError("Configure a GitHub repository before saving release settings")
         if not (repository or build_root or github_repository or archive_root):
             raise ValueError("Configure a completed export, a shared ZIP directory or a GitHub repository")
         if service == "steamcmd":
@@ -175,24 +193,31 @@ class Publishing:
     @staticmethod
     def _matching_prepared(db, artifact: dict) -> dict | None:
         fingerprint = artifact.get("digest")
+        source = artifact.get("source")
+        if source and source["kind"] == "github":
+            # Older GitHub snapshots saved the checksum and asset ID without the size.
+            source = {key: value for key, value in source.items() if key != "size"}
         row = db.execute("""
             SELECT document FROM records WHERE kind='artifacts'
             AND json_extract(document,'$.project')=?
             AND json_extract(document,'$.project_revision')=?
             AND (? IS NULL OR json_extract(document,'$.digest')=?)
             AND json_extract(document,'$.build_id')=?
-            AND json_extract(document,'$.source') IS json_extract(?, '$')
+            AND CASE WHEN json_extract(document,'$.source.kind')='github'
+                THEN json_remove(json_extract(document,'$.source'),'$.size')
+                ELSE json_extract(document,'$.source')
+            END IS json_extract(?, '$')
             AND json_extract(document,'$.invalid_snapshot') IS NULL
             ORDER BY rowid DESC LIMIT 1
             """, (artifact["project"], artifact["project_revision"], fingerprint, fingerprint,
-                  artifact["build_id"], json.dumps(artifact.get("source")))).fetchone()
+                  artifact["build_id"], json.dumps(source))).fetchone()
         if row:
             existing = json.loads(row[0])
             if archive_backed(existing) or Path(existing["snapshot"]).is_dir():
                 return existing
         return None
 
-    def _save_prepared(self, project: dict, artifact: dict, *, job: dict | None = None) -> dict:
+    def _save_prepared(self, project: dict, artifact: dict, *, job: dict | None = None, payload: Path | None = None) -> dict:
         project_id = project["id"]
         revision = artifact["project_revision"]
         directory = artifact.get("snapshot")
@@ -202,6 +227,25 @@ class Publishing:
                                    if Path(entry["path"]).name.lower().startswith(("changelog", "release-notes", "patch-notes"))]
         kept = False
         try:
+            if payload is not None and artifact["public_text"]:
+                # Stage a bounded copy for the panel. A mounted archive may be
+                # offline by the time a reviewer opens the build.
+                remaining = MAX_DRAFT_BYTES
+                public_text = set(artifact["public_text"])
+                for entry in artifact["entries"]:
+                    if entry["path"] not in public_text or not 0 < entry["size"] <= remaining:
+                        continue
+                    with (payload / entry["path"]).open("rb") as stream:
+                        raw = stream.read(entry["size"] + 1)
+                    if hashlib.sha256(raw).hexdigest() != entry["sha256"]:
+                        raise ValueError("Bundled release text changed during preparation")
+                    try:
+                        body = raw.decode("utf-8")
+                    except UnicodeDecodeError:
+                        continue
+                    if body.strip() and "\x00" not in body:
+                        artifact.setdefault("bundled_text", {})[entry["path"]] = body
+                        remaining -= len(raw)
             with self.store.transaction() as db:
                 if project_revision(self.store.get(db, "projects", project_id)) != revision:
                     raise ValueError("Project changed during preparation; prepare again")
@@ -244,7 +288,7 @@ class Publishing:
               replaces: str = "", release: str = "", publish_at: float = 0, late_minutes: int = 60) -> dict:
         """Import supplied writing/translation as immutable, unreviewed text."""
         safe_text(title, limit=200)
-        if not isinstance(body, str) or not body.strip() or len(body.encode()) > 64 * 1024 or "\x00" in body:
+        if not isinstance(body, str) or not body.strip() or len(body.encode()) > MAX_DRAFT_BYTES or "\x00" in body:
             raise ValueError("Body must contain 1–65536 UTF-8 bytes without NUL")
         if type(late_minutes) is not int or not 1 <= late_minutes <= 1440:
             raise ValueError("Publication lateness must be 1–1440 minutes")
@@ -268,11 +312,6 @@ class Publishing:
                 gate = self.store.get(db, "releases", release)
                 if gate["project"] != project_id or gate.get("project_revision") != project_revision(project):
                     raise ValueError("Release belongs to another project or stale configuration")
-            record = {"id": self.store.new_id(), "project": project_id, "project_revision": project_revision(project),
-                      "language": language, "title": title, "body": body, "source": source, "release": release,
-                      "publish_at": publish_at, "late_minutes": late_minutes, "created": now(),
-                      "destination": project["target"], "provider": project["provider"], "format": "plain-text", "state": "needs-review"}
-            record["hash"] = digest(record)
             if replaces:
                 old = self.store.get(db, "drafts", replaces)
                 if old["project"] != project_id or old["language"] != language:
@@ -281,7 +320,19 @@ class Publishing:
                 for translation in self.store.records(db, "drafts"):
                     if translation["source"] == replaces:
                         self._revoke(db, translation, "stale")
-            return self.store.put(db, "drafts", record)
+            return self._draft_record(db, project, language, title, body, source=source, release=release,
+                                      publish_at=publish_at, late_minutes=late_minutes)
+
+    def _draft_record(self, db, project: dict, language: str, title: str, body: str, *, source: str = "",
+                      release: str = "", publish_at: float = 0, late_minutes: int = 60, bundled_path: str = "") -> dict:
+        record = {"id": self.store.new_id(), "project": project["id"], "project_revision": project_revision(project),
+                  "language": language, "title": title, "body": body, "source": source, "release": release,
+                  "publish_at": publish_at, "late_minutes": late_minutes, "created": now(),
+                  "destination": project["target"], "provider": project["provider"], "format": "plain-text", "state": "needs-review"}
+        if bundled_path:
+            record["bundled_path"] = bundled_path
+        record["hash"] = digest(record)
+        return self.store.put(db, "drafts", record)
 
     def _revoke(self, db, draft: dict, state: str) -> None:
         db.execute("DELETE FROM reviews WHERE revision=?", (draft["id"],))
@@ -337,6 +388,8 @@ class Publishing:
             draft = self.store.get(db, "drafts", draft_id)
             project = self._approved(db, draft)
             if dispatch:
+                if draft.get("bundled_path"):
+                    raise ValueError("This review applies to the bundled text. Create a post draft for the storefront editor.")
                 if draft["state"] not in {"approved", "awaiting-editor"}:
                     raise ValueError("This revision has already been published or is held")
                 self._dispatch_ready(db, draft)
@@ -382,6 +435,25 @@ class Publishing:
                 artifact["public_text"].append(path)
             self.store.put(db, "artifacts", artifact)
 
+    def prepare_bundled_text(self, artifact_id: str, path: str) -> None:
+        with self.store.transaction() as db:
+            artifact = self.store.get(db, "artifacts", artifact_id)
+            project = self.store.get(db, "projects", artifact["project"])
+            if artifact.get("invalid_snapshot") or artifact["project_revision"] != project_revision(project):
+                raise ValueError("Prepare this build again before reviewing the bundled text")
+            if path not in artifact["public_text"] or path not in artifact.get("bundled_text", {}):
+                raise ValueError("No verified text for this file is available for review")
+            reviews = artifact.setdefault("text_reviews", {})
+            if path in reviews:
+                existing = self.store.get(db, "drafts", reviews[path])
+                if existing["state"] not in {"superseded", "stale", "withdrawn"}:
+                    return
+            draft = self._draft_record(db, project, project_languages(project)["source"],
+                                       "Bundled release notes for " + artifact["build_id"], artifact["bundled_text"][path],
+                                       bundled_path=path)
+            reviews[path] = draft["id"]
+            self.store.put(db, "artifacts", artifact)
+
     def remove_artifact(self, artifact_id: str) -> None:
         with self.store.transaction() as db:
             artifact = self.store.get(db, "artifacts", artifact_id)
@@ -390,6 +462,11 @@ class Publishing:
                 raise ValueError("Resolve active or ambiguous runs before removing their artifact")
             if any(release["run"] in {run["id"] for run in runs} for release in self.store.records(db, "releases")):
                 raise ValueError("Release artifacts are retained; remove only builds without release records")
+            if storage := artifact.get("archive_storage"):
+                shared = db.execute("""SELECT 1 FROM records WHERE kind='artifacts' AND id!=?
+                    AND json_extract(document,'$.archive_storage.id')=? LIMIT 1""", (artifact_id, storage["id"])).fetchone()
+                if not shared:
+                    queue_archive_cleanup(self.store, db, storage)
             path = private_directory(self.store.root / "artifacts") / identifier(artifact_id)
             if path.exists() or path.is_symlink():
                 shutil.rmtree(checked_directory(str(path)))
@@ -616,16 +693,17 @@ class Publishing:
                     run.update(state="operator-confirmed", receipt=build_id, confirmed_at=now(), confirmed_by=principal)
                     self.store.put(db, "runs", run)
 
-    def schedule(self, project_id: str, interval_minutes: int, *, enabled: bool = True) -> dict:
+    def schedule(self, project_id: str, interval_minutes: int, *, enabled: bool = True, source: str = "") -> dict:
         interval = polling_interval(interval_minutes)
         with self.store.transaction() as db:
             project = self.store.get(db, "projects", project_id)
-            if not (project.get("archive_root") or project.get("build_root") or project["repository"]):
-                raise ValueError("Preparation schedules require a completed export or shared ZIP directory")
+            source = schedule_source(project, source)
             if any(job["project"] == project_id and job["state"] != "removed" for job in self.store.records(db, "jobs")):
                 raise ValueError("This project already has a schedule; edit, resume or remove it")
             record = {"id": self.store.new_id(), "project": project_id, "project_revision": project_revision(project),
                       "interval": interval, "next_at": now(), "state": "enabled" if enabled else "paused", "failures": 0, "revision": 0}
+            if source == "github":
+                record["source"] = source
             return self.store.put(db, "jobs", record)
 
     def _stop_job(self, db, job: dict, state: str) -> None:
@@ -662,7 +740,11 @@ class Publishing:
                 raise ValueError("Removed schedules cannot be resumed")
             if action == "resume":
                 project = self.store.get(db, "projects", job["project"])
-                job["project_revision"] = project_revision(project)
+                schedule_source(project, job.get("source", "completed"))
+                revision = project_revision(project)
+                if revision != job["project_revision"]:
+                    job.pop("last_source", None)
+                job["project_revision"] = revision
                 job["failures"] = 0
                 job.pop("last_error", None)
                 job["next_at"] = now() + job["interval"]
@@ -670,12 +752,15 @@ class Publishing:
 
     def tick(self) -> None:
         """Called by the panel's existing scheduler owner, never an LLM task."""
+        from lib.publishing_preparation import queue_github_check
+
         with self.store.transaction() as db:
             pending_preparation = db.execute("""
                 SELECT 1 FROM records WHERE (kind='preparations'
                 AND json_extract(document,'$.state') IN ('queued', 'running')) OR (kind='runs'
-                AND json_extract(document,'$.itch_check.state') IN ('queued', 'running')) LIMIT 1
-                """).fetchone()
+                AND json_extract(document,'$.itch_check.state') IN ('queued', 'running')) OR (kind='archive_cleanup'
+                AND json_extract(document,'$.retry_at')<=?) LIMIT 1
+                """, (now(),)).fetchone()
             pending_recovery = db.execute("""
                 SELECT 1 FROM records WHERE kind='runs'
                 AND json_extract(document,'$.state') IN ('queued', 'running') LIMIT 1
@@ -687,11 +772,15 @@ class Publishing:
             for job in due:
                 job["next_at"] = now() + job["interval"]
                 self.store.put(db, "jobs", job)
+                if job.get("source") == "github" and queue_github_check(self, db, job):
+                    pending_preparation = True
         if pending_preparation:
             self._wake_idle_worker("preparation-worker.lock", queue="preparation")
         if pending_recovery:
             self._wake_idle_worker("worker.lock", queue="dispatch")
         for job in due:
+            if job.get("source") == "github":
+                continue
             try:
                 with self.store.transaction() as db:
                     current = self.store.get(db, "jobs", job["id"])

@@ -109,8 +109,13 @@ shell hook, public version label, or public description is accepted.
 
 ### Import a GitHub release
 
-Save the GitHub `owner/repo` and the platform's stable ZIP filename on the
-destination. Public releases work without a login. For a private repository,
+Save the GitHub `owner/repo` and the destination's exact archive filename or
+filename template. `{tag}` uses the whole tag (such as `v1.2.3`), and
+`{version}` removes one leading lowercase `v` (such as `1.2.3`). For example,
+`Game_{version}_linux-x64.tar.gz` selects `Game_1.2.3_linux-x64.tar.gz` from
+`v1.2.3`. Configure one destination per platform archive.
+
+Public releases work without a login. For a private repository,
 select **Use the VM’s GitHub login for this repository** and save a
 repository-scoped GitHub token with read access to Contents under **Git & credentials**.
 Install GitHub CLI with `--gh`. To seed the token during provisioning, first
@@ -126,19 +131,47 @@ publisher's setup command and use `builder-github` with those flags on the
 builder. Use separate tokens with access to the repositories each VM needs.
 See [GitHub access during setup](../agents/git-access.md#github).
 
-From the destination card, select **Import latest GitHub release** after a
-non-prerelease version is published. If that release lacks the exact saved
-filename, preparation reports the missing asset. Use **Import a specific tag**
-to select a published prerelease, an older tag, or a different asset. You can
-also use a specific tag on a destination without a saved filename.
+GitHub Actions should finish building and testing, attach the final archives to
+the release, and publish it once the uploads are complete. The publisher reads
+published GitHub Release assets. Standard Actions run artifacts are useful for
+passing files between CI jobs. Keep itch.io and Steam sessions on the publisher.
+
+Select **Import latest GitHub release** to use GitHub's designated latest stable
+release. **Track prereleases** follows the most recently published prerelease
+among the first 30 releases returned by GitHub. Drafts are excluded from both
+tracks. If the selected release lacks the configured archive, preparation reports
+that issue. Choose **Import a specific tag** for any published tag, including
+an older release or a different track. You can override the filename for that
+tag or supply it when the destination has no saved filename.
 
 The worker checks GitHub's asset size and SHA-256 before extracting the archive.
 The resolved tag becomes the build version and the asset identity is retained
-in history. Import supports
-single-volume ZIPs up to 2 GiB with stored or deflated files. Preserve executable
-permissions when packaging Linux builds. The archive layout becomes the build
-layout, so put the game files at the desired distribution root. After the
-import succeeds, review and approve it under **Prepared builds**.
+in history. Import supports single-volume ZIPs with stored or deflated files and
+gzip-compressed GNU/ustar archives with regular files and directories. The limit
+is 2 GiB compressed, with the normal [unpacked artifact limits](#state-limits-and-recovery).
+Preserve executable bits when packaging Linux builds. Put the game files at the
+distribution root or enable **Remove the outer archive folder** if the entire
+game is inside one directory. Review and approve the result under **Prepared builds**.
+
+#### Retain GitHub archives on an HDD or Samba share
+
+Enter a mounted filesystem path under **Archive storage mount**. The publishing
+account creates an owned, private `.basaltwater-github-archives` directory there.
+Use a dedicated writable share when mounting Samba. The [standalone setup](game-publishing.md#one-publishing-vm-with-github-actions)
+shows both options. With this field blank, the VM keeps the expanded snapshot on
+local storage. A mount change applies to new preparations. Previously prepared
+records keep their original storage location, and destination settings changes
+require a new preparation before upload.
+
+During upload the worker copies the compressed archive to its private SSD
+workspace, verifies its size and SHA-256, then checks the unpacked file manifest
+against the reviewed build. It can upload those bytes even if the GitHub asset
+has been replaced or removed. Restore the mount or original archive after a
+storage-related preflight failure, then approve again. If the archive is lost,
+remove the prepared build and import the release again. The worker cleans up
+removed or interrupted archives in the background and retries when the mount
+is available. Channel promotions can share a retained archive until the last
+prepared build using it is removed.
 
 ### Connect to an optional Gogs mirror
 
@@ -342,6 +375,7 @@ a success line for another app does not verify this upload.
 
 ```bash
 basaltw publish schedule game-linux --interval 60
+basaltw publish schedule game-web --source github --interval 30
 basaltw publish jobs --json
 basaltw publish job JOB_ID pause
 basaltw publish job JOB_ID resume
@@ -353,8 +387,14 @@ basaltw publish cancel RUN_ID
 
 The running panel polls every 15 seconds, independently of long agent prompts.
 Schedule intervals are 5–43,200 minutes. Each overdue job prepares the latest
-completed artifact once. An empty shared ZIP stream stays scheduled while it
-waits for the first handoff. Three consecutive preparation failures pause the job.
+completed artifact once. A GitHub schedule checks its selected track and skips
+the asset it already prepared. A new asset ID or checksum can prepare another
+build even if the tag is unchanged. Use a specific tag for a release that the
+schedule skipped between polls. Select a source when a project combines GitHub
+with completed builds. Polling every 30–60 minutes is a reasonable starting
+point when several public destinations share an anonymous GitHub API quota.
+An empty shared ZIP stream or GitHub release track keeps waiting for its first
+build. Three consecutive preparation failures pause the job.
 Resume accepts the current project configuration and schedules the next poll
 one full interval later. Existing schedules now prepare only. Queued uploads
 from earlier schedules are cancelled on upgrade. In-flight uploads retain
@@ -398,13 +438,13 @@ previous schedule revision. It does not resume a paused job or accept changed
 project settings; use **Resume** deliberately for those actions.
 
 **Remove schedule** / `job remove` stops polling and cancels only its queued
-uploads. It keeps a removed job record, prior run history, provider receipts,
+uploads from older versions when present. It keeps a removed job record, prior run history, provider receipts,
 retained snapshots and successful/uncertain duplicate-detection records. Only
 never-started queued dispatch reservations are released to permit safe retry.
 Running or uncertain uploads remain tracked and need their cancellation/reconciliation
 controls. Removed jobs cannot be edited or resumed; create a new schedule from
 the project if needed. Pause, edits and removal invalidate a poll still preparing
-a snapshot, so it cannot queue an upload after those controls return. Authentication
+a snapshot, so that poll cannot save a newly prepared build after those controls return. Authentication
 failure and local logout also cancel queued scheduled work without resurrecting
 removed jobs. Existing duplicate schedules from an older version are preserved;
 pause/remove extras explicitly.
@@ -490,6 +530,10 @@ that review's timing window and release gate. Steam uploads may stage approved
 notes before their public release; beta promotion rechecks approval immediately
 before dispatch, and the final default release review stays manual on Steamworks.
 Use **Attach reviewed release notes** to attach a review to a listed file.
+For GitHub imports, **Prepare bundled text for review** opens the archived text
+in **Writing & translations** and attaches it to the build. You can then record
+a human review there. This shortcut supports UTF-8 files totaling up to 64 KiB
+per build. The upload still requires its own approval.
 To declare another public text file and attach its review, use
 `publish artifact-text ARTIFACT_ID PATH DRAFT_ID`.
 Projects still own human review of other player-facing game content; filename
@@ -500,9 +544,9 @@ detection cannot prove a binary or image contains no writing.
 | Item | Location or limit |
 | --- | --- |
 | Operational records, approval authority and dispatch ledger | `~/.local/share/basaltwater/publishing/state.sqlite3`; private owner-only directory/files |
-| Prepared builds | At most 100 records. Directory exports and GitHub imports retain files in `~/.local/share/basaltwater/publishing/artifacts/`. |
-| GitHub import staging | Up to 2 GiB for the compressed download, plus the unpacked snapshot. Interrupted intake is shown in the panel and can be requested again. |
-| Shared ZIP staging | `~/.local/share/basaltwater/publishing/archive-work/`. Allow space for the ZIP and unpacked files during preparation and upload, plus Steam working files during upload. Workers reclaim interrupted staging when they next take its lease. |
+| Prepared builds | At most 100 records. Directory exports and default GitHub imports retain files in `~/.local/share/basaltwater/publishing/artifacts/`. A configured GitHub mount retains compressed archives. |
+| GitHub import staging | Up to 2 GiB for the compressed download, plus the unpacked build. Interrupted intake is shown in the panel and can be requested again. |
+| Mounted archive and shared ZIP staging | `~/.local/share/basaltwater/publishing/archive-work/`. Allow SSD space for the compressed and unpacked files during preparation and upload, plus Steam working files during upload. Preparation and upload can overlap. Workers reclaim interrupted staging when they next take its lease. |
 | Native itch.io credentials | `~/.config/itch/butler_creds` |
 | Managed SteamCMD installation and native state | `~/.local/share/basaltwater/steamcmd/` |
 | Optional Steam beta publisher key | `~/.local/share/basaltwater/publishing/steam-api.key` |

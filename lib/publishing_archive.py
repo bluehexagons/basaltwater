@@ -16,7 +16,7 @@ from zipfile import BadZipFile
 
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.publishing_artifacts import checked_directory
-from lib.publishing_github import MAX_ARCHIVE_BYTES, ReleaseImportError, asset_name, extract_zip
+from lib.publishing_github import MAX_ARCHIVE_BYTES, ReleaseImportError, asset_name, extract_release_archive, extract_zip
 from lib.publishing_store import private_directory
 from lib.release_management import validate_release_sha256_digest, validate_release_tag
 from lib.setup_directories import directory_fd
@@ -32,7 +32,7 @@ class ArchivePending(ReleaseImportError):
 
 
 def archive_backed(artifact: dict) -> bool:
-    return (artifact.get("source") or {}).get("kind") == "archive"
+    return bool(artifact.get("archive_storage")) or (artifact.get("source") or {}).get("kind") == "archive"
 
 
 def _archive_name(name: str) -> str:
@@ -228,3 +228,53 @@ def unpack_archive(source: dict, workspace: Path):
         yield payload
     finally:
         shutil.rmtree(workspace)
+
+
+@contextmanager
+def unpack_retained_release(storage: dict, source: dict, workspace: Path):
+    from lib.publishing_release_storage import open_release_archive
+
+    clear_workspace(workspace)
+    private_directory(workspace)
+    try:
+        archive = workspace / "build.archive"
+        payload = private_directory(workspace / "payload")
+        sha = hashlib.sha256()
+        count = 0
+        with open_release_archive(storage) as retained, archive.open("xb") as copy:
+            while chunk := retained.read(1024 * 1024):
+                count += len(chunk)
+                if count > source["size"]:
+                    break
+                sha.update(chunk)
+                copy.write(chunk)
+        if count != source["size"] or sha.hexdigest() != source["sha256"]:
+            raise ReleaseImportError("The retained GitHub archive no longer matches the reviewed size and SHA-256.")
+        extract_release_archive(archive, payload, source["asset"])
+        archive.unlink()
+        if storage.get("unwrap"):
+            unwrap_release(payload)
+        yield payload
+    except FileNotFoundError:
+        raise ReleaseImportError("The retained GitHub archive is missing. Restore it or remove and prepare the build again.") from None
+    except (BadZipFile, EOFError, NotImplementedError):
+        raise ReleaseImportError("The retained GitHub archive could not be unpacked.") from None
+    finally:
+        shutil.rmtree(workspace)
+
+
+def unwrap_release(payload: Path) -> None:
+    children = list(payload.iterdir())
+    if len(children) != 1 or not children[0].is_dir():
+        raise ReleaseImportError("Expected a single top-level directory in the release archive.")
+    wrapper = children[0]
+    names = {child.name for child in wrapper.iterdir()}
+    index = 0
+    temporary = payload / ".basaltwater-unwrapped"
+    while temporary.name in names or temporary == wrapper:
+        index += 1
+        temporary = payload / f".basaltwater-unwrapped-{index}"
+    wrapper.rename(temporary)
+    for child in temporary.iterdir():
+        child.rename(payload / child.name)
+    temporary.rmdir()

@@ -1,10 +1,10 @@
 # Publishing games from a VM
 
 Use **Publishing** in the Basaltwater HTTPS panel to sign in to itch.io and
-Steam, prepare builds, approve uploads, and track provider BuildIDs. Use one VM
-for development and publishing, two VMs to build and publish separately, or
-three VMs to give shared storage its own host. GitHub can supply both the
-builder's source checkout and the publisher's release ZIPs.
+Steam, prepare builds, approve uploads, and track provider BuildIDs. If GitHub
+Actions already packages your game, a single publishing VM can fetch the release
+archives. You can also develop and publish on one VM, use a separate builder,
+or give shared storage its own host.
 
 ## Install and authenticate
 
@@ -15,6 +15,54 @@ Use `--key PATH` if you need a specific SSH identity for the guests.
 Add `--dry-run` to preview each setup without creating the guest or entering
 the panel password. The bare `--web-panel-password` flag prompts privately
 when you run setup for real.
+
+### One publishing VM with GitHub Actions
+
+Use this setup when your workflow tests the game and attaches the packaged
+builds to a GitHub Release. The VM needs outbound HTTPS to GitHub and your
+storefronts. GitHub Actions packages the build and the VM handles preparation,
+storefront sign-in, and human approval. Local build tools, a builder VM, and
+Gogs are optional.
+
+```bash
+basaltw setup server_lite 192.168.20.43/24 publisher \
+  --provision-on pve1 --base debian-13 \
+  --name game-publisher --hostname game-publisher \
+  --cores 2 --memory 1.5G \
+  --storage root local-lvm 32G --disk-ssd root \
+  --swap-file burst /swapfile 2G \
+  --access-source 192.168.20.10/32 192.168.20.12/32 \
+  --publishing-tool butler --publishing-tool steamcmd \
+  --web-panel --ssl --web-panel-password
+```
+
+Use the SSD alone for small builds. Add `--gh` for private repositories and
+set up GitHub access as described in [Import a GitHub release](#import-a-github-release).
+Keep the publishing ledger, provider logins, swap, and temporary upload files
+on the SSD. For more archive capacity, choose one of these options.
+
+- **Attached HDD.** Add `--storage release-data bulk-lvm 256G` and
+  `--storage-mount release-data /srv/release-data ext4 empty` to setup. For
+  this dedicated new filesystem, make its mounted root writable by `publisher`.
+
+  ```bash
+  basaltw ssh 192.168.20.43 --username root -- \
+    sh -ec 'cd /srv/release-data
+      mountpoint -q .
+      chown publisher:publisher .
+      chmod 0700 .'
+  ```
+
+  In the destination's GitHub settings, set **Archive storage mount** to
+  `/srv/release-data`.
+- **Samba share.** Use a dedicated share and account with write access. Save
+  the password with `basaltw credentials set publisher-archives --service smb --destination //192.168.20.44/release_archives`.
+  Add `--mount-smb /mnt/release-archives 192.168.20.44 publisher-archives release_archives /`
+  to setup and set **Archive storage mount** to `/mnt/release-archives`.
+
+Basaltwater downloads and retains compressed archives on the selected mount
+and uses SSD workspace to verify and unpack them. Size the SSD for the largest
+unpacked build plus its compressed archive and any Steam upload cache.
 
 ### One VM for development and publishing
 
@@ -297,21 +345,32 @@ versioned ZIPs on the share for later approval and retries. See the
 
 ### Import a GitHub release
 
-Save the `owner/repo` and **Default ZIP asset name** in the destination settings.
-Select **Import latest GitHub release** to prepare that asset from GitHub's
-latest published, non-prerelease version. Use **Import a specific tag** for
-older releases, prereleases, or a different asset filename. For a private
-repository, install `--gh`, save GitHub access under **Git & credentials** or
-during setup, and enable **Use the VM’s GitHub login for this repository**.
-Review the resulting version under **Prepared builds** before approving the
-upload. See the [GitHub import requirements](game-publishing-operations.md#import-a-github-release).
+1. Under **Projects**, add a destination for each platform archive you want to
+   publish. For A Simple Snake Game on itch.io, use the `web` channel of your
+   itch.io project, GitHub repository `bluehexagons/snake2d`, and **Release asset
+   filename** `snake-web.zip`.
+2. Create the tag or start the release workflow in GitHub as usual. Wait for
+   GitHub Actions to attach the ZIP or tarball to the published release. Use
+   **Import latest GitHub release** for the stable track, or enable **Track
+   prereleases** to follow that track. **Import a specific tag** lets you select
+   any published tag and optionally override the archive filename.
+3. Review the version and archive under **Prepared builds**, then approve the
+   upload. For the first itch.io web upload, configure the uploaded file as
+   playable in the browser in the itch.io project editor.
+
+For private repositories, install `--gh`, save GitHub access under **Git &
+credentials** or during setup, and enable **Use the VM’s GitHub login for this
+repository**. For versioned filenames and archives with an outer directory,
+see the [GitHub import requirements](game-publishing-operations.md#import-a-github-release).
 
 <a id="unattended-uploads-and-promotion"></a>
 
 ## Preparation schedules and manual publishing
 
-1. In **Projects**, prepare the chosen source. Set up **Schedule build preparation**
-   if you want Basaltwater to check for a new local export or shared ZIP regularly.
+1. In **Projects**, prepare the chosen source. Use **Schedule build preparation**
+   to check regularly for a GitHub release, local export, or shared ZIP. A
+   GitHub schedule skips an unchanged asset; the schedule card shows the last
+   check, prepared version, and any issue to resolve.
 2. In **Prepared builds**, open the build and verify the version, checksum and
    destination. Attach any required release-note review, check the approval box,
    then choose **Publish to itch.io** or **Upload to Steam**.
@@ -337,7 +396,7 @@ notes](game-publishing-operations.md#write-translate-review-and-publish-posts).
 ## State, limits and recovery
 
 Keep the VM's publishing ledger and provider state on its local SSD. Back up
-the publisher's SSD for history and the HDD holding retained build ZIPs. If you
-run Gogs, use a consistent backup for SQLite,
+the publisher's SSD for history and any HDD or share holding retained archives.
+If you run Gogs, use a consistent backup for SQLite,
 repositories, and LFS. See [publishing limits and recovery](game-publishing-operations.md#state-limits-and-recovery)
 and [Gogs maintenance](../services/gogs-maintenance.md).

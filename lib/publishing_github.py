@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import datetime
 import hashlib
 import http.client
 import os
@@ -11,6 +12,7 @@ import shutil
 import stat
 import struct
 import subprocess
+import tarfile
 import time
 from urllib.parse import quote, urlsplit
 import zipfile
@@ -26,16 +28,35 @@ MAX_ARCHIVE_BYTES = 2 * 1024 ** 3
 MAX_METADATA_BYTES = 8 * 1024 ** 2
 API_HOST = "api.github.com"
 DOWNLOAD_HOSTS = {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+PUBLISHED_RELEASES = "/releases?per_page=30"
 
 
 class ReleaseImportError(ValueError):
     """A fixed diagnostic suitable for the publishing panel."""
 
 
+class ReleasePending(ReleaseImportError):
+    """The requested release track is visible but has no published build yet."""
+
+
 def asset_name(value: str) -> str:
     safe_text(value, limit=160)
     if "/" in value or "\\" in value or not value.lower().endswith(".zip"):
         raise ReleaseImportError("Choose the exact name of a .zip release asset.")
+    return value
+
+
+def release_asset_name(value: str) -> str:
+    safe_text(value, limit=160)
+    if any(char in value for char in "/\\:") or not value.lower().endswith((".zip", ".tar.gz")):
+        raise ReleaseImportError("Choose a .zip or .tar.gz GitHub release asset.")
+    return value
+
+
+def release_asset_pattern(value: str) -> str:
+    value = release_asset_name(value)
+    if any(char in value.replace("{tag}", "").replace("{version}", "") for char in "{}*?[]"):
+        raise ReleaseImportError("Use a filename with optional {tag} or {version} placeholders.")
     return value
 
 
@@ -76,7 +97,9 @@ def _response(path: str, accept: str, token: str, *, download: bool = False):
                 url = response.getheader("Location", "")
                 continue
             if response.status == 404 and path.endswith("/releases/latest"):
-                raise ReleaseImportError("No latest published release is available. Check repository access or select a specific tag.")
+                raise ReleasePending("Waiting for a published GitHub release. You can also import a specific tag.")
+            if response.status == 429 or (response.status == 403 and response.getheader("X-RateLimit-Remaining") == "0"):
+                raise ReleaseImportError("GitHub rate limited the release check. Try again later or increase the preparation interval.")
             if response.status != 200:
                 raise ReleaseImportError("GitHub could not serve this release asset. Check the tag, asset and repository access.")
             yield response
@@ -86,47 +109,108 @@ def _response(path: str, accept: str, token: str, *, download: bool = False):
     raise ReleaseImportError("GitHub returned too many download redirects.")
 
 
-def download_release(home: Path, repository: str, tag: str, name: str, output: Path, *, private: bool) -> dict:
-    token = _github_token(home) if private else ""
-    endpoint = "/repos/" + repository + "/releases"
-    selector = "/tags/" + quote(tag, safe="") if tag else "/latest"
-    with _response(endpoint + selector, "application/vnd.github+json", token) as response:
+def _metadata(path: str, token: str):
+    with _response(path, "application/vnd.github+json", token) as response:
         data = response.read(MAX_METADATA_BYTES + 1)
     if len(data) > MAX_METADATA_BYTES:
         raise ReleaseImportError("GitHub release metadata exceeds the size limit.")
-    release = parse_json(data)
+    return parse_json(data)
+
+
+def resolve_release(home: Path, repository: str, tag: str, name: str, *, private: bool,
+                    prerelease: bool = False, pattern: bool = False) -> tuple[dict, str]:
+    token = _github_token(home) if private else ""
+    base = "/repos/" + repository
+    if prerelease and not tag:
+        releases = _metadata(base + PUBLISHED_RELEASES, token)
+        if not isinstance(releases, list):
+            raise ReleaseImportError("GitHub returned invalid release metadata.")
+        candidates = []
+        for item in releases:
+            if isinstance(item, dict) and item.get("draft") is False and item.get("prerelease") is True:
+                try:
+                    published_at = datetime.fromisoformat(item["published_at"].replace("Z", "+00:00"))
+                    if published_at.tzinfo is None:
+                        raise ValueError
+                except (KeyError, AttributeError, ValueError):
+                    raise ReleaseImportError("GitHub returned an invalid release publication time.") from None
+                candidates.append((published_at, item))
+        if not candidates:
+            raise ReleasePending("Waiting for a published GitHub prerelease.")
+        release = max(candidates, key=lambda candidate: candidate[0])[1]
+    else:
+        selector = "/tags/" + quote(tag, safe="") if tag else "/latest"
+        try:
+            release = _metadata(base + "/releases" + selector, token)
+        except ReleasePending:
+            # GitHub also returns 404 for private or missing repositories.
+            # Only a readable repository should enter the waiting state.
+            _metadata(base + "/releases?per_page=1", token)
+            raise
     if (not isinstance(release, dict) or release.get("draft") is not False
-            or (release.get("tag_name") != tag if tag else release.get("prerelease") is not False)
+            or (release.get("tag_name") != tag if tag else release.get("prerelease") is not prerelease)
             or not isinstance(release.get("assets"), list)):
         raise ReleaseImportError("Choose an asset from a published GitHub release.")
     try:
         published_tag = validate_release_tag(release.get("tag_name"))
     except ValueError:
         raise ReleaseImportError("The GitHub release tag is unsupported. Select another release.") from None
+    if pattern:
+        name = name.replace("{tag}", published_tag).replace("{version}", published_tag.removeprefix("v"))
+    name = release_asset_name(name)
     matches = [item for item in release["assets"] if isinstance(item, dict) and item.get("name") == name]
     if len(matches) != 1 or matches[0].get("state") != "uploaded":
-        raise ReleaseImportError("The named ZIP asset was not found in this release.")
+        raise ReleaseImportError("The configured archive was not found in this release.")
     asset = matches[0]
     asset_id, size = asset.get("id"), asset.get("size")
     if type(asset_id) is not int or asset_id <= 0 or type(size) is not int or not 0 < size <= MAX_ARCHIVE_BYTES:
-        raise ReleaseImportError("The GitHub asset must be a ZIP of at most 2 GiB.")
+        raise ReleaseImportError("The GitHub release archive must be at most 2 GiB.")
     try:
         expected = validate_release_sha256_digest(asset.get("digest"))
     except ValueError:
         raise ReleaseImportError("This GitHub asset needs a published SHA-256 digest.") from None
+    return ({"kind": "github", "repository": repository, "tag": published_tag, "asset": name,
+             "asset_id": asset_id, "sha256": expected, "size": size}, token)
+
+
+def download_release(metadata: dict, token: str, output: Path) -> None:
+    endpoint = f"/repos/{metadata['repository']}/releases/assets/{metadata['asset_id']}"
+    size = metadata["size"]
     sha = hashlib.sha256()
     count = 0
     deadline = time.monotonic() + 1800
-    with _response(endpoint + f"/assets/{asset_id}", "application/octet-stream", token, download=True) as response, output.open("xb") as archive:
+    with _response(endpoint, "application/octet-stream", token, download=True) as response, \
+            os.fdopen(os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as archive:
         while chunk := response.read1(1024 * 1024):
             count += len(chunk)
             if count > size or time.monotonic() > deadline:
                 raise ReleaseImportError("The GitHub download exceeded its declared size or time limit.")
             archive.write(chunk)
             sha.update(chunk)
-    if count != size or sha.hexdigest() != expected:
+        archive.flush()
+        os.fsync(archive.fileno())
+    if count != size or sha.hexdigest() != metadata["sha256"]:
         raise ReleaseImportError("The downloaded GitHub asset did not match its declared size and SHA-256.")
-    return {"kind": "github", "repository": repository, "tag": published_tag, "asset": name, "asset_id": asset_id, "sha256": expected}
+
+
+def _archive_path(name: str, seen: set[str]) -> str:
+    path = relative_path(name)
+    if (path != name or "\\" in name or path in seen or len(path.encode()) > 1024
+            or any(part.endswith((" ", ".")) or ":" in part for part in path.split("/"))):
+        raise ReleaseImportError("The archive contains duplicate or invalid paths.")
+    for part in path.split("/"):
+        validate_artifact_name(part)
+    seen.add(path)
+    return path
+
+
+def _extract_file(source, output: Path, mode: int) -> None:
+    output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with output.open("xb") as target:
+        shutil.copyfileobj(source, target, length=1024 * 1024)
+        target.flush()
+        os.fchmod(target.fileno(), 0o700 if mode & 0o111 else 0o600)
+        os.fsync(target.fileno())
 
 
 def extract_zip(archive: Path, destination: Path) -> None:
@@ -149,14 +233,7 @@ def extract_zip(archive: Path, destination: Path) -> None:
             for info in zipped.infolist():
                 if len(seen) >= MAX_FILES:
                     raise ReleaseImportError("The ZIP exceeds the file limit.")
-                name = info.orig_filename.removesuffix("/")
-                path = relative_path(name)
-                if (path != name or "\\" in name or path in seen or len(path.encode()) > 1024
-                        or any(part.endswith((" ", ".")) or ":" in part for part in path.split("/"))):
-                    raise ReleaseImportError("The ZIP contains duplicate or invalid paths.")
-                for part in path.split("/"):
-                    validate_artifact_name(part)
-                seen.add(path)
+                path = _archive_path(info.orig_filename.removesuffix("/"), seen)
                 mode = info.external_attr >> 16
                 expected_type = stat.S_IFDIR if info.is_dir() else stat.S_IFREG
                 if stat.S_IFMT(mode) not in {0, expected_type} or info.flag_bits & 1:
@@ -170,12 +247,56 @@ def extract_zip(archive: Path, destination: Path) -> None:
                 if info.is_dir():
                     output.mkdir(mode=0o700, parents=True, exist_ok=True)
                 else:
-                    output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                     try:
-                        with zipped.open(info) as source, output.open("xb") as target:
-                            shutil.copyfileobj(source, target, length=1024 * 1024)
-                            target.flush()
-                            os.fchmod(target.fileno(), 0o700 if mode & 0o111 else 0o600)
-                            os.fsync(target.fileno())
+                        with zipped.open(info) as source:
+                            _extract_file(source, output, mode)
                     except zlib.error:
                         raise ReleaseImportError("The ZIP contains invalid compressed data.") from None
+
+
+class _ReleaseTarInfo(tarfile.TarInfo):
+    def _proc_member(self, archive):
+        # tarfile parses extension payloads before returning a member. Keep
+        # allocations bounded and exclude sparse/PAX metadata and links.
+        if self.type == tarfile.GNUTYPE_LONGNAME:
+            if not 0 < self.size <= 1025 or getattr(archive, "reading_long_name", False):
+                raise ReleaseImportError("Invalid GNU tar long name.")
+            archive.reading_long_name = True
+            try:
+                return super()._proc_member(archive)
+            finally:
+                archive.reading_long_name = False
+        if self.type not in {tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE}:
+            raise ReleaseImportError("Use a GNU or ustar archive with regular files and directories.")
+        if self.size < 0 or (self.isdir() and self.size):
+            raise ReleaseImportError("Invalid tar member size.")
+        return super()._proc_member(archive)
+
+
+def extract_release_archive(archive: Path, destination: Path, name: str) -> None:
+    if name.lower().endswith(".zip"):
+        extract_zip(archive, destination)
+        return
+    seen: set[str] = set()
+    has_root = False
+    total = 0
+    try:
+        with tarfile.open(archive, "r|gz", tarinfo=_ReleaseTarInfo) as packed:
+            for member in packed:
+                if len(seen) >= MAX_FILES:
+                    raise ReleaseImportError("The tar archive exceeds the file limit.")
+                if member.isdir() and member.name.rstrip("/") == "." and not has_root:
+                    has_root = True
+                    continue
+                path = _archive_path(member.name.removeprefix("./").removesuffix("/"), seen)
+                total += member.size
+                if total > MAX_BYTES:
+                    raise ReleaseImportError("The unpacked tar archive exceeds the artifact size limit.")
+                output = destination / path
+                if member.isdir():
+                    output.mkdir(mode=0o700, parents=True, exist_ok=True)
+                else:
+                    with packed.extractfile(member) as source:
+                        _extract_file(source, output, member.mode)
+    except (tarfile.TarError, EOFError, zlib.error):
+        raise ReleaseImportError("The GitHub tar archive could not be unpacked.") from None

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import hashlib
 from io import BytesIO
 import json
 import re
@@ -316,6 +318,70 @@ class PublishingPanelTests(unittest.TestCase):
             start.assert_called_once_with(queue="preparation")
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
         self.assertIn("example/game / Latest release / web.zip", page)
+        self.assertEqual(self.publisher.status()["runs"], [])
+
+    def test_publishing_only_panel_saves_github_schedule_and_archive_options(self):
+        csrf = self.state.csrf_token
+        with patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"butler"}))):
+            destination = self.handler("/actions/publishing/project", {"csrf": csrf, "id": "web", "provider": "butler",
+                "target": "owner/game:web", "record": "build.json", "archive_root": str(self.home / "shared"),
+                "github_repository": "example/game", "github_asset": "web-{tag}.zip", "github_prerelease": "yes",
+                "github_unwrap": "yes", "github_storage": str(self.home / "mount")})
+            destination.do_POST()
+            self.assertEqual(destination.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+            page = view.render_publishing(self.state, panel._PAGE_STYLE)
+            for label in ("Import latest GitHub prerelease", 'name="source"', 'value="web-{tag}.zip"', str(self.home / "mount")):
+                self.assertIn(label, page)
+            handler = self.handler("/actions/publishing/schedule", {"csrf": csrf, "project": "web", "interval": "30", "source": "github"})
+            handler.do_POST()
+            self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+            page = view.render_publishing(self.state, panel._PAGE_STYLE)
+            self.assertIn(">GitHub prereleases<", page)
+        status = self.publisher.status()
+        self.assertEqual(status["jobs"][0]["source"], "github")
+        self.assertTrue(next(project for project in status["projects"] if project["id"] == "web")["github_unwrap"])
+        self.assertEqual(status["runs"], [])
+
+    def test_github_bundle_notes_are_reviewed_from_the_artifact_without_retyping(self):
+        self.publisher.save_project("web", "", "butler", "owner/game:web", github_repository="example/game", github_asset="game.zip")
+        body = "# Changes\r\n<exact text>\r\n"
+        output = BytesIO()
+        with ZipFile(output, "w") as archive:
+            archive.writestr("index.html", "Game")
+            archive.writestr("changelog.md", body)
+        payload = output.getvalue()
+        response = {"tag_name": "v1", "draft": False, "prerelease": False, "assets": [
+            {"name": "game.zip", "state": "uploaded", "id": 1, "size": len(payload),
+             "digest": "sha256:" + hashlib.sha256(payload).hexdigest()}]}
+        request = self.handler("/actions/publishing/prepare", {"csrf": self.state.csrf_token, "project": "web", "latest": "yes"})
+        with patch.object(self.state.publishing, "start_worker"):
+            request.do_POST()
+        @contextmanager
+        def fetch(path, accept, token, *, download=False):
+            yield BytesIO(payload if download else json.dumps(response).encode())
+
+        with patch("lib.publishing_github._response", side_effect=fetch):
+            work_preparations(self.publisher)
+        artifact, = self.publisher.status()["artifacts"]
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Prepare bundled text for review", page)
+        self.assertNotIn('action="/actions/publishing/upload', page)
+        for _ in range(2):
+            handler = self.handler("/actions/publishing/artifact-draft", {"csrf": self.state.csrf_token,
+                "artifact": artifact["id"], "path": "changelog.md"})
+            handler.do_POST()
+            self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+        draft, = self.publisher.status()["drafts"]
+        self.assertEqual(draft["body"], body)
+        self.assertNotIn('action="/actions/publishing/upload', view.render_publishing(self.state, panel._PAGE_STYLE))
+        handler = self.handler("/actions/publishing/review", {"csrf": self.state.csrf_token, "draft": draft["id"],
+            "hash": draft["hash"], "decision": "approve"})
+        handler.do_POST()
+        self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("&lt;exact text&gt;", page)
+        self.assertIn('action="/actions/publishing/upload', page)
+        self.assertNotIn("Begin storefront editor handoff", page)
         self.assertEqual(self.publisher.status()["runs"], [])
 
     def test_history_checks_exact_itch_receipt_and_shows_pending_and_observed_status(self):

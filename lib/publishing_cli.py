@@ -41,9 +41,12 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     sources = command.add_mutually_exclusive_group()
     sources.add_argument("--build-root", default="", help="Completed export directory or mounted builder share")
     sources.add_argument("--archive-root", default="", help="Directory with completed ZIPs and publishing-archive.json")
-    command.add_argument("--github-repository", default="", help="GitHub OWNER/REPO used for release ZIP imports")
-    command.add_argument("--github-asset", default="", help="Default ZIP filename from a GitHub release")
+    command.add_argument("--github-repository", default="", help="GitHub OWNER/REPO used for release archives")
+    command.add_argument("--github-asset", default="", help="ZIP or tar.gz filename with optional {tag} or {version}")
     command.add_argument("--github-private", action="store_true", help="Use the VM account's GitHub CLI credentials")
+    command.add_argument("--github-prerelease", action="store_true", help="Track published GitHub prereleases")
+    command.add_argument("--github-unwrap", action="store_true", help="Remove the single outer archive directory")
+    command.add_argument("--github-storage", default="", metavar="MOUNT", help="Retain compressed GitHub archives on a writable HDD or SMB mount")
     command = commands.add_parser("complete", help="Atomically declare a completed build")
     command.add_argument("repository")
     command.add_argument("path")
@@ -71,8 +74,8 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("project")
     releases = command.add_mutually_exclusive_group()
     releases.add_argument("--tag", default="", help="Queue an import of a specific GitHub release tag")
-    releases.add_argument("--latest", action="store_true", help="Queue the latest GitHub release using the saved ZIP filename")
-    command.add_argument("--asset", default="", help="Override the saved ZIP filename for --tag")
+    releases.add_argument("--latest", action="store_true", help="Queue the latest GitHub release on the saved track")
+    command.add_argument("--asset", default="", help="Override the saved archive filename for --tag")
     command = commands.add_parser("upload")
     command.add_argument("artifact")
     command.add_argument("--wait", action="store_true")
@@ -83,6 +86,7 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command = commands.add_parser("schedule", help="Prepare completed builds for manual publication")
     command.add_argument("project")
     command.add_argument("--interval", type=int, default=60, help="Polling minutes; the running panel owns schedules")
+    command.add_argument("--source", choices=("github", "completed"), default="", help="Choose GitHub or the completed local/shared build")
     command = commands.add_parser("job")
     command.add_argument("id")
     command.add_argument("action", choices=("pause", "resume", "remove", "edit"))
@@ -151,7 +155,8 @@ def run_publishing_command(args: argparse.Namespace) -> int:
                                             depot=args.depot, username=args.username, record=args.record, hidden=args.hidden,
                                             build_root=args.build_root, github_repository=args.github_repository,
                                             github_private=args.github_private, github_asset=args.github_asset,
-                                            archive_root=args.archive_root)
+                                            archive_root=args.archive_root, github_prerelease=args.github_prerelease,
+                                            github_unwrap=args.github_unwrap, github_storage=args.github_storage)
         elif name == "complete":
             result = complete_record(args.repository, args.path, args.build_id, args.record)
         elif name == "archive-complete":
@@ -211,7 +216,7 @@ def run_publishing_command(args: argparse.Namespace) -> int:
         elif name == "worker":
             work(publisher)
         elif name == "schedule":
-            result = publisher.schedule(args.project, args.interval)
+            result = publisher.schedule(args.project, args.interval, source=args.source)
         elif name == "job":
             if args.action == "edit":
                 if args.interval is None:
