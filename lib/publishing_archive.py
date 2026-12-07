@@ -232,7 +232,7 @@ def unpack_archive(source: dict, workspace: Path):
 
 @contextmanager
 def unpack_retained_release(storage: dict, source: dict, workspace: Path):
-    from lib.publishing_release_storage import open_release_archive
+    from lib.publishing_release_storage import RetainedArchiveError, open_release_archive
 
     clear_workspace(workspace)
     private_directory(workspace)
@@ -249,14 +249,12 @@ def unpack_retained_release(storage: dict, source: dict, workspace: Path):
                 sha.update(chunk)
                 copy.write(chunk)
         if count != source["size"] or sha.hexdigest() != source["sha256"]:
-            raise ReleaseImportError("The retained GitHub archive no longer matches the reviewed size and SHA-256.")
+            raise RetainedArchiveError("The retained GitHub archive no longer matches the reviewed SHA-256. Restore it from GitHub or prepare a new build.")
         extract_release_archive(archive, payload, source["asset"])
         archive.unlink()
         if storage.get("unwrap"):
             unwrap_release(payload)
         yield payload
-    except FileNotFoundError:
-        raise ReleaseImportError("The retained GitHub archive is missing. Restore it or remove and prepare the build again.") from None
     except (BadZipFile, EOFError, NotImplementedError):
         raise ReleaseImportError("The retained GitHub archive could not be unpacked.") from None
     finally:

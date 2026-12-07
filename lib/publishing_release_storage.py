@@ -13,6 +13,10 @@ from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
 
 
+class RetainedArchiveError(ReleaseImportError):
+    """The saved mount is readable but the reviewed archive needs restoration."""
+
+
 def release_mount(value: str) -> str:
     validate_filesystem_path(value)
     path = Path(value)
@@ -40,7 +44,7 @@ def release_storage(mount: str, *, create: bool = False, missing_ok: bool = Fals
                 fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=root_fd)
             except FileNotFoundError:
                 if not missing_ok:
-                    raise
+                    raise RetainedArchiveError("The retained GitHub archive directory is missing. Restore the build from GitHub.") from None
                 fd = None
     except OSError:
         raise ReleaseImportError("GitHub archive storage is unavailable. Check the mount and its private archive directory.") from None
@@ -64,13 +68,14 @@ def remove_release_archive(storage: dict) -> None:
     with release_storage(storage["mount"], missing_ok=True) as (root, fd):
         if root is None:
             return
-        for partial in (False, True):
+        for partial in ((True,) if storage.get("partial_only") else (False, True)):
             (root / retained_name(storage["id"], partial=partial)).unlink(missing_ok=True)
         os.fsync(fd)
 
 
 def queue_archive_cleanup(store: PublishingStore, db, storage: dict) -> None:
-    store.put(db, "archive_cleanup", {"id": storage["id"], "mount": storage["mount"], "retry_at": now()})
+    store.put(db, "archive_cleanup", {"id": storage["id"], "mount": storage["mount"], "retry_at": now(),
+                                     "partial_only": bool(storage.get("partial_only"))})
 
 
 def clean_release_archives(store: PublishingStore) -> None:
@@ -92,7 +97,10 @@ def clean_release_archives(store: PublishingStore) -> None:
 @contextmanager
 def open_release_archive(storage: dict):
     with release_storage(storage["mount"]) as (_, fd):
-        file_fd = os.open(retained_name(storage["id"]), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        try:
+            file_fd = os.open(retained_name(storage["id"]), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        except FileNotFoundError:
+            raise RetainedArchiveError("The retained GitHub archive is missing. Restore it from GitHub or prepare a new build.") from None
         with os.fdopen(file_fd, "rb") as archive:
             info = os.fstat(file_fd)
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid()

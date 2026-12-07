@@ -232,6 +232,8 @@ class PublishingAuth:
             with self.publishing.store.transaction() as db:
                 self.publishing.store.put(db, "accounts", {"id": service, "state": "needs-login", "observed_at": now()})
                 for job in self.publishing.store.records(db, "jobs"):
+                    if job.get("source") == "github":
+                        continue
                     project = self.publishing.store.get(db, "projects", job["project"])
                     if project["provider"] == service:
                         self.publishing._stop_job(db, job, "paused")

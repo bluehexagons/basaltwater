@@ -166,12 +166,15 @@ require a new preparation before upload.
 During upload the worker copies the compressed archive to its private SSD
 workspace, verifies its size and SHA-256, then checks the unpacked file manifest
 against the reviewed build. It can upload those bytes even if the GitHub asset
-has been replaced or removed. Restore the mount or original archive after a
-storage-related preflight failure, then approve again. If the archive is lost,
-remove the prepared build and import the release again. The worker cleans up
-removed or interrupted archives in the background and retries when the mount
-is available. Channel promotions can share a retained archive until the last
-prepared build using it is removed.
+has been replaced or removed. For a missing or changed archive, choose
+**Restore reviewed archive from GitHub** on the prepared build. Basaltwater
+fetches the original asset ID and checks its size and SHA-256 before replacing
+the retained archive. If GitHub no longer has those bytes, restore them from
+backup or import the replacement as a new build. Approve a new upload after
+restoring. For an unavailable mount, bring it back before retrying. The worker
+cleans up removed or interrupted archives in the background and retries when the
+mount is available. Channel promotions can share a retained archive until the
+last prepared build using it is removed.
 
 ### Connect to an optional Gogs mirror
 
@@ -394,7 +397,10 @@ schedule skipped between polls. Select a source when a project combines GitHub
 with completed builds. Polling every 30–60 minutes is a reasonable starting
 point when several public destinations share an anonymous GitHub API quota.
 An empty shared ZIP stream or GitHub release track keeps waiting for its first
-build. Three consecutive preparation failures pause the job.
+build. GitHub rate limits and temporary network or service failures delay the
+next check automatically. The schedule shows the reason and the next check
+time. GitHub checks continue while the storefront is signed out. Three
+consecutive configuration or preparation failures pause the job.
 Resume accepts the current project configuration and schedules the next poll
 one full interval later. Existing schedules now prepare only. Queued uploads
 from earlier schedules are cancelled on upgrade. In-flight uploads retain
@@ -444,10 +450,9 @@ never-started queued dispatch reservations are released to permit safe retry.
 Running or uncertain uploads remain tracked and need their cancellation/reconciliation
 controls. Removed jobs cannot be edited or resumed; create a new schedule from
 the project if needed. Pause, edits and removal invalidate a poll still preparing
-a snapshot, so that poll cannot save a newly prepared build after those controls return. Authentication
-failure and local logout also cancel queued scheduled work without resurrecting
-removed jobs. Existing duplicate schedules from an older version are preserved;
-pause/remove extras explicitly.
+a snapshot. Authentication failure and local logout also cancel legacy queued
+scheduled uploads. If you have duplicate schedules from an older version, use
+the panel to pause or remove the extras.
 
 For itch.io promotion, configure another channel of the same game and choose
 **Prepare for another channel** under **Other build actions**. Approve the new
@@ -554,7 +559,7 @@ detection cannot prove a binary or image contains no writing.
 | Native upload limits | Six hours, 16 MiB total stream, 64 KiB parser tail; raw output is discarded |
 | Writing | Title 200 characters, body 64 KiB UTF-8; panel agent prompts 4,000 bytes |
 | Publishing form transport | 256 KiB to accommodate percent-encoded UTF-8 drafts; text limits remain unchanged |
-| Panel/CLI status | Up to 200 selected records per kind, prioritizing enabled/paused jobs and actionable runs/drafts/releases; includes referenced projects and translation sources; panel displays 40 drafts |
+| Panel/CLI status | Up to 200 recent records per kind, prioritizing enabled/paused jobs and actionable runs/drafts/releases. Referenced projects, translation sources, and attached reviews are also retained in the view. The panel displays 40 recent drafts plus any older reviews linked to retained builds. |
 
 Remove unused prepared builds through the panel or `publish remove-artifact ARTIFACT_ID`.
 Active, ambiguous and release-linked artifacts cannot be removed. History,

@@ -22,6 +22,7 @@ from lib.publishing_auth import credential_paths, environment, executable
 from lib.publishing_github import ReleaseImportError
 from lib.publishing_itch import assigned_build_id
 from lib.publishing_preparation import allow_separate_preparation_worker, work_preparations
+from lib.publishing_release_storage import RetainedArchiveError
 from lib.publishing_store import digest, file_lock, now, private_directory
 
 
@@ -200,6 +201,7 @@ def _dispatch(publishing: Publishing) -> None:
                     service = saved["project_config"]["provider"]
                     with file_lock(root / (service + ".lock")) as lease_fd, ExitStack() as workspace:
                         snapshot_ok = False
+                        needs_restore = False
                         payload = None
                         source_failure = "Could not stage the retained archive. Check its mount, permissions and VM free space."
                         if saved["operation"] == "upload" and not saved.get("job"):
@@ -217,6 +219,9 @@ def _dispatch(publishing: Publishing) -> None:
                                 else:
                                     publishing.verify_snapshot(artifact)
                                 snapshot_ok = True
+                            except RetainedArchiveError as exc:
+                                source_failure = str(exc)
+                                needs_restore = True
                             except ReleaseImportError as exc:
                                 source_failure = str(exc)
                             except (OSError, RuntimeError, ValueError):
@@ -244,6 +249,9 @@ def _dispatch(publishing: Publishing) -> None:
                                     if not snapshot_ok:
                                         if archive_backed(artifact):
                                             failure = source_failure
+                                            if needs_restore:
+                                                artifact["archive_needs_restore"] = True
+                                                publishing.store.put(db, "artifacts", artifact)
                                         else:
                                             artifact["invalid_snapshot"] = True
                                             publishing.store.put(db, "artifacts", artifact)
@@ -251,6 +259,8 @@ def _dispatch(publishing: Publishing) -> None:
                                         raise ValueError(failure)
                                     publishing._valid_artifact(db, artifact)
                                     if payload is not None:
+                                        if artifact.pop("archive_needs_restore", None):
+                                            publishing.store.put(db, "artifacts", artifact)
                                         artifact["snapshot"] = str(payload)
                                     command = upload_command(publishing, run, artifact)
                             except (OSError, RuntimeError, ValueError):
@@ -283,8 +293,10 @@ def _dispatch(publishing: Publishing) -> None:
                                 release["state"] = "unknown"
                                 publishing.store.put(db, "releases", release)
                             for job in publishing.store.records(db, "jobs"):
+                                if not outcome.get("needs_login") or job.get("source") == "github":
+                                    continue
                                 project = publishing.store.get(db, "projects", job["project"])
-                                if outcome.get("needs_login") and project["provider"] == run["project_config"]["provider"]:
+                                if project["provider"] == run["project_config"]["provider"]:
                                     publishing._stop_job(db, job, "paused")
                         progress = True
                 except RuntimeError:

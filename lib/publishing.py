@@ -463,6 +463,10 @@ class Publishing:
             if any(release["run"] in {run["id"] for run in runs} for release in self.store.records(db, "releases")):
                 raise ValueError("Release artifacts are retained; remove only builds without release records")
             if storage := artifact.get("archive_storage"):
+                if db.execute("""SELECT 1 FROM records WHERE kind='preparations'
+                    AND json_extract(document,'$.restore_archive')=?
+                    AND json_extract(document,'$.state') IN ('queued','running') LIMIT 1""", (artifact_id,)).fetchone():
+                    raise ReleaseImportError("Wait for this build's archive restore to finish before removing it.")
                 shared = db.execute("""SELECT 1 FROM records WHERE kind='artifacts' AND id!=?
                     AND json_extract(document,'$.archive_storage.id')=? LIMIT 1""", (artifact_id, storage["id"])).fetchone()
                 if not shared:
@@ -747,6 +751,7 @@ class Publishing:
                 job["project_revision"] = revision
                 job["failures"] = 0
                 job.pop("last_error", None)
+                job.pop("transient_failures", None)
                 job["next_at"] = now() + job["interval"]
             self._stop_job(db, job, {"pause": "paused", "resume": "enabled", "remove": "removed"}[action])
 

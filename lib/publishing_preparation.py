@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import json
 import os
 from pathlib import Path
 import shutil
@@ -11,7 +12,10 @@ import zipfile
 from lib.publishing import Publishing, project_revision
 from lib.publishing_archive import clear_workspace, unpack_retained_release, unwrap_release
 from lib.publishing_artifacts import scan
-from lib.publishing_github import ReleaseImportError, ReleasePending, download_release, extract_release_archive, release_asset_name, resolve_release
+from lib.publishing_github import (
+    GitHubRetry, ReleaseImportError, ReleasePending, download_release, extract_release_archive,
+    redownload_release, release_asset_name, resolve_release,
+)
 from lib.publishing_itch import work_check
 from lib.publishing_release_storage import clean_release_archives, queue_archive_cleanup, release_storage, retained_name
 from lib.publishing_store import digest, file_lock, identifier, now, private_directory
@@ -44,13 +48,34 @@ def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "",
             source = {"kind": "archive"}
         elif not (project.get("build_root") or project["repository"]):
             raise ValueError("Configure a completed export or shared ZIP directory first")
-        for pending in publishing.store.records(db, "preparations"):
-            if pending["project"] == project_id and pending["state"] in {"queued", "running"}:
-                if pending["project_revision"] == revision and pending["source"] == source:
-                    return pending
-                raise ValueError("Wait for this project's current preparation")
+        pending = db.execute("""SELECT document FROM records WHERE kind='preparations'
+            AND json_extract(document,'$.project')=? AND json_extract(document,'$.restore_archive') IS NULL
+            AND json_extract(document,'$.state') IN ('queued','running') LIMIT 1""", (project_id,)).fetchone()
+        if pending:
+            request = json.loads(pending[0])
+            if request["project_revision"] == revision and request["source"] == source:
+                return request
+            raise ValueError("Wait for this project's current preparation")
         record = {"id": publishing.store.new_id(), "project": project_id, "project_revision": revision,
                   "source": source, "state": "queued", "created": now()}
+        return publishing.store.put(db, "preparations", record)
+
+
+def queue_archive_restore(publishing: Publishing, artifact_id: str) -> dict:
+    with publishing.store.transaction() as db:
+        artifact = publishing.store.get(db, "artifacts", artifact_id)
+        project = publishing.store.get(db, "projects", artifact["project"])
+        if not artifact.get("archive_storage") or artifact["project_revision"] != project_revision(project):
+            raise ReleaseImportError("Select a retained GitHub archive for the current destination settings.")
+        pending = db.execute("""SELECT document FROM records WHERE kind='preparations'
+            AND json_extract(document,'$.restore_archive')=?
+            AND json_extract(document,'$.state') IN ('queued','running') LIMIT 1""", (artifact_id,)).fetchone()
+        if pending:
+            return json.loads(pending[0])
+        request_id = publishing.store.new_id()
+        record = {"id": request_id, "project": project["id"], "project_revision": artifact["project_revision"],
+                  "source": artifact["source"], "restore_archive": artifact_id, "state": "queued", "created": now(),
+                  "archive_storage": {"id": request_id, "mount": artifact["archive_storage"]["mount"], "partial_only": True}}
         return publishing.store.put(db, "preparations", record)
 
 
@@ -61,12 +86,15 @@ def _paths(publishing: Publishing, request: dict) -> tuple[Path, Path]:
 
 def queue_github_check(publishing: Publishing, db, job: dict) -> bool:
     if db.execute("""SELECT 1 FROM records WHERE kind='preparations'
-        AND json_extract(document,'$.project')=? AND json_extract(document,'$.state') IN ('queued','running') LIMIT 1""",
+        AND json_extract(document,'$.project')=? AND json_extract(document,'$.restore_archive') IS NULL
+        AND json_extract(document,'$.state') IN ('queued','running') LIMIT 1""",
                   (job["project"],)).fetchone():
         return False
     project = publishing.store.get(db, "projects", job["project"])
     source = {"kind": "github", "repository": project.get("github_repository", ""), "tag": "",
-              "asset": project.get("github_asset", ""), "pattern": True, "prerelease": bool(project.get("github_prerelease"))}
+              "asset": project.get("github_asset", ""), "pattern": True}
+    if project.get("github_prerelease"):
+        source["prerelease"] = True
     record = {"id": publishing.store.new_id(), "project": job["project"], "project_revision": job["project_revision"],
               "source": source, "state": "queued", "created": now(), "job": job["id"], "job_revision": job.get("revision", 0)}
     publishing.store.put(db, "preparations", record)
@@ -80,7 +108,8 @@ def _current_job(publishing: Publishing, db, request: dict) -> dict | None:
     return None
 
 
-def _finish(publishing: Publishing, db, request: dict, *, unchanged: bool = False, waiting: bool = False) -> None:
+def _finish(publishing: Publishing, db, request: dict, *, unchanged: bool = False, waiting: bool = False,
+            retry: GitHubRetry | None = None) -> None:
     storage = request.pop("archive_storage", None)
     if storage and request.get("artifact") != storage["id"]:
         exists = db.execute("SELECT 1 FROM records WHERE kind='artifacts' AND id=?", (storage["id"],)).fetchone()
@@ -94,17 +123,23 @@ def _finish(publishing: Publishing, db, request: dict, *, unchanged: bool = Fals
             db.execute("DELETE FROM records WHERE kind='preparations' AND id=?", (request["id"],))
             return
         job["last_checked"] = now()
+        if retry is None:
+            job.pop("transient_failures", None)
         if request["state"] == "prepared" or unchanged:
             job["last_source"] = request["source"]
             job["failures"] = 0
             job.pop("last_error", None)
+        elif retry is not None:
+            attempts = job["transient_failures"] = min(job.get("transient_failures", 0) + 1, 7)
+            job.update(failures=0, last_error=str(retry),
+                       next_at=max(job["next_at"], retry.retry_at, job["last_checked"] + 60 * 2 ** (attempts - 1)))
         else:
             job["failures"] = 0 if waiting else job["failures"] + 1
             job["last_error"] = request["message"]
             if job["failures"] >= 3:
                 publishing._stop_job(db, job, "paused")
         publishing.store.put(db, "jobs", job)
-        if unchanged or waiting:
+        if unchanged or waiting or retry is not None:
             db.execute("DELETE FROM records WHERE kind='preparations' AND id=?", (request["id"],))
             return
     request["finished"] = now()
@@ -123,7 +158,8 @@ def recover_preparations(publishing: Publishing) -> None:
         # Workspace errors are reported when its next archive is prepared.
         pass
     with publishing.store.transaction() as db:
-        running = [request for request in publishing.store.records(db, "preparations") if request["state"] == "running"]
+        running = [json.loads(row[0]) for row in db.execute("""SELECT document FROM records
+            WHERE kind='preparations' AND json_extract(document,'$.state')='running'""")]
     for request in running:
         staging, destination = _paths(publishing, request)
         if staging.exists():
@@ -180,7 +216,7 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
         if existing := publishing._matching_prepared(db, artifact):
             return existing
     if mount := project.get("github_storage"):
-        storage = {"mount": mount, "id": request["id"]}
+        storage = {"mount": mount, "id": request["id"], "private": bool(project.get("github_private"))}
         if project.get("github_unwrap"):
             storage["unwrap"] = True
         request["archive_storage"] = storage
@@ -223,15 +259,48 @@ def _retain_github(publishing: Publishing, project: dict, artifact: dict, job: d
         return publishing._save_prepared(project, artifact, job=job, payload=payload)
 
 
+def _restore_archive(publishing: Publishing, project: dict, request: dict) -> dict:
+    with publishing.store.transaction() as db:
+        artifact = publishing.store.get(db, "artifacts", request["restore_archive"])
+    storage = artifact["archive_storage"]
+    metadata = artifact["source"]
+    # Retried restores use their own staging path and leave a previously
+    # verified copy in place until the replacement is fully checked.
+    with release_storage(storage["mount"], create=True) as (root, fd):
+        temporary = root / retained_name(request["id"], partial=True)
+        try:
+            redownload_release(publishing.home, metadata, temporary,
+                               private=storage.get("private", bool(project.get("github_private"))))
+        except GitHubRetry:
+            raise
+        except ReleaseImportError as exc:
+            raise ReleaseImportError(str(exc) + " Restore the exact bytes from backup if the original asset is no longer available.") from None
+        temporary.rename(root / retained_name(storage["id"]))
+        os.fsync(fd)
+    with publishing.store.transaction() as db:
+        # Promotions can share the same archive. Clear the recovery hint for
+        # every build pointing to the exact bytes just replaced.
+        rows = db.execute("""SELECT document FROM records WHERE kind='artifacts'
+            AND json_extract(document,'$.archive_storage.id')=?
+            AND json_extract(document,'$.archive_needs_restore')=1""", (storage["id"],)).fetchall()
+        for row in rows:
+            restored = json.loads(row[0])
+            restored.pop("archive_needs_restore", None)
+            publishing.store.put(db, "artifacts", restored)
+    return artifact
+
+
 def work_preparation(publishing: Publishing) -> bool:
     with publishing.store.transaction() as db:
-        pending = [request for request in publishing.store.records(db, "preparations") if request["state"] == "queued"]
+        pending = db.execute("""SELECT document FROM records WHERE kind='preparations'
+            AND json_extract(document,'$.state')='queued' ORDER BY rowid ASC LIMIT 1""").fetchone()
         if not pending:
             return False
-        request = pending[-1]
+        request = json.loads(pending[0])
         request.update(state="running", started=now())
         publishing.store.put(db, "preparations", request)
     unchanged = waiting = False
+    retry = None
     try:
         with publishing.store.transaction() as db:
             project = publishing.store.get(db, "projects", request["project"])
@@ -243,13 +312,19 @@ def work_preparation(publishing: Publishing) -> bool:
             message = ("Project configuration changed. Resume the schedule to accept the current settings." if job
                        else "Project configuration changed. Request preparation again.")
             raise ReleaseImportError(message)
-        if request["source"]["kind"] == "github":
+        if "restore_archive" in request:
+            artifact = _restore_archive(publishing, project, request)
+        elif request["source"]["kind"] == "github":
             artifact = _import_github(publishing, project, request, job)
         else:
             artifact = publishing.prepare(request["project"], request=request)
         unchanged = artifact is None
         if artifact is not None:
-            request.update(state="prepared", artifact=artifact["id"], message="Ready for build review.")
+            message = "The reviewed archive was restored." if "restore_archive" in request else "Ready for build review."
+            request.update(state="prepared", artifact=artifact["id"], message=message)
+    except GitHubRetry as exc:
+        retry = exc
+        request.update(state="failed", message=str(exc))
     except ReleasePending as exc:
         waiting = True
         request.update(state="failed", message=str(exc))
@@ -258,5 +333,5 @@ def work_preparation(publishing: Publishing) -> bool:
     except (OSError, ValueError, RuntimeError, http.client.HTTPException, zipfile.BadZipFile, NotImplementedError):
         request.update(state="failed", message="Could not prepare the build. Check the completed export or archive contents, file permissions and free space.")
     with publishing.store.transaction() as db:
-        _finish(publishing, db, request, unchanged=unchanged, waiting=waiting)
+        _finish(publishing, db, request, unchanged=unchanged, waiting=waiting, retry=retry)
     return True

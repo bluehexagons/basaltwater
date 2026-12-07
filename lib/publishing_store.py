@@ -148,6 +148,11 @@ class PublishingStore:
                             value["bundled_text"] = list(value["bundled_text"])
                     records.append(value)
                 result[kind] = records
+            # Retained builds still need their attached reviews after those
+            # drafts fall out of the recent history.
+            linked = {draft_id for artifact in result["artifacts"] for draft_id in artifact.get("text_reviews", {}).values()}
+            linked -= {draft["id"] for draft in result["drafts"]}
+            result["drafts"].extend(self.get(db, "drafts", draft_id) for draft_id in sorted(linked))
             # A bounded history must still include the exact source text and
             # project needed to interpret each selected revision or operation.
             sources = {draft["source"] for draft in result["drafts"] if draft["source"]} - {draft["id"] for draft in result["drafts"]}
@@ -158,7 +163,7 @@ class PublishingStore:
             reviews = {}
             for draft in result["drafts"]:
                 row = db.execute("SELECT hash,principal,reviewed FROM reviews WHERE revision=?", (draft["id"],)).fetchone()
-                if row:
+                if row and row[0] == draft["hash"]:
                     reviews[draft["id"]] = {"hash": row[0], "principal": row[1], "at": row[2]}
             for run in result["runs"]:
                 if not run.get("build_id") and run.get("artifact"):

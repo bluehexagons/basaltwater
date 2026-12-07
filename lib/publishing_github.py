@@ -39,6 +39,14 @@ class ReleasePending(ReleaseImportError):
     """The requested release track is visible but has no published build yet."""
 
 
+class GitHubRetry(ReleaseImportError):
+    """A temporary GitHub failure that should delay a schedule check."""
+
+    def __init__(self, message: str, *, retry_at: float = 0):
+        super().__init__(message)
+        self.retry_at = retry_at
+
+
 def asset_name(value: str) -> str:
     safe_text(value, limit=160)
     if "/" in value or "\\" in value or not value.lower().endswith(".zip"):
@@ -76,6 +84,36 @@ def _github_token(home: Path) -> str:
 
 
 @contextmanager
+def _network_request():
+    try:
+        yield
+    except (OSError, http.client.HTTPException):
+        raise GitHubRetry("Could not reach GitHub or finish the download. Try again when the connection is available.") from None
+
+
+def _retry_time(response) -> float:
+    current = time.time()
+    retry_after = response.getheader("Retry-After", "") or ""
+    reset = response.getheader("X-RateLimit-Reset", "") or ""
+    retry_at = current + int(retry_after) if retry_after.isascii() and retry_after.isdecimal() and len(retry_after) <= 8 else 0
+    if response.getheader("X-RateLimit-Remaining") == "0" and reset.isascii() and reset.isdecimal() and len(reset) <= 12:
+        retry_at = max(retry_at, int(reset))
+    return min(retry_at, current + 7 * 86400)
+
+
+def _rate_limited(response) -> bool:
+    if response.status == 429:
+        return True
+    if response.status != 403:
+        return False
+    if response.getheader("X-RateLimit-Remaining") == "0" or response.getheader("Retry-After"):
+        return True
+    with _network_request():
+        detail = response.read(8192).lower()
+    return b"secondary rate limit" in detail
+
+
+@contextmanager
 def _response(path: str, accept: str, token: str, *, download: bool = False):
     url = "https://" + API_HOST + path
     for attempt in range(3):
@@ -91,15 +129,18 @@ def _response(path: str, accept: str, token: str, *, download: bool = False):
         endpoint = parsed.path + ("?" + parsed.query if parsed.query else "")
         connection = http.client.HTTPSConnection(host, timeout=30)
         try:
-            connection.request("GET", endpoint, headers=headers)
-            response = connection.getresponse()
+            with _network_request():
+                connection.request("GET", endpoint, headers=headers)
+                response = connection.getresponse()
             if download and response.status in {301, 302, 303, 307, 308}:
                 url = response.getheader("Location", "")
                 continue
             if response.status == 404 and path.endswith("/releases/latest"):
                 raise ReleasePending("Waiting for a published GitHub release. You can also import a specific tag.")
-            if response.status == 429 or (response.status == 403 and response.getheader("X-RateLimit-Remaining") == "0"):
-                raise ReleaseImportError("GitHub rate limited the release check. Try again later or increase the preparation interval.")
+            if _rate_limited(response):
+                raise GitHubRetry("GitHub rate limited the release check.", retry_at=_retry_time(response))
+            if response.status == 408 or 500 <= response.status <= 599:
+                raise GitHubRetry("GitHub is temporarily unable to serve the release.", retry_at=_retry_time(response))
             if response.status != 200:
                 raise ReleaseImportError("GitHub could not serve this release asset. Check the tag, asset and repository access.")
             yield response
@@ -111,7 +152,8 @@ def _response(path: str, accept: str, token: str, *, download: bool = False):
 
 def _metadata(path: str, token: str):
     with _response(path, "application/vnd.github+json", token) as response:
-        data = response.read(MAX_METADATA_BYTES + 1)
+        with _network_request():
+            data = response.read(MAX_METADATA_BYTES + 1)
     if len(data) > MAX_METADATA_BYTES:
         raise ReleaseImportError("GitHub release metadata exceeds the size limit.")
     return parse_json(data)
@@ -181,16 +223,29 @@ def download_release(metadata: dict, token: str, output: Path) -> None:
     deadline = time.monotonic() + 1800
     with _response(endpoint, "application/octet-stream", token, download=True) as response, \
             os.fdopen(os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as archive:
-        while chunk := response.read1(1024 * 1024):
+        while True:
+            with _network_request():
+                chunk = response.read1(1024 * 1024)
+            if not chunk:
+                break
             count += len(chunk)
-            if count > size or time.monotonic() > deadline:
-                raise ReleaseImportError("The GitHub download exceeded its declared size or time limit.")
+            if count > size:
+                raise ReleaseImportError("The GitHub download exceeded its declared size.")
+            if time.monotonic() > deadline:
+                raise GitHubRetry("The GitHub download took too long to complete. Try again later.")
             archive.write(chunk)
             sha.update(chunk)
         archive.flush()
         os.fsync(archive.fileno())
-    if count != size or sha.hexdigest() != metadata["sha256"]:
+    if count < size:
+        raise GitHubRetry("The GitHub download ended before the complete archive arrived. Try again later.")
+    if sha.hexdigest() != metadata["sha256"]:
         raise ReleaseImportError("The downloaded GitHub asset did not match its declared size and SHA-256.")
+
+
+def redownload_release(home: Path, metadata: dict, output: Path, *, private: bool) -> None:
+    """Restore by recorded asset ID, size, and checksum, independently of the tag."""
+    download_release(metadata, _github_token(home) if private else "", output)
 
 
 def _archive_path(name: str, seen: set[str]) -> str:

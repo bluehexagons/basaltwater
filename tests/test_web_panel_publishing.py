@@ -6,6 +6,8 @@ from contextlib import contextmanager
 import hashlib
 from io import BytesIO
 import json
+import os
+from pathlib import Path
 import re
 from types import SimpleNamespace
 import unittest
@@ -19,7 +21,9 @@ from common.service_tools.web_panel_features import PanelFeatures
 from lib.publishing_archive import complete_archive
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
+from lib.publishing_worker import work
 from tests import test_publishing as fixtures
+from tests.test_publishing_github_ci import archive_bytes, release
 
 
 class PublishingPanelTests(unittest.TestCase):
@@ -373,6 +377,14 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
         draft, = self.publisher.status()["drafts"]
         self.assertEqual(draft["body"], body)
+        # The attached review must remain reachable after the recent draft
+        # list and the status query have both advanced past it.
+        with self.publisher.store.transaction() as db:
+            for index in range(200):
+                self.publisher.store.put(db, "drafts", {**draft, "id": f"another-{index}", "project": "game"})
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn(f'href="#draft-{draft["id"]}">Review the bundled text', page)
+        self.assertIn(f'id="draft-{draft["id"]}"', page)
         self.assertNotIn('action="/actions/publishing/upload', view.render_publishing(self.state, panel._PAGE_STYLE))
         handler = self.handler("/actions/publishing/review", {"csrf": self.state.csrf_token, "draft": draft["id"],
             "hash": draft["hash"], "decision": "approve"})
@@ -383,6 +395,54 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('action="/actions/publishing/upload', page)
         self.assertNotIn("Begin storefront editor handoff", page)
         self.assertEqual(self.publisher.status()["runs"], [])
+
+    def test_missing_github_archive_can_be_restored_through_the_panel(self):
+        mount = self.home / "mount"
+        mount.mkdir()
+        self.publisher.save_project("web", "", "butler", "owner/game:web", github_repository="example/game",
+                                    github_asset="game.zip", github_storage=str(mount))
+        csrf = self.state.csrf_token
+        with patch.object(self.state.publishing, "start_worker"):
+            handler = self.handler("/actions/publishing/prepare", {"csrf": csrf, "project": "web", "latest": "yes"})
+            handler.do_POST()
+            self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+        payload = archive_bytes("Reviewed web build")
+
+        @contextmanager
+        def fetch(path, accept, token, *, download=False):
+            yield BytesIO(payload if download else json.dumps(release(payload)).encode())
+
+        def mount_id(fd):
+            return int(Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount))
+
+        with patch("lib.publishing_handoff.mount_id", side_effect=mount_id), \
+                patch("lib.publishing_github._response", side_effect=fetch):
+            work_preparations(self.publisher)
+            artifact, = self.publisher.status()["artifacts"]
+            archive, = (mount / ".basaltwater-github-archives").iterdir()
+            archive.unlink()
+            self.publisher.upload(artifact["id"], principal="operator")
+            with patch("lib.publishing_worker.upload_command") as upload:
+                work(self.publisher, queue="dispatch")
+            upload.assert_not_called()
+            page = view.render_publishing(self.state, panel._PAGE_STYLE)
+            self.assertIn("Archive needs restoration", page)
+            self.assertIn(f'href="#build-{artifact["id"]}">Return to the prepared build', page)
+            path = "/actions/publishing/artifact-restore"
+            self.assertIn(f'action="{path}#build-preparations"', page)
+            with patch.object(self.state.publishing, "start_worker") as start:
+                handler = self.handler(path, {"csrf": "invalid", "artifact": artifact["id"]})
+                handler.do_POST()
+                self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+                handler = self.handler(path, {"csrf": csrf, "artifact": artifact["id"]})
+                handler.do_POST()
+                self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+                start.assert_called_once_with(queue="preparation")
+            self.assertIn("Restoring the reviewed archive from GitHub.", view.render_publishing(self.state, panel._PAGE_STYLE))
+            work_preparations(self.publisher)
+        self.assertEqual(archive.read_bytes(), payload)
+        self.assertIn("The reviewed archive was restored.", view.render_publishing(self.state, panel._PAGE_STYLE))
+        self.assertEqual([run["state"] for run in self.publisher.status()["runs"]], ["preflight-failed"])
 
     def test_history_checks_exact_itch_receipt_and_shows_pending_and_observed_status(self):
         artifact = self.publisher.prepare("game")

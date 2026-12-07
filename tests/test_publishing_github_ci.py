@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import hashlib
+import http.client
 from io import BytesIO
 import json
 import os
@@ -11,12 +12,13 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 from lib.publishing import Publishing
+from lib.publishing_auth import PublishingAuth
 from lib.publishing_github import ReleaseImportError, extract_release_archive
-from lib.publishing_preparation import queue_preparation, work_preparations
+from lib.publishing_preparation import queue_archive_restore, queue_preparation, work_preparations
 from lib.publishing_store import now
 from lib.publishing_worker import work
 
@@ -130,6 +132,64 @@ class GitHubCITests(unittest.TestCase):
         self.assertEqual(status["preparations"], [])
         self.assertEqual(list((self.publisher.store.root / "artifacts").iterdir()), [])
 
+    def test_temporary_github_failures_delay_polling_and_recover_without_resuming(self):
+        self.configure()
+        job = self.publisher.schedule("remote", 5)
+        timestamp = 1_800_000_000
+        response = Mock(status=403)
+        headers = {"Retry-After": "800", "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(timestamp + 900)}
+        response.getheader.side_effect = headers.get
+        connection = Mock()
+        connection.getresponse.return_value = response
+        with patch("lib.publishing_github.http.client.HTTPSConnection", return_value=connection), \
+                patch("time.time", return_value=timestamp):
+            self.poll(job)
+            schedule, = self.publisher.status()["jobs"]
+            self.assertEqual(schedule["next_at"], timestamp + 900)
+            headers.clear()
+            response.read.return_value = b'{"message":"You have exceeded a secondary rate limit."}'
+            self.poll(job)
+            self.assertIn("GitHub rate limited", self.publisher.status()["jobs"][0]["last_error"])
+            response.status = 503
+            for _ in range(2):
+                self.poll(job)
+            self.assertEqual(self.publisher.status()["jobs"][0]["next_at"], timestamp + 480)
+            connection.request.side_effect = http.client.RemoteDisconnected()
+            self.poll(job)
+            schedule, = self.publisher.status()["jobs"]
+            self.assertEqual(schedule["state"], "enabled")
+            self.assertEqual(schedule["failures"], 0)
+            self.assertIn("Could not reach GitHub", schedule["last_error"])
+            self.assertEqual(self.publisher.status()["preparations"], [])
+        payload = archive_bytes("Build following outage")
+        with self.response(release(payload), payload):
+            self.poll(job)
+        status = self.publisher.status()
+        self.assertEqual(status["artifacts"][0]["build_id"], "v1.2.3")
+        self.assertNotIn("last_error", status["jobs"][0])
+        self.assertNotIn("transient_failures", status["jobs"][0])
+        self.assertEqual(status["runs"], [])
+
+    def test_github_preparation_continues_after_storefront_logout_or_authentication_failure(self):
+        self.configure()
+        job = self.publisher.schedule("remote", 60)
+        PublishingAuth(self.publisher).logout("butler")
+        payload = archive_bytes("Ready for review after logout")
+        with self.response(release(payload), payload):
+            self.poll(job)
+        artifact, = self.publisher.status()["artifacts"]
+        self.publisher.upload(artifact["id"], principal="operator")
+        with patch("lib.publishing_worker.upload_command", return_value=["mock-butler"]), \
+                patch("lib.publishing_worker.execute", return_value={"state": "unknown", "needs_login": True}):
+            work(self.publisher, queue="dispatch")
+        newer = archive_bytes("Next build while signed out")
+        with self.response(release(newer, tag="v1.2.4", asset_id=43), newer):
+            self.poll(job)
+        status = self.publisher.status()
+        self.assertEqual(status["jobs"][0]["state"], "enabled")
+        self.assertEqual(status["artifacts"][0]["build_id"], "v1.2.4")
+        self.assertEqual([item["state"] for item in status["runs"]], ["unknown"])
+
     def test_mounted_archive_is_replayed_locally_after_review_and_removed_after_last_reference(self):
         mount = self.home / "mount"
         mount.mkdir()
@@ -195,6 +255,50 @@ class GitHubCITests(unittest.TestCase):
         self.assertEqual(fetch.call_count, 1)
         self.assertIn("Mount the configured", self.publisher.status()["preparations"][0]["message"])
         self.assertFalse(list(mount.iterdir()))
+
+    def test_restore_pins_original_asset_and_cannot_replace_archive_with_different_bytes(self):
+        mount = self.home / "mount"
+        mount.mkdir()
+
+        def mount_id(fd):
+            return int(Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount))
+
+        self.configure(github_storage=str(mount))
+        payload = archive_bytes("Build reviewed by publisher")
+        with patch("lib.publishing_handoff.mount_id", side_effect=mount_id):
+            with self.response(release(payload), payload):
+                queue_preparation(self.publisher, "remote", latest=True)
+                work_preparations(self.publisher)
+            artifact, = self.publisher.status()["artifacts"]
+            archive, = (mount / ".basaltwater-github-archives").iterdir()
+            archive.unlink()
+            self.publisher.upload(artifact["id"], principal="operator")
+            with patch("lib.publishing_worker.upload_command") as upload:
+                work(self.publisher, queue="dispatch")
+            upload.assert_not_called()
+            self.assertTrue(self.publisher.status()["artifacts"][0]["archive_needs_restore"])
+
+            restore = queue_archive_restore(self.publisher, artifact["id"])
+            self.assertEqual(queue_archive_restore(self.publisher, artifact["id"])["id"], restore["id"])
+            with self.assertRaisesRegex(ValueError, "restore to finish"):
+                self.publisher.remove_artifact(artifact["id"])
+            with self.response(release(payload), bytes(len(payload))) as fetch:
+                work_preparations(self.publisher)
+            self.assertEqual(fetch.call_args.args[0], "/repos/example/game/releases/assets/42")
+            self.assertEqual(fetch.call_count, 1)
+            self.assertEqual(list(archive.parent.iterdir()), [])
+            self.assertIn("SHA-256", self.publisher.status()["preparations"][0]["message"])
+
+            queue_archive_restore(self.publisher, artifact["id"])
+            with self.response(release(payload), payload) as fetch:
+                work_preparations(self.publisher)
+            self.assertEqual(fetch.call_args.args[0], "/repos/example/game/releases/assets/42")
+            self.assertEqual(archive.read_bytes(), payload)
+            state = self.publisher.status()
+            self.assertNotIn("archive_needs_restore", state["artifacts"][0])
+            self.assertEqual(state["preparations"][0]["artifact"], artifact["id"])
+            self.assertEqual([item["state"] for item in state["runs"]], ["preflight-failed"])
+            self.assertEqual(list(archive.parent.iterdir()), [archive])
 
     def test_tar_wrapper_and_gnu_long_name_preserve_executable_and_reject_links(self):
         name = "game-1.2.3-linux.tar.gz"

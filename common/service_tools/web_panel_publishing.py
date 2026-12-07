@@ -155,6 +155,7 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
                 fields + '<button class="publishing-button ' + style + '">' + _escape(label) + '</button></form>')
     project_options = [(item["id"], item["id"] + " → " + item["target"]) for item in snapshot["projects"]]
     drafts = {item["id"]: item for item in snapshot["drafts"]}
+    linked_reviews = {draft_id for artifact in snapshot["artifacts"] for draft_id in artifact.get("text_reviews", {}).values()}
     draft_options = [(item["id"], item["title"] + " · " + item["language"] + " · " + item["id"][:8]) for item in snapshot["drafts"]]
     source_options = [(item["id"], item["title"] + " · " + item["language"]) for item in snapshot["drafts"] if not item["source"]]
     release_options = [(item["id"], item["build_id"] + " · " + item["branch"]) for item in snapshot["releases"]]
@@ -352,6 +353,9 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
             source = _source_label(request["source"])
             content += '<li><div class="publishing-heading"><strong>' + _escape(request["project"]) + '</strong>' + _status(label, tone) + '</div>'
             content += '<p class="publishing-muted">' + _escape(source) + '</p>'
+            if request.get("restore_archive"):
+                content += '<p>' + ("Restoring the reviewed archive from GitHub." if request["state"] in _IN_PROGRESS
+                                   else "The reviewed archive was restored." if request["state"] == "prepared" else "Archive restore failed.") + '</p>'
             if request["state"] == "failed" and request.get("message"):
                 content += '<p>' + _escape(request["message"]) + '</p>'
             if request.get("artifact") in artifact_ids:
@@ -372,16 +376,19 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         destination = project["target"] + (f' / depot {project["depot"]}' if service == "steamcmd" else "")
         stale = project.get("revision") != artifact["project_revision"]
         damaged = artifact.get("invalid_snapshot")
+        needs_restore = artifact.get("archive_needs_restore")
         reviews = artifact.get("text_reviews", {})
         missing_notes = {
             path for path in artifact["public_text"]
-            if path not in reviews or (reviews[path] in drafts and not drafts[reviews[path]]["review"])
+            if path not in reviews or not drafts.get(reviews[path], {}).get("review")
         }
         unresolved = unresolved_uploads.get((service, project["target"]))
         if stale:
             label, tone = "Reprepare for current destination", "attention"
         elif damaged:
             label, tone = "Prepare again", "error"
+        elif needs_restore:
+            label, tone = "Archive needs restoration", "attention"
         elif unresolved:
             label, tone = "Previous upload needs reconciliation", "attention"
         elif missing_notes:
@@ -434,6 +441,8 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
                     visibility = "Butler will create this channel as hidden. Clear the hidden option in Projects before uploading to an existing channel."
                 else:
                     visibility = "This upload can become available to players once itch.io processes it."
+                if needs_restore:
+                    visibility = "Restore the exact archive from GitHub or from your backup before approving again."
                 content += '<div class="publishing-approval"><h3>Approve upload</h3><p>' + visibility + '</p>'
                 content += form("upload", _hidden("artifact", artifact["id"]) +
                                 _checkbox("confirmation", f'Approve {artifact["build_id"]} for {destination}', required=True),
@@ -445,6 +454,13 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
                             and candidate["target"] != project["target"]
                             and candidate["target"].split(":")[0] == project["target"].split(":")[0]]
         other_actions = ""
+        if artifact.get("archive_storage") and not stale:
+            restore_form = form("artifact-restore", _hidden("artifact", artifact["id"]),
+                                "Restore reviewed archive from GitHub", fragment="build-preparations")
+            if needs_restore:
+                content += restore_form
+            else:
+                other_actions += restore_form
         if sibling_channels and not (stale or damaged or artifact["public_text"]):
             other_actions += form("promote-itch", _hidden("artifact", artifact["id"]) + _select("destination", "Destination channel", sibling_channels),
                                   "Prepare for another channel", fragment="builds")
@@ -476,7 +492,7 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         if run.get("message"):
             content += '<p>' + _escape(run["message"]) + '</p>'
         if (run["state"] == "preflight-failed" and run["operation"] == "upload"
-                and (run.get("source") or {}).get("kind") == "archive" and run["artifact"] in artifact_ids):
+                and (run.get("source") or {}).get("kind") in {"archive", "github"} and run["artifact"] in artifact_ids):
             content += '<p><a href="#build-' + _escape(run["artifact"]) + '">Return to the prepared build</a></p>'
         assigned = run.get("itch_assigned_build_id") if not run.get("receipt") else ""
         build_label = "BuildID assigned by Butler" if assigned else "Provider BuildID"
@@ -582,7 +598,9 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         content += '</div>'
     if not snapshot["drafts"]:
         content += '<p class="empty">No release drafts yet.</p>'
-    for draft in snapshot["drafts"][:40]:
+    recent_drafts = snapshot["drafts"][:40]
+    referenced_drafts = [draft for draft in snapshot["drafts"][40:] if draft["id"] in linked_reviews]
+    for draft in (*recent_drafts, *referenced_drafts):
         fragment = "draft-" + draft["id"]
         status = draft["state"]
         tone = "success" if status in {"approved", "operator-confirmed"} else "active" if status == "awaiting-editor" else "attention"
@@ -595,7 +613,11 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
             content += '<div><h3>Source (' + _escape(source["language"]) + ')</h3><pre>' + _escape(source["title"] + "\n\n" + source["body"]) + '</pre></div>'
         content += '<div><h3>Final text (' + _escape(draft["language"]) + ')</h3><pre>' + _escape(draft["title"] + "\n\n" + draft["body"]) + '</pre></div></div>'
         timing = _time(draft["publish_at"]) if draft["publish_at"] else "Manual handoff"
-        content += '<dl class="publishing-facts">' + _fact("Revision ID", '<code>' + _escape(draft["id"]) + '</code>') + _fact("Handoff", timing)
+        content += '<dl class="publishing-facts">' + _fact("Revision ID", '<code>' + _escape(draft["id"]) + '</code>')
+        if draft.get("bundled_path"):
+            content += _fact("Bundled file", '<code>' + _escape(draft["bundled_path"]) + '</code>')
+        else:
+            content += _fact("Handoff", timing)
         if draft["publish_at"]:
             content += _fact("Allowed lateness", str(draft["late_minutes"]) + " minutes")
         if draft["release"] in release_ids:
@@ -664,7 +686,7 @@ FIELDS = {
                 "github_repository", "github_asset", "github_private", "github_prerelease", "github_storage", "github_unwrap"},
     "prepare": {"project", "tag", "asset", "latest"},
     "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"},
-    "artifact-draft": {"artifact", "path"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
+    "artifact-draft": {"artifact", "path"}, "artifact-restore": {"artifact"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
     "reconcile": {"run", "outcome", "receipt"}, "itch-status": {"run"}, "itch-allow-retry": {"run", "observed_at"},
     "release": {"run", "branch"}, "release-confirm": {"release", "build_id"},
     "schedule": {"project", "interval", "source"}, "job": {"job", "action"}, "job-edit": {"job", "interval"}, "writing-task": {"project", "language", "source", "instructions"},
@@ -726,6 +748,11 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         manager.authorize_artifact_text(values["artifact"], values["path"], values["draft"])
     elif action == "artifact-draft":
         manager.prepare_bundled_text(values["artifact"], values["path"])
+    elif action == "artifact-restore":
+        from lib.publishing_preparation import queue_archive_restore
+
+        queue_archive_restore(manager, values["artifact"])
+        manager.start_worker(queue="preparation")
     elif action == "artifact-remove":
         manager.remove_artifact(values["artifact"])
     elif action == "cancel":
