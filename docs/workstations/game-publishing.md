@@ -1,9 +1,9 @@
 # Publishing games from a VM
 
 Use **Publishing** in the Basaltwater HTTPS panel to sign in to itch.io and
-Steam, prepare builds, approve uploads, and track provider BuildIDs. Start with
-one VM for development and publishing, or use the three-VM setup to keep Git,
-builds, and storefront sessions on their respective hosts.
+Steam, prepare builds, approve uploads, and track provider BuildIDs. Use one VM
+for development and publishing, two VMs to build and publish separately, or
+three VMs to give Git and shared storage their own host.
 
 ## Install and authenticate
 
@@ -21,7 +21,7 @@ Use this setup for a trusted Godot project that you develop and export on the
 same VM that publishes it. The SSD holds the checkout, exports, panel history,
 and provider sessions. You can use the repository's own build toolchain for
 other engines. The Codex session and publishing sessions belong to the same
-VM account. Choose the three-VM setup when storefront credentials need their
+VM account. Choose a multi-VM setup when storefront credentials need their
 own host.
 
 ```bash
@@ -41,6 +41,91 @@ Clone your game and run its normal export on the VM. Install any export
 templates or SDKs that the project requires. Use a [completed local export](#import-a-completed-local-or-builder-export)
 for the panel's build source. Follow the [agent authentication guide](../agents/agent-authentication.md)
 to finish signing in to Codex on the VM.
+
+### Two VMs with an SSD and HDD each
+
+| VM | Example address | SSD | HDD |
+| --- | --- | --- | --- |
+| Publisher | `192.168.20.47` | 32 GiB for Debian, the panel, storefront sessions, swap, and temporary uploads | 256 GiB for incoming and retained ZIPs |
+| Builder | `192.168.20.48` | 32 GiB for Debian, Godot, and build tools | 256 GiB for the checkout, build output, and local exports |
+
+The publisher hosts a writable Samba inbox for the builder and keeps its
+retained ZIPs in a separate local directory on the same HDD. The panel account
+has read access to the retained ZIPs. Clone from your existing Git host.
+The commands use two registered Proxmox nodes, each with its own SSD and HDD
+pools. To run both VMs on one node, use its name in both commands and allow
+5.5 GiB of guest RAM at the example sizes. Proxmox startup order applies within
+each node. Bring the publisher up before the builder needs its SMB mount.
+
+#### 1. Publishing VM
+
+Save the same Samba password for both the server account and the builder's
+mount. Each command prompts for it.
+
+```bash
+basaltw credentials set build-writer --service samba --destination 192.168.20.47
+basaltw credentials set build-writer --service smb --destination //192.168.20.47/incoming_write
+
+basaltw setup server_lite 192.168.20.47/24 publisher \
+  --provision-on pve-publish --base debian-13 \
+  --name game-publisher --hostname game-publisher \
+  --start-order 10 --start-delay 30 \
+  --cores 2 --memory 1.5G \
+  --storage root local-lvm 32G --disk-ssd root \
+  --storage release-data bulk-lvm 256G \
+  --storage-mount release-data /srv/release-data ext4 empty \
+  --swap-file burst /swapfile 2G \
+  --access-source 192.168.20.10/32 192.168.20.12/32 \
+  --samba --samba-source 192.168.20.48/32 \
+  --share write incoming /srv/release-data/incoming build-writer \
+  --publishing-tool butler --publishing-tool steamcmd \
+  --web-panel --ssl --web-panel-password
+```
+
+#### 2. Build VM
+
+Run this after publishing VM setup completes. The builder mounts the publisher's
+inbox and builds from its own HDD. Size the builder's RAM and disks for your
+project, and install any export templates it requires.
+
+```bash
+basaltw setup server_dev 192.168.20.48/24 builder \
+  --provision-on pve-build --base debian-13 \
+  --name game-builder --hostname game-builder \
+  --start-order 20 \
+  --cores 4 --memory 4G \
+  --storage root local-lvm 32G --disk-ssd root \
+  --storage build-data bulk-lvm 256G \
+  --storage-mount build-data /srv/build-data ext4 empty \
+  --ssh-access-source 192.168.20.10/32 --ssh-access-source 192.168.20.12/32 \
+  --mount-smb /mnt/build-exports 192.168.20.47 build-writer incoming_write / \
+  --godot --git-lfs --apt-install zip
+
+basaltw ssh 192.168.20.48 --username root -- \
+  install -d -m 0750 -o builder -g builder /srv/build-data/work
+```
+
+As `builder`, clone your game into `/srv/build-data/work` and run its export.
+
+#### Transfer the ZIP to the publisher
+
+Follow the [builder ZIP commands](game-publishing-operations.md#package-a-build-for-handoff)
+to register the finished ZIP. Run the handoff on the publisher from the
+controller, using the setup user's private group for read access.
+
+```bash
+basaltw ssh 192.168.20.47 --username root -- \
+  python3 /opt/basaltwater/basaltwater.py publish archive-transfer \
+  /srv/release-data/incoming/example-game/web/v1.2.3 \
+  /srv/release-data/builds/example-game/web --group publisher
+```
+
+In the panel, set **Shared ZIP directory** to
+`/srv/release-data/builds/example-game/web` and choose **Prepare latest shared
+ZIP**. Keep the versioned ZIP there for approval and retries. Check that the
+build prepares successfully before removing the redundant inbox copy. Allow
+space on the publisher HDD for both copies during handoff. Temporary extraction
+and SteamCMD's working files still use the SSD.
 
 ### Three VMs with shared build storage
 
@@ -233,7 +318,7 @@ notes](game-publishing-operations.md#write-translate-review-and-publish-posts).
 ## State, limits and recovery
 
 Keep the VM's publishing ledger and provider state on its local SSD. Back up
-the publisher's disk for history, and back up the storage VM's HDD for
-repositories and build ZIPs. Use a consistent Gogs backup for SQLite,
+the publisher's SSD for history and the HDD holding retained build ZIPs. If you
+run Gogs, use a consistent backup for SQLite,
 repositories, and LFS. See [publishing limits and recovery](game-publishing-operations.md#state-limits-and-recovery)
 and [Gogs maintenance](../services/gogs-maintenance.md).

@@ -160,14 +160,15 @@ invoking Butler or SteamCMD. The local working files are deleted once the
 operation finishes. If the ZIP is missing or has changed, restore the exact ZIP
 and approve again, or prepare the new version separately.
 
-#### Hand off a build between the two shares
+#### Package a build for handoff
 
-In the [three-VM setup](game-publishing.md#three-vms-with-shared-build-storage),
-the builder mounts `incoming_write` and the publisher mounts `builds_read`.
-Use a separate inbox directory per version so the transfer can select one exact
-completion record. Run this from the builder's project checkout after the game
-has exported successfully to `exports/web`. Replace the version and path for
-your project. Each immutable build gets a new ZIP filename.
+In the [two-VM](game-publishing.md#two-vms-with-an-ssd-and-hdd-each) and
+[three-VM](game-publishing.md#three-vms-with-shared-build-storage) setups, the
+builder mounts `incoming_write` at `/mnt/build-exports`. Use a separate inbox
+directory per version so the transfer can select one exact completion record.
+Run this from the builder's project checkout after the game has exported
+successfully to `exports/web`. Replace the version and path for your project.
+Each build gets a new ZIP filename.
 
 ```bash
 stage=/mnt/build-exports/example-game/web/v1.2.3
@@ -176,6 +177,12 @@ mkdir -p "$(dirname "$stage")" && mkdir "$stage" &&
   basaltw publish archive-complete "$stage" example-game-v1.2.3.zip v1.2.3
 ```
 
+For two VMs, continue with the [publisher's local handoff command](game-publishing.md#transfer-the-zip-to-the-publisher).
+
+#### Hand off a build between the two shares
+
+In the three-VM setup, the publisher mounts `builds_read` and the Samba/Git VM
+owns both share directories.
 Run the handoff from the controller over SSH as root on the Samba/Git VM.
 Substitute the storage VM's address. `basaltw ssh` uses the saved guest identity.
 The setup places the Basaltwater source under `/opt/basaltwater` and creates the
