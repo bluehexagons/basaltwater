@@ -2390,8 +2390,13 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         try:
             result = publishing_action(self.state, action, {key: entries[0] for key, entries in values.items() if key != "csrf"})
         except (KeyError, OSError, RuntimeError, ValueError, http.client.HTTPException, subprocess.SubprocessError):
-            self._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_publishing(self.state, _PAGE_STYLE, error=
-                "The publishing action could not complete. Check the selected project's configuration, review status, time window and saved operation history. Authentication inputs are never echoed; re-enter them to retry."), "text/html")
+            if action == "itch-key":
+                feedback = {"account_error": "Could not verify and save the itch.io key. Check the key and VM connection to itch.io, and wait for any active Butler operation to finish before retrying."}
+            elif action == "login-input":
+                feedback = {"account_error": "Could not submit the sign-in response. Check the active prompt and try again."}
+            else:
+                feedback = {"error": "The publishing action could not complete. Check the selected project's configuration, review status, time window and saved operation history. Authentication inputs are never echoed; re-enter them to retry."}
+            self._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_publishing(self.state, _PAGE_STYLE, **feedback), "text/html")
             return
         if result is not None:
             if action == "writing-task":
@@ -2400,7 +2405,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, result)
             return
         self.send_response(HTTPStatus.SEE_OTHER)
-        self.send_header("Location", "/publishing")
+        self.send_header("Location", "/publishing#accounts" if action in {"itch-key", "login", "login-input", "login-cancel", "logout"} else "/publishing")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
 

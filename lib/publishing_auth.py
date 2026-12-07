@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
+import json
 import os
 from pathlib import Path
 import pty
@@ -19,9 +20,11 @@ import time
 from typing import BinaryIO
 import urllib.parse
 
+from lib.atomic_io import write_text_atomic
 from lib.publishing import Publishing, provider
 from lib.publishing_store import file_lock, now, private_directory, private_file
 from lib.setup_directories import directory_fd
+from lib.streamed_process import run_captured
 from lib.validators import validate_steam_account_name
 
 _STEAM_STATE_DIRECTORIES = ("Steam", ".local/share/Steam", ".local/share/basaltwater/steamcmd")
@@ -116,9 +119,10 @@ def credential_paths(service: str, home: Path) -> Path:
 def login_view(output: str, service: str) -> dict:
     """Never return arbitrary native output, even error messages."""
     if service == "butler":
-        match = re.search(r"https://itch\.io/user/oauth\?[^\s\"<>]+", output)
+        match = re.search(r"https://itch\.io/user/oauth\?[^\s\"<>]+(?=\s)", output)
         if match:
-            return {"challenge": "redirect", "link": match[0], "message": "Open itch.io login, then paste the final redirect URL."}
+            return {"challenge": "redirect", "link": match[0], "message": "Authorize Butler in the itch.io tab, then return here."}
+        return {"challenge": "waiting", "message": "Butler is still signing in. Refresh to check for the next step."}
     lower = output.lower()
     if "password:" in lower or "enter password" in lower:
         return {"challenge": "password", "message": "Enter your Steam account password."}
@@ -188,8 +192,9 @@ class PublishingAuth:
             if not session or session["state"] != "running" or session["challenge"] not in {"password", "guard", "redirect"}:
                 raise ValueError("Login is not waiting for an input")
             if session["challenge"] == "redirect":
-                url = urllib.parse.urlsplit(value)
-                if url.scheme != "http" or url.hostname != "127.0.0.1" or url.port != 226 or url.path != "/oauth/callback" or not url.fragment:
+                url = urllib.parse.urlsplit(value.strip())
+                if (url.scheme != "http" or url.netloc != "127.0.0.1:226" or url.path != "/oauth/callback"
+                        or url.query or not url.fragment):
                     raise ValueError("Paste the native itch.io localhost callback URL")
             os.write(session["master"], value.encode() + b"\n")
             session.update(challenge="waiting", message="Response submitted to native login")
@@ -218,6 +223,32 @@ class PublishingAuth:
                 "username": username, "observed_at": now()})
         return saved
 
+    def save_butler_key(self, value: str) -> None:
+        """Validate a candidate through Butler before replacing its saved identity."""
+        if os.geteuid() == 0:
+            raise RuntimeError("Logins require a non-root publishing account")
+        key = value.strip()
+        if not re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}={0,2}", key):
+            raise ValueError("Invalid itch.io API key")
+        root = private_directory(self.publishing.store.root)
+        home = self.publishing.home
+        with file_lock(root / "butler.lock"):
+            native = credential_paths("butler", home)
+            binary = executable("butler", home)
+            # Butler gives this child-only override priority over its saved identity.
+            result = run_captured([binary, "--json", "login"], timeout=15, max_bytes=32 * 1024,
+                                  cwd=str(home), env={**environment(home), "BUTLER_API_KEY": key}, capture_stderr=False)
+            result.check_returncode()
+            messages = (json.loads(line) for line in result.stdout.splitlines() if line.lstrip().startswith("{"))
+            if not any(message.get("type") == "result" and message.get("value") == {"status": "success"}
+                       for message in messages):
+                raise ValueError("Butler did not confirm the itch.io API key")
+            write_text_atomic(str(native), key)
+            self.finish_login("butler", "", 0)
+            with self._lock:
+                self._sessions = {session_id: session for session_id, session in self._sessions.items()
+                                  if session["provider"] != "butler"}
+
     def _run(self, session: dict, lease) -> None:
         output = ""
         started = time.monotonic()
@@ -234,11 +265,12 @@ class PublishingAuth:
                         if not chunk:
                             continue
                         output = (output + chunk.decode("utf-8", errors="replace"))[-16384:]
+                        view = login_view(output, session["provider"])
                         with self._lock:
-                            session.update(login_view(output, session["provider"]))
-                        # Consume the recognized prompt rather than redisplaying
-                        # the password challenge after its response was submitted.
-                        if session["challenge"] != "waiting":
+                            if view["challenge"] != "waiting" or session["challenge"] == "waiting":
+                                session.update(view)
+                        # Keep the active prompt across informational output.
+                        if view["challenge"] != "waiting":
                             output = ""
             if process.poll() is None:
                 self._kill(process)

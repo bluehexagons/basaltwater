@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 from types import SimpleNamespace
 import unittest
 import urllib.parse
@@ -19,6 +20,7 @@ from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_publishing as view
 from common.service_tools.web_panel_features import PanelFeatures
 from lib.publishing_archive import complete_archive
+from lib.publishing_auth import PublishingAuth
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
 from lib.publishing_worker import work
@@ -151,6 +153,71 @@ class PublishingPanelTests(unittest.TestCase):
         handler.do_POST()
         self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
         self.assertNotIn("SECRET", handler._send.call_args.args[1])
+
+    def test_itch_key_is_checked_and_stored_as_a_private_butler_identity(self):
+        self.state.publishing_auth = PublishingAuth(self.publisher)
+        home = self.publisher.home
+        saved = home / ".config/itch/butler_creds"
+        launcher = home / ".local/bin/butler"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("#!/bin/sh\nexit 1\n")
+        launcher.chmod(0o700)
+        path = "/actions/publishing/itch-key"
+        key = "fixture-itch-api-key"
+        params = {"csrf": self.state.csrf_token, "api_key": key}
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn('href="https://itch.io/user/settings/api-keys" target="_blank"', page)
+        self.assertIn('name="api_key" type="password" value=""', page)
+
+        def verify(command, **options):
+            self.assertEqual(command, ["/fixture/butler", "--json", "login"])
+            self.assertEqual(options["env"]["BUTLER_API_KEY"], key)
+            self.assertNotIn(key, str(command))
+            self.assertEqual(options["env"]["CI"], "1")
+            return subprocess.CompletedProcess(command, returncode, output)
+
+        with patch("lib.publishing_auth.executable", return_value="/fixture/butler"), \
+                patch("lib.publishing_auth.run_captured", side_effect=verify) as launch:
+            for fields, proto in (({**params, "csrf": "wrong"}, "https"), (params, "http")):
+                handler = self.handler(path, fields, proto)
+                handler.do_POST()
+                self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+            launch.assert_not_called()
+
+            for accepted, returncode, output in ((True, 0, '{"time":0,"type":"result","value":{"status":"success"}}\n'),
+                                                 (False, 1, key), (False, 0, '{"type":"log","message":"no receipt"}\n')):
+                with self.subTest(returncode=returncode, output=output):
+                    handler = self.handler(path, params)
+                    handler.do_POST()
+                    if accepted:
+                        self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+                        handler.send_header.assert_any_call("Location", "/publishing#accounts")
+                        self.assertEqual(saved.read_text(), key)
+                        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+                        saved.write_text("previous-identified-session")
+                    else:
+                        status, response = handler._send.call_args.args[:2]
+                        self.assertEqual(status, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+                        self.assertIn("Could not verify and save the itch.io key", response)
+                        self.assertNotIn(key, response)
+                        self.assertEqual(saved.read_text(), "previous-identified-session")
+                    self.assertEqual(list(saved.parent.iterdir()), [saved])
+        snapshot = self.publisher.status()
+        self.assertEqual(snapshot["accounts"][0]["state"], "present-unverified")
+        self.assertNotIn(key, str(snapshot))
+        self.state.publishing_auth.logout("butler")
+        self.assertFalse(saved.exists())
+
+    def test_butler_browser_authorization_keeps_the_panel_open_for_the_callback(self):
+        self.state.publishing_auth.views = Mock(return_value=[{"provider": "butler", "state": "running",
+            "id": "fixture-session", "message": "Authorize Butler.", "challenge": "redirect",
+            "link": "https://itch.io/user/oauth?client_id=butler"}])
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn('href="https://itch.io/user/oauth?client_id=butler" target="_blank" rel="noopener noreferrer"', page)
+        self.assertIn("Copy the full address", page)
+        self.assertIn('name="response" type="password" value=""', page)
+        self.assertIn("Finish itch.io sign-in", page)
+        self.assertNotIn('name="api_key"', page)
 
     def test_corrupt_database_renders_recovery_guidance_for_get_and_post(self):
         path = self.publisher.store.root / "state.sqlite3"

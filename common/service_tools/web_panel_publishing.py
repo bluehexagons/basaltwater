@@ -50,7 +50,8 @@ def _escape(value: object) -> str:
 
 def _input(name: str, label: str, value: str = "", *, kind: str = "text", required: bool = True, hint: str = "") -> str:
     help_text = '<small>' + _escape(hint) + '</small>' if hint else ""
-    return f'<label><span>{_escape(label)}</span>{help_text}<input name="{name}" type="{kind}" value="{_escape(value)}" {"required" if required else ""}></label>'
+    secret = ' autocomplete="off" spellcheck="false"' if kind == "password" else ""
+    return f'<label><span>{_escape(label)}</span>{help_text}<input name="{name}" type="{kind}" value="{_escape(value)}" {"required" if required else ""}{secret}></label>'
 
 
 def _hidden(name: str, value: str) -> str:
@@ -134,7 +135,7 @@ def _run_detail(run: dict) -> str:
     return content
 
 
-def render_publishing(state, page_style: str, *, error: str = "") -> str:
+def render_publishing(state, page_style: str, *, error: str = "", account_error: str = "") -> str:
     """Render saved observations and exact text only; GET never runs a tool."""
     try:
         snapshot = state.publishing.status()
@@ -188,6 +189,8 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
             intro += '<li><a href="#build-preparations">Build preparations in progress</a></li>'
         intro += '</ul>'
     content = '<section id="accounts" class="publishing-section"><h2>Publishing accounts</h2>'
+    if account_error:
+        content += '<aside class="status failed" role="alert">' + _escape(account_error) + '</aside>'
     sessions = state.publishing_auth.views() if secure else []
     for session in sessions:
         service_label = _PROVIDERS[session["provider"]]
@@ -196,13 +199,18 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         content += '<article class="publishing-card publishing-session"><div class="publishing-heading"><h3>' + service_label + ' sign-in</h3>'
         content += _status(label, tone) + '</div><p>' + _escape(session["message"]) + '</p>'
         if session.get("link"):
-            content += '<p><a href="' + _escape(session["link"]) + '" rel="noreferrer">Open itch.io sign-in</a></p>'
+            content += ('<p><a href="' + _escape(session["link"]) + '" target="_blank" rel="noopener noreferrer">Open itch.io sign-in in a new tab</a></p>'
+                        '<p>After approving, the new tab may show a connection error at <code>127.0.0.1</code>. '
+                        'Copy the full address from that tab’s address bar and paste it below.</p>')
         if waiting:
-            challenge = {"password": "Steam password", "guard": "Steam Guard code", "redirect": "Callback URL"}.get(session["challenge"])
+            challenge = {"password": "Steam password", "guard": "Steam Guard code", "redirect": "Butler callback URL"}.get(session["challenge"])
             if challenge:
                 content += form("login-input", _hidden("id", session["id"]) + _input("response", challenge, kind="password"),
-                                "Continue sign-in", fragment="accounts", style="primary")
-            content += '<p><a href="/publishing">Refresh sign-in status</a></p>'
+                                "Finish itch.io sign-in" if session["challenge"] == "redirect" else "Continue sign-in",
+                                fragment="accounts", style="primary")
+            else:
+                content += ('<form class="publishing-form" method="get" action="/publishing#accounts">'
+                            '<button class="publishing-button secondary">Refresh sign-in status</button></form>')
             content += form("login-cancel", _hidden("id", session["id"]), "Cancel sign-in", fragment="accounts")
         content += '</article>'
     content += '<div class="publishing-grid">'
@@ -230,8 +238,21 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         fields = _hidden("provider", service)
         if service == "steamcmd":
             fields += _input("username", "Steam account name", account.get("username", ""))
-        if not any(session["provider"] == service and session["state"] == "running" for session in sessions):
-            content += form("login", fields, "Sign in to " + name, fragment="accounts", style="primary")
+        if secure and not any(session["provider"] == service and session["state"] == "running" for session in sessions):
+            if service == "butler":
+                key_form = ('<p><a href="https://itch.io/user/settings/api-keys" target="_blank" rel="noopener noreferrer">Open itch.io API keys in a new tab</a>. '
+                            'Generate a key for this VM and paste it below. It carries your account’s API permissions.</p>' +
+                            form("itch-key", _input("api_key", "itch.io API key", kind="password"),
+                                 "Verify and save key", fragment="accounts", style="primary"))
+                content += _disclose("Replace with an itch.io API key", key_form) if status == "Local session saved" and not account_error else key_form
+                if local_session == "absent":
+                    authorize = '<p>Grant Butler access on itch.io and paste the callback address here.</p>'
+                    authorize += form("login", fields, "Start Butler authorization", fragment="accounts")
+                else:
+                    authorize = '<p>Remove the saved session to start a fresh browser authorization.</p>'
+                content += _disclose("Authorize Butler in the browser", authorize)
+            else:
+                content += form("login", fields, "Sign in to " + name, fragment="accounts", style="primary")
         content += _disclose("Remove saved session", form("logout", _hidden("provider", service) +
                              _input("confirmation", "Type remove to confirm"), "Remove local session", fragment="accounts", style="danger"))
         link = "https://itch.io/docs/butler/login.html" if service == "butler" else "https://partner.steamgames.com/doc/sdk/uploading"
@@ -684,7 +705,7 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
 
 FIELDS = {
     "steam-api": {"key"}, "beta-prepare": {"run", "branch"}, "beta-promote": {"release", "confirmation"}, "promote-itch": {"artifact", "destination"},
-    "login": {"provider", "username"}, "login-input": {"id", "response"}, "login-cancel": {"id"}, "logout": {"provider", "confirmation"},
+    "itch-key": {"api_key"}, "login": {"provider", "username"}, "login-input": {"id", "response"}, "login-cancel": {"id"}, "logout": {"provider", "confirmation"},
     "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "archive_root",
                 "github_repository", "github_asset", "github_private", "github_prerelease", "github_storage", "github_unwrap"},
     "prepare": {"project", "tag", "asset", "latest"},
@@ -720,6 +741,10 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         manager.start_worker()
     elif action == "promote-itch":
         manager.prepare_itch_promotion(values["artifact"], values["destination"])
+    elif action == "itch-key":
+        if "butler" not in state.features().tools:
+            raise ValueError("Install Butler before saving an itch.io key")
+        state.publishing_auth.save_butler_key(values["api_key"])
     elif action == "login":
         state.publishing_auth.begin(values["provider"], values.get("username", ""))
     elif action == "login-input":

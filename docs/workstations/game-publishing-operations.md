@@ -30,14 +30,24 @@ CachyOS keeps its existing package management; this management workflow has not
 been qualified there.
 
 Enable the [HTTPS web panel](../services/web-panel.md#install-and-sign-in), then select
-**Publishing → Accounts**, then sign in to the storefront you plan to use. Use
-**Refresh sign-in status** to fetch the latest prompt. Butler shows an itch.io
-authorization link and accepts the final localhost callback URL in a private
-input. SteamCMD accepts the account name,
-then password/Steam Guard challenges. Responses go directly to the native
-process's input and are not saved. Unknown prompts require a VM terminal;
-sessions expire after 15 minutes. HTTP and root-profile panels show information
-without authentication or mutation forms.
+**Publishing → Accounts**.
+
+- **itch.io API key.** Generate a key for this VM on itch.io and paste it into
+  the panel. Butler verifies it before Basaltwater replaces any saved identity.
+  Keys generated in itch.io account settings carry that account’s API
+  permissions. Use a dedicated publishing account when possible.
+- **Authorize Butler in the browser.** Open the authorization link in a new
+  tab. After approval that tab may show a connection error at `127.0.0.1`.
+  Copy its full address and paste it into **Butler callback URL** in the panel
+  tab. The resulting key is scoped to Butler’s publishing API. To repeat
+  browser authorization, first remove the saved session.
+- **Steam.** Enter the build account name, then answer the password and Steam
+  Guard prompts. Use **Refresh sign-in status** when the panel is waiting for
+  the next prompt. Responses go to SteamCMD’s input.
+
+Interactive sessions expire after 15 minutes. Use a VM terminal for prompts
+that the panel cannot handle. HTTP and root-profile panels provide read-only
+status.
 
 SSH fallback, as the same non-root VM account:
 

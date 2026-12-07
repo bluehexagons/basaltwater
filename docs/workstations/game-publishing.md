@@ -308,11 +308,12 @@ If the browser needs to trust a VM-local CA, obtain the public certificate
 over the VM's verified SSH connection and follow the
 [client CA guide](../services/client-ca-trust.md#obtain-and-verify-the-public-certificate)
 before entering credentials. Open the HTTPS panel using the setup username
-and panel password. Under **Publishing → Accounts**, use the provider's sign-in
-button.
+and panel password, then go to **Publishing → Accounts**.
 
-- **itch.io**. Open the sign-in link, authorize Butler, then paste the final
-  localhost callback URL into the panel's **Callback URL** field.
+- **itch.io**. Select **Open itch.io API keys in a new tab**, generate a key for this
+  VM, then paste it into the panel and select **Verify and save key**. The key
+  carries the account’s API permissions. **Authorize Butler in the browser**
+  is also available if you prefer the publishing-scoped Butler credential.
 - **Steam**. Enter the build account's sign-in name, then complete the password
   and Steam Guard prompts. Use **Refresh sign-in status** to get the next prompt.
 
