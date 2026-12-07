@@ -593,6 +593,8 @@ class SetupConfig:
     install_steamcmd: bool = False
     godot_bundles: Optional[StrList] = None
     publishing_tools: Optional[StrList] = None
+    publishing_client: Optional[bool] = None
+    publishing_inbox: Optional[StrList] = None
     install_gh: bool = False
     install_codex: bool = False
     install_claude: bool = False
@@ -1013,8 +1015,14 @@ class SetupConfig:
         validate_syncthing_settings(self, loading_saved_config=_loading_saved_config)
         selected_godot_bundles = list(dict.fromkeys(self.godot_bundles or []))
         from lib.publishing_config import validate_publishing_tools
+        from lib.publishing_handoff_config import validate_publishing_inbox
 
         self.publishing_tools = validate_publishing_tools(self.publishing_tools) or None
+        if self.publishing_client and self.system_type in {"server_proxmox", "server_wsl", "agent_cachyos",
+                                                            "server_github_runner", "custom_steps"}:
+            raise ValueError("--publishing-client requires a managed Debian server or workstation")
+        validate_publishing_inbox(self.publishing_inbox, samba=self.enable_samba, shares=self.samba_shares,
+                                  system_type=self.system_type)
         if self.publishing_tools and (self.username == "root" or self.system_type in {"server_proxmox", "server_wsl", "agent_cachyos"}):
             raise ValueError("--publishing-tool requires a non-root Debian workstation/server user; CachyOS uses --butler / --steamcmd")
         self.godot_bundles = selected_godot_bundles or None
@@ -1696,6 +1704,10 @@ class SetupConfig:
             args.append(f"--godot-bundle {shlex.quote(bundle)}")
         for tool in self.publishing_tools or []:
             args.append(f"--publishing-tool {shlex.quote(tool)}")
+        if self.publishing_client:
+            args.append("--publishing-client")
+        if self.publishing_inbox:
+            args.append("--publishing-inbox " + shlex.join(self.publishing_inbox))
 
         for tool in self.selected_agent_tools():
             args.append(f"--agent-tool {shlex.quote(tool)}")
@@ -2282,6 +2294,10 @@ class SetupConfig:
             cmd_parts.append(f"--godot-bundle {shlex.quote(bundle)}")
         for tool in self.publishing_tools or []:
             cmd_parts.append(f"--publishing-tool {shlex.quote(tool)}")
+        if self.publishing_client:
+            cmd_parts.append("--publishing-client")
+        if self.publishing_inbox:
+            cmd_parts.append("--publishing-inbox " + shlex.join(self.publishing_inbox))
 
         selected_agent_tools = self.selected_agent_tools()
         if self.experimental_claude_tasks is True:
@@ -3362,6 +3378,12 @@ class SetupConfig:
             publishing_tools=(
                 getattr(args, 'publishing_tools', None)
                 if isinstance(getattr(args, 'publishing_tools', None), list)
+                else None
+            ),
+            publishing_client=True if _optional_bool_arg(args, 'publishing_client') else None,
+            publishing_inbox=(
+                getattr(args, 'publishing_inbox', None)
+                if isinstance(getattr(args, 'publishing_inbox', None), list)
                 else None
             ),
             agent_tools=agent_tools,

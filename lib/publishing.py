@@ -16,7 +16,7 @@ import sys
 import urllib.parse
 
 from lib.project_manifest import load_manifest
-from lib.publishing_archive import archive_backed, archive_directory, load_archive, unpack_archive
+from lib.publishing_archive import ArchivePending, archive_backed, archive_directory, load_archive, unpack_archive
 from lib.publishing_artifacts import checked_directory, load_completion, relative_path, scan, snapshot
 from lib.publishing_github import ReleaseImportError
 from lib.publishing_languages import language_tag, parse_publishing
@@ -709,7 +709,7 @@ class Publishing:
                     current = self.store.get(db, "jobs", job["id"])
                     if current["state"] != "enabled" or current.get("revision", 0) != job.get("revision", 0):
                         continue
-                    current["failures"] += 1
+                    current["failures"] = 0 if isinstance(exc, ArchivePending) else current["failures"] + 1
                     current["last_error"] = (str(exc) if isinstance(exc, ReleaseImportError) else
                                              "Preparation or configuration failed; inspect the project and completed artifact")
                     if current["failures"] >= 3:

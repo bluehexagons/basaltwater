@@ -190,7 +190,7 @@ class PublishingArchiveTests(unittest.TestCase):
         work(self.publisher, queue="preparation")
         request = self.publisher.status()["preparations"][0]
         self.assertEqual(request["state"], "failed")
-        self.assertIn("transfer a completed build first", request["message"])
+        self.assertIn("submit a completed build first", request["message"])
 
         self.complete_archive("v1", "Game")
         transfer_archive(str(self.share), str(first_release))

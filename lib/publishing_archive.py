@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 import fcntl
 import grp
@@ -24,6 +25,10 @@ from lib.validation import validate_filesystem_path, validate_no_control_charact
 
 ARCHIVE_RECORD = "publishing-archive.json"
 _TRANSFER_PART = ".publishing-transfer.part"
+
+
+class ArchivePending(ReleaseImportError):
+    """A configured build stream has yet to receive a completed submission."""
 
 
 def archive_backed(artifact: dict) -> bool:
@@ -75,11 +80,16 @@ def complete_archive(directory: str, name: str, build_id: str) -> dict:
     with directory_fd(str(root)) as root_fd:
         size, sha = _read_archive(root_fd, name)
         record = {"version": 1, "archive": name, "build_id": build_id, "size": size, "sha256": sha}
-        write_json_atomic(f"/proc/self/fd/{root_fd}/{ARCHIVE_RECORD}", record)
+        _write_archive_record(root_fd, record)
     return record
 
 
-def _load_archive_record(root_fd: int) -> dict:
+def _write_archive_record(root_fd: int, record: dict, *, gid: int = -1) -> None:
+    write_json_atomic(f"/proc/self/fd/{root_fd}/{ARCHIVE_RECORD}", record,
+                      mode=0o600 if gid == -1 else 0o640, gid=gid)
+
+
+def _load_archive_record(root_fd: int, *, optional: bool = False) -> dict | None:
     try:
         record = read_json_file(ARCHIVE_RECORD, max_bytes=4096, dir_fd=root_fd)
         if (not isinstance(record, dict) or set(record) != {"version", "archive", "build_id", "size", "sha256"}
@@ -91,7 +101,9 @@ def _load_archive_record(root_fd: int) -> dict:
         build_id = validate_release_tag(record["build_id"])
         sha = validate_release_sha256_digest("sha256:" + record["sha256"])
     except FileNotFoundError:
-        raise ReleaseImportError("No completed shared ZIP was found. Register the ZIP on the builder and transfer it to this share if needed.") from None
+        if optional:
+            return None
+        raise ArchivePending("No completed shared ZIP was found. Check that the builder submitted the build and that the handoff finished.") from None
     except ValueError:
         raise ReleaseImportError("The shared ZIP completion record is invalid. Recreate it on the builder.") from None
     return {"version": 1, "archive": name, "build_id": build_id, "size": record["size"], "sha256": sha}
@@ -112,7 +124,7 @@ def load_archive(directory: str) -> tuple[str, dict]:
         with directory_fd(directory) as root_fd:
             record = _load_archive_record(root_fd)
     except FileNotFoundError:
-        raise ReleaseImportError("The shared ZIP directory is missing. Check the mount path or transfer a completed build first.") from None
+        raise ArchivePending("The shared ZIP directory is missing. Check the mount path or submit a completed build first.") from None
     return record["build_id"], {"kind": "archive", "directory": directory, "archive": record["archive"],
                                 "size": record["size"], "sha256": record["sha256"]}
 
@@ -135,6 +147,37 @@ def _copy_archive(source_fd: int, target_fd: int, record: dict, *, gid: int, mod
             os.unlink(_TRANSFER_PART, dir_fd=target_fd)
 
 
+def _receive_archive(source_fd: int, target_fd: int, record: dict, *, gid: int) -> None:
+    try:
+        os.stat(record["archive"], dir_fd=target_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        _copy_archive(source_fd, target_fd, record, gid=gid, mode=0o640 if gid != -1 else 0o600)
+    else:
+        _read_archive(source_fd, record["archive"], expected=record)
+        try:
+            _read_archive(target_fd, record["archive"], expected=record, group=gid)
+        except ReleaseImportError as exc:
+            raise ReleaseImportError("The destination already contains a different ZIP with this name. "
+                                     "Use a new versioned filename.") from exc
+
+
+@contextmanager
+def _archive_destination(destination: str, gid: int, *, create: bool = True,
+                         private: bool = False) -> Iterator[int]:
+    mode = 0o700 if gid == -1 else 0o2750
+    with directory_fd(str(Path(destination).absolute()), create=create, mode=mode,
+                      exact_create_mode=True, gid=gid) as target_fd:
+        fcntl.flock(target_fd, fcntl.LOCK_EX)
+        target = os.fstat(target_fd)
+        if target.st_uid != os.geteuid() or target.st_mode & 0o022:
+            raise ReleaseImportError("The destination must be operator-owned and writable only by its owner.")
+        if private and target.st_mode & 0o077:
+            raise ReleaseImportError("Publishing inbox state must be accessible only to its owner.")
+        if gid != -1 and (target.st_gid != gid or target.st_mode & 0o050 != 0o050):
+            raise ReleaseImportError("Grant the requested group read and search access to the existing destination directory.")
+        yield target_fd
+
+
 def transfer_archive(source: str, destination: str, *, group: str = "") -> dict:
     """Copy a completed version to an operator-owned local directory on the storage host."""
     gid = -1
@@ -146,36 +189,17 @@ def transfer_archive(source: str, destination: str, *, group: str = "") -> dict:
             raise ReleaseImportError("The requested read group does not exist on this storage host.") from None
 
     validate_filesystem_path(destination)
-    directory_mode, file_mode = (0o2750, 0o640) if group else (0o700, 0o600)
     with directory_fd(str(checked_directory(source))) as source_fd:
         record = _load_archive_record(source_fd)
-        with directory_fd(str(Path(destination).absolute()), create=True, mode=directory_mode,
-                          exact_create_mode=True, gid=gid) as target_fd:
+        with _archive_destination(destination, gid) as target_fd:
             if os.path.samestat(os.fstat(source_fd), os.fstat(target_fd)):
                 raise ReleaseImportError("Select separate directories for the source and destination.")
-            fcntl.flock(target_fd, fcntl.LOCK_EX)
-            target = os.fstat(target_fd)
-            if target.st_uid != os.geteuid() or target.st_mode & 0o022:
-                raise ReleaseImportError("The destination must be operator-owned and writable only by its owner.")
-            if gid != -1 and (target.st_gid != gid or target.st_mode & 0o050 != 0o050):
-                raise ReleaseImportError("Grant the requested group read and search access to the existing destination directory.")
-            # Reclaim an interrupted copy even when the requested version is already present.
             with suppress(FileNotFoundError):
                 os.unlink(_TRANSFER_PART, dir_fd=target_fd)
-            try:
-                os.stat(record["archive"], dir_fd=target_fd, follow_symlinks=False)
-            except FileNotFoundError:
-                _copy_archive(source_fd, target_fd, record, gid=gid, mode=file_mode)
-            else:
-                _read_archive(source_fd, record["archive"], expected=record)
-                try:
-                    _read_archive(target_fd, record["archive"], expected=record, group=gid)
-                except ReleaseImportError as exc:
-                    raise ReleaseImportError("The destination already contains a different ZIP with this name. "
-                                             "Use a new versioned filename.") from exc
+            _receive_archive(source_fd, target_fd, record, gid=gid)
             # Make the ZIP's directory entry durable before pointing readers at it.
             os.fsync(target_fd)
-            write_json_atomic(f"/proc/self/fd/{target_fd}/{ARCHIVE_RECORD}", record, mode=file_mode, gid=gid)
+            _write_archive_record(target_fd, record, gid=gid)
     return record
 
 

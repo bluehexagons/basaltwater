@@ -78,6 +78,7 @@ basaltw setup server_lite 192.168.20.47/24 publisher \
   --access-source 192.168.20.10/32 192.168.20.12/32 \
   --samba --samba-source 192.168.20.48/32 \
   --share write incoming /srv/release-data/incoming build-writer \
+  --publishing-inbox /srv/release-data/incoming /srv/release-data/builds publisher \
   --publishing-tool butler --publishing-tool steamcmd \
   --web-panel --ssl --web-panel-password
 ```
@@ -99,7 +100,7 @@ basaltw setup server_dev 192.168.20.48/24 builder \
   --storage-mount build-data /srv/build-data ext4 empty \
   --ssh-access-source 192.168.20.10/32 --ssh-access-source 192.168.20.12/32 \
   --mount-smb /mnt/build-exports 192.168.20.47 build-writer incoming_write / \
-  --godot --git-lfs --apt-install zip
+  --publishing-client --godot --git-lfs
 
 basaltw ssh 192.168.20.48 --username root -- \
   sh -ec 'cd /srv/build-data
@@ -109,27 +110,27 @@ basaltw ssh 192.168.20.48 --username root -- \
 
 As `builder`, clone your game into `/srv/build-data/work` and run its export.
 
-#### Transfer the ZIP to the publisher
+#### Connect the build recipe to Publishing
 
-Follow the [builder ZIP commands](game-publishing-operations.md#package-a-build-for-handoff)
-to register the finished ZIP. Run the handoff on the publisher from the
-controller, using the setup user's private group for read access.
+Add this as the final step of the builder's successful export, substituting
+the export directory, a name for this game's build stream, and the build
+version. Basaltwater packages and delivers it over the builder's existing SMB
+mount. The publisher's inbox service verifies and files it automatically.
 
 ```bash
-basaltw ssh 192.168.20.47 --username root -- \
-  sh -ec 'cd /srv/release-data
-    mountpoint -q . || { echo "Mount /srv/release-data first" >&2; exit 1; }
-    exec python3 /opt/basaltwater/basaltwater.py publish archive-transfer \
-      incoming/example-game/web/v1.2.3 builds/example-game/web --group publisher'
+basaltw publish submit exports/web /mnt/build-exports example-game-web v1.2.3
 ```
 
 In the panel, set **Shared ZIP directory** to
-`/srv/release-data/builds/example-game/web` and choose **Prepare latest shared
-ZIP**. Keep the versioned ZIP there for approval and retries. Check that the
-build prepares successfully before removing the redundant inbox copy. Allow
-space on the publisher HDD for both copies during handoff. Size the SSD for
+`/srv/release-data/builds/example-game-web`. Choose **Schedule build preparation**
+once for automatic intake, or choose **Prepare latest shared ZIP** after the
+inbox service has filed the build. Review and approve the upload in the panel.
+Keep the versioned ZIP for approval and retries. Allow space on the publisher
+HDD for both copies during handoff. Size the SSD for
 temporary copies of the ZIP and its extracted files during both preparation
 and upload, plus SteamCMD's working files. Preparation and upload can overlap.
+See [automatic handoff and recovery](game-publishing-operations.md#automatic-handoff-from-a-build-vm)
+if a submission does not appear.
 
 ### Three VMs with shared build storage
 
@@ -173,7 +174,8 @@ basaltw setup server_lite 192.168.20.44/24 gitadmin \
   --gogs-source 192.168.20.12/32 --gogs-source 192.168.20.46/32 \
   --samba --samba-source 192.168.20.45/32 --samba-source 192.168.20.46/32 \
   --share write incoming /srv/release-data/incoming build-writer \
-  --share read builds /srv/release-data/builds release-reader
+  --share read builds /srv/release-data/builds release-reader \
+  --publishing-inbox /srv/release-data/incoming /srv/release-data/builds smb_builds_read
 ```
 
 Trust the Gogs certificate on clients that use HTTPS and open
@@ -208,7 +210,7 @@ basaltw setup server_lite 192.168.20.45/24 publisher \
 #### 3. Build VM
 
 Save the same `build-writer` password under its client share destination. This
-example installs Godot, Git LFS, and `zip` for a repository-owned build recipe.
+example installs Godot and Git LFS for a repository-owned build recipe.
 Install matching export templates if the project requires them. Size the SSD
 and memory for the project's build and SDKs.
 
@@ -223,15 +225,15 @@ basaltw setup server_dev 192.168.20.46/24 builder \
   --storage root local-lvm 64G --disk-ssd root \
   --ssh-access-source 192.168.20.10/32 --ssh-access-source 192.168.20.12/32 \
   --mount-smb /mnt/build-exports 192.168.20.44 build-writer incoming_write / \
-  --godot --git-lfs --apt-install zip
+  --publishing-client --godot --git-lfs
 ```
 
 As `builder`, clone the game from Gogs, for example
 `git clone git@192.168.20.44:team/example-game.git`, and run the project's build
-locally. Follow the [build handoff commands](game-publishing-operations.md#hand-off-a-build-between-the-two-shares)
-to register the finished ZIP on the builder and transfer it on the Samba/Git
-VM. In the publishing panel, set **Shared ZIP directory** to
-`/mnt/publishing-inbox/example-game/web`, then choose **Prepare latest shared ZIP**.
+locally. Add the same `basaltw publish submit` step to the build recipe. The
+Samba/Git VM files completed submissions into the publisher's read-only share.
+Set **Shared ZIP directory** to `/mnt/publishing-inbox/example-game-web` in the
+panel, then schedule automatic preparation or choose **Prepare latest shared ZIP**.
 For Git LFS repositories, you can configure the builder's Gogs certificate and
 HTTPS login during setup using [self-hosted Git and LFS](../agents/git-access.md#self-hosted-https-and-git-lfs).
 

@@ -2470,6 +2470,12 @@ def run_patch_command(args: argparse.Namespace) -> int:
         resolve_approval_panel_args(args, saved_port=cached_config.privilege_broker_port)
         prompt_for_web_panel_password(args, saved_port=cached_config.web_panel_port)
         resolve_cli_selection(args, cached_config)
+        if cached_config.publishing_inbox and not getattr(args, "enable_samba", False):
+            args.enable_samba = True
+        if isinstance(getattr(args, "publishing_inbox", None), list):
+            args.enable_samba = args.enable_samba or cached_config.enable_samba
+            if not args.samba_shares:
+                args.samba_shares = cached_config.samba_shares
         requested_tools = getattr(args, "agent_tools", None) or []
         disabled_tools = getattr(args, "no_agent_tools", None) or []
         if set(requested_tools + disabled_tools) == {"gh"}:
@@ -2549,6 +2555,10 @@ def run_shares_command(args: argparse.Namespace) -> int:
 
     try:
         _apply_share_updates(cached_config, args)
+        from lib.publishing_handoff_config import validate_publishing_inbox
+
+        validate_publishing_inbox(cached_config.publishing_inbox, samba=True, shares=cached_config.samba_shares,
+                                  system_type=cached_config.system_type)
         if not validate_username(cached_config.username):
             raise ValueError(f"Invalid username: {cached_config.username}")
         share_config = SetupConfig(

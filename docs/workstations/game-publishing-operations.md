@@ -125,6 +125,10 @@ import succeeds, review and approve it under **Prepared builds**.
 
 ### Import a shared build ZIP
 
+For the managed two-VM and three-VM setups, use the
+[automatic build handoff](#automatic-handoff-from-a-build-vm). Use the steps
+below for an existing ZIP that a producer places directly in a shared directory.
+
 Use one share directory per project and platform, such as
 `/mnt/publishing-inbox/example-game/web`. Build on the all-in-one VM or any
 other producer with write access to the share. Package the finished files at the
@@ -161,70 +165,57 @@ invoking Butler or SteamCMD. The local working files are deleted once the
 operation finishes. If the ZIP is missing or has changed, restore the exact ZIP
 and approve again, or prepare the new version separately.
 
-#### Package a build for handoff
+<a id="package-a-build-for-handoff"></a>
+<a id="hand-off-a-build-between-the-two-shares"></a>
 
-In the [two-VM](game-publishing.md#two-vms-with-an-ssd-and-hdd-each) and
-[three-VM](game-publishing.md#three-vms-with-shared-build-storage) setups, the
-builder mounts `incoming_write` at `/mnt/build-exports`. Use a separate inbox
-directory per version so the transfer can select one exact completion record.
-Run this from the builder's project checkout after the game has exported
-successfully to `exports/web`. Replace the version and path for your project.
-Each build gets a new ZIP filename.
+#### Automatic handoff from a build VM
 
-```bash
-export_dir="$PWD/exports/web"
-(
-  cd /mnt/build-exports/. || exit 1
-  if ! findmnt -rn -t cifs --mountpoint . > /dev/null; then
-    echo "Mount the SMB inbox at /mnt/build-exports first" >&2
-    exit 1
-  fi
-  stage="$PWD/example-game/web/v1.2.3"
-  mkdir -p "$(dirname "$stage")" && mkdir "$stage" &&
-    (cd "$export_dir" && zip -yr "$stage/example-game-v1.2.3.zip" .) &&
-    basaltw publish archive-complete "$stage" example-game-v1.2.3.zip v1.2.3
-)
-```
-
-If packaging was interrupted, check for `publishing-archive.json` in the
-version's staging directory. An incomplete directory can be cleared and
-packaged again once the original packaging process has stopped. If the record
-exists, retry the handoff first. Use a fresh version for changed build contents.
-
-For two VMs, continue with the [publisher's local handoff command](game-publishing.md#transfer-the-zip-to-the-publisher).
-
-#### Hand off a build between the two shares
-
-In the three-VM setup, the publisher mounts `builds_read` and the Samba/Git VM
-owns both share directories.
-Run the handoff from the controller over SSH as root on the Samba/Git VM.
-Substitute the storage VM's address. `basaltw ssh` uses the saved guest identity.
-The setup places the Basaltwater source under `/opt/basaltwater` and creates the
-`smb_builds_read` group.
+Add `publish submit` to the end of the game's successful export in the
+[two-VM](game-publishing.md#two-vms-with-an-ssd-and-hdd-each) or
+[three-VM](game-publishing.md#three-vms-with-shared-build-storage) setup.
+Use a distinct stream name for each game and platform. Pass the build's
+unique version from your recipe.
 
 ```bash
-basaltw ssh 192.168.20.44 --username root -- \
-  sh -ec 'cd /srv/release-data
-    mountpoint -q . || { echo "Mount /srv/release-data first" >&2; exit 1; }
-    exec python3 /opt/basaltwater/basaltwater.py publish archive-transfer \
-      incoming/example-game/web/v1.2.3 builds/example-game/web --group smb_builds_read'
+basaltw publish submit exports/web /mnt/build-exports example-game-web v1.2.3
 ```
 
-The transfer creates missing destination directories, verifies the ZIP against
-its completion record, and grants the share group read access. It updates
-`publishing-archive.json` only after the ZIP is in place. Repeating a transfer
-reuses an identical ZIP and selects it for the next preparation. Only repeat
-an older handoff if you want to select that version again. A filename collision
-with different content leaves the previous record intact. If you supply your
-own destination directories, give the share group permission to traverse them
-and read the final directory.
-Update older storage VMs to get `archive-transfer`.
+The command packages the export and commits a complete submission to the SMB
+inbox. The returned submission ID means the request reached the share. The
+storage service runs about every 30 seconds and verifies the ZIP before
+updating the selected stream's completion record. Configure that stream's
+directory in the panel. Use **Schedule build preparation** to have new builds
+show up for review automatically. Each poll prepares the latest received
+version. Storefront uploads still require approval.
 
-The publisher's **Shared ZIP directory** is `/mnt/publishing-inbox/example-game/web`.
-Run the handoff as a storage-side job if you want to automate it. Retain the
-versioned ZIP on `builds_read` for approval and retries. Clear the redundant
-inbox copy after verifying the prepared build. Build job execution and storefront
-approval are separate steps.
+If submission fails before reaching the share, restore the SMB mount and rerun
+the recipe's submit step. Packaging uses temporary space alongside the export.
+Accepted submissions are removed from the inbox. A repeated version can
+reuse the same bytes, and a version collision requires a fresh version name.
+Keep retained ZIPs for approval and retries.
+
+For a submission that does not appear, check `journalctl -u
+basaltwater-publishing-inbox.service` on the storage host using the submission
+ID. Rejected requests stay in `.basaltwater-publishing` beside the configured
+inbox for inspection and cleanup by the storage administrator. The receiver
+retries storage I/O failures. Incomplete uploads remain hidden if the builder was
+interrupted and can be removed once the original submission process has stopped.
+
+Older installations can still move preexisting `archive-complete` records with
+[`publish archive-transfer`](../reference/cli-project-workflows.md#vm-game-publishing).
+To enable automatic handoff on an existing two-VM setup, run these on the
+controller using the same VM accounts as the original setup.
+
+```bash
+basaltw patch 192.168.20.47 publisher \
+  --publishing-inbox /srv/release-data/incoming /srv/release-data/builds publisher
+basaltw patch 192.168.20.48 builder --publishing-client
+```
+
+For three VMs, patch the Samba/Git VM as the storage host and use the
+`smb_builds_read` group in place of `publisher` for read access.
+The publisher can keep using its current destination settings for older builds.
+Set **Shared ZIP directory** to the new stream directory when you switch to `submit`.
 
 ### Import a completed local or builder export
 
@@ -296,7 +287,8 @@ basaltw publish cancel RUN_ID
 
 The running panel polls every 15 seconds, independently of long agent prompts.
 Schedule intervals are 5–43,200 minutes. Each overdue job prepares the latest
-completed artifact once. Three consecutive preparation failures pause the job.
+completed artifact once. An empty shared ZIP stream stays scheduled while it
+waits for the first handoff. Three consecutive preparation failures pause the job.
 Resume accepts the current project configuration and schedules the next poll
 one full interval later. Existing schedules now prepare only. Queued uploads
 from earlier schedules are cancelled on upgrade. In-flight uploads retain

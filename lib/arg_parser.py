@@ -956,6 +956,10 @@ def add_setup_arguments(
 
     parser.add_argument("--publishing-tool", dest="publishing_tools", action="append", choices=PUBLISHING_TOOLS,
                         help="Install a Debian VM publishing tool independently of Godot; repeat for butler and steamcmd")
+    parser.add_argument("--publishing-client", action="store_true",
+                        help="Install the basaltw launcher for build recipes on a managed Debian host")
+    parser.add_argument("--publishing-inbox", nargs=3, metavar=("INCOMING", "RELEASES", "READ_GROUP"),
+                        help="Automatically verify build submissions from a writable Samba inbox into a release directory")
 
     parser.add_argument("--gh", dest="agent_tools", action="append_const", const="gh",
                         help="Install GitHub CLI")

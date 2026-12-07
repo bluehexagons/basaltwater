@@ -169,6 +169,16 @@ def build_post_setup_steps(
 
         steps.append(("Configuring Samba and reconciling shares", configure_samba))
 
+    if config.publishing_inbox:
+        from common.publishing_handoff_steps import configure_publishing_inbox
+
+        steps.append(("Configuring automatic game build handoff", configure_publishing_inbox))
+
+    if config.publishing_client:
+        from common.publishing_handoff_steps import install_publishing_client
+
+        steps.append(("Installing the command for game build recipes", install_publishing_client))
+
     if config.enable_smbclient and not config.include_desktop:
         from desktop.desktop_environment_steps import install_smbclient
 

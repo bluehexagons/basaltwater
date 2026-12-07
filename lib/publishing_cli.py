@@ -56,6 +56,16 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("source", help="Directory containing the completed ZIP and its record")
     command.add_argument("destination", help="Local, operator-owned directory served to the publisher")
     command.add_argument("--group", default="", help="Local group granted read access to the ZIP and its record")
+    command = commands.add_parser("submit", help="Package a completed export and send it to a managed SMB inbox")
+    command.add_argument("export", help="Directory holding the finished export")
+    command.add_argument("inbox", help="Mounted SMB publishing inbox")
+    command.add_argument("stream", help="Build stream name, such as example-game-web")
+    command.add_argument("version")
+    command = commands.add_parser("inbox-receive", help="Process completed submissions on their storage host")
+    command.add_argument("incoming")
+    command.add_argument("releases")
+    command.add_argument("group")
+    command.add_argument("--mount", required=True, help="Expected data disk mount, or / for root storage")
     command = commands.add_parser("prepare")
     command.add_argument("project")
     command.add_argument("--tag", default="", help="Queue an import of a specific GitHub release tag")
@@ -145,6 +155,16 @@ def run_publishing_command(args: argparse.Namespace) -> int:
         elif name == "archive-transfer":
             stage = "archive_transfer"
             result = transfer_archive(args.source, args.destination, group=args.group)
+        elif name == "submit":
+            from lib.publishing_handoff import submit_export
+
+            stage = "submit"
+            result = submit_export(args.export, args.inbox, args.stream, args.version)
+        elif name == "inbox-receive":
+            from lib.publishing_handoff import receive_inbox
+
+            stage = "receive"
+            result = {"received": receive_inbox(args.incoming, args.releases, args.group, expected_mount=args.mount)}
         elif name == "prepare":
             if args.tag or args.asset:
                 from lib.publishing_preparation import queue_preparation
@@ -268,4 +288,6 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             message = str(exc)
         elif name == "archive-transfer":
             message = "Could not transfer the ZIP. Check both directories, local storage space and permissions on the storage host."
+        elif name == "submit":
+            message = "Could not submit the build. Check the completed export, SMB mount and available disk space."
         return write_result(failure(issue, message, **fields))

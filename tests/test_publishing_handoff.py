@@ -1,0 +1,206 @@
+"""Automatic SMB handoff from the build recipe to publishing preparation."""
+
+from __future__ import annotations
+
+from contextlib import redirect_stderr
+import grp
+from io import StringIO
+import os
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from common import publishing_handoff_steps as setup
+from lib.arg_parser import create_setup_argument_parser
+from lib.config import SetupConfig
+from lib.publishing import Publishing
+from lib.publishing_archive import ARCHIVE_RECORD, load_archive
+from lib.publishing_handoff import STATE_DIR, receive_inbox, submit_export
+from plugins.post_setup import build_post_setup_steps
+
+
+class PublishingHandoffTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.inbox = self.root / "inbox"
+        self.releases = self.root / "builds"
+        self.state = self.root / STATE_DIR
+        self.export = self.root / "export"
+        for path in (self.inbox, self.releases, self.state, self.export):
+            path.mkdir(mode=0o700)
+        (self.export / "game").write_bytes(b"completed game")
+        (self.export / "game").chmod(0o755)
+        self.group = grp.getgrgid(os.getgid()).gr_name
+        self.releases.chmod(0o2750)
+
+    def submit(self, version):
+        with patch("lib.publishing_handoff.filesystem", return_value="cifs"):
+            return submit_export(str(self.export), str(self.inbox), "game-linux", version)
+
+    def receive(self, expected_mount="/"):
+        return receive_inbox(str(self.inbox), str(self.releases), self.group, expected_mount=str(expected_mount))
+
+    def test_builder_submission_reaches_publisher_awaiting_approval(self):
+        first = self.submit("v1.2.3")
+        self.assertEqual(self.receive(), 1)
+        self.assertEqual(list(self.inbox.iterdir()), [])
+        root = self.releases / "game-linux"
+        version, source = load_archive(str(root))
+        self.assertEqual((version, source["sha256"]), ("v1.2.3", first["sha256"]))
+        self.assertEqual((root / source["archive"]).stat().st_mode & 0o777, 0o640)
+        home = self.root / "publisher"
+        home.mkdir()
+        publishing = Publishing(str(home))
+        publishing.save_project("linux", "", "butler", "owner/game:linux", archive_root=str(root))
+        artifact = publishing.prepare("linux")
+        self.assertTrue(artifact["entries"][0]["executable"])
+        self.assertEqual(publishing.status()["runs"], [])
+
+    def test_schedule_waits_for_first_handoff_and_prepares_it_automatically(self):
+        home = self.root / "publisher"
+        home.mkdir()
+        publishing = Publishing(str(home))
+        publishing.save_project("linux", "", "butler", "owner/game:linux", archive_root=str(self.releases / "game-linux"))
+        job = publishing.schedule("linux", 5)
+        for poll_at in range(int(job["next_at"]) + 1, int(job["next_at"]) + 1201, 300):
+            with patch("lib.publishing.now", return_value=poll_at):
+                publishing.tick()
+        current = publishing.status()["jobs"][0]
+        self.assertEqual((current["state"], current["failures"]), ("enabled", 0))
+        self.submit("v1")
+        self.assertEqual(self.receive(), 1)
+        with patch("lib.publishing.now", return_value=current["next_at"] + 1):
+            publishing.tick()
+        self.assertEqual(publishing.status()["artifacts"][0]["build_id"], "v1")
+        self.assertEqual(publishing.status()["runs"], [])
+
+    def test_retries_immutable_versions_and_leaves_latest_for_review(self):
+        first = self.submit("v1")
+        self.assertEqual(self.receive(), 1)
+        (self.export / "game").write_bytes(b"next game")
+        self.submit("v2")
+        self.assertEqual(self.receive(), 1)
+        root = self.releases / "game-linux"
+        (root / "v1.zip").unlink()
+        (self.export / "game").write_bytes(b"completed game")
+        self.assertEqual(self.submit("v1")["sha256"], first["sha256"])
+        self.assertEqual(self.receive(), 1)
+        self.assertEqual(load_archive(str(root))[0], "v2")
+        (self.export / "game").write_bytes(b"different")
+        conflict = self.submit("v1")
+        with redirect_stderr(StringIO()) as log:
+            self.assertEqual(self.receive(), 0)
+        self.assertIn("different ZIP", log.getvalue())
+        self.assertTrue((self.state / (".rejected-" + conflict["submission"])).is_dir())
+        self.assertEqual(load_archive(str(root))[0], "v2")
+
+    def test_interrupted_intake_retries_without_exposing_a_partial_release(self):
+        request = self.submit("v1")
+        (self.inbox / (".submission-" + "0" * 32)).mkdir()
+        with patch("lib.publishing_handoff._write_archive_record", side_effect=OSError("disk full")), \
+                redirect_stderr(StringIO()):
+            self.assertEqual(self.receive(), 0)
+        self.assertTrue((self.state / request["submission"]).is_dir())
+        self.assertFalse((self.releases / "game-linux" / ARCHIVE_RECORD).exists())
+        self.assertEqual(self.receive(), 1)
+        self.assertEqual(load_archive(str(self.releases / "game-linux"))[0], "v1")
+        self.assertEqual(len(list(self.inbox.iterdir())), 1)
+
+    def test_rejects_tampered_bytes_and_unsafe_submission_without_holding_up_next_build(self):
+        first = self.submit("v1")
+        (self.inbox / first["submission"] / "v1.zip").write_bytes(b"tampered")
+        second = self.submit("v2")
+        folder = self.inbox / second["submission"]
+        (folder / "v2.zip").unlink()
+        (folder / "v2.zip").symlink_to(self.export / "game")
+        self.submit("v3")
+        with redirect_stderr(StringIO()):
+            self.assertEqual(self.receive(), 1)
+        self.assertEqual(load_archive(str(self.releases / "game-linux"))[0], "v3")
+        self.assertEqual((self.export / "game").read_bytes(), b"completed game")
+
+    def test_unmounted_inbox_and_storage_disk_fail_before_writing(self):
+        with self.assertRaisesRegex(ValueError, "Mount the publishing SMB inbox"):
+            submit_export(str(self.export), str(self.inbox), "game-linux", "v1")
+        self.assertEqual(list(self.inbox.iterdir()), [])
+        request = self.submit("v1")
+        with self.assertRaisesRegex(ValueError, "data disk is unavailable"):
+            self.receive(expected_mount=self.root)
+        self.assertTrue((self.inbox / request["submission"]).exists())
+        self.assertEqual(list(self.releases.iterdir()), [])
+
+    def test_receiver_requires_private_claimed_storage(self):
+        request = self.submit("v1")
+        self.state.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "accessible only to its owner"):
+            self.receive()
+        self.assertTrue((self.inbox / request["submission"]).exists())
+        self.assertEqual(list(self.state.iterdir()), [])
+
+
+class PublishingInboxSetupTests(unittest.TestCase):
+    def test_builder_setup_installs_and_verifies_the_managed_client(self):
+        parser = create_setup_argument_parser("Setup", for_remote=True)
+        args = parser.parse_args(["--system-type", "server_dev", "--username", "builder", "--publishing-client"])
+        args.host = "localhost"
+        config = SetupConfig.from_args(args, "server_dev")
+        restored = SetupConfig.from_dict(config.host, config.system_type, config.to_dict())
+        self.assertIn("--publishing-client", restored.to_remote_args())
+        self.assertIn("--publishing-client", restored.to_setup_command())
+        steps = dict(build_post_setup_steps(restored, lambda *args: ("", "")))
+        with patch.object(setup, "is_dry_run", return_value=False), \
+                patch.object(setup, "install_launcher", return_value="/usr/local/bin/basaltw") as install, \
+                patch.object(setup, "run") as run:
+            steps["Installing the command for game build recipes"](restored)
+        install.assert_called_once_with("/opt/basaltwater/basaltwater.py", target_dir="/usr/local/bin")
+        run.assert_called_once_with(["/usr/local/bin/basaltw", "publish", "submit", "--help"],
+                                    capture_output=True, timeout=30)
+
+    def test_setup_parses_round_trips_and_orders_receiver_after_samba(self):
+        parser = create_setup_argument_parser("Setup", for_remote=True)
+        spec = ["/srv/release-data/incoming", "/srv/release-data/builds", "publisher"]
+        args = parser.parse_args(["--system-type", "server_lite", "--username", "publisher", "--samba",
+                                  "--share", "write", "incoming", spec[0], "writer", "--publishing-inbox", *spec])
+        args.host = "localhost"
+        config = SetupConfig.from_args(args, "server_lite")
+        restored = SetupConfig.from_dict(config.host, config.system_type, config.to_dict())
+        self.assertEqual(restored.publishing_inbox, spec)
+        self.assertIn("--publishing-inbox", " ".join(restored.to_setup_command()))
+        labels = [label for label, _ in build_post_setup_steps(restored, lambda *args: ("", ""))]
+        self.assertLess(labels.index("Configuring Samba and reconciling shares"),
+                        labels.index("Configuring automatic game build handoff"))
+
+    def test_declared_release_share_must_be_read_only_and_match_read_group(self):
+        spec = ["/srv/releases/incoming", "/srv/releases/builds", "smb_builds_read"]
+        for mode, root in (("write", spec[1]), ("read", "/srv/releases")):
+            with self.subTest(mode=mode, root=root), self.assertRaisesRegex(ValueError, "stay private"):
+                SetupConfig(host="localhost", system_type="server_lite", username="publisher", enable_samba=True,
+                            samba_shares=[["write", "incoming", spec[0], "build-writer"],
+                                          [mode, "builds", root, "reader"]], publishing_inbox=spec)
+
+    def test_storage_setup_installs_receiver_and_enables_only_the_timer(self):
+        data = "/srv/release-data"
+        spec = [data + "/incoming", data + "/builds", "publisher"]
+        config = SetupConfig(host="localhost", system_type="server_lite", username="publisher",
+                             enable_samba=True, machine_type="vm", publishing_inbox=spec,
+                             samba_shares=[["write", "incoming", spec[0], "writer"]])
+        with patch.object(setup, "is_dry_run", return_value=False), \
+                patch.object(setup, "storage_mounts", return_value=[SimpleNamespace(path=data)]), \
+                patch.object(setup, "assert_declared_storage_mount") as mount, \
+                patch.object(setup, "directory_fd") as directory, \
+                patch.object(setup.os, "fstat", return_value=SimpleNamespace(st_uid=0, st_mode=0o755)), \
+                patch.object(setup.grp, "getgrnam", return_value=SimpleNamespace(gr_gid=1000)), \
+                patch.object(setup, "snapshot_unit_file", return_value=None), \
+                patch.object(setup, "_archive_destination"), \
+                patch.object(setup, "replace_units") as units:
+            directory.return_value.__enter__.return_value = 42
+            setup.configure_publishing_inbox(config)
+        self.assertEqual([call.args[1] for call in mount.call_args_list], spec[:2])
+        files = units.call_args.args[0]
+        self.assertIn(f"RequiresMountsFor={data}", files[setup.SERVICE])
+        self.assertIn(f"ConditionPathIsMountPoint={data}", files[setup.SERVICE])
+        self.assertIn(f"--mount {data}", files[setup.SERVICE])
+        self.assertIn("publish inbox-receive", files[setup.SERVICE])
+        self.assertEqual(units.call_args.kwargs["activate"], (setup.TIMER,))

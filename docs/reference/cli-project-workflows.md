@@ -61,6 +61,7 @@ basaltw publish project ID [REPOSITORY] steamcmd APP_ID --depot DEPOT_ID --usern
 basaltw publish complete REPOSITORY ARTIFACT_SUBDIRECTORY INTERNAL_BUILD_ID [--record PATH]
 basaltw publish archive-complete DIRECTORY ZIP_FILENAME INTERNAL_BUILD_ID
 basaltw publish archive-transfer SOURCE_DIRECTORY DESTINATION_DIRECTORY [--group GROUP]
+basaltw publish submit EXPORT_DIRECTORY SMB_INBOX STREAM VERSION
 basaltw publish prepare PROJECT_ID
 basaltw publish prepare PROJECT_ID --tag TAG --asset ZIP_ASSET_NAME
 basaltw publish upload ARTIFACT_ID [--wait [--timeout SECONDS]]
@@ -88,7 +89,10 @@ returns the same handle with `issue: wait_timeout` while the worker continues.
 The `projects`, `jobs` and `runs` list commands return named arrays.
 
 `project` accepts `--build-root DIRECTORY` for an unpacked export or `--archive-root DIRECTORY`
-for shared ZIPs. Run `archive-complete` on the builder after finishing the versioned ZIP
+for shared ZIPs. For managed SMB handoff, add `submit` to the successful build
+recipe. The storage host configured with `--publishing-inbox` verifies each
+submitted ZIP and exposes it under `RELEASES/STREAM` for publishing preparation.
+For manually managed ZIPs, run `archive-complete` after finishing the versioned ZIP
 to write `publishing-archive.json`. Run `archive-transfer` on the storage host to
 verify that ZIP, copy it into a local release directory, and advance the record.
 With `--group`, it grants that local group read access. Use `--github-repository OWNER/REPO` for release
