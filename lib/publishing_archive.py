@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import fcntl
 import grp
 import hashlib
@@ -23,6 +23,7 @@ from lib.validation import validate_filesystem_path, validate_no_control_charact
 
 
 ARCHIVE_RECORD = "publishing-archive.json"
+_TRANSFER_PART = ".publishing-transfer.part"
 
 
 def archive_backed(artifact: dict) -> bool:
@@ -90,15 +91,28 @@ def _load_archive_record(root_fd: int) -> dict:
         build_id = validate_release_tag(record["build_id"])
         sha = validate_release_sha256_digest("sha256:" + record["sha256"])
     except FileNotFoundError:
-        raise ReleaseImportError("No completed shared ZIP was found. Run publish archive-complete on the builder.") from None
+        raise ReleaseImportError("No completed shared ZIP was found. Register the ZIP on the builder and transfer it to this share if needed.") from None
     except ValueError:
         raise ReleaseImportError("The shared ZIP completion record is invalid. Recreate it on the builder.") from None
     return {"version": 1, "archive": name, "build_id": build_id, "size": record["size"], "sha256": sha}
 
 
+def archive_directory(value: str) -> str:
+    """Validate configuration without accessing a network mount in a panel request."""
+    validate_filesystem_path(value)
+    path = Path(value).absolute()
+    if ".." in path.parts:
+        raise ValueError("Shared ZIP directory cannot contain '..'")
+    return str(path)
+
+
 def load_archive(directory: str) -> tuple[str, dict]:
-    with directory_fd(str(checked_directory(directory))) as root_fd:
-        record = _load_archive_record(root_fd)
+    directory = archive_directory(directory)
+    try:
+        with directory_fd(directory) as root_fd:
+            record = _load_archive_record(root_fd)
+    except FileNotFoundError:
+        raise ReleaseImportError("The shared ZIP directory is missing. Check the mount path or transfer a completed build first.") from None
     return record["build_id"], {"kind": "archive", "directory": directory, "archive": record["archive"],
                                 "size": record["size"], "sha256": record["sha256"]}
 
@@ -106,27 +120,19 @@ def load_archive(directory: str) -> tuple[str, dict]:
 def _copy_archive(source_fd: int, target_fd: int, record: dict, *, gid: int, mode: int) -> None:
     from lib.build_inputs import _rename_noreplace
 
-    # The directory lease reserves this name and lets the next run reclaim an interrupted copy.
-    temporary = ".publishing-transfer.part"
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
     try:
-        try:
-            os.unlink(temporary, dir_fd=target_fd)
-        except FileNotFoundError:
-            pass
-        with os.fdopen(os.open(temporary, flags, 0o600, dir_fd=target_fd), "wb") as copy:
+        with os.fdopen(os.open(_TRANSFER_PART, flags, 0o600, dir_fd=target_fd), "wb") as copy:
             _read_archive(source_fd, record["archive"], copy, expected=record)
             copy.flush()
             if gid != -1:
                 os.fchown(copy.fileno(), -1, gid)
             os.fchmod(copy.fileno(), mode)
             os.fsync(copy.fileno())
-        _rename_noreplace(target_fd, temporary, record["archive"])
+        _rename_noreplace(target_fd, _TRANSFER_PART, record["archive"])
     finally:
-        try:
-            os.unlink(temporary, dir_fd=target_fd)
-        except FileNotFoundError:
-            pass
+        with suppress(FileNotFoundError):
+            os.unlink(_TRANSFER_PART, dir_fd=target_fd)
 
 
 def transfer_archive(source: str, destination: str, *, group: str = "") -> dict:
@@ -153,6 +159,9 @@ def transfer_archive(source: str, destination: str, *, group: str = "") -> dict:
                 raise ReleaseImportError("The destination must be operator-owned and writable only by its owner.")
             if gid != -1 and (target.st_gid != gid or target.st_mode & 0o050 != 0o050):
                 raise ReleaseImportError("Grant the requested group read and search access to the existing destination directory.")
+            # Reclaim an interrupted copy even when the requested version is already present.
+            with suppress(FileNotFoundError):
+                os.unlink(_TRANSFER_PART, dir_fd=target_fd)
             try:
                 os.stat(record["archive"], dir_fd=target_fd, follow_symlinks=False)
             except FileNotFoundError:
@@ -184,7 +193,7 @@ def unpack_archive(source: dict, workspace: Path):
         archive = workspace / "build.zip"
         payload = private_directory(workspace / "payload")
         try:
-            with directory_fd(str(checked_directory(source["directory"]))) as root_fd, archive.open("xb") as copy:
+            with directory_fd(source["directory"]) as root_fd, archive.open("xb") as copy:
                 _read_archive(root_fd, source["archive"], copy, expected=source)
             extract_zip(archive, payload)
         except FileNotFoundError:

@@ -6,6 +6,8 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import shlex
+import subprocess
 from types import SimpleNamespace
 import tarfile
 import tempfile
@@ -394,6 +396,25 @@ class TestGodotSetup(unittest.TestCase):
             self.assertTrue(os.access(os.path.join(release_dir, "butler"), os.X_OK))
             self.assertFalse(os.path.exists(os.path.join(release_dir, "unrelated")))
 
+    def test_current_butler_release_repairs_private_mode_without_redownloading(self):
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            root = Path(temporary_dir)
+            sha = "0" * 64
+            release = root / "releases" / ("v15.30.0-" + sha[:12])
+            release.mkdir(mode=0o700, parents=True)
+            (release / "butler").touch(mode=0o755)
+            current = root / "current"
+            current.symlink_to(release, target_is_directory=True)
+            with patch.object(godot_steps, "BUTLER_RELEASES_DIR", str(release.parent)), \
+                    patch.object(godot_steps, "BUTLER_CURRENT_DIR", str(current)), \
+                    patch.object(godot_steps, "detect_release_arch", return_value="amd64"), \
+                    patch.object(godot_steps, "fetch_latest_butler_release", return_value=("v15.30.0", "", sha)), \
+                    patch.object(godot_steps, "read_butler_state", return_value={"tag_name": "v15.30.0", "archive_sha256": sha}), \
+                    patch.object(godot_steps, "run") as run:
+                self.assertEqual(godot_steps.install_or_update_butler_release(), ("v15.30.0", False, sha))
+            self.assertEqual(release.stat().st_mode & 0o777, 0o755)
+            self.assertEqual(run.call_count, 2)
+
     def test_pinned_steamcmd_bootstrap_extracts_expected_files(self):
         with tempfile.TemporaryDirectory() as temporary_dir:
             archive_path = os.path.join(temporary_dir, "steamcmd.tar.gz")
@@ -462,6 +483,33 @@ class TestGodotSetup(unittest.TestCase):
                 self.assertTrue(godot_steps.install_or_update_steamcmd("publisher"))
             download.assert_called_once()
             extract.assert_called_once()
+
+    def test_steamcmd_setup_replaces_legacy_link_and_checks_launcher(self):
+        with tempfile.TemporaryDirectory(prefix="publishing home ") as home:
+            root = Path(home)
+            launcher = root / ".local/bin/steamcmd"
+            launcher.parent.mkdir(parents=True)
+            installation = root / ".local/share/basaltwater/steamcmd"
+            for entry in godot_steps._STEAMCMD_BOOTSTRAP_FILES:
+                target = installation / entry
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.touch()
+            script = installation / "steamcmd.sh"
+            script.write_text('#!/bin/sh\n[ "$0" = ' + shlex.quote(str(script)) + ' ] && [ "$1" = +quit ]\n')
+            script.chmod(0o755)
+            launcher.symlink_to(script)
+
+            def run_locally(username, home, command, **kwargs):
+                return subprocess.run(["bash", "-c", command], env={**os.environ, "HOME": home},
+                                      capture_output=True, text=True)
+
+            with patch.object(godot_steps, "detect_release_arch", return_value="amd64"), \
+                    patch.object(godot_steps, "get_user_home", return_value=home), \
+                    patch.object(godot_steps, "_run_as_login_user", side_effect=run_locally) as run:
+                self.assertFalse(godot_steps.install_or_update_steamcmd("publisher"))
+            self.assertFalse(launcher.is_symlink())
+            self.assertTrue(os.access(launcher, os.X_OK))
+            self.assertEqual(run.call_args.args[2], f"{shlex.quote(str(launcher))} +quit")
 
     @patch("common.godot_steps.configure_maintenance_timer", return_value=True)
     def test_auto_update_timer_tracks_non_apt_release(self, mock_configure):

@@ -56,6 +56,10 @@ storage-side handoff copies a completed version from the writable inbox to the
 publisher's read-only share. The examples start the storage VM first when
 Proxmox boots. Adjust its startup delay for the time your storage VM needs.
 
+On a constrained Proxmox node, check memory for all running guests before
+provisioning. The commands below reserve 7.5 GiB between them. Size the build VM
+for the actual export and allow for [Proxmox memory admission](../reference/cli-proxmox-setup.md#proxmox-provisioning-flags).
+
 #### 1. Samba/Git VM
 
 Save the Gogs login and both Samba passwords in the controller's credential
@@ -182,8 +186,9 @@ the files it prepared.
 
 ### Import a shared build ZIP
 
-Set **Shared ZIP directory** to the mounted directory containing
-`publishing-archive.json`, then select **Prepare latest shared ZIP**. The review
+Set **Shared ZIP directory** to the mounted directory where the handoff will
+place `publishing-archive.json`. You can save this setting before the first
+handoff. Select **Prepare latest shared ZIP** once a build arrives. The review
 pins the archive name and checksum. When you approve, the VM verifies and unpacks
 that ZIP again, then clears its temporary working files after upload. Keep
 versioned ZIPs on the share for later approval and retries. See the

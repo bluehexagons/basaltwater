@@ -131,6 +131,21 @@ class PublishingArchiveTests(unittest.TestCase):
         self.assertEqual({artifact["build_id"] for artifact in self.publisher.status()["artifacts"]}, {"v1", "v2"})
         self.assertEqual(self.publisher.status()["runs"], [])
 
+    def test_destination_can_be_configured_before_its_first_handoff(self):
+        first_release = self.home / "releases" / "web"
+        self.publisher.save_project("new", "", "butler", "owner/game:web", archive_root=str(first_release))
+        queue_preparation(self.publisher, "new")
+        work(self.publisher, queue="preparation")
+        request = self.publisher.status()["preparations"][0]
+        self.assertEqual(request["state"], "failed")
+        self.assertIn("transfer a completed build first", request["message"])
+
+        self.complete_archive("v1", "Game")
+        transfer_archive(str(self.share), str(first_release))
+        queue_preparation(self.publisher, "new")
+        work(self.publisher, queue="preparation")
+        self.assertEqual(self.publisher.status()["artifacts"][0]["build_id"], "v1")
+
     def test_invalid_archive_sources_leave_the_previous_completion_record_intact(self):
         self.complete_archive("v1", "Game")
         old = (self.share / ARCHIVE_RECORD).read_bytes()
@@ -151,7 +166,10 @@ class PublishingArchiveTests(unittest.TestCase):
         archive = target / source["archive"]
         original = archive.stat().st_ino
         self.assertFalse((target / ARCHIVE_RECORD).exists())
+        partial = target / ".publishing-transfer.part"
+        partial.write_bytes(b"Interrupted newer transfer")
         self.assertEqual(transfer_archive(str(self.share), str(target), group=group), source)
+        self.assertFalse(partial.exists())
         self.assertEqual(archive.stat().st_ino, original)
         self.assertEqual(load_archive(str(target))[0], "v1")
         for path, mode in ((target.parent, 0o2750), (target, 0o2750),

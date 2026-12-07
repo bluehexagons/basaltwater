@@ -24,6 +24,7 @@ from lib.release_management import (
     write_json_state,
 )
 from lib.remote_utils import get_user_home, is_dry_run, run
+from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path, validate_network_ip_or_cidr
 from lib.validators import validate_username
 
@@ -850,6 +851,9 @@ def _managed_butler_release() -> str | None:
 
 
 def _install_butler_links(release_dir: str) -> None:
+    # Older installs exposed mkdtemp's private mode on the active release.
+    with directory_fd(release_dir) as release_fd:
+        os.fchmod(release_fd, 0o755)
     run(
         f"ln -sfn {shlex.quote(release_dir)} {shlex.quote(BUTLER_CURRENT_DIR)}",
         check=True,
@@ -1011,20 +1015,25 @@ def install_or_update_steamcmd(username: str) -> bool:
                         f"Could not install SteamCMD bootstrap for {username}"
                     )
 
-    link_result = _run_as_login_user(
+    relative_script = os.path.relpath(steamcmd_script, user_home)
+    launcher = f'#!/bin/sh\nexec "$HOME"/{shlex.quote(relative_script)} "$@"\n'
+    launcher_result = _run_as_login_user(
         username,
         user_home,
         f"install -d -m 0755 {shlex.quote(launcher_dir)} && "
-        f"ln -sfn {shlex.quote(steamcmd_script)} {shlex.quote(launcher_path)}",
+        f'temporary=$(mktemp {shlex.quote(launcher_path + ".XXXXXX")}) && '
+        "trap 'rm -f -- \"$temporary\"' EXIT && "
+        f'printf %s {shlex.quote(launcher)} > "$temporary" && '
+        f'chmod 0755 "$temporary" && mv -fT -- "$temporary" {shlex.quote(launcher_path)}',
         check=False,
         capture_output=True,
     )
-    if link_result.returncode != 0:
+    if launcher_result.returncode != 0:
         raise RuntimeError(f"Could not install SteamCMD launcher for {username}")
     update_result = _run_as_login_user(
         username,
         user_home,
-        f"{shlex.quote(steamcmd_script)} +quit",
+        f"{shlex.quote(launcher_path)} +quit",
         check=False,
         capture_output=True,
     )
@@ -1149,7 +1158,7 @@ def install_godot(config: SetupConfig) -> None:
         print("  [DRY-RUN] Would install the latest stable Godot release")
         return
     run(
-        "apt-get -o DPkg::Lock::Timeout=60 install -y -qq curl ca-certificates",
+        "apt-get -o DPkg::Lock::Timeout=60 install -y -qq curl ca-certificates libfontconfig1",
         check=True,
     )
     install_or_update_godot_release()

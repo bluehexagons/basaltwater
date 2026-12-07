@@ -16,7 +16,7 @@ import sys
 import urllib.parse
 
 from lib.project_manifest import load_manifest
-from lib.publishing_archive import archive_backed, load_archive, unpack_archive
+from lib.publishing_archive import archive_backed, archive_directory, load_archive, unpack_archive
 from lib.publishing_artifacts import checked_directory, load_completion, relative_path, scan, snapshot
 from lib.publishing_github import ReleaseImportError
 from lib.publishing_languages import language_tag, parse_publishing
@@ -111,7 +111,7 @@ class Publishing:
         if archive_root:
             if build_root:
                 raise ValueError("Choose either a completed export directory or a shared ZIP directory")
-            project["archive_root"] = str(checked_directory(archive_root))
+            project["archive_root"] = archive_directory(archive_root)
         if github_repository:
             project["github_repository"] = validate_github_runner_repository(github_repository)
             if github_private:

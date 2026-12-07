@@ -35,7 +35,7 @@ def executable(service: str, home: Path) -> str:
     if not binary:
         raise RuntimeError("Publishing tool is not installed")
     # SteamCMD derives its installation root and native binary name from $0.
-    # The managed PATH launcher is a symlink named steamcmd to steamcmd.sh.
+    # Resolve legacy symlink launchers that directly pointed to steamcmd.sh.
     return str(Path(binary).resolve(strict=True))
 
 
