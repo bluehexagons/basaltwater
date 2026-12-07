@@ -107,5 +107,5 @@ existing channels.
 Steam default/public release and rollback always use the manual Steamworks
 handoff. Optional beta promotion requires a separately configured VM-local
 publisher key and observed branch/build state. Live provider qualification
-remains open. See [VM game publishing](../workstations/game-publishing.md) for the completed-build
+remains open. See [game publishing operations](../workstations/game-publishing-operations.md) for the completed-build
 contract, preparation schedules, exact-text review, recovery and limits.

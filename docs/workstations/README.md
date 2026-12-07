@@ -34,7 +34,8 @@ installation and diagnostics.
 | [Guacamole](guacamole.md) | Provide browser access to a managed desktop or console |
 | [Godot](godot.md) | Install and update the engine and select workflow bundles |
 | [Music development](music-development.md) | Configure and verify desktop audio input workflows |
-| [Game publishing](game-publishing.md) | Upload builds and review release writing from managed VMs |
+| [Game publishing](game-publishing.md) | Set up publishing VMs, prepare builds, and approve uploads in the web panel |
+| [Game publishing operations](game-publishing-operations.md) | Build handoffs, CLI commands, release writing, and recovery |
 
 For host maintenance outside these workstation-specific procedures, see
 [Operations](../operations/README.md).

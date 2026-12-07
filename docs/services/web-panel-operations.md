@@ -19,8 +19,9 @@ Languages come from `basaltwater.json`, default to English, and initially have
 English/Spanish structural tests. Each public language revision requires human
 review. Provider sessions remain on the VM.
 
-Use the [publishing operator guide](../workstations/game-publishing.md) for setup, CLI commands,
-review and release gates, limits, recovery, and outstanding live qualification.
+Use the [publishing guide](../workstations/game-publishing.md) for setup and panel
+workflows. See [game publishing operations](../workstations/game-publishing-operations.md)
+for CLI commands, release gates, limits, recovery, and live qualification.
 
 ## Receive notifications
 
