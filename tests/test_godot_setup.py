@@ -509,7 +509,7 @@ class TestGodotSetup(unittest.TestCase):
                 self.assertFalse(godot_steps.install_or_update_steamcmd("publisher"))
             self.assertFalse(launcher.is_symlink())
             self.assertTrue(os.access(launcher, os.X_OK))
-            self.assertEqual(run.call_args.args[2], f"{shlex.quote(str(launcher))} +quit")
+            self.assertEqual(run.call_args.args[2], f"umask 077 && {shlex.quote(str(launcher))} +quit")
 
     @patch("common.godot_steps.configure_maintenance_timer", return_value=True)
     def test_auto_update_timer_tracks_non_apt_release(self, mock_configure):

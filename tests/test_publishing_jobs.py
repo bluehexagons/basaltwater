@@ -221,15 +221,26 @@ class PublishingJobTests(unittest.TestCase):
         parser = argparse.ArgumentParser()
         add_publishing_subparser(parser.add_subparsers())
         args = parser.parse_args(["publish", "auth", "login", "butler", "--json"])
-        output = StringIO()
+
+        def native_login(command, **kwargs):
+            if save_credentials:
+                credentials = self.home / ".config/itch/butler_creds"
+                credentials.write_text("native session")
+                credentials.chmod(0o600)
+            return SimpleNamespace(returncode=0)
+
         with patch("lib.publishing_cli.Publishing", return_value=self.publisher), \
                 patch("lib.publishing_cli.os.geteuid", return_value=1000), \
-                patch("sys.stdin.isatty", return_value=True), patch.object(output, "isatty", return_value=True), \
+                patch("sys.stdin.isatty", return_value=True), \
                 patch("lib.publishing_cli.executable", return_value="/fixture/butler"), \
-                patch("lib.publishing_cli.subprocess.run", return_value=SimpleNamespace(returncode=0)) as launch, \
-                redirect_stdout(output):
-            self.assertEqual(run_publishing_command(args), 0)
-        self.assertIs(launch.call_args.kwargs["stdout"], sys.stderr)
-        result = json.loads(output.getvalue())
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["child_exit_code"], 0)
+                patch("lib.publishing_cli.subprocess.run", side_effect=native_login) as launch:
+            for save_credentials in (False, True):
+                output = StringIO()
+                with self.subTest(save_credentials=save_credentials), patch.object(output, "isatty", return_value=True), redirect_stdout(output):
+                    exit_code = run_publishing_command(args)
+                self.assertIs(launch.call_args.kwargs["stdout"], sys.stderr)
+                result = json.loads(output.getvalue())
+                self.assertEqual(exit_code == 0, save_credentials)
+                self.assertEqual(result["ok"], save_credentials)
+                self.assertEqual(result["child_exit_code"], 0)
+                self.assertEqual(self.saved("accounts", "butler")["state"], "present-unverified" if save_credentials else "needs-login")

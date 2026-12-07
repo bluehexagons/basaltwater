@@ -1033,7 +1033,7 @@ def install_or_update_steamcmd(username: str) -> bool:
     update_result = _run_as_login_user(
         username,
         user_home,
-        f"{shlex.quote(launcher_path)} +quit",
+        f"umask 077 && {shlex.quote(launcher_path)} +quit",
         check=False,
         capture_output=True,
     )

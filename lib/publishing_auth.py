@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 import pty
@@ -9,15 +11,23 @@ import re
 import selectors
 import shutil
 import signal
+import stat
 import subprocess
 import termios
 import threading
 import time
+from typing import BinaryIO
 import urllib.parse
 
 from lib.publishing import Publishing, provider
 from lib.publishing_store import file_lock, now, private_directory, private_file
+from lib.setup_directories import directory_fd
 from lib.validators import validate_steam_account_name
+
+_STEAM_STATE_DIRECTORIES = ("Steam", ".local/share/Steam", ".local/share/basaltwater/steamcmd")
+_STEAM_SESSION_NAMES = ("config.vdf", "loginusers.vdf")
+_STEAM_CONFIG_LIMIT = 1024 * 1024
+_STEAM_CONNECT_CACHE = re.compile(rb'(?mi)^[ \t]*"ConnectCache"\s*\{\s*"[^"\r\n]+"[ \t]+"[^"\r\n]+"')
 
 
 def environment(home: Path, *, login: bool = False) -> dict[str, str]:
@@ -39,31 +49,68 @@ def executable(service: str, home: Path) -> str:
     return str(Path(binary).resolve(strict=True))
 
 
+@contextmanager
+def _steam_config_file(path: Path, *, make_private: bool = False) -> Iterator[tuple[BinaryIO, int] | None]:
+    with ExitStack() as opened:
+        try:
+            parent = opened.enter_context(directory_fd(str(path.parent)))
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        except FileNotFoundError:
+            yield None
+            return
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                raise ValueError("SteamCMD credentials must be owned regular files without links")
+            if info.st_mode & 0o077:
+                if not make_private:
+                    raise ValueError("SteamCMD credentials must be private")
+                os.fchmod(stream.fileno(), 0o600)
+            yield stream, parent
+
+
+def native_session_present(service: str, home: Path) -> bool:
+    if service == "butler":
+        path = home / ".config/itch/butler_creds"
+        if any(item.is_symlink() for item in (*path.parents, path)):
+            raise ValueError("Linked native state")
+        private_file(path)
+        return path.is_file()
+    present = False
+    for directory in _STEAM_STATE_DIRECTORIES:
+        with _steam_config_file(home / directory / "config/config.vdf") as opened:
+            if opened is None:
+                continue
+            stream, _ = opened
+            content = stream.read(_STEAM_CONFIG_LIMIT + 1)
+            if len(content) > _STEAM_CONFIG_LIMIT:
+                raise ValueError("SteamCMD configuration exceeds the inspection limit")
+            # A clean SteamCMD bootstrap creates config.vdf before any login.
+            present |= bool(_STEAM_CONNECT_CACHE.search(content))
+    return present
+
+
 def credential_paths(service: str, home: Path) -> Path:
     if service == "butler":
-        directory = private_directory(home / ".config/itch")
-        path = directory / "butler_creds"
+        path = private_directory(home / ".config/itch") / "butler_creds"
         private_file(path)
         return path
-    directory = home / ".local/share/basaltwater/steamcmd"
-    if directory.exists():
-        # Installed binaries used to be 0755. The owner may make this native
-        # store private before login, after rejecting linked/foreign paths.
-        for ancestor in (*reversed(directory.parents), directory):
-            if ancestor.is_symlink():
-                raise ValueError("SteamCMD installation cannot have linked ancestors")
-        if directory.stat().st_uid != os.getuid():
-            raise ValueError("SteamCMD installation belongs to another user")
-        os.chmod(directory, 0o700)
-    private_directory(directory)
-    for name in ("config", "logs"):
-        child = directory / name
-        if child.exists() and not child.is_symlink() and child.stat().st_uid == os.getuid():
-            os.chmod(child, 0o700)
-        private_directory(child)
-        for path in child.iterdir():
-            private_file(path)
-    return directory
+    for location in _STEAM_STATE_DIRECTORIES:
+        directory = home / location
+        for path in (directory, directory / "config", directory / "logs"):
+            try:
+                with directory_fd(str(path)) as fd:
+                    info = os.fstat(fd)
+                    if info.st_uid != os.getuid():
+                        raise ValueError("SteamCMD state directories must belong to the publishing account")
+                    if info.st_mode & 0o077:
+                        os.fchmod(fd, 0o700)
+            except FileNotFoundError:
+                continue
+        for name in _STEAM_SESSION_NAMES:
+            with _steam_config_file(directory / "config" / name, make_private=True):
+                pass
+    return home / _STEAM_STATE_DIRECTORIES[0]
 
 
 def login_view(output: str, service: str) -> dict:
@@ -102,19 +149,19 @@ class PublishingAuth:
         if service == "steamcmd":
             if not validate_steam_account_name(username):
                 raise ValueError("Invalid Steam account name")
-        credential_paths(service, self.publishing.home)
-        binary = executable(service, self.publishing.home)
         root = private_directory(self.publishing.store.root)
         lease = file_lock(root / (service + ".lock"))
         lease_fd = lease.__enter__()
         session_id = self.publishing.store.new_id()
         master = slave = None
         try:
+            native = credential_paths(service, self.publishing.home)
+            binary = executable(service, self.publishing.home)
             master, slave = pty.openpty()
             attributes = termios.tcgetattr(slave)
             attributes[3] &= ~(termios.ECHO | termios.ECHONL)
             termios.tcsetattr(slave, termios.TCSANOW, attributes)
-            command = [binary, "-i", str(credential_paths(service, self.publishing.home)), "login"] if service == "butler" else [binary, "+login", username, "+quit"]
+            command = [binary, "-i", str(native), "login"] if service == "butler" else [binary, "+login", username, "+quit"]
             process = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave,
                                        start_new_session=True, cwd=str(self.publishing.home),
                                        env=environment(self.publishing.home, login=True), umask=0o077, pass_fds=(lease_fd,))
@@ -162,6 +209,15 @@ class PublishingAuth:
         except ProcessLookupError:
             pass
 
+    def finish_login(self, service: str, username: str, exit_code: int) -> bool:
+        """Record the local result while the caller still holds the provider lease."""
+        credential_paths(service, self.publishing.home)
+        saved = exit_code == 0 and native_session_present(service, self.publishing.home)
+        with self.publishing.store.transaction() as db:
+            self.publishing.store.put(db, "accounts", {"id": service, "state": "present-unverified" if saved else "needs-login",
+                "username": username, "observed_at": now()})
+        return saved
+
     def _run(self, session: dict, lease) -> None:
         output = ""
         started = time.monotonic()
@@ -186,13 +242,7 @@ class PublishingAuth:
                             output = ""
             if process.poll() is None:
                 self._kill(process)
-            code = process.wait(timeout=5)
-            native = credential_paths(session["provider"], self.publishing.home)
-            saved_session = native if session["provider"] == "butler" else native / "config/config.vdf"
-            success = code == 0 and saved_session.is_file()
-            with self.publishing.store.transaction() as db:
-                self.publishing.store.put(db, "accounts", {"id": session["provider"], "state": "present-unverified" if success else "needs-login",
-                    "username": session["username"], "observed_at": now()})
+            success = self.finish_login(session["provider"], session["username"], process.wait(timeout=5))
             with self._lock:
                 session.update(state="complete" if success else "failed", challenge="none",
                                message="Native login command finished with local session files present; provider acceptance remains unverified." if success else "Login failed, expired or saved no local session. Retry or use the VM terminal.")
@@ -224,10 +274,11 @@ class PublishingAuth:
             if service == "butler":
                 native.unlink(missing_ok=True)
             else:
-                # Preserve installed binaries, remove the known native config.
-                for path in (native / "config").iterdir():
-                    private_file(path)
-                    path.unlink()
+                for directory in _STEAM_STATE_DIRECTORIES:
+                    for name in _STEAM_SESSION_NAMES:
+                        with _steam_config_file(self.publishing.home / directory / "config" / name) as opened:
+                            if opened is not None:
+                                os.unlink(name, dir_fd=opened[1])
                 (root / "steam-api.key").unlink(missing_ok=True)
             with self.publishing.store.transaction() as db:
                 self.publishing.store.put(db, "accounts", {"id": service, "state": "needs-login", "observed_at": now()})

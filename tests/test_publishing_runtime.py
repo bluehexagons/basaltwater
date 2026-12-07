@@ -33,6 +33,47 @@ class PublishingRuntimeTests(unittest.TestCase):
         (launchers / "steamcmd").symlink_to(script)
         self.assertEqual(executable("steamcmd", self.home), str(script))
 
+    def test_steam_native_cache_status_and_logout_cover_new_and_legacy_locations(self):
+        auth = PublishingAuth(self.publisher)
+        caches = [self.home / root / "config/config.vdf" for root in
+                  ("Steam", ".local/share/Steam", ".local/share/basaltwater/steamcmd")]
+        for cache in caches:
+            cache.parent.mkdir(parents=True)
+            cache.write_text('"InstallConfigStore"\n{\n  "ConnectCache"\n  {\n  }\n}\n')
+            cache.chmod(0o600)
+
+        def state():
+            return next(tool["local_session"] for tool in self.publisher.status()["tools"]
+                        if tool["provider"] == "steamcmd")
+
+        self.assertEqual(state(), "absent")
+        for cache in caches:
+            with self.subTest(location=cache.relative_to(self.home)):
+                cache.write_text('"ConnectCache"\n{\n  "fixture"\t\t"secret-fixture"\n}\n')
+                login_users = cache.with_name("loginusers.vdf")
+                login_users.write_text("fixture account state")
+                libraries = cache.with_name("libraryfolders.vdf")
+                libraries.write_text("preserve this")
+                cache.chmod(0o644)
+                self.assertEqual(state(), "unsafe-permissions")
+                credential_paths("steamcmd", self.home)
+                self.assertEqual(cache.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(state(), "present-unverified")
+                self.assertNotIn("secret-fixture", str(self.publisher.status()))
+                auth.logout("steamcmd")
+                self.assertFalse(cache.exists())
+                self.assertFalse(login_users.exists())
+                self.assertEqual(libraries.read_text(), "preserve this")
+                self.assertEqual(state(), "absent")
+
+        outside = self.home / "unrelated-file"
+        outside.write_text("preserve this")
+        caches[0].symlink_to(outside)
+        self.assertEqual(state(), "unsafe-permissions")
+        with self.assertRaises(ValueError):
+            auth.logout("steamcmd")
+        self.assertEqual(outside.read_text(), "preserve this")
+
     def test_native_worker_discards_secrets_and_inherits_provider_lease(self):
         artifact = self.publisher.prepare("game")
         run = self.publisher.upload(artifact["id"])
@@ -196,9 +237,13 @@ class PublishingRuntimeTests(unittest.TestCase):
         for provider in ("steamcmd", "butler"):
             native = credential_paths(provider, self.home)
             saved = native / "config/config.vdf" if provider == "steamcmd" else native
+            if provider == "steamcmd":
+                saved.parent.mkdir(parents=True)
+                saved.write_text('"InstallConfigStore"\n{\n  "AutoUpdateWindowEnabled" "0"\n}\n')
+                saved.chmod(0o600)
             for present in (False, True):
                 if present:
-                    saved.write_text("fixture native state")
+                    saved.write_text('"ConnectCache"\n{\n  "fixture" "cached"\n}\n' if provider == "steamcmd" else "fixture native state")
                     saved.chmod(0o600)
                 master, slave = os.pipe()
                 os.close(slave)

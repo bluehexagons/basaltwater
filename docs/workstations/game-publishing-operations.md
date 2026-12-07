@@ -48,11 +48,11 @@ basaltw publish status --json
 ```
 
 Authentication commands require an interactive terminal. There are no password
-or token command-line arguments. An existing credential file is shown as
-present-unverified. A zero exit from native login must also leave the expected
-local session file, and is still labelled present-unverified; it is not proof
-that the provider accepted the login or a fresh account check.
-Actual uploads revalidate the session and never wait for interactive input.
+or token command-line arguments. A successful native exit and saved credentials
+are required. The panel shows **Local session saved** when it finds credentials
+on the VM. SteamCMD creates its configuration during initialization, so
+Basaltwater checks for a cached login before showing this status. Actual
+uploads revalidate the session and never wait for interactive input.
 Use a provider-side build account with the needed application permissions.
 
 Under **Remove saved session**, **Remove local session** pauses that provider's
@@ -561,7 +561,8 @@ detection cannot prove a binary or image contains no writing.
 | GitHub import staging | Up to 2 GiB for the compressed download, plus the unpacked build. Interrupted intake is shown in the panel and can be requested again. |
 | Mounted archive and shared ZIP staging | `~/.local/share/basaltwater/publishing/archive-work/`. Allow SSD space for the compressed and unpacked files during preparation and upload, plus Steam working files during upload. Preparation and upload can overlap. Workers reclaim interrupted staging when they next take its lease. |
 | Native itch.io credentials | `~/.config/itch/butler_creds` |
-| Managed SteamCMD installation and native state | `~/.local/share/basaltwater/steamcmd/` |
+| Managed SteamCMD installation | `~/.local/share/basaltwater/steamcmd/` |
+| Native SteamCMD credentials | Usually `~/Steam/config/config.vdf`. Older clients may store it under `~/.local/share/Steam/config/` or the launcher's `config/` directory. |
 | Optional Steam beta publisher key | `~/.local/share/basaltwater/publishing/steam-api.key` |
 | Per-artifact limits | 10,000 regular files, 30 GiB, relative paths up to 1,024 UTF-8 bytes |
 | Native upload limits | Six hours, 16 MiB total stream, 64 KiB parser tail; raw output is discarded |

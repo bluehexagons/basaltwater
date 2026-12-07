@@ -265,13 +265,14 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             else:
                 if args.provider == "steamcmd" and not validate_steam_account_name(args.username):
                     raise ValueError("Supply the Steam account name")
-                native = credential_paths(args.provider, publisher.home)
-                binary = executable(args.provider, publisher.home)
-                command = [binary, "-i", str(native), "login"] if args.provider == "butler" else [binary, "+login", args.username, "+quit"]
                 with file_lock(private_directory(publisher.store.root) / (args.provider + ".lock")) as fd:
+                    native = credential_paths(args.provider, publisher.home)
+                    binary = executable(args.provider, publisher.home)
+                    command = [binary, "-i", str(native), "login"] if args.provider == "butler" else [binary, "+login", args.username, "+quit"]
                     completed = subprocess.run(command, cwd=str(publisher.home), env=environment(publisher.home, login=True),
                                                stdout=sys.stderr, timeout=900, check=False, umask=0o077, pass_fds=(fd,))
-                result = {"ok": completed.returncode == 0, "provider": args.provider,
+                    session_saved = PublishingAuth(publisher).finish_login(args.provider, args.username or "", completed.returncode)
+                result = {"ok": session_saved, "provider": args.provider,
                           "child_exit_code": completed.returncode}
         if name == "upload" and args.wait and result["job"]["state"] != "succeeded":
             effect = "unknown" if result["job"]["state"] == "unknown" else "none"

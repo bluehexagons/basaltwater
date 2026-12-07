@@ -11,18 +11,31 @@ or give shared storage its own host.
 Run the setup examples from your Basaltwater controller. Substitute your
 Proxmox node, guest addresses, trusted client addresses, and storage pools.
 The examples use x86-64 Debian 13, `local-lvm` on SSD, and `bulk-lvm` on HDD.
-Use `--key PATH` if you need a specific SSH identity for the guests.
-Add `--dry-run` to preview each setup without creating the guest or entering
-the panel password. The bare `--web-panel-password` flag prompts privately
-when you run setup for real.
+Register the node with `basaltw proxmox add NAME ADDRESS` if needed and
+[enroll its verified SSH host key](../operations/ssh-connections-and-keys.md#first-connection-during-setup)
+in the same workspace. Run `basaltw proxmox probe NAME` to check SSH access,
+the guest bridge and gateway, and which disk pools support `images`. Check
+free space with `pvesm status` on the node. Verify storage for cloud-init
+(`snippets`) and Debian image staging (a file-based `import` or `iso` pool)
+in Proxmox. Reserve an unused guest IP and include the controller and browser
+addresses in `--access-source`.
+
+Use `--key PATH` to select the guest SSH identity. The matching `.pub` file
+is required for initial provisioning. Register a separate node identity with
+`basaltw proxmox add NAME ADDRESS --key PATH` or select it for one setup with
+`--provision-key PATH`. Add `--dry-run` to preview a setup locally. The bare
+`--web-panel-password` flag prompts privately during setup and sets the HTTPS
+panel password.
 
 ### One publishing VM with GitHub Actions
 
 Use this setup when your workflow tests the game and attaches the packaged
-builds to a GitHub Release. The VM needs outbound HTTPS to GitHub and your
-storefronts. GitHub Actions packages the build and the VM handles preparation,
-storefront sign-in, and human approval. Local build tools, a builder VM, and
-Gogs are optional.
+builds to a GitHub Release. The VM needs outbound access to GitHub, Debian
+package mirrors, itch.io, and Steam. On networks with restricted egress, check
+the [Steam network requirements](https://help.steampowered.com/en/faqs/view/2EA8-4D75-DA21-31EB).
+GitHub Actions packages the build and the VM handles preparation, storefront
+sign-in, and human approval. Local build tools, a builder VM, and Gogs are
+optional.
 
 ```bash
 basaltw setup server_lite 192.168.20.43/24 publisher \
@@ -58,8 +71,10 @@ on the SSD. For more archive capacity, choose one of these options.
   to setup and set **Archive storage mount** to `/mnt/release-archives`.
 
 Basaltwater downloads and retains compressed archives on the selected mount
-and uses SSD workspace to verify and unpack them. Size the SSD for the largest
-unpacked build plus its compressed archive and any Steam upload cache.
+and uses SSD workspace to verify and unpack them. The 32 GiB SSD is a starting
+point for small games. Allow space for the compressed and extracted build during
+both preparation and upload, plus SteamCMD's working files. Preparation and
+upload can overlap. GitHub release imports accept compressed assets up to 2 GiB.
 
 ### One VM for development and publishing
 
@@ -289,10 +304,12 @@ and the publisher's release source. See [optional Gogs setup](game-publishing-op
 
 ### Sign in to the panel and storefronts
 
-Open the development or publishing VM's HTTPS panel using its setup username
-and panel password. Enroll the [VM's CA](../services/client-ca-trust.md) if your
-browser needs it. Open **Publishing → Accounts** and use the provider's
-sign-in button.
+If the browser needs to trust a VM-local CA, obtain the public certificate
+over the VM's verified SSH connection and follow the
+[client CA guide](../services/client-ca-trust.md#obtain-and-verify-the-public-certificate)
+before entering credentials. Open the HTTPS panel using the setup username
+and panel password. Under **Publishing → Accounts**, use the provider's sign-in
+button.
 
 - **itch.io**. Open the sign-in link, authorize Butler, then paste the final
   localhost callback URL into the panel's **Callback URL** field.

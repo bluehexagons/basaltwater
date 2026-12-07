@@ -21,7 +21,7 @@ from lib.publishing_artifacts import checked_directory, load_completion, relativ
 from lib.publishing_github import ReleaseImportError, release_asset_pattern
 from lib.publishing_languages import language_tag, parse_publishing
 from lib.publishing_release_storage import archive_default, queue_archive_cleanup, release_mount
-from lib.publishing_store import PublishingStore, digest, file_lock, identifier, now, private_directory, private_file, safe_text
+from lib.publishing_store import PublishingStore, digest, file_lock, identifier, now, private_directory, safe_text
 from lib.validation import validate_github_runner_repository
 from lib.validators import validate_steam_account_name
 
@@ -84,17 +84,14 @@ class Publishing:
 
     def status(self) -> dict:
         """Local saved state only: no subprocesses or provider requests."""
+        from lib.publishing_auth import native_session_present
+
         result = self.store.snapshot()
         result["tools"] = []
         for name in PROVIDERS:
             binary = shutil.which(name, path=f"{self.home}/.local/bin:/usr/local/bin:/usr/bin:/bin")
-            native = self.home / (".config/itch/butler_creds" if name == "butler" else ".local/share/basaltwater/steamcmd/config/config.vdf")
-            session = "absent"
             try:
-                if any(path.is_symlink() for path in (*native.parents, native)):
-                    raise ValueError("Linked native state")
-                private_file(native)
-                session = "present-unverified" if native.is_file() else "absent"
+                session = "present-unverified" if native_session_present(name, self.home) else "absent"
             except (OSError, ValueError):
                 session = "unsafe-permissions"
             result["tools"].append({"provider": name, "installed": bool(binary), "path": binary,
