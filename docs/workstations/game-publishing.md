@@ -324,10 +324,16 @@ for terminal sign-in and session removal.
 
 ## Configure a project and completed builds
 
-Under **Publishing → Projects → Add a destination**, choose itch.io or Steam.
-Enter `owner/game:channel` for itch.io, or the AppID, DepotID and build account
-for Steam. Use a test destination for the first upload. Each Steam destination
-uploads one depot. See [multi-depot considerations](game-publishing-operations.md#configure-a-project-and-completed-builds)
+Under **Publishing → Projects**, select **Add from itch.io**. Use **Find my itch.io
+projects** with a saved itch.io account API key, or paste your game’s URL with
+a Butler browser login. Choose an existing channel to reuse it or enter a new
+channel name. Add a build source and use **Review destination** to verify the
+channel and source before saving.
+
+You can also add a destination manually. Enter `owner/game:channel` for itch.io,
+or the AppID, DepotID and build account for Steam. Use a test destination for
+the first upload. Each Steam destination uploads one depot. See
+[multi-depot considerations](game-publishing-operations.md#configure-a-project-and-completed-builds)
 if your releases require several depots in one build.
 
 For a new itch.io web channel, after the first upload set the game type to
@@ -363,9 +369,11 @@ versioned ZIPs on the share for later approval and retries. See the
 ### Import a GitHub release
 
 1. Under **Projects**, add a destination for each platform archive you want to
-   publish. For A Simple Snake Game on itch.io, use the `web` channel of your
-   itch.io project, GitHub repository `bluehexagons/snake2d`, and **Release asset
-   filename** `snake-web.zip`.
+   publish. In **Add from itch.io**, paste the GitHub repository URL and select
+   **Find release archives** to pick the filename from a published release.
+   For A Simple Snake Game, use the `web` channel, the GitHub repository
+   `bluehexagons/snake2d`, and the `snake-web.zip` release archive. You can
+   enter the planned filename if the first release is still being built.
 2. Create the tag or start the release workflow in GitHub as usual. Wait for
    GitHub Actions to attach the ZIP or tarball to the published release. Use
    **Import latest GitHub release** for the stable track, or enable **Track

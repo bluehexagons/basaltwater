@@ -17,6 +17,9 @@ from lib.validators import validate_host, validate_username
 
 
 MAX_GIT_CA_BUNDLE_BYTES = 1024 * 1024
+MANAGED_GIT_RELATIVE_DIR = os.path.join(".config", "basaltwater", "git")
+MANAGED_GIT_CONFIG = "config"
+MANAGED_GIT_CREDENTIALS = "credentials"
 _PEM_CERTIFICATE_PATTERN = re.compile(
     r"-----BEGIN CERTIFICATE-----\s+.+?\s+-----END CERTIFICATE-----",
     re.DOTALL,

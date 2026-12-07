@@ -16,6 +16,7 @@ _IN_PROGRESS = {"queued", "running"}
 _PROVIDERS = {"butler": "itch.io", "steamcmd": "Steam"}
 ACCOUNT_STATUS_PATH = "/publishing/account-status"
 WORKFLOW_STATUS_PATH = "/publishing/workflow-status"
+IMPORT_PATH = "/publishing/import"
 _RUN_STATES = {"queued": "Queued", "running": "In progress", "unknown": "Needs reconciliation",
                "uploaded-unverified": "Upload receipt missing", "uploaded": "Upload recorded",
                "operator-confirmed": "Operator confirmed", "not-submitted": "Not submitted",
@@ -248,7 +249,8 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
     def project_fields(service: str, project: dict) -> str:
         identity = _hidden("id", project["id"]) if project else _input(
             "id", "Destination ID", hint="Start with a letter or number. Hyphens and underscores are allowed.")
-        destination = identity + _hidden("provider", service)
+        destination = identity + _hidden("provider", service) + _input(
+            "title", "Project name", project.get("title", ""), required=False)
         if service == "butler":
             destination += _input("target", "itch.io channel", project.get("target", ""), hint="Use owner/game:channel.")
             destination += _checkbox("hidden", "Create a new channel as hidden", checked=project.get("hidden", False))
@@ -265,7 +267,7 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
         setup_mount = snapshot.get("github_archive_default", "") if not project else ""
         storage_hint = ("Prefilled from VM setup. Clear to use local storage or enter another mount." if setup_mount
                         else "Optional. Keep compressed builds on a writable HDD or SMB mount. Leave blank for local storage.")
-        github = (_input("github_repository", "GitHub repository", project.get("github_repository", ""), required=False, hint="Use owner/repo.") +
+        github = (_input("github_repository", "GitHub repository", project.get("github_repository", ""), required=False, hint="Use a GitHub URL or owner/repo.") +
                   _input("github_asset", "Release asset filename", project.get("github_asset", ""), required=False,
                          hint="Use a .zip or .tar.gz filename. Use {tag} for v1.2.3 or {version} for 1.2.3.") +
                   _checkbox("github_prerelease", "Track prereleases", checked=project.get("github_prerelease", False)) +
@@ -274,6 +276,8 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
                          hint=storage_hint) +
                   _checkbox("github_private", "Use the VM’s GitHub login for this repository", checked=project.get("github_private", False)))
         return (_fieldset("Destination", destination) + _fieldset("Local or shared builds", exports) + _fieldset("GitHub releases", github) +
+                _input("gogs_repository", "Gogs repository URL", project.get("gogs_repository", ""), required=False,
+                       hint="Optional. Link the builder’s repository or mirror.") +
                 _input("repository", "Local project checkout", project.get("repository", ""), required=False,
                        hint="Optional. Use it for release writing or as the base directory for completed exports."))
 
@@ -281,7 +285,7 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
         languages = project.get("languages")
         service = project["provider"]
         fragment = "project-" + project["id"]
-        content += '<article class="publishing-card" id="' + _escape(fragment) + '"><div class="publishing-heading"><h3>' + _escape(project["id"]) + '</h3>' + _status(_PROVIDERS[service]) + '</div>'
+        content += '<article class="publishing-card" id="' + _escape(fragment) + '"><div class="publishing-heading"><h3>' + _escape(project.get("title", project["id"])) + '</h3>' + _status(_PROVIDERS[service]) + '</div>'
         destination = project["target"] + (' · Depot ' + project["depot"] if service == "steamcmd" else "")
         content += '<p class="publishing-destination">' + _escape(destination) + '</p>'
         if project["repository"]:
@@ -290,6 +294,8 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
             content += '<p class="publishing-links"><a href="' + _escape(editor_link(project)) + '">Steamworks App Admin</a><a href="https://partner.steamgames.com/apps/builds/' + _escape(project["target"]) + '">Steamworks Builds &amp; Betas</a></p>'
         else:
             content += '<p><a href="' + _escape(editor_link(project).removesuffix("/devlog")) + '">Open itch.io game</a></p>'
+        if gogs := project.get("gogs_repository"):
+            content += '<p><a href="' + _escape(gogs.removesuffix(".git")) + '">Open Gogs repository</a></p>'
         jobs = [job for job in snapshot["jobs"] if job["project"] == project["id"] and job["state"] != "removed"]
         archive = project.get("archive_root", "")
         folder = "" if archive else project.get("build_root") or project["repository"]
@@ -335,6 +341,8 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
         content += '</article>'
     if secure and providers:
         content += '<div id="new-destination" class="publishing-card"><h3>Add a destination</h3><p>Choose a storefront and configure at least one build source.</p>'
+        if "butler" in providers:
+            content += '<p><a href="' + IMPORT_PATH + '">Add from itch.io</a></p>'
         for service in providers:
             content += _disclose("Add " + _PROVIDERS[service] + " destination",
                                  form("project", project_fields(service, {}), "Save destination", fragment="projects", style="primary"))
@@ -450,7 +458,8 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
             label, tone = "Release notes need review", "attention"
         else:
             label, tone = "Prepared", "neutral"
-        summary = _record(artifact["build_id"], project["id"] if stale else project["id"] + " · " + destination, label, tone)
+        name = project.get("title", project["id"])
+        summary = _record(artifact["build_id"], name if stale else name + " · " + destination, label, tone)
         fragment = "build-" + artifact["id"]
         source = artifact.get("source") or {}
         content += _record_start(fragment, summary) + '<dl class="publishing-facts">'
@@ -541,7 +550,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         if run["state"] in {"uploaded", "operator-confirmed"}:
             observed_state = run.get("itch_observation", {}).get("result")
             history_state = _ITCH_HISTORY.get(observed_state, history_state)
-        summary = _record(run.get("build_id") or "Version unavailable", run["project"] + " · " + location,
+        summary = _record(run.get("build_id") or "Version unavailable", config.get("title", run["project"]) + " · " + location,
                           history_state, _run_tone(run), timestamp=run.get("finished", run["created"]))
         content += _record_start(fragment, summary) + '<h3>' + operation + '</h3>'
         if run.get("message"):
@@ -627,7 +636,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         return workflow
     settings = _render_publishing_settings(snapshot, sessions, form, features.tools, projects, providers,
                                            secure=secure, account_error=account_error)
-    project_options = [(item["id"], item["id"] + " → " + item["target"]) for item in snapshot["projects"]]
+    project_options = [(item["id"], item.get("title", item["id"]) + " → " + item["target"]) for item in snapshot["projects"]]
     linked_reviews = {draft_id for artifact in snapshot["artifacts"] for draft_id in artifact.get("text_reviews", {}).values()}
     source_options = [(item["id"], item["title"] + " · " + item["language"]) for item in snapshot["drafts"] if not item["source"]]
     release_options = [(item["id"], item["build_id"] + " · " + item["branch"]) for item in snapshot["releases"]]
@@ -748,7 +757,8 @@ FIELDS = {
     "itch-key": {"api_key"}, "login": {"provider", "username"}, "login-input": {"id", "challenge", "response"},
     "login-cancel": {"id"}, "logout": {"provider", "confirmation"},
     "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "archive_root",
-                "github_repository", "github_asset", "github_private", "github_prerelease", "github_storage", "github_unwrap"},
+                "github_repository", "github_asset", "github_private", "github_prerelease", "github_storage", "github_unwrap",
+                "title", "gogs_repository"},
     "prepare": {"project", "tag", "asset", "latest"},
     "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"},
     "artifact-draft": {"artifact", "path"}, "artifact-restore": {"artifact"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
@@ -797,14 +807,18 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
             raise ValueError("Confirm removal")
         state.publishing_auth.logout(values["provider"])
     elif action == "project":
+        from lib.publishing_project_import import github_repository
+
+        github = github_repository(values["github_repository"]) if values.get("github_repository") else ""
         manager.save_project(values["id"], values.get("repository", ""), values["provider"], values["target"],
                              depot=values.get("depot", ""), username=values.get("username", ""), record=values["record"],
                              hidden=values.get("hidden") == "yes", build_root=values.get("build_root", ""),
-                             archive_root=values.get("archive_root", ""), github_repository=values.get("github_repository", ""),
+                             archive_root=values.get("archive_root", ""), github_repository=github,
                              github_asset=values.get("github_asset", ""), github_private=values.get("github_private") == "yes",
                              github_prerelease=values.get("github_prerelease") == "yes",
                              github_storage=values.get("github_storage") if values.get("github_repository") else None,
-                             github_unwrap=values.get("github_unwrap") == "yes")
+                             github_unwrap=values.get("github_unwrap") == "yes",
+                             title=values.get("title"), gogs_repository=values.get("gogs_repository"))
     elif action == "prepare":
         from lib.publishing_preparation import queue_preparation
 

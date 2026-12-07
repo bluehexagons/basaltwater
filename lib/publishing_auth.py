@@ -43,6 +43,13 @@ def environment(home: Path, *, login: bool = False) -> dict[str, str]:
     return env
 
 
+def butler_api_key(value: str) -> str:
+    key = value.strip()
+    if not re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}={0,2}", key):
+        raise ValueError("Invalid itch.io API key")
+    return key
+
+
 def executable(service: str, home: Path) -> str:
     binary = shutil.which(provider(service), path=environment(home)["PATH"])
     if not binary:
@@ -228,9 +235,7 @@ class PublishingAuth:
         """Validate a candidate through Butler before replacing its saved identity."""
         if os.geteuid() == 0:
             raise RuntimeError("Logins require a non-root publishing account")
-        key = value.strip()
-        if not re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}={0,2}", key):
-            raise ValueError("Invalid itch.io API key")
+        key = butler_api_key(value)
         root = private_directory(self.publishing.store.root)
         home = self.publishing.home
         with file_lock(root / "butler.lock"):

@@ -8,7 +8,7 @@ import subprocess
 
 from lib.publishing import Publishing, target
 from lib.publishing_auth import credential_paths, environment, executable
-from lib.publishing_store import file_lock, now, safe_text
+from lib.publishing_store import file_lock, now, private_directory, safe_text
 from lib.streamed_process import run_captured
 
 
@@ -87,8 +87,7 @@ def _reported_build(channel: dict, key: str) -> tuple[int, str]:
     return record["id"], record["state"]
 
 
-def channel_observation(output: str, destination: str, build_id: int) -> dict:
-    owner_game, channel_name = destination.split(":")
+def _status_channels(output: str, owner_game: str) -> list[dict]:
     results = []
     for line in output.splitlines():
         try:
@@ -100,10 +99,17 @@ def channel_observation(output: str, destination: str, build_id: int) -> dict:
     if len(results) != 1 or not isinstance(results[0], dict) or results[0].get("target") != owner_game:
         raise ValueError("Unexpected Butler status response")
     channels = results[0].get("channels")
-    if channels == []:
+    if not isinstance(channels, list) or any(not isinstance(item, dict) for item in channels):
+        raise ValueError("Unexpected Butler channel response")
+    return channels
+
+
+def channel_observation(output: str, destination: str, build_id: int) -> dict:
+    owner_game, channel_name = destination.split(":")
+    channels = _status_channels(output, owner_game)
+    if not channels:
         return {"result": "channel-missing"}
-    if (not isinstance(channels, list) or len(channels) != 1 or not isinstance(channels[0], dict)
-            or channels[0].get("name") != channel_name):
+    if len(channels) != 1 or channels[0].get("name") != channel_name:
         raise ValueError("Unexpected Butler channel response")
     head, head_state = _reported_build(channels[0], "head")
     pending, pending_state = _reported_build(channels[0], "pending")
@@ -116,17 +122,62 @@ def channel_observation(output: str, destination: str, build_id: int) -> dict:
     return {"result": result, "head_build_id": str(head) if head else ""}
 
 
-def _observe(publishing: Publishing, run: dict, build_id: str) -> dict:
-    destination = target(run["project_config"]["target"], "butler")
-    with file_lock(publishing.store.root / "butler.lock"):
+def _butler_status(publishing: Publishing, destination: str) -> str | None:
+    with file_lock(private_directory(publishing.store.root) / "butler.lock"):
         credentials = credential_paths("butler", publishing.home)
         if not credentials.is_file():
-            return {"state": "failed", "message": "Sign in to itch.io in Accounts, then check again."}
+            return None
         command = [executable("butler", publishing.home), "-i", str(credentials), "--json", "status", destination]
         result = run_captured(command, timeout=20, max_bytes=128 * 1024, cwd=str(publishing.home),
                               env=environment(publishing.home), capture_stderr=False)
     result.check_returncode()
-    return {"state": "observed", **channel_observation(result.stdout, destination, int(build_id))}
+    return result.stdout
+
+
+def list_channels(publishing: Publishing, game: str) -> list[dict] | None:
+    target(game + ":web", "butler")
+    output = _butler_status(publishing, game)
+    if output is None:
+        return None
+    channels = {}
+    for channel in _status_channels(output, game):
+        name = channel.get("name")
+        if not isinstance(name, str):
+            continue
+        try:
+            target(game + ":" + name, "butler")
+        except ValueError:
+            continue
+        builds = {}
+        for key in ("head", "pending"):
+            try:
+                build_id, state = _reported_build(channel, key)
+            except ValueError:
+                continue
+            if build_id:
+                record = channel[key]
+                version = record.get("userVersion") or str(record.get("version", ""))
+                try:
+                    version = safe_text(version, limit=80)
+                    version.encode("utf-8")
+                except ValueError:
+                    version = ""
+                try:
+                    state = safe_text(state, limit=40)
+                    state.encode("utf-8")
+                except ValueError:
+                    state = ""
+                builds[key] = {"id": build_id, "state": state, "version": version}
+        channels[name] = {"name": name, **builds}
+    return list(channels.values())
+
+
+def _observe(publishing: Publishing, run: dict, build_id: str) -> dict:
+    destination = target(run["project_config"]["target"], "butler")
+    output = _butler_status(publishing, destination)
+    if output is None:
+        return {"state": "failed", "message": "Sign in to itch.io in Accounts, then check again."}
+    return {"state": "observed", **channel_observation(output, destination, int(build_id))}
 
 
 def work_check(publishing: Publishing) -> bool:

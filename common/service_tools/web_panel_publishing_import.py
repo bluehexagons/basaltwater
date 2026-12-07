@@ -1,0 +1,305 @@
+"""Import an itch.io destination through the publishing panel."""
+
+from __future__ import annotations
+
+import subprocess
+
+from common.service_tools.web_panel_publishing import IMPORT_PATH, _STYLE, _checkbox, _escape, _fieldset, _hidden, _input, _select
+from common.service_tools.web_panel_templates import render_document
+from lib.publishing import DestinationExists, target
+from lib.publishing_archive import archive_directory
+from lib.publishing_artifacts import checked_directory
+from lib.publishing_github import ReleaseImportError, ReleasePending, release_asset_pattern, release_choices
+from lib.publishing_itch import list_channels
+from lib.publishing_project_import import (
+    DiscoveryError, github_repository, gogs_default_branch, gogs_repository, itch_game, list_itch_games,
+)
+from lib.publishing_release_storage import archive_default, release_mount
+from lib.publishing_store import identifier, safe_text
+
+ACTION = "/actions/publishing/import"
+OPTIONS = {"hidden", "github_private", "github_prerelease", "github_unwrap"}
+SETTINGS = {"game", "title", "id", "channel", "github_repository", "github_asset", "github_storage",
+            "gogs_repository", "archive_root", "build_root", "repository", *OPTIONS}
+FIELDS = {"step", "game_choice", "channel_choice", "asset_choice", *SETTINGS}
+
+
+def _button(label: str, step: str, *, primary: bool = False) -> str:
+    style = "primary" if primary else "secondary"
+    return (f'<button class="publishing-button {style}" type="submit" name="step" value="{step}"'
+            f'{"" if primary else " formnovalidate"}>{label}</button>')
+
+
+def _form(state, content: str) -> str:
+    return f'<form class="publishing-form" method="post" action="{ACTION}">' + _hidden("csrf", state.csrf_token) + content + "</form>"
+
+
+def _notice(message: str, *, error: bool = False) -> str:
+    return ('<p class="status failed" role="alert">' if error else '<p class="status" role="status">') + _escape(message) + '</p>'
+
+
+def _safe_address(value: str) -> str:
+    if any(character in value for character in "@?#%"):
+        return ""
+    return value[:512]
+
+
+def _start(state, *, games: list | None = None, address: str = "", error: str = "") -> str:
+    content = '<section class="publishing-card"><h2>Choose an itch.io project</h2>'
+    if error:
+        content += _notice(error, error=True)
+    if games:
+        choices = [("", "Select a project")]
+        choices.extend((game["game"] + "|" + game["title"], game["title"] + " · " + game["game"] + (" · Unpublished" if game["unpublished"] else ""))
+                       for game in games)
+        content += _form(state, _select("game_choice", "Projects you can edit", choices) +
+                         _button("Continue with this project", "choose", primary=True))
+    else:
+        if games == []:
+            content += _notice("itch.io returned no editable projects with a standard game URL.")
+        content += _form(state, _button("Find my itch.io projects", "catalog") +
+                         '<p class="publishing-muted">Listing projects uses the account API key saved in '
+                         '<a href="/publishing#accounts">Accounts</a>.</p>')
+    content += _form(state, _input("game", "itch.io game URL or owner/game", _safe_address(address), hint="You can paste the game URL with any saved Butler login.") +
+                     _button("Continue with this address", "choose", primary=True))
+    return content + '</section>'
+
+
+def _picker(name: str, label: str, choices: list[str]) -> str:
+    return _select(name, label, [(value, value) for value in choices], optional=True) if choices else ""
+
+
+def _channels(channels: list[dict]) -> str:
+    if not channels:
+        return _notice("Butler found no usable channels. Enter the name for the first upload.")
+    content = '<ul class="publishing-import-list" aria-label="Reported itch.io channels">'
+    for channel in channels:
+        builds = []
+        for key, label in (("head", "Current"), ("pending", "Pending")):
+            if build := channel.get(key):
+                detail = (" · " + build["version"] if build["version"] else "") + " · #" + str(build["id"])
+                builds.append(label + detail + (" · " + build["state"] if build["state"] else ""))
+        content += f'<li><strong>{_escape(channel["name"])}</strong><span>{_escape(" / ".join(builds) or "No build reported")}</span></li>'
+    return content + '</ul>'
+
+
+def _configure(state, values: dict[str, str], *, channels: list | None = None, release: tuple[str, list] | None = None,
+               notice: str = "", error: str = "") -> str:
+    game = values["game"]
+    fields = _hidden("game", game)
+    channel_names = [channel["name"] for channel in channels or []]
+    destination = (_input("title", "Project name", values.get("title", ""), required=False) +
+                   _input("id", "Destination ID", values.get("id", ""), hint="Use a unique ID for this channel.") +
+                   _picker("channel_choice", "Existing itch.io channel", channel_names) +
+                   _input("channel", "itch.io channel name", values.get("channel", ""), required=not channel_names,
+                          hint="Use a name such as web. Selecting an existing channel fills this setting on continue.") +
+                   _checkbox("hidden", "Create a new channel as hidden", checked=values.get("hidden") == "yes") +
+                   _button("Check itch.io channels", "channels"))
+    if channels is not None:
+        destination += _channels(channels)
+    fields += _fieldset("Destination", destination)
+    github = (_input("github_repository", "GitHub repository", _safe_address(values.get("github_repository", "")), required=False,
+                     hint="Paste the repository URL or enter owner/repo.") +
+              _checkbox("github_private", "Use the VM’s GitHub login", checked=values.get("github_private") == "yes") +
+              _checkbox("github_prerelease", "Track prereleases", checked=values.get("github_prerelease") == "yes") +
+              _button("Find release archives", "github") +
+              _picker("asset_choice", "Archives in this release", release[1] if release else []) +
+              _input("github_asset", "Release asset filename", values.get("github_asset", ""), required=False,
+                     hint="Use a ZIP or tar.gz filename with optional {tag} or {version} placeholders."))
+    if release:
+        tag, names = release
+        label = f"Found {len(names)} usable {'archive' if len(names) == 1 else 'archives'} in {tag}."
+        github += '<p class="publishing-import-wide">' + _escape(label if names else f"{tag} has no release archives this VM can prepare.") + "</p>"
+    github += (_checkbox("github_unwrap", "Remove the outer archive folder", checked=values.get("github_unwrap") == "yes") +
+               _input("github_storage", "Archive storage mount", values.get("github_storage", ""), required=False,
+                      hint="Use an HDD or Samba mount path. A blank field uses local publishing storage."))
+    fields += _fieldset("GitHub releases", github)
+    completed = (_input("gogs_repository", "Gogs repository URL", _safe_address(values.get("gogs_repository", "")), required=False,
+                        hint="Optional. Link the builder’s repository or mirror.") +
+                 _button("Check Gogs access", "gogs") +
+                 _input("archive_root", "Shared ZIP directory", values.get("archive_root", ""), required=False,
+                        hint="Directory where the builder delivers publishing-archive.json.") +
+                 _input("build_root", "Completed export directory", values.get("build_root", ""), required=False) +
+                 _input("repository", "Local project checkout", values.get("repository", ""), required=False,
+                        hint="Use this for release writing or as the base directory for completed exports."))
+    fields += _fieldset("Completed builds and Gogs", completed)
+    return ('<section class="publishing-card"><h2>Configure ' + _escape(values.get("title") or game) + "</h2><p><code>" + _escape(game) +
+            '</code> · <a href="' + IMPORT_PATH + '">Choose a different game</a></p>' +
+            (_notice(error, error=True) if error else _notice(notice) if notice else "") +
+            _form(state, fields + _button("Review destination", "review", primary=True)) + '</section>')
+
+
+def _review(state, values: dict[str, str]) -> str:
+    destination = values["game"] + ":" + values["channel"]
+    rows = [("itch.io channel", destination), ("Destination ID", values["id"])]
+    if values["github_repository"]:
+        track = "Prereleases" if values.get("github_prerelease") else "Stable releases"
+        rows.extend([("GitHub repository", values["github_repository"]), ("Release track", track)])
+        rows.append(("Release asset", values.get("github_asset") or "Choose an archive when importing a specific tag"))
+        rows.append(("Archive storage", values.get("github_storage") or "Local publishing storage"))
+        if values.get("github_private"):
+            rows.append(("GitHub access", "VM’s saved GitHub login"))
+        if values.get("github_unwrap"):
+            rows.append(("Unpacking", "Remove the outer archive folder"))
+    if values.get("hidden"):
+        rows.append(("New channel visibility", "Hidden"))
+    for key, label in (("gogs_repository", "Gogs repository"), ("archive_root", "Shared ZIP directory"),
+                       ("build_root", "Completed export directory"), ("repository", "Local checkout")):
+        if values.get(key):
+            rows.append((label, values[key]))
+    facts = "".join(f'<div><dt>{label}</dt><dd>{_escape(value)}</dd></div>' for label, value in rows)
+    fields = "".join(_hidden(key, value) for key, value in values.items())
+    return ('<section class="publishing-card"><h2>Review ' + _escape(values.get("title") or values["game"]) +
+            '</h2><dl class="publishing-facts">' + facts + '</dl>' +
+            '<p>You can prepare a build after saving. Uploads require separate approval.</p>' +
+            _form(state, fields + _button("Save destination", "save", primary=True) +
+                  _button("Edit settings", "edit")) + '</section>')
+
+
+def render_import(state, page_style: str, content: str | None = None) -> str:
+    style = """
+.publishing-import .publishing-card { max-width: 62rem; margin-inline: auto; }
+.publishing-import .publishing-fields { align-items: end; }
+.publishing-import .publishing-fields > button { justify-self: start; }
+.publishing-import .publishing-checkbox, .publishing-import-wide, .publishing-import-list { grid-column: 1 / -1; }
+.publishing-import-list { margin: 0; padding: 0; list-style: none; max-height: 14rem; overflow: auto; }
+.publishing-import-list li { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 5px 0; border-top: 1px solid var(--line); }
+.publishing-import .publishing-facts dd { overflow-wrap: anywhere; }
+"""
+    return render_document(
+        title="Add from itch.io", style=page_style + _STYLE + style, navigation=state.navigation("publishing"),
+        header='<header class="dashboard-header"><h1>Add from itch.io</h1><a class="refresh-link" href="/publishing#projects">Back to projects</a></header>',
+        content='<div class="publishing publishing-import">' + (_start(state) if content is None else content) + '</div>',
+        footer="",
+    )
+
+
+def _validate(values: dict[str, str]) -> None:
+    try:
+        identifier(values.get("id", ""))
+        channel = values.get("channel", "").strip()
+        target(values["game"] + ":" + channel, "butler")
+    except ValueError as exc:
+        raise DiscoveryError(str(exc)) from None
+    values["channel"] = channel
+    if values.get("title"):
+        try:
+            values["title"] = safe_text(values["title"].strip(), limit=160)
+        except ValueError:
+            raise DiscoveryError("Enter a project name of at most 160 characters.") from None
+    github = values.get("github_repository", "")
+    if github:
+        values["github_repository"] = github_repository(github)
+        if values.get("github_asset"):
+            try:
+                release_asset_pattern(values["github_asset"])
+            except ValueError:
+                raise DiscoveryError("Enter a ZIP or tar.gz filename with optional {tag} or {version} placeholders.") from None
+        if mount := values.get("github_storage"):
+            try:
+                values["github_storage"] = release_mount(safe_text(mount, limit=4096))
+            except ValueError:
+                raise DiscoveryError("Enter the absolute HDD or SMB mount path for GitHub archives.") from None
+    elif any(values.get(key) for key in ("github_asset", "github_prerelease", "github_unwrap")):
+        raise DiscoveryError("Enter a GitHub repository to use release asset settings.")
+    if values.get("gogs_repository"):
+        values["gogs_repository"] = gogs_repository(values["gogs_repository"])
+    if values.get("archive_root") and values.get("build_root"):
+        raise DiscoveryError("Choose either a shared ZIP directory or a completed export directory.")
+    for name, label, validate in (("archive_root", "shared ZIP directory", archive_directory),
+                                  ("build_root", "completed export directory", checked_directory),
+                                  ("repository", "local project checkout", checked_directory)):
+        if values.get(name):
+            try:
+                values[name] = str(validate(safe_text(values[name], limit=4096)))
+            except (ValueError, OSError):
+                raise DiscoveryError(f"Check the {label} path.") from None
+    if not any(values.get(key) for key in ("github_repository", "archive_root", "build_root", "repository")):
+        raise DiscoveryError("Choose at least one build source. Use GitHub releases, a shared ZIP directory or a completed export.")
+
+
+def import_action(state, values: dict[str, str]) -> tuple[str, str]:
+    """Return the next view and its saved destination ID, if any."""
+    manager = state.publishing
+    step = values.pop("step", "")
+    if any(values.get(key, "") != "yes" for key in OPTIONS & values.keys()):
+        raise ValueError("Invalid destination option")
+    if step == "catalog":
+        try:
+            return _start(state, games=list_itch_games(manager)), ""
+        except DiscoveryError as exc:
+            return _start(state, error=str(exc)), ""
+    choice = values.pop("game_choice", "")
+    for picker, field in (("channel_choice", "channel"), ("asset_choice", "github_asset")):
+        if selected := values.pop(picker, ""):
+            values[field] = selected
+    if step == "choose" and choice:
+        values["game"], _, title = choice.partition("|")
+        if title:
+            try:
+                values["title"] = safe_text(title, limit=160)
+            except ValueError:
+                pass
+    try:
+        values["game"] = itch_game(values.get("game", ""))
+    except DiscoveryError as exc:
+        return _start(state, address=values.get("game", "")[:300], error=str(exc)), ""
+
+    game = values["game"]
+    error = ""
+    try:
+        if step == "choose":
+            with manager.store.transaction() as db:
+                mount = archive_default(db)
+            values["github_storage"] = mount
+            values["id"] = game.split("/", 1)[1][:80]
+            values.setdefault("title", "")
+        if step in {"choose", "channels"}:
+            channels = list_channels(manager, game)
+            if channels is None:
+                raise DiscoveryError("Sign in to itch.io in Accounts to check channels, or enter the channel name.")
+            if not values.get("channel") and len(channels) == 1:
+                values["channel"] = channels[0]["name"]
+            return _configure(state, values, channels=channels), ""
+        if step == "github":
+            repo = github_repository(values.get("github_repository", ""))
+            values["github_repository"] = repo
+            tag, archives = release_choices(manager.home, repo, private=values.get("github_private") == "yes",
+                                            prerelease=values.get("github_prerelease") == "yes")
+            if len(archives) == 1 and not values.get("github_asset"):
+                values["github_asset"] = archives[0]
+            return _configure(state, values, release=(tag, archives)), ""
+        if step == "gogs":
+            repo = gogs_repository(values.get("gogs_repository", ""))
+            values["gogs_repository"] = repo
+            branch = gogs_default_branch(manager.home, repo)
+            return _configure(state, values, notice="Gogs repository is reachable." +
+                              (" Default branch is " + branch + "." if branch else "")), ""
+        if step == "edit":
+            return _configure(state, values), ""
+        if step not in {"review", "save"}:
+            raise DiscoveryError("Select a project import action.")
+        _validate(values)
+        if step == "review":
+            return _review(state, values), ""
+        manager.save_project(
+            values["id"], values.get("repository", ""), "butler", game + ":" + values["channel"],
+            hidden=values.get("hidden") == "yes", title=values.get("title", ""), create_only=True,
+            github_repository=values["github_repository"], github_asset=values.get("github_asset", ""),
+            github_storage=values.get("github_storage") if values["github_repository"] else None,
+            github_prerelease=values.get("github_prerelease") == "yes", github_private=values.get("github_private") == "yes",
+            github_unwrap=values.get("github_unwrap") == "yes", gogs_repository=values.get("gogs_repository", ""),
+            archive_root=values.get("archive_root", ""), build_root=values.get("build_root", ""),
+        )
+        return "", values["id"]
+    except ReleasePending:
+        error = "GitHub returned no published release on this track. You can enter the planned archive filename."
+    except DestinationExists as exc:
+        error = str(exc)
+    except (DiscoveryError, ReleaseImportError) as exc:
+        error = str(exc)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        error = ("Could not read the itch.io channels. Check your Butler sign-in or enter a channel name."
+                 if step in {"choose", "channels"}
+                 else "Could not configure this destination. Check the ID, channel, repository access, or build directories.")
+    return _configure(state, values, error=error), ""

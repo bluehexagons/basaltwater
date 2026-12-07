@@ -19,6 +19,9 @@ from lib.atomic_io import write_text_atomic
 from lib.config import SetupConfig
 from lib.credentials import get_runtime_credential
 from lib.git_credentials import (
+    MANAGED_GIT_CONFIG,
+    MANAGED_GIT_CREDENTIALS,
+    MANAGED_GIT_RELATIVE_DIR,
     decode_git_ca_pem,
     git_ca_filename,
     normalize_git_https_origin,
@@ -27,11 +30,6 @@ from lib.remote_utils import is_dry_run, run
 from lib.setup_directories import directory_fd
 from lib.validators import validate_username
 from web.service_storage import reject_nested_mounts
-
-
-_MANAGED_RELATIVE_DIR = os.path.join(".config", "basaltwater", "git")
-_MANAGED_INCLUDE_NAME = "config"
-_MANAGED_CREDENTIAL_NAME = "credentials"
 
 
 def _git_config_quote(value: str) -> str:
@@ -144,7 +142,7 @@ def _managed_removal_directory(
             descriptor = stack.enter_context(directory_fd(account.pw_dir))
             if os.fstat(descriptor).st_uid != account.pw_uid:
                 raise RuntimeError("Refusing managed Git home owned by another user")
-            for component in _MANAGED_RELATIVE_DIR.split(os.sep):
+            for component in MANAGED_GIT_RELATIVE_DIR.split(os.sep):
                 parent = descriptor
                 descriptor = os.open(
                     component,
@@ -268,9 +266,9 @@ def _apply_git_configuration(
     credential_lines: list[str],
     ca_content: dict[str, str],
 ) -> None:
-    managed_dir = os.path.join(account.pw_dir, _MANAGED_RELATIVE_DIR)
-    include_path = os.path.join(managed_dir, _MANAGED_INCLUDE_NAME)
-    credential_path = os.path.join(managed_dir, _MANAGED_CREDENTIAL_NAME)
+    managed_dir = os.path.join(account.pw_dir, MANAGED_GIT_RELATIVE_DIR)
+    include_path = os.path.join(managed_dir, MANAGED_GIT_CONFIG)
+    credential_path = os.path.join(managed_dir, MANAGED_GIT_CREDENTIALS)
     reject_nested_mounts(Path(managed_dir), include_root=True)
     if clear:
         with _managed_removal_directory(account) as opened:

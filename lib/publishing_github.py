@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime
+from functools import partial
 import hashlib
 import http.client
 import os
@@ -22,7 +24,7 @@ from lib.atomic_io import parse_json
 from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, relative_path, validate_artifact_name
 from lib.publishing_store import safe_text
 from lib.release_management import validate_release_sha256_digest, validate_release_tag
-from lib.validation import validate_github_token
+from lib.validation import validate_github_runner_repository, validate_github_token
 
 MAX_ARCHIVE_BYTES = 2 * 1024 ** 3
 MAX_METADATA_BYTES = 8 * 1024 ** 2
@@ -114,7 +116,7 @@ def _rate_limited(response) -> bool:
 
 
 @contextmanager
-def _response(path: str, accept: str, token: str, *, download: bool = False):
+def _response(path: str, accept: str, token: str, *, download: bool = False, timeout: int = 30):
     url = "https://" + API_HOST + path
     for attempt in range(3):
         parsed = urlsplit(url)
@@ -127,7 +129,7 @@ def _response(path: str, accept: str, token: str, *, download: bool = False):
         if attempt == 0 and token:
             headers["Authorization"] = "Bearer " + token
         endpoint = parsed.path + ("?" + parsed.query if parsed.query else "")
-        connection = http.client.HTTPSConnection(host, timeout=30)
+        connection = http.client.HTTPSConnection(host, timeout=timeout)
         try:
             with _network_request():
                 connection.request("GET", endpoint, headers=headers)
@@ -150,8 +152,9 @@ def _response(path: str, accept: str, token: str, *, download: bool = False):
     raise ReleaseImportError("GitHub returned too many download redirects.")
 
 
-def _metadata(path: str, token: str):
-    with _response(path, "application/vnd.github+json", token) as response:
+def _metadata(path: str, token: str, *, timeout: int | None = None):
+    options = {"timeout": timeout} if timeout is not None else {}
+    with _response(path, "application/vnd.github+json", token, **options) as response:
         with _network_request():
             data = response.read(MAX_METADATA_BYTES + 1)
     if len(data) > MAX_METADATA_BYTES:
@@ -159,12 +162,10 @@ def _metadata(path: str, token: str):
     return parse_json(data)
 
 
-def resolve_release(home: Path, repository: str, tag: str, name: str, *, private: bool,
-                    prerelease: bool = False, pattern: bool = False) -> tuple[dict, str]:
-    token = _github_token(home) if private else ""
+def _published_release(repository: str, tag: str, prerelease: bool, metadata: Callable[[str], object]) -> tuple[str, list]:
     base = "/repos/" + repository
     if prerelease and not tag:
-        releases = _metadata(base + PUBLISHED_RELEASES, token)
+        releases = metadata(base + PUBLISHED_RELEASES)
         if not isinstance(releases, list):
             raise ReleaseImportError("GitHub returned invalid release metadata.")
         candidates = []
@@ -183,11 +184,11 @@ def resolve_release(home: Path, repository: str, tag: str, name: str, *, private
     else:
         selector = "/tags/" + quote(tag, safe="") if tag else "/latest"
         try:
-            release = _metadata(base + "/releases" + selector, token)
+            release = metadata(base + "/releases" + selector)
         except ReleasePending:
             # GitHub also returns 404 for private or missing repositories.
             # Only a readable repository should enter the waiting state.
-            _metadata(base + "/releases?per_page=1", token)
+            metadata(base + "/releases?per_page=1")
             raise
     if (not isinstance(release, dict) or release.get("draft") is not False
             or (release.get("tag_name") != tag if tag else release.get("prerelease") is not prerelease)
@@ -197,13 +198,10 @@ def resolve_release(home: Path, repository: str, tag: str, name: str, *, private
         published_tag = validate_release_tag(release.get("tag_name"))
     except ValueError:
         raise ReleaseImportError("The GitHub release tag is unsupported. Select another release.") from None
-    if pattern:
-        name = name.replace("{tag}", published_tag).replace("{version}", published_tag.removeprefix("v"))
-    name = release_asset_name(name)
-    matches = [item for item in release["assets"] if isinstance(item, dict) and item.get("name") == name]
-    if len(matches) != 1 or matches[0].get("state") != "uploaded":
-        raise ReleaseImportError("The configured archive was not found in this release.")
-    asset = matches[0]
+    return published_tag, release["assets"]
+
+
+def _asset_metadata(asset: dict) -> tuple[int, int, str]:
     asset_id, size = asset.get("id"), asset.get("size")
     if type(asset_id) is not int or asset_id <= 0 or type(size) is not int or not 0 < size <= MAX_ARCHIVE_BYTES:
         raise ReleaseImportError("The GitHub release archive must be at most 2 GiB.")
@@ -211,6 +209,42 @@ def resolve_release(home: Path, repository: str, tag: str, name: str, *, private
         expected = validate_release_sha256_digest(asset.get("digest"))
     except ValueError:
         raise ReleaseImportError("This GitHub asset needs a published SHA-256 digest.") from None
+    return asset_id, size, expected
+
+
+def release_choices(home: Path, repository: str, *, private: bool, prerelease: bool) -> tuple[str, list[str]]:
+    """Return selectable archives from the same track used by preparation."""
+    repository = validate_github_runner_repository(repository)
+    token = _github_token(home) if private else ""
+    tag, assets = _published_release(repository, "", prerelease, partial(_metadata, token=token, timeout=7))
+    choices = []
+    for asset in assets:
+        if not isinstance(asset, dict) or asset.get("state") != "uploaded":
+            continue
+        try:
+            name = release_asset_pattern(asset.get("name"))
+            # A name containing a placeholder cannot be saved as an exact name.
+            if "{" in name:
+                continue
+            name.encode("utf-8")
+            _asset_metadata(asset)
+        except ValueError:
+            continue
+        choices.append(name)
+    return tag, sorted(set(choices))
+
+
+def resolve_release(home: Path, repository: str, tag: str, name: str, *, private: bool,
+                    prerelease: bool = False, pattern: bool = False) -> tuple[dict, str]:
+    token = _github_token(home) if private else ""
+    published_tag, assets = _published_release(repository, tag, prerelease, partial(_metadata, token=token))
+    if pattern:
+        name = name.replace("{tag}", published_tag).replace("{version}", published_tag.removeprefix("v"))
+    name = release_asset_name(name)
+    matches = [item for item in assets if isinstance(item, dict) and item.get("name") == name]
+    if len(matches) != 1 or matches[0].get("state") != "uploaded":
+        raise ReleaseImportError("The configured archive was not found in this release.")
+    asset_id, size, expected = _asset_metadata(matches[0])
     return ({"kind": "github", "repository": repository, "tag": published_tag, "asset": name,
              "asset_id": asset_id, "sha256": expected, "size": size}, token)
 

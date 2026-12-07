@@ -93,7 +93,13 @@ upgraded before reading this additive version-1 extension. Create a minimal
 game manifest with `basaltw manifest init --kind publishing`. Edit language
 settings in the repository; the panel reads them without rewriting the file.
 
-Under **Projects → Add a destination**, choose **Add itch.io destination** or
+**Add from itch.io** lists editable games when the VM has an itch.io account API
+key. With a Butler browser session, enter the game’s itch.io URL or
+`owner/game`. The importer can show Butler channels with the current and pending
+versions and build IDs. It also accepts a new channel name and a planned
+GitHub archive filename before the first release exists.
+
+For manual entry, under **Projects → Add a destination**, choose **Add itch.io destination** or
 **Add Steam destination**. Enter an itch.io `owner/game:channel` or a Steam
 AppID, DepotID and build account.
 Each destination can accept a shared ZIP or an unpacked export. GitHub releases
@@ -196,6 +202,13 @@ promotions can share a retained archive until the last prepared build using it
 is removed.
 
 ### Connect to an optional Gogs mirror
+
+You can link a credential-free **Gogs repository URL** from a publishing
+destination. The itch.io importer’s **Check Gogs access** action uses the
+publisher’s setup-managed Git HTTPS trust or credentials to read the default
+branch. Saving the link works without Gogs access on the publisher. For a
+Gogs-backed builder, point **Shared ZIP directory** at the builder handoff.
+GitHub release imports continue to read the GitHub repository directly.
 
 For the [three-VM setup](game-publishing.md#three-vms-with-shared-build-storage),
 save an initial admin password and add Gogs to the storage VM. You can include

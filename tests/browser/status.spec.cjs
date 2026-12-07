@@ -10,7 +10,7 @@ const fixture = JSON.parse(fs.readFileSync(process.env.BASALTW_BROWSER_FIXTURE, 
 const origin = fixture.urls.panel;
 const api = origin + '/api/panel/v1/';
 
-function publishingFragment(caseName) {
+function publishingFragment(caseName, posted) {
   // Use the production renderer with the disposable TLS panel's CSP and script.
   return execFileSync(process.env.BASALTW_BROWSER_PYTHON, ['-c', `
 from pathlib import Path
@@ -19,10 +19,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from common.service_tools.web_panel_features import PanelFeatures
 from common.service_tools.web_panel_publishing import render_publishing, render_publishing_account_status
+from common.service_tools import web_panel_publishing_import as importer
+from common.service_tools.web_panel_service import _PAGE_STYLE
 from lib.publishing import Publishing
 from lib.publishing_auth import login_view
 from lib.publishing_preparation import queue_preparation
 from tempfile import TemporaryDirectory
+from urllib.parse import parse_qsl
 
 mode = sys.argv[1]
 with TemporaryDirectory() as directory:
@@ -34,7 +37,18 @@ with TemporaryDirectory() as directory:
                   "local_session": "present-unverified" if mode == "done" else "absent"}
                  for service in ("steamcmd", "butler")]
     with patch.object(publisher, "_tools", return_value=providers):
-        if mode.startswith("workflow"):
+        if mode == "import":
+            posted = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
+            posted.pop("csrf", None)
+            with patch.object(importer, "list_itch_games", return_value=[
+                     {"title": "A Simple Snake Game", "game": "owner/snake", "unpublished": False}]), \
+                 patch.object(importer, "list_channels", return_value=[
+                     {"name": "web", "head": {"id": 21, "version": "1.0", "state": "completed"}},
+                     {"name": "linux"}]), \
+                 patch.object(importer, "release_choices", return_value=("v1.2.3", ["snake-web.zip", "snake-linux.tar.gz"])):
+                content, _ = importer.import_action(state, posted) if posted else (None, "")
+            print(importer.render_import(state, _PAGE_STYLE, content))
+        elif mode.startswith("workflow"):
             export = Path(directory) / "export"
             export.mkdir()
             publisher.save_project("example", "", "butler", "example/game:web", build_root=str(export))
@@ -64,7 +78,7 @@ with TemporaryDirectory() as directory:
                         for provider, output in (("steamcmd", steam), ("butler", butler))]
             state.publishing_auth = SimpleNamespace(views=lambda: sessions)
             print(render_publishing(state, "") if mode == "start" else render_publishing_account_status(state))
-`, caseName], {cwd: path.join(__dirname, '../..'), encoding: 'utf8'});
+`, caseName], {cwd: path.join(__dirname, '../..'), encoding: 'utf8', input: posted || ''});
 }
 
 const test = base.extend({
@@ -193,6 +207,39 @@ test.describe('publishing live updates', () => {
     await expect(evidence).toBeFocused();
     expect(page.url()).toBe(url + '#build-preparations');
   });
+});
+
+test('publishing project import supports keyboard entry and review on a narrow screen', async ({page}) => {
+  for (const url of ['/publishing/import', '/actions/publishing/import']) {
+    await page.route(origin + url, async route => {
+      const response = await page.request.get(origin + '/');
+      await route.fulfill({headers: response.headers(), body: publishingFragment('import', route.request().postData())});
+    });
+  }
+  await page.setViewportSize({width: 390, height: 900});
+  await page.goto(origin + '/publishing/import');
+  const catalog = page.getByRole('button', {name: 'Find my itch.io projects'});
+  await catalog.focus();
+  await page.keyboard.press('Enter');
+  await page.getByLabel('Projects you can edit').selectOption({label: 'A Simple Snake Game · owner/snake'});
+  await page.getByRole('button', {name: 'Continue with this project'}).click();
+  await expect(page.getByRole('heading', {name: 'Configure A Simple Snake Game'})).toBeVisible();
+  await expect(page.getByText('Current · 1.0 · #21 · completed')).toBeVisible();
+  await page.getByLabel('Existing itch.io channel').selectOption('web');
+  await page.getByLabel('GitHub repository', {exact: false}).fill('https://github.com/owner/snake');
+  await page.getByRole('button', {name: 'Find release archives'}).click();
+  await expect(page.getByLabel('itch.io channel name', {exact: false})).toHaveValue('web');
+  await page.getByLabel('Archives in this release').selectOption('snake-web.zip');
+  await page.getByRole('button', {name: 'Review destination'}).click();
+  await expect(page.getByRole('heading', {name: 'Review A Simple Snake Game'})).toBeVisible();
+  await expect(page.getByText('owner/snake:web', {exact: true})).toBeVisible();
+  await expect(page.getByText('snake-web.zip', {exact: true})).toBeVisible();
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({colorScheme});
+    expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  }
+  await page.getByRole('button', {name: 'Edit settings'}).click();
+  await expect(page.getByLabel('Release asset filename', {exact: false})).toHaveValue('snake-web.zip');
 });
 
 test.describe('status agent review', () => {

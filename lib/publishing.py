@@ -15,6 +15,7 @@ import subprocess
 import sys
 import urllib.parse
 
+from lib.gogs_repository import normalize_repository_url
 from lib.project_manifest import load_manifest
 from lib.publishing_archive import ArchivePending, archive_backed, archive_directory, load_archive, unpack_archive
 from lib.publishing_artifacts import checked_directory, load_completion, relative_path, scan, snapshot
@@ -28,6 +29,10 @@ from lib.validators import validate_steam_account_name
 PROVIDERS = ("butler", "steamcmd")
 POST_CAPABILITIES = {"steamcmd": "human-editor-handoff", "butler": "human-editor-handoff"}
 MAX_DRAFT_BYTES = 64 * 1024
+
+
+class DestinationExists(ValueError):
+    """Adding a destination would overwrite an existing ID."""
 
 
 def polling_interval(minutes: int) -> int:
@@ -66,8 +71,13 @@ def project_languages(project: dict) -> dict:
     return parse_publishing(manifest.publishing if manifest else {})["languages"]
 
 
-def project_revision(project: dict) -> str:
-    return digest({"project": project, "languages": project_languages(project)})
+def project_build_config(project: dict) -> dict:
+    return {key: value for key, value in project.items() if key not in {"title", "gogs_repository"}}
+
+
+def project_revision(project: dict, *, languages: dict | None = None) -> str:
+    return digest({"project": project_build_config(project),
+                   "languages": project_languages(project) if languages is None else languages})
 
 
 def editor_link(project: dict) -> str:
@@ -110,7 +120,7 @@ class Publishing:
         for project in result["projects"]:
             try:
                 languages = project_languages(project)
-                project["revision"] = digest({"project": project, "languages": languages})
+                project["revision"] = project_revision(project, languages=languages)
                 project["languages"] = languages
                 project["language_coverage"] = "English and Spanish structural coverage; provider rendering needs live qualification"
             except (ValueError, OSError):
@@ -121,7 +131,8 @@ class Publishing:
                      *, depot: str = "", username: str = "", record: str = ".basaltwater/publishing-complete.json",
                      hidden: bool = False, build_root: str = "", github_repository: str = "",
                      github_private: bool = False, github_asset: str = "", archive_root: str = "",
-                     github_prerelease: bool = False, github_storage: str | None = None, github_unwrap: bool = False) -> dict:
+                     github_prerelease: bool = False, github_storage: str | None = None, github_unwrap: bool = False,
+                     title: str | None = None, gogs_repository: str | None = None, create_only: bool = False) -> dict:
         service = provider(service)
         project = {"id": identifier(project_id), "repository": str(checked_directory(repository)) if repository else "",
                    "provider": service, "target": target(destination, service), "record": relative_path(record)}
@@ -153,10 +164,19 @@ class Publishing:
             project["hidden"] = True
         project_languages(project)
         with self.store.transaction() as db:
+            row = db.execute("SELECT document FROM records WHERE kind='projects' AND id=?", (project_id,)).fetchone()
+            if row and create_only:
+                raise DestinationExists("This destination ID is already in use. Choose a different ID.")
+            previous = json.loads(row[0]) if row else {}
+            title = previous.get("title", "") if title is None else title.strip()
+            gogs_repository = previous.get("gogs_repository", "") if gogs_repository is None else gogs_repository
+            if title:
+                project["title"] = safe_text(title, limit=160)
+            if gogs_repository:
+                project["gogs_repository"] = normalize_repository_url(safe_text(gogs_repository, limit=512), label="Gogs repository")
             if github_repository:
                 if github_storage is None:
-                    previous = db.execute("SELECT document FROM records WHERE kind='projects' AND id=?", (project_id,)).fetchone()
-                    github_storage = json.loads(previous[0]).get("github_storage", "") if previous else archive_default(db)
+                    github_storage = previous.get("github_storage", "") if row else archive_default(db)
                 if github_storage:
                     project["github_storage"] = release_mount(github_storage)
             return self.store.put(db, "projects", project)
@@ -685,7 +705,7 @@ class Publishing:
             project = self.store.get(db, "projects", run["project"])
             if project["provider"] != "steamcmd":
                 raise ValueError("For itch.io promotion, configure a target channel and re-upload the retained artifact")
-            if run["operation"] != "upload" or run["project_config"] != project:
+            if run["operation"] != "upload" or project_build_config(run["project_config"]) != project_build_config(project):
                 raise ValueError("Select an upload for the current destination configuration")
             record = {"id": self.store.new_id(), "project": project["id"], "run": run_id,
                       "project_revision": project_revision(project),

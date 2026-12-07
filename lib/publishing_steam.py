@@ -9,7 +9,7 @@ import re
 import urllib.parse
 
 from lib.atomic_io import write_text_atomic
-from lib.publishing import Publishing, project_revision
+from lib.publishing import Publishing, project_build_config, project_revision
 from lib.publishing_archive import archive_backed
 from lib.publishing_store import digest, file_lock, now, private_directory, private_file, safe_text
 
@@ -120,7 +120,7 @@ def prepare_beta(publishing: Publishing, run_id: str, branch: str) -> dict:
         project = publishing.store.get(db, "projects", run["project"])
         if project["provider"] != "steamcmd" or run["state"] not in {"uploaded", "operator-confirmed"} or not str(run.get("receipt", "")).isdigit():
             raise ValueError("Select an identified uploaded Steam build")
-        if run["operation"] != "upload" or run["project_config"] != project:
+        if run["operation"] != "upload" or project_build_config(run["project_config"]) != project_build_config(project):
             raise ValueError("Select an upload for the current destination configuration")
     with file_lock(private_directory(publishing.store.root) / "steamcmd.lock"):
         observation = observe(publishing, project, branch, run["receipt"])
@@ -190,7 +190,8 @@ def execute_beta(publishing: Publishing, run: dict) -> dict:
                 # carrying an earlier approval/configuration through them.
                 artifact = publishing.store.get(db, "artifacts", uploaded["artifact"])
                 current = publishing._valid_artifact(db, artifact, public=True)
-                if (current != project or release["project_revision"] != project_revision(current)
+                if (release["project_revision"] != project_revision(current)
+                        or project_build_config(current) != project_build_config(project)
                         or now() - release["observed_at"] > 300):
                     raise ValueError("Promotion preparation changed or expired")
         if cancelled:

@@ -91,11 +91,13 @@ from common.service_tools.web_panel_credentials import parse_credentials_query, 
 from common.service_tools.web_panel_publishing import (
     ACCOUNT_STATUS_PATH as PUBLISHING_ACCOUNT_STATUS_PATH,
     FIELDS as PUBLISHING_FIELDS,
+    IMPORT_PATH as PUBLISHING_IMPORT_PATH,
     WORKFLOW_STATUS_PATH as PUBLISHING_WORKFLOW_STATUS_PATH,
     publishing_action,
     render_publishing,
     render_publishing_account_status,
 )
+from common.service_tools import web_panel_publishing_import as publishing_import
 from lib.publishing import Publishing
 from lib.publishing_auth import PublishingAuth
 from common.service_tools.web_panel_maintenance import (
@@ -1911,6 +1913,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             "/agents": "agents", "/agent-tools": "agent-tools", "/agent-inbox": "agent-inbox",
             "/maintenance-agent": "maintenance-agent", "/credentials": "credentials",
             "/publishing": "publishing", PUBLISHING_ACCOUNT_STATUS_PATH: "publishing", PUBLISHING_WORKFLOW_STATUS_PATH: "publishing",
+            PUBLISHING_IMPORT_PATH: "publishing", publishing_import.ACTION: "publishing",
             "/admin": "admin", "/shares-data": "shares-data",
             "/actions/data/review": "shares-data", "/actions/data/submit": "shares-data",
             COMPARE_ACTION: "shares-data", VERIFY_ACTION: "shares-data", MEDIA_PATH: "shares-data",
@@ -1929,6 +1932,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if page is None:
             return True
         features = self.state.features()
+        if path in {PUBLISHING_IMPORT_PATH, publishing_import.ACTION}:
+            return page in features.pages and "butler" in features.tools
         if path == "/actions/admin/cancel":
             return features.admin
         if path in {"/actions/credentials/github", "/actions/credentials/github-remove"} and "gh" not in features.tools:
@@ -2116,6 +2121,14 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
             self._send(HTTPStatus.OK, render_publishing(self.state, _PAGE_STYLE, read_only=not https), "text/html")
             return
+        if path == PUBLISHING_IMPORT_PATH:
+            if not self._secure_publishing_import():
+                return
+            if parsed.query:
+                self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing import query\n", "text/plain")
+                return
+            self._send(HTTPStatus.OK, publishing_import.render_import(self.state, _PAGE_STYLE), "text/html")
+            return
         if path in {PUBLISHING_ACCOUNT_STATUS_PATH, PUBLISHING_WORKFLOW_STATUS_PATH}:
             account = path == PUBLISHING_ACCOUNT_STATUS_PATH
             https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
@@ -2230,7 +2243,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         publishing_paths = {"/actions/publishing/" + action for action in PUBLISHING_FIELDS}
         maintenance_paths = {"/actions/maintenance-agent", "/actions/agent-inbox"}
         storage_paths = {"/actions/storage-scan", storage_cleanup.ACTION}
-        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths:
+        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths | {publishing_import.ACTION}:
             self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
             return
         if parsed.query:
@@ -2261,11 +2274,14 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if not 0 <= length <= request_limit:
             self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Invalid request\n", "text/plain")
             return
+        field_limit = {"/actions/shares/review": 72, "/actions/agent-task/save": 48,
+                       "/actions/publishing/project": len(PUBLISHING_FIELDS["project"]) + 1,
+                       publishing_import.ACTION: len(publishing_import.FIELDS) + 1}.get(path, 18)
         try:
             values = urllib.parse.parse_qs(
                 self.rfile.read(length).decode("utf-8", errors="strict"),
                 keep_blank_values=True,
-                max_num_fields=72 if path == "/actions/shares/review" else 48 if path == "/actions/agent-task/save" else 18,
+                max_num_fields=field_limit,
             )
         except (UnicodeDecodeError, ValueError):
             self._send(HTTPStatus.BAD_REQUEST, "Invalid request\n", "text/plain")
@@ -2285,6 +2301,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.CONFLICT, "Request was not confirmed. Inspect requests and enrolled nodes before starting a fresh verified registration.\n", "text/plain")
                 return
             self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/admin?view=requests"})
+            return
+        if path == publishing_import.ACTION:
+            self._handle_publishing_import(values)
             return
         if path == "/actions/storage-scan":
             try:
@@ -2407,6 +2426,37 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             ), "text/html")
             return
         self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/github-runner?load=1"})
+
+    def _secure_publishing_import(self) -> bool:
+        if (os.geteuid() == 0 or not self.state.credential_transport_available()
+                or self.headers.get_all("X-Forwarded-Proto") != ["https"]
+                or self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]):
+            self._send(HTTPStatus.FORBIDDEN, "Authenticated HTTPS panel required for publishing import\n", "text/plain")
+            return False
+        return True
+
+    def _handle_publishing_import(self, values: dict[str, list[str]]) -> None:
+        if not self._secure_publishing_import():
+            return
+        if set(values) - {"csrf", *publishing_import.FIELDS} or any(len(entries) != 1 for entries in values.values()):
+            self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing import form\n", "text/plain")
+            return
+        if not self.state.status.requests.acquire(blocking=False):
+            self._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try this request again.\n", "text/plain")
+            return
+        try:
+            content, saved = publishing_import.import_action(
+                self.state, {key: entries[0] for key, entries in values.items() if key != "csrf"},
+            )
+        except ValueError:
+            self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing import settings\n", "text/plain")
+            return
+        finally:
+            self.state.status.requests.release()
+        if saved:
+            self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/publishing#project-" + saved})
+            return
+        self._send(HTTPStatus.OK, publishing_import.render_import(self.state, _PAGE_STYLE, content), "text/html")
 
     def _handle_publishing_action(self, path: str, values: dict[str, list[str]]) -> None:
         if os.geteuid() == 0 or not self.state.credential_transport_available() or self.headers.get("X-Forwarded-Proto", "").lower() != "https":
