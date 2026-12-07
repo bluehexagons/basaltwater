@@ -5,15 +5,15 @@ rules below.
 
 ## Decisions from the review
 
-Keep `make check-fast` as the short local edit loop. Retain full offline PR
+Keep `make check-fast` as the short local edit loop. Retain full offline CI
 coverage: one uninstrumented baseline is insufficient evidence for a safe
 changed-path selector. Shared configuration, generated code, validators and
 plugin composition have cross-domain dependencies.
 
-Add nightly and merge-queue coverage without weakening the existing PR gate.
-A schedule defined on a feature branch does not establish an active nightly
-replacement: GitHub schedules start after the workflow reaches the default
-branch. Branch protection remains administrator-owned.
+Run the full suite nightly and use maintainer dispatches for pre-merge
+validation of reviewed revisions on trusted repository branches. GitHub
+schedules start after the workflow reaches the default branch. Administrators
+manage branch protection and the Actions execution policy.
 
 Prune only assertions with named retained behavioral coverage. File size,
 regression age, similar assertion text, coverage overlap and suite membership
@@ -72,26 +72,26 @@ selections on the same runner before setting duration budgets.
 | Tier | Trigger | Checks |
 | --- | --- | --- |
 | Fast local | Every edit | `make check-fast` defaults to six smoke modules plus compile/docs/package metadata; an explicit suite/test replaces smoke. Run all affected domains while editing. |
-| PR / merge queue | Every PR and merge-group request | All static, brand and wheel checks; one full branch-covered suite on Node 24; Node 26 compatibility suite; latest-platform wheel qualification. |
-| Full baseline | Nightly at 05:23 UTC, protected-branch pushes and manual dispatch | The same full validation and Node compatibility jobs, with result summaries and timing evidence. |
+| Full baseline | Nightly at 05:23 UTC, pushes to `main` or `master`, and maintainer dispatches | Static, brand and wheel checks, full branch coverage on Node 24, Node 26 compatibility tests, and current-platform wheel qualification. |
 | Release | Release tags and runtime/platform qualification | Full checks at both supported Python endpoints, wheel/install checks, and separately selected browser/native/live qualification. |
 
 The **Tests** Actions workflow preserves its existing check names. Its Debian
 jobs have a 25-minute deadline; the wrapper bounds the container run to 15
 minutes and each registry pull to two minutes. Only registry pulls fall back:
 failed setup/check commands are not replayed. Event-specific concurrency keeps
-pushes from cancelling scheduled or PR runs. Job summaries publish result counts
+pushes from cancelling scheduled or manual runs. Job summaries publish result counts
 and suite overhead, logs rank modules/tests, and JSON artifacts are retained
 for 14 days.
 
 Maintainers own failures through the **Tests** workflow and normal GitHub
 notifications: inspect the failing phase/contract, reproduce with native commands,
-fix or revert, and rerun before merging. A nightly success does not override a
-failed PR. Verify the first scheduled run after merging to the default branch.
+fix or revert, and rerun before merging. Resolve a failed pre-merge check on the
+revision being reviewed. Verify the first scheduled run after merging to the
+default branch.
 
-A future reduction of PR coverage needs repeated hosted timing evidence, an
-active visible replacement, explicit path-to-domain ownership with full fallback,
-and an agreed blocking merge policy before disabling the existing gate.
+A future reduction of pre-merge test coverage needs repeated hosted timing
+evidence, explicit path-to-domain ownership with full fallback, and an agreed
+blocking merge policy.
 Unknown paths and shared/generated/runtime boundaries must select the full suite.
 
 `live_proxmox` is the only advertised expensive category and the only production

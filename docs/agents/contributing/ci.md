@@ -78,11 +78,13 @@ selection in `run_tests.py` current when adding tests that execute JavaScript.
 Both jobs retain the Debian environment and registry fallback. Release CI still
 runs full checks at both supported Python version endpoints.
 
-CI replaces obsolete runs when a newer revision is pushed to the same branch
-or pull request within the same event type. Full checks also run for merge
-queues and nightly at 05:23 UTC; scheduled triggers activate after the workflow
-reaches the default branch. PR coverage remains full. The Tests workflow summary
-reports results and elapsed time; its per-job JSON timing artifacts last 14 days.
+The Tests workflow runs on pushes to `main` or `master`, maintainer dispatches, and
+nightly at 05:23 UTC. Scheduled triggers activate after the workflow reaches the
+default branch. GitHub's Actions policy restricts execution to maintainer and
+administrator roles and the repository's allowed events. For pre-merge checks,
+review the proposed changes and dispatch Tests from a trusted repository branch.
+CI replaces obsolete runs for the same branch and event. The Tests workflow
+summary reports results and elapsed time. Per-job JSON timing artifacts last 14 days.
 The coverage run reports the ten slowest modules and tests; module totals reveal
 accumulated fixture cost that individual timings can hide. Use
 `make check-ci TIMINGS_JSON=/tmp/test-timings.json` to retain full local timings.

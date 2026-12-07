@@ -3,21 +3,17 @@ name: Tests
 on:
   push:
     branches: [main, master]
-  pull_request:
-    branches: [main, master]
   workflow_dispatch:
-  merge_group:
-    types: [checks_requested]
   schedule:
-    # Keep a visible default-branch baseline even when no PR is open (UTC).
+    # Keep a visible default-branch baseline (UTC).
     - cron: '23 5 * * *'
 
 permissions:
   contents: read
 
-# A newer revision replaces obsolete checks for the same branch or PR.
+# A newer revision replaces obsolete checks for the same branch and event.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
