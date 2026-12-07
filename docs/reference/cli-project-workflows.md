@@ -63,7 +63,8 @@ basaltw publish archive-complete DIRECTORY ZIP_FILENAME INTERNAL_BUILD_ID
 basaltw publish archive-transfer SOURCE_DIRECTORY DESTINATION_DIRECTORY [--group GROUP]
 basaltw publish submit EXPORT_DIRECTORY SMB_INBOX STREAM VERSION
 basaltw publish prepare PROJECT_ID
-basaltw publish prepare PROJECT_ID --tag TAG --asset ZIP_ASSET_NAME
+basaltw publish prepare PROJECT_ID --latest
+basaltw publish prepare PROJECT_ID --tag TAG [--asset ZIP_ASSET_NAME]
 basaltw publish upload ARTIFACT_ID [--wait [--timeout SECONDS]]
 basaltw publish cancel RUN_ID
 basaltw publish worker
@@ -81,7 +82,7 @@ basaltw publish beta-promote RELEASE_ID
 basaltw publish auth login|logout butler|steamcmd [--username ACCOUNT]
 ```
 
-Pass `prepare`'s `id` to `upload`. Use the returned `job.id` with `runs --id`
+Pass the prepared artifact ID to `upload`. Use the returned `job.id` with `runs --id`
 to read the run or with `cancel` to request cancellation. `job.state` describes
 the observed run outcome and `job.native_state` preserves the publisher's state.
 `--wait` observes completion for up to 600 seconds by default. Exit 124
@@ -95,11 +96,15 @@ submitted ZIP and exposes it under `RELEASES/STREAM` for publishing preparation.
 For manually managed ZIPs, run `archive-complete` after finishing the versioned ZIP
 to write `publishing-archive.json`. Run `archive-transfer` on the storage host to
 verify that ZIP, copy it into a local release directory, and advance the record.
-With `--group`, it grants that local group read access. Use `--github-repository OWNER/REPO` for release
-imports and add `--github-private` to use the VM's GitHub CLI login. Omit the
-repository argument if the game has no local checkout. `prepare --tag --asset` queues an
-import and returns a preparation ID. Check `status` for its resulting artifact
-or failure. The import leaves the artifact awaiting approval.
+With `--group`, it grants that local group read access. Use
+`--github-repository OWNER/REPO` for release imports,
+`--github-asset ZIP_ASSET_NAME` for a saved filename, and `--github-private`
+to use the VM's GitHub CLI login. Omit the repository argument if the game
+has no local checkout. `prepare --latest` imports the saved asset from the
+latest published, non-prerelease release. `prepare --tag TAG` imports a
+specific release and uses the saved filename unless `--asset` is supplied.
+Both commands return a preparation ID. Check `status` for the artifact or
+failure. The import leaves the artifact awaiting approval.
 
 `auth` requires a human non-root terminal and accepts no secret arguments.
 Provider dialogue uses stderr, and the final JSON result uses stdout.

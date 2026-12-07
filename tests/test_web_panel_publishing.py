@@ -300,6 +300,24 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('href="https://github.com/example/game/releases"', page)
         self.assertEqual(self.publisher.status()["runs"], [])
 
+    def test_saved_github_asset_enables_one_click_preparation(self):
+        csrf = self.state.csrf_token
+        handler = self.handler("/actions/publishing/project", {"csrf": csrf, "id": "web", "provider": "butler",
+            "target": "owner/game:web", "record": "build.json", "github_repository": "example/game", "github_asset": "web.zip"})
+        handler.do_POST()
+        self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        for label in ('name="latest" value="yes"', "Import latest GitHub release", "Import a specific tag"):
+            self.assertIn(label, page)
+        with patch.object(self.state.publishing, "start_worker") as start:
+            handler = self.handler("/actions/publishing/prepare", {"csrf": csrf, "project": "web", "latest": "yes"})
+            handler.do_POST()
+            self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+            start.assert_called_once_with(queue="preparation")
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("example/game / Latest release / web.zip", page)
+        self.assertEqual(self.publisher.status()["runs"], [])
+
     def test_history_checks_exact_itch_receipt_and_shows_pending_and_observed_status(self):
         artifact = self.publisher.prepare("game")
         run = self.publisher.upload(artifact["id"], principal="operator")

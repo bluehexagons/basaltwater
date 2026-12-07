@@ -200,7 +200,9 @@ class PublishingArchiveTests(unittest.TestCase):
 
     def test_cli_reports_missing_archive_completion_record(self):
         output = StringIO()
-        args = argparse.Namespace(publish_command="prepare", project="shared", tag="", asset="")
+        parser = argparse.ArgumentParser()
+        add_publishing_subparser(parser.add_subparsers())
+        args = parser.parse_args(["publish", "prepare", "shared"])
         with patch("lib.publishing_cli.Publishing", return_value=self.publisher), redirect_stdout(output):
             self.assertNotEqual(run_publishing_command(args), 0)
         self.assertIn("No completed shared ZIP was found", json.loads(output.getvalue())["error"])

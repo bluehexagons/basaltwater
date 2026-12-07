@@ -112,7 +112,7 @@ def _run_tone(run: dict) -> str:
 
 def _source_label(source: dict | None) -> str:
     if source and source["kind"] == "github":
-        return source["repository"] + " / " + source["tag"] + " / " + source["asset"]
+        return source["repository"] + " / " + (source["tag"] or "Latest release") + " / " + source["asset"]
     if source and source["kind"] == "archive":
         return source.get("archive") or "Shared build ZIP"
     return "Completed export"
@@ -263,6 +263,8 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
                    _input("record", "Completion record", project.get("record", ".basaltwater/publishing-complete.json"),
                           hint="For unpacked exports. Relative to the export directory or checkout."))
         github = (_input("github_repository", "GitHub repository", project.get("github_repository", ""), required=False, hint="Use owner/repo.") +
+                  _input("github_asset", "Default ZIP asset name", project.get("github_asset", ""), required=False,
+                         hint="Use the exact filename published with each release, such as game-web.zip.") +
                   _checkbox("github_private", "Use the VM’s GitHub login for this repository", checked=project.get("github_private", False)))
         return (_fieldset("Destination", destination) + _fieldset("Local or shared builds", exports) + _fieldset("GitHub releases", github) +
                 _input("repository", "Local project checkout", project.get("repository", ""), required=False,
@@ -295,8 +297,18 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
             content += form("prepare", _hidden("project", project["id"]), "Prepare completed build", fragment="build-preparations", style="primary") + '</div>'
         if repository:
             content += '<div><h4>GitHub release</h4><p><a href="https://github.com/' + _escape(repository) + '/releases">GitHub releases</a> · ' + _escape(repository) + '</p>'
-            content += form("prepare", _hidden("project", project["id"]) + _input("tag", "Release tag") +
-                            _input("asset", "ZIP asset name"), "Import GitHub release build", fragment="build-preparations", style="primary") + '</div>'
+            asset = project.get("github_asset", "")
+            tagged_import = form("prepare", _hidden("project", project["id"]) + _input("tag", "Release tag") +
+                                 _input("asset", "ZIP asset name", asset), "Import GitHub release build",
+                                 fragment="build-preparations", style="primary")
+            if asset:
+                content += '<p><code>' + _escape(asset) + '</code></p>'
+                content += form("prepare", _hidden("project", project["id"]) + _hidden("latest", "yes"),
+                                "Import latest GitHub release", fragment="build-preparations", style="primary")
+                content += _disclose("Import a specific tag", tagged_import)
+            else:
+                content += tagged_import
+            content += '</div>'
         if archive or folder or repository:
             content += '</div>'
         else:
@@ -620,8 +632,8 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
 FIELDS = {
     "steam-api": {"key"}, "beta-prepare": {"run", "branch"}, "beta-promote": {"release", "confirmation"}, "promote-itch": {"artifact", "destination"},
     "login": {"provider", "username"}, "login-input": {"id", "response"}, "login-cancel": {"id"}, "logout": {"provider", "confirmation"},
-    "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "archive_root", "github_repository", "github_private"},
-    "prepare": {"project", "tag", "asset"},
+    "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "archive_root", "github_repository", "github_asset", "github_private"},
+    "prepare": {"project", "tag", "asset", "latest"},
     "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
     "reconcile": {"run", "outcome", "receipt"}, "itch-status": {"run"}, "itch-allow-retry": {"run", "observed_at"},
     "release": {"run", "branch"}, "release-confirm": {"release", "build_id"},
@@ -668,11 +680,12 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
                              depot=values.get("depot", ""), username=values.get("username", ""), record=values["record"],
                              hidden=values.get("hidden") == "yes", build_root=values.get("build_root", ""),
                              archive_root=values.get("archive_root", ""), github_repository=values.get("github_repository", ""),
-                             github_private=values.get("github_private") == "yes")
+                             github_asset=values.get("github_asset", ""), github_private=values.get("github_private") == "yes")
     elif action == "prepare":
         from lib.publishing_preparation import queue_preparation
 
-        queue_preparation(manager, values["project"], tag=values.get("tag", ""), asset=values.get("asset", ""))
+        queue_preparation(manager, values["project"], tag=values.get("tag", ""), asset=values.get("asset", ""),
+                          latest=values.get("latest") == "yes")
         manager.start_worker(queue="preparation")
     elif action == "upload":
         manager.upload(values["artifact"], principal=principal)

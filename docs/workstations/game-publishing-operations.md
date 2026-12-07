@@ -109,19 +109,85 @@ shell hook, public version label, or public description is accepted.
 
 ### Import a GitHub release
 
-Save the GitHub `owner/repo` on the destination. For a private repository, select
-**Use the VM’s GitHub login** and save a repository-scoped GitHub token with
-read access to Contents under the panel's GitHub account settings. GitHub CLI
-must be installed to use that login.
+Save the GitHub `owner/repo` and the platform's stable ZIP filename on the
+destination. Public releases work without a login. For a private repository,
+select **Use the VM’s GitHub login for this repository** and save a
+repository-scoped GitHub token with read access to Contents under **Git & credentials**.
+Install GitHub CLI with `--gh`. To seed the token during provisioning, first
+save it on the controller:
 
-From the destination card, enter the exact published release tag and ZIP asset
-name, then select **Import GitHub release build**. The worker checks GitHub's
-asset size and SHA-256 before extracting the archive. The tag becomes the
-version and the asset identity is retained in history. Import supports
+```bash
+basaltw credentials set publisher-github --service github --destination 192.168.20.45
+basaltw credentials set builder-github --service github --destination 192.168.20.46
+```
+
+Add `--gh --git-access read --git-auth-credential publisher-github` to the
+publisher's setup command and use `builder-github` with those flags on the
+builder. Use separate tokens with access to the repositories each VM needs.
+See [GitHub access during setup](../agents/git-access.md#github).
+
+From the destination card, select **Import latest GitHub release** after a
+non-prerelease version is published. If that release lacks the exact saved
+filename, preparation reports the missing asset. Use **Import a specific tag**
+to select a published prerelease, an older tag, or a different asset. You can
+also use a specific tag on a destination without a saved filename.
+
+The worker checks GitHub's asset size and SHA-256 before extracting the archive.
+The resolved tag becomes the build version and the asset identity is retained
+in history. Import supports
 single-volume ZIPs up to 2 GiB with stored or deflated files. Preserve executable
 permissions when packaging Linux builds. The archive layout becomes the build
 layout, so put the game files at the desired distribution root. After the
 import succeeds, review and approve it under **Prepared builds**.
+
+### Connect to an optional Gogs mirror
+
+For the [three-VM setup](game-publishing.md#three-vms-with-shared-build-storage),
+save an initial admin password and add Gogs to the storage VM. You can include
+these flags in the initial setup or use `patch` on a running VM.
+
+```bash
+basaltw credentials set gitadmin --service gogs --destination 192.168.20.44
+basaltw patch 192.168.20.44 gitadmin \
+  --gogs :3000 /srv/release-data/gogs --ssl \
+  --gogs-source 192.168.20.12/32 --gogs-source 192.168.20.46/32
+```
+
+Open `https://192.168.20.44:3000/` from the allowed admin workstation. Trust
+the verified certificate as described in [Gogs installation](../services/gogs-install.md).
+In Gogs, start a migration with the GitHub HTTPS clone URL, select the local
+repository owner, and enable the mirror option. If the source is private,
+make the mirror private and give Gogs its own GitHub token scoped to read that
+repository. Gogs retains upstream credentials for future syncs. Create a Gogs
+account with read access for each VM that needs the mirror.
+
+On the controller, save the builder's Gogs password and configure HTTPS
+access. Verify and enroll the storage VM's SSH host key first if needed.
+
+```bash
+basaltw credentials set builder-git --service git --destination https://192.168.20.44:3000
+basaltw patch 192.168.20.46 builder --git-access read \
+  --git-credential https://192.168.20.44:3000 builder-git \
+  --git-ca-certificate https://192.168.20.44:3000 \
+    ssh://gitadmin@192.168.20.44/etc/nginx/ssl/192.168.20.44.crt
+```
+
+Those client flags also work during initial setup. In the builder's checkout,
+add Gogs as a named remote and fetch its branches when you need the local copy.
+Replace the owner and repository with the ones you configured in Gogs.
+
+```bash
+git remote add --no-tags gogs https://192.168.20.44:3000/team/example-game.git
+git fetch gogs
+```
+
+Use GitHub for release tags and ZIPs. A Git mirror can lag GitHub and does not
+copy GitHub release assets or establish a Git LFS mirror. For projects that
+already store LFS assets on Gogs, use the same origin-scoped trust and login
+on any VM that checks them out. The publisher needs Gogs access only if it has
+a local checkout that reads Git or LFS from Gogs. In that case, include the
+publisher in the storage VM's `--gogs-source` list and apply the client flags
+with its own Gogs account. See [self-hosted Git and LFS](../agents/git-access.md#self-hosted-https-and-git-lfs).
 
 ### Import a shared build ZIP
 
@@ -212,7 +278,7 @@ basaltw patch 192.168.20.47 publisher \
 basaltw patch 192.168.20.48 builder --publishing-client
 ```
 
-For three VMs, patch the Samba/Git VM as the storage host and use the
+For three VMs, patch the Samba VM as the storage host and use the
 `smb_builds_read` group in place of `publisher` for read access.
 The publisher can keep using its current destination settings for older builds.
 Set **Shared ZIP directory** to the new stream directory when you switch to `submit`.

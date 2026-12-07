@@ -42,6 +42,7 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     sources.add_argument("--build-root", default="", help="Completed export directory or mounted builder share")
     sources.add_argument("--archive-root", default="", help="Directory with completed ZIPs and publishing-archive.json")
     command.add_argument("--github-repository", default="", help="GitHub OWNER/REPO used for release ZIP imports")
+    command.add_argument("--github-asset", default="", help="Default ZIP filename from a GitHub release")
     command.add_argument("--github-private", action="store_true", help="Use the VM account's GitHub CLI credentials")
     command = commands.add_parser("complete", help="Atomically declare a completed build")
     command.add_argument("repository")
@@ -68,8 +69,10 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("--mount", required=True, help="Expected data disk mount, or / for root storage")
     command = commands.add_parser("prepare")
     command.add_argument("project")
-    command.add_argument("--tag", default="", help="Queue an import of a specific GitHub release tag")
-    command.add_argument("--asset", default="", help="Exact ZIP asset name for --tag")
+    releases = command.add_mutually_exclusive_group()
+    releases.add_argument("--tag", default="", help="Queue an import of a specific GitHub release tag")
+    releases.add_argument("--latest", action="store_true", help="Queue the latest GitHub release using the saved ZIP filename")
+    command.add_argument("--asset", default="", help="Override the saved ZIP filename for --tag")
     command = commands.add_parser("upload")
     command.add_argument("artifact")
     command.add_argument("--wait", action="store_true")
@@ -147,7 +150,8 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             result = publisher.save_project(args.id, args.repository, args.provider, args.target,
                                             depot=args.depot, username=args.username, record=args.record, hidden=args.hidden,
                                             build_root=args.build_root, github_repository=args.github_repository,
-                                            github_private=args.github_private, archive_root=args.archive_root)
+                                            github_private=args.github_private, github_asset=args.github_asset,
+                                            archive_root=args.archive_root)
         elif name == "complete":
             result = complete_record(args.repository, args.path, args.build_id, args.record)
         elif name == "archive-complete":
@@ -166,10 +170,10 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             stage = "receive"
             result = {"received": receive_inbox(args.incoming, args.releases, args.group, expected_mount=args.mount)}
         elif name == "prepare":
-            if args.tag or args.asset:
+            if args.tag or args.asset or args.latest:
                 from lib.publishing_preparation import queue_preparation
 
-                preparation = queue_preparation(publisher, args.project, tag=args.tag, asset=args.asset)
+                preparation = queue_preparation(publisher, args.project, tag=args.tag, asset=args.asset, latest=args.latest)
                 stage = "start_worker"
                 publisher.start_worker(queue="preparation")
                 result = {"preparation": preparation}

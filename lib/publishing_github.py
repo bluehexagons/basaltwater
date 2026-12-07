@@ -19,7 +19,7 @@ import zlib
 from lib.atomic_io import parse_json
 from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, relative_path, validate_artifact_name
 from lib.publishing_store import safe_text
-from lib.release_management import validate_release_sha256_digest
+from lib.release_management import validate_release_sha256_digest, validate_release_tag
 from lib.validation import validate_github_token
 
 MAX_ARCHIVE_BYTES = 2 * 1024 ** 3
@@ -75,6 +75,8 @@ def _response(path: str, accept: str, token: str, *, download: bool = False):
             if download and response.status in {301, 302, 303, 307, 308}:
                 url = response.getheader("Location", "")
                 continue
+            if response.status == 404 and path.endswith("/releases/latest"):
+                raise ReleaseImportError("No latest published release is available. Check repository access or select a specific tag.")
             if response.status != 200:
                 raise ReleaseImportError("GitHub could not serve this release asset. Check the tag, asset and repository access.")
             yield response
@@ -87,14 +89,20 @@ def _response(path: str, accept: str, token: str, *, download: bool = False):
 def download_release(home: Path, repository: str, tag: str, name: str, output: Path, *, private: bool) -> dict:
     token = _github_token(home) if private else ""
     endpoint = "/repos/" + repository + "/releases"
-    with _response(endpoint + "/tags/" + quote(tag, safe=""), "application/vnd.github+json", token) as response:
+    selector = "/tags/" + quote(tag, safe="") if tag else "/latest"
+    with _response(endpoint + selector, "application/vnd.github+json", token) as response:
         data = response.read(MAX_METADATA_BYTES + 1)
     if len(data) > MAX_METADATA_BYTES:
         raise ReleaseImportError("GitHub release metadata exceeds the size limit.")
     release = parse_json(data)
-    if (not isinstance(release, dict) or release.get("tag_name") != tag or release.get("draft") is not False
+    if (not isinstance(release, dict) or release.get("draft") is not False
+            or (release.get("tag_name") != tag if tag else release.get("prerelease") is not False)
             or not isinstance(release.get("assets"), list)):
         raise ReleaseImportError("Choose an asset from a published GitHub release.")
+    try:
+        published_tag = validate_release_tag(release.get("tag_name"))
+    except ValueError:
+        raise ReleaseImportError("The GitHub release tag is unsupported. Select another release.") from None
     matches = [item for item in release["assets"] if isinstance(item, dict) and item.get("name") == name]
     if len(matches) != 1 or matches[0].get("state") != "uploaded":
         raise ReleaseImportError("The named ZIP asset was not found in this release.")
@@ -118,7 +126,7 @@ def download_release(home: Path, repository: str, tag: str, name: str, output: P
             sha.update(chunk)
     if count != size or sha.hexdigest() != expected:
         raise ReleaseImportError("The downloaded GitHub asset did not match its declared size and SHA-256.")
-    return {"kind": "github", "repository": repository, "tag": tag, "asset": name, "asset_id": asset_id, "sha256": expected}
+    return {"kind": "github", "repository": repository, "tag": published_tag, "asset": name, "asset_id": asset_id, "sha256": expected}
 
 
 def extract_zip(archive: Path, destination: Path) -> None:

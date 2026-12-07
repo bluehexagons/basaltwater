@@ -18,7 +18,7 @@ import urllib.parse
 from lib.project_manifest import load_manifest
 from lib.publishing_archive import ArchivePending, archive_backed, archive_directory, load_archive, unpack_archive
 from lib.publishing_artifacts import checked_directory, load_completion, relative_path, scan, snapshot
-from lib.publishing_github import ReleaseImportError
+from lib.publishing_github import ReleaseImportError, asset_name
 from lib.publishing_languages import language_tag, parse_publishing
 from lib.publishing_store import PublishingStore, digest, file_lock, identifier, now, private_directory, private_file, safe_text
 from lib.validation import validate_github_runner_repository
@@ -102,7 +102,7 @@ class Publishing:
     def save_project(self, project_id: str, repository: str, service: str, destination: str,
                      *, depot: str = "", username: str = "", record: str = ".basaltwater/publishing-complete.json",
                      hidden: bool = False, build_root: str = "", github_repository: str = "",
-                     github_private: bool = False, archive_root: str = "") -> dict:
+                     github_private: bool = False, github_asset: str = "", archive_root: str = "") -> dict:
         service = provider(service)
         project = {"id": identifier(project_id), "repository": str(checked_directory(repository)) if repository else "",
                    "provider": service, "target": target(destination, service), "record": relative_path(record)}
@@ -114,8 +114,12 @@ class Publishing:
             project["archive_root"] = archive_directory(archive_root)
         if github_repository:
             project["github_repository"] = validate_github_runner_repository(github_repository)
+            if github_asset:
+                project["github_asset"] = asset_name(github_asset)
             if github_private:
                 project["github_private"] = True
+        elif github_asset:
+            raise ValueError("Configure a GitHub repository before saving a release asset")
         if not (repository or build_root or github_repository or archive_root):
             raise ValueError("Configure a completed export, a shared ZIP directory or a GitHub repository")
         if service == "steamcmd":

@@ -16,16 +16,24 @@ from lib.publishing_store import digest, file_lock, identifier, now, private_dir
 from lib.release_management import validate_release_tag
 
 
-def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "", asset: str = "") -> dict:
+def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "", asset: str = "",
+                      latest: bool = False) -> dict:
     with publishing.store.transaction() as db:
         project = publishing.store.get(db, "projects", project_id)
         revision = project_revision(project)
         source = {"kind": "directory"}
-        if tag or asset:
+        if latest or tag or asset:
             if not project.get("github_repository"):
                 raise ValueError("Configure a GitHub repository first")
+            if latest and (tag or asset):
+                raise ValueError("Use the saved ZIP asset for the latest release, or specify a release tag")
+            if not latest and not tag:
+                raise ValueError("Specify the release tag or select the latest release")
+            name = asset or project.get("github_asset")
+            if not name:
+                raise ValueError("Select a ZIP asset or save its name in the destination")
             source = {"kind": "github", "repository": project["github_repository"],
-                      "tag": validate_release_tag(tag), "asset": asset_name(asset)}
+                      "tag": "" if latest else validate_release_tag(tag), "asset": asset_name(name)}
         elif project.get("archive_root"):
             source = {"kind": "archive"}
         elif not (project.get("build_root") or project["repository"]):
@@ -64,6 +72,8 @@ def recover_preparations(publishing: Publishing) -> None:
                 shutil.rmtree(staging)
             if db.execute("SELECT 1 FROM records WHERE kind='artifacts' AND id=?", (request["id"],)).fetchone():
                 request.update(state="prepared", artifact=request["id"], message="Ready for build review.")
+                if request["source"]["kind"] == "github":
+                    request["source"] = publishing.store.get(db, "artifacts", request["id"])["source"]
             else:
                 if destination.exists():
                     shutil.rmtree(destination)
@@ -111,7 +121,7 @@ def _import_github(publishing: Publishing, project: dict, request: dict) -> dict
             shutil.rmtree(destination)
             raise
         artifact = {"id": request["id"], "project": project["id"], "project_revision": request["project_revision"],
-                    "source": metadata, "build_id": source["tag"], "snapshot": str(destination),
+                    "source": metadata, "build_id": metadata["tag"], "snapshot": str(destination),
                     "entries": entries, "digest": digest(entries), "created": now()}
         return publishing._save_prepared(project, artifact)
     finally:
@@ -136,6 +146,8 @@ def work_preparation(publishing: Publishing) -> bool:
         else:
             artifact = publishing.prepare(request["project"], request=request)
         request.update(state="prepared", artifact=artifact["id"], message="Ready for build review.")
+        if request["source"]["kind"] == "github":
+            request["source"] = artifact["source"]
     except ReleaseImportError as exc:
         request.update(state="failed", message=str(exc))
     except (OSError, ValueError, RuntimeError, http.client.HTTPException, zipfile.BadZipFile, NotImplementedError):

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+import argparse
+from contextlib import contextmanager, redirect_stdout
 import hashlib
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import shutil
@@ -16,9 +17,10 @@ from unittest.mock import patch
 import zipfile
 
 from lib.publishing_artifacts import complete_record
+from lib.publishing_cli import add_publishing_subparser, run_publishing_command
 from lib.publishing_github import ReleaseImportError, _response, extract_zip
 from lib.publishing_itch import channel_observation, queue_check
-from lib.publishing_preparation import queue_preparation
+from lib.publishing_preparation import _import_github, queue_preparation
 from lib.publishing_store import file_lock, private_directory
 from lib.publishing_worker import receipt, work
 from tests import test_publishing as fixtures
@@ -31,12 +33,12 @@ class PreparationTests(unittest.TestCase):
         fixtures.PublishingTests.setUp(self)
         self.enterContext(patch("lib.publishing_worker.os.geteuid", return_value=1000))
 
-    def setup_github(self, *, private=False):
+    def setup_github(self, *, private=False, asset=""):
         self.publisher.save_project("remote", "", "butler", "owner/game:test",
-                                    github_repository="example/game", github_private=private)
+                                    github_repository="example/game", github_asset=asset, github_private=private)
 
-    def mock_release(self, payload, *, uploaded_digest=None):
-        release = {"tag_name": "v1.2.3", "draft": False, "assets": [
+    def mock_release(self, payload, *, uploaded_digest=None, prerelease=False):
+        release = {"tag_name": "v1.2.3", "draft": False, "prerelease": prerelease, "assets": [
             {"name": "game.zip", "state": "uploaded", "id": 42, "size": len(payload),
              "digest": uploaded_digest or "sha256:" + hashlib.sha256(payload).hexdigest()}]}
         calls = []
@@ -76,7 +78,7 @@ class PreparationTests(unittest.TestCase):
         executable.external_attr = (stat.S_IFREG | 0o755) << 16
         with zipfile.ZipFile(payload, "w") as archive:
             archive.writestr(executable, "game files")
-        calls, response = self.mock_release(payload.getvalue())
+        calls, response = self.mock_release(payload.getvalue(), prerelease=True)
         with response, patch("lib.publishing_github._github_token", return_value="fixture-token"):
             for _ in range(2):
                 queue_preparation(self.publisher, "remote", tag="v1.2.3", asset="game.zip")
@@ -91,6 +93,82 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(Path(artifact["snapshot"], "game").stat().st_mode & 0o777, 0o700)
         self.assertEqual(prepared["runs"], [])
         self.assertNotIn("fixture-token", str(prepared))
+
+    def test_latest_release_resolves_the_saved_asset_and_records_the_actual_tag(self):
+        self.setup_github(asset="game.zip")
+        payload = BytesIO()
+        with zipfile.ZipFile(payload, "w") as archive:
+            archive.writestr("index.html", "Packaged game")
+        calls, response = self.mock_release(payload.getvalue())
+        with response, patch("lib.publishing_github._github_token") as credentials:
+            request = queue_preparation(self.publisher, "remote", latest=True)
+            self.assertEqual(queue_preparation(self.publisher, "remote", latest=True), request)
+            work(self.publisher, queue="preparation")
+        credentials.assert_not_called()
+        self.assertEqual([path for path, _, _ in calls], [
+            "/repos/example/game/releases/latest", "/repos/example/game/releases/assets/42"])
+        status = self.publisher.status()
+        artifact, = status["artifacts"]
+        preparation, = status["preparations"]
+        self.assertEqual((preparation["state"], preparation["artifact"]), ("prepared", artifact["id"]))
+        self.assertEqual(preparation["source"], artifact["source"])
+        self.assertEqual(artifact["source"]["tag"], "v1.2.3")
+        self.assertEqual(artifact["build_id"], "v1.2.3")
+        self.assertEqual(status["runs"], [])
+
+    def test_latest_release_recovery_restores_the_exact_source_after_commit(self):
+        self.setup_github(asset="game.zip")
+        payload = BytesIO()
+        with zipfile.ZipFile(payload, "w") as archive:
+            archive.writestr("index.html", "Packaged game")
+        request = queue_preparation(self.publisher, "remote", latest=True)
+        with self.publisher.store.transaction() as db:
+            project = self.publisher.store.get(db, "projects", "remote")
+            request["state"] = "running"
+            self.publisher.store.put(db, "preparations", request)
+        _, response = self.mock_release(payload.getvalue())
+        with response:
+            artifact = _import_github(self.publisher, project, request)
+        work(self.publisher, queue="preparation")
+        preparation, = self.publisher.status()["preparations"]
+        self.assertEqual((preparation["state"], preparation["source"]), ("prepared", artifact["source"]))
+
+    def test_latest_requires_a_saved_asset_and_never_falls_back(self):
+        self.setup_github()
+        with self.assertRaisesRegex(ValueError, "save its name"):
+            queue_preparation(self.publisher, "remote", latest=True)
+        self.setup_github(asset="other.zip")
+        with self.assertRaisesRegex(ValueError, "saved ZIP asset"):
+            queue_preparation(self.publisher, "remote", latest=True, asset="game.zip")
+        calls, response = self.mock_release(b"unused")
+        with response:
+            queue_preparation(self.publisher, "remote", latest=True)
+            work(self.publisher, queue="preparation")
+        self.assertEqual([path for path, _, _ in calls], ["/repos/example/game/releases/latest"])
+        status = self.publisher.status()
+        self.assertIn("named ZIP asset was not found", status["preparations"][0]["message"])
+        self.assertEqual(status["artifacts"], [])
+
+    def test_latest_cli_prepares_only_and_rejects_a_prerelease_response(self):
+        self.setup_github(asset="game.zip")
+        parser = argparse.ArgumentParser()
+        add_publishing_subparser(parser.add_subparsers())
+        args = parser.parse_args(["publish", "prepare", "remote", "--latest"])
+        output = StringIO()
+        with patch("lib.publishing_cli.Publishing", return_value=self.publisher), \
+                patch.object(self.publisher, "start_worker") as start, redirect_stdout(output):
+            self.assertEqual(run_publishing_command(args), 0)
+        start.assert_called_once_with(queue="preparation")
+        request, = self.publisher.status()["preparations"]
+        self.assertEqual(json.loads(output.getvalue())["preparation"]["id"], request["id"])
+        calls, response = self.mock_release(b"unused", prerelease=True)
+        with response:
+            work(self.publisher, queue="preparation")
+        self.assertEqual([path for path, _, _ in calls], ["/repos/example/game/releases/latest"])
+        status = self.publisher.status()
+        self.assertEqual(status["preparations"][0]["state"], "failed")
+        self.assertEqual(status["artifacts"], [])
+        self.assertEqual(status["runs"], [])
 
     def test_bad_archive_digest_does_not_retain_or_queue_a_build(self):
         self.setup_github()

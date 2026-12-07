@@ -3,7 +3,8 @@
 Use **Publishing** in the Basaltwater HTTPS panel to sign in to itch.io and
 Steam, prepare builds, approve uploads, and track provider BuildIDs. Use one VM
 for development and publishing, two VMs to build and publish separately, or
-three VMs to give Git and shared storage their own host.
+three VMs to give shared storage its own host. GitHub can supply both the
+builder's source checkout and the publisher's release ZIPs.
 
 ## Install and authenticate
 
@@ -136,9 +137,9 @@ if a submission does not appear.
 
 | VM | Example address | Storage and role |
 | --- | --- | --- |
-| Samba/Git | `192.168.20.44` | 32 GiB SSD for Debian and 256 GiB HDD for Gogs repositories, Git LFS, and build ZIPs |
-| Publisher | `192.168.20.45` | 32 GiB SSD for the panel, credentials, ledger, and temporary uploads. Reads completed ZIPs from Samba. |
-| Builder | `192.168.20.46` | 64 GiB SSD for the checkout, SDKs, and exports. Clones from Gogs and writes finished ZIPs to a Samba inbox. |
+| Storage | `192.168.20.44` | 32 GiB SSD for Debian and 256 GiB HDD for build ZIPs and optional Gogs data |
+| Publisher | `192.168.20.45` | 32 GiB SSD for the panel, credentials, ledger, imported GitHub builds, and temporary uploads. Reads builder ZIPs from Samba. |
+| Builder | `192.168.20.46` | 64 GiB SSD for the checkout, SDKs, and exports. Clones from GitHub and writes finished ZIPs to a Samba inbox. |
 
 The builder and publisher have distinct Samba accounts. Use two directories on
 the HDD so Basaltwater can manage each share's permissions independently. A
@@ -150,13 +151,12 @@ On a constrained Proxmox node, check memory for all running guests before
 provisioning. The commands below reserve 7.5 GiB between them. Size the build VM
 for the actual export and allow for [Proxmox memory admission](../reference/cli-proxmox-setup.md#proxmox-provisioning-flags).
 
-#### 1. Samba/Git VM
+#### 1. Storage VM
 
-Save the Gogs login and both Samba passwords in the controller's credential
-store. Enter each password interactively.
+Save both Samba passwords in the controller's credential store. Enter each
+password interactively.
 
 ```bash
-basaltw credentials set gitadmin --service gogs --destination 192.168.20.44
 basaltw credentials set build-writer --service samba --destination 192.168.20.44
 basaltw credentials set release-reader --service samba --destination 192.168.20.44
 
@@ -169,27 +169,18 @@ basaltw setup server_lite 192.168.20.44/24 gitadmin \
   --storage release-data bulk-lvm 256G \
   --storage-mount release-data /srv/release-data ext4 empty \
   --ssh-access-source 192.168.20.10/32 --ssh-access-source 192.168.20.12/32 \
-  --ssh-access-source 192.168.20.46/32 \
-  --gogs :3000 /srv/release-data/gogs --ssl \
-  --gogs-source 192.168.20.12/32 --gogs-source 192.168.20.46/32 \
   --samba --samba-source 192.168.20.45/32 --samba-source 192.168.20.46/32 \
   --share write incoming /srv/release-data/incoming build-writer \
   --share read builds /srv/release-data/builds release-reader \
   --publishing-inbox /srv/release-data/incoming /srv/release-data/builds smb_builds_read
 ```
 
-Trust the Gogs certificate on clients that use HTTPS and open
-`https://192.168.20.44:3000/` as `gitadmin`. Create or import the game's
-repository, then grant the builder account read access. Add its SSH public key
-in Gogs before cloning over SSH. Git LFS uses HTTPS and needs certificate trust
-on the builder. See [Install and access Gogs](../services/gogs-install.md).
-
 #### 2. Publishing VM
 
 Save the same `release-reader` password under the client share destination.
 This VM uses 1.5 GiB RAM and 2 GiB local swap as a starting point. Increase the
-SSD size if the largest ZIP, its unpacked files, and SteamCMD's working files
-can fill it during overlapping preparation and uploads.
+SSD size for retained GitHub imports, plus the largest ZIP, its unpacked files,
+and SteamCMD's working files during overlapping preparation and uploads.
 
 ```bash
 basaltw credentials set release-reader --service smb --destination //192.168.20.44/builds_read
@@ -206,6 +197,11 @@ basaltw setup server_lite 192.168.20.45/24 publisher \
   --publishing-tool butler --publishing-tool steamcmd \
   --web-panel --ssl --web-panel-password
 ```
+
+For public GitHub releases, configure the repository and ZIP name in the
+panel after setup. For private releases, add `--gh` and save the publisher's
+GitHub token in **Git & credentials**, or [seed it during setup](game-publishing-operations.md#import-a-github-release).
+Release imports use GitHub directly and work without a checkout on this VM.
 
 #### 3. Build VM
 
@@ -225,17 +221,26 @@ basaltw setup server_dev 192.168.20.46/24 builder \
   --storage root local-lvm 64G --disk-ssd root \
   --ssh-access-source 192.168.20.10/32 --ssh-access-source 192.168.20.12/32 \
   --mount-smb /mnt/build-exports 192.168.20.44 build-writer incoming_write / \
-  --publishing-client --godot --git-lfs
+  --publishing-client --godot --git-lfs --git-access read \
+  --repo https://github.com/example-team/example-game.git
 ```
 
-As `builder`, clone the game from Gogs, for example
-`git clone git@192.168.20.44:team/example-game.git`, and run the project's build
-locally. Add the same `basaltw publish submit` step to the build recipe. The
-Samba/Git VM files completed submissions into the publisher's read-only share.
+Setup clones the game into `~/repos/example-game` for `builder`. For a private
+repository, save a builder-specific [GitHub credential](../agents/git-access.md#github)
+and add `--gh --git-auth-credential NAME`. As `builder`, run `git fetch origin
+--tags` in the checkout when preparing a new release, then build the intended
+tag or commit. Use the game's normal build recipe and add `basaltw publish
+submit` as its final step. The storage VM files completed submissions into
+the publisher's read-only share.
 Set **Shared ZIP directory** to `/mnt/publishing-inbox/example-game-web` in the
 panel, then schedule automatic preparation or choose **Prepare latest shared ZIP**.
-For Git LFS repositories, you can configure the builder's Gogs certificate and
-HTTPS login during setup using [self-hosted Git and LFS](../agents/git-access.md#self-hosted-https-and-git-lfs).
+
+#### Optional Gogs mirror
+
+Add Gogs to the storage VM if you want a local copy of the Git repository or
+use Gogs for Git LFS. Basaltwater can provision Gogs and configure HTTPS trust
+and credentials on the VMs that use it. Keep GitHub as the builder's `origin`
+and the publisher's release source. See [optional Gogs setup](game-publishing-operations.md#connect-to-an-optional-gogs-mirror).
 
 ### Sign in to the panel and storefronts
 
@@ -259,6 +264,11 @@ Enter `owner/game:channel` for itch.io, or the AppID, DepotID and build account
 for Steam. Use a test destination for the first upload. Each Steam destination
 uploads one depot. See [multi-depot considerations](game-publishing-operations.md#configure-a-project-and-completed-builds)
 if your releases require several depots in one build.
+
+For a new itch.io web channel, after the first upload set the game type to
+**HTML** and mark the uploaded channel as playable in the browser on itch.io's
+**Edit game** page. Reuse that channel for future web builds. See the
+[Butler manual](https://itch.io/docs/butler/pushing.html#html-playable-in-browser-games).
 
 ### Import a completed local or builder export
 
@@ -287,11 +297,14 @@ versioned ZIPs on the share for later approval and retries. See the
 
 ### Import a GitHub release
 
-Save the `owner/repo` in the destination settings. Enter the published tag and
-exact ZIP asset name, then select **Import GitHub release build**. For a private
-repository, include `--gh` in the publishing VM setup, save GitHub access under
-**Git & credentials**, and enable **Use the VM’s GitHub login for this repository**
-on the destination. See the [GitHub import requirements](game-publishing-operations.md#import-a-github-release).
+Save the `owner/repo` and **Default ZIP asset name** in the destination settings.
+Select **Import latest GitHub release** to prepare that asset from GitHub's
+latest published, non-prerelease version. Use **Import a specific tag** for
+older releases, prereleases, or a different asset filename. For a private
+repository, install `--gh`, save GitHub access under **Git & credentials** or
+during setup, and enable **Use the VM’s GitHub login for this repository**.
+Review the resulting version under **Prepared builds** before approving the
+upload. See the [GitHub import requirements](game-publishing-operations.md#import-a-github-release).
 
 <a id="unattended-uploads-and-promotion"></a>
 
