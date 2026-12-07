@@ -142,12 +142,12 @@ class PublishingStore:
                     if kind == "runs":
                         state += " OR json_extract(document,'$.itch_check.state') IN ('queued', 'running')"
                     priority = "CASE WHEN " + state + " THEN 0 ELSE 1 END,"
-                for row in db.execute("SELECT document FROM records WHERE kind=? ORDER BY " + priority + " rowid DESC LIMIT 200", (kind, *states)):
+                document = ("json_set(json_remove(document, '$.entries'), '$.file_count', json_array_length(document, '$.entries'))"
+                            if kind == "artifacts" else "document")
+                for row in db.execute(f"SELECT {document} FROM records WHERE kind=? ORDER BY " + priority + " rowid DESC LIMIT 200", (kind, *states)):
                     value = json.loads(row[0])
-                    if kind == "artifacts":
-                        value["file_count"] = len(value.pop("entries"))
-                        if "bundled_text" in value:
-                            value["bundled_text"] = list(value["bundled_text"])
+                    if kind == "artifacts" and "bundled_text" in value:
+                        value["bundled_text"] = list(value["bundled_text"])
                     records.append(value)
                 result[kind] = records
             # Retained builds still need their attached reviews after those

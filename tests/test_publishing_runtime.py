@@ -253,6 +253,7 @@ class PublishingRuntimeTests(unittest.TestCase):
                 session = {"id": provider, "provider": provider, "username": "publisher", "process": process,
                            "master": master, "state": "running"}
                 lease = MagicMock()
+                lease.__exit__.side_effect = lambda *_: self.assertEqual(session["state"], "running")
                 with self.subTest(provider=provider, present=present), \
                         patch.object(auth, "_kill"), patch("lib.publishing_auth.selectors.DefaultSelector"):
                     auth._run(session, lease)
@@ -264,6 +265,17 @@ class PublishingRuntimeTests(unittest.TestCase):
                 lease.__exit__.assert_called_once()
                 with self.assertRaises(OSError):
                     os.fstat(master)
+
+    def test_stale_page_cannot_send_a_password_to_the_next_steam_prompt(self):
+        auth = PublishingAuth(self.publisher)
+        auth._sessions = {"fixture": {"id": "fixture", "state": "running", "challenge": "guard", "master": 123}}
+        with patch("lib.publishing_auth.os.write") as write:
+            with self.assertRaisesRegex(ValueError, "not waiting for this input"):
+                auth.respond("fixture", "password", "synthetic password")
+            write.assert_not_called()
+            auth.respond("fixture", "guard", "CODE")
+            write.assert_called_once_with(123, b"CODE\n")
+        self.assertEqual(auth.views()[0]["challenge"], "waiting")
 
     def test_background_polling_does_not_release_lease_while_exiting(self):
         tasks = AgentTasks(str(self.home))

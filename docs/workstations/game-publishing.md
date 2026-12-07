@@ -315,9 +315,11 @@ and panel password, then go to **Publishing → Accounts**.
   carries the account’s API permissions. **Authorize Butler in the browser**
   is also available if you prefer the publishing-scoped Butler credential.
 - **Steam**. Enter the build account's sign-in name, then complete the password
-  and Steam Guard prompts. Use **Refresh sign-in status** to get the next prompt.
+  and Steam Guard prompts as they appear.
 
-The panel saves sessions on that VM. See [account recovery](game-publishing-operations.md#tool-installation-and-account-recovery)
+Steam and Butler sign-in prompts and results update automatically. Keep the
+panel tab open while you authorize Butler on itch.io. The panel saves sessions
+on that VM. See [account recovery](game-publishing-operations.md#tool-installation-and-account-recovery)
 for terminal sign-in and session removal.
 
 ## Configure a project and completed builds
@@ -398,6 +400,9 @@ see the [GitHub import requirements](game-publishing-operations.md#import-a-gith
    Steam publisher API key under **Accounts** to enable this workflow. Use
    **Steamworks Builds & Betas** for the default branch or a rollback, then record
    the live BuildID in the panel.
+
+Preparation, upload, beta promotion, and requested itch.io checks update
+automatically while the panel is open.
 
 See [schedule behavior, channel promotion, and recovery](game-publishing-operations.md#preparation-schedules-and-manual-publishing).
 

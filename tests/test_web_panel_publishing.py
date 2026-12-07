@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from email.message import Message
 import hashlib
 from io import BytesIO
 import json
@@ -49,7 +50,10 @@ class PublishingPanelTests(unittest.TestCase):
         handler.path = action
         body = urllib.parse.urlencode(values or {}, doseq=True).encode()
         handler.rfile = BytesIO(body)
-        handler.headers = {"Content-Length": str(len(body)), "X-Forwarded-Proto": proto}
+        handler.headers = Message()
+        handler.headers["Content-Length"] = str(len(body))
+        handler.headers["X-Forwarded-Proto"] = proto
+        handler.headers["X-Basaltwater-User"] = "operator"
         handler._send = Mock()
         handler._send_json = Mock()
         handler.send_response = Mock()
@@ -68,6 +72,67 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('href="/publishing" aria-current="page"', page)
         self.assertIn('name="key" type="password" value=""', page)
         self.state.publishing_auth.begin.assert_not_called()
+
+    def test_account_status_is_https_only_and_does_not_read_builds(self):
+        session = {"provider": "butler", "state": "running", "id": "fixture-session", "challenge": "redirect",
+                   "message": "Authorize Butler.", "link": "https://itch.io/user/oauth?client_id=butler"}
+        self.state.publishing_auth.views = Mock(return_value=[session])
+        with patch.object(self.state.publishing.store, "snapshot", side_effect=AssertionError("loaded builds")), \
+                patch("subprocess.Popen", side_effect=AssertionError("GET process")), \
+                patch("http.client.HTTPSConnection", side_effect=AssertionError("GET network")):
+            handler = self.handler(view.ACCOUNT_STATUS_PATH)
+            handler.do_GET()
+        status, fragment, _ = handler._send.call_args.args
+        self.assertEqual(status, panel.HTTPStatus.OK)
+        self.assertIn('data-state="running"', fragment)
+        self.assertIn('name="challenge" value="redirect"', fragment)
+        self.assertIn(session["link"], fragment)
+        self.assertNotIn('id="builds"', fragment)
+        self.assertNotIn('id="writing"', fragment)
+        self.state.publishing_auth.views.reset_mock()
+        for proto, identity, query, status in (
+            ("http", "operator", "", 403), ("https", "", "", 403), ("https", "other", "", 403),
+            ("https", "operator", "?extra=1", 400),
+        ):
+            handler = self.handler(view.ACCOUNT_STATUS_PATH + query, proto=proto)
+            handler.headers.replace_header("X-Basaltwater-User", identity)
+            handler.do_GET()
+            self.assertEqual(handler._send.call_args.args[0], status)
+            self.assertNotIn(session["link"], handler._send.call_args.args[1])
+        with patch.object(self.state, "features", return_value=PanelFeatures()):
+            handler = self.handler(view.ACCOUNT_STATUS_PATH)
+            handler.do_GET()
+            self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.NOT_FOUND)
+        handler = self.handler("/publishing", proto="http")
+        handler.do_GET()
+        self.assertIn("Read-only access", handler._send.call_args.args[1])
+        self.assertNotIn(session["link"], handler._send.call_args.args[1])
+        self.state.publishing_auth.views.assert_not_called()
+
+    def test_workflow_status_shows_the_final_prepared_build_without_account_data(self):
+        from lib.publishing_preparation import queue_preparation
+
+        request = queue_preparation(self.publisher, "game")
+        self.state.publishing_auth.views = Mock(side_effect=AssertionError("loaded interactive sessions"))
+        for expected in ("true", "false"):
+            handler = self.handler(view.WORKFLOW_STATUS_PATH)
+            handler.do_GET()
+            status, fragment, _ = handler._send.call_args.args
+            self.assertEqual(status, panel.HTTPStatus.OK)
+            self.assertIn(f'data-active="{expected}"', fragment)
+            self.assertNotIn('id="accounts"', fragment)
+            self.assertNotIn('id="writing"', fragment)
+            if expected == "true":
+                self.assertIn("Build preparations in progress", fragment)
+                work_preparations(self.publisher)
+            else:
+                with self.publisher.store.transaction() as db:
+                    artifact = self.publisher.store.get(db, "preparations", request["id"])["artifact"]
+                prepared, = self.publisher.status()["artifacts"]
+                self.assertEqual(prepared["file_count"], 1)
+                self.assertNotIn("entries", prepared)
+                self.assertIn(f'href="#build-{artifact}">Review prepared build', fragment)
+                self.assertIn("Approve upload", fragment)
 
     def test_shared_zip_can_be_configured_prepared_and_reviewed_in_panel(self):
         share = self.home / "build-share"

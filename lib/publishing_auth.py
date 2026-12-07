@@ -122,7 +122,7 @@ def login_view(output: str, service: str) -> dict:
         match = re.search(r"https://itch\.io/user/oauth\?[^\s\"<>]+(?=\s)", output)
         if match:
             return {"challenge": "redirect", "link": match[0], "message": "Authorize Butler in the itch.io tab, then return here."}
-        return {"challenge": "waiting", "message": "Butler is still signing in. Refresh to check for the next step."}
+        return {"challenge": "waiting", "message": "Waiting for Butler to provide the authorization link."}
     lower = output.lower()
     if "password:" in lower or "enter password" in lower:
         return {"challenge": "password", "message": "Enter your Steam account password."}
@@ -184,14 +184,15 @@ class PublishingAuth:
         threading.Thread(target=self._run, args=(session, lease), daemon=True, name="publishing-login").start()
         return session_id
 
-    def respond(self, session_id: str, value: str) -> None:
+    def respond(self, session_id: str, challenge: str, value: str) -> None:
         if not isinstance(value, str) or not 1 <= len(value) <= 8192 or any(ord(c) < 32 or ord(c) == 127 for c in value):
             raise ValueError("Login response must be a single line")
         with self._lock:
             session = self._sessions.get(session_id)
-            if not session or session["state"] != "running" or session["challenge"] not in {"password", "guard", "redirect"}:
-                raise ValueError("Login is not waiting for an input")
-            if session["challenge"] == "redirect":
+            if (not session or session["state"] != "running" or session["challenge"] != challenge
+                    or challenge not in {"password", "guard", "redirect"}):
+                raise ValueError("Login is not waiting for this input")
+            if challenge == "redirect":
                 url = urllib.parse.urlsplit(value.strip())
                 if (url.scheme != "http" or url.netloc != "127.0.0.1:226" or url.path != "/oauth/callback"
                         or url.query or not url.fragment):
@@ -253,6 +254,9 @@ class PublishingAuth:
         output = ""
         started = time.monotonic()
         process = session["process"]
+        success = False
+        exit_code = None
+        message = "Native login could not finish; check the VM terminal and file permissions."
         try:
             with selectors.DefaultSelector() as selector:
                 selector.register(session["master"], selectors.EVENT_READ)
@@ -274,23 +278,30 @@ class PublishingAuth:
                             output = ""
             if process.poll() is None:
                 self._kill(process)
-            success = self.finish_login(session["provider"], session["username"], process.wait(timeout=5))
-            with self._lock:
-                session.update(state="complete" if success else "failed", challenge="none",
-                               message="Native login command finished with local session files present; provider acceptance remains unverified." if success else "Login failed, expired or saved no local session. Retry or use the VM terminal.")
-                session.pop("link", None)
+            exit_code = process.wait(timeout=5)
+            success = self.finish_login(session["provider"], session["username"], exit_code)
+            message = ("Native login command finished with local session files present; provider acceptance remains unverified."
+                       if success else "Login failed, expired or saved no local session. Retry or use the VM terminal.")
         except Exception:
-            with self._lock:
-                session.update(state="failed", challenge="none", message="Native login could not finish; check the VM terminal and file permissions.")
-                session.pop("link", None)
+            success = False
         finally:
+            with self._lock:
+                session.update(challenge="waiting", message="Finishing native sign-in")
+                session.pop("link", None)
             try:
-                self._kill(process)
-                process.wait(timeout=5)
+                if exit_code is None:
+                    self._kill(process)
+                    process.wait(timeout=5)
             finally:
-                os.close(session["master"])
-                output = ""
-                lease.__exit__(None, None, None)
+                with self._lock:
+                    try:
+                        os.close(session["master"])
+                    finally:
+                        # The panel can offer a retry as soon as it sees the
+                        # terminal state. Release the provider first.
+                        lease.__exit__(None, None, None)
+                        session.update(state="complete" if success else "failed", challenge="none", message=message)
+                        session.pop("link", None)
 
     def close(self) -> None:
         with self._lock:

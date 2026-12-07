@@ -42,12 +42,13 @@ Enable the [HTTPS web panel](../services/web-panel.md#install-and-sign-in), then
   tab. The resulting key is scoped to Butler’s publishing API. To repeat
   browser authorization, first remove the saved session.
 - **Steam.** Enter the build account name, then answer the password and Steam
-  Guard prompts. Use **Refresh sign-in status** when the panel is waiting for
-  the next prompt. Responses go to SteamCMD’s input.
+  Guard prompts. Responses go to SteamCMD’s input.
 
-Interactive sessions expire after 15 minutes. Use a VM terminal for prompts
-that the panel cannot handle. HTTP and root-profile panels provide read-only
-status.
+Interactive sign-in updates automatically while the panel is visible and
+checks for the latest prompt when you return to the tab. With JavaScript
+disabled, use **Refresh sign-in status**. Sessions expire after 15 minutes.
+Use a VM terminal for prompts the panel cannot handle. HTTP and root-profile
+panels provide read-only status.
 
 SSH fallback, as the same non-root VM account:
 

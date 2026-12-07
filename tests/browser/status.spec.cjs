@@ -10,6 +10,63 @@ const fixture = JSON.parse(fs.readFileSync(process.env.BASALTW_BROWSER_FIXTURE, 
 const origin = fixture.urls.panel;
 const api = origin + '/api/panel/v1/';
 
+function publishingFragment(caseName) {
+  // Use the production renderer with the disposable TLS panel's CSP and script.
+  return execFileSync(process.env.BASALTW_BROWSER_PYTHON, ['-c', `
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
+from common.service_tools.web_panel_features import PanelFeatures
+from common.service_tools.web_panel_publishing import render_publishing, render_publishing_account_status
+from lib.publishing import Publishing
+from lib.publishing_auth import login_view
+from lib.publishing_preparation import queue_preparation
+from tempfile import TemporaryDirectory
+
+mode = sys.argv[1]
+with TemporaryDirectory() as directory:
+    publisher = Publishing(directory)
+    state = SimpleNamespace(publishing=publisher, csrf_token="fixture",
+        credential_transport_available=lambda: True, navigation=lambda _: [],
+        features=lambda: PanelFeatures(tools=frozenset({"butler", "steamcmd"})))
+    providers = [{"provider": service, "installed": True,
+                  "local_session": "present-unverified" if mode == "done" else "absent"}
+                 for service in ("steamcmd", "butler")]
+    with patch.object(publisher, "_tools", return_value=providers):
+        if mode.startswith("workflow"):
+            export = Path(directory) / "export"
+            export.mkdir()
+            publisher.save_project("example", "", "butler", "example/game:web", build_root=str(export))
+            request = queue_preparation(publisher, "example")
+            run = {"id": "run-fixture", "state": "unknown", "created": 1, "build_id": "1.0",
+                   "project": "example", "project_config": {"provider": "butler", "target": "example/game:web"},
+                   "operation": "upload", "artifact": "build-fixture", "itch_assigned_build_id": "42",
+                   "itch_check": {"state": "queued"}}
+            if mode == "workflow-done":
+                run.update(itch_check={"state": "observed"},
+                           itch_observation={"result": "current", "head_build_id": "42", "at": 1})
+                with publisher.store.transaction() as db:
+                    publisher.store.put(db, "preparations", {**request, "state": "failed",
+                                                           "message": "Example preparation result"})
+            with publisher.store.transaction() as db:
+                publisher.store.put(db, "runs", run)
+            state.publishing_auth = SimpleNamespace(views=lambda: [])
+            print(render_publishing(state, "", workflow_only=mode != "workflow-start"))
+        else:
+            steam = {"start": "", "password": "Enter password:",
+                     "guard": "Enter Steam Guard code", "done": ""}[mode]
+            butler = "https://itch.io/user/oauth?client_id=butler\\n" if mode != "start" else ""
+            sessions = [{"provider": provider, "id": provider + "-session",
+                         "state": "complete" if mode == "done" else "running",
+                         **(login_view(output, provider) if mode != "done" else
+                            {"message": "Fixture sign-in completed.", "challenge": "none"})}
+                        for provider, output in (("steamcmd", steam), ("butler", butler))]
+            state.publishing_auth = SimpleNamespace(views=lambda: sessions)
+            print(render_publishing(state, "") if mode == "start" else render_publishing_account_status(state))
+`, caseName], {cwd: path.join(__dirname, '../..'), encoding: 'utf8'});
+}
+
 const test = base.extend({
   scenario: [null, {option: true}],
   development: async ({scenario}, use) => {
@@ -78,6 +135,64 @@ const test = base.extend({
     await use(errors);
     expect(errors, 'No script or CSP failures').toEqual([]);
   }, {auto: true}],
+});
+
+test.describe('publishing live updates', () => {
+  async function openPublishing(page, mode, hash) {
+    const url = origin + '/publishing';
+    await page.route(url, async route => {
+      const response = await page.request.get(origin + '/');
+      expect(response.ok()).toBe(true);
+      await route.fulfill({headers: response.headers(), body: publishingFragment(mode)});
+    });
+    await page.goto(url + hash);
+  }
+
+  test('publishing live sign-in shows prompts and keeps a pending Butler response focused', async ({page}) => {
+    const url = origin + '/publishing';
+    let mode = 'password';
+    const statuses = Object.fromEntries(['password', 'guard', 'done'].map(key => [key, publishingFragment(key)]));
+    await page.route(url + '/account-status', route => route.fulfill({contentType: 'text/html', body: statuses[mode]}));
+    await openPublishing(page, 'start', '#accounts');
+    await expect(page.getByRole('button', {name: 'Refresh sign-in status'})).toBeHidden();
+    await expect(page.getByLabel('Steam password')).toBeVisible();
+    const callback = page.getByLabel('Butler callback URL');
+    await callback.fill('http://127.0.0.1:226/oauth/callback#fixture');
+    const authorize = page.getByRole('link', {name: 'Open itch.io sign-in in a new tab'});
+    await expect(authorize).toHaveAttribute('target', '_blank');
+    mode = 'guard';
+    await expect(page.getByLabel('Steam Guard code')).toBeVisible();
+    await expect(callback).toHaveValue('http://127.0.0.1:226/oauth/callback#fixture');
+    await expect(callback).toBeFocused();
+    mode = 'done';
+    await expect(page.getByText('Local session saved', {exact: true})).toHaveCount(2);
+    await expect(callback).toHaveCount(0);
+    expect(page.url()).toBe(url + '#accounts');
+  });
+
+  test('publishing live workflow updates results and preserves an open reconciliation form', async ({page}) => {
+    const url = origin + '/publishing';
+    const done = publishingFragment('workflow-done');
+    let complete;
+    const pending = new Promise(resolve => { complete = resolve; });
+    await page.route(url + '/workflow-status', async route => {
+      await pending;
+      await route.fulfill({contentType: 'text/html', body: done});
+    });
+    await openPublishing(page, 'workflow-start', '#build-preparations');
+    const run = page.locator('[data-publishing-card="run-run-fixture"]');
+    await run.locator('summary').click();
+    await expect(run.getByText('itch.io check queued.')).toBeVisible();
+    const evidence = run.getByLabel('BuildID or evidence from provider');
+    await evidence.fill('Unsubmitted evidence');
+    complete();
+    await expect(page.getByText('Example preparation result')).toBeVisible();
+    await expect(page.getByText('Build preparations in progress')).toHaveCount(0);
+    await expect(run.getByText('This is the current processed build on the channel.')).toBeVisible();
+    await expect(evidence).toHaveValue('Unsubmitted evidence');
+    await expect(evidence).toBeFocused();
+    expect(page.url()).toBe(url + '#build-preparations');
+  });
 });
 
 test.describe('status agent review', () => {

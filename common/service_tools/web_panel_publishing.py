@@ -14,6 +14,8 @@ from lib.publishing_itch import allow_retry_from_panel, failed_check, queue_chec
 _RECONCILE = {"unknown", "uploaded-unverified"}
 _IN_PROGRESS = {"queued", "running"}
 _PROVIDERS = {"butler": "itch.io", "steamcmd": "Steam"}
+ACCOUNT_STATUS_PATH = "/publishing/account-status"
+WORKFLOW_STATUS_PATH = "/publishing/workflow-status"
 _RUN_STATES = {"queued": "Queued", "running": "In progress", "unknown": "Needs reconciliation",
                "uploaded-unverified": "Upload receipt missing", "uploaded": "Upload recorded",
                "operator-confirmed": "Operator confirmed", "not-submitted": "Not submitted",
@@ -72,8 +74,8 @@ def _fieldset(legend: str, fields: str) -> str:
     return '<fieldset class="publishing-fields"><legend>' + _escape(legend) + '</legend>' + fields + '</fieldset>'
 
 
-def _disclose(label: str, content: str) -> str:
-    return f'<details class="publishing-disclosure"><summary>{_escape(label)}</summary>{content}</details>' if content else ""
+def _disclose(label: str, content: str, *, opened: bool = False) -> str:
+    return f'<details class="publishing-disclosure"{" open" if opened else ""}><summary>{_escape(label)}</summary>{content}</details>' if content else ""
 
 
 def _time(value: float) -> str:
@@ -92,7 +94,7 @@ def _record(title: str, context: str, status: str, tone: str, *, timestamp: floa
 
 
 def _record_start(fragment: str, summary: str) -> str:
-    return ('<details class="publishing-card publishing-record-card">'
+    return (f'<details class="publishing-card publishing-record-card" data-publishing-card="{_escape(fragment)}">'
             f'<summary class="publishing-summary">{summary}</summary>'
             f'<div class="publishing-record-content" id="{_escape(fragment)}">')
 
@@ -125,7 +127,7 @@ def _run_detail(run: dict) -> str:
     observation = run.get("itch_observation")
     content = ""
     if check.get("state") in _IN_PROGRESS:
-        content += '<p role="status">itch.io check ' + _escape(check["state"]) + '. <a href="/publishing">Refresh status</a></p>'
+        content += '<p>itch.io check ' + _escape(check["state"]) + '.</p>'
     elif check.get("state") == "failed":
         content += '<p>' + _escape(check["message"]) + '</p>'
     if observation:
@@ -135,18 +137,7 @@ def _run_detail(run: dict) -> str:
     return content
 
 
-def render_publishing(state, page_style: str, *, error: str = "", account_error: str = "") -> str:
-    """Render saved observations and exact text only; GET never runs a tool."""
-    try:
-        snapshot = state.publishing.status()
-    except (OSError, RuntimeError, ValueError):
-        snapshot = {key: [] for key in ("projects", "tools", "accounts", "artifacts", "runs", "jobs", "drafts", "releases", "preparations")}
-        error = "Publishing state is unavailable. Check the VM account's private state directory and permissions."
-    secure = state.credential_transport_available() and os.geteuid() != 0
-    features = state.features()
-    steam = "steamcmd" in features.tools
-    butler = "butler" in features.tools
-
+def _publishing_form(state, secure: bool):
     def form(action: str, fields: str, label: str, *, fragment: str = "", style: str = "secondary") -> str:
         if not secure:
             return ""
@@ -154,50 +145,27 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         url = "/actions/publishing/" + action + ("#" + fragment if fragment else "")
         return ('<form class="publishing-form" method="post" action="' + _escape(url) + '">' + _hidden("csrf", state.csrf_token) +
                 fields + '<button class="publishing-button ' + style + '">' + _escape(label) + '</button></form>')
-    project_options = [(item["id"], item["id"] + " → " + item["target"]) for item in snapshot["projects"]]
-    drafts = {item["id"]: item for item in snapshot["drafts"]}
-    linked_reviews = {draft_id for artifact in snapshot["artifacts"] for draft_id in artifact.get("text_reviews", {}).values()}
-    draft_options = [(item["id"], item["title"] + " · " + item["language"] + " · " + item["id"][:8]) for item in snapshot["drafts"]]
-    source_options = [(item["id"], item["title"] + " · " + item["language"]) for item in snapshot["drafts"] if not item["source"]]
-    release_options = [(item["id"], item["build_id"] + " · " + item["branch"]) for item in snapshot["releases"]]
-    release_ids = {key for key, _ in release_options}
-    run_ids = {item["id"] for item in snapshot["runs"]}
-    content = '<aside class="status failed" role="alert">' + _escape(error) + '</aside>' if error else ""
-    if not secure:
-        content += '<p class="status">Read-only access. Open the panel over HTTPS as a non-root account to sign in or make changes.</p>'
-    releases_link = '<a href="#releases">Steam releases</a>' if steam or snapshot["releases"] else ""
-    intro = content + ('<nav class="publishing-nav" aria-label="Publishing sections">'
-                       '<a href="#builds">Builds</a><a href="#history">History</a>' + releases_link +
-                       '<a href="#projects">Projects</a><a href="#accounts">Accounts</a>'
-                       '<a href="#jobs">Schedules</a><a href="#writing">Writing &amp; translations</a></nav>')
-    attention = [run for run in snapshot["runs"] if run["state"] in _RECONCILE]
-    unresolved_uploads = {(run["project_config"]["provider"], run["project_config"]["target"]): run["id"]
-                          for run in reversed(attention) if run["operation"] == "upload"}
-    active = [run["id"] for run in snapshot["runs"]
-              if run["state"] not in _RECONCILE and (run["state"] in _IN_PROGRESS
-                                                      or run.get("itch_check", {}).get("state") in _IN_PROGRESS)]
-    preparations = snapshot.get("preparations", [])
-    pending_preparations = any(request["state"] in _IN_PROGRESS for request in preparations)
-    if attention or active or pending_preparations:
-        intro += '<ul class="publishing-activity" aria-label="Release activity">'
-        if attention:
-            intro += f'<li><a class="attention" href="#run-{_escape(attention[0]["id"])}">{len(attention)} to reconcile</a></li>'
-        if active:
-            runs_label = "run" if len(active) == 1 else "runs"
-            intro += f'<li><a href="#run-{_escape(active[0])}">{len(active)} {runs_label} in progress</a></li>'
-        if pending_preparations:
-            intro += '<li><a href="#build-preparations">Build preparations in progress</a></li>'
-        intro += '</ul>'
-    content = '<section id="accounts" class="publishing-section"><h2>Publishing accounts</h2>'
-    if account_error:
-        content += '<aside class="status failed" role="alert">' + _escape(account_error) + '</aside>'
-    sessions = state.publishing_auth.views() if secure else []
+    return form
+
+
+def render_publishing_account_status(state) -> str:
+    """Read native login progress before the saved account it may have updated."""
+    features = state.features()
+    sessions = state.publishing_auth.views()
+    return _account_cards(state.publishing.account_status(), sessions, _publishing_form(state, True),
+                          features.tools, secure=True)
+
+
+def _account_cards(snapshot, sessions, form, tools, *, secure: bool, account_error: str = "") -> str:
+    sessions = [session for session in sessions if session["provider"] in tools]
+    content = f'<div data-publishing-accounts="{ACCOUNT_STATUS_PATH}"><div data-publishing-list="sessions">'
     for session in sessions:
         service_label = _PROVIDERS[session["provider"]]
         waiting = session["state"] == "running"
-        label, tone = ("In progress", "active") if waiting else ("Finished", "neutral") if session["state"] == "complete" else ("Sign-in failed", "error")
-        content += '<article class="publishing-card publishing-session"><div class="publishing-heading"><h3>' + service_label + ' sign-in</h3>'
-        content += _status(label, tone) + '</div><p>' + _escape(session["message"]) + '</p>'
+        label, tone = ("In progress", "active") if waiting else ("Finished", "success") if session["state"] == "complete" else ("Sign-in failed", "error")
+        content += (f'<article class="publishing-card publishing-session" data-publishing-card="{_escape(session["id"])}"'
+                    f' data-state="{_escape(session["state"])}"><div class="publishing-heading"><h3>{service_label} sign-in</h3>')
+        content += _status(label, tone) + '</div><p data-sign-in-message>' + _escape(session["message"]) + '</p>'
         if session.get("link"):
             content += ('<p><a href="' + _escape(session["link"]) + '" target="_blank" rel="noopener noreferrer">Open itch.io sign-in in a new tab</a></p>'
                         '<p>After approving, the new tab may show a connection error at <code>127.0.0.1</code>. '
@@ -205,19 +173,17 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         if waiting:
             challenge = {"password": "Steam password", "guard": "Steam Guard code", "redirect": "Butler callback URL"}.get(session["challenge"])
             if challenge:
-                content += form("login-input", _hidden("id", session["id"]) + _input("response", challenge, kind="password"),
+                content += form("login-input", _hidden("id", session["id"]) + _hidden("challenge", session["challenge"]) +
+                                _input("response", challenge, kind="password"),
                                 "Finish itch.io sign-in" if session["challenge"] == "redirect" else "Continue sign-in",
                                 fragment="accounts", style="primary")
-            else:
-                content += ('<form class="publishing-form" method="get" action="/publishing#accounts">'
-                            '<button class="publishing-button secondary">Refresh sign-in status</button></form>')
             content += form("login-cancel", _hidden("id", session["id"]), "Cancel sign-in", fragment="accounts")
         content += '</article>'
-    content += '<div class="publishing-grid">'
+    content += '</div><div class="publishing-grid" data-publishing-list="providers">'
     accounts = {item["id"]: item for item in snapshot["accounts"]}
     available_accounts = False
     for tool in snapshot["tools"]:
-        if not tool["installed"] or tool["provider"] not in features.tools:
+        if not tool["installed"] or tool["provider"] not in tools:
             continue
         service = tool["provider"]
         available_accounts = True
@@ -230,7 +196,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
             status, tone = "Sign-in needed", "attention"
         else:
             status, tone = "Local session saved", "neutral"
-        content += '<article class="publishing-card"><div class="publishing-heading"><h3>' + name + '</h3>' + _status(status, tone) + '</div>'
+        content += f'<article class="publishing-card" data-publishing-card="{service}"><div class="publishing-heading"><h3>{name}</h3>' + _status(status, tone) + '</div>'
         if local_session == "present-unverified":
             content += '<p class="publishing-muted">The provider checks the saved session when you upload.</p>'
         if account.get("observed_at"):
@@ -244,7 +210,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                             'Generate a key for this VM and paste it below. It carries your account’s API permissions.</p>' +
                             form("itch-key", _input("api_key", "itch.io API key", kind="password"),
                                  "Verify and save key", fragment="accounts", style="primary"))
-                content += _disclose("Replace with an itch.io API key", key_form) if status == "Local session saved" and not account_error else key_form
+                content += _disclose("Replace with an itch.io API key", key_form, opened=bool(account_error)) if status == "Local session saved" else key_form
                 if local_session == "absent":
                     authorize = '<p>Grant Butler access on itch.io and paste the callback address here.</p>'
                     authorize += form("login", fields, "Start Butler authorization", fragment="accounts")
@@ -257,16 +223,27 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                              _input("confirmation", "Type remove to confirm"), "Remove local session", fragment="accounts", style="danger"))
         link = "https://itch.io/docs/butler/login.html" if service == "butler" else "https://partner.steamgames.com/doc/sdk/uploading"
         content += '<p><a href="' + link + '">' + ("Butler sign-in guide" if service == "butler" else "SteamPipe upload guide") + '</a></p></article>'
-    content += '</div>'
     if not available_accounts:
-        content += '<p class="empty">Install Butler or SteamCMD on this VM to manage publishing accounts here.</p>'
-    if steam and secure:
+        content += '<p class="empty" data-publishing-card="empty">Install Butler or SteamCMD on this VM to manage publishing accounts here.</p>'
+    content += '</div>'
+    return content + '</div>'
+
+
+def _render_publishing_settings(snapshot, sessions, form, tools, projects, providers, *, secure, account_error):
+    content = '<section id="accounts" class="publishing-section"><h2>Publishing accounts</h2>'
+    if account_error:
+        content += '<aside class="status failed" role="alert">' + _escape(account_error) + '</aside>'
+    if any(session["state"] == "running" and session["provider"] in tools for session in sessions):
+        content += ('<p class="publishing-error" data-publishing-update-error role="status"></p>'
+                    '<span class="panel-announcement" data-publishing-announcement role="status"></span>'
+                    '<noscript><form class="publishing-form" method="get" action="/publishing#accounts">'
+                    '<button class="publishing-button secondary">Refresh sign-in status</button></form></noscript>')
+    content += _account_cards(snapshot, sessions, form, tools, secure=secure, account_error=account_error)
+    if "steamcmd" in tools and secure:
         content += _disclose("Steam beta promotion API access", '<p>Save a Steam publisher API key to enable beta promotion from this VM. Use Steamworks for the default branch.</p>' +
                              form("steam-api", _input("key", "Steam publisher API key", kind="password"), "Save API key", fragment="accounts"))
     accounts_section = content + '</section>'
     content = '<section id="projects" class="publishing-section"><h2>Projects and destinations</h2>'
-    projects = {item["id"]: item for item in snapshot["projects"]}
-    providers = [service for service in _PROVIDERS if service in features.tools]
 
     def project_fields(service: str, project: dict) -> str:
         identity = _hidden("id", project["id"]) if project else _input(
@@ -352,7 +329,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                        if project.get("github_asset") and (archive or folder) else "")
             content += _disclose("Schedule build preparation", form("schedule", _hidden("project", project["id"]) + sources +
                                  _input("interval", "Preparation interval (minutes)", "60", kind="number"), "Save preparation schedule", fragment="jobs"))
-        if secure and service in features.tools:
+        if secure and service in tools:
             content += _disclose("Edit destination and sources", '<p class="publishing-muted">Prepare a fresh build and review any release text again after changing these settings.</p>' +
                                  form("project", project_fields(service, project), "Save changes", fragment=fragment, style="primary"))
         content += '</article>'
@@ -362,15 +339,69 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
             content += _disclose("Add " + _PROVIDERS[service] + " destination",
                                  form("project", project_fields(service, {}), "Save destination", fragment="projects", style="primary"))
         content += '</div>'
-    settings = content + '</section>' + accounts_section
+    return content + '</section>' + accounts_section
+
+
+def render_publishing(state, page_style: str, *, error: str = "", account_error: str = "",
+                      workflow_only: bool = False, read_only: bool = False) -> str:
+    """Render saved observations and exact text only; GET never runs a tool."""
+    secure = not read_only and state.credential_transport_available() and os.geteuid() != 0
+    sessions = state.publishing_auth.views() if secure and not workflow_only else []
+    try:
+        snapshot = state.publishing.status(include_tools=not workflow_only)
+    except (OSError, RuntimeError, ValueError):
+        if workflow_only:
+            raise
+        snapshot = {key: [] for key in ("projects", "tools", "accounts", "artifacts", "runs", "jobs", "drafts", "releases", "preparations")}
+        error = "Publishing state is unavailable. Check the VM account's private state directory and permissions."
+    features = state.features()
+    steam = "steamcmd" in features.tools
+    butler = "butler" in features.tools
+
+    form = _publishing_form(state, secure)
+    drafts = {item["id"]: item for item in snapshot["drafts"]}
+    draft_options = [(item["id"], item["title"] + " · " + item["language"] + " · " + item["id"][:8]) for item in snapshot["drafts"]]
+    content = '<aside class="status failed" role="alert">' + _escape(error) + '</aside>' if error else ""
+    if not secure:
+        content += '<p class="status">Read-only access. Open the panel over HTTPS as a non-root account to sign in or make changes.</p>'
+    releases_link = '<a href="#releases">Steam releases</a>' if steam or snapshot["releases"] else ""
+    intro = ""
+    if not workflow_only:
+        intro = content + ('<nav class="publishing-nav" aria-label="Publishing sections">'
+                           '<a href="#builds">Builds</a><a href="#history">History</a>' + releases_link +
+                           '<a href="#projects">Projects</a><a href="#accounts">Accounts</a>'
+                           '<a href="#jobs">Schedules</a><a href="#writing">Writing &amp; translations</a></nav>')
+    attention = [run for run in snapshot["runs"] if run["state"] in _RECONCILE]
+    active = [run["id"] for run in snapshot["runs"]
+              if run["state"] in _IN_PROGRESS or run.get("itch_check", {}).get("state") in _IN_PROGRESS]
+    preparations = snapshot.get("preparations", [])
+    pending_preparations = any(request["state"] in _IN_PROGRESS for request in preparations)
+    intro += (f'<div id="publishing-activity" data-publishing-workflow="{WORKFLOW_STATUS_PATH}"'
+              f' data-active="{str(bool(active or pending_preparations)).lower()}">')
+    if attention or active or pending_preparations:
+        intro += '<ul class="publishing-activity" aria-label="Release activity">'
+        if attention:
+            intro += f'<li><a class="attention" href="#run-{_escape(attention[0]["id"])}">{len(attention)} to reconcile</a></li>'
+        if active:
+            runs_label = "run" if len(active) == 1 else "runs"
+            intro += f'<li><a href="#run-{_escape(active[0])}">{len(active)} {runs_label} in progress</a></li>'
+        if pending_preparations:
+            intro += '<li><a href="#build-preparations">Build preparations in progress</a></li>'
+        intro += '</ul>'
+    intro += '</div>'
+    if not workflow_only and (active or pending_preparations):
+        intro += ('<p class="publishing-error" data-workflow-update-error role="status"></p>'
+                  '<span class="panel-announcement" data-workflow-announcement role="status"></span>')
+    projects = {item["id"]: item for item in snapshot["projects"]}
+    providers = [service for service in _PROVIDERS if service in features.tools]
+    unresolved_uploads = {(run["project_config"]["provider"], run["project_config"]["target"]): run["id"]
+                          for run in reversed(attention) if run["operation"] == "upload"}
+    run_ids = {item["id"] for item in snapshot["runs"]}
     content = intro + '<section id="builds" class="publishing-section"><h2>Prepared builds</h2>'
     artifact_ids = {artifact["id"] for artifact in snapshot["artifacts"]}
     content += '<div id="build-preparations">'
     if preparations:
-        content += '<div class="publishing-subheading"><h3>Recent preparations</h3>'
-        if pending_preparations:
-            content += '<a href="/publishing">Refresh preparations</a>'
-        content += '</div><ul class="publishing-preparations">'
+        content += '<div class="publishing-subheading"><h3>Recent preparations</h3></div><ul class="publishing-preparations">'
         for request in preparations[:10]:
             label, tone = {"queued": ("Queued", "active"), "running": ("Preparing", "active"),
                            "prepared": ("Prepared", "success"), "failed": ("Preparation failed", "error")}[request["state"]]
@@ -497,10 +528,10 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     active_ids = set(active)
     history = sorted(snapshot["runs"], key=lambda row: (0 if row["id"] in attention_ids else 1 if row["id"] in active_ids else 2,
                                                        -row["created"]))
-    visible_runs = max(10, len(attention_ids) + len(active_ids))
+    visible_runs = max(10, len(attention_ids | active_ids))
     for index, run in enumerate(history):
         if index == visible_runs:
-            content += '<details class="publishing-disclosure publishing-older"><summary>Older runs (' + str(len(history) - index) + ')</summary>'
+            content += '<details class="publishing-disclosure publishing-older" data-publishing-card="older-runs"><summary>Older runs (' + str(len(history) - index) + ')</summary>'
         config = run["project_config"]
         fragment = "run-" + run["id"]
         location = config["target"] + ((" / " + run["branch"]) if run.get("branch") else
@@ -565,6 +596,42 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     if len(history) > visible_runs:
         content += '</details>'
     workflow = content + '</section>'
+    releases = '<section id="releases" class="publishing-section"><h2>Steam releases</h2><p>Approve beta promotions here. Use Steamworks for default branch releases and rollbacks, then record the live BuildID here.</p>'
+    if not snapshot["releases"]:
+        releases += '<p class="empty">No Steam releases prepared. Start from a Steam upload in <a href="#history">Publish history</a>.</p>'
+    for release in snapshot["releases"]:
+        fragment = "release-" + release["id"]
+        status = release["state"]
+        tone = "success" if status in {"verified", "operator-confirmed"} else "attention" if status in {"prepared-beta", "unknown", "awaiting-steamworks"} else "neutral"
+        summary = _record("BuildID " + release["build_id"], release["project"] + " · " + release["branch"],
+                          _RELEASE_STATES.get(status, _RUN_STATES.get(status, status)), tone)
+        releases += _record_start(fragment, summary) + '<p><a href="' + _escape(release["link"]) + '">Steamworks Builds &amp; Betas</a></p>'
+        if release["state"] == "prepared-beta":
+            releases += '<dl class="publishing-facts">' + _fact("Previous BuildID", _escape(release["previous_build"]))
+            releases += _fact("Branch checked", _time(release["observed_at"])) + _fact("Beta audience", "Unknown") + '</dl>'
+            if steam and secure:
+                releases += '<div class="publishing-approval"><h3>Approve beta promotion</h3><p>The branch check is valid for five minutes after preparation.</p>'
+                if release["run"] in run_ids:
+                    releases += '<p><a href="#run-' + _escape(release["run"]) + '">Return to the upload</a> to prepare a fresh check.</p>'
+                releases += form("beta-promote", _hidden("release", release["id"]) +
+                                 _checkbox("confirmation", f'Approve BuildID {release["build_id"]} for {release["branch"]}', required=True),
+                                 "Promote to Steam beta", fragment=fragment, style="primary") + '</div>'
+        if release["state"] in {"awaiting-steamworks", "unknown"}:
+            releases += '<p>Confirm the live BuildID after checking Steamworks. Linked posts stay held until confirmation.</p>'
+            releases += form("release-confirm", _hidden("release", release["id"]) + _input("build_id", "BuildID now live on this branch"),
+                             "Record Steamworks release", fragment=fragment, style="primary")
+        releases += '</div></details>'
+    if releases_link:
+        workflow += releases + '</section>'
+    if workflow_only:
+        return workflow
+    settings = _render_publishing_settings(snapshot, sessions, form, features.tools, projects, providers,
+                                           secure=secure, account_error=account_error)
+    project_options = [(item["id"], item["id"] + " → " + item["target"]) for item in snapshot["projects"]]
+    linked_reviews = {draft_id for artifact in snapshot["artifacts"] for draft_id in artifact.get("text_reviews", {}).values()}
+    source_options = [(item["id"], item["title"] + " · " + item["language"]) for item in snapshot["drafts"] if not item["source"]]
+    release_options = [(item["id"], item["build_id"] + " · " + item["branch"]) for item in snapshot["releases"]]
+    release_ids = {key for key, _ in release_options}
     content = settings + '<section id="jobs" class="publishing-section"><h2>Preparation schedules</h2><p>Schedules prepare completed builds for manual approval.</p>'
     if not snapshot["jobs"]:
         content += '<p class="empty">No preparation schedules yet. <a href="#projects">Schedule a build check from its project</a>.</p>'
@@ -669,33 +736,6 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                             "Record published post", fragment=fragment, style="primary")
         content += '</div></details>'
     content += '</section>'
-    releases = '<section id="releases" class="publishing-section"><h2>Steam releases</h2><p>Approve beta promotions here. Use Steamworks for default branch releases and rollbacks, then record the live BuildID here.</p>'
-    if not snapshot["releases"]:
-        releases += '<p class="empty">No Steam releases prepared. Start from a Steam upload in <a href="#history">Publish history</a>.</p>'
-    for release in snapshot["releases"]:
-        fragment = "release-" + release["id"]
-        status = release["state"]
-        tone = "success" if status in {"verified", "operator-confirmed"} else "attention" if status in {"prepared-beta", "unknown", "awaiting-steamworks"} else "neutral"
-        summary = _record("BuildID " + release["build_id"], release["project"] + " · " + release["branch"],
-                          _RELEASE_STATES.get(status, _RUN_STATES.get(status, status)), tone)
-        releases += _record_start(fragment, summary) + '<p><a href="' + _escape(release["link"]) + '">Steamworks Builds &amp; Betas</a></p>'
-        if release["state"] == "prepared-beta":
-            releases += '<dl class="publishing-facts">' + _fact("Previous BuildID", _escape(release["previous_build"]))
-            releases += _fact("Branch checked", _time(release["observed_at"])) + _fact("Beta audience", "Unknown") + '</dl>'
-            if steam and secure:
-                releases += '<div class="publishing-approval"><h3>Approve beta promotion</h3><p>The branch check is valid for five minutes after preparation.</p>'
-                if release["run"] in run_ids:
-                    releases += '<p><a href="#run-' + _escape(release["run"]) + '">Return to the upload</a> to prepare a fresh check.</p>'
-                releases += form("beta-promote", _hidden("release", release["id"]) +
-                                 _checkbox("confirmation", f'Approve BuildID {release["build_id"]} for {release["branch"]}', required=True),
-                                 "Promote to Steam beta", fragment=fragment, style="primary") + '</div>'
-        if release["state"] in {"awaiting-steamworks", "unknown"}:
-            releases += '<p>Confirm the live BuildID after checking Steamworks. Linked posts stay held until confirmation.</p>'
-            releases += form("release-confirm", _hidden("release", release["id"]) + _input("build_id", "BuildID now live on this branch"),
-                             "Record Steamworks release", fragment=fragment, style="primary")
-        releases += '</div></details>'
-    if releases_link:
-        workflow += releases + '</section>'
     return render_document(title="Publishing", style=page_style + _STYLE,
                            header='<header class="dashboard-header"><div><h1>Game publishing</h1><p class="lede">Prepare builds, approve uploads, and track releases.</p></div><a class="refresh-link" href="/publishing">Refresh status</a></header>',
                            content='<div class="publishing">' + workflow + content + '</div>',
@@ -705,7 +745,8 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
 
 FIELDS = {
     "steam-api": {"key"}, "beta-prepare": {"run", "branch"}, "beta-promote": {"release", "confirmation"}, "promote-itch": {"artifact", "destination"},
-    "itch-key": {"api_key"}, "login": {"provider", "username"}, "login-input": {"id", "response"}, "login-cancel": {"id"}, "logout": {"provider", "confirmation"},
+    "itch-key": {"api_key"}, "login": {"provider", "username"}, "login-input": {"id", "challenge", "response"},
+    "login-cancel": {"id"}, "logout": {"provider", "confirmation"},
     "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "archive_root",
                 "github_repository", "github_asset", "github_private", "github_prerelease", "github_storage", "github_unwrap"},
     "prepare": {"project", "tag", "asset", "latest"},
@@ -748,7 +789,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
     elif action == "login":
         state.publishing_auth.begin(values["provider"], values.get("username", ""))
     elif action == "login-input":
-        state.publishing_auth.respond(values["id"], values["response"])
+        state.publishing_auth.respond(values["id"], values["challenge"], values["response"])
     elif action == "login-cancel":
         state.publishing_auth.cancel(values["id"])
     elif action == "logout":
@@ -874,6 +915,7 @@ _STYLE = '''
 .publishing-muted, .publishing-record > span, .publishing-record-status time { color: var(--muted); }
 .publishing-muted, .publishing-activity, .publishing-record > span, .publishing-record-status time { font-size: .85rem; }
 .publishing-error { color: var(--bad); }
+.publishing-error:empty { margin: 0; }
 .publishing-status {
   --status-ink: var(--muted);
   padding: 3px 8px; border-radius: 6px; color: var(--status-ink);

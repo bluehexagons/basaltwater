@@ -234,6 +234,151 @@ SCRIPT = r'''(() => {
       else schedule(region, Math.random() * 1000);
     }
   }
+  function watchPublishing(url, interval, active, applyFragment, error) {
+    if (!active()) return;
+    let timer, controller, retryAt = 0, failures = 0, stopped = false;
+    function schedulePoll(delay) {
+      clearTimeout(timer);
+      if (!document.hidden && !controller && !stopped && active()) {
+        timer = setTimeout(poll, Math.max(delay, retryAt - Date.now()));
+      }
+    }
+    async function poll() {
+      if (document.hidden || controller || stopped) return;
+      controller = new AbortController();
+      const deadline = setTimeout(() => controller.abort(), 10000);
+      try {
+        const response = await fetch(url, {
+          credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal,
+        });
+        if ([401, 403, 404].includes(response.status)) {
+          stopped = true;
+          error.textContent = 'Live updates are unavailable. Reopen Publishing to resume.';
+          return;
+        }
+        if (!response.ok || !(response.headers.get('Content-Type') || '').startsWith('text/html')) {
+          const retry = Number(response.headers.get('Retry-After'));
+          if (retry > 0) retryAt = Date.now() + retry * 1000;
+          throw Error('Publishing status unavailable');
+        }
+        const template = document.createElement('template');
+        template.innerHTML = await response.text();
+        if (!document.hidden && !controller.signal.aborted) {
+          applyFragment(template.content);
+          failures = 0;
+          retryAt = 0;
+          error.textContent = '';
+        }
+      } catch (_) {
+        if (!document.hidden && controller.signal.reason !== 'hidden') {
+          failures = Math.min(5, failures + 1);
+          error.textContent = 'Live updates are delayed. Retrying automatically.';
+        }
+      } finally {
+        clearTimeout(deadline);
+        const resume = controller.signal.reason === 'hidden';
+        controller = null;
+        schedulePoll(resume ? 0 : Math.min(30000, interval * 2 ** failures));
+      }
+    }
+    function suspendPoll() {
+      clearTimeout(timer);
+      controller?.abort('hidden');
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) suspendPoll();
+      else schedulePoll(0);
+    });
+    window.addEventListener('pagehide', suspendPoll);
+    window.addEventListener('pageshow', event => { if (event.persisted) schedulePoll(0); });
+    schedulePoll(interval / 5);
+  }
+  function preserveDisclosures(previous, next) {
+    const disclosures = new Map(Array.from(previous.querySelectorAll('details'), details =>
+      [details.dataset.publishingCard || details.firstElementChild.textContent, details.open]));
+    for (const details of next.querySelectorAll('details')) {
+      const key = details.dataset.publishingCard || details.firstElementChild.textContent;
+      if (disclosures.has(key)) details.open = disclosures.get(key);
+    }
+  }
+  function preserveForms(previous, next) {
+    // Move only forms whose exact server-rendered action, fields and CSRF
+    // token are still valid. Their live input values never enter the response.
+    const remaining = Array.from(previous.querySelectorAll('form'));
+    for (const form of next.querySelectorAll('form')) {
+      const index = remaining.findIndex(old => old.isEqualNode(form));
+      if (index >= 0) form.replaceWith(remaining.splice(index, 1)[0]);
+    }
+  }
+  function restoreFocus(region, field) {
+    if (field && region.contains(field) && document.activeElement !== field) field.focus({preventScroll: true});
+  }
+  function applyAccountCards(root, fragment) {
+    const incoming = fragment.querySelector('[data-publishing-accounts]');
+    const lists = Array.from(root.querySelectorAll('[data-publishing-list]'), current =>
+      [current, incoming?.querySelector(`[data-publishing-list="${current.dataset.publishingList}"]`)]);
+    if (lists.some(([, next]) => !next)) throw Error('Invalid account status');
+    const announcement = root.closest('#accounts').querySelector('[data-publishing-announcement]');
+    const messages = [];
+    const focused = document.activeElement;
+    for (const [current, nextList] of lists) {
+      const cards = new Map(Array.from(current.children, card => [card.dataset.publishingCard, card]));
+      for (const next of Array.from(nextList.children)) {
+        const previous = cards.get(next.dataset.publishingCard);
+        cards.delete(next.dataset.publishingCard);
+        if (previous) {
+          preserveDisclosures(previous, next);
+          if (previous.isEqualNode(next)) continue;
+          preserveForms(previous, next);
+          previous.replaceWith(next);
+        } else current.append(next);
+        const message = next.querySelector('[data-sign-in-message]');
+        if (message) messages.push(next.querySelector('h3').textContent + '. ' + message.textContent);
+      }
+      for (const obsolete of cards.values()) obsolete.remove();
+    }
+    restoreFocus(root, focused);
+    if (messages.length) announcement.textContent = messages.join(' ');
+  }
+  function applyPublishingWorkflow(root, fragment) {
+    const ids = ['publishing-activity', 'builds', 'history', 'releases'];
+    const sections = ids.map(id => [document.getElementById(id), fragment.getElementById(id)]);
+    if (sections.slice(0, 3).some(([current, next]) => !current || !next)) throw Error('Invalid publishing status');
+    const main = root.closest('.publishing');
+    const active = root.dataset.active;
+    const focused = document.activeElement;
+    for (const [current, next] of sections) {
+      if (!current || !next) continue;
+      const previousCards = new Map(Array.from(current.querySelectorAll('[data-publishing-card]'), card =>
+        [card.dataset.publishingCard, card]));
+      for (const card of next.querySelectorAll('[data-publishing-card]')) {
+        const previous = previousCards.get(card.dataset.publishingCard);
+        if (previous) {
+          if (card.tagName === 'DETAILS') card.open = previous.open;
+          if (card.matches('.publishing-record-card')) preserveDisclosures(previous, card);
+        }
+      }
+      if (current.isEqualNode(next)) continue;
+      for (const card of next.querySelectorAll('.publishing-record-card')) {
+        const previous = previousCards.get(card.dataset.publishingCard);
+        if (previous) preserveForms(previous, card);
+      }
+      current.replaceChildren(...next.childNodes);
+      if (current === root) root.dataset.active = next.dataset.active;
+    }
+    restoreFocus(main, focused);
+    if (active === 'true' && root.dataset.active === 'false') {
+      main.querySelector('[data-workflow-announcement]').textContent = 'Publishing activity finished. Review Prepared builds, Publish history or Steam releases for the result.';
+    }
+  }
+  const publishingAccounts = document.querySelector('[data-publishing-accounts]');
+  if (publishingAccounts) watchPublishing(publishingAccounts.dataset.publishingAccounts, 2000,
+    () => publishingAccounts.querySelector('[data-state="running"]'),
+    fragment => applyAccountCards(publishingAccounts, fragment), document.querySelector('[data-publishing-update-error]'));
+  const publishingWorkflow = document.querySelector('[data-publishing-workflow]');
+  if (publishingWorkflow) watchPublishing(publishingWorkflow.dataset.publishingWorkflow, 5000,
+    () => publishingWorkflow.dataset.active === 'true',
+    fragment => applyPublishingWorkflow(publishingWorkflow, fragment), document.querySelector('[data-workflow-update-error]'));
   const logTimes = document.querySelectorAll('time[data-local-time]');
   if (logTimes.length) {
     const formatTime = new Intl.DateTimeFormat(undefined, {

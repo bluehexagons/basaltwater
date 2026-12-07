@@ -82,21 +82,31 @@ class Publishing:
         self.store = PublishingStore(home)
         self.home = self.store.home
 
-    def status(self) -> dict:
-        """Local saved state only: no subprocesses or provider requests."""
+    def _tools(self) -> list[dict]:
         from lib.publishing_auth import native_session_present
 
-        result = self.store.snapshot()
-        result["tools"] = []
+        tools = []
         for name in PROVIDERS:
             binary = shutil.which(name, path=f"{self.home}/.local/bin:/usr/local/bin:/usr/bin:/bin")
             try:
                 session = "present-unverified" if native_session_present(name, self.home) else "absent"
             except (OSError, ValueError):
                 session = "unsafe-permissions"
-            result["tools"].append({"provider": name, "installed": bool(binary), "path": binary,
-                                    "local_session": session,
-                                    "post_delivery": POST_CAPABILITIES[name]})
+            tools.append({"provider": name, "installed": bool(binary), "path": binary, "local_session": session,
+                          "post_delivery": POST_CAPABILITIES[name]})
+        return tools
+
+    def account_status(self) -> dict:
+        """Read only local account state without loading retained builds or drafts."""
+        with self.store.transaction() as db:
+            accounts = self.store.records(db, "accounts")
+        return {"accounts": accounts, "tools": self._tools()}
+
+    def status(self, *, include_tools: bool = True) -> dict:
+        """Local saved state only: no subprocesses or provider requests."""
+        result = self.store.snapshot()
+        if include_tools:
+            result["tools"] = self._tools()
         for project in result["projects"]:
             try:
                 languages = project_languages(project)

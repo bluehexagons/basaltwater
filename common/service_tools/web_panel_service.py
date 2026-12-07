@@ -88,7 +88,14 @@ from lib.agent_task_followups import ServiceApprovalPending, ServiceApprovalUnav
 from lib.agent_task_api import worker_status
 from lib.agent_git_settings import AgentGitSettings
 from common.service_tools.web_panel_credentials import parse_credentials_query, render_credentials
-from common.service_tools.web_panel_publishing import FIELDS as PUBLISHING_FIELDS, publishing_action, render_publishing
+from common.service_tools.web_panel_publishing import (
+    ACCOUNT_STATUS_PATH as PUBLISHING_ACCOUNT_STATUS_PATH,
+    FIELDS as PUBLISHING_FIELDS,
+    WORKFLOW_STATUS_PATH as PUBLISHING_WORKFLOW_STATUS_PATH,
+    publishing_action,
+    render_publishing,
+    render_publishing_account_status,
+)
 from lib.publishing import Publishing
 from lib.publishing_auth import PublishingAuth
 from common.service_tools.web_panel_maintenance import (
@@ -1903,7 +1910,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             RUNNER_REGISTRATION_ENDPOINT: "github-runner",
             "/agents": "agents", "/agent-tools": "agent-tools", "/agent-inbox": "agent-inbox",
             "/maintenance-agent": "maintenance-agent", "/credentials": "credentials",
-            "/publishing": "publishing", "/admin": "admin", "/shares-data": "shares-data",
+            "/publishing": "publishing", PUBLISHING_ACCOUNT_STATUS_PATH: "publishing", PUBLISHING_WORKFLOW_STATUS_PATH: "publishing",
+            "/admin": "admin", "/shares-data": "shares-data",
             "/actions/data/review": "shares-data", "/actions/data/submit": "shares-data",
             COMPARE_ACTION: "shares-data", VERIFY_ACTION: "shares-data", MEDIA_PATH: "shares-data",
             "/actions/samba/review": "shares-data", "/actions/samba/submit": "shares-data", "/actions/samba/cancel": "shares-data",
@@ -2105,7 +2113,28 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             if parsed.query:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing query\n", "text/plain")
                 return
-            self._send(HTTPStatus.OK, render_publishing(self.state, _PAGE_STYLE), "text/html")
+            https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
+            self._send(HTTPStatus.OK, render_publishing(self.state, _PAGE_STYLE, read_only=not https), "text/html")
+            return
+        if path in {PUBLISHING_ACCOUNT_STATUS_PATH, PUBLISHING_WORKFLOW_STATUS_PATH}:
+            account = path == PUBLISHING_ACCOUNT_STATUS_PATH
+            https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
+            if (self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]
+                    or account and (os.geteuid() == 0 or not self.state.credential_transport_available() or not https)):
+                self._send(HTTPStatus.FORBIDDEN, "Authenticated panel proxy required\n", "text/plain")
+            elif parsed.query:
+                self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing status query\n", "text/plain")
+            else:
+                if not self.state.status.requests.acquire(blocking=False):
+                    raise status_model.StatusBusy
+                try:
+                    body = (render_publishing_account_status(self.state) if account else
+                            render_publishing(self.state, _PAGE_STYLE, workflow_only=True, read_only=not https))
+                except (OSError, RuntimeError, ValueError):
+                    raise status_model.StatusBusy from None
+                finally:
+                    self.state.status.requests.release()
+                self._send(HTTPStatus.OK, body, "text/html")
             return
         if path == "/logs":
             try:
