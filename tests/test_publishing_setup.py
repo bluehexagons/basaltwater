@@ -20,6 +20,7 @@ from common.service_tools import web_panel_features
 from lib.arg_parser import create_setup_argument_parser
 from lib.build_role_setup import setup_config_with_saved_build_roles
 from lib.config import SetupConfig
+from lib.interactive_setup import prompt_for_missing_passwords, prompt_for_web_panel_password
 from lib.proxmox_vm import _render_user_data
 from lib.publishing_store import file_lock
 from lib.setup_common import _normalize_provisioned_target
@@ -29,6 +30,54 @@ from lib.vm_storage import disk_hardware, has_home_mount
 
 
 class PublishingSetupTests(unittest.TestCase):
+    def test_bare_panel_password_prompts_and_dry_run_skips_the_prompt(self):
+        parser, _, _ = basaltwater.create_basaltwater_parser()
+        command = ["setup", "server_lite", "localhost", "publisher", "--web-panel", "--ssl", "--web-panel-password"]
+        with patch("lib.interactive_setup.getpass.getpass", side_effect=["fixture-password", "fixture-password"]) as read, \
+                patch("lib.interactive_setup.sys.stdin.isatty", return_value=True), \
+                patch("lib.interactive_setup.sys.stdout.isatty", return_value=True):
+            args = parser.parse_args(command + ["--dry-run"])
+            prompt_for_missing_passwords(args, "server_lite")
+            read.assert_not_called()
+            self.assertIsNone(args.web_panel_auth_password)
+
+            args = parser.parse_args(command)
+            prompt_for_missing_passwords(args, "server_lite")
+            config = SetupConfig.from_args(args, "server_lite")
+            self.assertEqual(config.web_panel_auth_password, "fixture-password")
+            self.assertNotIn("fixture-password", " ".join(config.to_remote_args()))
+            self.assertNotIn("fixture-password", " ".join(config.to_setup_command()))
+
+    def test_panel_password_prompt_requires_hidden_input_and_matching_confirmation(self):
+        parser, _, _ = basaltwater.create_basaltwater_parser()
+        args = parser.parse_args(["patch", "localhost", "publisher", "--web-panel-password"])
+        with patch("lib.interactive_setup.sys.stdin.isatty", return_value=False), \
+                patch("lib.interactive_setup.getpass.getpass") as read:
+            with self.assertRaisesRegex(ValueError, "Run from a terminal"):
+                prompt_for_web_panel_password(args, saved_port=443)
+            read.assert_not_called()
+        with patch("lib.interactive_setup.sys.stdin.isatty", return_value=True), \
+                patch("lib.interactive_setup.sys.stdout.isatty", return_value=True), \
+                patch("lib.interactive_setup.getpass.getpass", side_effect=["one", "two"]):
+            with self.assertRaisesRegex(ValueError, "same non-empty"):
+                prompt_for_web_panel_password(args, saved_port=443)
+
+    def test_patch_password_prompt_preserves_saved_panel_port(self):
+        parser, _, _ = basaltwater.create_basaltwater_parser()
+        saved = SetupConfig.from_args(parser.parse_args([
+            "setup", "server_lite", "localhost", "publisher", "--web-panel", "9443", "--ssl",
+        ]), "server_lite")
+        args = parser.parse_args(["patch", "localhost", "publisher", "--web-panel-password"])
+        with patch("basaltwater.load_setup_command", return_value=saved), \
+                patch("lib.interactive_setup.sys.stdin.isatty", return_value=True), \
+                patch("lib.interactive_setup.sys.stdout.isatty", return_value=True), \
+                patch("lib.interactive_setup.getpass.getpass", return_value="replacement-password"), \
+                patch("basaltwater._execute_patch_config", return_value=0) as execute:
+            self.assertEqual(basaltwater.run_patch_command(args), 0)
+        config = execute.call_args.args[0]
+        self.assertEqual(config.web_panel_port, 9443)
+        self.assertEqual(config.web_panel_auth_password, "replacement-password")
+
     def test_provisioned_publisher_roundtrips_both_tools_without_agents(self):
         parser, _, _ = basaltwater.create_basaltwater_parser()
         guest_parser = create_setup_argument_parser("test", for_remote=True)

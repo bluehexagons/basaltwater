@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import grp
 import os
 from pathlib import Path
 import stat
@@ -11,7 +12,7 @@ from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
 from lib import publishing_steam as steam
-from lib.publishing_archive import ARCHIVE_RECORD, complete_archive
+from lib.publishing_archive import ARCHIVE_RECORD, complete_archive, load_archive, transfer_archive
 from lib.publishing_auth import credential_paths
 from lib.publishing_cli import add_publishing_subparser
 from lib.publishing_preparation import queue_preparation
@@ -139,6 +140,58 @@ class PublishingArchiveTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises((OSError, ValueError)):
                 complete_archive(str(self.share), name, "v2")
         self.assertEqual((self.share / ARCHIVE_RECORD).read_bytes(), old)
+
+    def test_transfer_creates_group_readable_release_and_recovers_a_missing_record(self):
+        source = self.complete_archive("v1", "Game")
+        target = self.home / "releases" / "web"
+        group = grp.getgrgid(os.getgid()).gr_name
+        with patch("lib.publishing_archive.write_json_atomic", side_effect=OSError("write interrupted")):
+            with self.assertRaises(OSError):
+                transfer_archive(str(self.share), str(target), group=group)
+        archive = target / source["archive"]
+        original = archive.stat().st_ino
+        self.assertFalse((target / ARCHIVE_RECORD).exists())
+        self.assertEqual(transfer_archive(str(self.share), str(target), group=group), source)
+        self.assertEqual(archive.stat().st_ino, original)
+        self.assertEqual(load_archive(str(target))[0], "v1")
+        for path, mode in ((target.parent, 0o2750), (target, 0o2750),
+                           (archive, 0o640), (target / ARCHIVE_RECORD, 0o640)):
+            self.assertEqual(path.stat().st_gid, os.getgid())
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode)
+
+    def test_transfer_leaves_previous_record_on_changed_source_or_conflicting_filename(self):
+        self.complete_archive("v1", "Game")
+        target = self.home / "releases"
+        transfer_archive(str(self.share), str(target))
+        old = (target / ARCHIVE_RECORD).read_bytes()
+
+        source = self.complete_archive("v2", "Good")
+        archive = self.share / source["archive"]
+        data = archive.read_bytes()
+        archive.write_bytes(data.replace(b"Good", b"Bad!"))
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            transfer_archive(str(self.share), str(target))
+        self.assertFalse((target / archive.name).exists())
+
+        archive.write_bytes(data)
+        wrong = data.replace(b"Good", b"Bad!")
+        (target / archive.name).write_bytes(wrong)
+        with self.assertRaisesRegex(ValueError, "different ZIP"):
+            transfer_archive(str(self.share), str(target))
+        self.assertEqual((target / archive.name).read_bytes(), wrong)
+        self.assertEqual((target / ARCHIVE_RECORD).read_bytes(), old)
+        self.assertEqual(sorted(path.name for path in target.iterdir()),
+                         ["game-v1.zip", "game-v2.zip", ARCHIVE_RECORD])
+
+    def test_transfer_rejects_linked_directories(self):
+        self.complete_archive("v1", "Game")
+        alias = self.home / "alias"
+        alias.symlink_to(self.share, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "linked ancestors"):
+            transfer_archive(str(alias), str(self.home / "releases"))
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            transfer_archive(str(self.share), str(alias / "releases"))
+        self.assertFalse((self.share / "releases").exists())
 
     def test_interrupted_workspaces_are_reclaimed_under_their_own_leases(self):
         preparation = private_directory(self.workspace / "preparation")

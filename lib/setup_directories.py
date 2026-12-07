@@ -12,17 +12,20 @@ from lib.validation import validate_filesystem_path
 
 @contextmanager
 def directory_fd(path: str, *, create: bool = False, mode: int = 0o755,
-                 exact_create_mode: bool = False) -> Iterator[int]:
+                 exact_create_mode: bool = False, gid: int = -1) -> Iterator[int]:
     """Open every component without following links; optionally create missing ones.
 
     Mutations through the returned descriptor remain on the opened directory
     even if an unprivileged owner replaces its pathname during setup.
     Set exact_create_mode for public configuration that must remain readable
-    under a private setup umask. Existing directory modes are preserved.
+    under a private setup umask, optionally assigning the group with gid.
+    Existing directories retain their mode and group.
     Creation syncs every parent entry before yielding, including entries left
     by an interrupted earlier invocation, so subsequent state writes are durable.
     """
     validate_filesystem_path(path)
+    if gid != -1 and not exact_create_mode:
+        raise ValueError("Setting a directory group requires exact_create_mode")
     if not os.path.isabs(path) or ".." in path.split(os.sep):
         raise ValueError(f"Setup directory must be absolute without '..': {path}")
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -50,6 +53,8 @@ def directory_fd(path: str, *, create: bool = False, mode: int = 0o755,
             parent, descriptor = descriptor, child
             try:
                 if created and exact_create_mode:
+                    if gid != -1:
+                        os.fchown(descriptor, -1, gid)
                     os.fchmod(descriptor, mode)
                 if create:
                     os.fsync(parent)

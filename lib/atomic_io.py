@@ -43,12 +43,12 @@ def parse_json(content: str | bytes) -> JSON:
         raise ValueError("JSON nesting is too deep") from exc
 
 
-def read_json_file(path: str, *, max_bytes: int = 1024 * 1024) -> JSON:
+def read_json_file(path: str, *, max_bytes: int = 1024 * 1024, dir_fd: int | None = None) -> JSON:
     """Read bounded JSON from a regular file without following the final symlink."""
     validate_filesystem_path(path)
     if type(max_bytes) is not int or max_bytes <= 0:
         raise ValueError('JSON read limit must be a positive integer')
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise ValueError(f'JSON path must be a regular file: {path}')

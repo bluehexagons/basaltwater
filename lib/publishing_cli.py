@@ -11,9 +11,10 @@ import time
 
 from lib.atomic_io import read_json_file
 from lib.publishing import PROVIDERS, Publishing
-from lib.publishing_archive import complete_archive
+from lib.publishing_archive import complete_archive, transfer_archive
 from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import PublishingAuth, credential_paths, environment, executable
+from lib.publishing_github import ReleaseImportError
 from lib.publishing_store import file_lock, private_directory
 from lib.publishing_worker import work
 from lib.tool_results import failure, from_report, success, write_result
@@ -51,6 +52,10 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("directory")
     command.add_argument("archive", help="Exact ZIP filename in the directory")
     command.add_argument("build_id")
+    command = commands.add_parser("archive-transfer", help="Verify and copy a completed ZIP to the release share on its storage host")
+    command.add_argument("source", help="Directory containing the completed ZIP and its record")
+    command.add_argument("destination", help="Local, operator-owned directory served to the publisher")
+    command.add_argument("--group", default="", help="Local group granted read access to the ZIP and its record")
     command = commands.add_parser("prepare")
     command.add_argument("project")
     command.add_argument("--tag", default="", help="Queue an import of a specific GitHub release tag")
@@ -137,6 +142,9 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             result = complete_record(args.repository, args.path, args.build_id, args.record)
         elif name == "archive-complete":
             result = complete_archive(args.directory, args.archive, args.build_id)
+        elif name == "archive-transfer":
+            stage = "archive_transfer"
+            result = transfer_archive(args.source, args.destination, group=args.group)
         elif name == "prepare":
             if args.tag or args.asset:
                 from lib.publishing_preparation import queue_preparation
@@ -255,4 +263,9 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             fields["job"] = admitted
         if preparation:
             fields["preparation"] = preparation
-        return write_result(failure(issue, "Publishing action failed. Inspect the project, artifact, review requirements and VM-local operation history", **fields))
+        message = "Publishing action failed. Inspect the project, artifact, review requirements and VM-local operation history"
+        if name in {"archive-complete", "archive-transfer"} and isinstance(exc, ReleaseImportError):
+            message = str(exc)
+        elif name == "archive-transfer":
+            message = "Could not transfer the ZIP. Check both directories, local storage space and permissions on the storage host."
+        return write_result(failure(issue, message, **fields))

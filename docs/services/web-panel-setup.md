@@ -4,33 +4,28 @@
 
 ## Install and sign in
 
-HTTPS is recommended:
-
-Replace `REPLACE_WITH_A_UNIQUE_PASSWORD` with a unique secret before running
-either command; the placeholder is not a usable password. Command-line
-passwords can appear in shell history and to local process inspectors.
+Use HTTPS and enter a unique password at the hidden prompt. The bare
+`--web-panel-password` flag opens the prompt. Supplying a password as an
+argument is also supported and can expose it to shell history and local process
+inspectors.
 
 ```bash
 basaltw setup agent_vm 192.168.1.50 agent --codex \
-  --web-panel \
-  --web-panel-password 'REPLACE_WITH_A_UNIQUE_PASSWORD' \
-  --ssl
+  --web-panel --ssl --web-panel-password
 ```
 
 The default port is 80 for HTTP or 443 with `--ssl`. Use another port when
 needed:
 
 ```bash
-basaltw patch 192.168.1.50 agent \
-  --web-panel 9443 \
-  --web-panel-password 'REPLACE_WITH_A_UNIQUE_PASSWORD' \
-  --ssl
+basaltw patch 192.168.1.50 agent --web-panel 9443 --ssl --web-panel-password
 ```
 
 Setup prints the panel URL. The Basic Auth username is the setup username. The
-password is hashed before upload and is not saved or reconstructed. Repeat
-`--web-panel-password` to rotate it; omit the flag on a later patch to retain
-it. If the setup username changes, supply a new password. This login also
+password is hashed before upload and is not saved or reconstructed. On a VM
+with the panel enabled, run `basaltw patch HOST USER --web-panel-password` to
+rotate its password on the existing listener. If the setup username changes,
+supply a new password. This login also
 authorizes integrated [privilege approvals](../agents/privilege-approvals.md).
 Keep it out of agent-controlled browsers and tools.
 

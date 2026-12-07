@@ -49,8 +49,9 @@ per-runtime package-manager behavior.
 
 ## VM game publishing
 
-Run `publish` on the VM as its publishing account. Commands emit JSON and use
-VM-local sessions; no controller credential transfer is involved.
+Run storefront commands on the publishing VM as its publishing account. They
+emit JSON and use VM-local sessions. Register builds and transfer shared ZIPs on
+the hosts that hold those files.
 
 ```text
 basaltw publish status|projects|jobs|runs
@@ -59,6 +60,7 @@ basaltw publish project ID [REPOSITORY] butler OWNER/GAME:CHANNEL [--record PATH
 basaltw publish project ID [REPOSITORY] steamcmd APP_ID --depot DEPOT_ID --username ACCOUNT
 basaltw publish complete REPOSITORY ARTIFACT_SUBDIRECTORY INTERNAL_BUILD_ID [--record PATH]
 basaltw publish archive-complete DIRECTORY ZIP_FILENAME INTERNAL_BUILD_ID
+basaltw publish archive-transfer SOURCE_DIRECTORY DESTINATION_DIRECTORY [--group GROUP]
 basaltw publish prepare PROJECT_ID
 basaltw publish prepare PROJECT_ID --tag TAG --asset ZIP_ASSET_NAME
 basaltw publish upload ARTIFACT_ID [--wait [--timeout SECONDS]]
@@ -87,7 +89,9 @@ The `projects`, `jobs` and `runs` list commands return named arrays.
 
 `project` accepts `--build-root DIRECTORY` for an unpacked export or `--archive-root DIRECTORY`
 for shared ZIPs. Run `archive-complete` on the builder after finishing the versioned ZIP
-to write `publishing-archive.json`. Use `--github-repository OWNER/REPO` for release
+to write `publishing-archive.json`. Run `archive-transfer` on the storage host to
+verify that ZIP, copy it into a local release directory, and advance the record.
+With `--group`, it grants that local group read access. Use `--github-repository OWNER/REPO` for release
 imports and add `--github-private` to use the VM's GitHub CLI login. Omit the
 repository argument if the game has no local checkout. `prepare --tag --asset` queues an
 import and returns a preparation ID. Check `status` for its resulting artifact

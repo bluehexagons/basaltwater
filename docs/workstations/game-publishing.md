@@ -11,6 +11,9 @@ Run the setup examples from your Basaltwater controller. Substitute your
 Proxmox node, guest addresses, trusted client addresses, and storage pools.
 The examples use x86-64 Debian 13, `local-lvm` on SSD, and `bulk-lvm` on HDD.
 Use `--key PATH` if you need a specific SSH identity for the guests.
+Add `--dry-run` to preview each setup without creating the guest or entering
+the panel password. The bare `--web-panel-password` flag prompts privately
+when you run setup for real.
 
 ### One VM for development and publishing
 
@@ -22,8 +25,6 @@ VM account. Choose the three-VM setup when storefront credentials need their
 own host.
 
 ```bash
-read -rsp 'Development VM panel password: ' game_panel_password
-printf '\n'
 basaltw setup agent_vm 192.168.20.41/24 agent \
   --provision-on pve1 --base debian-13 \
   --name game-dev --hostname game-dev \
@@ -33,8 +34,7 @@ basaltw setup agent_vm 192.168.20.41/24 agent \
   --access-source 192.168.20.10/32 192.168.20.12/32 \
   --codex --godot \
   --publishing-tool butler --publishing-tool steamcmd \
-  --web-panel --ssl --web-panel-password="$game_panel_password"
-unset game_panel_password
+  --web-panel --ssl --web-panel-password
 ```
 
 Clone your game and run its normal export on the VM. Install any export
@@ -53,7 +53,8 @@ to finish signing in to Codex on the VM.
 The builder and publisher have distinct Samba accounts. Use two directories on
 the HDD so Basaltwater can manage each share's permissions independently. A
 storage-side handoff copies a completed version from the writable inbox to the
-publisher's read-only share.
+publisher's read-only share. The examples start the storage VM first when
+Proxmox boots. Adjust its startup delay for the time your storage VM needs.
 
 #### 1. Samba/Git VM
 
@@ -68,11 +69,11 @@ basaltw credentials set release-reader --service samba --destination 192.168.20.
 basaltw setup server_lite 192.168.20.44/24 gitadmin \
   --provision-on pve1 --base debian-13 \
   --name game-storage --hostname game-storage \
+  --start-order 10 --start-delay 30 \
   --cores 2 --memory 2G \
   --storage root local-lvm 32G --disk-ssd root \
   --storage release-data bulk-lvm 256G \
   --storage-mount release-data /srv/release-data ext4 empty \
-  --apt-install rsync \
   --ssh-access-source 192.168.20.10/32 --ssh-access-source 192.168.20.12/32 \
   --ssh-access-source 192.168.20.46/32 \
   --gogs :3000 /srv/release-data/gogs --ssl \
@@ -98,19 +99,17 @@ can fill it during overlapping preparation and uploads.
 ```bash
 basaltw credentials set release-reader --service smb --destination //192.168.20.44/builds_read
 
-read -rsp 'Publishing VM panel password: ' game_panel_password
-printf '\n'
 basaltw setup server_lite 192.168.20.45/24 publisher \
   --provision-on pve1 --base debian-13 \
   --name game-publisher --hostname game-publisher \
+  --start-order 20 \
   --cores 2 --memory 1.5G \
   --storage root local-lvm 32G --disk-ssd root \
   --swap-file burst /swapfile 2G \
   --access-source 192.168.20.10/32 192.168.20.12/32 \
   --mount-smb /mnt/publishing-inbox 192.168.20.44 release-reader builds_read / \
   --publishing-tool butler --publishing-tool steamcmd \
-  --web-panel --ssl --web-panel-password="$game_panel_password"
-unset game_panel_password
+  --web-panel --ssl --web-panel-password
 ```
 
 #### 3. Build VM
@@ -126,6 +125,7 @@ basaltw credentials set build-writer --service smb --destination //192.168.20.44
 basaltw setup server_dev 192.168.20.46/24 builder \
   --provision-on pve1 --base debian-13 \
   --name game-builder --hostname game-builder \
+  --start-order 30 \
   --cores 4 --memory 4G \
   --storage root local-lvm 64G --disk-ssd root \
   --ssh-access-source 192.168.20.10/32 --ssh-access-source 192.168.20.12/32 \
@@ -135,11 +135,12 @@ basaltw setup server_dev 192.168.20.46/24 builder \
 
 As `builder`, clone the game from Gogs, for example
 `git clone git@192.168.20.44:team/example-game.git`, and run the project's build
-locally. Package the export in a versioned ZIP and register it on the inbox
-with `basaltw publish archive-complete`. Follow the [build handoff commands](game-publishing-operations.md#hand-off-a-build-between-the-two-shares)
-to put the ZIP and completion record on the read share. In the publishing
-panel, set **Shared ZIP directory** to `/mnt/publishing-inbox/example-game/web`
-for that example.
+locally. Follow the [build handoff commands](game-publishing-operations.md#hand-off-a-build-between-the-two-shares)
+to register the finished ZIP on the builder and transfer it on the Samba/Git
+VM. In the publishing panel, set **Shared ZIP directory** to
+`/mnt/publishing-inbox/example-game/web`, then choose **Prepare latest shared ZIP**.
+For Git LFS repositories, you can configure the builder's Gogs certificate and
+HTTPS login during setup using [self-hosted Git and LFS](../agents/git-access.md#self-hosted-https-and-git-lfs).
 
 ### Sign in to the panel and storefronts
 

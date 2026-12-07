@@ -121,7 +121,7 @@ from lib.setup_common import (
 from lib.setup_reboot import restart_after_setup, shutdown_after_setup
 from lib.ssh_utils import workspace_pinned_ssh
 from lib.state_read import StateReadError
-from lib.interactive_setup import prompt_for_missing_passwords
+from lib.interactive_setup import prompt_for_missing_passwords, prompt_for_web_panel_password
 from lib.system_utils import get_current_username
 from lib.types import Deployments, JSONDict, JSONList, NestedStrList, StrList
 from lib.validators import validate_host, validate_username
@@ -2468,6 +2468,7 @@ def run_patch_command(args: argparse.Namespace) -> int:
 
     try:
         resolve_approval_panel_args(args, saved_port=cached_config.privilege_broker_port)
+        prompt_for_web_panel_password(args, saved_port=cached_config.web_panel_port)
         resolve_cli_selection(args, cached_config)
         requested_tools = getattr(args, "agent_tools", None) or []
         disabled_tools = getattr(args, "no_agent_tools", None) or []
@@ -2507,7 +2508,7 @@ def run_patch_command(args: argparse.Namespace) -> int:
 
         validate_final_selection(merged_config, workspace=getattr(args, "workspace", None))
         prepare_cli_build_enrollments(merged_config, args)
-    except (ValueError, OSError, ResourceBusyError, ResourceLockSafetyError) as exc:
+    except (EOFError, KeyboardInterrupt, ValueError, OSError, ResourceBusyError, ResourceLockSafetyError) as exc:
         print(f"Error: {exc}")
         return 1
     return _execute_patch_config(merged_config)

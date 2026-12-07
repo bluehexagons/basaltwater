@@ -1232,11 +1232,13 @@ def add_setup_arguments(
         parser.add_argument(
             "--web-panel-password",
             dest="web_panel_auth_password",
+            nargs="?",
+            const=True,
             metavar="PASSWORD",
             help=(
-                "Controller-local web panel password; transient and hashed "
-                "before staging (the username is the setup username). A "
-                "command-line value may appear in shell history and process arguments"
+                "Prompt for the web panel password, or supply it explicitly. "
+                "The password is hashed before staging. A command-line value "
+                "may appear in shell history and process arguments"
             ),
         )
     browser_automation_group = parser.add_mutually_exclusive_group()

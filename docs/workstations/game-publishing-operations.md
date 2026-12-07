@@ -176,21 +176,25 @@ mkdir -p "$(dirname "$stage")" && mkdir "$stage" &&
   basaltw publish archive-complete "$stage" example-game-v1.2.3.zip v1.2.3
 ```
 
-Open a root shell on the Samba/Git VM from the controller, using the SSH
-identity you used for setup. Copy the matching ZIP into the read share first,
-then update its completion record. The two `rsync` calls make the record
-visible after the ZIP transfer completes. The setup commands create the
-`smb_builds_read` group. The transfer gives that group read access to both files.
+Run the handoff from the controller over SSH as root on the Samba/Git VM.
+Substitute the storage VM's address. `basaltw ssh` uses the saved guest identity.
+The setup places the Basaltwater source under `/opt/basaltwater` and creates the
+`smb_builds_read` group.
 
 ```bash
-stage=/srv/release-data/incoming/example-game/web/v1.2.3
-release_dir=/srv/release-data/builds/example-game/web
-install -d -m 2750 -g smb_builds_read "$release_dir" &&
-  rsync -rt --ignore-existing --chown=root:smb_builds_read --chmod=F640 \
-    "$stage/example-game-v1.2.3.zip" "$release_dir/" &&
-  rsync -rt --ignore-times --chown=root:smb_builds_read --chmod=F640 \
-    "$stage/publishing-archive.json" "$release_dir/"
+basaltw ssh 192.168.20.44 --username root -- \
+  python3 /opt/basaltwater/basaltwater.py publish archive-transfer \
+  /srv/release-data/incoming/example-game/web/v1.2.3 \
+  /srv/release-data/builds/example-game/web --group smb_builds_read
 ```
+
+The transfer creates missing destination directories, verifies the ZIP against
+its completion record, and grants the share group read access. It updates
+`publishing-archive.json` only after the ZIP is in place. Repeating a transfer
+reuses an identical ZIP. A filename collision with different content leaves
+the previous record intact. If you supply your own destination directories,
+give the share group permission to traverse them and read the final directory.
+Update older storage VMs to get `archive-transfer`.
 
 The publisher's **Shared ZIP directory** is `/mnt/publishing-inbox/example-game/web`.
 Run the handoff as a storage-side job if you want to automate it. Retain the

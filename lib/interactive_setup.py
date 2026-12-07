@@ -5,6 +5,7 @@ from __future__ import annotations
 import getpass
 import sys
 from typing import Any
+import warnings
 
 from lib.config import (
     AGENT_TOOLS,
@@ -51,6 +52,35 @@ def _prompt_device_pairing_credentials(args: Any) -> None:
     args.device_pairing_auth_password = password
 
 
+def prompt_for_web_panel_password(args: Any, *, saved_port: int | None = None) -> None:
+    password_option = getattr(args, "web_panel_auth_password", None)
+    if password_option is None:
+        return
+    port = getattr(args, "web_panel_port", None)
+    if port is None:
+        port = saved_port
+    if port is None or getattr(args, "disable_web_panel", False):
+        raise ValueError("--web-panel-password requires --web-panel")
+    args.web_panel_port = port
+    if password_option is not True:
+        return
+    if getattr(args, "dry_run", False):
+        args.web_panel_auth_password = None
+        return
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise ValueError("Run from a terminal to enter the web panel password securely")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            password = getpass.getpass("Web panel password (hidden): ")
+            confirmation = getpass.getpass("Confirm web panel password: ")
+        except getpass.GetPassWarning:
+            raise ValueError("The terminal could not hide the web panel password") from None
+    if not password or password != confirmation:
+        raise ValueError("Enter the same non-empty web panel password twice")
+    args.web_panel_auth_password = password
+
+
 def prompt_for_missing_passwords(args: Any, system_type: str) -> None:
     """Prompt for passwords implied by a setup profile when they are absent.
 
@@ -60,6 +90,7 @@ def prompt_for_missing_passwords(args: Any, system_type: str) -> None:
     account password path.
     """
 
+    prompt_for_web_panel_password(args)
     if getattr(args, "dry_run", False):
         return
 
