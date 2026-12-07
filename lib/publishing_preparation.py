@@ -17,7 +17,9 @@ from lib.publishing_github import (
     redownload_release, release_asset_name, resolve_release,
 )
 from lib.publishing_itch import work_check
-from lib.publishing_release_storage import clean_release_archives, queue_archive_cleanup, release_storage, retained_name
+from lib.publishing_release_storage import (
+    ArchiveMountPending, clean_release_archives, queue_archive_cleanup, release_storage, retained_name,
+)
 from lib.publishing_store import digest, file_lock, identifier, now, private_directory
 from lib.release_management import validate_release_tag
 
@@ -74,8 +76,7 @@ def queue_archive_restore(publishing: Publishing, artifact_id: str) -> dict:
             return json.loads(pending[0])
         request_id = publishing.store.new_id()
         record = {"id": request_id, "project": project["id"], "project_revision": artifact["project_revision"],
-                  "source": artifact["source"], "restore_archive": artifact_id, "state": "queued", "created": now(),
-                  "archive_storage": {"id": request_id, "mount": artifact["archive_storage"]["mount"], "partial_only": True}}
+                  "source": artifact["source"], "restore_archive": artifact_id, "state": "queued", "created": now()}
         return publishing.store.put(db, "preparations", record)
 
 
@@ -215,14 +216,8 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
             return None
         if existing := publishing._matching_prepared(db, artifact):
             return existing
-    if mount := project.get("github_storage"):
-        storage = {"mount": mount, "id": request["id"], "private": bool(project.get("github_private"))}
-        if project.get("github_unwrap"):
-            storage["unwrap"] = True
-        request["archive_storage"] = storage
-        with publishing.store.transaction() as db:
-            publishing.store.put(db, "preparations", {**request, "source": source})
-        return _retain_github(publishing, project, artifact, job, storage, token)
+    if project.get("github_storage"):
+        return _retain_github(publishing, project, request, artifact, job, source, token)
 
     staging, destination = _paths(publishing, request)
     private_directory(staging.parent)
@@ -246,9 +241,16 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
         shutil.rmtree(staging)
 
 
-def _retain_github(publishing: Publishing, project: dict, artifact: dict, job: dict | None, storage: dict, token: str) -> dict:
+def _retain_github(publishing: Publishing, project: dict, request: dict, artifact: dict, job: dict | None,
+                   selector: dict, token: str) -> dict:
     metadata = artifact["source"]
+    storage = {"mount": project["github_storage"], "id": request["id"], "private": bool(project.get("github_private"))}
+    if project.get("github_unwrap"):
+        storage["unwrap"] = True
     with release_storage(storage["mount"], create=True) as (root, fd):
+        request["archive_storage"] = storage
+        with publishing.store.transaction() as db:
+            publishing.store.put(db, "preparations", {**request, "source": selector})
         temporary = root / retained_name(storage["id"], partial=True)
         download_release(metadata, token, temporary)
         temporary.rename(root / retained_name(storage["id"]))
@@ -267,6 +269,9 @@ def _restore_archive(publishing: Publishing, project: dict, request: dict) -> di
     # Retried restores use their own staging path and leave a previously
     # verified copy in place until the replacement is fully checked.
     with release_storage(storage["mount"], create=True) as (root, fd):
+        request["archive_storage"] = {"id": request["id"], "mount": storage["mount"], "partial_only": True}
+        with publishing.store.transaction() as db:
+            publishing.store.put(db, "preparations", request)
         temporary = root / retained_name(request["id"], partial=True)
         try:
             redownload_release(publishing.home, metadata, temporary,
@@ -325,7 +330,7 @@ def work_preparation(publishing: Publishing) -> bool:
     except GitHubRetry as exc:
         retry = exc
         request.update(state="failed", message=str(exc))
-    except ReleasePending as exc:
+    except (ReleasePending, ArchiveMountPending) as exc:
         waiting = True
         request.update(state="failed", message=str(exc))
     except ReleaseImportError as exc:

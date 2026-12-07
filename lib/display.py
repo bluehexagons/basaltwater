@@ -422,6 +422,10 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
         print("  No Claude task executor is implemented; saved and unattended tasks remain Codex-only.")
     if config.godot_bundles:
         print(f"Godot bundles: {', '.join(config.godot_bundles)}")
+    if config.publishing_storage is not None:
+        from lib.publishing_config import publishing_archive_mount
+
+        print(f"Default GitHub release archive storage: {publishing_archive_mount(config) or 'local'}")
     if config.install_sunshine:
         print("Sunshine: Yes (native CachyOS package)")
     if config.install_moonlight:

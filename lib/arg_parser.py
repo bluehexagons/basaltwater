@@ -21,7 +21,7 @@ from lib.homebox_config import DEFAULT_VERSION as HOMEBOX_DEFAULT_VERSION
 from lib.kiosk_config import parse_kiosk_destination
 from lib.notifications import NOTIFICATION_LEVELS
 from lib.publishing_config import PUBLISHING_TOOLS
-from lib.validation import validate_network_port
+from lib.validation import validate_network_port, validate_vm_storage_name
 
 
 def _approval_panel_port(value: str) -> int:
@@ -956,8 +956,11 @@ def add_setup_arguments(
 
     parser.add_argument("--publishing-tool", dest="publishing_tools", action="append", choices=PUBLISHING_TOOLS,
                         help="Install a Debian VM publishing tool independently of Godot; repeat for butler and steamcmd")
-    parser.add_argument("--publishing-storage", metavar="DISK",
-                        help="Use a named VM data disk with --storage-mount for new GitHub publishing destinations")
+    publishing_storage = parser.add_mutually_exclusive_group()
+    publishing_storage.add_argument("--publishing-storage", metavar="DISK", type=validate_vm_storage_name,
+                                    help="Use a named VM data disk with --storage-mount for new GitHub publishing destinations")
+    publishing_storage.add_argument("--no-publishing-storage", dest="publishing_storage", action="store_const", const="",
+                                    help="Use local storage by default for new GitHub publishing destinations")
     parser.add_argument("--publishing-client", action="store_true",
                         help="Install the basaltw launcher for build recipes on a managed Debian host")
     parser.add_argument("--publishing-inbox", nargs=3, metavar=("INCOMING", "RELEASES", "READ_GROUP"),

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 import json
 import os
 from pathlib import Path
@@ -21,6 +21,10 @@ class RetainedArchiveError(ReleaseImportError):
     """The saved mount is readable but the reviewed archive needs restoration."""
 
 
+class ArchiveMountPending(ReleaseImportError):
+    """The selected archive mount has not come up yet."""
+
+
 def release_mount(value: str) -> str:
     validate_filesystem_path(value)
     path = Path(value)
@@ -34,10 +38,15 @@ def archive_mount_directory(mount: str):
     from lib.publishing_handoff import mount_id
 
     root = Path(release_mount(mount))
-    with directory_fd(str(root)) as root_fd, directory_fd(str(root.parent)) as parent_fd:
+    with ExitStack() as descriptors:
+        try:
+            root_fd = descriptors.enter_context(directory_fd(str(root)))
+            parent_fd = descriptors.enter_context(directory_fd(str(root.parent)))
+        except FileNotFoundError:
+            raise ArchiveMountPending("Mount the configured GitHub archive storage before using it.") from None
         current_mount = mount_id(root_fd)
         if current_mount == mount_id(parent_fd):
-            raise ReleaseImportError("Mount the configured GitHub archive storage before using it.")
+            raise ArchiveMountPending("Mount the configured GitHub archive storage before using it.")
         yield root_fd, current_mount
 
 
@@ -51,8 +60,13 @@ def release_storage(mount: str, *, create: bool = False, missing_ok: bool = Fals
                 fd = os.open(ARCHIVE_DIRECTORY, _DIRECTORY_FLAGS, dir_fd=root_fd)
             except FileNotFoundError:
                 if create:
-                    with suppress(FileExistsError):
-                        os.mkdir(ARCHIVE_DIRECTORY, mode=0o700, dir_fd=root_fd)
+                    try:
+                        with suppress(FileExistsError):
+                            os.mkdir(ARCHIVE_DIRECTORY, mode=0o700, dir_fd=root_fd)
+                    except PermissionError:
+                        raise ReleaseImportError(
+                            "Cannot create the GitHub archive directory. Reapply VM setup for a managed data disk or check share permissions."
+                        ) from None
                     os.fsync(root_fd)
                     fd = os.open(ARCHIVE_DIRECTORY, _DIRECTORY_FLAGS, dir_fd=root_fd)
                 elif missing_ok:
@@ -75,12 +89,18 @@ def release_storage(mount: str, *, create: bool = False, missing_ok: bool = Fals
 
 def configure_archive_default(home: str, mount: str) -> None:
     """Save the default from the publishing account after verifying write access."""
-    with release_storage(mount) as (directory, _):
-        if not os.access(directory, os.W_OK | os.X_OK):
-            raise ValueError("The publishing user needs write access to the GitHub archive directory.")
     store = PublishingStore(home)
+    if mount:
+        with release_storage(mount) as (directory, _):
+            if not os.access(directory, os.W_OK | os.X_OK):
+                raise ValueError("The publishing user needs write access to the GitHub archive directory.")
+    elif not os.path.lexists(store.root / "state.sqlite3"):
+        return
     with store.transaction() as db:
-        store.put(db, "settings", {"id": "github-archive-default", "mount": mount})
+        if mount:
+            store.put(db, "settings", {"id": "github-archive-default", "mount": mount})
+        else:
+            db.execute("DELETE FROM records WHERE kind='settings' AND id='github-archive-default'")
 
 
 def archive_default(db) -> str:

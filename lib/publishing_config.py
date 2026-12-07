@@ -34,11 +34,15 @@ def publishing_archive_mount(config: SetupConfig) -> str | None:
     disk = config.publishing_storage
     if disk is None:
         return None
-    validate_vm_storage_name(disk)
-    if (config.machine_type != "vm" or not validate_username(config.username) or config.username == "root"
+    if (not validate_username(config.username) or config.username == "root"
             or config.system_type in {"server_proxmox", "server_wsl", "agent_cachyos",
                                       "custom_steps", "server_github_runner"}):
-        raise ValueError("--publishing-storage requires a managed Debian VM with a non-root publishing user")
+        raise ValueError("Publishing storage settings require a managed Debian server or workstation with a non-root user")
+    if disk == "":
+        return None
+    validate_vm_storage_name(disk)
+    if config.machine_type != "vm":
+        raise ValueError("--publishing-storage requires a managed Debian VM")
     for mount in storage_mounts(config):
         if mount.name == disk:
             if mount.path == "/home":

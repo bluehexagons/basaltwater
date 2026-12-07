@@ -141,21 +141,10 @@ def install_publishing_tools(config: SetupConfig) -> None:
     write_json_state(PUBLISHING_TOOL_STATE, {"version": 1, "users": saved}, mode=0o600)
 
 
-def configure_publishing_storage(config: SetupConfig) -> None:
-    from common.storage_steps import assert_declared_storage_mount
+def _prepare_archive_directory(mount: str, account: pwd.struct_passwd) -> None:
     from lib.publishing_handoff import mount_id
     from lib.publishing_release_storage import ARCHIVE_DIRECTORY, archive_mount_directory
 
-    mount = publishing_archive_mount(config)
-    if mount is None:
-        return
-    if is_dry_run():
-        print(f"  [DRY-RUN] Would set the default GitHub release archive mount to {mount}")
-        return
-    account = pwd.getpwnam(config.username)
-    if account.pw_uid == 0:
-        raise ValueError("Publishing archive storage requires a non-root user")
-    assert_declared_storage_mount(config, mount)
     with archive_mount_directory(mount) as (root_fd, disk):
         parent = os.fstat(root_fd)
         with suppress(FileExistsError):
@@ -175,13 +164,33 @@ def configure_publishing_storage(config: SetupConfig) -> None:
         finally:
             os.close(fd)
 
+
+def configure_publishing_storage(config: SetupConfig) -> None:
+    from common.storage_steps import assert_declared_storage_mount
+
+    if config.publishing_storage is None:
+        return
+    mount = publishing_archive_mount(config)
+    if is_dry_run():
+        print(f"  [DRY-RUN] Default GitHub release archive storage: {mount or 'local'}")
+        return
+    account = pwd.getpwnam(config.username)
+    if account.pw_uid == 0:
+        raise ValueError("Publishing archive storage requires a non-root user")
+    assert_declared_storage_mount(config, account.pw_dir)
+    if mount:
+        if Path(account.pw_dir).is_relative_to(mount):
+            raise ValueError("--publishing-storage requires a data mount separate from the publishing user's home")
+        assert_declared_storage_mount(config, mount)
+        _prepare_archive_directory(mount, account)
+
     # Only the publishing user can write its ledger, including on repeat setup.
     source = str(Path(__file__).resolve().parents[1])
     run(
         ["/usr/sbin/runuser", "-u", account.pw_name, "--", "/usr/bin/python3", "-I", "-B", "-c",
          "import sys; sys.path.insert(0, sys.argv[1]); "
          "from lib.publishing_release_storage import configure_archive_default; configure_archive_default(*sys.argv[2:])",
-         source, account.pw_dir, mount],
+         source, account.pw_dir, mount or ""],
         cwd="/", timeout=30, display_cmd=f"Set default publishing archive storage for {config.username}",
     )
 

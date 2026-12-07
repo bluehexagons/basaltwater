@@ -256,6 +256,45 @@ class GitHubCITests(unittest.TestCase):
         self.assertEqual(fetch.call_count, 1)
         self.assertIn("Mount the configured", self.publisher.status()["preparations"][0]["message"])
         self.assertFalse(list(mount.iterdir()))
+        with self.publisher.store.transaction() as db:
+            self.assertEqual(self.publisher.store.records(db, "archive_cleanup"), [])
+
+    def test_schedule_waits_for_the_archive_mount_and_recovers_on_its_own(self):
+        mount = self.home / "mount"
+        mounted = False
+
+        def mount_id(fd):
+            return int(mounted and Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount))
+
+        self.configure(github_storage=str(mount))
+        job = self.publisher.schedule("remote", 5, source="github")
+        payload = archive_bytes("Build following mount outage")
+        with patch("lib.publishing_handoff.mount_id", side_effect=mount_id), self.response(release(payload), payload) as fetch:
+            self.poll(job)
+            mount.mkdir()
+            for _ in range(3):
+                self.poll(job)
+            self.assertEqual(fetch.call_count, 4)
+            status = self.publisher.status()
+            schedule, = status["jobs"]
+            self.assertEqual(schedule["state"], "enabled")
+            self.assertEqual(schedule["failures"], 0)
+            self.assertIn("Mount the configured", schedule["last_error"])
+            self.assertEqual(status["preparations"], [])
+            self.assertEqual(status["artifacts"], [])
+            self.assertEqual(list(mount.iterdir()), [])
+            with self.publisher.store.transaction() as db:
+                self.assertEqual(self.publisher.store.records(db, "archive_cleanup"), [])
+            mounted = True
+            self.poll(job)
+        self.assertEqual(fetch.call_count, 6)
+        status = self.publisher.status()
+        artifact, = status["artifacts"]
+        stored, = (mount / ARCHIVE_DIRECTORY).iterdir()
+        self.assertEqual(stored.read_bytes(), payload)
+        self.assertEqual(artifact["archive_storage"]["mount"], str(mount))
+        self.assertNotIn("last_error", status["jobs"][0])
+        self.assertEqual(status["runs"], [])
 
     def test_configured_disk_is_used_for_new_destinations_with_a_root_owned_mount(self):
         mount = self.home / "mount"
@@ -296,6 +335,13 @@ class GitHubCITests(unittest.TestCase):
         artifact, = self.publisher.status()["artifacts"]
         self.assertEqual(artifact["archive_storage"]["mount"], str(mount))
         self.assertEqual(self.publisher.status()["runs"], [])
+        configure_archive_default(str(self.home), "")
+        self.configure(project_id="after-clear")
+        status = self.publisher.status()
+        saved = {project["id"]: project for project in status["projects"]}
+        self.assertEqual(saved["new"]["github_storage"], str(mount))
+        self.assertNotIn("github_storage", saved["after-clear"])
+        self.assertEqual(stored.read_bytes(), payload)
 
     def test_restore_pins_original_asset_and_cannot_replace_archive_with_different_bytes(self):
         mount = self.home / "mount"

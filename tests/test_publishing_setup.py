@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
+from io import StringIO
 import os
 from pathlib import Path
 import shlex
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import basaltwater
 import remote_setup
@@ -231,6 +232,27 @@ class PublishingSetupTests(unittest.TestCase):
         self.assertLess(names.index("Preparing VM data storage"), archive_setup)
         self.assertLess(archive_setup, names.index("Configuring Basaltwater web panel"))
 
+        for flags, selection in (([], "release-data"), (["--no-publishing-storage"], "")):
+            with self.subTest(flags=flags):
+                patch_args = parser.parse_args(["patch", saved.host, saved.username, *flags])
+                with patch.object(basaltwater, "load_setup_command", return_value=saved), \
+                        patch.object(basaltwater, "_execute_patch_config", return_value=0) as apply:
+                    self.assertEqual(basaltwater.run_patch_command(patch_args), 0)
+                updated = apply.call_args.args[0]
+                self.assertEqual(updated.publishing_storage, selection)
+                replay = SetupConfig.from_dict(updated.host, updated.system_type, updated.to_dict())
+                if flags:
+                    self.assertIn("--no-publishing-storage", replay.to_setup_command())
+                replay_args = guest_parser.parse_args(shlex.split(" ".join(replay.to_remote_args())))
+                with patch.object(remote_setup, "resolve_machine_type", return_value="vm"):
+                    replay_guest = remote_setup.config_from_remote_args(replay_args)
+                self.assertEqual(replay_guest.publishing_storage, selection)
+                self.assertIn(steps.configure_publishing_storage, dict(get_steps_for_system_type(replay_guest)).values())
+
+        for flags in (["--publishing-storage", ""], ["--publishing-storage", "release-data", "--no-publishing-storage"]):
+            with self.subTest(flags=flags), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                parser.parse_args(["patch", saved.host, saved.username, *flags])
+
         for disk, mounts, message in (
             ("typo", guest.storage_mounts, "matching --storage-mount"),
             ("root", guest.storage_mounts, "reserved"),
@@ -285,7 +307,7 @@ class PublishingSetupTests(unittest.TestCase):
                 args = run.call_args.args[0]
                 self.assertEqual(args[:4], ["/usr/sbin/runuser", "-u", "publisher", "--"])
                 self.assertEqual(args[-2:], [temporary, str(mount)])
-                self.assertTrue(all(call.args == (config, str(mount)) for call in verify.call_args_list))
+                self.assertEqual(verify.call_args_list, [call(config, temporary), call(config, str(mount))] * 2)
                 owner = account.pw_uid
                 (archive / "existing.archive").write_text("retained")
                 steps.configure_publishing_storage(config)
@@ -295,6 +317,24 @@ class PublishingSetupTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "different account"):
                     steps.configure_publishing_storage(config)
                 self.assertEqual(run.call_count, 2)
+                account.pw_dir = str(mount / "publisher")
+                with self.assertRaisesRegex(ValueError, "separate from the publishing user's home"):
+                    steps.configure_publishing_storage(config)
+                account.pw_dir = temporary
+                verify.reset_mock(side_effect=True)
+                verify.side_effect = RuntimeError("Missing home disk")
+                with self.assertRaisesRegex(RuntimeError, "Missing home disk"):
+                    steps.configure_publishing_storage(config)
+                verify.assert_called_once_with(config, temporary)
+                self.assertEqual(run.call_count, 2)
+                verify.reset_mock(side_effect=True)
+                config.publishing_storage = ""
+                mounted = False
+                steps.configure_publishing_storage(config)
+                verify.assert_called_once_with(config, temporary)
+                self.assertEqual(run.call_args.args[0][-2:], [temporary, ""])
+                self.assertEqual((archive / "existing.archive").read_text(), "retained")
+                chown.assert_called_once()
 
     def test_independent_selection_roundtrips_without_engine(self):
         parser = create_setup_argument_parser("test")

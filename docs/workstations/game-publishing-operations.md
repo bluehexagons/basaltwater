@@ -158,8 +158,9 @@ game is inside one directory. Review and approve the result under **Prepared bui
 Use `--publishing-storage DISK` with the same disk name as `--storage-mount`.
 Setup creates a private `.basaltwater-github-archives` directory on the disk.
 New destinations in the panel start with this path in **Archive storage
-mount**. Existing destinations keep their saved paths. For Samba, enter the
-path of a dedicated writable share mount. Clear the field to keep expanded
+mount**. Use `--no-publishing-storage` in `basaltw patch` to restore the local
+default for new destinations. For Samba, enter the path of a dedicated writable
+share mount. Clear the field on an individual destination to keep its expanded
 snapshots on local storage. The [standalone setup](game-publishing.md#one-publishing-vm-with-github-actions)
 shows both options.
 
@@ -175,10 +176,13 @@ has been replaced or removed. For a missing or changed archive, choose
 fetches the original asset ID and checks its size and SHA-256 before replacing
 the retained archive. If GitHub no longer has those bytes, restore them from
 backup or import the replacement as a new build. Approve a new upload after
-restoring. For an unavailable mount, bring it back before retrying. The worker
-cleans up removed or interrupted archives in the background and retries when the
-mount is available. Channel promotions can share a retained archive until the
-last prepared build using it is removed.
+restoring. When the archive disk is unmounted, scheduled GitHub imports keep
+checking at the configured interval. Bring the mount back before retrying a
+manual import or restore. If the archive directory on a managed disk is missing,
+reapply setup to recreate it. The worker cleans up removed or interrupted
+archives in the background and retries when the mount is available. Channel
+promotions can share a retained archive until the last prepared build using it
+is removed.
 
 ### Connect to an optional Gogs mirror
 
