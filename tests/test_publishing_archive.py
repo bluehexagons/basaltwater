@@ -30,7 +30,9 @@ class PublishingArchiveTests(unittest.TestCase):
 
     def setUp(self):
         fixtures.PublishingTests.setUp(self)
-        self.enterContext(patch("lib.publishing_worker.os.geteuid", return_value=1000))
+        # Simulate a non-root worker without changing the archive's filesystem identity.
+        worker_os = self.enterContext(patch("lib.publishing_worker.os", wraps=os))
+        worker_os.geteuid.return_value = 1000
         self.share = self.home / "read-only-share"
         self.share.mkdir()
         self.workspace = self.publisher.store.root / "archive-work"
