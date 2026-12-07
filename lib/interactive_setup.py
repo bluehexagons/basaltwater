@@ -54,7 +54,9 @@ def _prompt_device_pairing_credentials(args: Any) -> None:
 
 def prompt_for_web_panel_password(args: Any, *, saved_port: int | None = None) -> None:
     password_option = getattr(args, "web_panel_auth_password", None)
-    if password_option is None:
+    if password_option is not True and not isinstance(password_option, str):
+        return
+    if password_option is not True and saved_port is None:
         return
     port = getattr(args, "web_panel_port", None)
     if port is None:
