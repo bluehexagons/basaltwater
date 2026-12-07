@@ -113,6 +113,8 @@ def _run_tone(run: dict) -> str:
 def _source_label(source: dict | None) -> str:
     if source and source["kind"] == "github":
         return source["repository"] + " / " + source["tag"] + " / " + source["asset"]
+    if source and source["kind"] == "archive":
+        return source.get("archive") or "Shared build ZIP"
     return "Completed export"
 
 
@@ -254,13 +256,15 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
             destination += _input("target", "Steam AppID", project.get("target", ""))
             destination += _input("depot", "Steam DepotID", project.get("depot", ""))
             destination += _input("username", "Steam account name", project.get("username", ""), hint="Use the account’s sign-in name.")
-        exports = (_input("build_root", "Completed export directory", project.get("build_root", ""), required=False,
-                          hint="Use a local path or a mounted builder share.") +
+        exports = (_input("archive_root", "Shared ZIP directory", project.get("archive_root", ""), required=False,
+                          hint="Use the mounted directory that contains publishing-archive.json.") +
+                   _input("build_root", "Completed export directory", project.get("build_root", ""), required=False,
+                          hint="Use this for unpacked exports when the shared ZIP directory is blank.") +
                    _input("record", "Completion record", project.get("record", ".basaltwater/publishing-complete.json"),
-                          hint="Relative to the export directory or local checkout."))
+                          hint="For unpacked exports. Relative to the export directory or checkout."))
         github = (_input("github_repository", "GitHub repository", project.get("github_repository", ""), required=False, hint="Use owner/repo.") +
                   _checkbox("github_private", "Use the VM’s GitHub login for this repository", checked=project.get("github_private", False)))
-        return (_fieldset("Destination", destination) + _fieldset("GitHub releases", github) + _fieldset("Completed exports", exports) +
+        return (_fieldset("Destination", destination) + _fieldset("Local or shared builds", exports) + _fieldset("GitHub releases", github) +
                 _input("repository", "Local project checkout", project.get("repository", ""), required=False,
                        hint="Optional. Use it for release writing or as the base directory for completed exports."))
 
@@ -278,10 +282,14 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         else:
             content += '<p><a href="' + _escape(editor_link(project).removesuffix("/devlog")) + '">Open itch.io game</a></p>'
         jobs = [job for job in snapshot["jobs"] if job["project"] == project["id"] and job["state"] != "removed"]
-        folder = project.get("build_root") or project["repository"]
+        archive = project.get("archive_root", "")
+        folder = "" if archive else project.get("build_root") or project["repository"]
         repository = project.get("github_repository", "")
-        if folder or repository:
+        if archive or folder or repository:
             content += '<div class="publishing-grid publishing-sources">'
+        if archive:
+            content += '<div><h4>Shared build ZIP</h4><p><code>' + _escape(archive) + '</code></p>'
+            content += form("prepare", _hidden("project", project["id"]), "Prepare latest shared ZIP", fragment="build-preparations", style="primary") + '</div>'
         if folder:
             content += '<div><h4>Completed export</h4><p><code>' + _escape(folder) + '</code></p>'
             content += form("prepare", _hidden("project", project["id"]), "Prepare completed build", fragment="build-preparations", style="primary") + '</div>'
@@ -289,13 +297,13 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
             content += '<div><h4>GitHub release</h4><p><a href="https://github.com/' + _escape(repository) + '/releases">GitHub releases</a> · ' + _escape(repository) + '</p>'
             content += form("prepare", _hidden("project", project["id"]) + _input("tag", "Release tag") +
                             _input("asset", "ZIP asset name"), "Import GitHub release build", fragment="build-preparations", style="primary") + '</div>'
-        if folder or repository:
+        if archive or folder or repository:
             content += '</div>'
         else:
             content += '<p class="empty">Add a build source in destination settings.</p>'
         if jobs:
             content += '<p><a href="#job-' + _escape(jobs[0]["id"]) + '">Manage preparation schedule</a></p>'
-        elif folder:
+        elif archive or folder:
             content += _disclose("Schedule build preparation", form("schedule", _hidden("project", project["id"]) +
                                  _input("interval", "Preparation interval (minutes)", "60", kind="number"), "Save preparation schedule", fragment="jobs"))
         if secure and service in features.tools:
@@ -361,12 +369,15 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
             label, tone = "Prepared", "neutral"
         summary = _record(artifact["build_id"], project["id"] if stale else project["id"] + " · " + destination, label, tone)
         fragment = "build-" + artifact["id"]
+        source = artifact.get("source") or {}
         content += _record_start(fragment, summary) + '<dl class="publishing-facts">'
-        content += _fact("Source", _escape(_source_label(artifact.get("source")))) + _fact("Files", str(artifact["file_count"]))
+        content += _fact("Source", _escape(_source_label(source))) + _fact("Files", str(artifact["file_count"]))
+        if source.get("kind") == "archive":
+            content += _fact("ZIP SHA-256", '<code>' + _escape(source["sha256"]) + '</code>')
         content += _fact("SHA-256", '<code>' + _escape(artifact["digest"]) + '</code>') + '</dl>'
         if stale or damaged:
             reason = "The destination configuration changed or is unavailable." if stale else "The retained snapshot changed or is unavailable."
-            content += '<p>' + reason + ' <a href="#project-' + _escape(project["id"]) + '">Prepare a new snapshot</a> before publishing.</p>'
+            content += '<p>' + reason + ' <a href="#project-' + _escape(project["id"]) + '">Prepare the build again</a> before publishing.</p>'
         else:
             if artifact["public_text"]:
                 eligible = {item["id"] for item in snapshot["drafts"] if item["project"] == project["id"] and item["review"]
@@ -405,7 +416,7 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         if sibling_channels and not (stale or damaged or artifact["public_text"]):
             other_actions += form("promote-itch", _hidden("artifact", artifact["id"]) + _select("destination", "Destination channel", sibling_channels),
                                   "Prepare for another channel", fragment="builds")
-        other_actions += form("artifact-remove", _hidden("artifact", artifact["id"]), "Remove unused snapshot", fragment="builds", style="danger")
+        other_actions += form("artifact-remove", _hidden("artifact", artifact["id"]), "Remove unused prepared build", fragment="builds", style="danger")
         content += _disclose("Other build actions", other_actions) + '</div></details>'
     content += '</section><section id="history" class="publishing-section"><h2>Publish history</h2>'
     if not snapshot["runs"]:
@@ -432,6 +443,9 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
         content += _record_start(fragment, summary) + '<h3>' + operation + '</h3>'
         if run.get("message"):
             content += '<p>' + _escape(run["message"]) + '</p>'
+        if (run["state"] == "preflight-failed" and run["operation"] == "upload"
+                and (run.get("source") or {}).get("kind") == "archive" and run["artifact"] in artifact_ids):
+            content += '<p><a href="#build-' + _escape(run["artifact"]) + '">Return to the prepared build</a></p>'
         assigned = run.get("itch_assigned_build_id") if not run.get("receipt") else ""
         build_label = "BuildID assigned by Butler" if assigned else "Provider BuildID"
         content += '<dl class="publishing-facts">' + _fact(build_label, '<code>' + _escape(assigned or run.get("receipt") or "Unavailable") + '</code>')
@@ -481,7 +495,7 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
     workflow = content + '</section>'
     content = settings + '<section id="jobs" class="publishing-section"><h2>Preparation schedules</h2><p>Schedules prepare completed builds for manual approval.</p>'
     if not snapshot["jobs"]:
-        content += '<p class="empty">No preparation schedules yet. <a href="#projects">Schedule a completed export from its project</a>.</p>'
+        content += '<p class="empty">No preparation schedules yet. <a href="#projects">Schedule a build check from its project</a>.</p>'
     for job in snapshot["jobs"]:
         fragment = "job-" + job["id"]
         enabled = job["state"] == "enabled"
@@ -606,7 +620,7 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
 FIELDS = {
     "steam-api": {"key"}, "beta-prepare": {"run", "branch"}, "beta-promote": {"release", "confirmation"}, "promote-itch": {"artifact", "destination"},
     "login": {"provider", "username"}, "login-input": {"id", "response"}, "login-cancel": {"id"}, "logout": {"provider", "confirmation"},
-    "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "github_repository", "github_private"},
+    "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "archive_root", "github_repository", "github_private"},
     "prepare": {"project", "tag", "asset"},
     "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
     "reconcile": {"run", "outcome", "receipt"}, "itch-status": {"run"}, "itch-allow-retry": {"run", "observed_at"},
@@ -653,7 +667,8 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         manager.save_project(values["id"], values.get("repository", ""), values["provider"], values["target"],
                              depot=values.get("depot", ""), username=values.get("username", ""), record=values["record"],
                              hidden=values.get("hidden") == "yes", build_root=values.get("build_root", ""),
-                             github_repository=values.get("github_repository", ""), github_private=values.get("github_private") == "yes")
+                             archive_root=values.get("archive_root", ""), github_repository=values.get("github_repository", ""),
+                             github_private=values.get("github_private") == "yes")
     elif action == "prepare":
         from lib.publishing_preparation import queue_preparation
 

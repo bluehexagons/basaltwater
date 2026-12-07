@@ -9,11 +9,14 @@ from types import SimpleNamespace
 import unittest
 import urllib.parse
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_publishing as view
 from common.service_tools.web_panel_features import PanelFeatures
+from lib.publishing_archive import complete_archive
 from lib.publishing_itch import queue_check, work_check
+from lib.publishing_preparation import work_preparations
 from tests import test_publishing as fixtures
 
 
@@ -57,6 +60,35 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('href="/publishing" aria-current="page"', page)
         self.assertIn('name="key" type="password" value=""', page)
         self.state.publishing_auth.begin.assert_not_called()
+
+    def test_shared_zip_can_be_configured_prepared_and_reviewed_in_panel(self):
+        share = self.home / "build-share"
+        share.mkdir()
+        with ZipFile(share / "game-v1.zip", "w") as archive:
+            archive.writestr("index.html", "Completed web game")
+        record = complete_archive(str(share), "game-v1.zip", "v1")
+        handler = self.handler("/actions/publishing/project", {"csrf": self.state.csrf_token,
+            "id": "shared", "provider": "butler", "target": "owner/game:web", "archive_root": str(share),
+            "record": ".basaltwater/publishing-complete.json"})
+        handler.do_POST()
+        self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+        with patch.object(self.state.publishing, "start_worker") as worker:
+            handler = self.handler("/actions/publishing/prepare", {"csrf": self.state.csrf_token, "project": "shared"})
+            handler.do_POST()
+            self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+        worker.assert_called_once_with(queue="preparation")
+        work_preparations(self.publisher)
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        for label in ("Shared ZIP directory", "Prepare latest shared ZIP", "Schedule build preparation",
+                      "game-v1.zip", "ZIP SHA-256", record["sha256"], "Approve v1 for owner/game:web"):
+            self.assertIn(label, page)
+        status = self.publisher.status()
+        self.assertEqual(status["runs"], [])
+        handler = self.handler("/actions/publishing/upload", {"csrf": self.state.csrf_token,
+            "artifact": status["artifacts"][0]["id"]})
+        handler.do_POST()
+        self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertEqual(self.publisher.status()["runs"], [])
 
     def test_review_exact_hash_and_translation_text_is_escaped(self):
         en = self.publisher.draft("game", "en", "Update <one>", "Hello <script>alert(1)</script>")
@@ -305,7 +337,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.publisher.save_project("game", str(self.repo), "butler", "owner/game:changed")
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
         self.assertIn("Reprepare for current destination", page)
-        self.assertIn('href="#project-game">Prepare a new snapshot', page)
+        self.assertIn('href="#project-game">Prepare the build again', page)
         self.assertIn('id="project-game"', page)
         self.assertIn(artifact["digest"], page)
         self.assertNotIn('action="/actions/publishing/upload', page)

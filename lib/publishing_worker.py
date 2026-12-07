@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterator
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -14,11 +15,14 @@ import subprocess
 import time
 
 from lib.atomic_io import write_text_atomic
-from lib.publishing import Publishing
+from lib.publishing import PROVIDERS, Publishing
+from lib.publishing_archive import archive_backed, clear_workspace, unpack_archive
+from lib.publishing_artifacts import scan
 from lib.publishing_auth import credential_paths, environment, executable
+from lib.publishing_github import ReleaseImportError
 from lib.publishing_itch import assigned_build_id
 from lib.publishing_preparation import allow_separate_preparation_worker, work_preparations
-from lib.publishing_store import file_lock, now, private_directory
+from lib.publishing_store import digest, file_lock, now, private_directory
 
 
 def upload_command(publishing: Publishing, run: dict, artifact: dict) -> list[str]:
@@ -34,7 +38,8 @@ def upload_command(publishing: Publishing, run: dict, artifact: dict) -> list[st
         if project.get("hidden"):
             command.append("--hidden")
         return command
-    directory = private_directory(publishing.store.root / "run-files" / run["id"])
+    directory = private_directory(Path(artifact["snapshot"]).parent / "steam" if archive_backed(artifact)
+                                  else publishing.store.root / "run-files" / run["id"])
     # All paths are generated local paths; VDF escaping is stricter than shell
     # quoting. No user-supplied VDF or SetLive is ever accepted.
     def quote(value: str) -> str:
@@ -176,6 +181,14 @@ def _dispatch(publishing: Publishing) -> None:
                         release = publishing.store.get(db, "releases", run["release"])
                         release["state"] = "unknown"
                         publishing.store.put(db, "releases", release)
+        # A native child inherits the provider lease. Reclaim staging left by
+        # an interrupted supervisor only after that child has released it.
+        for service in PROVIDERS:
+            try:
+                with file_lock(root / (service + ".lock")):
+                    clear_workspace(root / "archive-work" / service)
+            except (OSError, RuntimeError, ValueError):
+                continue
         while True:
             with publishing.store.transaction() as db:
                 queued = [run for run in publishing.store.records(db, "runs") if run["state"] == "queued"]
@@ -184,14 +197,24 @@ def _dispatch(publishing: Publishing) -> None:
             progress = False
             for saved in reversed(queued):
                 try:
-                    with file_lock(root / (saved["project_config"]["provider"] + ".lock")) as lease_fd:
+                    service = saved["project_config"]["provider"]
+                    with file_lock(root / (service + ".lock")) as lease_fd, ExitStack() as workspace:
                         snapshot_ok = False
+                        payload = None
+                        source_failure = "Could not stage the shared ZIP. Check its mount, permissions and VM free space."
                         if saved["operation"] == "upload" and not saved.get("job"):
                             try:
                                 with publishing.store.transaction() as db:
                                     artifact = publishing.store.get(db, "artifacts", saved["artifact"])
-                                publishing.verify_snapshot(artifact)
+                                if archive_backed(artifact):
+                                    payload = workspace.enter_context(unpack_archive(artifact["source"], root / "archive-work" / service))
+                                    if digest(scan(payload)) != artifact["digest"]:
+                                        raise ReleaseImportError("The unpacked ZIP does not match the prepared build.")
+                                else:
+                                    publishing.verify_snapshot(artifact)
                                 snapshot_ok = True
+                            except ReleaseImportError as exc:
+                                source_failure = str(exc)
                             except (OSError, RuntimeError, ValueError):
                                 pass
                         with publishing.store.transaction() as db:
@@ -215,11 +238,16 @@ def _dispatch(publishing: Publishing) -> None:
                                         raise ValueError(failure)
                                     artifact = publishing.store.get(db, "artifacts", run["artifact"])
                                     if not snapshot_ok:
-                                        artifact["invalid_snapshot"] = True
-                                        publishing.store.put(db, "artifacts", artifact)
-                                        failure = "Retained build is unavailable or changed; prepare it again"
-                                        raise ValueError("Snapshot is unavailable or changed")
+                                        if archive_backed(artifact):
+                                            failure = source_failure
+                                        else:
+                                            artifact["invalid_snapshot"] = True
+                                            publishing.store.put(db, "artifacts", artifact)
+                                            failure = "Retained build is unavailable or changed; prepare it again"
+                                        raise ValueError(failure)
                                     publishing._valid_artifact(db, artifact)
+                                    if payload is not None:
+                                        artifact["snapshot"] = str(payload)
                                     command = upload_command(publishing, run, artifact)
                             except (OSError, RuntimeError, ValueError):
                                 run.update(state="preflight-failed", message=failure, finished=now())

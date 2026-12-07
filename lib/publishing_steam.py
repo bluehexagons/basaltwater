@@ -10,6 +10,7 @@ import urllib.parse
 
 from lib.atomic_io import write_text_atomic
 from lib.publishing import Publishing, project_revision
+from lib.publishing_archive import archive_backed
 from lib.publishing_store import digest, file_lock, now, private_directory, private_file, safe_text
 
 MAX_RESPONSE = 1024 * 1024
@@ -177,7 +178,10 @@ def execute_beta(publishing: Publishing, run: dict) -> dict:
         with publishing.store.transaction() as db:
             uploaded = publishing.store.get(db, "runs", release["run"])
             artifact = publishing.store.get(db, "artifacts", uploaded["artifact"])
-        publishing.verify_snapshot(artifact)
+        # Archive uploads verified the exact ZIP and reviewed content before
+        # dispatch. Beta promotion operates on the recorded Steam BuildID.
+        if not archive_backed(artifact):
+            publishing.verify_snapshot(artifact)
         with publishing.store.transaction() as db:
             cancelled = publishing.store.get(db, "runs", run["id"]).get("cancel_requested")
             if not cancelled:

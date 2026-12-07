@@ -11,6 +11,7 @@ import time
 
 from lib.atomic_io import read_json_file
 from lib.publishing import PROVIDERS, Publishing
+from lib.publishing_archive import complete_archive
 from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import PublishingAuth, credential_paths, environment, executable
 from lib.publishing_store import file_lock, private_directory
@@ -29,14 +30,16 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     runs.add_argument("--id", metavar="JOB_ID", help="Read one retained run by its job ID")
     command = commands.add_parser("project", help="Configure a destination without credentials")
     command.add_argument("id")
-    command.add_argument("repository")
+    command.add_argument("repository", nargs="?", default="", help="Optional local project checkout")
     command.add_argument("provider", choices=PROVIDERS)
     command.add_argument("target")
     command.add_argument("--depot", default="")
     command.add_argument("--username", default="")
     command.add_argument("--record", default=".basaltwater/publishing-complete.json")
     command.add_argument("--hidden", action="store_true", help="Request hidden visibility when creating an itch.io channel")
-    command.add_argument("--build-root", default="", help="Completed export directory or mounted builder share")
+    sources = command.add_mutually_exclusive_group()
+    sources.add_argument("--build-root", default="", help="Completed export directory or mounted builder share")
+    sources.add_argument("--archive-root", default="", help="Directory with completed ZIPs and publishing-archive.json")
     command.add_argument("--github-repository", default="", help="GitHub OWNER/REPO used for release ZIP imports")
     command.add_argument("--github-private", action="store_true", help="Use the VM account's GitHub CLI credentials")
     command = commands.add_parser("complete", help="Atomically declare a completed build")
@@ -44,6 +47,10 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("path")
     command.add_argument("build_id")
     command.add_argument("--record", default=".basaltwater/publishing-complete.json")
+    command = commands.add_parser("archive-complete", help="Declare a versioned build ZIP available on a shared directory")
+    command.add_argument("directory")
+    command.add_argument("archive", help="Exact ZIP filename in the directory")
+    command.add_argument("build_id")
     command = commands.add_parser("prepare")
     command.add_argument("project")
     command.add_argument("--tag", default="", help="Queue an import of a specific GitHub release tag")
@@ -125,9 +132,11 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             result = publisher.save_project(args.id, args.repository, args.provider, args.target,
                                             depot=args.depot, username=args.username, record=args.record, hidden=args.hidden,
                                             build_root=args.build_root, github_repository=args.github_repository,
-                                            github_private=args.github_private)
+                                            github_private=args.github_private, archive_root=args.archive_root)
         elif name == "complete":
             result = complete_record(args.repository, args.path, args.build_id, args.record)
+        elif name == "archive-complete":
+            result = complete_archive(args.directory, args.archive, args.build_id)
         elif name == "prepare":
             if args.tag or args.asset:
                 from lib.publishing_preparation import queue_preparation

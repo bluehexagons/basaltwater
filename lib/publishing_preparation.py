@@ -8,6 +8,7 @@ import shutil
 import zipfile
 
 from lib.publishing import Publishing, project_revision
+from lib.publishing_archive import clear_workspace
 from lib.publishing_artifacts import scan
 from lib.publishing_github import ReleaseImportError, asset_name, download_release, extract_zip
 from lib.publishing_itch import work_check
@@ -25,8 +26,10 @@ def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "",
                 raise ValueError("Configure a GitHub repository first")
             source = {"kind": "github", "repository": project["github_repository"],
                       "tag": validate_release_tag(tag), "asset": asset_name(asset)}
+        elif project.get("archive_root"):
+            source = {"kind": "archive"}
         elif not (project.get("build_root") or project["repository"]):
-            raise ValueError("Configure a completed-build directory first")
+            raise ValueError("Configure a completed export or shared ZIP directory first")
         for pending in publishing.store.records(db, "preparations"):
             if pending["project"] == project_id and pending["state"] in {"queued", "running"}:
                 if pending["project_revision"] == revision and pending["source"] == source:
@@ -44,6 +47,14 @@ def _paths(publishing: Publishing, request: dict) -> tuple[Path, Path]:
 
 def recover_preparations(publishing: Publishing) -> None:
     """Called under the worker lease before claiming queued operations."""
+    root = publishing.store.root
+    try:
+        with file_lock(root / "archive-preparation.lock"):
+            clear_workspace(root / "archive-work" / "preparation")
+    except (OSError, RuntimeError, ValueError):
+        # An active preparation may belong to the scheduler or the CLI.
+        # Workspace errors are reported when its next archive is prepared.
+        pass
     with publishing.store.transaction() as db:
         for request in publishing.store.records(db, "preparations"):
             if request["state"] != "running":

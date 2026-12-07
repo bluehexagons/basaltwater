@@ -16,7 +16,9 @@ import sys
 import urllib.parse
 
 from lib.project_manifest import load_manifest
+from lib.publishing_archive import archive_backed, load_archive, unpack_archive
 from lib.publishing_artifacts import checked_directory, load_completion, relative_path, scan, snapshot
+from lib.publishing_github import ReleaseImportError
 from lib.publishing_languages import language_tag, parse_publishing
 from lib.publishing_store import PublishingStore, digest, file_lock, identifier, now, private_directory, private_file, safe_text
 from lib.validation import validate_github_runner_repository
@@ -100,18 +102,22 @@ class Publishing:
     def save_project(self, project_id: str, repository: str, service: str, destination: str,
                      *, depot: str = "", username: str = "", record: str = ".basaltwater/publishing-complete.json",
                      hidden: bool = False, build_root: str = "", github_repository: str = "",
-                     github_private: bool = False) -> dict:
+                     github_private: bool = False, archive_root: str = "") -> dict:
         service = provider(service)
         project = {"id": identifier(project_id), "repository": str(checked_directory(repository)) if repository else "",
                    "provider": service, "target": target(destination, service), "record": relative_path(record)}
         if build_root:
             project["build_root"] = str(checked_directory(build_root))
+        if archive_root:
+            if build_root:
+                raise ValueError("Choose either a completed export directory or a shared ZIP directory")
+            project["archive_root"] = str(checked_directory(archive_root))
         if github_repository:
             project["github_repository"] = validate_github_runner_repository(github_repository)
             if github_private:
                 project["github_private"] = True
-        if not (repository or build_root or github_repository):
-            raise ValueError("Configure a local or mounted build directory or a GitHub repository")
+        if not (repository or build_root or github_repository or archive_root):
+            raise ValueError("Configure a completed export, a shared ZIP directory or a GitHub repository")
         if service == "steamcmd":
             if not validate_steam_account_name(username):
                 raise ValueError("Invalid Steam account name")
@@ -128,10 +134,25 @@ class Publishing:
         revision = project_revision(project)
         if request is not None and request["project_revision"] != revision:
             raise ValueError("Project changed after preparation was requested")
+        artifact_id = request["id"] if request is not None else self.store.new_id()
+        if project.get("archive_root"):
+            build_id, source = load_archive(project["archive_root"])
+            artifact = {"id": artifact_id, "project": project_id, "project_revision": revision,
+                        "build_id": build_id, "source": source}
+            if job is not None:
+                with self.store.transaction() as db:
+                    existing = self._matching_prepared(db, artifact)
+                if existing:
+                    return existing
+            root = self.store.root
+            with file_lock(root / "archive-preparation.lock", blocking=True):
+                with unpack_archive(source, root / "archive-work" / "preparation") as payload:
+                    entries = scan(payload)
+            artifact.update(entries=entries, digest=digest(entries), created=now())
+            return self._save_prepared(project, artifact, job=job)
         root = project.get("build_root") or project["repository"]
         if not root:
             raise ValueError("Configure a completed-build directory before preparing")
-        artifact_id = request["id"] if request is not None else self.store.new_id()
         record, source = load_completion(root, project["record"])
         provenance = {"kind": "directory", "record": project["record"]} if project.get("build_root") else None
         if job is not None:
@@ -149,27 +170,28 @@ class Publishing:
 
     @staticmethod
     def _matching_prepared(db, artifact: dict) -> dict | None:
+        fingerprint = artifact.get("digest")
         row = db.execute("""
             SELECT document FROM records WHERE kind='artifacts'
             AND json_extract(document,'$.project')=?
             AND json_extract(document,'$.project_revision')=?
-            AND json_extract(document,'$.digest')=?
+            AND (? IS NULL OR json_extract(document,'$.digest')=?)
             AND json_extract(document,'$.build_id')=?
             AND json_extract(document,'$.source') IS json_extract(?, '$')
             AND json_extract(document,'$.invalid_snapshot') IS NULL
             ORDER BY rowid DESC LIMIT 1
-            """, (artifact["project"], artifact["project_revision"], artifact["digest"],
+            """, (artifact["project"], artifact["project_revision"], fingerprint, fingerprint,
                   artifact["build_id"], json.dumps(artifact.get("source")))).fetchone()
         if row:
             existing = json.loads(row[0])
-            if Path(existing["snapshot"]).is_dir():
+            if archive_backed(existing) or Path(existing["snapshot"]).is_dir():
                 return existing
         return None
 
     def _save_prepared(self, project: dict, artifact: dict, *, job: dict | None = None) -> dict:
         project_id = project["id"]
         revision = artifact["project_revision"]
-        directory = Path(artifact["snapshot"])
+        directory = artifact.get("snapshot")
         # Common public release-note files require a separately reviewed exact
         # revision. Other in-game writing remains the project's responsibility.
         artifact["public_text"] = [entry["path"] for entry in artifact["entries"]
@@ -188,7 +210,7 @@ class Publishing:
                 if duplicate:
                     return duplicate
                 if db.execute("SELECT COUNT(*) FROM records WHERE kind='artifacts'").fetchone()[0] >= 100:
-                    raise ValueError("Remove unused snapshots before preparing more builds (limit: 100)")
+                    raise ValueError("Remove unused prepared builds before preparing more (limit: 100)")
                 # Reuse only an existing exact human-reviewed body for this
                 # destination. A build schedule never approves new writing.
                 for draft in self.store.records(db, "drafts"):
@@ -205,7 +227,7 @@ class Publishing:
                 self.store.put(db, "artifacts", artifact)
             kept = True
         finally:
-            if not kept:
+            if directory and not kept:
                 shutil.rmtree(directory)
         return artifact
 
@@ -420,20 +442,21 @@ class Publishing:
                 raise ValueError("Choose a different itch.io channel")
             if artifact["public_text"]:
                 raise ValueError("Prepare destination-bound reviews for public text before channel promotion")
-            new_id = self.store.new_id()
-            output = private_directory(self.store.root / "artifacts" / new_id)
-            try:
-                expected = self.store.root / "artifacts" / artifact["id"]
-                if artifact["snapshot"] != str(expected):
-                    raise ValueError("Invalid artifact snapshot")
-                entries = scan(checked_directory(str(expected)), output)
-                if digest(entries) != artifact["digest"]:
-                    raise ValueError("Source artifact changed during promotion")
-                retained = {**artifact, "id": new_id, "project": destination_project, "project_revision": project_revision(destination),
-                            "snapshot": str(output), "created": now(), "promoted_from": artifact_id}
-            except BaseException:
-                shutil.rmtree(output)
-                raise
+            retained = {**artifact, "id": self.store.new_id(), "project": destination_project,
+                        "project_revision": project_revision(destination), "created": now(), "promoted_from": artifact_id}
+            if not archive_backed(artifact):
+                output = private_directory(self.store.root / "artifacts" / retained["id"])
+                try:
+                    expected = self.store.root / "artifacts" / artifact["id"]
+                    if artifact["snapshot"] != str(expected):
+                        raise ValueError("Invalid artifact snapshot")
+                    entries = scan(checked_directory(str(expected)), output)
+                    if digest(entries) != artifact["digest"]:
+                        raise ValueError("Source artifact changed during promotion")
+                    retained["snapshot"] = str(output)
+                except BaseException:
+                    shutil.rmtree(output)
+                    raise
         return self._save_prepared(destination, retained)
 
     def promote_itch(self, artifact_id: str, destination_project: str) -> dict:
@@ -588,8 +611,8 @@ class Publishing:
         interval = polling_interval(interval_minutes)
         with self.store.transaction() as db:
             project = self.store.get(db, "projects", project_id)
-            if not (project.get("build_root") or project["repository"]):
-                raise ValueError("Preparation schedules require a completed-build directory")
+            if not (project.get("archive_root") or project.get("build_root") or project["repository"]):
+                raise ValueError("Preparation schedules require a completed export or shared ZIP directory")
             if any(job["project"] == project_id and job["state"] != "removed" for job in self.store.records(db, "jobs")):
                 raise ValueError("This project already has a schedule; edit, resume or remove it")
             record = {"id": self.store.new_id(), "project": project_id, "project_revision": project_revision(project),
@@ -646,7 +669,7 @@ class Publishing:
                 """).fetchone()
             pending_recovery = db.execute("""
                 SELECT 1 FROM records WHERE kind='runs'
-                AND json_extract(document,'$.state')='running' LIMIT 1
+                AND json_extract(document,'$.state') IN ('queued', 'running') LIMIT 1
                 """).fetchone()
             for run in self.store.records(db, "runs"):
                 if run["state"] == "queued" and run.get("job"):
@@ -676,13 +699,14 @@ class Publishing:
                     current["failures"] = 0
                     current.pop("last_error", None)
                     self.store.put(db, "jobs", current)
-            except (OSError, RuntimeError, ValueError):
+            except (OSError, RuntimeError, ValueError) as exc:
                 with self.store.transaction() as db:
                     current = self.store.get(db, "jobs", job["id"])
                     if current["state"] != "enabled" or current.get("revision", 0) != job.get("revision", 0):
                         continue
                     current["failures"] += 1
-                    current["last_error"] = "Preparation or configuration failed; inspect the project and completed artifact"
+                    current["last_error"] = (str(exc) if isinstance(exc, ReleaseImportError) else
+                                             "Preparation or configuration failed; inspect the project and completed artifact")
                     if current["failures"] >= 3:
                         self._stop_job(db, current, "paused")
                     self.store.put(db, "jobs", current)

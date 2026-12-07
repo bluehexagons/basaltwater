@@ -55,9 +55,10 @@ VM-local sessions; no controller credential transfer is involved.
 ```text
 basaltw publish status|projects|jobs|runs
 basaltw publish runs --id RUN_ID
-basaltw publish project ID REPOSITORY butler OWNER/GAME:CHANNEL [--record PATH] [--hidden]
-basaltw publish project ID REPOSITORY steamcmd APP_ID --depot DEPOT_ID --username ACCOUNT
+basaltw publish project ID [REPOSITORY] butler OWNER/GAME:CHANNEL [--record PATH] [--hidden]
+basaltw publish project ID [REPOSITORY] steamcmd APP_ID --depot DEPOT_ID --username ACCOUNT
 basaltw publish complete REPOSITORY ARTIFACT_SUBDIRECTORY INTERNAL_BUILD_ID [--record PATH]
+basaltw publish archive-complete DIRECTORY ZIP_FILENAME INTERNAL_BUILD_ID
 basaltw publish prepare PROJECT_ID
 basaltw publish prepare PROJECT_ID --tag TAG --asset ZIP_ASSET_NAME
 basaltw publish upload ARTIFACT_ID [--wait [--timeout SECONDS]]
@@ -84,10 +85,11 @@ the observed run outcome and `job.native_state` preserves the publisher's state.
 returns the same handle with `issue: wait_timeout` while the worker continues.
 The `projects`, `jobs` and `runs` list commands return named arrays.
 
-`project` accepts `--build-root DIRECTORY` for a completed export or a mounted
-builder share, and `--github-repository OWNER/REPO` for release imports. Add
-`--github-private` to use the VM's GitHub CLI login. Pass an empty repository
-argument if the game has no local checkout. `prepare --tag --asset` queues an
+`project` accepts `--build-root DIRECTORY` for an unpacked export or `--archive-root DIRECTORY`
+for shared ZIPs. Run `archive-complete` on the builder after finishing the versioned ZIP
+to write `publishing-archive.json`. Use `--github-repository OWNER/REPO` for release
+imports and add `--github-private` to use the VM's GitHub CLI login. Omit the
+repository argument if the game has no local checkout. `prepare --tag --asset` queues an
 import and returns a preparation ID. Check `status` for its resulting artifact
 or failure. The import leaves the artifact awaiting approval.
 

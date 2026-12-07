@@ -18,7 +18,6 @@ import zlib
 
 from lib.atomic_io import parse_json
 from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, relative_path, validate_artifact_name
-from lib.publishing_auth import environment
 from lib.publishing_store import safe_text
 from lib.release_management import validate_release_sha256_digest
 from lib.validation import validate_github_token
@@ -41,6 +40,8 @@ def asset_name(value: str) -> str:
 
 
 def _github_token(home: Path) -> str:
+    from lib.publishing_auth import environment
+
     env = environment(home)
     gh = shutil.which("gh", path=env["PATH"])
     if not gh:
@@ -121,8 +122,8 @@ def download_release(home: Path, repository: str, tag: str, name: str, output: P
 
 
 def extract_zip(archive: Path, destination: Path) -> None:
-    # Bound the central directory before ZipFile loads it into memory. GitHub
-    # assets fit ordinary ZIP offsets; multi-volume and ZIP64 layouts are excluded.
+    # Bound the central directory before ZipFile loads it into memory.
+    # Multi-volume and ZIP64 layouts are excluded.
     with archive.open("rb") as stream:
         size = archive.stat().st_size
         stream.seek(max(0, size - 65577))

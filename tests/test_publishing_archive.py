@@ -1,0 +1,159 @@
+"""Shared ZIP source, pinned upload bytes and workspace recovery."""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import stat
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile, ZipInfo
+
+from lib import publishing_steam as steam
+from lib.publishing_archive import ARCHIVE_RECORD, complete_archive
+from lib.publishing_auth import credential_paths
+from lib.publishing_cli import add_publishing_subparser
+from lib.publishing_preparation import queue_preparation
+from lib.publishing_store import file_lock, private_directory
+from lib.publishing_worker import work
+from tests import test_publishing as fixtures
+
+
+class PublishingArchiveTests(unittest.TestCase):
+    complete = fixtures.PublishingTests.complete
+
+    def setUp(self):
+        fixtures.PublishingTests.setUp(self)
+        self.enterContext(patch("lib.publishing_worker.os.geteuid", return_value=1000))
+        self.share = self.home / "read-only-share"
+        self.share.mkdir()
+        self.workspace = self.publisher.store.root / "archive-work"
+        self.publisher.save_project("shared", "", "butler", "owner/game:web", archive_root=str(self.share))
+
+    def complete_archive(self, version, body):
+        name = f"game-{version}.zip"
+        executable = ZipInfo("game")
+        executable.external_attr = (stat.S_IFREG | 0o755) << 16
+        with ZipFile(self.share / name, "w") as archive:
+            archive.writestr(executable, body)
+        return complete_archive(str(self.share), name, version)
+
+    def test_each_native_tool_gets_reviewed_version_after_completion_record_advances(self):
+        first = self.complete_archive("v1", "Old version")
+        self.publisher.save_project("steam", "", "steamcmd", "123", depot="124", username="publisher", archive_root=str(self.share))
+        for project in ("shared", "steam"):
+            self.assertEqual(queue_preparation(self.publisher, project)["source"], {"kind": "archive"})
+        work(self.publisher, queue="preparation")
+        status = self.publisher.status()
+        self.assertEqual(status["runs"], [])
+        self.assertEqual(len(status["artifacts"]), 2)
+        self.assertFalse((self.workspace / "preparation").exists())
+        for artifact in status["artifacts"]:
+            self.assertNotIn("snapshot", artifact)
+            self.assertEqual(artifact["source"]["sha256"], first["sha256"])
+            self.publisher.upload(artifact["id"], principal="operator")
+        self.complete_archive("v2", "New version")
+        native = credential_paths("butler", self.home)
+        native.touch(mode=0o600)
+
+        def upload(publishing, run, command, **kwargs):
+            service = run["project_config"]["provider"]
+            payload = self.workspace / service / "payload"
+            self.assertEqual((payload / "game").read_text(), "Old version")
+            self.assertEqual((payload / "game").stat().st_mode & 0o777, 0o700)
+            if service == "butler":
+                self.assertIn(str(payload), command)
+                self.assertIn("v1", command)
+            else:
+                app = Path(command[command.index("+run_app_build") + 1])
+                self.assertEqual(app.parent, self.workspace / service / "steam")
+                self.assertIn(f'"BuildOutput" "{app.parent / "output"}"', app.read_text())
+                self.assertIn(f'"ContentRoot" "{payload}"', app.read_text())
+                self.assertNotIn("SetLive", app.read_text())
+            return {"state": "uploaded", "receipt": "456"}
+
+        with patch("lib.publishing_worker.executable", return_value="/fake/publisher"), \
+                patch("lib.publishing_worker.execute", side_effect=upload) as execute:
+            work(self.publisher, queue="dispatch")
+        self.assertEqual(execute.call_count, 2)
+        self.assertEqual(list(self.workspace.iterdir()), [])
+        self.assertEqual({(run["build_id"], run["state"], run["approved_by"]) for run in self.publisher.status()["runs"]},
+                         {("v1", "uploaded", "operator")})
+
+        steam_upload = next(run for run in self.publisher.status()["runs"] if run["project"] == "steam")
+        (self.share / first["archive"]).unlink()
+        current = {"betas": {"public": {"buildid": "10"}, "test": {"buildid": "100"}}}
+        live = {"betas": {"public": {"buildid": "10"}, "test": {"buildid": "456"}}}
+        builds = {"builds": [{"buildid": "456"}]}
+        with patch.object(steam, "request", side_effect=[current, builds, current, builds, {}, live]) as request:
+            release = steam.prepare_beta(self.publisher, steam_upload["id"], "test")
+            self.assertTrue(all(run["operation"] == "upload" for run in self.publisher.status()["runs"]))
+            promotion = steam.queue_beta(self.publisher, release["id"], principal="operator")
+            work(self.publisher, queue="dispatch")
+        self.assertEqual(request.call_args_list[-2].args[1], "SetAppBuildLive")
+        with self.publisher.store.transaction() as db:
+            self.assertEqual(self.publisher.store.get(db, "runs", promotion["id"])["state"], "promoted")
+
+    def test_modified_zip_blocks_upload_and_same_bytes_can_be_reapproved(self):
+        self.complete_archive("v1", "Version one")
+        artifact = self.publisher.prepare("shared")
+        self.publisher.save_project("next", "", "butler", "owner/game:next", build_root=str(self.repo))
+        promoted = self.publisher.prepare_itch_promotion(artifact["id"], "next")
+        self.assertEqual(promoted["source"], artifact["source"])
+        run = self.publisher.upload(promoted["id"], principal="operator")
+        path = self.share / "game-v1.zip"
+        original = path.read_bytes()
+        path.write_bytes(original.replace(b"Version one", b"Version two"))
+        with patch("lib.publishing_worker.execute") as execute:
+            work(self.publisher, queue="dispatch")
+        execute.assert_not_called()
+        with self.publisher.store.transaction() as db:
+            failed = self.publisher.store.get(db, "runs", run["id"])
+            self.assertEqual(failed["state"], "preflight-failed")
+            self.assertIn("SHA-256", failed["message"])
+        self.assertEqual(list(self.workspace.iterdir()), [])
+        path.write_bytes(original)
+        retry = self.publisher.upload(promoted["id"], principal="operator")
+        self.assertNotEqual(retry["id"], run["id"])
+
+    def test_schedule_skips_known_manifest_and_prepares_next_version(self):
+        self.complete_archive("v1", "Version one")
+        self.publisher.prepare("shared")
+        job = self.publisher.schedule("shared", 60)
+        with patch("lib.publishing.unpack_archive") as unpack:
+            self.publisher.tick()
+        unpack.assert_not_called()
+        self.complete_archive("v2", "Version two")
+        with patch("lib.publishing.now", return_value=job["next_at"] + 3601):
+            self.publisher.tick()
+        self.assertEqual({artifact["build_id"] for artifact in self.publisher.status()["artifacts"]}, {"v1", "v2"})
+        self.assertEqual(self.publisher.status()["runs"], [])
+
+    def test_invalid_archive_sources_leave_the_previous_completion_record_intact(self):
+        self.complete_archive("v1", "Game")
+        old = (self.share / ARCHIVE_RECORD).read_bytes()
+        (self.share / "alias.zip").symlink_to("game-v1.zip")
+        os.link(self.share / "game-v1.zip", self.share / "hard.zip")
+        for name in ("../game-v1.zip", "bad:stream.zip", "alias.zip", "hard.zip"):
+            with self.subTest(name=name), self.assertRaises((OSError, ValueError)):
+                complete_archive(str(self.share), name, "v2")
+        self.assertEqual((self.share / ARCHIVE_RECORD).read_bytes(), old)
+
+    def test_interrupted_workspaces_are_reclaimed_under_their_own_leases(self):
+        preparation = private_directory(self.workspace / "preparation")
+        old_upload = private_directory(self.workspace / "steamcmd")
+        with file_lock(self.publisher.store.root / "steamcmd.lock"):
+            work(self.publisher)
+            self.assertTrue(old_upload.is_dir())
+        self.assertFalse(preparation.exists())
+        work(self.publisher, queue="dispatch")
+        self.assertFalse(old_upload.exists())
+
+    def test_archive_project_cli_accepts_no_checkout_and_preserves_positional_checkout(self):
+        parser = argparse.ArgumentParser()
+        add_publishing_subparser(parser.add_subparsers())
+        args = parser.parse_args(["publish", "project", "shared", "butler", "owner/game:web", "--archive-root", str(self.share)])
+        self.assertEqual((args.repository, args.archive_root, args.provider), ("", str(self.share), "butler"))
+        args = parser.parse_args(["publish", "project", "game", str(self.repo), "butler", "owner/game:web"])
+        self.assertEqual(args.repository, str(self.repo))

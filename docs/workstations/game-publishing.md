@@ -19,38 +19,43 @@ does not inspect credentials or establish provider readiness.
 ## Install and authenticate
 
 For a dedicated publisher, provision a headless Debian VM from the controller.
-Replace the example IPs, Proxmox node, and QEMU storage pool names. Include the
+Replace the example IPs, Proxmox node, QEMU storage pool, and Samba endpoint. Include the
 controller and each admin client in `--access-source`. Set `--key PATH` if the
 controller has no default SSH key pair. Use the setup username to sign in to
 the HTTPS panel and enroll the [VM's CA](../services/client-ca-trust.md) if needed.
+Give the publisher a read-only account on the Samba server and the builder
+write access to the same files. Save the publisher's credentials on the controller.
 
 ```bash
+basaltw credentials set release-reader --service smb --destination //nas.example.test/builds_read
+
 read -rsp 'Publishing panel password: ' publishing_panel_password
 printf '\n'
 basaltw setup server_lite 192.168.20.45/24 publisher \
   --provision-on pve1 --base debian-13 \
   --name game-publisher --hostname game-publisher \
   --cores 2 --memory 1.5G \
-  --storage root local-lvm 24G --disk-ssd root \
-  --storage publisher-data bulk-hdd 128G \
-  --storage-mount publisher-data /home ext4 empty \
+  --storage root local-lvm 32G --disk-ssd root \
   --swap-file burst /swapfile 2G \
   --access-source 192.168.20.10/32 192.168.20.12/32 \
+  --mount-smb /mnt/publishing-inbox nas.example.test release-reader builds_read / \
   --publishing-tool butler --publishing-tool steamcmd --gh \
   --web-panel --ssl --web-panel-password="$publishing_panel_password"
 unset publishing_panel_password
 ```
 
-The SSD holds the OS and swap. The HDD-backed `/home` holds publisher
-credentials, retained build snapshots and SteamCMD state. The 1.5 GiB RAM
-allocation is a starting point for a VM that consumes completed builds. Size
-the data disk for the largest build, its retained copies, and Steam build
-caches. Include the data disk in VM backups to retain publishing history.
+The SSD holds the OS, swap, credentials, publishing ledger, and temporary upload
+files. The Samba share holds the versioned ZIPs. Setup mounts it on first access
+using the publishing account's UID. The 1.5 GiB RAM allocation is a starting
+point for a VM that consumes completed builds. Size the SSD for the largest ZIP
+and its unpacked files, SteamCMD working files, and any concurrent preparation
+and upload. Include the SSD in VM backups to retain publishing history and back
+up the archive share separately. See [managed Samba mounts](../storage/samba-shares.md#connecting-from-a-client).
 
 `--gh` prepares the **Git & credentials** page for private GitHub release
 imports. Save a token with access to the intended repository there, then
 enable **Use the VM’s GitHub login for this repository** on its publishing
-destination. Omit `--gh` for public GitHub releases or completed exports alone.
+destination. Omit `--gh` when using only public GitHub releases or completed builds.
 
 On an existing Debian VM, add publishing tools with a patch:
 
@@ -122,8 +127,8 @@ settings in the repository; the panel reads them without rewriting the file.
 Under **Projects → Add a destination**, choose **Add itch.io destination** or
 **Add Steam destination**. Enter an itch.io `owner/game:channel` or a Steam
 AppID, DepotID and build account.
-Each destination can accept a completed export, a GitHub release asset, or both.
-A local checkout is optional for mounted exports and GitHub imports. Without
+Each destination can accept a shared ZIP or an unpacked export. GitHub releases
+can be configured alongside either source. A local checkout is optional. Without
 one, release writing defaults to English and agent writing tasks require a
 checkout. Equivalent local destination commands are:
 
@@ -159,6 +164,43 @@ single-volume ZIPs up to 2 GiB with stored or deflated files. Preserve executabl
 permissions when packaging Linux builds. The archive layout becomes the build
 layout, so put the game files at the desired distribution root. After the
 import succeeds, review and approve it under **Prepared builds**.
+
+### Import a shared build ZIP
+
+Use one share directory per project and platform, such as
+`/mnt/publishing-inbox/example-game/web`. Build on the all-in-one VM or any
+other producer with write access to the share. Package the finished files at the
+desired distribution root and preserve Unix executable bits for Linux builds.
+Use a distinct filename for each build. ZIPs follow the same single-volume,
+2 GiB compressed, stored/deflated limits as GitHub imports.
+
+Once the ZIP is complete and closed, have the builder write its completion record.
+For example, the builder can mount the writable view at `/mnt/build-exports`:
+
+```bash
+basaltw publish archive-complete /mnt/build-exports/example-game/web example-game-v1.2.3.zip v1.2.3
+```
+
+This hashes the ZIP and atomically updates `publishing-archive.json` in that
+directory. Keep each ZIP you may want to publish or retry. An updated completion
+record points new preparations to the next version. Previously prepared builds
+keep their original name and SHA-256.
+
+On the publishing VM, open **Publishing → Projects**, enter the publisher's path
+under **Shared ZIP directory**, and save. Choose **Prepare latest shared ZIP**
+or set a preparation schedule. The CLI equivalent is:
+
+```bash
+basaltw publish project example-web butler owner/game:web \
+  --archive-root /mnt/publishing-inbox/example-game/web
+basaltw publish prepare example-web
+```
+
+Preparation checks the ZIP and saves its inventory for review. When you approve
+an upload, the worker fetches that exact ZIP and verifies it again before
+invoking Butler or SteamCMD. The local working files are deleted once the
+operation finishes. If the ZIP is missing or has changed, restore the exact ZIP
+and approve again, or prepare the new version separately.
 
 ### Import a completed local or builder export
 
@@ -376,8 +418,9 @@ detection cannot prove a binary or image contains no writing.
 | Item | Location or limit |
 | --- | --- |
 | Operational records, approval authority and dispatch ledger | `~/.local/share/basaltwater/publishing/state.sqlite3`; private owner-only directory/files |
-| Prepared snapshots | `~/.local/share/basaltwater/publishing/artifacts/`; at most 100 retained artifacts |
+| Prepared builds | At most 100 records. Directory exports and GitHub imports retain files in `~/.local/share/basaltwater/publishing/artifacts/`. |
 | GitHub import staging | Up to 2 GiB for the compressed download, plus the unpacked snapshot. Interrupted intake is shown in the panel and can be requested again. |
+| Shared ZIP staging | `~/.local/share/basaltwater/publishing/archive-work/`. Allow space for the ZIP and unpacked files during preparation and upload, plus Steam working files during upload. Workers reclaim interrupted staging when they next take its lease. |
 | Native itch.io credentials | `~/.config/itch/butler_creds` |
 | Managed SteamCMD installation and native state | `~/.local/share/basaltwater/steamcmd/` |
 | Optional Steam beta publisher key | `~/.local/share/basaltwater/publishing/steam-api.key` |
@@ -387,7 +430,7 @@ detection cannot prove a binary or image contains no writing.
 | Publishing form transport | 256 KiB to accommodate percent-encoded UTF-8 drafts; text limits remain unchanged |
 | Panel/CLI status | Up to 200 selected records per kind, prioritizing enabled/paused jobs and actionable runs/drafts/releases; includes referenced projects and translation sources; panel displays 40 drafts |
 
-Remove unused snapshots through the panel or `publish remove-artifact ARTIFACT_ID`.
+Remove unused prepared builds through the panel or `publish remove-artifact ARTIFACT_ID`.
 Active, ambiguous and release-linked artifacts cannot be removed. History,
 reviews and the dispatch ledger remain durable; automatic history/receipt
 pruning is not implemented. Provision space for retained copies and native
