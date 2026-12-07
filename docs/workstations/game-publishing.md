@@ -102,7 +102,9 @@ basaltw setup server_dev 192.168.20.48/24 builder \
   --godot --git-lfs --apt-install zip
 
 basaltw ssh 192.168.20.48 --username root -- \
-  install -d -m 0750 -o builder -g builder /srv/build-data/work
+  sh -ec 'cd /srv/build-data
+    mountpoint -q . || { echo "Mount /srv/build-data first" >&2; exit 1; }
+    install -d -m 0750 -o builder -g builder work'
 ```
 
 As `builder`, clone your game into `/srv/build-data/work` and run its export.
@@ -115,17 +117,19 @@ controller, using the setup user's private group for read access.
 
 ```bash
 basaltw ssh 192.168.20.47 --username root -- \
-  python3 /opt/basaltwater/basaltwater.py publish archive-transfer \
-  /srv/release-data/incoming/example-game/web/v1.2.3 \
-  /srv/release-data/builds/example-game/web --group publisher
+  sh -ec 'cd /srv/release-data
+    mountpoint -q . || { echo "Mount /srv/release-data first" >&2; exit 1; }
+    exec python3 /opt/basaltwater/basaltwater.py publish archive-transfer \
+      incoming/example-game/web/v1.2.3 builds/example-game/web --group publisher'
 ```
 
 In the panel, set **Shared ZIP directory** to
 `/srv/release-data/builds/example-game/web` and choose **Prepare latest shared
 ZIP**. Keep the versioned ZIP there for approval and retries. Check that the
 build prepares successfully before removing the redundant inbox copy. Allow
-space on the publisher HDD for both copies during handoff. Temporary extraction
-and SteamCMD's working files still use the SSD.
+space on the publisher HDD for both copies during handoff. Size the SSD for
+temporary copies of the ZIP and its extracted files during both preparation
+and upload, plus SteamCMD's working files. Preparation and upload can overlap.
 
 ### Three VMs with shared build storage
 

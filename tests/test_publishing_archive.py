@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager, redirect_stdout
 import grp
+from io import StringIO
+import json
 import os
 from pathlib import Path
 import stat
@@ -12,9 +15,10 @@ from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
 from lib import publishing_steam as steam
-from lib.publishing_archive import ARCHIVE_RECORD, complete_archive, load_archive, transfer_archive
+from lib.publishing_archive import ARCHIVE_RECORD, complete_archive, load_archive, transfer_archive, unpack_archive
+from lib.publishing_artifacts import scan
 from lib.publishing_auth import credential_paths
-from lib.publishing_cli import add_publishing_subparser
+from lib.publishing_cli import add_publishing_subparser, run_publishing_command
 from lib.publishing_preparation import queue_preparation
 from lib.publishing_store import file_lock, private_directory
 from lib.publishing_worker import work
@@ -118,6 +122,52 @@ class PublishingArchiveTests(unittest.TestCase):
         retry = self.publisher.upload(promoted["id"], principal="operator")
         self.assertNotEqual(retry["id"], run["id"])
 
+    def test_shared_upload_can_be_cancelled_during_staging(self):
+        self.complete_archive("v1", "Game")
+        artifact = self.publisher.prepare("shared")
+        run = self.publisher.upload(artifact["id"], principal="operator")
+
+        @contextmanager
+        def cancel_before_unpack(source, workspace):
+            with file_lock(self.publisher.store.root / "state.lock"):
+                pass
+            self.publisher.cancel(run["id"])
+            with unpack_archive(source, workspace) as payload:
+                yield payload
+
+        with patch("lib.publishing_worker.unpack_archive", side_effect=cancel_before_unpack), \
+                patch("lib.publishing_worker.upload_command") as command:
+            work(self.publisher, queue="dispatch")
+        command.assert_not_called()
+        self.assertEqual(self.publisher.status()["runs"][0]["state"], "cancelled")
+        self.assertFalse((self.workspace / "butler").exists())
+
+    def test_copying_local_itch_build_rechecks_source_while_leaving_state_available(self):
+        source = self.publisher.prepare("game")
+        self.publisher.save_project("next", "", "butler", "owner/game:next", build_root=str(self.repo))
+
+        def copy_then_change_project(*args):
+            with file_lock(self.publisher.store.root / "state.lock"):
+                pass
+            entries = scan(*args)
+            self.publisher.save_project("game", str(self.repo), "butler", "owner/game:changed")
+            return entries
+
+        with patch("lib.publishing.scan", side_effect=copy_then_change_project), \
+                self.assertRaisesRegex(ValueError, "Project changed after preparation"):
+            self.publisher.prepare_itch_promotion(source["id"], "next")
+        self.assertEqual(list((self.publisher.store.root / "artifacts").iterdir()), [Path(source["snapshot"])])
+        self.assertEqual([artifact["id"] for artifact in self.publisher.status()["artifacts"]], [source["id"]])
+
+    def test_itch_promotion_keeps_its_copy_after_the_source_is_removed(self):
+        source = self.publisher.prepare("game")
+        self.publisher.save_project("next", "", "butler", "owner/game:next", build_root=str(self.repo))
+        promoted = self.publisher.prepare_itch_promotion(source["id"], "next")
+        self.publisher.remove_artifact(source["id"])
+        self.publisher.verify_snapshot(promoted)
+        self.assertEqual(promoted["digest"], source["digest"])
+        self.assertEqual(self.publisher.status()["runs"], [])
+
     def test_schedule_skips_known_manifest_and_prepares_next_version(self):
         self.complete_archive("v1", "Version one")
         self.publisher.prepare("shared")
@@ -145,6 +195,13 @@ class PublishingArchiveTests(unittest.TestCase):
         queue_preparation(self.publisher, "new")
         work(self.publisher, queue="preparation")
         self.assertEqual(self.publisher.status()["artifacts"][0]["build_id"], "v1")
+
+    def test_cli_reports_missing_archive_completion_record(self):
+        output = StringIO()
+        args = argparse.Namespace(publish_command="prepare", project="shared", tag="", asset="")
+        with patch("lib.publishing_cli.Publishing", return_value=self.publisher), redirect_stdout(output):
+            self.assertNotEqual(run_publishing_command(args), 0)
+        self.assertIn("No completed shared ZIP was found", json.loads(output.getvalue())["error"])
 
     def test_invalid_archive_sources_leave_the_previous_completion_record_intact(self):
         self.complete_archive("v1", "Game")

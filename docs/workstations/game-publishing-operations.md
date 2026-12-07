@@ -130,7 +130,8 @@ Use one share directory per project and platform, such as
 other producer with write access to the share. Package the finished files at the
 desired distribution root and preserve Unix executable bits for Linux builds.
 Use a distinct filename for each build. ZIPs follow the same single-volume,
-2 GiB compressed, stored/deflated limits as GitHub imports.
+2 GiB compressed, stored/deflated limits as GitHub imports. Use regular files
+and directories in the export, replacing symbolic links before packaging.
 
 Once the ZIP is complete and closed, have the builder write its completion record.
 For example, the builder can mount the writable view at `/mnt/build-exports`:
@@ -171,11 +172,24 @@ successfully to `exports/web`. Replace the version and path for your project.
 Each build gets a new ZIP filename.
 
 ```bash
-stage=/mnt/build-exports/example-game/web/v1.2.3
-mkdir -p "$(dirname "$stage")" && mkdir "$stage" &&
-  (cd exports/web && zip -yr "$stage/example-game-v1.2.3.zip" .) &&
-  basaltw publish archive-complete "$stage" example-game-v1.2.3.zip v1.2.3
+export_dir="$PWD/exports/web"
+(
+  cd /mnt/build-exports/. || exit 1
+  if ! findmnt -rn -t cifs --mountpoint . > /dev/null; then
+    echo "Mount the SMB inbox at /mnt/build-exports first" >&2
+    exit 1
+  fi
+  stage="$PWD/example-game/web/v1.2.3"
+  mkdir -p "$(dirname "$stage")" && mkdir "$stage" &&
+    (cd "$export_dir" && zip -yr "$stage/example-game-v1.2.3.zip" .) &&
+    basaltw publish archive-complete "$stage" example-game-v1.2.3.zip v1.2.3
+)
 ```
+
+If packaging was interrupted, check for `publishing-archive.json` in the
+version's staging directory. An incomplete directory can be cleared and
+packaged again once the original packaging process has stopped. If the record
+exists, retry the handoff first. Use a fresh version for changed build contents.
 
 For two VMs, continue with the [publisher's local handoff command](game-publishing.md#transfer-the-zip-to-the-publisher).
 
@@ -190,17 +204,20 @@ The setup places the Basaltwater source under `/opt/basaltwater` and creates the
 
 ```bash
 basaltw ssh 192.168.20.44 --username root -- \
-  python3 /opt/basaltwater/basaltwater.py publish archive-transfer \
-  /srv/release-data/incoming/example-game/web/v1.2.3 \
-  /srv/release-data/builds/example-game/web --group smb_builds_read
+  sh -ec 'cd /srv/release-data
+    mountpoint -q . || { echo "Mount /srv/release-data first" >&2; exit 1; }
+    exec python3 /opt/basaltwater/basaltwater.py publish archive-transfer \
+      incoming/example-game/web/v1.2.3 builds/example-game/web --group smb_builds_read'
 ```
 
 The transfer creates missing destination directories, verifies the ZIP against
 its completion record, and grants the share group read access. It updates
 `publishing-archive.json` only after the ZIP is in place. Repeating a transfer
-reuses an identical ZIP. A filename collision with different content leaves
-the previous record intact. If you supply your own destination directories,
-give the share group permission to traverse them and read the final directory.
+reuses an identical ZIP and selects it for the next preparation. Only repeat
+an older handoff if you want to select that version again. A filename collision
+with different content leaves the previous record intact. If you supply your
+own destination directories, give the share group permission to traverse them
+and read the final directory.
 Update older storage VMs to get `archive-transfer`.
 
 The publisher's **Shared ZIP directory** is `/mnt/publishing-inbox/example-game/web`.

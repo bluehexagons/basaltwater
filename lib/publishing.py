@@ -201,6 +201,11 @@ class Publishing:
             with self.store.transaction() as db:
                 if project_revision(self.store.get(db, "projects", project_id)) != revision:
                     raise ValueError("Project changed during preparation; prepare again")
+                if artifact.get("promoted_from"):
+                    source = self.store.get(db, "artifacts", artifact["promoted_from"])
+                    self._valid_artifact(db, source)
+                    if source["public_text"]:
+                        raise ValueError("Prepare destination-bound reviews for public text before channel promotion")
                 if job is not None:
                     current = self.store.get(db, "jobs", job["id"])
                     if (current["state"] != "enabled" or current.get("revision", 0) != job.get("revision", 0)
@@ -444,19 +449,19 @@ class Publishing:
                 raise ValueError("Prepare destination-bound reviews for public text before channel promotion")
             retained = {**artifact, "id": self.store.new_id(), "project": destination_project,
                         "project_revision": project_revision(destination), "created": now(), "promoted_from": artifact_id}
-            if not archive_backed(artifact):
-                output = private_directory(self.store.root / "artifacts" / retained["id"])
-                try:
-                    expected = self.store.root / "artifacts" / artifact["id"]
-                    if artifact["snapshot"] != str(expected):
-                        raise ValueError("Invalid artifact snapshot")
-                    entries = scan(checked_directory(str(expected)), output)
-                    if digest(entries) != artifact["digest"]:
-                        raise ValueError("Source artifact changed during promotion")
-                    retained["snapshot"] = str(output)
-                except BaseException:
-                    shutil.rmtree(output)
-                    raise
+        if not archive_backed(artifact):
+            output = private_directory(self.store.root / "artifacts" / retained["id"])
+            try:
+                expected = self.store.root / "artifacts" / artifact["id"]
+                if artifact["snapshot"] != str(expected):
+                    raise ValueError("Invalid artifact snapshot")
+                entries = scan(checked_directory(str(expected)), output)
+                if digest(entries) != artifact["digest"]:
+                    raise ValueError("Source artifact changed during promotion")
+                retained["snapshot"] = str(output)
+            except BaseException:
+                shutil.rmtree(output)
+                raise
         return self._save_prepared(destination, retained)
 
     def promote_itch(self, artifact_id: str, destination_project: str) -> dict:

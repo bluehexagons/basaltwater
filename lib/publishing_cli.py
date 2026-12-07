@@ -264,7 +264,7 @@ def run_publishing_command(args: argparse.Namespace) -> int:
         if preparation:
             fields["preparation"] = preparation
         message = "Publishing action failed. Inspect the project, artifact, review requirements and VM-local operation history"
-        if name in {"archive-complete", "archive-transfer"} and isinstance(exc, ReleaseImportError):
+        if isinstance(exc, ReleaseImportError):
             message = str(exc)
         elif name == "archive-transfer":
             message = "Could not transfer the ZIP. Check both directories, local storage space and permissions on the storage host."
