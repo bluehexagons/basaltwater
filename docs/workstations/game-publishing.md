@@ -41,20 +41,17 @@ set up GitHub access as described in [Import a GitHub release](#import-a-github-
 Keep the publishing ledger, provider logins, swap, and temporary upload files
 on the SSD. For more archive capacity, choose one of these options.
 
-- **Attached HDD.** Add `--storage release-data bulk-lvm 256G` and
-  `--storage-mount release-data /srv/release-data ext4 empty` to setup. For
-  this dedicated new filesystem, make its mounted root writable by `publisher`.
+- **Attached HDD.** Add these flags to the same setup command.
 
   ```bash
-  basaltw ssh 192.168.20.43 --username root -- \
-    sh -ec 'cd /srv/release-data
-      mountpoint -q .
-      chown publisher:publisher .
-      chmod 0700 .'
+  --storage release-data bulk-lvm 256G \
+  --storage-mount release-data /srv/release-data ext4 empty \
+  --publishing-storage release-data
   ```
 
-  In the destination's GitHub settings, set **Archive storage mount** to
-  `/srv/release-data`.
+  Setup creates a private archive directory on the HDD and fills in
+  **Archive storage mount** for new publishing destinations. Keep that value
+  when adding a GitHub destination.
 - **Samba share.** Use a dedicated share and account with write access. Save
   the password with `basaltw credentials set publisher-archives --service smb --destination //192.168.20.44/release_archives`.
   Add `--mount-smb /mnt/release-archives 192.168.20.44 publisher-archives release_archives /`

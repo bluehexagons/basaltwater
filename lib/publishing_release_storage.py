@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, suppress
+import json
 import os
 from pathlib import Path
 import stat
@@ -11,6 +12,9 @@ from lib.publishing_github import ReleaseImportError
 from lib.publishing_store import PublishingStore, identifier, now
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
+
+ARCHIVE_DIRECTORY = ".basaltwater-github-archives"
+_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 class RetainedArchiveError(ReleaseImportError):
@@ -26,26 +30,35 @@ def release_mount(value: str) -> str:
 
 
 @contextmanager
-def release_storage(mount: str, *, create: bool = False, missing_ok: bool = False):
+def archive_mount_directory(mount: str):
     from lib.publishing_handoff import mount_id
 
     root = Path(release_mount(mount))
-    folder = ".basaltwater-github-archives"
+    with directory_fd(str(root)) as root_fd, directory_fd(str(root.parent)) as parent_fd:
+        current_mount = mount_id(root_fd)
+        if current_mount == mount_id(parent_fd):
+            raise ReleaseImportError("Mount the configured GitHub archive storage before using it.")
+        yield root_fd, current_mount
+
+
+@contextmanager
+def release_storage(mount: str, *, create: bool = False, missing_ok: bool = False):
+    from lib.publishing_handoff import mount_id
+
     try:
-        with directory_fd(str(root)) as root_fd, directory_fd(str(root.parent)) as parent_fd:
-            current_mount = mount_id(root_fd)
-            if current_mount == mount_id(parent_fd):
-                raise ReleaseImportError("Mount the configured GitHub archive storage before using it.")
-            if create:
-                with suppress(FileExistsError):
-                    os.mkdir(folder, mode=0o700, dir_fd=root_fd)
-                os.fsync(root_fd)
+        with archive_mount_directory(mount) as (root_fd, current_mount):
             try:
-                fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=root_fd)
+                fd = os.open(ARCHIVE_DIRECTORY, _DIRECTORY_FLAGS, dir_fd=root_fd)
             except FileNotFoundError:
-                if not missing_ok:
+                if create:
+                    with suppress(FileExistsError):
+                        os.mkdir(ARCHIVE_DIRECTORY, mode=0o700, dir_fd=root_fd)
+                    os.fsync(root_fd)
+                    fd = os.open(ARCHIVE_DIRECTORY, _DIRECTORY_FLAGS, dir_fd=root_fd)
+                elif missing_ok:
+                    fd = None
+                else:
                     raise RetainedArchiveError("The retained GitHub archive directory is missing. Restore the build from GitHub.") from None
-                fd = None
     except OSError:
         raise ReleaseImportError("GitHub archive storage is unavailable. Check the mount and its private archive directory.") from None
     if fd is None:
@@ -58,6 +71,21 @@ def release_storage(mount: str, *, create: bool = False, missing_ok: bool = Fals
         yield Path(f"/proc/self/fd/{fd}"), fd
     finally:
         os.close(fd)
+
+
+def configure_archive_default(home: str, mount: str) -> None:
+    """Save the default from the publishing account after verifying write access."""
+    with release_storage(mount) as (directory, _):
+        if not os.access(directory, os.W_OK | os.X_OK):
+            raise ValueError("The publishing user needs write access to the GitHub archive directory.")
+    store = PublishingStore(home)
+    with store.transaction() as db:
+        store.put(db, "settings", {"id": "github-archive-default", "mount": mount})
+
+
+def archive_default(db) -> str:
+    row = db.execute("SELECT document FROM records WHERE kind='settings' AND id='github-archive-default'").fetchone()
+    return release_mount(json.loads(row[0])["mount"]) if row else ""
 
 
 def retained_name(artifact_id: str, *, partial: bool = False) -> str:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, suppress
 import fcntl
 import os
 from pathlib import Path
@@ -13,7 +13,7 @@ import stat
 from common.common_steps import _run_as_login_user
 from lib.config import SetupConfig
 from lib.maintenance_systemd import configure_maintenance_timer
-from lib.publishing_config import validate_publishing_tools
+from lib.publishing_config import publishing_archive_mount, validate_publishing_tools
 from lib.release_management import detect_release_arch, load_json_state, write_json_state
 from lib.remote_utils import get_user_home, is_dry_run, run
 from lib.validation import validate_filesystem_path
@@ -139,6 +139,51 @@ def install_publishing_tools(config: SetupConfig) -> None:
     saved = selections()
     saved[config.username] = list(dict.fromkeys([*saved.get(config.username, []), *tools]))
     write_json_state(PUBLISHING_TOOL_STATE, {"version": 1, "users": saved}, mode=0o600)
+
+
+def configure_publishing_storage(config: SetupConfig) -> None:
+    from common.storage_steps import assert_declared_storage_mount
+    from lib.publishing_handoff import mount_id
+    from lib.publishing_release_storage import ARCHIVE_DIRECTORY, archive_mount_directory
+
+    mount = publishing_archive_mount(config)
+    if mount is None:
+        return
+    if is_dry_run():
+        print(f"  [DRY-RUN] Would set the default GitHub release archive mount to {mount}")
+        return
+    account = pwd.getpwnam(config.username)
+    if account.pw_uid == 0:
+        raise ValueError("Publishing archive storage requires a non-root user")
+    assert_declared_storage_mount(config, mount)
+    with archive_mount_directory(mount) as (root_fd, disk):
+        parent = os.fstat(root_fd)
+        with suppress(FileExistsError):
+            os.mkdir(ARCHIVE_DIRECTORY, mode=0o700, dir_fd=root_fd)
+        fd = os.open(ARCHIVE_DIRECTORY, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=root_fd)
+        try:
+            info = os.fstat(fd)
+            if mount_id(fd) != disk or info.st_mode & 0o077:
+                raise ValueError("GitHub archive storage requires a private directory on the selected disk")
+            if info.st_uid == 0 and parent.st_uid == 0 and not parent.st_mode & 0o022 and not os.listdir(fd):
+                # An interrupted setup may have left a private empty directory.
+                os.fchown(fd, account.pw_uid, account.pw_gid)
+                os.fsync(fd)
+            elif info.st_uid != account.pw_uid:
+                raise ValueError("The existing GitHub archive directory belongs to a different account")
+            os.fsync(root_fd)
+        finally:
+            os.close(fd)
+
+    # Only the publishing user can write its ledger, including on repeat setup.
+    source = str(Path(__file__).resolve().parents[1])
+    run(
+        ["/usr/sbin/runuser", "-u", account.pw_name, "--", "/usr/bin/python3", "-I", "-B", "-c",
+         "import sys; sys.path.insert(0, sys.argv[1]); "
+         "from lib.publishing_release_storage import configure_archive_default; configure_archive_default(*sys.argv[2:])",
+         source, account.pw_dir, mount],
+        cwd="/", timeout=30, display_cmd=f"Set default publishing archive storage for {config.username}",
+    )
 
 
 def update_registered_publishing_tools() -> bool:

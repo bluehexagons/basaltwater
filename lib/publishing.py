@@ -20,7 +20,7 @@ from lib.publishing_archive import ArchivePending, archive_backed, archive_direc
 from lib.publishing_artifacts import checked_directory, load_completion, relative_path, scan, snapshot
 from lib.publishing_github import ReleaseImportError, release_asset_pattern
 from lib.publishing_languages import language_tag, parse_publishing
-from lib.publishing_release_storage import queue_archive_cleanup, release_mount
+from lib.publishing_release_storage import archive_default, queue_archive_cleanup, release_mount
 from lib.publishing_store import PublishingStore, digest, file_lock, identifier, now, private_directory, private_file, safe_text
 from lib.validation import validate_github_runner_repository
 from lib.validators import validate_steam_account_name
@@ -114,7 +114,7 @@ class Publishing:
                      *, depot: str = "", username: str = "", record: str = ".basaltwater/publishing-complete.json",
                      hidden: bool = False, build_root: str = "", github_repository: str = "",
                      github_private: bool = False, github_asset: str = "", archive_root: str = "",
-                     github_prerelease: bool = False, github_storage: str = "", github_unwrap: bool = False) -> dict:
+                     github_prerelease: bool = False, github_storage: str | None = None, github_unwrap: bool = False) -> dict:
         service = provider(service)
         project = {"id": identifier(project_id), "repository": str(checked_directory(repository)) if repository else "",
                    "provider": service, "target": target(destination, service), "record": relative_path(record)}
@@ -132,8 +132,6 @@ class Publishing:
                 project["github_private"] = True
             if github_prerelease:
                 project["github_prerelease"] = True
-            if github_storage:
-                project["github_storage"] = release_mount(github_storage)
             if github_unwrap:
                 project["github_unwrap"] = True
         elif github_asset or github_prerelease or github_storage or github_unwrap:
@@ -148,6 +146,12 @@ class Publishing:
             project["hidden"] = True
         project_languages(project)
         with self.store.transaction() as db:
+            if github_repository:
+                if github_storage is None:
+                    previous = db.execute("SELECT document FROM records WHERE kind='projects' AND id=?", (project_id,)).fetchone()
+                    github_storage = json.loads(previous[0]).get("github_storage", "") if previous else archive_default(db)
+                if github_storage:
+                    project["github_storage"] = release_mount(github_storage)
             return self.store.put(db, "projects", project)
 
     def prepare(self, project_id: str, *, job: dict | None = None, request: dict | None = None) -> dict:

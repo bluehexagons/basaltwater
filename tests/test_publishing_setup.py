@@ -22,6 +22,8 @@ from lib.build_role_setup import setup_config_with_saved_build_roles
 from lib.config import SetupConfig
 from lib.interactive_setup import prompt_for_missing_passwords, prompt_for_web_panel_password
 from lib.proxmox_vm import _render_user_data
+from lib.publishing_github import ReleaseImportError
+from lib.publishing_release_storage import ARCHIVE_DIRECTORY
 from lib.publishing_store import file_lock
 from lib.setup_common import _normalize_provisioned_target
 from lib.system_types import get_steps_for_system_type
@@ -200,6 +202,99 @@ class PublishingSetupTests(unittest.TestCase):
         verify_mount.assert_called_once_with(config, "/home/publisher")
         run.assert_not_called()
         install.assert_not_called()
+
+    def test_publishing_storage_roundtrips_into_the_vm_setup_plan(self):
+        parser, _, _ = basaltwater.create_basaltwater_parser()
+        key = Path(self.enterContext(tempfile.TemporaryDirectory())) / "fixture-key"
+        key.write_text("fixture private key")
+        key.with_suffix(".pub").write_text("fixture public key")
+        args = parser.parse_args([
+            "setup", "server_lite", "192.168.20.43/24", "publisher", "--provision-on", "pve1",
+            "--base", "debian-13", "--key", str(key), "--memory", "1.5G", "--storage", "root", "local-lvm", "32G",
+            "--storage", "release-data", "bulk-lvm", "256G",
+            "--storage-mount", "release-data", "/srv/release-data", "ext4", "empty",
+            "--publishing-storage", "release-data", "--publishing-tool", "butler", "--web-panel", "--ssl",
+        ])
+        config = SetupConfig.from_args(args, "server_lite")
+        _normalize_provisioned_target(config)
+        validate_hosted_flags(config)
+        saved = SetupConfig.from_dict(config.host, config.system_type, config.to_dict())
+        self.assertIn("--publishing-storage release-data", saved.to_setup_command())
+        guest_parser = create_setup_argument_parser("test", for_remote=True)
+        guest_args = guest_parser.parse_args(shlex.split(" ".join(saved.to_remote_args())))
+        with patch.object(remote_setup, "resolve_machine_type", return_value="vm"):
+            guest = remote_setup.config_from_remote_args(guest_args)
+        self.assertEqual(guest.publishing_storage, "release-data")
+        names = [name for name, _ in get_steps_for_system_type(guest)]
+        archive_setup = names.index("Configuring publishing archive storage")
+        self.assertLess(names.index("Setting up user"), archive_setup)
+        self.assertLess(names.index("Preparing VM data storage"), archive_setup)
+        self.assertLess(archive_setup, names.index("Configuring Basaltwater web panel"))
+
+        for disk, mounts, message in (
+            ("typo", guest.storage_mounts, "matching --storage-mount"),
+            ("root", guest.storage_mounts, "reserved"),
+            ("release-data", [["release-data", "/home"]], "separate from /home"),
+        ):
+            with self.subTest(disk=disk, mounts=mounts):
+                config.publishing_storage = disk
+                config.storage_mounts = mounts
+                with self.assertRaisesRegex(ValueError, message):
+                    validate_hosted_flags(config)
+
+    def test_publishing_setup_prepares_only_the_verified_archive_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            mount = Path(temporary) / "data"
+            mount.mkdir(mode=0o755)
+            archive = mount / ARCHIVE_DIRECTORY
+            config = SetupConfig(host="vm.example.test", username="publisher", system_type="server_lite",
+                                 machine_type="vm", publishing_storage="data",
+                                 storage_mounts=[["data", str(mount)]])
+            account = SimpleNamespace(pw_uid=1234, pw_gid=1234, pw_name="publisher", pw_dir=temporary)
+            mounted = False
+            owner = 0
+            fstat = os.fstat
+
+            def descriptor_path(fd):
+                return Path(os.readlink(f"/proc/self/fd/{fd}"))
+
+            def mount_id(fd):
+                return int(mounted and descriptor_path(fd).is_relative_to(mount))
+
+            def ownership(fd):
+                info = fstat(fd)
+                return SimpleNamespace(st_mode=info.st_mode, st_uid=owner if descriptor_path(fd) == archive else 0)
+
+            with patch.object(steps, "is_dry_run", return_value=False), \
+                    patch.object(steps.pwd, "getpwnam", return_value=account), \
+                    patch("common.storage_steps.assert_declared_storage_mount") as verify, \
+                    patch("lib.publishing_handoff.mount_id", side_effect=mount_id), \
+                    patch.object(steps.os, "fstat", side_effect=ownership), \
+                    patch.object(steps.os, "fchown") as chown, patch.object(steps, "run") as run:
+                with self.assertRaisesRegex(ReleaseImportError, "Mount the configured"):
+                    steps.configure_publishing_storage(config)
+                self.assertFalse(archive.exists())
+                run.assert_not_called()
+                chown.assert_not_called()
+                mounted = True
+                steps.configure_publishing_storage(config)
+                self.assertEqual(archive.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(mount.stat().st_mode & 0o777, 0o755)
+                chown.assert_called_once()
+                self.assertEqual(chown.call_args.args[1:], (account.pw_uid, account.pw_gid))
+                args = run.call_args.args[0]
+                self.assertEqual(args[:4], ["/usr/sbin/runuser", "-u", "publisher", "--"])
+                self.assertEqual(args[-2:], [temporary, str(mount)])
+                self.assertTrue(all(call.args == (config, str(mount)) for call in verify.call_args_list))
+                owner = account.pw_uid
+                (archive / "existing.archive").write_text("retained")
+                steps.configure_publishing_storage(config)
+                self.assertEqual((archive / "existing.archive").read_text(), "retained")
+                chown.assert_called_once()
+                owner = 5678
+                with self.assertRaisesRegex(ValueError, "different account"):
+                    steps.configure_publishing_storage(config)
+                self.assertEqual(run.call_count, 2)
 
     def test_independent_selection_roundtrips_without_engine(self):
         parser = create_setup_argument_parser("test")

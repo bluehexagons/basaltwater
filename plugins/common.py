@@ -222,6 +222,10 @@ def extend_runtime_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]])
 
         steps.append(("Installing independent publishing tools", install_publishing_tools))
         steps.append(("Configuring publishing tool auto-update", configure_auto_update_publishing))
+    if config.publishing_storage is not None:
+        from common.publishing_steps import configure_publishing_storage
+
+        steps.append(("Configuring publishing archive storage", configure_publishing_storage))
 
 
 def extend_package_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -> None:

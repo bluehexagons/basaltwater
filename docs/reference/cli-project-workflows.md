@@ -103,7 +103,9 @@ With `--group`, it grants that local group read access. Use
 `{tag}` for the full tag or `{version}` to strip one leading `v`. Add
 `--github-prerelease` to follow the prerelease track, `--github-unwrap` to strip
 a single outer folder, and `--github-storage MOUNT_POINT` to retain the
-compressed archives on a writable HDD or SMB mount. Omit the repository
+compressed archives on a writable HDD or SMB mount. Omit `--github-storage`
+to keep the saved mount or use the VM's setup default for a new destination.
+Pass `--github-storage ""` to use local storage. Omit the repository
 argument if the game has no local checkout. `prepare --latest` uses the
 configured track (stable by default). `prepare --tag TAG` imports a specific
 published release and uses the saved filename unless `--asset` is supplied.

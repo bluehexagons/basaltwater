@@ -956,6 +956,8 @@ def add_setup_arguments(
 
     parser.add_argument("--publishing-tool", dest="publishing_tools", action="append", choices=PUBLISHING_TOOLS,
                         help="Install a Debian VM publishing tool independently of Godot; repeat for butler and steamcmd")
+    parser.add_argument("--publishing-storage", metavar="DISK",
+                        help="Use a named VM data disk with --storage-mount for new GitHub publishing destinations")
     parser.add_argument("--publishing-client", action="store_true",
                         help="Install the basaltw launcher for build recipes on a managed Debian host")
     parser.add_argument("--publishing-inbox", nargs=3, metavar=("INCOMING", "RELEASES", "READ_GROUP"),

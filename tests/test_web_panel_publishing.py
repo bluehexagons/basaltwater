@@ -346,6 +346,34 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertTrue(next(project for project in status["projects"] if project["id"] == "web")["github_unwrap"])
         self.assertEqual(status["runs"], [])
 
+    def test_panel_prefills_the_setup_disk_for_new_github_destinations(self):
+        self.publisher.save_project("existing", "", "butler", "owner/game:existing", github_repository="example/game")
+        mount = "/srv/release-data"
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "settings", {"id": "github-archive-default", "mount": mount})
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn('name="github_storage" type="text" value="' + mount + '"', page)
+        self.assertIn('name="github_storage" type="text" value=""', page)
+        self.assertIn("Prefilled from VM setup", page)
+
+        fields = {"csrf": self.state.csrf_token, "provider": "butler", "target": "owner/game:web", "record": "build.json"}
+        for destination, repository, storage, build_root in (
+            ("web", "example/game", mount, ""),
+            ("ssd", "example/game", "", ""),
+            ("local", "", mount, str(self.repo)),
+        ):
+            with self.subTest(destination=destination):
+                handler = self.handler("/actions/publishing/project", {
+                    **fields, "id": destination, "github_repository": repository, "github_storage": storage,
+                    "build_root": build_root,
+                })
+                handler.do_POST()
+                self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+        projects = {project["id"]: project for project in self.publisher.status()["projects"]}
+        self.assertEqual(projects["web"]["github_storage"], mount)
+        for destination in ("existing", "ssd", "local"):
+            self.assertNotIn("github_storage", projects[destination])
+
     def test_github_bundle_notes_are_reviewed_from_the_artifact_without_retyping(self):
         self.publisher.save_project("web", "", "butler", "owner/game:web", github_repository="example/game", github_asset="game.zip")
         body = "# Changes\r\n<exact text>\r\n"

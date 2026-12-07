@@ -2329,6 +2329,11 @@ def validate_vm_storage_settings(
             "require --machine vm"
         )
 
+    if getattr(config, "publishing_storage", None) is not None:
+        from lib.publishing_config import publishing_archive_mount
+
+        publishing_archive_mount(config)
+
 
 _SWAP_AREA_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 _SWAP_ALGORITHM_PATTERN = re.compile(r"^[a-z0-9_-]{1,32}$")

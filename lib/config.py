@@ -593,6 +593,7 @@ class SetupConfig:
     install_steamcmd: bool = False
     godot_bundles: Optional[StrList] = None
     publishing_tools: Optional[StrList] = None
+    publishing_storage: Optional[str] = None
     publishing_client: Optional[bool] = None
     publishing_inbox: Optional[StrList] = None
     install_gh: bool = False
@@ -1704,6 +1705,8 @@ class SetupConfig:
             args.append(f"--godot-bundle {shlex.quote(bundle)}")
         for tool in self.publishing_tools or []:
             args.append(f"--publishing-tool {shlex.quote(tool)}")
+        if self.publishing_storage is not None:
+            args.append(f"--publishing-storage {shlex.quote(self.publishing_storage)}")
         if self.publishing_client:
             args.append("--publishing-client")
         if self.publishing_inbox:
@@ -2294,6 +2297,8 @@ class SetupConfig:
             cmd_parts.append(f"--godot-bundle {shlex.quote(bundle)}")
         for tool in self.publishing_tools or []:
             cmd_parts.append(f"--publishing-tool {shlex.quote(tool)}")
+        if self.publishing_storage is not None:
+            cmd_parts.append(f"--publishing-storage {shlex.quote(self.publishing_storage)}")
         if self.publishing_client:
             cmd_parts.append("--publishing-client")
         if self.publishing_inbox:
@@ -3380,6 +3385,7 @@ class SetupConfig:
                 if isinstance(getattr(args, 'publishing_tools', None), list)
                 else None
             ),
+            publishing_storage=_optional_str_arg(args, 'publishing_storage'),
             publishing_client=True if _optional_bool_arg(args, 'publishing_client') else None,
             publishing_inbox=(
                 getattr(args, 'publishing_inbox', None)

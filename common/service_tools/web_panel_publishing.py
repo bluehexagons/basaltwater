@@ -264,13 +264,16 @@ def render_publishing(state, page_style: str, *, error: str = "") -> str:
                           hint="Use this for unpacked exports when the shared ZIP directory is blank.") +
                    _input("record", "Completion record", project.get("record", ".basaltwater/publishing-complete.json"),
                           hint="For unpacked exports. Relative to the export directory or checkout."))
+        setup_mount = snapshot.get("github_archive_default", "") if not project else ""
+        storage_hint = ("Prefilled from VM setup. Clear to use local storage or enter another mount." if setup_mount
+                        else "Optional. Keep compressed builds on a writable HDD or SMB mount. Leave blank for local storage.")
         github = (_input("github_repository", "GitHub repository", project.get("github_repository", ""), required=False, hint="Use owner/repo.") +
                   _input("github_asset", "Release asset filename", project.get("github_asset", ""), required=False,
                          hint="Use a .zip or .tar.gz filename. Use {tag} for v1.2.3 or {version} for 1.2.3.") +
                   _checkbox("github_prerelease", "Track prereleases", checked=project.get("github_prerelease", False)) +
                   _checkbox("github_unwrap", "Remove the outer archive folder", checked=project.get("github_unwrap", False)) +
-                  _input("github_storage", "Archive storage mount", project.get("github_storage", ""), required=False,
-                         hint="Optional. Keep compressed builds on a writable HDD or SMB mount such as /mnt/release-archives.") +
+                  _input("github_storage", "Archive storage mount", project.get("github_storage", setup_mount), required=False,
+                         hint=storage_hint) +
                   _checkbox("github_private", "Use the VM’s GitHub login for this repository", checked=project.get("github_private", False)))
         return (_fieldset("Destination", destination) + _fieldset("Local or shared builds", exports) + _fieldset("GitHub releases", github) +
                 _input("repository", "Local project checkout", project.get("repository", ""), required=False,
@@ -733,7 +736,8 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
                              hidden=values.get("hidden") == "yes", build_root=values.get("build_root", ""),
                              archive_root=values.get("archive_root", ""), github_repository=values.get("github_repository", ""),
                              github_asset=values.get("github_asset", ""), github_private=values.get("github_private") == "yes",
-                             github_prerelease=values.get("github_prerelease") == "yes", github_storage=values.get("github_storage", ""),
+                             github_prerelease=values.get("github_prerelease") == "yes",
+                             github_storage=values.get("github_storage") if values.get("github_repository") else None,
                              github_unwrap=values.get("github_unwrap") == "yes")
     elif action == "prepare":
         from lib.publishing_preparation import queue_preparation

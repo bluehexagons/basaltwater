@@ -46,7 +46,8 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("--github-private", action="store_true", help="Use the VM account's GitHub CLI credentials")
     command.add_argument("--github-prerelease", action="store_true", help="Track published GitHub prereleases")
     command.add_argument("--github-unwrap", action="store_true", help="Remove the single outer archive directory")
-    command.add_argument("--github-storage", default="", metavar="MOUNT", help="Retain compressed GitHub archives on a writable HDD or SMB mount")
+    command.add_argument("--github-storage", metavar="MOUNT",
+                         help="Override the GitHub archive mount. Omit to keep the saved mount or use the VM default for a new destination")
     command = commands.add_parser("complete", help="Atomically declare a completed build")
     command.add_argument("repository")
     command.add_argument("path")

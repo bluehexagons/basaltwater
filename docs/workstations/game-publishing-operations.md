@@ -155,13 +155,17 @@ game is inside one directory. Review and approve the result under **Prepared bui
 
 #### Retain GitHub archives on an HDD or Samba share
 
-Enter a mounted filesystem path under **Archive storage mount**. The publishing
-account creates an owned, private `.basaltwater-github-archives` directory there.
-Use a dedicated writable share when mounting Samba. The [standalone setup](game-publishing.md#one-publishing-vm-with-github-actions)
-shows both options. With this field blank, the VM keeps the expanded snapshot on
-local storage. A mount change applies to new preparations. Previously prepared
-records keep their original storage location, and destination settings changes
-require a new preparation before upload.
+Use `--publishing-storage DISK` with the same disk name as `--storage-mount`.
+Setup creates a private `.basaltwater-github-archives` directory on the disk.
+New destinations in the panel start with this path in **Archive storage
+mount**. Existing destinations keep their saved paths. For Samba, enter the
+path of a dedicated writable share mount. Clear the field to keep expanded
+snapshots on local storage. The [standalone setup](game-publishing.md#one-publishing-vm-with-github-actions)
+shows both options.
+
+A mount change applies to new preparations. Previously prepared records keep
+their original storage location, and destination settings changes require a
+new preparation before upload.
 
 During upload the worker copies the compressed archive to its private SSD
 workspace, verifies its size and SHA-256, then checks the unpacked file manifest

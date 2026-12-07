@@ -19,6 +19,7 @@ from lib.publishing import Publishing
 from lib.publishing_auth import PublishingAuth
 from lib.publishing_github import ReleaseImportError, extract_release_archive
 from lib.publishing_preparation import queue_archive_restore, queue_preparation, work_preparations
+from lib.publishing_release_storage import ARCHIVE_DIRECTORY, configure_archive_default
 from lib.publishing_store import now
 from lib.publishing_worker import work
 
@@ -43,8 +44,8 @@ class GitHubCITests(unittest.TestCase):
         self.enterContext(patch.object(self.publisher, "start_worker"))
         self.enterContext(patch("lib.publishing_worker.os.geteuid", return_value=1000))
 
-    def configure(self, **options):
-        self.publisher.save_project("remote", "", "butler", "owner/game:test",
+    def configure(self, *, project_id="remote", **options):
+        self.publisher.save_project(project_id, "", "butler", "owner/game:test",
                                     github_repository="example/game", **{"github_asset": "game.zip", **options})
 
     def response(self, metadata, payload: bytes):
@@ -255,6 +256,46 @@ class GitHubCITests(unittest.TestCase):
         self.assertEqual(fetch.call_count, 1)
         self.assertIn("Mount the configured", self.publisher.status()["preparations"][0]["message"])
         self.assertFalse(list(mount.iterdir()))
+
+    def test_configured_disk_is_used_for_new_destinations_with_a_root_owned_mount(self):
+        mount = self.home / "mount"
+        mount.mkdir()
+        directory = mount / ARCHIVE_DIRECTORY
+        directory.mkdir(mode=0o700)
+        self.configure()
+        self.configure(project_id="custom", github_storage=str(self.home / "other"))
+
+        def mount_id(fd):
+            return int(Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount))
+
+        with patch("lib.publishing_handoff.mount_id", side_effect=mount_id):
+            configure_archive_default(str(self.home), str(mount))
+            self.configure()
+            self.configure(project_id="custom")
+            self.configure(project_id="local", github_storage="")
+            self.configure(project_id="new")
+            saved = {project["id"]: project for project in self.publisher.status()["projects"]}
+            self.assertNotIn("github_storage", saved["remote"])
+            self.assertNotIn("github_storage", saved["local"])
+            self.assertEqual(saved["custom"]["github_storage"], str(self.home / "other"))
+            self.assertEqual(saved["new"]["github_storage"], str(mount))
+
+            payload = archive_bytes("Keep this on the configured disk")
+            original_mkdir = os.mkdir
+
+            def mkdir(path, *args, **kwargs):
+                if path == ARCHIVE_DIRECTORY:
+                    raise PermissionError("The publishing user cannot write to the mount root")
+                return original_mkdir(path, *args, **kwargs)
+
+            with self.response(release(payload), payload), patch("os.mkdir", side_effect=mkdir):
+                queue_preparation(self.publisher, "new", latest=True)
+                work_preparations(self.publisher)
+        stored, = directory.iterdir()
+        self.assertEqual(stored.read_bytes(), payload)
+        artifact, = self.publisher.status()["artifacts"]
+        self.assertEqual(artifact["archive_storage"]["mount"], str(mount))
+        self.assertEqual(self.publisher.status()["runs"], [])
 
     def test_restore_pins_original_asset_and_cannot_replace_archive_with_different_bytes(self):
         mount = self.home / "mount"

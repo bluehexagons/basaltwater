@@ -122,8 +122,10 @@ class PublishingStore:
         return [json.loads(row[0]) for row in connection.execute("SELECT document FROM records WHERE kind=? ORDER BY rowid DESC", (kind,))]
 
     def snapshot(self) -> dict:
+        from lib.publishing_release_storage import archive_default
+
         with self.transaction() as db:
-            result = {}
+            result = {"github_archive_default": archive_default(db)}
             actionable = {
                 "preparations": ("queued", "running"),
                 "jobs": ("enabled", "paused"),

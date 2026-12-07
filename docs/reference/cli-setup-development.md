@@ -19,6 +19,7 @@
 | `--godot` | Install the newest stable verified Godot Engine release for graphical or headless use |
 | `--godot-bundle BUNDLE` | Add `web` or `publishing`; repeatable and automatically enables `--godot` |
 | `--publishing-tool TOOL` | Independently install `butler` or `steamcmd` on Debian for a non-root user; repeatable, no Godot requirement; SteamCMD requires x86_64 |
+| `--publishing-storage DISK` | Create private GitHub archive storage on a named Debian VM data disk declared with `--storage-mount`. Preselect it for new publishing destinations. The publishing history and upload workspace stay in the publishing user's home. |
 | `--publishing-client` | Make `basaltw publish submit` available to build recipes on a managed Debian host. |
 | `--publishing-inbox INCOMING RELEASES READ_GROUP` | Automatically verify and file submissions from an existing writable Samba share. Use sibling directories on the storage disk, with the publishing account's local group or the matching read-only Samba share group. |
 | `--gh` / `--no-gh` | Select GitHub CLI independently of coding tools, or clear the selection without uninstalling it. Existing `--agent-tool gh` and `--no-agent-tool gh` commands still work. |
