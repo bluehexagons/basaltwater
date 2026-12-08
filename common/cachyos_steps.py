@@ -484,7 +484,9 @@ def _verify_command_version(command: str, executable: str, home: Path) -> bool:
         detail = f"exit status {result.returncode}"
         # Retain the loader's library name without copying arbitrary tool output.
         missing_library = re.search(
-            r": error while loading shared libraries: ([A-Za-z0-9_.+-]+):", result.stderr or "",
+            r": error while loading shared libraries: ([A-Za-z0-9_.+-]+): "
+            r"cannot open shared object file: No such file or directory\b",
+            result.stderr or "",
         )
         if missing_library:
             detail += f", missing shared library {missing_library[1]}"

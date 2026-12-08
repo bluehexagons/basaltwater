@@ -639,6 +639,11 @@ class CachyOSSetupTests(unittest.TestCase):
                 raise PermissionError(13, "private detail")
             if argv == ["/usr/bin/codex", "--version"]:
                 raise subprocess.TimeoutExpired(argv, kwargs["timeout"], stderr="private detail")
+            if argv == ["/usr/bin/rg", "--version"]:
+                return subprocess.CompletedProcess(
+                    argv, 127, "", "/usr/bin/rg: error while loading shared libraries: "
+                    "libexample.so: cannot open shared object file: Permission denied\n",
+                )
             return subprocess.CompletedProcess(argv, 0, "version\n", "")
 
         with patch.object(steps, "_home", return_value=Path("/home/human")), \
@@ -650,8 +655,10 @@ class CachyOSSetupTests(unittest.TestCase):
         self.assertTrue(all(call.args[0][-1] == "--version" for call in probe.call_args_list))
         self.assertIn("git failed its version check (could not start, OS error 13)", output.getvalue())
         self.assertIn("codex failed its version check (timed out after 30 seconds)", output.getvalue())
+        self.assertIn("rg failed its version check (exit status 127)", output.getvalue())
         self.assertIn("git-lfs: executable verified", output.getvalue())
         self.assertNotIn("private detail", output.getvalue())
+        self.assertNotIn("missing shared library", output.getvalue())
 
     def test_readiness_uses_last_lfs_value_and_preserves_empty_overrides(self):
         with patch.object(steps, "_home", return_value=Path("/home/human")), \
