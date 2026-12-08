@@ -18,6 +18,7 @@ from lib.build_protocol import (
     MAX_DESCRIPTOR_BYTES,
     request_digest,
 )
+from lib.build_target_artifacts import TargetArtifactCapacityError
 from lib.build_target_service import (
     BuildTargetService,
     MAX_ARTIFACT_BUNDLE_BYTES,
@@ -566,6 +567,22 @@ class BuildTargetServiceTests(unittest.TestCase):
         ))
         self.assertEqual(response["error"], "unavailable")
         self.assertNotIn(b"/private", line)
+
+    def test_staging_capacity_codes_are_fixed_and_exclude_private_details(self) -> None:
+        record = self.reserve()
+        body = b"artifact"
+        for failure, code in (
+            (TargetArtifactCapacityError("artifact_byte_limit", "/private/store"), "artifact_byte_limit"),
+            (TargetArtifactCapacityError("artifact_record_limit", "/private/store"), "artifact_record_limit"),
+            (OSError(errno.ENOSPC, "/private/store"), "storage_exhausted"),
+            (OSError(errno.EDQUOT, "/private/store"), "storage_exhausted"),
+            (TargetArtifactCapacityError("/private/code", "/private/store"), "rejected"),
+        ):
+            with self.subTest(code=code):
+                self.stage_artifact.side_effect = failure
+                response, _payload, line = self.exchange(self.stage_message(record, body=body), payload=body)
+                self.assertEqual(response, {"schema": 1, "ok": False, "error": code, "payload_bytes": 0})
+                self.assertNotIn(b"/private", line)
 
 
 if __name__ == "__main__":

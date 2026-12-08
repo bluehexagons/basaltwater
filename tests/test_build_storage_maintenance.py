@@ -72,14 +72,7 @@ class TargetCollectionTests(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         f = self.fixture
-        self.records = []
-        for _ in range(2):
-            record = f.reserve()
-            f.stage(record)
-            f.admissions.activate(record["operation_id"], record["generation"], f.request,
-                artifact_sha256=f.artifact_sha256, owner="controller", bindings_sha256=artifact_tests.BINDINGS,
-                action=lambda: {"status": "completed"})
-            self.records.append(record)
+        self.records = [self.complete_release(), self.complete_release()]
         for name in ("releases", "verify"):
             (f.parent / name).mkdir(mode=0o700)
         self.config = dict(roots=dict(artifacts=str(f.staging_root), admission=str(f.parent),
@@ -90,19 +83,27 @@ class TargetCollectionTests(unittest.TestCase):
         os.rename(f.parent / "admission.json.lock", f.parent / "admissions.json.lock")
         f.admissions = f.admissions.__class__(f.parent / "admissions.json", clock=f.clock)
         current = self.records[-1]
-        installed = {"web": dict(operation_id=current["operation_id"], generation=current["generation"],
-                                artifact_sha256=f.artifact_sha256)}
+        self.installed = {"web": dict(operation_id=current["operation_id"], generation=current["generation"],
+                                      artifact_sha256=f.artifact_sha256)}
         self.enterContext(patch("common.service_tools.build_target.load_config", return_value=self.config))
         self.enterContext(patch("lib.build_target_maintenance.target_maintenance", side_effect=nullcontext))
         self.enterContext(patch("lib.build_target_activation.TargetReleaseActivator._load",
-                                return_value={"applications": installed}))
+                                return_value={"applications": self.installed}))
         self.enterContext(patch.object(maintenance.OperationStateStore, "load", return_value=None))
         self.enterContext(patch("lib.build_conversion._load", return_value=None))
         self.enterContext(patch.object(maintenance, "storage_lock", side_effect=lambda **_: nullcontext()))
 
+    def complete_release(self):
+        f = self.fixture
+        record = f.reserve()
+        f.stage(record)
+        f.admissions.activate(record["operation_id"], record["generation"], f.request,
+            artifact_sha256=f.artifact_sha256, owner="controller", bindings_sha256=artifact_tests.BINDINGS,
+            action=lambda: {"status": "completed"})
+        return record
+
     def collect(self, **options):
-        return maintenance.maintain_target(apply=options.pop("apply", False), budget=0, target=0,
-                                           min_age=10, now=2000, **options)
+        return maintenance.maintain_target(**(dict(apply=False, budget=0, target=0, min_age=10, now=2000) | options))
 
     def test_current_bundle_pinned_and_retired_metadata_reopens(self):
         f = self.fixture
@@ -129,6 +130,65 @@ class TargetCollectionTests(unittest.TestCase):
         with patch("lib.build_target_maintenance.target_maintenance", side_effect=RuntimeError("active")), self.assertRaises(RuntimeError):
             self.collect(apply=True)
         self.assertTrue((self.fixture.staging_root / (self.records[0]["operation_id"] + ".bundle")).exists())
+
+    def test_daily_rotation_expires_superseded_bundles_even_with_room(self):
+        old, current = [self.fixture.staging_root / (row["operation_id"] + ".bundle") for row in self.records]
+        result = self.collect(apply=True, budget=4 * 1024**3, now=1001)
+        self.assertEqual(result["candidates"][0]["reason"], "retention_age")
+        self.assertTrue(old.exists())
+        self.collect(apply=True, budget=4 * 1024**3)
+        self.assertFalse(old.exists())
+        self.assertTrue(current.exists())
+
+    def test_new_release_does_not_reset_the_age_of_older_artifacts(self):
+        f = self.fixture
+        old = f.staging_root / (self.records[0]["operation_id"] + ".bundle")
+        f.clock.value = 2000
+        newest = self.complete_release()
+        self.installed["web"].update(operation_id=newest["operation_id"], generation=newest["generation"])
+        self.collect(apply=True, budget=4 * 1024**3, now=2001)
+        self.assertFalse(old.exists())
+        self.assertTrue((f.staging_root / (newest["operation_id"] + ".bundle")).exists())
+
+    def test_setup_retires_only_enough_quota_and_releases_payload_slots(self):
+        f = self.fixture
+        newest = self.complete_release()
+        self.installed["web"].update(operation_id=newest["operation_id"], generation=newest["generation"])
+        with f.store._locked(initialize=False) as root:
+            _, before, _ = f.store._scan(root)
+        # Setup overrides the ordinary age grace under pressure. After one
+        # retirement, the remaining two bundles exactly fill both budgets.
+        oldest, prior = [row["operation_id"] for row in self.records]
+        with patch.object(maintenance.time, "time", return_value=1000):
+            report = maintenance.reclaim_target_for_setup([], (before - 1, 2))
+        self.assertEqual([item["operation_id"] for item in report["candidates"] if item["status"] == "retired"], [oldest])
+        self.assertTrue((f.staging_root / (prior + ".bundle")).exists())
+        self.assertTrue((f.staging_root / (newest["operation_id"] + ".bundle")).exists())
+        self.assertLess(report["logical_charge_after"], before)
+        self.assertEqual(report["retained_records"], 3)
+        self.assertEqual(report["payload_records"], 2)
+        f.store.max_records = 2
+        replacement = f.reserve()
+        with self.assertRaisesRegex(ValueError, "record capacity is full"):
+            f.stage(replacement)
+        maintenance.reclaim_target_for_setup([], (f.store.max_bytes, 1))
+        f.stage(replacement)
+        with f.store._locked(initialize=False) as root:
+            records, _, _ = f.store._scan(root)
+        self.assertEqual(len(records), 4)
+        self.assertIn(".retired", records[oldest][2])
+
+    def test_setup_reclaims_disk_bytes_only_on_the_artifact_filesystem(self):
+        f = self.fixture
+        old = f.staging_root / (self.records[0]["operation_id"] + ".bundle")
+        device = os.stat(f.staging_root).st_dev
+        volume = dict(mount=str(f.staging_root), total_bytes=4096)
+        with patch.object(maintenance, "filesystem", side_effect=lambda _: volume | {
+                "free_bytes": 98 if old.exists() else 102}):
+            maintenance.reclaim_target_for_setup([(str(f.staging_root), device + 1, 100)], None)
+            self.assertTrue(old.exists())
+            maintenance.reclaim_target_for_setup([(str(f.staging_root), device, 100)], None)
+        self.assertFalse(old.exists())
 
     def test_missing_current_payload_or_active_maintenance_refuses(self):
         f = self.fixture

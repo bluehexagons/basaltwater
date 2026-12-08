@@ -116,7 +116,7 @@ request again. A different digest, size or identity is rejected without
 overwriting the retained file. An exact completed admission may replay its
 already staged artifact; a completed admission cannot start fresh staging.
 
-Each retained intent counts toward `max_records` and keeps its full reservation
+Each unretired intent counts toward `max_records` and keeps its full reservation
 against `max_bytes`, including after a failed or partial upload. Local
 [role-aware maintenance](../../storage/host-maintenance.md#managed-build-payloads)
 can retire proven superseded completed bundles; current and uncertain releases
@@ -138,10 +138,12 @@ prove completed supersession from the installed registry, and exclude unfinished
 conversion/setup/activation. Preview verifies intent and bundle hash; apply
 requires its exact revision. A bound `.retiring` marker is durable before unlink,
 followed by directory sync and a bound `.retired` completion marker. Only completed
-retirement reduces logical charge to four conservative metadata blocks. Pending
-retirement keeps the original reservation; scheduled collection does not resume
-it. Exact local recovery repeats reference checks. Retired IDs remain counted
-and cannot recreate or open bundles. No typed SSH action exposes this primitive.
+retirement reduces logical charge to four conservative metadata blocks and
+releases a payload record slot. Pending retirement keeps the original
+reservation and slot. Scheduled collection defers pending retirements for exact
+local recovery, which repeats reference checks. Retired IDs count toward the
+separate 4096-record store history bound and cannot recreate or open bundles.
+No typed SSH action exposes this primitive.
 Maintenance opens existing locks/witnesses without initializing missing evidence.
 
 The transport must bound stream read time. The store does not prove artifact

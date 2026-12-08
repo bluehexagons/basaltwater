@@ -43,9 +43,9 @@ two-command walkthrough, capacity and migration.
 | `--build-server` | Enroll selected Ed25519 public companion as deploy with wildcard projects; install Go, Node and Python |
 | `--build-project DOMAIN HTTPS_REPO` | Optional restrictive project grant; repeat per destination |
 | `--build-host-policy FILE` | Explicit public builder policy |
-| `--build-on SAVED_BUILDER` | Build using an enrolled SSH builder. Setup reports request IDs, queue and running states, and delivery progress. Apply attempts one [target cleanup pass](../services/deployments-selected-builder.md#build-on-a-saved-builder) on eligible installed targets if delivery would exceed free space or inodes. |
+| `--build-on SAVED_BUILDER` | Build using an enrolled SSH builder. Setup checks target artifact quota, payload slots and filesystem capacity before enrollment. Apply attempts one [target cleanup pass](../services/deployments-selected-builder.md#build-on-a-saved-builder) on eligible installed targets when any of those checks finds a shortfall. Setup then reports request IDs and build and delivery progress. |
 | `--resume-build-bootstrap` | Continue the original `setup --build-on` attempt before target enrollment and delivery. [Recovery steps](../services/deployments-selected-builder.md#build-on-a-saved-builder) |
-| `--retry-build-setup` | Retry the original `setup --build-on` after a verified failed build or unadmitted submission before activation. [Retry steps](../services/deployments-selected-builder.md#retry-a-failed-build-on-the-same-target) |
+| `--retry-build-setup` | Resume an interrupted pre-activation stage using the original IDs, or retry after a verified failed build or unadmitted submission. [Retry steps](../services/deployments-selected-builder.md#retry-a-build-or-stage-on-the-same-target) |
 | `--deploy DOMAIN HTTPS_REPO` | Target destination and committed source |
 | `--build-target-auto` | Update authority from complete merged deployment set |
 | `--build-target-policy FILE` | Explicit public target policy |

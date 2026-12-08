@@ -230,8 +230,6 @@ def _plans(prepared: object) -> list[dict[str, Any]]:
 def load_bootstrap_attempt(journal: str, operation: OperationRecord, *, host: str,
                            builder: str, profile_sha256: str) -> tuple[str, list[DeliveryPlan]]:
     """Read the original plans while the caller owns the setup journal lock."""
-    from lib.build_delivery import DeliveryPlan, _validated
-
     with ExitStack() as stack:
         evidence = _Evidence(stack)
         host_path = os.path.dirname(_path(journal))
@@ -252,13 +250,20 @@ def load_bootstrap_attempt(journal: str, operation: OperationRecord, *, host: st
         digest = hashlib.sha256(encode_document(prepared, maximum=MAX_PREPARED_BYTES)).hexdigest()
         _require(digest == context["prepared_sha256"])
         _plans(prepared)
-        plans = []
-        for plan in prepared["plans"]:
-            _require(plan["source_path"].startswith(attempt_path + "/sources/"))
-            retained = DeliveryPlan(**(plan | {"required_tools": tuple(plan["required_tools"])}))
-            plans.append(_validated(retained, lambda: None))
+        plans = _retained_plans(prepared, attempt_path)
         evidence.verify()
         return attempt_path, plans
+
+
+def _retained_plans(prepared: dict, attempt_path: str) -> list[DeliveryPlan]:
+    from lib.build_delivery import DeliveryPlan, _validated
+
+    plans = []
+    for plan in prepared["plans"]:
+        _require(plan["source_path"].startswith(attempt_path + "/sources/"))
+        retained = DeliveryPlan(**(plan | {"required_tools": tuple(plan["required_tools"])}))
+        plans.append(_validated(retained, lambda: None))
+    return plans
 
 
 def _applications(value: object, plans: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -313,8 +318,9 @@ def _applications(value: object, plans: list[dict[str, Any]]) -> list[dict[str, 
     return entries
 
 
-def _inspect(evidence: _Evidence, journal_path: object, *,
-             owned_setup: OperationRecord | None = None) -> tuple[dict[str, Any], OperationRecord]:
+def _inspect(
+    evidence: _Evidence, journal_path: object, *, owned_setup: OperationRecord | None = None,
+) -> tuple[dict[str, Any], OperationRecord, OperationRecord | None, dict]:
     journal = _path(os.fspath(journal_path))
     _require(os.path.basename(journal) == "setup.json")
     host_path = os.path.dirname(journal)
@@ -418,10 +424,40 @@ def _inspect(evidence: _Evidence, journal_path: object, *,
                          "phase": record.phase if record else "unknown", "status": record.status if record else "unknown",
                          "unfinished_guard": marker is not None, "successful_last_result": result is not None,
                          "completed_receipt": receipt is not None},
-            "applications": apps}, setup
+            "applications": apps}, setup, record if marker is not None else None, prepared
+
+
+def _staging_checkpoint(report: dict[str, Any], operation: OperationRecord) -> bool:
+    if setup_history(operation) not in {("bootstrapping", "delivering"),
+                                        ("bootstrapping", "delivering", "recovery_required")}:
+        return False
+    delivery = report["delivery"]
+    phases = [item["local_status"] for item in report["applications"]]
+    return (delivery["unfinished_guard"] and not delivery["completed_receipt"]
+            and delivery["phase"] in {"staging", "staged", "recovery_required"}
+            and set(phases) <= {"staged", "staging", "reserved"}
+            and any(phase in {"staged", "staging"} for phase in phases))
+
+
+def load_staging_attempt(journal: str, operation: OperationRecord, *,
+                         builder: str, profile_sha256: str) -> tuple[list[DeliveryPlan], OperationRecord] | None:
+    """Load exact same-attempt staging inputs after validating held setup ownership."""
+    with ExitStack() as stack:
+        evidence = _Evidence(stack)
+        report, _, delivery, prepared = _inspect(evidence, journal, owned_setup=operation)
+        if delivery is None or not _staging_checkpoint(report, operation):
+            return None
+        if (operation.context["builder"] != builder
+                or operation.context["profile_sha256"] != profile_sha256):
+            raise ValueError("Staging resume requires the original setup configuration and saved builder.")
+        plans = _retained_plans(prepared, operation.context["attempt"])
+        evidence.verify()
+        return plans, delivery
 
 
 def _delivery_retry_reason(report: dict[str, Any], operation: OperationRecord) -> str | None:
+    if _staging_checkpoint(report, operation):
+        return "staging_interrupted"
     if (setup_history(operation) != ("bootstrapping", "delivering", "recovery_required")
             or report["delivery"]["status"] != "recovery_required"):
         return None
@@ -441,11 +477,11 @@ def load_retryable_delivery(journal: str, operation: OperationRecord, *,
     """Identify a failed build or interrupted submit before any activation."""
     with ExitStack() as stack:
         evidence = _Evidence(stack)
-        report, _ = _inspect(evidence, journal, owned_setup=operation)
+        report, _, _, _ = _inspect(evidence, journal, owned_setup=operation)
         if (operation.context["builder"] != builder
                 or operation.context["profile_sha256"] != profile_sha256):
             raise ValueError("Build setup retry requires the original setup configuration and saved builder.")
-        if _delivery_retry_reason(report, operation) is None:
+        if _delivery_retry_reason(report, operation) not in {"build_failed", "submission_unconfirmed"}:
             raise ValueError("Build setup retry requires a recorded failed build or interrupted submission "
                              "before any activation.")
         evidence.verify()
@@ -478,7 +514,7 @@ def _read_recovery(journal_path: str | os.PathLike[str]) -> tuple[dict[str, Any]
     try:
         with ExitStack() as stack:
             evidence = _Evidence(stack)
-            report, operation = _inspect(evidence, journal_path)
+            report, operation, _, _ = _inspect(evidence, journal_path)
             encode_document(report, maximum=MAX_REPORT_BYTES - 1)
             evidence.verify()
             return report, operation

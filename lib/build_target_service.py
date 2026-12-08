@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import redirect_stdout
+import errno
 import math
 import re
 import sys
@@ -28,6 +29,7 @@ from lib.build_protocol import (
     parse_build_request,
     request_digest,
 )
+from lib.build_target_artifacts import TargetArtifactCapacityError
 from lib.build_target_policy import (
     authorize_target_deployment,
     capabilities_for_principal,
@@ -40,6 +42,9 @@ MAX_TARGET_PROJECTION_BYTES = MAX_REQUEST_BYTES
 MAX_HEADER_LINE_BYTES = MAX_REQUEST_BYTES + MAX_TARGET_PROJECTION_BYTES + 4096
 MAX_RESPONSE_LINE_BYTES = 64 * 1024
 MAX_ARTIFACT_BUNDLE_BYTES = MAX_ARTIFACT_BYTES + MAX_DESCRIPTOR_BYTES + 1024
+TARGET_ERROR_CODES = frozenset({"rejected", "unavailable"})
+_ARTIFACT_CAPACITY_CODES = frozenset({"artifact_byte_limit", "artifact_record_limit"})
+TARGET_STAGE_ERROR_CODES = TARGET_ERROR_CODES | _ARTIFACT_CAPACITY_CODES | {"storage_exhausted"}
 _MAX_GENERATION = 2**63 - 1
 _ID = re.compile(r"[0-9a-f]{32}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -63,7 +68,12 @@ def _fixed_response(*, error: str | None = None, result: object = None) -> bytes
     return encoded
 
 
-def _error_code(error: Exception) -> str:
+def _error_code(error: Exception, *, action: str | None = None) -> str:
+    if action == "stage":
+        if isinstance(error, TargetArtifactCapacityError) and error.code in _ARTIFACT_CAPACITY_CODES:
+            return error.code
+        if isinstance(error, OSError) and error.errno in {errno.ENOSPC, errno.EDQUOT}:
+            return "storage_exhausted"
     if isinstance(error, PermissionError):
         return "unavailable" if error.errno is not None else "rejected"
     if isinstance(error, OSError):
@@ -288,6 +298,7 @@ class BuildTargetService:
         output_stream: BinaryIO,
     ) -> None:
         """Dispatch a raw header and stream input only to the typed stage callback."""
+        action = None
         try:
             action, fields = _parse_header(header)
             owner = _safe_principal(principal)
@@ -299,7 +310,7 @@ class BuildTargetService:
                 result = self._dispatch(action, fields, owner=owner, input_stream=input_stream)
             response = _fixed_response(result=result)
         except Exception as error:
-            response = _fixed_response(error=_error_code(error))
+            response = _fixed_response(error=_error_code(error, action=action))
         _write_all(output_stream, response)
         output_stream.flush()
 

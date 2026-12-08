@@ -37,6 +37,7 @@ DEFAULT_MAX_BYTES = 64 * 1024**3
 MAX_RECORDS = 4096
 MAX_INTENT_BYTES = 2048
 MAX_RETAINED_METADATA_BYTES = MAX_RECORDS * MAX_INTENT_BYTES
+RETIRED_ARTIFACT_CHARGE = 4 * 4096
 READ_CHUNK_BYTES = 64 * 1024
 RENAME_NOREPLACE = 1
 _ID = re.compile(r"[0-9a-f]{32}")
@@ -54,6 +55,14 @@ _INTENT_FIELDS = frozenset({
 })
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+
+
+class TargetArtifactCapacityError(ValueError):
+    """Staging exceeds the target's retained-artifact capacity."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
 
 
 def _owner(value: object) -> str:
@@ -466,8 +475,14 @@ class BuildTargetArtifactStore:
                 if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
                         or stat.S_IMODE(info.st_mode) != 0o700):
                     raise ValueError("Target artifact verification tree is unsafe")
-        if len(entries) > self.max_records:
-            raise ValueError("Target artifact store exceeds its retained record limit")
+        if len(entries) > MAX_RECORDS:
+            raise TargetArtifactCapacityError(
+                "artifact_record_limit", "Target artifact store exceeds its replay history limit",
+            )
+        if sum(".retired" not in suffixes for suffixes in entries.values()) > self.max_records:
+            raise TargetArtifactCapacityError(
+                "artifact_record_limit", "Target artifact store exceeds its retained payload record limit",
+            )
 
         records: dict[str, tuple[dict[str, Any], int, set[str]]] = {}
         reserved = 0
@@ -505,12 +520,16 @@ class BuildTargetArtifactStore:
                     _check_regular(info, "partial bundle", modes=frozenset({0o400, 0o600}),
                                    max_size=record["artifact_size"])
             records[operation_id] = record, encoded_size, suffix_set
-            reserved += (4 * 4096 if ".retired" in suffix_set else record["reservation_bytes"])
+            reserved += RETIRED_ARTIFACT_CHARGE if ".retired" in suffix_set else record["reservation_bytes"]
             metadata_bytes += encoded_size
         if reserved > self.max_bytes:
-            raise ValueError("Target artifact store exceeds its retained byte reservation")
-        if metadata_bytes > min(MAX_RETAINED_METADATA_BYTES, self.max_records * MAX_INTENT_BYTES):
-            raise ValueError("Target artifact store exceeds its retained metadata bound")
+            raise TargetArtifactCapacityError(
+                "artifact_byte_limit", "Target artifact store exceeds its retained byte reservation",
+            )
+        if metadata_bytes > MAX_RETAINED_METADATA_BYTES:
+            raise TargetArtifactCapacityError(
+                "artifact_record_limit", "Target artifact store exceeds its retained metadata bound",
+            )
         return records, reserved, metadata_bytes
 
     def retire_bundle(self, operation_id: str, *, expected_revision: str | None = None) -> dict:
@@ -910,14 +929,22 @@ class BuildTargetArtifactStore:
                     raise ValueError("A completed admission cannot start fresh artifact staging")
                 if source is None:
                     raise ValueError("A new target artifact stage requires a binary stream")
-                if len(records) >= self.max_records:
-                    raise ValueError("Target artifact store is full; retained evidence cannot be pruned")
+                if len(records) >= MAX_RECORDS:
+                    raise TargetArtifactCapacityError(
+                        "artifact_record_limit", "Target artifact replay history is full; retained evidence cannot be pruned",
+                    )
+                if sum(".retired" not in suffixes for _, _, suffixes in records.values()) >= self.max_records:
+                    raise TargetArtifactCapacityError(
+                        "artifact_record_limit", "Target artifact payload record capacity is full",
+                    )
                 if reserved + reservation > self.max_bytes:
-                    raise ValueError("Target artifact store lacks capacity for the full reservation")
-                if metadata_bytes + MAX_INTENT_BYTES > min(
-                    MAX_RETAINED_METADATA_BYTES, self.max_records * MAX_INTENT_BYTES,
-                ):
-                    raise ValueError("Target artifact store lacks retained metadata capacity")
+                    raise TargetArtifactCapacityError(
+                        "artifact_byte_limit", "Target artifact store lacks capacity for the full reservation",
+                    )
+                if metadata_bytes + MAX_INTENT_BYTES > MAX_RETAINED_METADATA_BYTES:
+                    raise TargetArtifactCapacityError(
+                        "artifact_record_limit", "Target artifact store lacks retained metadata capacity",
+                    )
                 self._create_intent(root_fd, expected)
                 self._write_part(root_fd, expected, source)
                 self._verify_request(root_fd, expected, job, ".part")

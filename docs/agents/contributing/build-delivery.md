@@ -106,8 +106,10 @@ identity and retains the reason in its private failure summary.
 6. Activate sequentially and save each completed acknowledgement immediately.
    Publish an exclusive durable receipt before clearing the unfinished guard.
 
-A later build or stage failure causes zero activations; active applications
-remain unchanged. Multiple activations are not atomic: a later activation
+A later build or stage failure causes zero activations unless delivery recovers
+and finishes staging the cohort. On a stage storage refusal, the setup caller's
+target cleanup callback can make room for one retry of the exact original
+upload. Multiple activations are sequential. A later activation
 failure preserves earlier completed receipts and the remaining recovery IDs.
 The target still authorizes current state under its activation lock; status
 probes cannot remove that target-side responsibility.
@@ -178,9 +180,13 @@ and `verified-REQUEST_ID` name immutable new publications. The compositor never
 replaces an existing publication and never performs housekeeping deletion.
 Uncertain publication retains the exact expected filename, digest and size.
 
-An exception or keyboard interruption after intent persistence leaves the
-unfinished guard and raises `DeliveryRecoveryRequired`. A second `deliver()` in
-that workspace stops before remote probes or mutations. If saving the recovery
+An unrecovered exception or keyboard interruption after intent persistence
+leaves the unfinished guard and raises `DeliveryRecoveryRequired`. An ordinary
+second `deliver()` in that workspace stops before remote probes or mutations.
+The setup retry path passes an inspected pre-activation stage checkpoint to
+`deliver(plans, resume=checkpoint)`. Delivery matches it under the lock,
+rehashes the interrupted artifact and checks the original reservations before
+any new staging or activation. If saving the recovery
 phase fails, the preceding durable mutation phase remains the guard. Corrupt or
 unsafe state is preserved and rejected. A successful delivery retains an
 exclusive `receipt-FIRST_KEY.json` plus the operation store's `.last.json`
@@ -190,13 +196,13 @@ receipt publication also leaves its guard and available bytes for inspection.
 After a lost submit reply, query `builder.status(request_id)` with the recorded
 ID. After a lost reservation reply, explicitly call `target.reserve()` with the
 **same key and exact caller-retained inputs** to recover its operation ID; the
-compositor never does this automatically. After lost stage/activate replies,
-query `target.status(operation_id)` and inspect the exact retained artifact and
-actual target state. Target status alone does not prove staging completion.
-Preserve prior completed receipts. Do not generate new IDs, overwrite files,
-delete a guard, cancel accepted work or replay uncertain mutations to bypass
-reconciliation. Recovery and receipt archival are explicit operator procedures;
-this module supplies no reset/resume API.
+compositor never does this automatically. For an interrupted pre-activation
+stage, the setup retry uses the target's checked exact stage replay. The store
+can acknowledge a ready matching bundle or accept the original upload where
+no intent exists. Incomplete or conflicting stage evidence refuses. For an
+activation interruption, preserve prior receipts and reconcile the observed
+operation and release states. The stage resume path leaves activation evidence
+under its existing guard.
 
 Focused tests mock both clients and process creation, use private temporary
 directories and verify actual bundle parsing/checksums with a temporary-file

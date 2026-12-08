@@ -14,6 +14,14 @@ class BuildSetupRecoveryRequired(ValueError):
     def __init__(self, journal_path: str, *, phase: str | None = None, failure: str | None = None) -> None:
         self.journal_path = journal_path
         self.phase, self.failure = phase, failure
+        if phase == "delivering" and (failure == "staging_interrupted"
+                                      or failure is not None and failure.startswith("target_stage_")):
+            super().__init__(
+                f"Remote-build setup stopped during staging (failure={failure}). "
+                "Rerun the original setup command with --retry-build-setup to verify and reuse the "
+                f"original reservations and artifacts. Preserve the recorded setup at {journal_path}."
+            )
+            return
         if phase == "delivering" and failure in {"build_failed", "submission_unconfirmed"}:
             guidance = ("After fixing the failed build, rerun the original setup command with --retry-build-setup."
                         if failure == "build_failed" else

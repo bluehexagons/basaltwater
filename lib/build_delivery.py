@@ -33,8 +33,8 @@ from lib.build_target_client import (
     BuildTargetClient, TargetConnectionError, TargetOperationUnconfirmed, TargetProtocolError,
     TargetRemoteError, TargetTransportError, _acknowledgement, _admission,
 )
-from lib.build_target_service import MAX_HEADER_LINE_BYTES, _parse_header
-from lib.operation_state import OperationStateError, OperationStateStore
+from lib.build_target_service import MAX_HEADER_LINE_BYTES, TARGET_ERROR_CODES, TARGET_STAGE_ERROR_CODES, _parse_header
+from lib.operation_state import OperationRecord, OperationStateError, OperationStateStore
 
 
 MAX_PLANS = 16
@@ -42,6 +42,7 @@ MAX_CONTEXT_BYTES = 64 * 1024
 MAX_DELIVERY_SECONDS = 24 * 3600
 MIN_WORKSPACE_HEADROOM_BYTES = 256 * 1024**2
 PROGRESS_INTERVAL = 15
+_STAGE_STORAGE_ERRORS = {"artifact_byte_limit", "artifact_record_limit", "storage_exhausted"}
 
 
 @dataclass(frozen=True)
@@ -107,18 +108,28 @@ class DeliveryStepError(RuntimeError):
             outcome = "SSH transport failed"
         else:
             outcome = "client operation failed"
-        if code in ("rejected", "unavailable"):
+        target_stage = endpoint == "Target" and method == "stage"
+        codes = TARGET_STAGE_ERROR_CODES if target_stage else TARGET_ERROR_CODES
+        if code in codes:
             outcome += f", service code {code}"
         identity = f" for {plan.deployment['application']} (request {plan.request['request_id']})" if plan else ""
+        self.target_stage_failure = None
+        self.service_code = code
+        if target_stage:
+            if isinstance(error, TargetOperationUnconfirmed) and error.operation_id is not None:
+                identity += f" (target operation {error.operation_id})"
+            self.target_stage_failure = f"target_stage_{code if code in codes else 'unconfirmed'}"
         super().__init__(f"{endpoint} {method}{identity} stopped ({outcome}).")
 
 
 class DeliveryRecoveryRequired(RuntimeError):
     """Inspect durable identities before any explicit recovery or new work."""
 
-    def __init__(self, journal_path: str, *, build_failure: BuildFailure | None = None) -> None:
+    def __init__(self, journal_path: str, *, build_failure: BuildFailure | None = None,
+                 staging_retryable: bool = False) -> None:
         self.journal_path = journal_path
         self.build_failure = build_failure
+        self.staging_retryable = staging_retryable
         detail = f"{build_failure} Inspect this request's log on the builder. " if build_failure else ""
         super().__init__(
             f"{detail}Delivery stopped; preserve {journal_path} and all workspace files. "
@@ -129,6 +140,10 @@ class DeliveryRecoveryRequired(RuntimeError):
             "state before any replay; never generate replacement IDs or cancel "
             "automatically. Completed application receipts remain evidence."
         )
+
+
+class StagingRecoveryConflict(ValueError):
+    """Live target evidence conflicts with the original staging checkpoint."""
 
 
 def _positive(value: object, maximum: float, label: str) -> float:
@@ -230,7 +245,7 @@ def _check_workspace_capacity(root: int, plans: Sequence[DeliveryPlan]) -> None:
 
 
 class BuildDeliveryController:
-    """Compose exclusively borrowed trusted clients; never close or replay them.
+    """Compose exclusively borrowed trusted clients for bounded delivery.
 
     Calls temporarily lower the existing transport timeout to the remaining
     overall budget. Clients must not be shared concurrently during delivery.
@@ -240,7 +255,9 @@ class BuildDeliveryController:
                  workspace: str | os.PathLike[str], timeout_seconds: float = 3600,
                  poll_interval: float = 1, clock: Callable[[], float] = time.monotonic,
                  sleeper: Callable[[float], None] = time.sleep,
-                 progress: Callable[[str], None] | None = None) -> None:
+                 progress: Callable[[str], None] | None = None,
+                 recover_stage: Callable[[DeliveryPlan, int], None] | None = None,
+                 renew_stage: Callable[[list[dict[str, Any]]], None] | None = None) -> None:
         self.builder = builder
         self.target = target
         self.workspace = _absolute_path(workspace, "Delivery workspace")
@@ -248,13 +265,15 @@ class BuildDeliveryController:
         self.poll_interval = _positive(poll_interval, 60, "Poll interval")
         self.clock, self.sleeper = clock, sleeper
         self.progress = progress
+        self.recover_stage = recover_stage
+        self.renew_stage = renew_stage
         self.journal_path = os.path.join(self.workspace, "delivery.json")
 
-    def deliver(self, plans: Sequence[DeliveryPlan]) -> DeliveryReceipt:
+    def deliver(self, plans: Sequence[DeliveryPlan], *, resume: OperationRecord | None = None) -> DeliveryReceipt:
         """Reserve all, build/verify/stage all, then activate sequentially.
 
-        Any failure after intent persistence keeps the unfinished guard. There
-        is deliberately no resume, cancellation, fallback or recovery API.
+        Any failure after intent persistence keeps the unfinished guard.
+        The setup caller can resume a validated pre-activation stage checkpoint.
         """
         deadline = self.clock() + self.timeout_seconds
         active_plan = None
@@ -292,13 +311,15 @@ class BuildDeliveryController:
         try:
             self._check_state_files()
             with OperationStateStore(self.journal_path).ownership() as store:
-                if store.load() is not None:
+                operation = store.load()
+                if operation != resume:
                     raise DeliveryRecoveryRequired(self.journal_path)
                 # A workspace belongs to exactly one delivery. Bounded retained
                 # evidence is never pruned, reused or overwritten by a new run.
-                with os.scandir(root) as entries:
-                    if any(item.name != "delivery.json.lock" for item in entries):
-                        raise FileExistsError("Delivery workspace contains retained evidence; preserve it")
+                if resume is None:
+                    with os.scandir(root) as entries:
+                        if any(item.name != "delivery.json.lock" for item in entries):
+                            raise FileExistsError("Delivery workspace contains retained evidence; preserve it")
                 if (not isinstance(plans, Sequence) or isinstance(plans, (str, bytes))
                         or not 1 <= len(plans) <= MAX_PLANS):
                     raise ValueError(f"Delivery requires 1 to {MAX_PLANS} plans")
@@ -310,7 +331,11 @@ class BuildDeliveryController:
                 ):
                     if len(set(values)) != len(values):
                         raise ValueError("Applications, request IDs and keys must each be unique")
-                _check_workspace_capacity(root, selected)
+                capacity_plans = selected if resume is None else [
+                    plan for plan, entry in zip(selected, resume.context["applications"], strict=True)
+                    if entry["status"] == "reserved"
+                ]
+                _check_workspace_capacity(root, capacity_plans)
                 receipt_name = "receipt-" + selected[0].idempotency_key + ".json"
                 # Every plan is fully locally validated before the first probe;
                 # every grant/tool check finishes before the first mutation.
@@ -331,28 +356,105 @@ class BuildDeliveryController:
                     for plan in selected
                 ]}
                 encode_document(context, maximum=MAX_CONTEXT_BYTES)
-                operation = store.begin("build_delivery", "controller-workspace", "prepared", context=context)
+                if resume is None:
+                    operation = store.begin("build_delivery", "controller-workspace", "prepared", context=context)
+                else:
+                    entries = resume.context["applications"]
+                    statuses = [entry["status"] for entry in entries]
+                    staged = statuses.count("staged")
+                    staging = statuses.count("staging")
+                    if (resume.phase not in {"staging", "staged", "recovery_required"} or staged + staging == 0
+                            or staging > 1
+                            or statuses != ["staged"] * staged + ["staging"] * staging + ["reserved"] * (len(entries) - staged - staging)
+                            or any(any(saved.get(key) != value for key, value in prepared.items() if key != "status")
+                                   for saved, prepared in zip(entries, context["applications"], strict=True))):
+                        raise DeliveryRecoveryRequired(self.journal_path)
+                    context = {"schema": 1, "applications": [dict(entry) for entry in entries]}
+                    if staging:
+                        plan, entry = selected[staged], entries[staged]
+                        path = os.path.join(self.workspace, "artifact-" + entry["request_id"] + ".bundle")
+                        digest, size = _hash_private(path, plan.request["limits"]["artifact_bytes"]
+                                                     + MAX_DESCRIPTOR_BYTES + 1024, tick)
+                        if (digest, size) != (entry["artifact_sha256"], entry["artifact_size"]):
+                            raise ValueError("Retained staged artifact identity differs")
 
                 def save(entry: dict[str, Any], phase: str) -> None:
                     entry["status"] = phase
                     encode_document(context, maximum=MAX_CONTEXT_BYTES)
                     store.transition(operation.operation_id, phase, context=context)
 
+                def stage(plan: DeliveryPlan, entry: dict[str, Any], path: str, *, resuming: bool = False) -> None:
+                    size = entry["artifact_size"]
+                    arguments = self._mutation(plan, entry) | {"artifact_path": path, "artifact_size": size}
+                    try:
+                        acknowledgement = invoke(self.target, "stage", **arguments)
+                    except DeliveryStepError as error:
+                        if self.recover_stage is None or not (
+                                error.service_code in _STAGE_STORAGE_ERRORS
+                                or resuming and error.service_code == "rejected"):
+                            raise
+                        self._current(plan, entry, invoke(self.target, "status", entry["operation_id"]))
+                        report(f"{entry['application']} · Checking target storage before retrying the same artifact")
+                        try:
+                            self.recover_stage(plan, size)
+                        except (OSError, ValueError):
+                            raise error from None
+                        acknowledgement = invoke(self.target, "stage", **arguments)
+                    entry["stage_receipt"] = _acknowledgement(
+                        acknowledgement, "stage", self._mutation(plan, entry) | {"artifact_size": size},
+                    )
+                    save(entry, "staged")
+
                 build_failure = None
                 try:
-                    report("Reserving target deployments")
-                    for plan, entry in zip(selected, context["applications"]):
-                        active_plan = plan
-                        save(entry, "reserving")
-                        admission = invoke(self.target, "reserve", **self._reservation(plan))
-                        # Save the returned recovery IDs before any further call.
-                        entry.update(operation_id=admission["operation_id"], generation=admission["generation"],
-                                     bindings_sha256=admission["bindings_sha256"])
-                        save(entry, "reserved")
-                        self._current(plan, entry, admission)
+                    applications = context["applications"]
+                    if resume is None:
+                        report("Reserving target deployments")
+                        for plan, entry in zip(selected, applications, strict=True):
+                            active_plan = plan
+                            save(entry, "reserving")
+                            admission = invoke(self.target, "reserve", **self._reservation(plan))
+                            # Save the returned recovery IDs before any further call.
+                            entry.update(operation_id=admission["operation_id"], generation=admission["generation"],
+                                         bindings_sha256=admission["bindings_sha256"])
+                            save(entry, "reserved")
+                            self._current(plan, entry, admission)
+                    else:
+                        report("Checking original target reservations")
+                        expired = False
+                        for plan, entry in zip(selected, applications, strict=True):
+                            active_plan = plan
+                            admission = invoke(self.target, "status", entry["operation_id"])
+                            try:
+                                self._current(plan, entry, admission, allow_expired=self.renew_stage is not None)
+                            except ValueError:
+                                raise StagingRecoveryConflict(
+                                    "The target did not confirm that every original reservation is still desired "
+                                    "and unactivated."
+                                ) from None
+                            expired |= admission["expired"]
+                        if expired and self.renew_stage is not None:
+                            report("Renewing the original unactivated target reservations")
+                            intents = [{key: entry[key] for key in (
+                                "operation_id", "generation", "application", "project", "request_id",
+                                "request_sha256", "source", "bindings_sha256", "idempotency_key",
+                            )} | {"ttl_seconds": plan.ttl_seconds}
+                                       for plan, entry in zip(selected, applications, strict=True)]
+                            tick()
+                            self.renew_stage(intents)
+                            for plan, entry in zip(selected, applications, strict=True):
+                                active_plan = plan
+                                self._current(plan, entry, invoke(self.target, "status", entry["operation_id"]))
                     for index, (plan, entry) in enumerate(zip(selected, context["applications"]), start=1):
                         active_plan = plan
                         label = f"[{index}/{len(selected)}] {entry['application']} ({entry['request_id']})"
+                        path = os.path.join(self.workspace, "artifact-" + entry["request_id"] + ".bundle")
+                        if resume is not None and entry["status"] in {"staged", "staging"}:
+                            if entry["status"] == "staged":
+                                continue
+                            report(f"{label} · Resuming the original artifact stage")
+                            stage(plan, entry, path, resuming=True)
+                            continue
                         save(entry, "submitting")
                         report(f"{label} · Submitting build and pinned source")
                         submitted_at = self.clock()
@@ -385,7 +487,6 @@ class BuildDeliveryController:
                         if artifact["request_sha256"] != entry["request_sha256"]:
                             raise ValueError("Artifact belongs to different build inputs")
                         entry.update(artifact_sha256=artifact["sha256"], artifact_size=artifact["size"])
-                        path = os.path.join(self.workspace, "artifact-" + entry["request_id"] + ".bundle")
                         save(entry, "downloading")
                         report(f"{label} · Downloading artifact ({artifact['size'] / 1024**2:.1f} MiB)")
                         invoke(self.builder, "download_artifact", entry["request_id"], path,
@@ -408,12 +509,7 @@ class BuildDeliveryController:
                             raise ValueError("Downloaded descriptor identity differs")
                         save(entry, "staging")
                         report(f"{label} · Staging artifact on target")
-                        acknowledgement = invoke(self.target, "stage", **self._mutation(plan, entry),
-                                                 artifact_path=path, artifact_size=size)
-                        entry["stage_receipt"] = _acknowledgement(
-                            acknowledgement, "stage", self._mutation(plan, entry) | {"artifact_size": size},
-                        )
-                        save(entry, "staged")
+                        stage(plan, entry, path)
                     # Refresh ALL admissions after the last stage and immediately
                     # before the activation loop. The target still checks under lock.
                     report("Checking staged deployments before activation")
@@ -457,9 +553,13 @@ class BuildDeliveryController:
                     except (Exception, KeyboardInterrupt):
                         pass
                     cause = error if isinstance(error, (
-                        BuildHostConnectionError, TargetConnectionError, DeliveryStepError,
+                        BuildHostConnectionError, TargetConnectionError, DeliveryStepError, StagingRecoveryConflict,
                     )) else None
-                    raise DeliveryRecoveryRequired(self.journal_path, build_failure=build_failure) from cause
+                    statuses = {entry["status"] for entry in context["applications"]}
+                    staging_retryable = (statuses <= {"reserved", "staged", "staging"}
+                                         and not statuses.isdisjoint({"staged", "staging"}))
+                    raise DeliveryRecoveryRequired(self.journal_path, build_failure=build_failure,
+                                                   staging_retryable=staging_retryable) from cause
         finally:
             os.close(root)
 
@@ -504,10 +604,12 @@ class BuildDeliveryController:
             raise ValueError("Builder preflight lacks the requested project, platform, limits or tools")
 
     @staticmethod
-    def _current(plan: DeliveryPlan, entry: dict[str, Any], record: dict[str, Any]) -> None:
+    def _current(plan: DeliveryPlan, entry: dict[str, Any], record: dict[str, Any], *,
+                 allow_expired: bool = False) -> None:
         checked = _admission(record, "reserve", BuildDeliveryController._reservation(plan))
         if (checked["operation_id"] != entry["operation_id"] or checked["generation"] != entry["generation"]
                 or checked["bindings_sha256"] != entry["bindings_sha256"]
-                or checked["state"] != "reserved" or checked["effective_status"] != "reserved"
-                or checked["expired"] or checked["superseded"]):
+                or checked["state"] != "reserved" or checked["superseded"]
+                or checked["effective_status"] != ("expired" if allow_expired and checked["expired"] else "reserved")
+                or checked["expired"] and not allow_expired):
             raise ValueError("Target admission is no longer current and reserved")

@@ -100,6 +100,12 @@ unmanaged site before delivery. For a source-built profile, they compare the
 planned cohort with enabled Basaltwater-generated route prefixes for domains
 being republished. They exchange route identities only and do not upload the
 runtime or copy full profiles, credentials or Nginx configuration.
+The logical staging probe reads the managed target artifact store through the
+installed runtime under exclusive target ownership. It uses retained charges
+and unretired payload records, including incomplete intents, and compares the
+total planned reservation and new record count with the proposed enrollment
+limits. A pristine store can be observed without initialization. The stage
+operation still enforces its limits under the artifact lock.
 Physical admission probes target and builder roots (including installed custom
 roots), deployment parents and temporary mounts, aggregating concurrent allocation
 by device with byte/inode reserves. Target admission counts every new staged
@@ -109,15 +115,19 @@ rename the verified tree into release staging when both locations share a mount.
 Separate mounts allow the verification and replacement trees to coexist, so the
 budget includes both. Existing releases already consume observed space. Controller
 delivery also checks inodes.
-For apply, a target physical shortfall can trigger one maintenance invocation
-over the pinned administrative SSH connection before uploading a runtime or
-creating delivery intents. It calls the trusted installed runtime, acquires
-target setup exclusion followed by exclusive storage ownership, and rechecks
-filesystem identities and current capacity before reclaiming disposable storage.
-The controller measures capacity again after cleanup returns. A missing or busy
-installed runtime can defer the pass, and an unconfirmed cleanup exit stops
-setup. Builder probes stay read-only. This pass preserves enrollment, installed
-applications, admitted operations and retained bundles.
+For apply, a target filesystem or logical staging shortfall can trigger one
+maintenance invocation over pinned administrative SSH before uploading a
+runtime or creating delivery intents. The trusted installed runtime takes
+target setup exclusion and rechecks filesystem identities. It reclaims
+disposable storage under exclusive storage ownership for physical shortfalls,
+then releases that lease before calling the target bundle collector. The
+collector takes its own storage and target locks and can retire proven
+superseded bundles without waiting for the daily retention age. A physical
+shortfall triggers bundle retirement only if the artifact filesystem needs bytes.
+Current releases and unfinished operations remain protected. The controller
+measures capacity again after cleanup returns. A missing or busy installed
+runtime can defer the pass, and an unconfirmed cleanup exit stops setup.
+Builder probes stay read-only.
 Source preparation checks reserve inodes before Git work and continues bounded
 storage monitoring. Estimates use declared ceilings and include builder export
 packaging; they are not disk reservations. Refusals before remote intent dispose
@@ -162,13 +172,12 @@ credentials. Local refresh reconciles installed descriptors and retained bundles
 without a builder, source fetch or compiler. Missing or unsafe inputs refuse
 with controller guidance; they never trigger a target build.
 
-Failures or interrupts after the bootstrap intent retain the guard and evidence,
-even if the remote operation may have completed. There is no automatic retry,
-replacement ID, fallback or cancellation. Inspect the recorded builder/target
-IDs, target setup and enrollment markers, delivery receipts and actual installed
-state before explicit operator reconciliation. A completed delivery followed by
-a failed profile still requires reconciliation. Controller capacity checks do
-not reserve blocks against concurrent consumers, quotas or inode exhaustion.
+Failures or interrupts after the bootstrap intent retain the guard and evidence
+if delivery cannot continue safely. On a typed stage storage refusal, the
+controller checks the exact reservation, runs target-only storage recovery,
+then tries the same upload once. A completed delivery followed by a failed
+profile still requires reconciliation. Controller capacity checks do not reserve
+blocks against concurrent consumers, quotas or inode exhaustion.
 
 `setup --resume-build-bootstrap` explicitly reuses an initial conversion that
 stopped before enrollment. Under controller setup and operation ownership, it
@@ -180,15 +189,29 @@ operation ID and records the resumed bootstrap in its phase history. Delivery
 uses the retained plans and keys. A journal which reached delivery or profile
 application cannot resume bootstrap.
 
-`setup --retry-build-setup` handles a verified failed build or unadmitted
-submission before activation.
-Under the same controller locks it validates the retained profile, source
+`setup --retry-build-setup` can resume a delivery that stopped in pre-activation
+staging. It matches the profile, builder and prepared plan digests, reopens the
+same delivery checkpoint under ownership, and hashes the retained bundle.
+The existing target enrollment, conversion and serving policy must match.
+The controller checks every original reservation before continuing. When a
+reservation has expired, the pinned root path checks the entire cohort again
+under target setup, maintenance and admission ownership. It renews only still
+desired, unactivated reservations, extends each expired lease by at most one
+hour, and changes no other ledger fields. The controller confirms the new
+status before staging. Already acknowledged stages are reused. The interrupted
+stage sends the same artifact and IDs, and any remaining builds use their
+original prepared plans. Uncertain activation or incomplete or conflicting
+target artifact evidence still defers to reconciliation.
+
+The same flag handles a verified failed build or unadmitted submission before
+activation. Under the controller locks it validates the retained profile, source
 identities and delivery journal. It checks the failed request on the selected
 builder or checks for absence of both the job and the input via pinned root
 SSH. It verifies every recorded target admission before cancelling any.
 The controller pins the replacement sources and completes their preflight
-for physical space and builder logical capacity before cancellation. If either preflight or cancellation fails, the existing
-setup marker still identifies the previous delivery.
+for physical space and builder and target logical capacity before cancellation.
+If either preflight or cancellation fails, the existing setup marker still
+identifies the previous delivery.
 Cancellation accepts already cancelled admissions so a lost reply can be
 checked on a subsequent retry. The target must have existing enrollment and
 conversion state, matching serving policy, and no unfinished setup or

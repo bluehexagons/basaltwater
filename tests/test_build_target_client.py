@@ -361,9 +361,11 @@ class BuildTargetClientTests(unittest.TestCase):
 
     def test_every_mutating_remote_rejection_disconnect_and_bad_exit_is_unconfirmed(self) -> None:
         for action in ("reserve", "cancel", "stage", "activate"):
-            for raw, returncode, code in ((error("rejected"), 0, "rejected"),
-                                          (error("unavailable"), 0, "unavailable"),
-                                          (b"", 0, None), (error("rejected"), 255, None)):
+            replies = [(error("rejected"), 0, "rejected"), (error("unavailable"), 0, "unavailable"),
+                       (b"", 0, None), (error("rejected"), 255, None)]
+            replies.extend((error(code), 0, code if action == "stage" else None)
+                           for code in ("artifact_byte_limit", "artifact_record_limit", "storage_exhausted"))
+            for raw, returncode, code in replies:
                 with self.subTest(action=action, code=code, returncode=returncode), \
                         self.assertRaises(TargetOperationUnconfirmed) as caught:
                     self.invoke(raw, action, returncode=returncode)

@@ -41,6 +41,11 @@ supersedes older reserved work. Cancellation, expiration, build failure, or an
 uncertain newer activation never selects an older generation again. Rollback
 must be a new explicit admission for a retained compatible artifact.
 
+The selected-builder setup retry can renew an expired lease for a still-desired,
+unactivated reservation. This uses pinned administrative SSH and validates the
+entire recorded pre-activation cohort under target maintenance and admission
+ownership. Renewal changes only the expiry of matching expired reservations.
+
 Activation checks owner, request identity, generation, current desired intent,
 expiry, cancellation state, and target bindings while holding the same global
 lock used for the durable activation marker. It saves the artifact digest and

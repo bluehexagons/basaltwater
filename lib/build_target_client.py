@@ -31,6 +31,8 @@ from lib.build_target_service import (
     MAX_ARTIFACT_BUNDLE_BYTES,
     MAX_HEADER_LINE_BYTES,
     MAX_RESPONSE_LINE_BYTES,
+    TARGET_ERROR_CODES,
+    TARGET_STAGE_ERROR_CODES,
     _parse_header,
     _safe_id,
     _safe_slug,
@@ -206,7 +208,8 @@ def _validate_reply(line: bytes, *, action: str, fields: dict[str, Any],
             raise ValueError("Target responses cannot have a payload")
         if value.get("ok") is False:
             _record(value, {"schema", "ok", "error", "payload_bytes"})
-            if not isinstance(value["error"], str) or value["error"] not in {"rejected", "unavailable"}:
+            codes = TARGET_STAGE_ERROR_CODES if action == "stage" else TARGET_ERROR_CODES
+            if not isinstance(value["error"], str) or value["error"] not in codes:
                 raise ValueError("Invalid target error code")
             return _Reply(None, 0, value["error"])
         _record(value, {"schema", "ok", "result", "payload_bytes"})

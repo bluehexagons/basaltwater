@@ -217,7 +217,8 @@ class BuildDeliveryFixture:
         self.before_mutation("activate", application)
         entries = self.marker()["context"]["applications"]
         self.assertTrue(all("stage_receipt" in entry for entry in entries))
-        self.assertEqual(self.target.status.call_count, len(self.plans))
+        self.assertEqual([call.args[0] for call in self.target.status.call_args_list[-len(entries):]],
+                         [entry["operation_id"] for entry in entries])
         return {key: fields[key] for key in ("operation_id", "generation", "artifact_sha256")} | {
             "application": application, "status": "completed"}
 
@@ -289,14 +290,65 @@ class TestBuildDelivery(BuildDeliveryFixture, unittest.TestCase):
     def test_second_stage_failure_never_activates(self) -> None:
         def stage(**fields):
             if fields["deployment"]["application"] == "app2":
-                raise TargetOperationUnconfirmed("stage", fields, code=None)
+                raise TargetOperationUnconfirmed("stage", fields, code="artifact_byte_limit")
             return self.stage(**fields)
         self.target.stage.side_effect = stage
-        with self.assertRaises(DeliveryRecoveryRequired):
+        with self.assertRaises(DeliveryRecoveryRequired) as caught:
             self.controller.deliver(self.plans)
         self.assertEqual(self.builder.download_artifact.call_count, 2)
         self.assert_no_activation()
-        self.assertTrue(all("artifact_sha256" in item for item in self.entries()))
+        entries = self.entries()
+        self.assertEqual([item["status"] for item in entries], ["staged", "staging"])
+        self.assertTrue(all("artifact_sha256" in item for item in entries))
+        diagnostic = caught.exception.__cause__
+        self.assertEqual(diagnostic.target_stage_failure, "target_stage_artifact_byte_limit")
+        self.assertIn(f"target operation {entries[1]['operation_id']}", str(diagnostic))
+        self.assertIn("outcome unconfirmed, service code artifact_byte_limit", str(diagnostic))
+
+    def test_stage_quota_cleanup_retries_only_the_exact_artifact(self) -> None:
+        attempts = []
+
+        def stage(**fields):
+            if fields["deployment"]["application"] == "app2":
+                attempts.append(fields)
+                if len(attempts) == 1:
+                    raise TargetOperationUnconfirmed("stage", fields, code="artifact_byte_limit")
+            return self.stage(**fields)
+
+        def reclaim(plan, size):
+            self.assertEqual(self.marker()["phase"], "staging")
+            self.assertEqual(plan.request, attempts[0]["request"])
+            self.assertEqual(size, attempts[0]["artifact_size"])
+            self.target.activate.assert_not_called()
+
+        self.controller.recover_stage = Mock(side_effect=reclaim)
+        self.target.stage.side_effect = stage
+        receipt = self.controller.deliver(self.plans)
+        self.assertEqual(len(receipt.applications), 2)
+        self.assertEqual(attempts, [attempts[0]] * 2)
+        self.controller.recover_stage.assert_called_once()
+        self.assertEqual(self.target.reserve.call_count, 2)
+        self.assertEqual(self.builder.submit.call_count, 2)
+        self.target.cancel.assert_not_called()
+
+    def test_resume_refuses_to_renew_if_any_admission_is_superseded(self) -> None:
+        def stage(**fields):
+            raise TargetOperationUnconfirmed("stage", fields, code="artifact_byte_limit")
+
+        self.target.stage.side_effect = stage
+        with self.assertRaises(DeliveryRecoveryRequired):
+            self.controller.deliver(self.plans)
+        marker = OperationStateStore(self.controller.journal_path).load()
+        first, second = self.admissions.values()
+        first.update(effective_status="expired", expired=True)
+        second.update(effective_status="superseded", superseded=True)
+        self.target.stage.reset_mock()
+        self.controller.renew_stage = Mock()
+        with self.assertRaises(DeliveryRecoveryRequired):
+            self.controller.deliver(self.plans, resume=marker)
+        self.controller.renew_stage.assert_not_called()
+        self.target.stage.assert_not_called()
+        self.assert_no_activation()
 
     def test_capacity_budgets_extraction_and_all_plans_before_remote_work(self) -> None:
         # Tiny fixture artifacts, but valid 2 GiB request ceilings. One export

@@ -2,23 +2,28 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
+import builtins
+from contextlib import ExitStack, nullcontext
 import copy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from lib import build_setup_recovery as recovery
+from lib.build_admission import DeploymentAdmissionStore
 from lib.build_delivery import DeliveryRecoveryRequired
+from lib.build_setup import RENEW_STAGE_RESERVATIONS
 from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
 from lib.build_target_client import TargetConnectionError
 from lib.build_protocol import encode_document
@@ -51,6 +56,12 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
         self.host_root.parent.chmod(0o700)
         self.attempt = self.host_root / ("a" * 32)
         self.attempt.mkdir(mode=0o700)
+        sources = self.attempt / "sources"
+        sources.mkdir(mode=0o700)
+        self.plans = [replace(plan, source_path=Path(plan.source_path).rename(sources / Path(plan.source_path).name))
+                      for plan in self.plans]
+        self.by_request = {plan.request["request_id"]: plan for plan in self.plans}
+        self.by_app = {plan.deployment["application"]: plan for plan in self.plans}
         self.prepared = {"schema": 1, "plans": [dict(asdict(plan), source_path=str(plan.source_path)) for plan in self.plans]}
         self.write(self.attempt / "prepared.json", self.prepared)
         self.journal = self.host_root / "setup.json"
@@ -169,6 +180,99 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
         self.assertIsNone(entry["stage_acknowledgement"])
         self.assertIsNone(entry["activation_acknowledgement"])
         self.assertEqual(entry["artifact_sha256"], self.artifacts[entry["request_id"]][1]["sha256"])
+
+    def test_staging_retry_reuses_expired_reservations_and_pinned_artifacts(self) -> None:
+        self.failed_delivery("stage")
+        with self.assertRaisesRegex(BuildSetupRecoveryRequired, "--retry-build-setup"):
+            require_no_pending_build_setup("target.example", workspace=str(self.root))
+        with OperationStateStore(str(self.journal)).ownership() as store:
+            operation = store.load()
+            with self.assertRaisesRegex(ValueError, "original setup configuration"):
+                recovery.load_staging_attempt(
+                    str(self.journal), operation, builder="builder.example", profile_sha256="f" * 64,
+                )
+            plans, marker = recovery.load_staging_attempt(
+                str(self.journal), operation, builder="builder.example", profile_sha256=self.context["profile_sha256"],
+            )
+        original = self.inspect()["applications"]
+        for admission in self.admissions.values():
+            admission.update(expired=True, effective_status="expired")
+
+        renewals = []
+
+        def renew(entries):
+            for entry, saved in zip(entries, original, strict=True):
+                self.assertEqual(entry["idempotency_key"], saved["idempotency_key"])
+                self.assertEqual(entry["request_sha256"], saved["request_sha256"])
+                admission = self.admissions[entry["operation_id"]]
+                admission.update(expires_at=200, expired=False, effective_status="reserved")
+            renewals.append(entries)
+
+        self.controller.renew_stage = renew
+        self.target.stage.reset_mock()
+        self.target.stage.side_effect = self.stage
+        receipt = self.controller.deliver(plans, resume=marker)
+        self.assertEqual(len(renewals), 1)
+        self.assertEqual([item.operation_id for item in receipt.applications],
+                         [entry["operation_id"] for entry in original])
+        self.assertEqual([item.artifact_sha256 for item in receipt.applications],
+                         [entry["artifact_sha256"] for entry in original])
+        self.target.stage.assert_called_once()
+        self.assertEqual(self.builder.submit.call_count, 2)
+        self.assertEqual(self.builder.download_artifact.call_count, 2)
+        self.assertEqual(self.target.reserve.call_count, 2)
+        self.target.cancel.assert_not_called()
+
+    def test_target_renewal_checks_entire_cohort_before_writing(self) -> None:
+        admission_root = self.root / "admission"
+        admission_root.mkdir(mode=0o700)
+        ledger = DeploymentAdmissionStore(admission_root / "admissions.json", clock=lambda: self.now)
+        entries = []
+        for plan in self.plans:
+            record = ledger.reserve(plan.deployment["application"], plan.request, owner="controller",
+                                    idempotency_key=plan.idempotency_key, bindings_sha256="c" * 64, ttl_seconds=30)
+            entries.append({key: record[key] for key in (
+                "operation_id", "generation", "application", "project", "request_id", "request_sha256",
+                "source", "bindings_sha256", "idempotency_key",
+            )} | {"ttl_seconds": 30})
+        self.now = 50
+
+        def mode(path):
+            return SimpleNamespace(st_uid=0, st_mode=stat.S_IFREG | 0o644 if path.name == "build_target.py"
+                                   else stat.S_IFDIR | 0o755)
+
+        def renew(records):
+            remote_os = SimpleNamespace(
+                geteuid=lambda: 0, environ={}, EX_TEMPFAIL=os.EX_TEMPFAIL,
+                path=SimpleNamespace(lexists=lambda _: False, join=os.path.join),
+            )
+
+            def import_remote(name, *args, **kwargs):
+                return remote_os if name == "os" else __import__(name, *args, **kwargs)
+
+            with patch.dict(os.environ, clear=True), patch.object(Path, "lstat", mode), \
+                 patch.object(sys, "argv", ["-c", "controller", json.dumps(records)]), \
+                 patch.object(sys, "path", sys.path[:]), \
+                 patch("runpy.run_path", return_value={"_trusted_libraries": lambda _root: None}), \
+                 patch("common.service_tools.build_target.load_config", return_value={
+                     "roots": {"admission": str(admission_root), "releases": str(self.root)}}), \
+                 patch("lib.maintenance_lock.maintenance_lock", return_value=nullcontext(True)), \
+                 patch("lib.build_target_maintenance.target_maintenance", return_value=nullcontext()), \
+                 patch("lib.build_admission.DeploymentAdmissionStore", return_value=ledger):
+                exec(compile(RENEW_STAGE_RESERVATIONS, "<renew-stage>", "exec"),
+                     {"__builtins__": vars(builtins) | {"__import__": import_remote}})
+
+        before = (admission_root / "admissions.json").read_bytes()
+        with self.assertRaises(SystemExit) as stopped:
+            renew([entries[0], entries[1] | {"idempotency_key": "e" * 32}])
+        self.assertEqual(stopped.exception.code, os.EX_TEMPFAIL)
+        self.assertEqual((admission_root / "admissions.json").read_bytes(), before)
+        renew(entries)
+        for entry in entries:
+            current = ledger.status(entry["operation_id"], owner="controller")
+            self.assertEqual(current["effective_status"], "reserved")
+            self.assertEqual(current["expires_at"], 80)
+            self.assertEqual(current["generation"], entry["generation"])
 
     def test_lost_submit_reply_retains_request_without_inventing_build_state(self) -> None:
         self.failed_delivery("submit")

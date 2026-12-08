@@ -175,27 +175,31 @@ The installed daily timer includes both flags. The default retained payload
 budget is 4096 MiB per role, with the same free-space target as cache maintenance
 and a seven-day grace period. Override with `--payload-budget-mib`,
 `--payload-min-age-hours` and `--target-mib`. Each pass changes at most 32 eligible
-records per role and stops selecting deletions once policy is satisfied. Preview
-does not simulate reclaimed bytes. Protected content can prevent either budget
-or headroom from being reached; reports include remaining byte shortfalls and
-the command exits unsuccessfully in that case.
+records per role. Preview reports eligible candidates and measured capacity.
+Protected content can prevent either budget or headroom from being reached.
+Reports include remaining byte shortfalls and the command exits unsuccessfully
+in that case.
 
 On builders, old certain-terminal requests use the existing verified settlement
-and source/log pruning operations. Successful bundles stay downloadable by
+and source/log pruning operations. Pruning stops when the budget and free-space
+targets are met. Successful bundles stay downloadable by
 default. `--release-builder-bundles` explicitly ends retrieval of eligible old
 successful artifacts; review all consumers' retention needs before enabling it.
 Queued/running/uncertain work, readers, scratch and ambiguous publication evidence
 remain protected. Pending pruning requires the existing exact-request retention
 recovery procedure; a scheduled pass never guesses completion.
 
-On targets, only proven completed bundles superseded by a newer installed release
-qualify. Every current bundle is verified and pinned, including during pressure,
+On targets, the daily job retires proven completed bundles superseded by a
+newer installed release once their admission reaches the configured grace
+period, even when storage is plentiful. Selected-builder setup can retire
+eligible superseded bundles sooner when delivery needs headroom. Every current
+bundle is verified and pinned, including during pressure,
 so local reconciliation remains possible without the builder. Unfinished
 conversion, setup, activation or uncertain admission evidence defers collection.
 Live releases, data directories and services are never removed. Durable retirement
-intent precedes unlink; completion precedes releasing its logical byte charge.
-Compact intent/ready/retirement records remain. Missing or corrupt current bundles
-refuse collection before deleting older bundles.
+intent precedes unlink. Completion reduces the logical byte charge and frees a
+payload record slot. Compact intent, ready and retirement records remain.
+Missing or corrupt current bundles refuse collection before deleting older bundles.
 
 An interrupted target retirement appears with `retirement_requires_exact_retry`.
 After reviewing the operation and preview revision, finish that exact retirement:
@@ -207,10 +211,9 @@ sudo python3 -B -m lib.build_storage_maintenance \
 
 The retry repeats current-release/reference checks. It cannot override a pinned
 or uncertain operation. Corrupt or incomplete markers require reconciliation.
-Both roles report finite record runway separately: payload collection preserves
-replay identities and does **not** free record slots. Warnings start at 80% usage.
-Replay-safe record retirement remains separate protocol work; payload collection
-does not provide indefinite operation within finite metadata limits.
+Both roles report finite record runway and warn at 80% usage. Builder input
+and job records, along with target admission and artifact history records,
+retain their replay identities and count against their separate limits.
 
 Controller workspaces are owned by their controller account and are not swept
 by a root host timer. Use the explicit completed-attempt collector in the
@@ -273,10 +276,14 @@ preview `sudo python3 -B -m lib.managed_storage --pressure --summary` on the tar
 caches or native-tool failures. Apply reviewed cleanup with `--apply`. Increase
 capacity if protected content and the workload's peak cannot fit together.
 Selected-builder preflight can require more free space than the daily timer
-targets. During apply it attempts one pressure cleanup pass on a compatible
-installed target, using the delivery requirements on the constrained
-filesystems. It rechecks capacity before enrollment or delivery and preserves
-retained build bundles. A dry run reports capacity without applying the pass.
+targets. During apply it attempts one cleanup pass on an eligible installed
+target when filesystem bytes, inodes, logical quota or payload slots are short.
+It uses the delivery requirements on the constrained filesystems. It can
+retire proven superseded bundles for logical shortfalls or to free bytes on
+the artifact filesystem. Disposable cache cleanup handles inode shortages
+because bundle retirement writes replay markers. Setup rechecks capacity
+before enrollment or delivery. A dry run reports capacity without applying
+the pass.
 Use the refusal's `--target-mib` and `--min-free-inodes` with the cache preview
 to see additional eligible caches while keeping the generated build limits.
 Artifact deployments check their verification and deployment storage

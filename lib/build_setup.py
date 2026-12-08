@@ -23,17 +23,19 @@ import uuid
 from lib.atomic_io import write_json_atomic
 from lib.build_client import BuildHostClient, BuildHostConnectionError, _open_private_directory
 from lib.build_delivery import (
-    BuildDeliveryController, DeliveryRecoveryRequired, DeliveryStepError, MAX_PLANS, PROGRESS_INTERVAL,
-    _check_workspace_capacity,
+    BuildDeliveryController, DeliveryRecoveryRequired, DeliveryStepError, MAX_CONTEXT_BYTES, MAX_PLANS, PROGRESS_INTERVAL,
+    StagingRecoveryConflict, _check_workspace_capacity,
 )
 from lib.build_protocol import encode_document
 from lib.build_selection import SSHEndpoint, resolve_saved_builder, resolve_target_endpoint
 from lib.build_setup_plan import prepare_delivery_plan
 from lib.build_setup_routes import preflight_conversion_routes
 from lib.build_setup_history import count_retained_attempts, record_setup_success
-from lib.build_setup_recovery import load_bootstrap_attempt, load_retryable_delivery
+from lib.build_setup_recovery import load_bootstrap_attempt, load_retryable_delivery, load_staging_attempt
 from lib.build_setup_state import BuildSetupRecoveryRequired, build_setup_journal_path, require_no_pending_build_setup
-from lib.build_storage_preflight import preflight_delivery_storage, require_unadmitted_request
+from lib.build_storage_preflight import (
+    _TARGET_RUNTIME, preflight_delivery_storage, recover_stage_storage, require_unadmitted_request,
+)
 from lib.build_target_client import BuildTargetClient, TargetConnectionError
 from lib.build_target_policy import authorize_target_deployment
 from lib.build_target_routing import routing_for_config
@@ -47,6 +49,71 @@ from lib.workspace import get_workspace_dir
 
 MAX_RETAINED_ATTEMPTS = 32
 MAX_PREPARED_BYTES = 32 * 1024**2
+
+# Run against the installed ledger even when the interrupted setup used an
+# earlier runtime. Only root setup access can extend a still-desired lease.
+RENEW_STAGE_RESERVATIONS = _TARGET_RUNTIME + r'''
+
+def renew():
+    if os.geteuid() != 0 or "SSH_ORIGINAL_COMMAND" in os.environ:
+        raise PermissionError
+    load_target_runtime()
+    from common.service_tools.build_target import load_config
+    from lib.build_admission import DeploymentAdmissionStore
+    from lib.build_target_maintenance import target_maintenance
+    from lib.maintenance_lock import maintenance_lock
+
+    owner, entries = sys.argv[1], json.loads(sys.argv[2])
+    keys = {"operation_id", "generation", "application", "project", "request_id",
+            "request_sha256", "source", "bindings_sha256", "idempotency_key"}
+    if (not isinstance(entries, list) or not 1 <= len(entries) <= 16
+            or any(not isinstance(entry, dict) or set(entry) != keys | {"ttl_seconds"}
+                   or type(entry["ttl_seconds"]) is not int or entry["ttl_seconds"] < 1
+                   or type(entry["generation"]) is not int for entry in entries)
+            or len({entry["operation_id"] for entry in entries}) != len(entries)
+            or len({entry["application"] for entry in entries}) != len(entries)):
+        raise ValueError
+    with maintenance_lock(build_slot=False) as acquired:
+        if not acquired or os.path.lexists("/var/lib/basaltwater/setup-operation.json"):
+            raise RuntimeError
+        with target_maintenance():
+            roots = load_config()["roots"]
+            if os.path.lexists(os.path.join(roots["releases"], "activation.json")):
+                raise RuntimeError
+            admissions = DeploymentAdmissionStore(os.path.join(roots["admission"], "admissions.json"))
+            with admissions._locked(initialize=False) as state:
+                now = admissions._now()
+                changed = False
+                for entry in entries:
+                    record = admissions._owned_record(state, entry["operation_id"], owner)
+                    if (record["state"] != "reserved"
+                            or state["desired_generations"][record["application"]] != record["generation"]
+                            or any(record[key] != entry[key] for key in keys)):
+                        raise ValueError
+                    if record["expires_at"] <= now:
+                        record["expires_at"] = now + min(3600, entry["ttl_seconds"])
+                        changed = True
+                if changed:
+                    admissions._save(state)
+
+
+try:
+    renew()
+except (OSError, ValueError, RuntimeError, ImportError, KeyError, TypeError):
+    sys.exit(os.EX_TEMPFAIL)
+'''
+
+
+def _renew_staging_reservations(endpoint: SSHEndpoint, entries: list[dict[str, Any]]) -> None:
+    payload = encode_document(entries, maximum=MAX_CONTEXT_BYTES).decode()
+    arguments = ["/usr/bin/python3", "-IB", "-c", RENEW_STAGE_RESERVATIONS, endpoint.principal, payload]
+    with strict_ssh_transport(endpoint.host, identity_file=endpoint.identity_file,
+                              known_hosts_path=endpoint.known_hosts_file, port=endpoint.port):
+        command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments))
+        try:
+            subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError("Could not confirm renewal of the original target reservations.") from None
 
 
 def _prepare_sources(specs: list[list[str]], destination: str) -> list[Any]:
@@ -523,6 +590,12 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
             profile_sha256 = hashlib.sha256(json.dumps(
                 config.to_remote_args(), separators=(",", ":"), ensure_ascii=True,
             ).encode()).hexdigest()
+            staging_attempt = None
+            resume_delivery = None
+            if retry_delivery and operation is not None:
+                staging_attempt = load_staging_attempt(
+                    journal, operation, builder=selected.config.host, profile_sha256=profile_sha256,
+                )
             if resume_bootstrap:
                 if operation is None:
                     raise ValueError("No unfinished build setup was found for bootstrap resume.")
@@ -549,6 +622,13 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                 if operation.phase == "recovery_required":
                     operation = store.transition(operation.operation_id, "bootstrapping", expected_record=operation)
                 print(f"  Resuming build setup {operation.operation_id} with its original pinned inputs")
+            elif staging_attempt is not None:
+                plans, resume_delivery = staging_attempt
+                context = dict(operation.context)
+                attempt = context["attempt"]
+                if operation.phase == "recovery_required":
+                    operation = store.transition(operation.operation_id, "delivering", expected_record=operation)
+                report("Resuming target staging with the original pinned artifacts and reservation IDs")
             else:
                 if operation is not None and not retry_delivery:
                     raise BuildSetupRecoveryRequired(journal)
@@ -598,8 +678,12 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     phase = "delivering"
                 delivery_root = os.path.join(attempt, "delivery")
                 _private_directory(delivery_root)
-                delivery = BuildDeliveryController(builder=builder, target=target, workspace=delivery_root,
-                                                   progress=report).deliver(plans)
+                controller = BuildDeliveryController(
+                    builder=builder, target=target, workspace=delivery_root, progress=report,
+                    recover_stage=lambda plan, size: recover_stage_storage(config, endpoint, plan.request, size),
+                    renew_stage=lambda entries: _renew_staging_reservations(endpoint, entries),
+                )
+                delivery = controller.deliver(plans, **({"resume": resume_delivery} if resume_delivery else {}))
                 expected = [{key: getattr(item, key) for key in (
                     "application", "operation_id", "generation", "artifact_sha256",
                 )} for item in delivery.applications]
@@ -629,11 +713,17 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                 diagnostic = error.__cause__ if isinstance(error, DeliveryRecoveryRequired) else error
                 ssh_failed = isinstance(diagnostic, (BuildHostConnectionError, TargetConnectionError, SSHControlError))
                 build_failure = error.build_failure if isinstance(error, DeliveryRecoveryRequired) else None
+                stage_failure = diagnostic.target_stage_failure if isinstance(diagnostic, DeliveryStepError) else None
+                if isinstance(diagnostic, StagingRecoveryConflict):
+                    stage_failure = "staging_evidence_conflict"
+                elif (stage_failure is None and isinstance(error, DeliveryRecoveryRequired)
+                        and error.staging_retryable and phase == "delivering"):
+                    stage_failure = "staging_interrupted"
                 failure = ("storage_exhausted" if isinstance(error, OSError) and error.errno == 28
                            else "interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit))
                            else "ssh_connection_failed" if ssh_failed
                            else build_failure.reason if build_failure is not None
-                           else "operation_failed")
+                           else stage_failure or "operation_failed")
                 try:
                     write_json_atomic(os.path.join(attempt, "failure.json"),
                                       {"schema": 1, "phase": phase, "failure": failure}, mode=0o600)
@@ -643,7 +733,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     store.transition(operation.operation_id, "recovery_required", status="recovery_required", context=context)
                 except BaseException:
                     pass
-                if ssh_failed or isinstance(diagnostic, DeliveryStepError):
+                if ssh_failed or isinstance(diagnostic, (DeliveryStepError, StagingRecoveryConflict)):
                     print(f"  {diagnostic}")
                 if build_failure is not None:
                     print(f"  {build_failure}")

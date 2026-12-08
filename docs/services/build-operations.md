@@ -198,8 +198,9 @@ on existing grants are preserved.
 
 `--build-max-records N` and `--build-max-bytes BYTES` set the current role's
 retained-storage bounds during generation. New enrollments default to 128
-records and 64 GiB builder / 8 GiB target storage; patches preserve saved
-values unless overridden. These flags accept integers and the shared policy
+builder input records or target payload slots and 64 GiB builder or 8 GiB
+target storage. Patches preserve saved values unless overridden. These flags
+accept integers and the shared policy
 validators enforce bounds. For example, append
 `--build-limit memory_bytes 2147483648 --build-max-records 256` to a builder
 project command. Resource ceilings remain bounded by protocol request defaults.
@@ -368,15 +369,18 @@ quota or record capacity, and reclaiming logical charges does not erase history.
 | Builder logical bytes | Builder input reservations and retained payloads | The worker settles verified terminal reservations automatically. [Inspect logical capacity](build-systems.md#inspect-capacity-and-retain-evidence) if admission still refuses. Pruning and bundle release remove payloads. |
 | Builder input or job/history records | Builder stores | Settlement, pruning and bundle release retain these identities. No remote history retirement command exists. Plan larger supported enrollment limits before exhaustion; independent history bounds still apply. |
 | Target retained bytes | Target staging store | Preview/apply [role-aware payload collection](../storage/host-maintenance.md#managed-build-payloads); current bundles and uncertain operations remain pinned. |
-| Target records | Target staging/admission/release stores | Payload retirement retains identities. Reconcile record capacity administratively; there is no replay-safe record retirement command. |
+| Target payload records | Target staging store | Completed bundle retirement frees payload slots. Setup attempts collection when a new deployment needs the slots. |
+| Target history records | Target staging, admission and release stores | The stores retain replay identities under independent limits. Reconcile exhausted history capacity administratively. |
 | Controller active attempts | Controller `build-setups/HOST-HASH` | Explicitly archive a proven completed attempt as shown below. Failed or unproven attempts need reconciliation. |
 | Physical bytes or inodes | Each host's filesystem | Inspect that filesystem and retain required evidence. Logical settlement and controller archival do not promise physical reclamation. |
 
 The policy draft defaults are 128 builder input records and 128 target artifact
-records. A successful six-application deployment consumes six of each, so even
-otherwise empty stores have room for at most 21 such deployments under those
-limits. Other targets, failed attempts and independent history limits can reduce
-that headroom. The controller separately permits 32 active attempts per target.
+payload slots. A six-application deployment uses six of each. An otherwise
+empty builder has input slots for at most 21 such deployments under the default
+limit. Targets reuse payload slots after retirement and retain compact replay
+records under a separate history limit. Other targets, failed attempts and
+independent history limits can reduce headroom. The controller separately
+permits 32 active attempts per target.
 See [policy ceilings and request limits](build-policy-drafts.md) when sizing jobs.
 
 ## Archive completed controller attempts
@@ -450,6 +454,7 @@ temporary attempt; uncertain source-process cleanup retains it for inspection.
 | Build tool or selected Node/package-manager version is unavailable | Provision a supported matching builder toolchain, then inspect its observed capabilities. Jobs cannot install host toolchains; target tool flags do not repair the builder. |
 | Setup reports a failed build with a request ID | Use the printed command to read the end of that request's private log on the builder. Git history and runtime selection failures can occur before project commands run. If the log is empty, inspect `journalctl -u basaltwater-build-REQUEST.service` on the builder with the reported request ID. After correcting a confirmed build failure, rerun the original setup with `--retry-build-setup` so Basaltwater can verify the retained state and retry on the enrolled target. |
 | A rerun reports `submission_unconfirmed` | Rerun the same setup with `--retry-build-setup`. Basaltwater checks that the interrupted request has no job or retained input on the builder and that none of the recorded target admissions have started activation. Recovery then uses the existing target enrollment with a new delivery attempt. |
+| Setup stopped during target staging | Rerun the original setup with `--retry-build-setup`. Basaltwater verifies the original reservations and retained bundle and can renew expired reservations and check storage before continuing. [Retry steps](deployments-selected-builder.md#retry-a-build-or-stage-on-the-same-target) |
 | A deployment failed or its reply was lost | Preserve the guard, attempt directory, pinned sources, request/admission IDs and receipts. Use the offline inspector below, then inspect actual remote state before operator reconciliation. |
 | Setup completed but a Cloudflare hostname returns 404 | Compare the loopback response, tunnel rule and public URL using the [public route checks](cloudflare.md#verify-public-routes-after-setup). If the managed hostname is missing from ingress, rerun the setup that declares it. |
 | Archive reports `revision_changed` or `busy` | Inspect again after the cooperating operation finishes; use the current revision only after review. Do not delete locks or bypass a setup guard. |

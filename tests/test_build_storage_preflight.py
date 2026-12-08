@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stdout
+import io
+from itertools import chain, repeat
 import json
 import os
 from pathlib import Path
@@ -10,17 +12,20 @@ import shlex
 import stat
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from lib.build_artifacts import MAGIC
 from lib.build_enrollment import DEFAULT_POLICY_LIMITS
 from lib.build_protocol import MAX_DESCRIPTOR_BYTES
 from lib.build_selection import SSHEndpoint
 from lib.build_storage_preflight import (
-    INODE_RESERVE, RESERVE, SETUP_FREE_MINIMUM, TARGET_RECOVERY, StorageRequest, check_observations,
-    preflight_delivery_storage, probe, require_unadmitted_request,
+    INODE_RESERVE, RESERVE, SETUP_FREE_MINIMUM, TARGET_CAPACITY, TARGET_RECOVERY, StorageRequest,
+    check_observations, preflight_delivery_storage, probe, require_unadmitted_request,
 )
+from lib.build_target_artifacts import BuildTargetArtifactStore
 
 
 class StoragePreflightTests(unittest.TestCase):
@@ -101,13 +106,15 @@ class StoragePreflightTests(unittest.TestCase):
         selected = SimpleNamespace(endpoint=SimpleNamespace(host="builder.example"))
         config = SimpleNamespace(username="deploy", dry_run=False, build_target_enrollment=dict(policy=dict(applications=dict(
             web=dict(deployment_root="/srv/apps/web")))))
-        with patch("lib.build_storage_preflight.probe", return_value=[]) as observe, \
+        with patch("lib.build_storage_preflight.probe", return_value=([], None)) as observe, \
              patch("lib.build_storage_preflight.os.stat", return_value=SimpleNamespace(st_size=700)):
             preflight_delivery_storage(config, selected, endpoint, [plan, plan])
+        reservation = BuildTargetArtifactStore._reservation(1024 + len(MAGIC) + 8 + MAX_DESCRIPTOR_BYTES, 1024)
         target, builder = observe.call_args_list
         self.assertEqual(target.kwargs["role"], "target")
         self.assertEqual(target.kwargs["setup_user"], "deploy")
         self.assertTrue(target.kwargs["recover"])
+        self.assertEqual(target.kwargs["target_admission"], (config.build_target_enrollment, 2 * reservation, 2))
         self.assertEqual(builder.kwargs["role"], "host")
         self.assertNotIn("recover", builder.kwargs)
         self.assertEqual(builder.kwargs["builder_admission"], (2 * (700 + 5000 + 1024 + 200 + MAX_DESCRIPTOR_BYTES + 1024), 2))
@@ -130,13 +137,14 @@ class StoragePreflightTests(unittest.TestCase):
         self.assertEqual(release_fs["required_bytes"], SETUP_FREE_MINIMUM + 2 * app_tree)
 
     def test_six_apps_count_retained_trees_and_largest_refresh_on_shared_mount(self):
-        def observe(_endpoint, requests, *, phase, role, setup_user="", builder_admission=None, recover=False):
+        def observe(_endpoint, requests, *, phase, role, setup_user="", builder_admission=None,
+                    target_admission=None, recover=False):
             self.assertFalse(recover)
             if role == "host":
-                return []
+                return [], None
             rows = [dict(self.row(path, free=6 * 1024**3), free_inodes=10**6)
                     for path in dict.fromkeys(request.path for request in requests)]
-            return check_observations(rows, requests)
+            return check_observations(rows, requests), None
 
         applications = {f"app-{index}": {"deployment_root": f"/var/www/app-{index}"}
                         for index in range(6)}
@@ -195,15 +203,17 @@ class StoragePreflightTests(unittest.TestCase):
         with patch("lib.build_storage_preflight.subprocess.run", side_effect=[
             response(initial), SimpleNamespace(returncode=0), response(enough),
         ]) as run:
-            rows = probe(endpoint, paths, phase="target delivery", role="target", setup_user="deploy", recover=True)
+            rows, logical = probe(endpoint, paths, phase="target delivery", role="target", setup_user="deploy", recover=True)
+        self.assertIsNone(logical)
         self.assertTrue(all(not row["shortfall_bytes"] and not row["shortfall_inodes"] for row in rows))
         first, cleanup, second = run.call_args_list
         self.assertEqual(first, second)
         self.assertIn("StrictHostKeyChecking=yes", cleanup.args[0])
         self.assertIn("root@target.example", cleanup.args[0])
         command = shlex.split(cleanup.args[0][-1])
-        self.assertEqual(command[-3:-1], [TARGET_RECOVERY, "deploy"])
-        self.assertEqual(json.loads(command[-1]), [["/srv", 1, RESERVE + 1024, 10020],
+        self.assertEqual(command[-4:-2], [TARGET_RECOVERY, "deploy"])
+        self.assertIsNone(json.loads(command[-1]))
+        self.assertEqual(json.loads(command[-2]), [["/srv", 1, RESERVE + 1024, 10020],
                                                   ["/", 1, RESERVE + 1024, 10020]])
 
     def test_sufficient_target_capacity_skips_cleanup(self):
@@ -238,8 +248,9 @@ class StoragePreflightTests(unittest.TestCase):
             self.assertEqual(run.call_count, 2)
 
     def test_target_recovery_revalidates_mounts_and_uses_existing_cleanup(self):
+        artifact_root = "/var/lib/basaltwater/build-target/artifacts"
         limits = [["/", 1, 900, 100], ["/tmp", 2, 900, 100], ["/srv", 3, 900, 100], ["/var", 4, 900, 100]]
-        devices = {"/": 1, "/tmp": 2, "/srv": 3, "/var": 8}
+        devices = {"/": 1, "/tmp": 2, "/srv": 3, "/var": 8, artifact_root: 1}
         volumes = {
             "/": dict(mount="/", free_bytes=1000, total_bytes=2000, free_inodes=20,
                       total_inodes=1000, inodes_supported=True),
@@ -248,21 +259,25 @@ class StoragePreflightTests(unittest.TestCase):
             "/srv": dict(mount="/srv", free_bytes=20, total_bytes=500, free_inodes=1000,
                          total_inodes=1000, inodes_supported=True),
         }
+        volumes[artifact_root] = volumes["/"]
 
         def runtime_path(path):
             mode = stat.S_IFREG | 0o644 if path.name == "build_target.py" else stat.S_IFDIR | 0o755
             return SimpleNamespace(st_mode=mode, st_uid=0)
 
-        with patch.object(sys, "argv", ["-c", "deploy", json.dumps(limits)]), patch.object(sys, "path", sys.path[:]), \
+        with patch.object(sys, "argv", ["-c", "deploy", json.dumps(limits), "null"]), patch.object(sys, "path", sys.path[:]), \
              patch.dict(os.environ, clear=True), patch.object(Path, "lstat", runtime_path), \
              patch("runpy.run_path", return_value={"_trusted_libraries": lambda _root: None}), \
-             patch("os.geteuid", return_value=0), patch("os.path.lexists", return_value=False), \
+             patch("os.geteuid", return_value=0), \
+             patch("os.path.lexists", side_effect=lambda path: path.endswith("/config.json")), \
              patch("pwd.getpwnam", return_value=SimpleNamespace(pw_name="deploy")), \
              patch("os.stat", side_effect=lambda mount: SimpleNamespace(st_dev=devices[mount])), \
              patch("lib.maintenance_lock.maintenance_lock", return_value=nullcontext(True)) as setup_lock, \
              patch("lib.managed_storage.storage_lock", return_value=nullcontext()) as storage_lock, \
              patch("lib.managed_storage.filesystem", side_effect=volumes.__getitem__), \
-             patch("lib.managed_storage._cleanup_preflight_pressure") as cleanup:
+             patch("lib.managed_storage._cleanup_preflight_pressure") as cleanup, \
+             patch("common.service_tools.build_target.load_config", return_value={"roots": {"artifacts": artifact_root}}), \
+             patch("lib.build_storage_maintenance.reclaim_target_for_setup") as reclaim:
             with self.assertRaises(SystemExit) as result:
                 exec(compile(TARGET_RECOVERY, "<target-recovery>", "exec"), {})
         self.assertEqual(result.exception.code, os.EX_OK)
@@ -270,6 +285,40 @@ class StoragePreflightTests(unittest.TestCase):
         storage_lock.assert_called_once_with(cleanup=True)
         cleanup.assert_called_once_with("target delivery", [volumes["/"] | dict(required_bytes=900, required_inodes=100)],
                                         ["deploy"])
+        reclaim.assert_not_called()
+
+    def test_target_recovery_runs_verified_bundle_collection_on_current_and_older_runtimes(self):
+        root = "/var/lib/basaltwater/build-target/artifacts"
+        volume = dict(mount="/", free_bytes=1000, total_bytes=2000,
+                      free_inodes=1000, total_inodes=1000, inodes_supported=True)
+
+        def runtime_path(path):
+            mode = stat.S_IFREG | 0o644 if path.name == "build_target.py" else stat.S_IFDIR | 0o755
+            return SimpleNamespace(st_mode=mode, st_uid=0)
+
+        for legacy in (False, True):
+            reclaim = None if legacy else Mock(return_value={"candidates": []})
+            with self.subTest(legacy=legacy), patch.dict(os.environ, clear=True), \
+                 patch.object(sys, "argv", ["-c", "", "[]", "[8000, 10]"]), patch.object(sys, "path", sys.path[:]), \
+                 patch.object(Path, "lstat", runtime_path), patch("os.geteuid", return_value=0), \
+                 patch("runpy.run_path", return_value={"_trusted_libraries": lambda _root: None}), \
+                 patch("os.path.lexists", side_effect=lambda path: path.endswith("/config.json")), \
+                 patch("os.stat", return_value=SimpleNamespace(st_dev=1)), \
+                 patch("lib.maintenance_lock.maintenance_lock", return_value=nullcontext(True)), \
+                 patch("lib.managed_storage.storage_lock") as storage_lock, \
+                 patch("lib.managed_storage.filesystem", return_value=volume), \
+                 patch("common.service_tools.build_target.load_config", return_value={"roots": {"artifacts": root}}), \
+                 patch("lib.build_storage_maintenance.reclaim_target_for_setup", reclaim), \
+                 patch("lib.build_storage_maintenance.maintain_target", return_value={"candidates": []}) as collect:
+                with self.assertRaises(SystemExit) as result:
+                    exec(compile(TARGET_RECOVERY, "<target-recovery>", "exec"), {})
+                self.assertEqual(result.exception.code, os.EX_OK)
+                storage_lock.assert_not_called()
+                if legacy:
+                    collect.assert_called_once_with(apply=True, budget=0, target=0, min_age=0)
+                else:
+                    reclaim.assert_called_once_with([], [8000, 10])
+                    collect.assert_not_called()
 
     def test_builder_storage_ssh_failure_reports_endpoint_and_omits_subprocess_data(self):
         endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")
@@ -304,6 +353,109 @@ class StoragePreflightTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "needs 24.00 GB of logical admission headroom"):
                 probe(endpoint, paths, phase="builder admission", role="host", builder_admission=(24 * 1024**3, 6))
         self.assertIn("--inspect-capacity", run.call_args.args[0][-1])
+
+    def test_target_logical_headroom_covers_the_whole_cohort(self):
+        endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
+        usage = {"schema": 1, "retained_bytes": 7 * 1024**3, "retained_records": 200, "payload_records": 123}
+        requirements = 6 * (256 * 1024**2)
+        requests = [StorageRequest("/var/www")]
+        physical = SimpleNamespace(stdout=json.dumps([self.row("/var/www")]).encode())
+        for byte_limit, record_limit, refusal in (
+            (8 * 1024**3, 128, "needs 6 new artifact records and has 5"),
+            (8 * 1024**3, 129, "needs up to 1.50 GB of logical artifact headroom"),
+            (9 * 1024**3, 129, None),
+        ):
+            with self.subTest(refusal=refusal), patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+                physical, SimpleNamespace(stdout=json.dumps(usage).encode()),
+            ]) as run:
+                enrollment = dict(max_bytes=byte_limit, max_records=record_limit)
+                admission = (enrollment, requirements, 6)
+                if refusal:
+                    with self.assertRaisesRegex(ValueError, refusal):
+                        probe(endpoint, requests, phase="target delivery", role="target", target_admission=admission)
+                else:
+                    _, report = probe(endpoint, requests, phase="target delivery", role="target", target_admission=admission)
+                    self.assertEqual(report["record_headroom"], 6)
+                    self.assertEqual(report["byte_headroom"], 2 * 1024**3)
+                command = run.call_args.args[0]
+                self.assertIn("StrictHostKeyChecking=yes", command)
+                self.assertIn("root@target.example", command)
+                self.assertEqual(shlex.split(command[-1])[-2:], [TARGET_CAPACITY, "/var/lib/basaltwater/build-target/artifacts"])
+                self.assertEqual(run.call_count, 2)
+
+    def test_apply_reclaims_quota_for_six_apps_even_when_the_filesystem_has_room(self):
+        endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
+        requests = [StorageRequest("/var/www")]
+        physical = SimpleNamespace(stdout=json.dumps([self.row("/var/www", free=7 * 1024**3)]).encode())
+        cap = 8 * 1024**3
+        quota = {"schema": 1, "retained_bytes": cap - 16 * 1024**2, "retained_records": 40, "payload_records": 40}
+        required = 6 * 384 * 1024**2
+        enrollment = {"max_bytes": cap, "max_records": 128}
+        for charged in (cap - required, cap - required + 1):
+            recovered = quota | {"retained_bytes": charged, "payload_records": 28}
+            with self.subTest(charged=charged), patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+                physical, SimpleNamespace(stdout=json.dumps(quota).encode()), SimpleNamespace(returncode=os.EX_OK),
+                physical, SimpleNamespace(stdout=json.dumps(recovered).encode()),
+            ]) as run:
+                options = dict(phase="target delivery", role="target", recover=True,
+                               target_admission=(enrollment, required, 6))
+                if charged == cap - required:
+                    _, logical = probe(endpoint, requests, **options)
+                    self.assertEqual(logical["byte_headroom"], required)
+                    self.assertEqual(logical["record_headroom"], 100)
+                else:
+                    with self.assertRaisesRegex(ValueError, "logical artifact headroom"):
+                        probe(endpoint, requests, **options)
+                first, initial, cleanup, second, final = run.call_args_list
+                self.assertEqual(first, second)
+                self.assertEqual(initial, final)
+                command = shlex.split(cleanup.args[0][-1])
+                self.assertEqual(json.loads(command[-2]), [])
+                self.assertEqual(json.loads(command[-1]), [cap - required, 122])
+
+    def test_target_capacity_reports_a_fresh_host_without_importing_installed_code(self):
+        with patch.object(sys, "argv", ["-c", "/var/lib/basaltwater/build-target/artifacts"]), \
+             patch.dict(os.environ, clear=True), patch("os.geteuid", return_value=0), \
+             patch("os.lstat", side_effect=FileNotFoundError), patch("os.path.lexists", return_value=False), \
+             patch("runpy.run_path") as runtime, redirect_stdout(io.StringIO()) as output:
+            exec(compile(TARGET_CAPACITY, "<target-capacity>", "exec"), {})
+        runtime.assert_not_called()
+        self.assertEqual(json.loads(output.getvalue()),
+                         {"schema": 1, "retained_bytes": 0, "retained_records": 0, "payload_records": 0})
+
+    def test_target_capacity_counts_retained_incomplete_intents_without_initializing(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = BuildTargetArtifactStore(root)
+            charge = store._reservation(1, 1024)
+            record = dict(schema=1, operation_id="a" * 32, owner="deploy", application="shop", generation=1,
+                          request_id="b" * 32, request_sha256="c" * 64, source=dict(
+                              revision="d" * 40, snapshot_sha256="e" * 64, manifest_sha256="f" * 64),
+                          bindings_sha256="0" * 64, artifact_sha256="1" * 64, artifact_size=1,
+                          expanded_limit=1024, reservation_bytes=charge)
+            with store._locked() as descriptor:
+                store._create_intent(descriptor, record)
+            paths = list(Path(root).iterdir())
+            before = {item.name: (item.read_bytes(), item.stat().st_mtime_ns) for item in paths}
+            runtime = {"_trusted_libraries": lambda _root: None, "MAX_BYTES": 8 * 1024**4}
+
+            def runtime_path(path):
+                mode = stat.S_IFREG | 0o644 if path.name == "build_target.py" else stat.S_IFDIR | 0o755
+                return SimpleNamespace(st_mode=mode, st_uid=0)
+
+            # Model the root SSH startup while the real store reads files
+            # owned by the test runner in its private temporary directory.
+            uid = os.geteuid()
+            with patch.object(sys, "argv", ["-c", root]), patch.object(sys, "path", sys.path[:]), \
+                 patch.dict(os.environ, clear=True), patch("os.geteuid", side_effect=chain([0], repeat(uid))), \
+                 patch.object(Path, "lstat", runtime_path), patch("runpy.run_path", return_value=runtime), \
+                 patch("lib.build_target_maintenance.target_lease", return_value=nullcontext()) as lease, \
+                 redirect_stdout(io.StringIO()) as output:
+                exec(compile(TARGET_CAPACITY, "<target-capacity>", "exec"), {})
+            lease.assert_called_once_with(installer=True)
+            self.assertEqual(json.loads(output.getvalue()),
+                             {"schema": 1, "retained_bytes": charge, "retained_records": 1, "payload_records": 1})
+            after = {item.name: (item.read_bytes(), item.stat().st_mtime_ns) for item in Path(root).iterdir()}
+            self.assertEqual(after, before)
 
     def test_admin_probe_requires_both_absences_for_the_exact_request(self):
         endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")

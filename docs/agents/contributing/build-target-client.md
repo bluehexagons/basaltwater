@@ -86,6 +86,8 @@ After SSH starts, **every mutating error** from `reserve()`, `cancel()`,
 fixed server rejections, malformed replies, disconnects, timeouts and keyboard
 interruption. It exposes `action`, `operation_id`, `idempotency_key` and
 `error_code` (only a fixed service code when available).
+Stage accepts `artifact_byte_limit`, `artifact_record_limit`, and
+`storage_exhausted` in addition to the generic `rejected` and `unavailable` codes.
 
 For an uncertain reservation, repeat `reserve()` with the same idempotency key
 and exact inputs to recover the operation ID. Never choose a replacement key

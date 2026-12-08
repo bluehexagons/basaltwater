@@ -187,6 +187,34 @@ class BuildSetupTests(unittest.TestCase):
         self.assertEqual(marker.context["delivery_receipt"], "/retained/delivery/receipt.json")
         self.assertEqual(marker.context["expected_releases"][0]["operation_id"], "d" * 32)
 
+    def test_setup_retry_uses_the_existing_stage_checkpoint_without_reenrolling(self):
+        plans = []
+
+        def stage_stopped(prepared):
+            plans.extend(prepared)
+            raise DeliveryRecoveryRequired("/private/delivery.json", staging_retryable=True)
+
+        self.deliver.side_effect = stage_stopped
+        with self.assertRaisesRegex(build_setup.BuildSetupRecoveryRequired, "--retry-build-setup") as caught:
+            build_setup.run_build_setup(self.config, apply_setup=self.apply)
+        journal = caught.exception.journal_path
+        checkpoint = OperationStateStore(journal).load()
+        attempt = Path(checkpoint.context["attempt"])
+        self.events.clear()
+        self.source.reset_mock()
+        self.apply.reset_mock()
+        self.probe.reset_mock()
+        self.deliver.side_effect = lambda selected, **_: self.delivered(selected)
+        retained_delivery = Mock()
+        with patch.object(build_setup, "load_staging_attempt", return_value=(plans, retained_delivery)):
+            self.assertEqual(build_setup.run_build_setup(self.config, apply_setup=self.apply, retry_delivery=True), 0)
+        self.deliver.assert_called_with(plans, resume=retained_delivery)
+        self.probe.assert_called_once_with(self.config, self.endpoint, retry_delivery=True)
+        self.source.assert_not_called()
+        self.assertEqual(self.events, ["delivery", "profile"])
+        self.assertEqual(list(attempt.parent.glob("*/prepared.json")), [attempt / "prepared.json"])
+        self.assertFalse(Path(journal).exists())
+
     def test_storage_refusal_precedes_bootstrap_and_failure_codes_do_not_copy_output(self):
         self.storage_probe.side_effect = ValueError("target mount headroom shortfall")
         with self.assertRaisesRegex(ValueError, "headroom"):

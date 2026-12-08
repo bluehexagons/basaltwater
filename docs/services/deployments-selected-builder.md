@@ -228,13 +228,14 @@ SSH capability/platform probes using existing trust. They never bootstrap,
 reserve, submit builds, stage, activate or save setup state. Storage preflight
 uses each application's maximum artifact bytes and entry count. It includes
 space for every bundle and live release plus the temporary copies needed for
-one application at a time. During apply, a physical shortage on a target with a
-compatible Basaltwater installation triggers one pressure cleanup pass before
-bootstrap or delivery. It uses the failing filesystems' byte and inode targets,
-then measures capacity again and reports any remaining shortfall. A busy or
-unavailable installation can defer cleanup. Dry runs and builder capacity
-checks are read-only. Live releases and retained bundles are protected by the
-setup-time pass.
+one application at a time. During apply, a filesystem or logical staging
+shortfall on an eligible installed target triggers one cleanup pass before
+bootstrap or delivery. Setup uses the failing filesystems' byte and inode targets
+and the proposed staging quota. It can reclaim disposable caches and retire
+proven superseded bundles without waiting for the daily grace period. Current
+bundles and unfinished operations remain protected. Setup measures capacity
+again and reports any remaining shortfall. A busy or unavailable installation
+can defer cleanup. Dry runs and builder capacity checks are read-only.
 
 The daily timer's default free-space target is 1536 MiB. If delivery still
 refuses, preview [host storage maintenance](../storage/host-maintenance.md#preview-and-apply)
@@ -244,8 +245,18 @@ for the setup account's caches.
 
 The builder also needs logical headroom and input and job slots for every new
 request. [Terminal reservation settlement](build-systems.md#inspect-capacity-and-retain-evidence)
-reclaims unused logical charges while retaining the build payloads. If a
-generated policy exceeds the target's available storage, check the expected
+reclaims unused logical charges while retaining the build payloads. The target
+needs a payload record slot for every application and enough logical byte
+headroom for the whole deployment. Setup reads the retained charges over pinned
+root SSH and compares them with the proposed enrollment limits before enrollment
+or build submission. The estimate uses each request's maximum bundle and expanded
+size. Staging checks again against actual bundle sizes under the store lock.
+Completed bundle retirement frees payload record slots and releases most of
+each reservation. If protected payloads still fill the store, review
+`--build-max-bytes` and `--build-max-records`. See the
+[capacity guide](build-operations.md#choose-maintenance-by-the-exhausted-resource).
+
+If a generated policy exceeds the target's available storage, check the expected
 build outputs before lowering their limits with
 `--build-target-auto --build-limit artifact_bytes BYTES
 --build-limit artifact_entries COUNT --dry-run`. Each limit applies to every
@@ -256,10 +267,10 @@ active attempts per host and no automatic garbage collection. Explicit
 frees controller attempt slots while retaining all payloads and identities;
 it does not free disk space or builder/target slots. On failure or an uncertain
 response, preserve the durable guard, pinned sources, prepared inputs, delivery
-receipts and exact request/operation IDs. Inspect actual target/enrollment state
-before explicit operator reconciliation. There are no automatic retries,
-replacement IDs, fallback or cancellation, including when delivery completed but
-the final profile failed. An existing saved profile is replaced only after a
+receipts and exact request/operation IDs. Staging can retry the same upload once
+after a target storage check and cleanup. Other uncertain mutations, including
+final profile application, retain their guards for reconciliation. An existing
+saved profile is replaced only after a
 successful conversion, builder switch or return to target builds. The controller
 saves the applied selection before clearing the build journal. Failed runs
 are recorded in history. While the controller journal is unfinished, ordinary
@@ -278,12 +289,22 @@ conversion snapshot. It skips guest provisioning and uses the retained sources,
 request IDs and idempotency keys for delivery. If any check refuses, retain the
 journal and inspect the reported state before continuing.
 
-### Retry a failed build on the same target
+### Retry a build or stage on the same target
 
-Fix the reported builder or project error, then add `--retry-build-setup` to
-the original `setup --build-on` command in the same controller workspace. Keep
-the original target, builder, and setup options. Basaltwater verifies the failed
-job and the target's recorded admissions. If delivery stopped during submission,
+Add `--retry-build-setup` to the original `setup --build-on` command in the same
+controller workspace. Keep the original target, builder and setup options.
+
+For an interrupted stage, Basaltwater checks that delivery stopped before
+activation and that all recorded reservations still match the target. It
+verifies the retained bundle and resumes with the original request IDs,
+operation IDs and generations. It can renew expired reservations after
+confirming that all are still desired and unactivated. A superseding admission,
+an unfinished activation, or incomplete or conflicting artifact evidence
+requires inspection. A remaining storage shortage is reported with the guard
+still in place so the command can be rerun after capacity is available.
+
+For a failed build, fix the reported builder or project error first. Basaltwater
+verifies the failed job and the target's recorded admissions. If delivery stopped during submission,
 the builder's administrative probe must confirm the original request has neither
 a retained input nor a job. Update the builder if it lacks this probe. Basaltwater
 checks the replacement sources and capacity before cancelling the previous
@@ -302,6 +323,10 @@ are rejected. They never reclaim input/history slots. Downloading a bundle does
 not release its retention.
 Use the [operations guide](build-operations.md) to add sites, update saved policy
 snapshots or distinguish logical quota, physical storage and record exhaustion.
+
+Staging failures report the target operation ID when a typed request started.
+`artifact_byte_limit` and `artifact_record_limit` identify target logical
+limits. `storage_exhausted` identifies a filesystem capacity or quota error.
 
 For a bounded offline view of an unfinished controller build setup, use its
 original absolute journal path:

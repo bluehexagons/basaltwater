@@ -12,7 +12,7 @@ setup carries transient expected release identities and omits reenrollment.
 Keep builder selection and credentials on the controller. Targets retain artifact
 mode and installed releases for local reconciliation without source fetches or
 build commands. Preserve guards, retained inputs and exact IDs on uncertain
-responses; do not add retries or replacement identities. See
+responses. The verified pre-activation stage retry reuses those identities. See
 [controller setup](build-setup.md) for the bounded scope and recovery contract.
 Selected native public-flow coverage includes a fresh Debian target with Node-built
 static sites and Go services, guarded final setup, retained reconciliation and idle reboot

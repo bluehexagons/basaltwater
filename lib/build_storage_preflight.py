@@ -1,4 +1,4 @@
-"""Physical capacity admission and target-side recovery for relayed builds."""
+"""Physical and logical capacity preflight for relayed builds."""
 
 from __future__ import annotations
 
@@ -10,9 +10,11 @@ import shlex
 import subprocess
 import time
 
+from lib.build_artifacts import MAGIC
 from lib.build_inputs import BuildInputStore
 from lib.build_protocol import MAX_DESCRIPTOR_BYTES
 from lib.build_selection import SSHEndpoint
+from lib.build_target_artifacts import MAX_RECORDS, BuildTargetArtifactStore
 from lib.maintenance_defaults import (
     BASALTWATER_TMP_DIRS, DEFAULT_SETUP_TMPDIR, SETUP_STORAGE_MIN_INODES, SETUP_STORAGE_PEAK_MIB,
     SETUP_STORAGE_RESERVE_MIB, SETUP_STORAGE_TMP_PEAK_MIB, SETUP_STORAGE_TMP_RESERVE_MIB,
@@ -28,6 +30,7 @@ RESERVE = SETUP_STORAGE_RESERVE_MIB * MIB
 INODE_RESERVE = SETUP_STORAGE_MIN_INODES
 TEMP_RESERVE = SETUP_STORAGE_TMP_RESERVE_MIB * MIB
 SETUP_FREE_MINIMUM = RESERVE + SETUP_STORAGE_PEAK_MIB * MIB
+TARGET_ROOT = "/var/lib/basaltwater/build-target/"
 
 
 @dataclass
@@ -83,9 +86,8 @@ for path in requests:
 print(json.dumps(rows))
 '''
 
-# Use the installed maintenance code so recovery can precede the runtime upload
-# and work on targets running an earlier controller-compatible release.
-TARGET_RECOVERY = r'''from __future__ import annotations
+# Use existing store readers so preflight works before uploading a new runtime.
+_TARGET_RUNTIME = r'''from __future__ import annotations
 
 import json
 import os
@@ -96,9 +98,7 @@ import stat
 import sys
 
 
-def recover():
-    if os.geteuid() != 0 or "SSH_ORIGINAL_COMMAND" in os.environ:
-        return os.EX_NOPERM
+def load_target_runtime():
     root = Path("/opt/basaltwater")
     entrypoint = root / "common/service_tools/build_target.py"
     for path in (*reversed(entrypoint.parents), entrypoint):
@@ -106,13 +106,57 @@ def recover():
         expected = stat.S_ISREG if path == entrypoint else stat.S_ISDIR
         if not expected(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
             raise ValueError("Unsafe installed runtime")
-    runpy.run_path(str(entrypoint))["_trusted_libraries"](root)
+    runtime = runpy.run_path(str(entrypoint))
+    runtime["_trusted_libraries"](root)
     sys.path.insert(0, str(root))
+    return runtime
+'''
+
+TARGET_CAPACITY = _TARGET_RUNTIME + r'''
+
+def retained_usage():
+    if os.geteuid() != 0 or "SSH_ORIGINAL_COMMAND" in os.environ:
+        raise PermissionError
+    root = sys.argv[1]
+    try:
+        os.lstat(root)
+    except FileNotFoundError:
+        if os.path.lexists("/etc/basaltwater/build-target") or os.path.lexists(os.path.dirname(root)):
+            raise
+        return 0, 0, 0
+    runtime = load_target_runtime()
+    from lib.build_target_artifacts import MAX_RECORDS, BuildTargetArtifactStore, _private_root
+    from lib.build_target_maintenance import target_lease
+
+    # Exclude staging and enrollment, including on a disabled target that
+    # still retains artifacts. Count existing evidence even if a proposed
+    # enrollment changes the limits.
+    with target_lease(installer=True), _private_root(root) as descriptor:
+        with os.scandir(descriptor) as entries:
+            if next(entries, None) is None:
+                return 0, 0, 0
+        store = BuildTargetArtifactStore(root, max_records=MAX_RECORDS, max_bytes=runtime["MAX_BYTES"])
+        with store._locked(initialize=False) as locked:
+            records, charged, _ = store._scan(locked)
+            payload_records = sum(".retired" not in suffixes for _, _, suffixes in records.values())
+            return charged, len(records), payload_records
+
+
+charged, records, payloads = retained_usage()
+print(json.dumps({"schema": 1, "retained_bytes": charged, "retained_records": records, "payload_records": payloads}))
+'''
+
+TARGET_RECOVERY = _TARGET_RUNTIME + r'''
+
+def recover():
+    if os.geteuid() != 0 or "SSH_ORIGINAL_COMMAND" in os.environ:
+        return os.EX_NOPERM
+    load_target_runtime()
     from lib.maintenance_lock import maintenance_lock
     from lib.managed_storage import _cleanup_preflight_pressure, filesystem, storage_lock
     from lib.validators import validate_username
 
-    username, requested = sys.argv[1], json.loads(sys.argv[2])
+    username, requested, artifact_budgets = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
     names = []
     if username:
         if not validate_username(username):
@@ -124,22 +168,53 @@ def recover():
     with maintenance_lock(build_slot=False) as acquired:
         if not acquired or os.path.lexists("/var/lib/basaltwater/setup-operation.json"):
             return os.EX_TEMPFAIL
-        with storage_lock(cleanup=True):
-            failures = []
-            for mount, device, size, inodes in requested:
-                try:
-                    if os.stat(mount).st_dev != device:
+        if requested:
+            with storage_lock(cleanup=True):
+                failures = []
+                for mount, device, size, inodes in requested:
+                    try:
+                        if os.stat(mount).st_dev != device:
+                            continue
+                    except FileNotFoundError:
                         continue
-                except FileNotFoundError:
-                    continue
-                row = filesystem(mount)
-                if (row["mount"] != mount or size > row["total_bytes"]
-                        or row["inodes_supported"] and inodes > row["total_inodes"]):
-                    continue
-                if row["free_bytes"] < size or row["inodes_supported"] and row["free_inodes"] < inodes:
-                    failures.append(row | {"required_bytes": size, "required_inodes": inodes})
-            if failures:
-                _cleanup_preflight_pressure("target delivery", failures, names)
+                    row = filesystem(mount)
+                    if (row["mount"] != mount or size > row["total_bytes"]
+                            or row["inodes_supported"] and inodes > row["total_inodes"]):
+                        continue
+                    if row["free_bytes"] < size or row["inodes_supported"] and row["free_inodes"] < inodes:
+                        failures.append(row | {"required_bytes": size, "required_inodes": inodes})
+                if failures:
+                    _cleanup_preflight_pressure("target delivery", failures, names)
+        if os.path.lexists("/etc/basaltwater/build-target/config.json"):
+            # The collector owns its own storage and target locks. Release the
+            # cache-cleanup lease before calling it, keeping setup excluded.
+            from common.service_tools.build_target import load_config
+            from lib import build_storage_maintenance
+
+            root = load_config()["roots"]["artifacts"]
+            observed = filesystem(root)
+            device = os.stat(root).st_dev
+            # Retirement writes replay markers, so it only helps byte and
+            # logical pressure. Leave inode-only recovery to disposable caches.
+            relevant = [(mount, dev, size) for mount, dev, size, _ in requested
+                        if (mount, dev) == (observed["mount"], device)
+                        and observed["free_bytes"] < size <= observed["total_bytes"]]
+            if relevant or artifact_budgets is not None:
+                reclaim = getattr(build_storage_maintenance, "reclaim_target_for_setup", None)
+                if reclaim is not None:
+                    report = reclaim(relevant, artifact_budgets)
+                else:
+                    # Older installed runtimes already verify and retire
+                    # superseded bundles. They lack a logical goal, so give
+                    # their bounded pass a physical budget of zero for a
+                    # logical shortfall.
+                    free_target = max((size for _, _, size in relevant), default=0)
+                    report = build_storage_maintenance.maintain_target(
+                        apply=True, budget=0 if artifact_budgets is not None else 2**63 - 1,
+                        target=free_target, min_age=0,
+                    )
+                retired = sum(row["status"] == "retired" for row in report["candidates"])
+                print(f"  Target artifact cleanup retired {retired} superseded bundle(s).", flush=True)
     return os.EX_OK
 
 
@@ -287,13 +362,67 @@ def _check_builder_capacity(endpoint: SSHEndpoint, report: dict, required_bytes:
           f"{slots} requests, {input_slots} input slots and {job_slots} job slots available.")
 
 
-def _recover_target_storage(endpoint: SSHEndpoint, constrained: list[dict], setup_user: str) -> None:
+def _read_target_usage(endpoint: SSHEndpoint) -> dict:
+    arguments = ["/usr/bin/python3", "-BI", "-c", TARGET_CAPACITY, TARGET_ROOT + "artifacts"]
+    try:
+        command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments))
+        raw = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True).stdout
+        if len(raw) > 4096:
+            raise ValueError
+        usage = json.loads(raw)
+        if (not isinstance(usage, dict) or set(usage) != {"schema", "retained_bytes", "retained_records", "payload_records"}
+                or type(usage["schema"]) is not int or usage["schema"] != 1
+                or any(type(usage[key]) is not int or not 0 <= usage[key] <= 2**63 - 1
+                       for key in ("retained_bytes", "retained_records", "payload_records"))
+                or not usage["payload_records"] <= usage["retained_records"] <= MAX_RECORDS):
+            raise ValueError
+        return usage
+    except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
+        raise ValueError(
+            f"Could not inspect retained artifact capacity on {endpoint.host} over pinned root SSH. "
+            "Check whether target enrollment or staging is active and inspect the retained artifact store."
+        ) from None
+
+
+def _target_cleanup_budgets(usage: dict, enrollment: dict, required_bytes: int, slots: int) -> tuple[int, int] | None:
+    byte_budget = enrollment["max_bytes"] - required_bytes
+    payload_budget = enrollment["max_records"] - slots
+    if (min(byte_budget, payload_budget) >= 0 and usage["retained_records"] + slots <= MAX_RECORDS
+            and (usage["retained_bytes"] > byte_budget or usage["payload_records"] > payload_budget)):
+        return byte_budget, payload_budget
+    return None
+
+
+def _check_target_capacity(endpoint: SSHEndpoint, usage: dict, enrollment: dict, required_bytes: int, slots: int) -> dict:
+    available = max(0, enrollment["max_bytes"] - usage["retained_bytes"])
+    history_slots = MAX_RECORDS - usage["retained_records"]
+    if history_slots < slots:
+        raise ValueError(f"Target {endpoint.host} needs {slots} new artifact history slots and has {history_slots} "
+                         "available. Artifact retirement preserves replay history.")
+    available_slots = max(0, min(history_slots, enrollment["max_records"] - usage["payload_records"]))
+    if available_slots < slots:
+        raise ValueError(f"Target {endpoint.host} needs {slots} new artifact records and has {available_slots} "
+                         "available. Review retained payloads and the target enrollment's max_records limit.")
+    if available < required_bytes:
+        raise ValueError(
+            f"Target {endpoint.host} needs up to {format_bytes(required_bytes)} of logical artifact headroom "
+            f"for the configured artifact limits and has {format_bytes(available)}. "
+            "Review the target enrollment's max_bytes limit or retire eligible superseded bundles."
+        )
+    print(f"  Target logical staging: up to {format_bytes(required_bytes)} needed, {format_bytes(available)} available. "
+          f"{slots} artifacts, {available_slots} record slots available.", flush=True)
+    return usage | {"byte_headroom": available, "required_bytes": required_bytes,
+                    "record_headroom": available_slots, "required_records": slots}
+
+
+def _recover_target_storage(endpoint: SSHEndpoint, constrained: list[dict], setup_user: str,
+                            artifact_budgets: tuple[int, int] | None) -> None:
     limits = [(mount, row["device"], row["required_bytes"], row["required_inodes"])
               for row in constrained for mount in row["mounts"]]
     arguments = ["/usr/bin/timeout", "--kill-after=10s", "600s", "/usr/bin/python3", "-IBu", "-c", TARGET_RECOVERY,
-                 setup_user, json.dumps(limits)]
+                 setup_user, json.dumps(limits), json.dumps(artifact_budgets)]
     command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments))
-    print("  Trying one managed cleanup pass on the constrained target filesystems.", flush=True)
+    print("  Trying one managed cleanup pass for target artifact quota or filesystem pressure.", flush=True)
     try:
         result = subprocess.run(command, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=620, check=False)
     except (OSError, subprocess.TimeoutExpired):
@@ -308,11 +437,12 @@ def _recover_target_storage(endpoint: SSHEndpoint, constrained: list[dict], setu
 
 def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, role: str = "",
           setup_user: str = "", builder_admission: tuple[int, int] | None = None,
-          recover: bool = False) -> list[dict]:
+          target_admission: tuple[dict, int, int] | None = None,
+          recover: bool = False) -> tuple[list[dict], dict | None]:
     if role not in {"", "host", "target"}:
         raise ValueError("Invalid storage role")
-    if recover and role != "target":
-        raise ValueError("Storage recovery applies only to deployment targets")
+    if (recover or target_admission is not None) and role != "target":
+        raise ValueError("Target storage admission and recovery apply only to deployment targets")
     if setup_user and (role != "target" or not validate_username(setup_user)):
         raise ValueError("Invalid target setup account")
     for request in requests:
@@ -340,16 +470,22 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
     # The target is already under the controller's reused root connection.
     builder_root = _builder_root(endpoint) if role == "host" else nullcontext()
     capacity = None
+    usage = None
     try:
         with builder_root, strict_ssh_transport(
             endpoint.host, identity_file=endpoint.identity_file,
             known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
         ):
             rows = observe()
+            if target_admission is not None:
+                usage = _read_target_usage(endpoint)
             constrained = [row for row in rows if row["shortfall_bytes"] or row["shortfall_inodes"]]
-            if recover and constrained:
-                _recover_target_storage(endpoint, constrained, setup_user)
+            artifact_budgets = _target_cleanup_budgets(usage, *target_admission) if usage is not None else None
+            if recover and (constrained or artifact_budgets is not None):
+                _recover_target_storage(endpoint, constrained, setup_user, artifact_budgets)
                 rows = observe()
+                if target_admission is not None:
+                    usage = _read_target_usage(endpoint)
             if builder_admission is not None:
                 capacity = _read_builder_capacity(endpoint)
     except subprocess.TimeoutExpired:
@@ -394,7 +530,19 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
         raise ValueError(f"Insufficient storage during {phase}. " + ". ".join(shortfalls) + ". " + guidance)
     if capacity is not None:
         _check_builder_capacity(endpoint, capacity, *builder_admission)
-    return rows
+    logical = _check_target_capacity(endpoint, usage, *target_admission) if usage is not None else None
+    return rows, logical
+
+
+def recover_stage_storage(config, endpoint: SSHEndpoint, request: dict, artifact_size: int) -> None:
+    """Attempt one target-only cleanup for a pinned artifact that failed to stage."""
+    limits = request["limits"]
+    entries = limits["artifact_entries"] + 8
+    expanded = limits["artifact_bytes"]
+    space = StorageRequest(TARGET_ROOT + "artifacts", artifact_size + expanded + entries * 8192, entries)
+    charge = BuildTargetArtifactStore._reservation(artifact_size, expanded)
+    probe(endpoint, [space], phase="target delivery", role="target", setup_user=config.username,
+          target_admission=(config.build_target_enrollment, charge, 1), recover=True)
 
 
 def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
@@ -404,7 +552,7 @@ def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
     verification copies are additional allocations. Conservative entry allowances
     include block rounding and directory/inode metadata; these are not quotas.
     """
-    target_base = "/var/lib/basaltwater/build-target/"
+    target_base = TARGET_ROOT
     bundles = StorageRequest(target_base + "artifacts")
     target = [bundles, StorageRequest(target_base + "releases"), StorageRequest(target_base + "admission")]
     # The target's final system setup and retained-release replay run after
@@ -416,10 +564,12 @@ def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
                                              for name in ("inputs", "scratch", "artifacts", "logs", "state")]
     packaging = 0
     max_entries = 0
-    logical_bytes = 0
+    builder_bytes = 0
+    target_bytes = 0
     for index, plan in enumerate(plans):
         limits = plan.request["limits"]
         size = limits["artifact_bytes"]
+        target_bytes += BuildTargetArtifactStore._reservation(size + len(MAGIC) + 8 + MAX_DESCRIPTOR_BYTES, size)
         entries = limits["artifact_entries"] + 8
         tree = size + entries * 8192
         # Staging unpacks beside the retained bundle and removes the tree
@@ -438,7 +588,7 @@ def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
                                       reuse_on_mount_of=parent, free_floor=SETUP_FREE_MINIMUM)))
         source_size = os.stat(plan.source_path).st_size
         inputs.bytes += source_size
-        logical_bytes += BuildInputStore._reservation(source_size, plan.request)
+        builder_bytes += BuildInputStore._reservation(source_size, plan.request)
         inputs.inodes += 16
         artifacts.bytes += size + MAX_DESCRIPTOR_BYTES
         logs.bytes += limits["log_bytes"]
@@ -453,7 +603,10 @@ def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
     temporary = StorageRequest(DEFAULT_SETUP_TMPDIR, SETUP_STORAGE_TMP_PEAK_MIB * MIB, 1000)
     target.append(StorageRequest(temporary.path, temporary.bytes, temporary.inodes, inode_floor=INODE_RESERVE))
     builder = [inputs, scratch, artifacts, logs, state, temporary]
-    return {"target": probe(endpoint, target, phase="target delivery", role="target", setup_user=config.username,
-                            recover=not config.dry_run),
+    target_rows, target_usage = probe(endpoint, target, phase="target delivery", role="target", setup_user=config.username,
+                                      target_admission=(config.build_target_enrollment, target_bytes, len(plans)),
+                                      recover=not config.dry_run)
+    return {"target": target_rows,
+            "target_logical": target_usage,
             "builder": probe(selected.endpoint, builder, phase="builder admission", role="host",
-                             builder_admission=(logical_bytes, len(plans)))}
+                             builder_admission=(builder_bytes, len(plans)))[0]}

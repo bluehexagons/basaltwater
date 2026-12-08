@@ -59,9 +59,11 @@ The SSH entrypoint also isolates native child stdout with a private protocol
 descriptor; Python redirection alone does not protect the wire. Selected native
 repeat static/Go activation passes through that entrypoint. Other transports
 must supply their own descriptor isolation. Treat stderr as private operational
-diagnostics, not as a response or a public log. Errors contain only `rejected` or
-`unavailable`; an OS `PermissionError` with an errno is unavailable, while an
-authorization `PermissionError` without an errno is rejected. Unexpected
+diagnostics, not as a response or a public log. Generic errors contain only
+`rejected` or `unavailable`. An OS `PermissionError` with an errno is unavailable,
+while an authorization `PermissionError` without an errno is rejected. Stage
+also returns `artifact_byte_limit` or `artifact_record_limit` for logical capacity
+refusals and `storage_exhausted` for `ENOSPC` or `EDQUOT`. Unexpected
 exceptions return only `unavailable`. No exception text, command, path,
 environment, credential, or callback result is serialized.
 

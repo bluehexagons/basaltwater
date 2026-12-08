@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import os
 import time
 
@@ -79,18 +80,28 @@ def converted_build_accounts() -> set[str]:
     return names
 
 
-def maintain_target(*, apply: bool, budget: int, target: int, min_age: int,
+def reclaim_target_for_setup(requirements: Sequence[tuple[str, int, int]],
+                             artifact_budgets: tuple[int, int] | None) -> dict:
+    """Reclaim only the headroom needed by a selected-builder setup."""
+    logical_budget, payload_budget = artifact_budgets if artifact_budgets is not None else (None, None)
+    return maintain_target(apply=True, budget=None, target=0, min_age=0, rotate=False,
+                           requirements=requirements, logical_budget=logical_budget, payload_budget=payload_budget)
+
+
+def maintain_target(*, apply: bool, budget: int | None, target: int, min_age: int,
                     now: float | None = None, limit: int = 32,
-                    retry_operation: str | None = None, expected_revision: str | None = None) -> dict:
+                    retry_operation: str | None = None, expected_revision: str | None = None,
+                    rotate: bool = True, requirements: Sequence[tuple[str, int, int]] = (),
+                    logical_budget: int | None = None, payload_budget: int | None = None) -> dict:
     """Own maintenance -> admission -> artifact locks through retirement.
 
     Current releases, newer desired operations and all ambiguous outcomes remain
     pinned. This local root action does not expose deletion to typed SSH users.
     """
-    from common.service_tools.build_target import load_config
+    from common.service_tools.build_target import MAX_BYTES, load_config
     from lib.build_admission import DeploymentAdmissionStore
     from lib.build_target_activation import TargetReleaseActivator
-    from lib.build_target_artifacts import BuildTargetArtifactStore
+    from lib.build_target_artifacts import MAX_RECORDS, RETIRED_ARTIFACT_CHARGE, BuildTargetArtifactStore
     from lib.build_target_maintenance import target_maintenance
 
     moment = time.time() if now is None else now
@@ -107,7 +118,9 @@ def maintain_target(*, apply: bool, budget: int, target: int, min_age: int,
         for path in ("/var/lib/basaltwater/setup-operation.json", os.path.join(roots["releases"], "activation.json")):
             if OperationStateStore(path).load() is not None:
                 raise RuntimeError("Unfinished setup or activation protects target payloads")
-        artifacts = BuildTargetArtifactStore(roots["artifacts"], max_records=config["max_records"], max_bytes=config["max_bytes"])
+        # Read and retire verified history even when a lowered enrollment
+        # ceiling would already refuse fresh staging.
+        artifacts = BuildTargetArtifactStore(roots["artifacts"], max_records=MAX_RECORDS, max_bytes=MAX_BYTES)
         activator = TargetReleaseActivator(roots["releases"], roots["verify"], open_artifact=artifacts.open_verified_bundle)
         installed = activator._load(initialize=False)["applications"]
         if not installed:
@@ -121,7 +134,12 @@ def maintain_target(*, apply: bool, budget: int, target: int, min_age: int,
             if not os.path.lexists(path):
                 raise ValueError("Missing initialized target storage evidence")
         before = filesystem(roots["artifacts"])
+        for mount, device, size in requirements:
+            if before["mount"] == mount and os.stat(mount).st_dev == device and size <= before["total_bytes"]:
+                target = max(target, size)
+        observed = before
         results = []
+        selected = 0
         with admissions._locked(initialize=False) as state:
             if any(item["state"] in {"uncertain", "activating"} for item in state["operations"].values()):
                 raise RuntimeError("Uncertain admission protects target payloads")
@@ -139,8 +157,15 @@ def maintain_target(*, apply: bool, budget: int, target: int, min_age: int,
                             or retained[0]["artifact_sha256"] != current["artifact_sha256"]):
                         raise ValueError("Current installed bundle must remain available")
                     artifacts._verify_file(root_fd, retained[0], ".bundle")
+            charge_before = charged
+            payload_records = sum(".retired" not in suffixes for _, _, suffixes in records.values())
             allocated = _payload_bytes([roots["artifacts"]])
-            for operation, (record, _, suffixes) in sorted(records.items(), key=lambda item: item[1][0]["generation"]):
+
+            def oldest_first(item):
+                operation_id, (intent, _, _) = item
+                return state["operations"].get(operation_id, {}).get("created_at", moment), intent["generation"]
+
+            for operation, (record, _, suffixes) in sorted(records.items(), key=oldest_first):
                 if retry_operation is not None and operation != retry_operation:
                     continue
                 current = installed.get(record["application"])
@@ -157,31 +182,42 @@ def maintain_target(*, apply: bool, budget: int, target: int, min_age: int,
                       or any(admission[key] != record[key] for key in (
                           "owner", "application", "generation", "bindings_sha256", "request_id"))):
                     reason = "incomplete_admission"
-                elif moment - max(admission["created_at"], state["operations"][current["operation_id"]]["created_at"]) < min_age:
+                elif moment - admission["created_at"] < min_age:
                     reason = "retention_age"
-                elif retry_operation is None and not _pressure(roots["artifacts"], allocated, budget, target):
+                elif retry_operation is None and not rotate and not (
+                        (budget is not None and allocated > budget)
+                        or (logical_budget is not None and charged > logical_budget)
+                        or (payload_budget is not None and payload_records > payload_budget)
+                        or observed["free_bytes"] < target):
                     reason = "below_limits"
                 if reason:
                     results.append(dict(operation_id=operation, status="skipped", reason=reason))
                     continue
-                if sum(row["status"] in {"eligible", "retired", "pending"} for row in results) >= limit:
+                if selected >= limit:
                     results.append(dict(operation_id=operation, status="skipped", reason="pass_limit"))
                     continue
                 plan = artifacts.retire_bundle(operation)
                 if plan["status"] == "pending" and retry_operation is None:
                     results.append(plan | {"status": "skipped", "reason": "retirement_requires_exact_retry"})
                     continue
+                selected += 1
                 if apply:
                     plan = artifacts.retire_bundle(operation, expected_revision=expected_revision or plan["revision"])
+                    if ".retired" not in suffixes:
+                        charged -= record["reservation_bytes"] - RETIRED_ARTIFACT_CHARGE
+                        payload_records -= 1
                     allocated = _payload_bytes([roots["artifacts"]])
+                    observed = filesystem(roots["artifacts"])
                 results.append(plan)
         after = filesystem(roots["artifacts"])
         return dict(role="target", before=before, after=after, candidates=results,
                     remaining_bytes=max(0, target - after["free_bytes"]),
-                    remaining_budget_bytes=max(0, allocated - budget),
+                    remaining_budget_bytes=0 if budget is None else max(0, allocated - budget),
                     retained_records=len(records), record_limit=config["max_records"],
-                    record_warning=len(records) * 5 >= config["max_records"] * 4,
-                    logical_charge_before=charged, metadata_bytes=metadata)
+                    payload_records=payload_records, history_record_limit=MAX_RECORDS,
+                    record_warning=(payload_records * 5 >= config["max_records"] * 4
+                                    or len(records) * 5 >= MAX_RECORDS * 4),
+                    logical_charge_before=charge_before, logical_charge_after=charged, metadata_bytes=metadata)
 
 
 def maintain_builder(*, apply: bool, budget: int, target: int, min_age: int,
