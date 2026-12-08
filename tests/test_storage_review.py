@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -178,13 +179,64 @@ class StorageReviewTests(unittest.TestCase):
                 pressure.os.path, "isdir", return_value=True), patch.object(pressure.subprocess, "run") as run:
             report = pressure.clean_system_storage(target=1, apply=False)
             run.assert_not_called()
-            self.assertEqual([r["status"] for r in report], ["preview"] * 8)
+            self.assertEqual([r["status"] for r in report], ["preview"] * 9)
             self.assertEqual(report[1]["command"], ["journalctl", "--directory=/var/log/journal",
                                                    "--rotate", "--vacuum-size=64M", "--vacuum-time=7d"])
             self.assertEqual([r["command"] for r in report[3:6]], [
                 ["systemd-tmpfiles", "--clean", f"--prefix={path}"]
                 for path in ("/tmp", "/var/tmp", "/var/lib/systemd/coredump")])
             self.assertTrue(all(row["before"]["free_bytes"] == 0 and "net_freed_bytes" not in row for row in report))
+            self.assertEqual(report[-1]["category"], "stale-setup-uploads")
+
+    def test_stale_setup_upload_cleanup_preserves_recovery_data_and_active_paths(self):
+        from lib import temporary_storage
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old = root / ".basaltwater-stage.A123bc"
+            fresh = root / ".basaltwater-stage.A123bd"
+            active = root / ".basaltwater-stage.A123be"
+            mounted = root / ".basaltwater-stage.A123bf"
+            open_mode = root / ".basaltwater-stage.A123bg"
+            backup = root / ".basaltwater-previous-A123bh"
+            other = root / ".basaltwater-stage-A123bi"
+            symlink = root / ".basaltwater-stage.A123bj"
+            old_time = time.time() - 8 * 86400
+            for path in (old, fresh, active, mounted, open_mode, backup, other):
+                path.mkdir(mode=0o700)
+                (path / "fixture").write_text("test")
+                if path != fresh:
+                    os.utime(path, (old_time, old_time))
+            open_mode.chmod(0o755)
+            symlink.symlink_to(backup, target_is_directory=True)
+            with patch.object(temporary_storage, "SETUP_UPLOAD_PARENT", directory), patch.object(
+                    temporary_storage, "_mounts", return_value=[str(mounted / "fixture")]), patch.object(
+                    temporary_storage, "process_uses_path", side_effect=lambda path, **_: path == str(active)):
+                self.assertEqual(temporary_storage.clean_temporary_artifacts(directory, apply=False),
+                                 dict(selected=1, deferred=2, failures=[]))
+                self.assertTrue(old.exists())
+                self.assertEqual(temporary_storage.clean_temporary_artifacts(directory, apply=True),
+                                 dict(selected=1, deferred=2, failures=[]))
+            self.assertFalse(old.exists())
+            self.assertTrue(all(path.exists() for path in (fresh, active, mounted, open_mode, backup, other, symlink)))
+
+    def test_stale_apt_security_and_cache_configuration_workspaces_are_disposable(self):
+        from lib import temporary_storage
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            apt = root / "basaltwater-apt-security-abcd1234"
+            npm = root / "basaltwater-cache-config-abcd1234"
+            unrelated = root / "basaltwater-apt-security-abcd1234-backup"
+            for path in (apt, npm, unrelated):
+                path.mkdir()
+                old_time = time.time() - 8 * 86400
+                os.utime(path, (old_time, old_time))
+            with patch.object(temporary_storage, "_mounts", return_value=[]), patch.object(
+                    temporary_storage, "process_uses_path", return_value=False):
+                self.assertEqual(temporary_storage.clean_temporary_artifacts(directory, apply=True),
+                                 dict(selected=2, deferred=0, failures=[]))
+            self.assertEqual(list(root.iterdir()), [unrelated])
 
     def test_system_cleanup_reports_signed_capacity_changes_even_after_native_failure(self):
         from lib import storage_pressure as pressure
@@ -303,7 +355,7 @@ class StorageReviewTests(unittest.TestCase):
             report = pressure.clean_system_storage(target=1, apply=True)
         self.assertEqual(report[3]["status"], "failed")
         self.assertIn("unavailable", report[3]["reason"])
-        self.assertEqual([row["status"] for row in report[4:]], ["cleaned", "cleaned", "failed", "cleaned"])
+        self.assertEqual([row["status"] for row in report[4:]], ["cleaned", "cleaned", "failed", "cleaned", "cleaned"])
         self.assertEqual(run.call_count, 5)
 
     def test_failed_build_cache_reports_worker_output_and_continues(self):

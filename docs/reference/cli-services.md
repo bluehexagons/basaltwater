@@ -43,7 +43,7 @@ two-command walkthrough, capacity and migration.
 | `--build-server` | Enroll selected Ed25519 public companion as deploy with wildcard projects; install Go, Node and Python |
 | `--build-project DOMAIN HTTPS_REPO` | Optional restrictive project grant; repeat per destination |
 | `--build-host-policy FILE` | Explicit public builder policy |
-| `--build-on SAVED_BUILDER` | Build via SSH core; initial target setup generates exact authority |
+| `--build-on SAVED_BUILDER` | Build using an enrolled SSH builder. Apply attempts one [target cleanup pass](../services/deployments-selected-builder.md#build-on-a-saved-builder) on eligible installed targets if delivery would exceed free space or inodes. |
 | `--resume-build-bootstrap` | Continue the original `setup --build-on` attempt before target enrollment and delivery. [Recovery steps](../services/deployments-selected-builder.md#build-on-a-saved-builder) |
 | `--retry-build-setup` | Retry the original `setup --build-on` after a verified failed build or unadmitted submission before activation. [Retry steps](../services/deployments-selected-builder.md#retry-a-failed-build-on-the-same-target) |
 | `--deploy DOMAIN HTTPS_REPO` | Target destination and committed source |

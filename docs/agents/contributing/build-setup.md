@@ -109,6 +109,15 @@ rename the verified tree into release staging when both locations share a mount.
 Separate mounts allow the verification and replacement trees to coexist, so the
 budget includes both. Existing releases already consume observed space. Controller
 delivery also checks inodes.
+For apply, a target physical shortfall can trigger one maintenance invocation
+over the pinned administrative SSH connection before uploading a runtime or
+creating delivery intents. It calls the trusted installed runtime, acquires
+target setup exclusion followed by exclusive storage ownership, and rechecks
+filesystem identities and current capacity before reclaiming disposable storage.
+The controller measures capacity again after cleanup returns. A missing or busy
+installed runtime can defer the pass, and an unconfirmed cleanup exit stops
+setup. Builder probes stay read-only. This pass preserves enrollment, installed
+applications, admitted operations and retained bundles.
 Source preparation checks reserve inodes before Git work and continues bounded
 storage monitoring. Estimates use declared ceilings and include builder export
 packaging; they are not disk reservations. Refusals before remote intent dispose
@@ -164,8 +173,8 @@ not reserve blocks against concurrent consumers, quotas or inode exhaustion.
 `setup --resume-build-bootstrap` explicitly reuses an initial conversion that
 stopped before enrollment. Under controller setup and operation ownership, it
 matches the reconstructed profile digest and saved builder, verifies the
-retained deployment plans and snapshot digests, and repeats the read-only
-route and capacity checks. The pinned target probe requires an absent enrollment
+retained deployment plans and snapshot digests, and repeats route and capacity
+preflight with the normal target cleanup recovery. The pinned target probe requires an absent enrollment
 and conversion snapshot and no unfinished setup. The controller keeps the
 operation ID and records the resumed bootstrap in its phase history. Delivery
 uses the retained plans and keys. A journal which reached delivery or profile

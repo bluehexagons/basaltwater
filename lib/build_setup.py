@@ -418,8 +418,9 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     retry_delivery: bool = False) -> int:
     """Run under the caller's setup-target lock; selected builders never fall back.
 
-    Preparation and read-only probes precede bootstrap. Any uncertain mutating
-    outcome retains a host-scoped durable guard, sources and all exact inputs.
+    Preparation and capacity checks precede bootstrap. Possible target storage
+    cleanup is independent of the guarded enrollment and delivery operations.
+    Uncertain enrollment or delivery retains a durable guard and its exact inputs.
     """
     validate_build_setup_selection(config)
     workspace = get_workspace_dir()

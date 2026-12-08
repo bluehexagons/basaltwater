@@ -222,11 +222,26 @@ SSH capability/platform probes using existing trust. They never bootstrap,
 reserve, submit builds, stage, activate or save setup state. Storage preflight
 uses each application's maximum artifact bytes and entry count. It includes
 space for every bundle and live release plus the temporary copies needed for
-one application at a time. The builder also needs logical headroom and input
-and job slots for every new request. [Terminal reservation settlement](build-systems.md#inspect-capacity-and-retain-evidence)
-reclaims unused logical charges while retaining the build payloads. If a generated policy exceeds the target's
-available storage, check the expected build outputs before lowering their
-limits with `--build-target-auto --build-limit artifact_bytes BYTES
+one application at a time. During apply, a physical shortage on a target with a
+compatible Basaltwater installation triggers one pressure cleanup pass before
+bootstrap or delivery. It uses the failing filesystems' byte and inode targets,
+then measures capacity again and reports any remaining shortfall. A busy or
+unavailable installation can defer cleanup. Dry runs and builder capacity
+checks are read-only. Live releases and retained bundles are protected by the
+setup-time pass.
+
+The daily timer's default free-space target is 1536 MiB. If delivery still
+refuses, preview [host storage maintenance](../storage/host-maintenance.md#preview-and-apply)
+on the target with the reported thresholds. Use `--pressure` for system
+caches, `--payloads` for eligible retained build bundles, and `--account`
+for the setup account's caches.
+
+The builder also needs logical headroom and input and job slots for every new
+request. [Terminal reservation settlement](build-systems.md#inspect-capacity-and-retain-evidence)
+reclaims unused logical charges while retaining the build payloads. If a
+generated policy exceeds the target's available storage, check the expected
+build outputs before lowering their limits with
+`--build-target-auto --build-limit artifact_bytes BYTES
 --build-limit artifact_entries COUNT --dry-run`. Each limit applies to every
 application, and builds that exceed it fail. Non-dry attempts
 retain private inputs under `<workspace>/build-setups/HOST-HASH`, with at most 32

@@ -13,11 +13,11 @@ import subprocess
 from lib.agent_storage_inventory import inspect_storage
 from lib.cleanup_paths import process_uses_path, remove_checked_path
 from lib.maintenance_defaults import BASALTWATER_TMP_DIRS
-from lib.temporary_storage import clean_temporary_artifacts
+from lib.temporary_storage import SETUP_UPLOAD_PARENT, clean_temporary_artifacts
 from lib.validation import validate_filesystem_path
 
 SYSTEM_STORAGE_PATHS = ("/var/cache/apt/archives", "/var/log/journal", "/run/log/journal",
-                        *BASALTWATER_TMP_DIRS, "/var/lib/systemd/coredump")
+                        *BASALTWATER_TMP_DIRS, "/var/lib/systemd/coredump", SETUP_UPLOAD_PARENT)
 
 
 def _run_system_cleaner(command: list[str], descriptor: int | None) -> None:
@@ -51,6 +51,8 @@ def clean_system_storage(*, target: int, apply: bool, requirements: dict[str, di
                 ["systemd-tmpfiles", "--clean", f"--prefix={path}"]))
     candidates.extend(("stale-basaltwater-temp", path, None)
                       for path in BASALTWATER_TMP_DIRS if os.path.isdir(path))
+    if os.path.isdir(SETUP_UPLOAD_PARENT):
+        candidates.append(("stale-setup-uploads", SETUP_UPLOAD_PARENT, None))
     for category, path, command in candidates:
         try:
             before = filesystem(path)

@@ -1,4 +1,4 @@
-"""Read-only physical capacity admission for controller-relayed builds."""
+"""Physical capacity admission and target-side recovery for relayed builds."""
 
 from __future__ import annotations
 
@@ -83,6 +83,75 @@ for path in requests:
 print(json.dumps(rows))
 '''
 
+# Use the installed maintenance code so recovery can precede the runtime upload
+# and work on targets running an earlier controller-compatible release.
+TARGET_RECOVERY = r'''from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import pwd
+import runpy
+import stat
+import sys
+
+
+def recover():
+    if os.geteuid() != 0 or "SSH_ORIGINAL_COMMAND" in os.environ:
+        return os.EX_NOPERM
+    root = Path("/opt/basaltwater")
+    entrypoint = root / "common/service_tools/build_target.py"
+    for path in (*reversed(entrypoint.parents), entrypoint):
+        info = path.lstat()
+        expected = stat.S_ISREG if path == entrypoint else stat.S_ISDIR
+        if not expected(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError("Unsafe installed runtime")
+    runpy.run_path(str(entrypoint))["_trusted_libraries"](root)
+    sys.path.insert(0, str(root))
+    from lib.maintenance_lock import maintenance_lock
+    from lib.managed_storage import _cleanup_preflight_pressure, filesystem, storage_lock
+    from lib.validators import validate_username
+
+    username, requested = sys.argv[1], json.loads(sys.argv[2])
+    names = []
+    if username:
+        if not validate_username(username):
+            raise ValueError("Invalid setup account")
+        try:
+            names.append(pwd.getpwnam(username).pw_name)
+        except KeyError:
+            pass  # Setup may not have created this account yet.
+    with maintenance_lock(build_slot=False) as acquired:
+        if not acquired or os.path.lexists("/var/lib/basaltwater/setup-operation.json"):
+            return os.EX_TEMPFAIL
+        with storage_lock(cleanup=True):
+            failures = []
+            for mount, device, size, inodes in requested:
+                try:
+                    if os.stat(mount).st_dev != device:
+                        continue
+                except FileNotFoundError:
+                    continue
+                row = filesystem(mount)
+                if (row["mount"] != mount or size > row["total_bytes"]
+                        or row["inodes_supported"] and inodes > row["total_inodes"]):
+                    continue
+                if row["free_bytes"] < size or row["inodes_supported"] and row["free_inodes"] < inodes:
+                    failures.append(row | {"required_bytes": size, "required_inodes": inodes})
+            if failures:
+                _cleanup_preflight_pressure("target delivery", failures, names)
+    return os.EX_OK
+
+
+try:
+    result = recover()
+except (FileNotFoundError, ImportError, KeyError):
+    result = os.EX_UNAVAILABLE
+except (OSError, ValueError, RuntimeError):
+    result = os.EX_TEMPFAIL
+sys.exit(result)
+'''
+
 
 def check_observations(rows: object, requests: list[StorageRequest]) -> list[dict]:
     """Combine concurrent allocations by filesystem, leaving one reserve."""
@@ -99,6 +168,8 @@ def check_observations(rows: object, requests: list[StorageRequest]) -> list[dic
                 or not isinstance(row.get("mount"), str)):
             raise ValueError("Storage probe returned invalid observations")
         validate_filesystem_path(row["mount"])
+        if not os.path.isabs(row["mount"]) or os.path.normpath(row["mount"]) != row["mount"]:
+            raise ValueError("Storage probe returned an invalid mount path")
         actual = row.get("observed_path", path)
         validate_filesystem_path(actual)
         if not os.path.isabs(actual) or os.path.normpath(actual) != actual:
@@ -106,11 +177,13 @@ def check_observations(rows: object, requests: list[StorageRequest]) -> list[dic
         locations[path] = row["device"], row["mount"]
         reserve = TEMP_RESERVE if path in BASALTWATER_TMP_DIRS else RESERVE
         group = groups.setdefault(row["device"], dict(
-            mount=row["mount"], paths=[], free_bytes=row["free_bytes"],
+            device=row["device"], mount=row["mount"], mounts=[], paths=[], free_bytes=row["free_bytes"],
             free_inodes=row["free_inodes"], allocations={}, reserve_bytes=reserve, free_floor=0, inode_floor=0,
             inodes_supported=row["inodes_supported"],
         ))
         group["reserve_bytes"] = max(group["reserve_bytes"], reserve)
+        if row["mount"] not in group["mounts"]:
+            group["mounts"].append(row["mount"])
         if actual not in group["paths"]:
             group["paths"].append(actual)
         group["free_bytes"] = min(group["free_bytes"], row["free_bytes"])
@@ -214,10 +287,32 @@ def _check_builder_capacity(endpoint: SSHEndpoint, report: dict, required_bytes:
           f"{slots} requests, {input_slots} input slots and {job_slots} job slots available.")
 
 
+def _recover_target_storage(endpoint: SSHEndpoint, constrained: list[dict], setup_user: str) -> None:
+    limits = [(mount, row["device"], row["required_bytes"], row["required_inodes"])
+              for row in constrained for mount in row["mounts"]]
+    arguments = ["/usr/bin/timeout", "--kill-after=10s", "600s", "/usr/bin/python3", "-IBu", "-c", TARGET_RECOVERY,
+                 setup_user, json.dumps(limits)]
+    command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments))
+    print("  Trying one managed cleanup pass on the constrained target filesystems.", flush=True)
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=620, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError("Could not confirm target storage cleanup finished. Check the target before retrying.") from None
+    if result.returncode == os.EX_UNAVAILABLE:
+        print("  Target cleanup unavailable with the installed runtime. Rechecking capacity.")
+    elif result.returncode == os.EX_TEMPFAIL or result.returncode == os.EX_NOPERM:
+        print("  Target cleanup deferred because maintenance is busy or unavailable. Rechecking capacity.")
+    elif result.returncode != os.EX_OK:
+        raise ValueError("Could not confirm target storage cleanup finished. Check the target before retrying.")
+
+
 def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, role: str = "",
-          setup_user: str = "", builder_admission: tuple[int, int] | None = None) -> list[dict]:
+          setup_user: str = "", builder_admission: tuple[int, int] | None = None,
+          recover: bool = False) -> list[dict]:
     if role not in {"", "host", "target"}:
         raise ValueError("Invalid storage role")
+    if recover and role != "target":
+        raise ValueError("Storage recovery applies only to deployment targets")
     if setup_user and (role != "target" or not validate_username(setup_user)):
         raise ValueError("Invalid target setup account")
     for request in requests:
@@ -226,6 +321,22 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
                 request.bytes, request.inodes, request.free_floor, request.inode_floor)):
             raise ValueError("Invalid storage admission request")
     paths = list(dict.fromkeys(request.path for request in requests))
+    arguments = ["python3", "-I", "-B", "-c", PROBE, json.dumps(paths), role]
+    if setup_user:
+        arguments.append(setup_user)
+
+    def observe() -> list[dict]:
+        command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments))
+        response = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
+        if len(response.stdout) > 64 * 1024:
+            raise ValueError(f"Storage preflight for {phase} received an oversized response from {endpoint.host}.")
+        try:
+            observed = check_observations(json.loads(response.stdout), requests)
+        except (ValueError, RecursionError):
+            raise ValueError(f"Storage preflight for {phase} received invalid data from {endpoint.host}.") from None
+        print(f"  Storage preflight {phase}: {json.dumps(observed)}")
+        return observed
+
     # The target is already under the controller's reused root connection.
     builder_root = _builder_root(endpoint) if role == "host" else nullcontext()
     capacity = None
@@ -234,11 +345,11 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
             endpoint.host, identity_file=endpoint.identity_file,
             known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
         ):
-            arguments = ["python3", "-I", "-B", "-c", PROBE, json.dumps(paths), role]
-            if setup_user:
-                arguments.append(setup_user)
-            command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments))
-            response = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
+            rows = observe()
+            constrained = [row for row in rows if row["shortfall_bytes"] or row["shortfall_inodes"]]
+            if recover and constrained:
+                _recover_target_storage(endpoint, constrained, setup_user)
+                rows = observe()
             if builder_admission is not None:
                 capacity = _read_builder_capacity(endpoint)
     except subprocess.TimeoutExpired:
@@ -248,13 +359,6 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
             f"Could not check storage for {phase} on {endpoint.host} over pinned root SSH. "
             "Check root SSH access with the saved identity and verify the installed build storage configuration."
         ) from None
-    if len(response.stdout) > 64 * 1024:
-        raise ValueError(f"Storage preflight for {phase} received an oversized response from {endpoint.host}.")
-    try:
-        rows = check_observations(json.loads(response.stdout), requests)
-    except (ValueError, RecursionError):
-        raise ValueError(f"Storage preflight for {phase} received invalid data from {endpoint.host}.") from None
-    print(f"  Storage preflight {phase}: {json.dumps(rows)}")
     shortfalls = []
     for row in rows:
         if row["shortfall_bytes"]:
@@ -272,10 +376,13 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
         mib = 1024**2
         target_mib = max((row["required_bytes"] + mib - 1) // mib for row in constrained)
         min_inodes = max(row["required_inodes"] for row in constrained)
+        preview = ["sudo", "python3", "-B", "-m", "lib.managed_storage", "--pressure", "--payloads",
+                   "--target-mib", str(target_mib), "--min-free-inodes", str(min_inodes), "--summary"]
+        if setup_user:
+            preview.extend(("--account", setup_user))
         guidance = (
             "The estimate uses the configured build limits. On the affected host, preview managed cleanup from "
-            f"/opt/basaltwater with sudo python3 -B -m lib.managed_storage "
-            f"--target-mib {target_mib} --min-free-inodes {min_inodes}. Add --summary if supported. "
+            f"/opt/basaltwater with {shlex.join(preview)}. Check --help on older installations. "
             "Increase filesystem capacity if needed."
         )
         if role == "target":
@@ -346,6 +453,7 @@ def preflight_delivery_storage(config, selected, endpoint, plans) -> dict:
     temporary = StorageRequest(DEFAULT_SETUP_TMPDIR, SETUP_STORAGE_TMP_PEAK_MIB * MIB, 1000)
     target.append(StorageRequest(temporary.path, temporary.bytes, temporary.inodes, inode_floor=INODE_RESERVE))
     builder = [inputs, scratch, artifacts, logs, state, temporary]
-    return {"target": probe(endpoint, target, phase="target delivery", role="target", setup_user=config.username),
+    return {"target": probe(endpoint, target, phase="target delivery", role="target", setup_user=config.username,
+                            recover=not config.dry_run),
             "builder": probe(selected.endpoint, builder, phase="builder admission", role="host",
                              builder_admission=(logical_bytes, len(plans)))}

@@ -142,9 +142,12 @@ rules; it does not shorten retention or use `--remove`, `--purge` or `--boot`.
 Absent directories are skipped. Paths without an age-based cleanup rule may
 reclaim nothing. If either temporary filesystem still needs headroom, pressure
 cleanup also checks for recognized Basaltwater setup and installer artifacts
-older than seven days. It preserves active paths, symbolic links, and trees
-containing mounts. Preview lists native operations without running them and
-reports eligible and deferred Basaltwater artifacts without deleting them.
+older than seven days, including abandoned isolated APT security-update
+workspaces and temporary npm cleanup configurations. It also checks private
+setup upload directories named `/opt/.basaltwater-stage.XXXXXX` when that
+filesystem is under pressure. Live runtimes, rollback copies, active paths,
+symbolic links and trees containing mounts stay protected. Preview lists native
+operations and reports eligible and deferred Basaltwater artifacts.
 It then removes unused
 older Node versions in inactive managed build homes, retaining the newest version
 of each installed major and every exact or partial version selected by an NVM
@@ -263,9 +266,13 @@ preview `sudo python3 -B -m lib.managed_storage --pressure --summary` on the tar
 caches or native-tool failures. Apply reviewed cleanup with `--apply`. Increase
 capacity if protected content and the workload's peak cannot fit together.
 Selected-builder preflight can require more free space than the daily timer
-targets. Use the refusal's `--target-mib` and `--min-free-inodes` with the cache
-preview to see additional eligible caches while keeping the generated build
-limits. Artifact deployments check their verification and deployment storage
+targets. During apply it attempts one pressure cleanup pass on a compatible
+installed target, using the delivery requirements on the constrained
+filesystems. It rechecks capacity before enrollment or delivery and preserves
+retained build bundles. A dry run reports capacity without applying the pass.
+Use the refusal's `--target-mib` and `--min-free-inodes` with the cache preview
+to see additional eligible caches while keeping the generated build limits.
+Artifact deployments check their verification and deployment storage
 independently of any separate filesystem holding old source-build homes.
 
 ## npm maintenance

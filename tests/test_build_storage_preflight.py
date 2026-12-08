@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 import json
+import os
+from pathlib import Path
 import shlex
+import stat
 import subprocess
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -14,8 +18,8 @@ from lib.build_enrollment import DEFAULT_POLICY_LIMITS
 from lib.build_protocol import MAX_DESCRIPTOR_BYTES
 from lib.build_selection import SSHEndpoint
 from lib.build_storage_preflight import (
-    INODE_RESERVE, RESERVE, SETUP_FREE_MINIMUM, StorageRequest, check_observations, preflight_delivery_storage, probe,
-    require_unadmitted_request,
+    INODE_RESERVE, RESERVE, SETUP_FREE_MINIMUM, TARGET_RECOVERY, StorageRequest, check_observations,
+    preflight_delivery_storage, probe, require_unadmitted_request,
 )
 
 
@@ -95,7 +99,7 @@ class StoragePreflightTests(unittest.TestCase):
         plan = SimpleNamespace(request=dict(limits=limits), source_path="/private/source", deployment=dict(application="web"))
         endpoint = SimpleNamespace(host="target.example")
         selected = SimpleNamespace(endpoint=SimpleNamespace(host="builder.example"))
-        config = SimpleNamespace(username="deploy", build_target_enrollment=dict(policy=dict(applications=dict(
+        config = SimpleNamespace(username="deploy", dry_run=False, build_target_enrollment=dict(policy=dict(applications=dict(
             web=dict(deployment_root="/srv/apps/web")))))
         with patch("lib.build_storage_preflight.probe", return_value=[]) as observe, \
              patch("lib.build_storage_preflight.os.stat", return_value=SimpleNamespace(st_size=700)):
@@ -103,7 +107,9 @@ class StoragePreflightTests(unittest.TestCase):
         target, builder = observe.call_args_list
         self.assertEqual(target.kwargs["role"], "target")
         self.assertEqual(target.kwargs["setup_user"], "deploy")
+        self.assertTrue(target.kwargs["recover"])
         self.assertEqual(builder.kwargs["role"], "host")
+        self.assertNotIn("recover", builder.kwargs)
         self.assertEqual(builder.kwargs["builder_admission"], (2 * (700 + 5000 + 1024 + 200 + MAX_DESCRIPTOR_BYTES + 1024), 2))
         requests = {request.path: request for request in builder.args[1]}
         self.assertEqual(requests["/var/lib/basaltwater/build-host/inputs"].bytes, 1400)
@@ -124,7 +130,8 @@ class StoragePreflightTests(unittest.TestCase):
         self.assertEqual(release_fs["required_bytes"], SETUP_FREE_MINIMUM + 2 * app_tree)
 
     def test_six_apps_count_retained_trees_and_largest_refresh_on_shared_mount(self):
-        def observe(_endpoint, requests, *, phase, role, setup_user="", builder_admission=None):
+        def observe(_endpoint, requests, *, phase, role, setup_user="", builder_admission=None, recover=False):
+            self.assertFalse(recover)
             if role == "host":
                 return []
             rows = [dict(self.row(path, free=6 * 1024**3), free_inodes=10**6)
@@ -133,7 +140,8 @@ class StoragePreflightTests(unittest.TestCase):
 
         applications = {f"app-{index}": {"deployment_root": f"/var/www/app-{index}"}
                         for index in range(6)}
-        config = SimpleNamespace(username="deploy", build_target_enrollment=dict(policy=dict(applications=applications)))
+        config = SimpleNamespace(username="deploy", dry_run=True,
+                                 build_target_enrollment=dict(policy=dict(applications=applications)))
         with patch("lib.build_storage_preflight.probe", side_effect=observe), \
              patch("lib.build_storage_preflight.os.stat", return_value=SimpleNamespace(st_size=700)):
             for entries, required, inodes in (
@@ -159,20 +167,109 @@ class StoragePreflightTests(unittest.TestCase):
         with patch("lib.build_storage_preflight.subprocess.run", return_value=SimpleNamespace(
                 stdout=json.dumps([row]).encode())) as run:
             with self.assertRaisesRegex(ValueError, "target delivery") as refusal:
-                probe(endpoint, requests, phase="target delivery", role="target")
+                probe(endpoint, requests, phase="target delivery", role="target", setup_user="deploy")
             message = str(refusal.exception)
             self.assertIn("/ needs 512.00 MB free and has 1 B", message)
             self.assertIn("/ needs 10,020 free inodes and has 5", message)
             self.assertIn("estimate uses the configured build limits", message)
-            self.assertIn("--target-mib 513 --min-free-inodes 10020", message)
+            self.assertIn("--pressure --payloads --target-mib 513 --min-free-inodes 10020 --summary --account deploy",
+                          message)
             self.assertIn("--build-target-auto --build-limit artifact_bytes BYTES", message)
             self.assertIn("--build-limit artifact_entries COUNT --dry-run", message)
+            run.assert_called_once()
             command = run.call_args.args[0]
             self.assertIn("IdentityAgent=none", command)
             self.assertIn("StrictHostKeyChecking=yes", command)
             self.assertIn("root@target.example", command)
             self.assertIn("-B", command[-1])
-            self.assertEqual(json.loads(shlex.split(command[-1])[-2]), ["/var/www"])
+            self.assertEqual(shlex.split(command[-1])[-2:], ["target", "deploy"])
+            self.assertEqual(json.loads(shlex.split(command[-1])[-3]), ["/var/www"])
+
+    def test_target_recovery_uses_only_constrained_mounts_and_reads_capacity_again(self):
+        endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
+        paths = [StorageRequest("/srv/app", 1024, 20), StorageRequest("/var/www"), StorageRequest("/tmp")]
+        initial = [dict(self.row("/srv/app", free=1), mount="/srv", free_inodes=5),
+                   self.row("/var/www", free=1), self.row("/tmp", device=2)]
+        enough = [dict(self.row("/srv/app"), mount="/srv"), self.row("/var/www"), initial[2]]
+        response = lambda rows: SimpleNamespace(stdout=json.dumps(rows).encode())
+        with patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+            response(initial), SimpleNamespace(returncode=0), response(enough),
+        ]) as run:
+            rows = probe(endpoint, paths, phase="target delivery", role="target", setup_user="deploy", recover=True)
+        self.assertTrue(all(not row["shortfall_bytes"] and not row["shortfall_inodes"] for row in rows))
+        first, cleanup, second = run.call_args_list
+        self.assertEqual(first, second)
+        self.assertIn("StrictHostKeyChecking=yes", cleanup.args[0])
+        self.assertIn("root@target.example", cleanup.args[0])
+        command = shlex.split(cleanup.args[0][-1])
+        self.assertEqual(command[-3:-1], [TARGET_RECOVERY, "deploy"])
+        self.assertEqual(json.loads(command[-1]), [["/srv", 1, RESERVE + 1024, 10020],
+                                                  ["/", 1, RESERVE + 1024, 10020]])
+
+    def test_sufficient_target_capacity_skips_cleanup(self):
+        endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
+        paths = [StorageRequest("/var/www", 1024, 20)]
+        physical = SimpleNamespace(stdout=json.dumps([self.row("/var/www")]).encode())
+        with patch("lib.build_storage_preflight.subprocess.run", return_value=physical) as run:
+            probe(endpoint, paths, phase="target delivery", role="target", recover=True)
+        run.assert_called_once()
+
+    def test_target_recovery_reports_fresh_shortfall_and_does_not_repeat(self):
+        endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
+        paths = [StorageRequest("/var/www", 1024, 20)]
+        first = SimpleNamespace(stdout=json.dumps([self.row("/var/www", free=1)]).encode())
+        second = SimpleNamespace(stdout=json.dumps([self.row("/var/www", free=10)]).encode())
+        for status in (os.EX_OK, os.EX_UNAVAILABLE, os.EX_TEMPFAIL):
+            with self.subTest(status=status), patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+                first, SimpleNamespace(returncode=status), second,
+            ]) as run:
+                with self.assertRaisesRegex(ValueError, r"Insufficient storage.*has 10 B"):
+                    probe(endpoint, paths, phase="target delivery", role="target", recover=True)
+                self.assertEqual(run.call_count, 3)
+
+    def test_target_recovery_does_not_proceed_after_unconfirmed_completion(self):
+        endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
+        physical = SimpleNamespace(stdout=json.dumps([self.row("/var/www", free=1)]).encode())
+        with patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+            physical, subprocess.TimeoutExpired("private command", 620),
+        ]) as run:
+            with self.assertRaisesRegex(ValueError, "Could not confirm target storage cleanup finished"):
+                probe(endpoint, [StorageRequest("/var/www")], phase="target delivery", role="target", recover=True)
+            self.assertEqual(run.call_count, 2)
+
+    def test_target_recovery_revalidates_mounts_and_uses_existing_cleanup(self):
+        limits = [["/", 1, 900, 100], ["/tmp", 2, 900, 100], ["/srv", 3, 900, 100], ["/var", 4, 900, 100]]
+        devices = {"/": 1, "/tmp": 2, "/srv": 3, "/var": 8}
+        volumes = {
+            "/": dict(mount="/", free_bytes=1000, total_bytes=2000, free_inodes=20,
+                      total_inodes=1000, inodes_supported=True),
+            "/tmp": dict(mount="/tmp", free_bytes=1000, total_bytes=2000, free_inodes=1000,
+                         total_inodes=1000, inodes_supported=True),
+            "/srv": dict(mount="/srv", free_bytes=20, total_bytes=500, free_inodes=1000,
+                         total_inodes=1000, inodes_supported=True),
+        }
+
+        def runtime_path(path):
+            mode = stat.S_IFREG | 0o644 if path.name == "build_target.py" else stat.S_IFDIR | 0o755
+            return SimpleNamespace(st_mode=mode, st_uid=0)
+
+        with patch.object(sys, "argv", ["-c", "deploy", json.dumps(limits)]), patch.object(sys, "path", sys.path[:]), \
+             patch.dict(os.environ, clear=True), patch.object(Path, "lstat", runtime_path), \
+             patch("runpy.run_path", return_value={"_trusted_libraries": lambda _root: None}), \
+             patch("os.geteuid", return_value=0), patch("os.path.lexists", return_value=False), \
+             patch("pwd.getpwnam", return_value=SimpleNamespace(pw_name="deploy")), \
+             patch("os.stat", side_effect=lambda mount: SimpleNamespace(st_dev=devices[mount])), \
+             patch("lib.maintenance_lock.maintenance_lock", return_value=nullcontext(True)) as setup_lock, \
+             patch("lib.managed_storage.storage_lock", return_value=nullcontext()) as storage_lock, \
+             patch("lib.managed_storage.filesystem", side_effect=volumes.__getitem__), \
+             patch("lib.managed_storage._cleanup_preflight_pressure") as cleanup:
+            with self.assertRaises(SystemExit) as result:
+                exec(compile(TARGET_RECOVERY, "<target-recovery>", "exec"), {})
+        self.assertEqual(result.exception.code, os.EX_OK)
+        setup_lock.assert_called_once_with(build_slot=False)
+        storage_lock.assert_called_once_with(cleanup=True)
+        cleanup.assert_called_once_with("target delivery", [volumes["/"] | dict(required_bytes=900, required_inodes=100)],
+                                        ["deploy"])
 
     def test_builder_storage_ssh_failure_reports_endpoint_and_omits_subprocess_data(self):
         endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")
