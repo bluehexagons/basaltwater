@@ -107,7 +107,8 @@ def development_control(body: bytes, csrf: str, settings: dict, directory: Path)
 def source_snapshot(extra: list[Path] | None = None) -> dict[str, tuple[int, int]]:
     """Watch panel code and its libraries, excluding state and generated exports."""
     paths = [path for directory in ("common/service_tools", "lib", "scripts", "desktop/config")
-             for path in (ROOT / directory).rglob("*") if path.suffix in {".py", ".js", ".css", ".html", ".template"}]
+             for path in (ROOT / directory).rglob("*")
+             if path.suffix in {".py", ".js", ".css", ".html", ".template", ".sh", ".ps1"}]
     for path in extra or []:
         paths.extend(path.rglob("*") if path.is_dir() else [path])
     result = {}

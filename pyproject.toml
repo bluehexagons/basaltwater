@@ -58,5 +58,6 @@ common = [
     "agent_skills/*/agents/**/*",
 ]
 lib = ["t3code_native_probe.cjs", "t3code_service_env_probe.cjs"]
+"common.service_tools" = ["ca_install/*.sh", "ca_install/*.ps1"]
 desktop = ["config/*.template", "config/*.js"]
 web = ["config/*"]

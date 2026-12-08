@@ -24,7 +24,7 @@ from common.service_tools.web_panel_ca_install import (
     _linux_trust_script, _macos_trust_script, _certificate_scripts,
 )
 from common.service_tools.web_panel_ca_ui import PRESET_BUTTONS, SCRIPT, SCRIPT_CSP
-from common.web_panel_steps import render_web_panel_nginx
+from common.web_panel_steps import build_web_panel_manifest, render_web_panel_nginx
 from lib.config import SetupConfig, WEB_PANEL_CA_HTTP_PORT
 
 
@@ -380,16 +380,55 @@ touch "$db/cert9.db"'''),
         rendered = _certificate_scripts("a" * 64, "https://[fd00::1]:8443/basaltwater-ca.crt")
         self.assertIn("http://[fd00::1]:8442/basaltwater-ca.crt", rendered)
 
-    def _run_installer(self, directory, script, payload, *, download_exit=0, install_exit=0):
+    def test_setup_address_reaches_all_generated_installers(self):
+        for target, address in (("192.0.2.8", "192.0.2.8"), ("panel.example.test", "2001:db8::8")):
+            config = SetupConfig(target, "root", "server_proxmox", web_panel_port=9443,
+                                 enable_ssl=True, system_hostname="panel.example.test")
+            manifest = build_web_panel_manifest(
+                config, ["panel.example.test", "127.0.0.1", "::1", "fe80::1", "2001:db8::8"],
+            )
+            self.assertEqual(manifest["ca_fallback_ip"], address)
+            download_url = manifest["panel_url"] + "basaltwater-ca.crt"
+            rendered = _render_certificate_trust(
+                {"url": download_url, "sha256": "a" * 64}, fallback_ip=manifest["ca_fallback_ip"],
+            )
+            authority = f"[{address}]" if ":" in address else address
+            parsed = ScriptTemplates(rendered)
+            for (platform, method, shell), script in parsed.scripts.items():
+                with self.subTest(target=target, platform=platform, method=method, shell=shell):
+                    if method == "file":
+                        self.assertNotIn(authority, script)
+                        self.assertNotIn("panel.example.test", script)
+                    else:
+                        port = 8442 if method == "http" else 9443
+                        self.assertLess(
+                            script.index(f"{method}://panel.example.test:{port}/basaltwater-ca.crt"),
+                            script.index(f"{method}://{authority}:{port}/basaltwater-ca.crt"),
+                        )
+            self.assertIn(f"http://{authority}:8442/basaltwater-ca.crt", parsed.fallback_scripts[0])
+
+    def test_invalid_and_duplicate_fallback_addresses_are_omitted(self):
+        for address in (None, "other.example.test", "192.0.2.8/path", "::1", "2001:0db8:0:0::8"):
+            with self.subTest(address=address):
+                rendered = _certificate_scripts(
+                    "a" * 64, "https://[2001:db8::8]:8443/basaltwater-ca.crt", fallback_ip=address,
+                )
+                self.assertNotIn("data-trust-ip-fallback", rendered)
+                script = ScriptTemplates(rendered).scripts["windows", "https", "powershell"]
+                self.assertIn("$DownloadUrls = @('https://[2001:db8::8]:8443/basaltwater-ca.crt')", script)
+
+    def _run_installer(self, directory, script, payload, *, download_exit=0, install_exit=0, failed_url=""):
         # CachyOS keeps shasum in /usr/bin/core_perl, outside the fixture PATH.
         # Expose the real checksum tool without inheriting other user commands.
         shasum = shutil.which("shasum")
         if shasum:
             os.symlink(shasum, os.path.join(directory, "shasum"))
         for name, body in (
-            ("curl", '''printf '%s\\n' "$@" > curl-args
+            ("curl", '''for url do :; done
+printf '%s\\n' "$url" >> download-attempts
 while [ "$1" != --output ]; do shift; done
 printf '%s' "$TRUST_TEST_PAYLOAD" > "$2"
+if [ "$url" = "$TRUST_TEST_FAILED_URL" ]; then exit 6; fi
 exit "$TRUST_TEST_DOWNLOAD_EXIT"'''),
             ("sudo", '''printf '%s\\n' "$@" >> installed
 exit "$TRUST_TEST_INSTALL_EXIT"'''),
@@ -403,8 +442,30 @@ exit "$TRUST_TEST_INSTALL_EXIT"'''),
             env={"PATH": directory + ":/usr/bin:/bin", "TMPDIR": directory,
                  "HOME": directory,
                  "TRUST_TEST_PAYLOAD": payload, "TRUST_TEST_DOWNLOAD_EXIT": str(download_exit),
-                 "TRUST_TEST_INSTALL_EXIT": str(install_exit)},
+                 "TRUST_TEST_INSTALL_EXIT": str(install_exit), "TRUST_TEST_FAILED_URL": failed_url},
         )
+
+    def test_unix_installer_retries_download_and_checks_the_hash_before_installing(self):
+        payload = "public certificate fixture"
+        digest = hashlib.sha256(payload.encode()).hexdigest()
+        scripts = ScriptTemplates(_certificate_scripts(
+            digest, "https://panel.example.test:8443/basaltwater-ca.crt", fallback_ip="192.0.2.8",
+        )).scripts
+        for method, port, platform in (("http", 8442, "debian"), ("https", 8443, "macos")):
+            primary = f"{method}://panel.example.test:{port}/basaltwater-ca.crt"
+            fallback = f"{method}://192.0.2.8:{port}/basaltwater-ca.crt"
+            for first_fails, contents in ((True, payload), (True, "wrong CA"), (False, "wrong CA")):
+                with self.subTest(method=method, first_fails=first_fails, contents=contents):
+                    with tempfile.TemporaryDirectory() as directory:
+                        result = self._run_installer(
+                            directory, scripts[platform, method, "posix"], contents,
+                            failed_url=primary if first_fails else "",
+                        )
+                        with open(os.path.join(directory, "download-attempts")) as attempts:
+                            self.assertEqual(attempts.read().splitlines(), [primary, fallback] if first_fails else [primary])
+                        self.assertEqual(result.returncode == 0, contents == payload, result.stderr)
+                        self.assertEqual(os.path.exists(os.path.join(directory, "installed")), contents == payload)
+                        self.assertFalse(any(name.startswith("tmp.") for name in os.listdir(directory)))
 
     def test_verified_http_and_local_file_installers_preserve_files_and_clean_temporary_data(self):
         payload = "public certificate fixture\n"
@@ -458,7 +519,9 @@ exit "$TRUST_TEST_INSTALL_EXIT"'''),
 
     @unittest.skipUnless(shutil.which("node"), "Node.js required for UI behavior checks")
     def test_picker_shell_switching_copy_and_clipboard_failure(self):
-        scripts = ScriptTemplates(_certificate_scripts("a" * 64, "https://example.test:8443/basaltwater-ca.crt")).browser_scripts
+        scripts = ScriptTemplates(_certificate_scripts(
+            "a" * 64, "https://example.test:8443/basaltwater-ca.crt", fallback_ip="192.0.2.8",
+        )).browser_scripts
         templates = [{"dataset": {"platform": key[0], "method": key[1], "shell": key[2], "browser": key[3]},
                       "content": {"textContent": script}} for key, script in scripts.items()]
         harness = r'''
@@ -477,7 +540,8 @@ const method = elements['[data-trust-method]']; method.value = 'http';
 const browser = elements['[data-trust-browser]']; browser.value = 'system';
 const shellLabel = element(); shell.closest = () => shellLabel;
 const details = {open: false};
-const panel = {querySelector: name => elements[name], querySelectorAll: () => TEMPLATES, closest: () => details};
+const panel = {dataset: {trustIpFallback: 'true'}, querySelector: name => elements[name],
+  querySelectorAll: () => TEMPLATES, closest: () => details};
 const presets = PRESETS.map(value => {
   const button = element(); button.dataset = {trustPreset: value}; return button;
 });
@@ -495,6 +559,7 @@ UI_SCRIPT
   const output = elements['[data-trust-output]'];
   const status = elements['[data-trust-status]'];
   const copy = elements['[data-trust-copy]'];
+  const note = elements['[data-trust-method-note]'];
   assert.equal(details.open, true);
   assert.equal(elements['[data-trust-controls]'].hidden, false);
   assert.equal(elements['[data-trust-fallback]'].hidden, true);
@@ -503,6 +568,8 @@ UI_SCRIPT
   assert.ok(output.value.startsWith('bash -c '));
   assert.ok(output.value.includes('/etc/ca-certificates/trust-source/anchors/'));
   assert.ok(output.value.includes('http://example.test:8442/'));
+  assert.ok(output.value.includes('http://192.0.2.8:8442/'));
+  assert.match(note.textContent, /retries using the server IP/);
   await copy.listeners.click(); assert.equal(clipboardText, output.value);
   assert.match(status.textContent, /copied/);
   method.value = 'https'; method.listeners.change();
@@ -513,6 +580,7 @@ UI_SCRIPT
   method.value = 'file'; method.listeners.change();
   assert.ok(output.value.includes('cp ./basaltwater-ca.crt'));
   assert.ok(!output.value.includes('curl '));
+  assert.doesNotMatch(note.textContent, /retries using the server IP/);
   presets[0].listeners.click();
   assert.equal(platform.value, 'arch'); assert.equal(shell.value, 'fish');
   assert.equal(method.value, 'file'); assert.equal(output.focused, true);

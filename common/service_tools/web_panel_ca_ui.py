@@ -60,10 +60,14 @@ SCRIPT = r"""(() => {
       platform.selectedOptions[0].textContent + ' · ' + (windows ? 'PowerShell' : shell.selectedOptions[0].textContent) +
       (browser ? ' · ' + browser.selectedOptions[0].textContent : '');
     panel.querySelector('[data-trust-method-note]').textContent = {
-      http: 'First enrollment: HTTP downloads only the public certificate. The script verifies its SHA-256 before installation. Rerun updated server setup to enable port 8442; upstream firewalls must also allow it.',
-      https: 'Use this when your terminal already trusts the HTTPS endpoint. Certificate errors stop the script.',
+      http: 'Allow TCP port 8442 from this device for first enrollment.',
+      https: 'Use this when your terminal already trusts the HTTPS endpoint. Each download attempt requires valid TLS.',
       file: 'Run from the folder containing basaltwater-ca.crt, obtained through SSH or another trusted transfer. No download is needed.'
     }[method.value];
+    if (panel.dataset.trustIpFallback && method.value !== 'file') {
+      panel.querySelector('[data-trust-method-note]').textContent +=
+        ' If the first download fails, the script retries using the server IP.';
+    }
     status.textContent = '';
   }
   platform.addEventListener('change', () => {

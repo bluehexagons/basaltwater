@@ -12,6 +12,7 @@ import tempfile
 import time
 from typing import Any
 
+from common.service_tools.web_panel_ca_install import certificate_download_ip
 from common.web_panel_events import (
     WEB_PANEL_AUDIT_DIR,
     WEB_PANEL_AUDIT_SNAPSHOT,
@@ -266,6 +267,10 @@ def build_web_panel_manifest(
     if config.web_panel_port is not None:
         scheme = "https" if config.enable_ssl else "http"
         manifest["panel_url"] = _http_url(host, config.web_panel_port, scheme)
+        if config.enable_ssl:
+            fallback_ip = certificate_download_ip(config.host, *identities)
+            if fallback_ip:
+                manifest["ca_fallback_ip"] = fallback_ip
     return manifest
 
 

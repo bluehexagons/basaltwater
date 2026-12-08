@@ -118,14 +118,19 @@ It leaves existing port-80 sites alone. An upstream firewall must also allow
 8442 from the enrolling client. Removing the panel removes this listener;
 publicly trusted gateway configurations have no local CA file to download.
 
+If a download through the hostname fails, the generated script retries using
+the server IP recorded during setup. Setup prefers the target IP you supplied
+and otherwise uses the first usable IP it finds. To add the fallback to an
+existing panel, rerun setup or refresh, then copy a fresh script.
+
 The copied script contains the expected SHA-256 of the **certificate file**
 and verifies it before any trust-store change. HTTP does not authenticate the
 download, so confirm the expected hash through SSH or the VM console before
 running the script. A matching hash obtained only from the same unverified
 page is not independent verification. No certificate-check bypass is needed.
-The scripts reject redirects, stop on download/hash/installation failure,
-and remove temporary files; they do not overwrite a certificate in the
-working directory.
+Each download attempt rejects redirects. If all attempts fail or the downloaded
+file fails the SHA-256 check, the script stops before installing it. The script
+removes its temporary file and preserves any certificate in the working directory.
 
 Generated Linux installers use an anchor filename containing the verified file
 SHA-256, so enrolling another VM does not overwrite an earlier VM's root. Keep
@@ -163,8 +168,8 @@ exact failing URL and live chain before reinstalling client trust.
 
 If HTTP is unavailable, transfer the file over SSH and select **Local
 certificate file**, running the script from the directory containing it.
-**Already trusted · HTTPS** retains TLS verification and stops on a certificate
-error. Fully restart the client after installation. Obtain first-enrollment
+**Already trusted · HTTPS** requires valid TLS for every download attempt.
+Fully restart the client after installation. Obtain first-enrollment
 instructions and the expected hash through a trusted channel; do not trust
 a script or checksum from a page opened past a certificate warning.
 

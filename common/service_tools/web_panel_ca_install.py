@@ -2,14 +2,39 @@
 
 from __future__ import annotations
 
+from functools import cache
 import html
+import ipaddress
+from pathlib import Path
 import shlex
 import urllib.parse
 
+from common.service_tools.web_panel_ca_ui import SCRIPT as CA_SCRIPT
 from lib.config import WEB_PANEL_CA_HTTP_PORT
 from lib.validation import validate_network_ip
 from lib.validators import validate_host
-from common.service_tools.web_panel_ca_ui import SCRIPT as CA_SCRIPT
+
+
+_SCRIPT_DIR = Path(__file__).with_name("ca_install")
+
+
+@cache
+def _script_source(name: str) -> str:
+    return (_SCRIPT_DIR / name).read_text(encoding="utf-8").rstrip()
+
+
+def certificate_download_ip(*identities: object) -> str | None:
+    """Select the first IP usable as a certificate URL on a separate device."""
+    for identity in identities:
+        if not isinstance(identity, str) or "%" in identity:
+            continue
+        try:
+            address = ipaddress.ip_address(validate_network_ip(identity))
+        except ValueError:
+            continue
+        if not (address.is_loopback or address.is_unspecified or address.is_link_local or address.is_multicast):
+            return str(address)
+    return None
 
 
 def _linux_trust_script(
@@ -17,71 +42,48 @@ def _linux_trust_script(
     download_url: str,
     install_commands: str,
     *,
+    fallback_url: str | None = None,
     local_file: bool = False,
     macos: bool = False,
 ) -> str:
-    protocol = "https" if urllib.parse.urlsplit(download_url).scheme == "https" else "http"
-    download = '''  cp ./basaltwater-ca.crt "$temporary"''' if local_file else f'''  if command -v curl >/dev/null 2>&1; then
-    curl --fail --location --max-redirs 0 --proto '={protocol}' --show-error \\
-      --connect-timeout 10 --max-time 60 --max-filesize 1048576 --output "$temporary" "$download_url"
-  elif command -v wget >/dev/null 2>&1; then
-    wget {'--https-only ' if protocol == 'https' else ''}--max-redirect=0 --timeout=60 --tries=1 --output-document="$temporary" "$download_url"
-  else
-    echo 'Install curl or wget, then run this script again.'
-    exit 1
-  fi'''
+    if local_file:
+        download = '  cp ./basaltwater-ca.crt "$temporary"'
+    else:
+        protocol = urllib.parse.urlsplit(download_url).scheme
+        urls = " ".join(shlex.quote(url) for url in (download_url, fallback_url) if url)
+        download = (_script_source("download.sh")
+                    .replace("@PROTOCOL@", protocol)
+                    .replace("@WGET_HTTPS@", "--https-only " if protocol == "https" else "")
+                    .replace("@URLS@", urls))
     checksum = "shasum -a 256" if macos else "sha256sum"
-    return f"""(
-  set -eu
-  # Confirm this expected file hash independently over SSH or the host console.
-  download_url={shlex.quote(download_url)}
-  expected_sha256='{fingerprint}'
-  temporary=$(mktemp)
-  trap 'rm -f "$temporary"' EXIT
-{download}
-  actual_sha256=$({checksum} "$temporary")
-  actual_sha256=${{actual_sha256%% *}}
-  if [ "$actual_sha256" != "$expected_sha256" ]; then
-    echo 'SHA-256 mismatch; certificate was not installed.'
-    exit 1
-  fi
-  certificate="$temporary"
-{install_commands}
-  echo 'Certificate verified and installed. Fully restart your browser.'
-)"""
+    return (_script_source("install.sh")
+            .replace("@FINGERPRINT@", fingerprint)
+            .replace("@CHECKSUM@", checksum)
+            .replace("  # @INSTALL@", install_commands)
+            .replace("  # @DOWNLOAD@", download))
 
 
-def _macos_trust_script(fingerprint: str, download_url: str, *, local_file: bool = False) -> str:
+def _macos_trust_script(
+    fingerprint: str, download_url: str, *, fallback_url: str | None = None, local_file: bool = False,
+) -> str:
     return _linux_trust_script(
         fingerprint, download_url,
         '  sudo security add-trusted-cert -d -r trustRoot \\\n    -k /Library/Keychains/System.keychain "$certificate"',
-        local_file=local_file, macos=True,
+        fallback_url=fallback_url, local_file=local_file, macos=True,
     )
 
 
-def _windows_trust_script(fingerprint: str, download_url: str, *, local_file: bool = False) -> str:
-    powershell_url = download_url.replace("'", "''")
-    download = ('  Copy-Item -LiteralPath .\\basaltwater-ca.crt -Destination $Temporary -ErrorAction Stop'
-                if local_file else '  Invoke-WebRequest -Uri $DownloadUrl -OutFile $Temporary -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 60 -ErrorAction Stop')
-    return f'''& {{
-$DownloadUrl = '{powershell_url}'
-# Confirm this expected file hash independently over SSH or the host console.
-$ExpectedSha256 = "{fingerprint}"
-$Temporary = [System.IO.Path]::GetTempFileName()
-try {{
-{download}
-  $ActualSha256 = (Get-FileHash -LiteralPath $Temporary -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
-  if ($ActualSha256 -ne $ExpectedSha256) {{ throw "SHA-256 mismatch; certificate was not installed." }}
-  & certutil.exe -user -addstore -f Root $Temporary
-  if ($LASTEXITCODE -ne 0) {{ throw "certutil failed with exit code $LASTEXITCODE" }}
-  Write-Host "Certificate verified and installed. Fully restart your browser."
-}} finally {{
-  Remove-Item -LiteralPath $Temporary -Force -ErrorAction SilentlyContinue
-}}
-}}'''
+def _windows_trust_script(
+    fingerprint: str, download_url: str, *, fallback_url: str | None = None, local_file: bool = False,
+) -> str:
+    urls = () if local_file else (download_url, fallback_url)
+    literals = ", ".join("'" + url.replace("'", "''") + "'" for url in urls if url)
+    return (_script_source("install.ps1")
+            .replace("@FINGERPRINT@", fingerprint)
+            .replace("'@URLS@'", literals))
 
 
-def _certificate_scripts(fingerprint: str, download_url: str) -> str:
+def _certificate_scripts(fingerprint: str, download_url: str, *, fallback_ip: object = None) -> str:
     """Render reviewed scripts as inert templates, with a usable no-JS fallback."""
     if len(fingerprint) != 64 or any(char not in "0123456789abcdef" for char in fingerprint):
         raise ValueError("Expected a lowercase SHA-256 file hash")
@@ -90,8 +92,15 @@ def _certificate_scripts(fingerprint: str, download_url: str) -> str:
         raise ValueError("Expected a valid HTTPS certificate download host")
     if not validate_host(parsed.hostname):
         validate_network_ip(parsed.hostname, "certificate download host")
-    host = f"[{parsed.hostname}]" if ":" in str(parsed.hostname) else parsed.hostname
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
     http_url = f"http://{host}:{WEB_PANEL_CA_HTTP_PORT}/basaltwater-ca.crt"
+    http_fallback = https_fallback = None
+    address = certificate_download_ip(fallback_ip)
+    if address and address != certificate_download_ip(parsed.hostname):
+        authority = f"[{address}]" if ":" in address else address
+        http_fallback = f"http://{authority}:{WEB_PANEL_CA_HTTP_PORT}/basaltwater-ca.crt"
+        tls_authority = f"{authority}:{parsed.port}" if parsed.port is not None else authority
+        https_fallback = parsed._replace(netloc=tls_authority).geturl()
     platforms = (
         ("debian", "Debian / Ubuntu", '  sudo install -Dm0644 "$certificate" /usr/local/share/ca-certificates/basaltwater-ca.crt\n  sudo update-ca-certificates'),
         ("arch", "Arch Linux / CachyOS", '  sudo install -Dm0644 "$certificate" /etc/ca-certificates/trust-source/anchors/basaltwater-ca.crt\n  sudo update-ca-trust extract'),
@@ -106,11 +115,12 @@ def _certificate_scripts(fingerprint: str, download_url: str) -> str:
         commands = commands.replace("basaltwater-ca.crt", f"basaltwater-ca-{fingerprint}.crt")
         for method in ("http", "https", "file"):
             url = http_url if method == "http" else download_url
+            fallback_url = http_fallback if method == "http" else https_fallback
             local_file = method == "file"
             script = (
-                _windows_trust_script(fingerprint, url, local_file=local_file) if key == "windows" else
-                _macos_trust_script(fingerprint, url, local_file=local_file) if key == "macos" else
-                _linux_trust_script(fingerprint, url, commands, local_file=local_file)
+                _windows_trust_script(fingerprint, url, fallback_url=fallback_url, local_file=local_file) if key == "windows" else
+                _macos_trust_script(fingerprint, url, fallback_url=fallback_url, local_file=local_file) if key == "macos" else
+                _linux_trust_script(fingerprint, url, commands, fallback_url=fallback_url, local_file=local_file)
             )
             variants = {"powershell": script} if key == "windows" else {
                 "posix": script,
@@ -121,7 +131,7 @@ def _certificate_scripts(fingerprint: str, download_url: str) -> str:
                 for browser in ("chromium", "firefox", "system"):
                     browser_script = script
                     if key in {"debian", "arch", "fedora"}:
-                        extra = _browser_commands(browser, fingerprint, commands)
+                        extra = _browser_commands(browser, commands)
                         browser_script = script.replace(commands, extra)
                     if shell == "fish":
                         browser_script = "bash -c " + shlex.quote(browser_script)
@@ -132,7 +142,8 @@ def _certificate_scripts(fingerprint: str, download_url: str) -> str:
             if method == "http":
                 portable = script if key == "windows" else variants["fish"]
                 fallback.append(f'<div class="platform-script"><h3>{label}</h3><p>System trust / other app</p><pre><code>{html.escape(portable)}</code></pre>{"".join(browser_fallback)}</div>')
-    return f'''<div data-trust-installer>
+    fallback_attribute = ' data-trust-ip-fallback="true"' if http_fallback else ""
+    return f'''<div data-trust-installer{fallback_attribute}>
 <div class="trust-picker" data-trust-controls hidden>
 <label>Operating system<select data-trust-platform>
 {''.join(f'<option value="{key}">{label}</option>' for key, label, _ in platforms)}
@@ -155,7 +166,7 @@ def _certificate_scripts(fingerprint: str, download_url: str) -> str:
 {''.join(templates)}</div><script>{CA_SCRIPT}</script>'''
 
 
-def _browser_commands(browser: str, fingerprint: str, system_commands: str) -> str:
+def _browser_commands(browser: str, system_commands: str) -> str:
     if browser == "firefox":
         anchor = system_commands.splitlines()[0].split()[-1]
         return system_commands + "\n  printf '%s\\n' " + shlex.quote(
@@ -165,20 +176,4 @@ def _browser_commands(browser: str, fingerprint: str, system_commands: str) -> s
         )
     if browser != "chromium":
         return system_commands
-    return '''  if [ "$(id -u)" = 0 ]; then
-    echo 'Run as the desktop browser user, without sudo; individual system commands request sudo.'
-    exit 1
-  fi
-  if ! command -v certutil >/dev/null 2>&1; then
-    echo 'Install NSS tools first: Arch/CachyOS: sudo pacman -S nss; Debian: sudo apt install libnss3-tools; Fedora: sudo dnf install nss-tools.'
-    exit 1
-  fi
-  database_dir="$HOME/.local/share/pki/nssdb"
-  if [ -d "$HOME/.pki/nssdb" ]; then database_dir="$HOME/.pki/nssdb"; fi
-  mkdir -p "$database_dir"
-  if [ ! -f "$database_dir/cert9.db" ]; then
-    certutil -N --empty-password -d "sql:$database_dir"
-  fi
-  certutil -A -d "sql:$database_dir" -t 'C,,' \\
-    -n "basaltwater CA ''' + fingerprint + '''" -i "$certificate"
-''' + system_commands
+    return _script_source("chromium.sh") + "\n" + system_commands

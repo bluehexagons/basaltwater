@@ -1339,6 +1339,8 @@ def _system_type_label(value: str) -> str:
 
 def _render_certificate_trust(
     trust: dict[str, str | bool],
+    *,
+    fallback_ip: object = None,
 ) -> str:
     host_command = str(trust.get("host_command", "basaltwater-web ca"))
     escaped_host_command = html.escape(host_command)
@@ -1373,7 +1375,7 @@ basaltwater-web ca --json</code></pre>
     download_url = str(trust["url"])
     trust_url = html.escape(download_url, quote=True)
     fingerprint = str(trust["sha256"])
-    scripts = _certificate_scripts(fingerprint, download_url)
+    scripts = _certificate_scripts(fingerprint, download_url, fallback_ip=fallback_ip)
     escaped_fingerprint = html.escape(fingerprint)
     return f'''<section aria-labelledby="trust-heading">
 <div class="section-heading"><div>
@@ -1385,7 +1387,7 @@ basaltwater-web ca --json</code></pre>
 <p>Confirm the independently obtained fingerprint with <code>{escaped_host_command}</code> over SSH or the host console. A fingerprint or script from a page opened past a certificate warning is not proof of authenticity.</p>
 <code class="fingerprint">SHA-256 {escaped_fingerprint}</code>
 <h3>Download, verify, and install with a script</h3>
-<p class="trust-intro">First enrollment uses HTTP for the public certificate and checks SHA-256 before installing. It does not require HTTPS that your client already trusts. If port 8442 is unavailable, copy <code>/srv/basaltwater/web/basaltwater-ca.crt</code> through SSH and choose Local certificate file.</p>
+<p class="trust-intro">For first enrollment, the script downloads the public certificate over HTTP and checks SHA-256 before installing. If the download fails, copy <code>/srv/basaltwater/web/basaltwater-ca.crt</code> through SSH and choose Local certificate file.</p>
 {scripts}
 <p class="trust-next"><strong>After installation:</strong> fully quit and reopen your browser or desktop client, then retry the server URL. If only one application still fails, check its separate certificate store.</p>
 <div class="trust-actions"><a class="trust-download" href="{trust_url}">Download VM CA certificate</a></div>
@@ -1821,7 +1823,9 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
         filesystem_section += '<p class="filesystem-note">Mounted storage reflects the page-load readings. Reload the dashboard for new filesystem details.</p><p><a class="refresh-link" href="/storage">Explore storage usage →</a></p>'
     trust = state.certificate_trust()
     if trust:
-        trust_section = _render_certificate_trust(trust)
+        trust_section = _render_certificate_trust(
+            trust, fallback_ip=manifest.get("ca_fallback_ip", manifest.get("host")),
+        )
     elif gateway_routes:
         trust_section = _render_certificate_trust({"status": "unknown"})
     else:
