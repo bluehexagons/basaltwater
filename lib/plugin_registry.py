@@ -43,19 +43,11 @@ class SystemTypeDefinition:
     default_editor: str | None = None
     default_agent_tools: tuple[str, ...] = ()
     default_web_interfaces: tuple[str, ...] = ()
-    default_device_pairing_providers: tuple[str, ...] = ()
     default_git_access: str = "none"
     default_git_auth_source: str | None = None
     default_agent_auth_source: str | None = None
     default_browser_automation: str | None = None
     step_builder: str | None = None
-
-    def default_pairing_for(self, web_interfaces: Sequence[str] | None) -> tuple[str, ...]:
-        """Select enrollment defaults for the enabled web interfaces."""
-        return tuple(
-            provider for provider in self.default_device_pairing_providers
-            if provider in (web_interfaces or ())
-        )
 
 
 @dataclass(frozen=True)

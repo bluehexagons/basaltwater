@@ -77,7 +77,8 @@ from common.service_tools.web_panel_proxmox import STYLE as PROXMOX_STYLE, SCRIP
 from common.service_tools.web_panel_proxmox_views import ProxmoxQuery, parse_proxmox_query
 from lib.proxmox_panel import load_snapshot as load_proxmox_snapshot
 from common.service_tools.web_panel_agents import AgentDiagnostics, parse_agent_query, render_agent_activity, render_agents
-from common.service_tools.web_panel_t3 import render_dashboard as render_t3_dashboard
+from common.service_tools import web_panel_t3 as t3_panel
+from common.service_tools.device_pairing_service import PairingError
 from common.service_tools.web_panel_templates import (
     BRAND_NETWORK, NavigationItem, panel_navigation, render_document, render_favicon, render_heading, render_icon,
 )
@@ -734,6 +735,7 @@ class WebPanelState:
         self.publishing_auth = PublishingAuth(self.publishing)
         self.publishing_build_status = PublishingBuildStatus(self.publishing.home)
         self.agent_tasks = AgentTasks(agent_home, background_tick=self.publishing.tick)
+        self.t3_pairing = t3_panel.panel_pairing_state(self.agent_tasks.home)
         self.git_settings = AgentGitSettings(self.agent_tasks.home, manifest.get("username", ""))
         self.admin = PanelAdmin(manifest)
         self.data = PanelData()
@@ -1650,7 +1652,9 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     manifest = state.manifest
     features = state.features()
     web_reading = state.web_services()
-    t3_section = render_t3_dashboard(state.status_cache, web_reading) if features.t3 else ""
+    t3_section = t3_panel.render_dashboard(
+        state.status_cache, web_reading, pairing_available=state.credential_transport_available(),
+    ) if features.t3 else ""
     services = web_reading.value or []
     service_cards = ""
     gateway_routes = False
@@ -1908,6 +1912,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
     def _feature_available(self, path: str) -> bool:
         if path in {"/headscale", "/actions/headscale"}:
             return self.state.features().headscale
+        if path in {t3_panel.PAIRING_PAGE, t3_panel.PAIRING_ACTION}:
+            return self.state.features().t3
         pages = {
             "/github-runner": "github-runner",
             RUNNER_REGISTRATION_ENDPOINT: "github-runner",
@@ -1980,15 +1986,20 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             # disconnected client needs no response or server traceback.
             self.close_connection = True
 
-    def _headscale_authorized(self) -> bool:
+    def _trusted_panel_proxy(self) -> bool:
         try:
+            if self.request.family != socket.AF_UNIX:
+                return False
             _pid, uid, _gid = struct.unpack("3i", self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-            valid = (self.request.family == socket.AF_UNIX and uid == pwd.getpwnam("www-data").pw_uid
-                     and self.headers.get_all("X-Basaltwater-User") == [self.state.manifest["username"]]
-                     and self.state.credential_transport_available()
-                     and self.headers.get_all("X-Forwarded-Proto") == ["https"])
+            return uid == pwd.getpwnam("www-data").pw_uid
         except (OSError, KeyError):
-            valid = False
+            return False
+
+    def _require_https_operator(self) -> bool:
+        valid = (self._trusted_panel_proxy()
+                 and self.headers.get_all("X-Basaltwater-User") == [self.state.manifest["username"]]
+                 and self.state.credential_transport_available()
+                 and self.headers.get_all("X-Forwarded-Proto") == ["https"])
         if not valid:
             self._send(HTTPStatus.FORBIDDEN, "Authenticated HTTPS panel proxy required\n", "text/plain")
         return valid
@@ -2038,7 +2049,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             serve_media(self, self.state.data.previews, parsed.query)
             return
         if path == "/headscale":
-            if not self._headscale_authorized():
+            if not self._require_https_operator():
                 return
             if parsed.query:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid Headscale query\n", "text/plain")
@@ -2088,6 +2099,13 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 return
             body = render_agents(self.state, _PAGE_STYLE, query)
             self._send(HTTPStatus.OK, refresh_ui.agent_document(self.state, body), "text/html")
+            return
+        if path == t3_panel.PAIRING_PAGE:
+            if parsed.query:
+                self._send(HTTPStatus.BAD_REQUEST, "Invalid pairing page\n", "text/plain")
+            elif self._require_https_operator():
+                route = t3_panel.pairing_route(self.state)
+                self._send(HTTPStatus.OK, t3_panel.render_devices(self.state, _PAGE_STYLE, route), "text/html")
             return
         if path == "/agent-tools":
             try:
@@ -2259,7 +2277,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         storage_paths = {"/actions/storage-scan", storage_cleanup.ACTION}
         publishing_read_paths = {publishing_releases.ACTION, publishing_releases.ITCH_CHANNELS_ACTION,
                                  "/actions/publishing/steam-catalog"}
-        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths | {publishing_import.ACTION} | publishing_read_paths:
+        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths | {publishing_import.ACTION, t3_panel.PAIRING_ACTION} | publishing_read_paths:
             self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
             return
         if parsed.query:
@@ -2268,20 +2286,22 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if not self._feature_available(path):
             self._send(HTTPStatus.NOT_FOUND, "Feature is not installed on this machine\n", "text/plain")
             return
-        if path == "/actions/headscale":
-            if not self._headscale_authorized():
+        if path in {"/actions/headscale", t3_panel.PAIRING_ACTION}:
+            if not self._require_https_operator():
                 return
             if (self.headers.get_all("Content-Type") != ["application/x-www-form-urlencoded"]
                     or self.headers.get_all("Transfer-Encoding") is not None
                     or len(self.headers.get_all("Content-Length") or []) != 1):
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid Headscale form\n", "text/plain")
+                self._send(HTTPStatus.BAD_REQUEST, "Invalid request form\n", "text/plain")
                 return
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = -1
         request_limit = _MAX_REQUEST_BYTES
-        if path in publishing_paths:
+        if path == t3_panel.PAIRING_ACTION:
+            request_limit = t3_panel.PAIRING_MAX_BYTES
+        elif path in publishing_paths:
             # Percent encoding can triple a 64 KiB draft before transport.
             request_limit = 256 * 1024
         elif path in {"/actions/agent-task/save", "/actions/data/review", VERIFY_ACTION, COMPARE_ACTION}:
@@ -2292,7 +2312,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         field_limit = {"/actions/shares/review": 72, "/actions/agent-task/save": 48,
                        "/actions/publishing/project": len(PUBLISHING_FIELDS["project"]) + 1,
-                       publishing_import.ACTION: len(publishing_import.FIELDS) + 1}.get(path, 18)
+                       publishing_import.ACTION: len(publishing_import.FIELDS) + 1,
+                       t3_panel.PAIRING_ACTION: 3}.get(path, 18)
         try:
             values = urllib.parse.parse_qs(
                 self.rfile.read(length).decode("utf-8", errors="strict"),
@@ -2306,6 +2327,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             values["csrf"][0].encode("utf-8"), self.state.csrf_token.encode("utf-8"),
         ):
             self._send(HTTPStatus.FORBIDDEN, "Invalid request\n", "text/plain")
+            return
+        if path == t3_panel.PAIRING_ACTION:
+            self._handle_t3_pairing(values)
             return
         if path == "/actions/headscale":
             if any(len(entries) != 1 for entries in values.values()):
@@ -2396,6 +2420,37 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if path in publishing_paths:
             self._handle_publishing_action(path, values)
             return
+
+    def _handle_t3_pairing(self, values: dict[str, list[str]]) -> None:
+        if (set(values) != {"csrf", "nonce", "device"} or any(len(items) != 1 for items in values.values())
+                or values["device"][0] not in {"browser", "other"}):
+            self._send(HTTPStatus.BAD_REQUEST, "Invalid T3 device pairing request\n", "text/plain")
+            return
+        pairing = self.state.t3_pairing
+        if not pairing.consume_nonce(values["nonce"][0]):
+            self._send(HTTPStatus.FORBIDDEN, "Pairing form expired. Return to T3 Code devices to try again.\n", "text/plain")
+            return
+        try:
+            route = t3_panel.pairing_route(self.state)
+        except status_model.StatusBusy:
+            route = None
+        if route is None:
+            self._send(HTTPStatus.SERVICE_UNAVAILABLE, t3_panel.render_devices(self.state, _PAGE_STYLE, None), "text/html")
+            return
+        if not pairing.allow_request("panel"):
+            body = t3_panel.render_devices(self.state, _PAGE_STYLE, route, error="Too many pairing requests. Try again in a minute.")
+            self._send(HTTPStatus.TOO_MANY_REQUESTS, body, "text/html", headers={"Retry-After": "60"})
+            return
+        try:
+            result = pairing.issue("t3code", route["url"])
+        except (PairingError, ValueError, RecursionError):
+            body = t3_panel.render_devices(self.state, _PAGE_STYLE, route,
+                error="Could not create a pairing link. Check T3 service diagnostics and try again.")
+            self._send(HTTPStatus.BAD_GATEWAY, body, "text/html")
+            return
+        device = values["device"][0]
+        body = t3_panel.render_devices(self.state, _PAGE_STYLE, route, pairing=result, device=device)
+        self._send(HTTPStatus.OK, body, "text/html")
 
     def _handle_runner_registration(self, query: str) -> None:
         if not self._feature_available(RUNNER_REGISTRATION_ENDPOINT):

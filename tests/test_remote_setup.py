@@ -543,7 +543,8 @@ class TestRemoteSetupArgsFile(unittest.TestCase):
         from common import t3code_steps
 
         config = SetupConfig(host="localhost", username="agent", system_type="agent_vm",
-                             machine_type="vm", t3code_ready=True, install_codex=True)
+                             machine_type="vm", t3code_ready=True, install_codex=True,
+                             device_pairing_providers=["t3code"])
         args = SimpleNamespace(dry_run=False)
         package_step = MagicMock()
         self.assertIn("t3code", config.device_pairing_providers)

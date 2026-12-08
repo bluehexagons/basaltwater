@@ -1,11 +1,14 @@
-# Protected device pairing
+# T3 Code device pairing
 
-Basaltwater can run a small, password-protected enrollment portal for services
-that use provider-native device sessions. T3 Code is the first supported
-provider. The portal lets a new browser or app obtain its own short-lived,
-one-time pairing link without an operator being present in an SSH terminal.
+On the HTTPS Basaltwater web panel, open **T3 Code → Pair a device** on the
+dashboard or under **Agents → T3 Code**. Sign in with the panel password.
+Choose **Pair this browser** to open and enroll the browser, or **Pair another
+device** to copy a one-time link into the T3 Code desktop or mobile app.
+The app or browser must be able to reach and trust the managed T3 HTTPS route.
+T3 issues and manages each resulting session. See [web panel setup](web-panel-setup.md#install-and-sign-in).
 
-This is deliberately separate from the service being paired:
+For a low-memory host without the main panel, setup can install an optional
+standalone enrollment portal with its own password. The standalone flow is:
 
 ```text
 browser or app
@@ -28,6 +31,8 @@ use the native `t3 pair` and `t3 connect link` flows in the
 [CachyOS web-service guide](../workstations/cachyos.md#t3-code-web-service-host-locally-or-on-a-trusted-lan).
 
 ## Configure it
+
+The following steps apply to the optional standalone portal.
 
 Prepare an Nginx-compatible password file on the controller. This example
 prompts without echo and uses the controller's OpenSSL command to create a
@@ -130,9 +135,10 @@ the environment when T3 reports that `access:write` is unavailable.
 
 ## T3 Connect management
 
-The authenticated `/devices` page hands off to **Open T3 Code** on the primary
-T3 origin. Opening this link reuses native authentication; it does not issue a
-pairing credential. If the browser needs enrollment, use **Pair this browser**.
+The main panel's **T3 Code devices** page and the standalone portal's
+`/devices` page both link to **Open T3 Code** on the primary T3 origin. That
+link reuses the browser's native T3 session. Use **Pair this browser** to
+enroll a new browser.
 
 T3 owns account linking, relay preferences, and Connect device approval.
 Starting with T3 0.1.11, creating the Connect link and configuring its relay
@@ -228,16 +234,16 @@ error; unchanged files do not suppress the pending restart. Nginx validation or
 reload failures restore the previous site and credentials so the next setup
 attempt validates and reloads the requested configuration again.
 
-To remove enrollment from a saved host:
+To remove the standalone portal from a saved host:
 
 ```bash
 basaltw patch 192.168.0.41 agent --no-device-pairing
 ```
 
-This disables and removes the broker service, Nginx site, pairing-port firewall
-rule, provider definition, and target Basic Auth file. It does not revoke T3
-sessions that devices already obtained. Inspect or revoke those with T3's
-native access commands:
+This removes the standalone broker service, Nginx site, pairing-port firewall
+rule, provider definition, and portal password file. Use the main HTTPS panel
+or SSH for further enrollment. T3's native access commands inspect or revoke
+existing sessions:
 
 ```bash
 npx t3@latest auth pairing list

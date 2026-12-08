@@ -63,7 +63,8 @@ package. The owning controller collects approved changes with
 `basaltw agent software sync HOST --watch`.
 [Software requests and examples](../agents/privilege-approvals.md#request-software-for-a-debian-agent)
 
-Missing account and pairing passwords are requested securely from a terminal.
+Setup prompts securely for missing account passwords and for credentials when
+the standalone pairing portal is selected.
 `server_lite` omits the standard firewall and generic CLI bundle, so use it
 only when that lighter profile is intentional.
 
@@ -76,7 +77,9 @@ Playwright runtime, MCP registration, and browser security model.
 
 For a headless T3 Code VM without selecting a broader profile, use
 `--t3code-ready`. It adds GitHub CLI, read-write Git, the T3 web
-service, and protected pairing. Credentials remain opt-in through the normal
+service, and native pairing commands. When the HTTPS web panel is configured
+for the coding account, its **T3 Code** card offers browser and app pairing.
+Provider credentials remain opt-in through the normal
 `--git-auth` and `--agent-auth` options.
 When setup selects GitHub CLI alongside the T3 web service, it upgrades apt
 packages below T3's supported GitHub CLI version. See
@@ -99,8 +102,8 @@ basaltw setup agent_code_vm 10.0.0.11 agentuser \
 ```
 
 The profile supplies T3 Code, RDP, read-write Git, active GitHub auth,
-target-owned Codex subscription login, and T3 pairing. Access sources are deliberately explicit; the
-example uses `--lan-access`, while a narrower deployment can use
+and target-owned Codex subscription login when Codex is selected. The example
+uses `--lan-access`, while a narrower deployment can use
 `--access-source` or the service-specific source flags. Passwords omitted from
 the command are requested with hidden prompts;
 an empty pairing password reuses the target account password. Use
@@ -124,7 +127,7 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 
 | Flag | Description |
 |------|-------------|
-| `--t3code-ready` | Add GitHub CLI, read-write Git, T3 web service, and protected pairing; requires explicit provider selection |
+| `--t3code-ready` | Add GitHub CLI, read-write Git, and the T3 web service. Requires explicit provider selection. |
 | `--nopasswd` / `--no-nopasswd` | Retain or remove unrestricted passwordless sudo for the VM setup identity; capability opt-in |
 | `--privilege-broker` / `--no-privilege-broker` | Re-enable or disable the web panel's default approval engine; see [Privilege approvals](../agents/privilege-approvals.md) |
 | `--approval-panel [PORT]` / `--no-approval-panel` | Enable or remove a separately authenticated standalone HTTPS panel at the managed host (port 9444 by default); main-panel approvals remain available when only this listener is removed |
@@ -143,11 +146,11 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 | `--no-web-interface-source` | Clear profile-provided web-interface source ranges |
 | `--web-port PORT` | Manage an additional TCP web port through guest UFW; repeatable and source-restricted when generic sources are set |
 | `--no-default-web-ports` | Disable the agent-VM defaults of TCP 80, 443, 8080, and 8081, already omitted by `agent_vm_lite` |
-| `--device-pairing PROVIDER` | Install the protected browser enrollment portal for a provider; repeatable, currently `t3code`; unavailable for `agent_cachyos`, which uses native T3 pairing |
+| `--device-pairing PROVIDER` | Install the optional standalone enrollment portal, currently for `t3code`. Use the HTTPS web panel for integrated pairing. CachyOS uses native T3 pairing. |
 | `--device-pairing-port PORT` | Pairing portal port; default `3774` and must differ from the web-interface port |
 | `--device-pairing-auth-file PATH` | Controller-local Nginx htpasswd file for the portal; transient and not saved |
 | `--device-pairing-password PASS` | Controller-local portal password; hashed locally, transient, and not saved; the portal username defaults to the setup username. A command-line value may appear in shell history and process arguments; prefer a hidden prompt or password file. |
-| `--no-device-pairing` | Remove the pairing broker, Nginx site, firewall rule, and installed portal password file from a saved host |
+| `--no-device-pairing` | Remove the standalone portal, its ingress, and its password file. The HTTPS panel can still enroll devices. |
 | `--browser-automation PROVIDER` | Install and register explicit agent browser automation; currently `playwright`, with selected Codex and/or OpenCode required |
 | `--no-browser-automation` | Disable profile-provided browser automation |
 | `--refresh-packages` | Force the APT update/upgrade and versioned runtime checks that normal reruns skip when their completion state is already present |

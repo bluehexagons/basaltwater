@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from common.service_tools import web_panel_service as panel
+from common.service_tools.web_panel_t3 import PAIRING_ACTION, PAIRING_PAGE
 from lib import setup_release_notice
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.validation import validate_filesystem_path, validate_network_port
@@ -178,6 +179,9 @@ def development_handler(state: panel.WebPanelState, settings: dict, generation: 
             self.headers["X-Basaltwater-User"] = state.manifest["username"]
             return True
 
+        def _trusted_panel_proxy(self) -> bool:
+            return urlsplit(self.path).path in {PAIRING_PAGE, PAIRING_ACTION} or super()._trusted_panel_proxy()
+
         def _send(self, status, body, content_type, *, headers=None) -> None:
             if content_type == "text/html":
                 body = development_html(body, settings, generation, state.csrf_token)
@@ -292,6 +296,9 @@ def worker(directory: Path, descriptor: int) -> int:
         }, agent_home=str(home), audit_snapshot_path=str(home / "audit.json"),
             notification_log_path=str(home / "notifications.json"), ingest_token_path=str(home / "ingest-token"))
         scenario = Scenario(state, settings["scenario"], stack)
+        stack.enter_context(patch.object(state.t3_pairing, "issue", side_effect=lambda _, base: (
+            base.rstrip("/") + "/pair#token=development-only", "in five minutes",
+        )))
         if settings["scenario"] not in {"minimal", "empty", "proxmox"}:
             state.manifest["services"] = [{"label": "Synthetic project", "url": settings["url"] + "/__dev__/project",
                                             "description": "Disposable local destination"}]

@@ -71,10 +71,10 @@ desktop and managed web data remain separate and are never deleted or merged.
 See [CachyOS desktop setup](../workstations/cachyos.md#t3-code-desktop). The Debian server
 path installs Node and T3 Code's upstream per-user background service; see
 [t3-code.md](../agents/t3-code.md) for updates, LAN access, pairing, client choices, and
-the loopback/HTTPS boundary. The optional
-`--device-pairing t3code` portal lets a new device request its own one-time
-link through Nginx Basic Auth. Setup publishes the portal through the managed
-HTTPS gateway by default; see [device-pairing.md](../services/device-pairing.md).
+the loopback/HTTPS boundary. With the HTTPS web panel, use **T3 Code → Pair a
+device** to create a one-time link. The optional `--device-pairing t3code`
+portal provides a lightweight enrollment page on hosts without the main panel.
+See [device pairing](../services/device-pairing.md).
 
 For a managed VM/server with a LAN T3 Code service, obtain its one-time
 administrative pairing URL from the control system with

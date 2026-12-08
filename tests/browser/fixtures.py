@@ -100,7 +100,7 @@ class SyntheticHeadscaleBroker:
 class SyntheticHeadscaleHandler(panel.WebPanelHandler):
     """Test-only admission simulation; never qualifies production AF_UNIX peers."""
 
-    def _headscale_authorized(self) -> bool:
+    def _require_https_operator(self) -> bool:
         if (self.headers.get_all("X-Basaltwater-User") == [self.state.manifest["username"]]
                 and self.headers.get_all("X-Forwarded-Proto") == ["https"]):
             return True

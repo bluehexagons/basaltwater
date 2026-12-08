@@ -35,6 +35,21 @@ NONCE_TTL_SECONDS = 10 * 60
 RATE_WINDOW_SECONDS = 60
 RATE_LIMIT = 5
 MAX_RATE_SOURCES = 1024
+T3_CONNECT_GUIDANCE = (
+    '<p>In the desktop app, open <strong>Settings → Sharing &amp; access</strong>. '
+    'On a headless server with T3 0.1.15 or later, run '
+    '<code>t3 connect --for you@example.com</code> as the service account with your verified T3 account email. '
+    'On a signed-in device, open <strong>T3 Connect</strong> from the account menu and match the '
+    'verification code before approving the server.</p>'
+    '<p>Run <code>t3 connect request status</code> to check approval, '
+    '<code>t3 connect request cancel</code> to withdraw a pending request, '
+    'or <code>t3 connect status</code> to check relay access.</p>'
+    '<details><summary>Sign in from the host or disable Connect</summary>'
+    '<p>Use the T3 terminal or SSH. Wait for active turns before restarting the service.</p>'
+    '<pre><code>t3 connect link --headless\nt3 service restart</code></pre>'
+    '<p>To disable Connect, run <code>t3 connect unlink</code>, '
+    'then <code>t3 service restart</code>.</p></details>'
+)
 _HOSTNAME_RE = re.compile(
     r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*"
     r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
@@ -440,18 +455,7 @@ class PairingRequestHandler(BaseHTTPRequestHandler):
             '<div class="card-heading"><h2 id="t3-connect-heading">T3 Connect</h2>'
             '<p>Use T3 Code for account linking, remote access and device approval.</p></div>'
             + destination
-            + '<p>In the desktop app, open <strong>Settings → Sharing &amp; access</strong>. '
-            'On a headless server with T3 0.1.15 or later, run '
-            '<code>t3 connect --for you@example.com</code> as the service account with your verified T3 account email. '
-            'On a signed-in device, open <strong>T3 Connect</strong> from the account menu and match the '
-            'verification code before approving the server.</p>'
-            '<p>Check approval with <code>t3 connect request status</code> '
-            'and relay access with <code>t3 connect status</code>.</p>'
-            '<details><summary>Sign in from the host</summary>'
-            '<p>Use the T3 terminal or SSH. Wait for active turns before restarting the service.</p>'
-            '<pre><code>t3 connect link --headless\nt3 service restart</code></pre>'
-            '</details><p class="muted">To disable Connect, run <code>t3 connect unlink</code>, '
-            'then <code>t3 service restart</code>.</p></section>'
+            + T3_CONNECT_GUIDANCE + '</section>'
         )
 
     def do_GET(self) -> None:

@@ -348,6 +348,7 @@ def export_assets(assets: Path) -> None:
             # Static review specimens have no status server to poll.
             document = document.replace(refresh_ui.SCRIPT_TAG, "")
             document = document.replace('href="/favicon.svg"', 'href="favicon.svg"')
+            document = document.replace(f'href="{t3.PAIRING_PAGE}"', 'href="../services/device-pairing.md"')
             for route, filename in (("/", "panel.html"), ("/agents", "agents.html"),
                                     ("/maintenance-agent", "maintenance-agent.html"), ("/agent-inbox", "agent-inbox.html"),
                                     ("/agent-tools", "tools.html"), ("/admin", "admin.html"),

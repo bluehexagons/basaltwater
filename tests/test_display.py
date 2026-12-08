@@ -244,7 +244,7 @@ class TestRdpDisplay(unittest.TestCase):
             rendered,
         )
         self.assertIn(
-            "T3 Code device pairing: https://192.168.0.41:8445/ — protected device enrollment",
+            "Standalone T3 Code pairing: https://192.168.0.41:8445/ — protected device enrollment",
             rendered,
         )
         self.assertIn("SSH: ssh agent@192.168.0.41 — shell access", rendered)
@@ -259,6 +259,18 @@ class TestRdpDisplay(unittest.TestCase):
         self.assertIn("Antistatic DB: http://192.168.0.41:8081/", rendered)
         self.assertIn("RDP: 192.168.0.41:3389", rendered)
         self.assertIn("Samba/SMB: //192.168.0.41", rendered)
+
+    def test_access_summary_links_to_t3_pairing_on_the_main_https_panel(self) -> None:
+        config = SetupConfig(
+            host="agent-vm", username="agent", system_type="server_dev",
+            agent_tools=["codex"], web_interfaces=["t3code"],
+            web_panel_port=9443, enable_ssl=True, disable_device_pairing=True,
+        )
+        with redirect_stdout(io.StringIO()) as output:
+            print_service_access_summary(config)
+        rendered = output.getvalue()
+        self.assertIn("T3 Code pairing: https://agent-vm:9443/t3/devices — use the web panel login", rendered)
+        self.assertNotIn("Standalone T3 Code pairing", rendered)
 
     def test_access_summary_uses_gogs_tls_port(self) -> None:
         config = SetupConfig(

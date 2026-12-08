@@ -19,7 +19,7 @@ Use either the focused profile:
 ```bash
 basaltw setup server_dev vm.example agent \
   --t3code-ready --codex \
-  --device-pairing-auth-file /run/secrets/t3-pairing.htpasswd \
+  --web-panel --ssl --web-panel-password \
   --access-source 192.168.1.0/24
 ```
 
@@ -30,18 +30,20 @@ basaltw setup server_dev vm.example agent \
   --agent-tool gh \
   --codex \
   --web-interface t3code \
-  --device-pairing t3code \
-  --device-pairing-auth-file /run/secrets/t3-pairing.htpasswd \
+  --web-panel --ssl --web-panel-password \
   --git-access read-write \
   --access-source 192.168.1.0/24
 ```
 
-Prepare the first [pairing portal credential](../services/device-pairing.md#configure-it)
-before setup, or use `--interactive` to enter it privately. Reruns can reuse
-the credential installed on the target.
+Open the HTTPS web panel printed by setup and sign in as the setup user.
+On the dashboard's **T3 Code** card, choose **Pair a device**. Use **Pair this
+browser** to open and enroll the browser, or **Pair another device** to copy
+a one-time link into a desktop or mobile app. The same actions are available
+under **Agents → T3 Code**. See [device pairing](../services/device-pairing.md).
 
-The usual client is the separately installed T3 Code desktop or mobile app.
-Generate a one-time URL from the control system:
+On a host without the main panel, enroll using the optional lightweight
+[standalone portal](../services/device-pairing.md#configure-it) or generate a
+one-time URL from the control system:
 
 ```bash
 basaltw agent web pair vm.example agent

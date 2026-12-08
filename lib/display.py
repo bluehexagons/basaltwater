@@ -110,6 +110,7 @@ def print_service_access_summary(
 
         lines.append(("Privilege approvals", privilege_broker_origin(config) + "/", "separate approval password"))
 
+    panel_url = None
     if config.web_panel_port is not None:
         from common.web_panel_steps import web_panel_url
 
@@ -157,18 +158,20 @@ def print_service_access_summary(
                 lines.append((label, web_url, "web interface"))
 
         if "t3code" in config.web_interfaces:
+            if config.t3_panel_pairing and panel_url:
+                lines.append(("T3 Code pairing", panel_url + "t3/devices", "use the web panel login"))
             if (
                 config.device_pairing_providers
                 and access_details.get("t3code-pairing")
             ):
                 lines.append(
                     (
-                        "T3 Code device pairing",
+                        "Standalone T3 Code pairing",
                         access_details["t3code-pairing"],
                         "protected device enrollment",
                     )
                 )
-            elif not config.device_pairing_providers:
+            elif not config.device_pairing_providers and not config.t3_panel_pairing:
                 lines.append(
                     (
                         "T3 Code pairing",
@@ -295,7 +298,7 @@ def print_service_access_summary(
         "Antistatic lobby",
         "Antistatic DB",
         "T3 Code",
-        "T3 Code device pairing",
+        "Standalone T3 Code pairing",
         "T3 Code pairing",
         "Syncthing admin",
     }

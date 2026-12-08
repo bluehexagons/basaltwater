@@ -4,20 +4,26 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from html import escape
+import os
 import time
 from typing import Any
 from urllib.parse import urlsplit
 
+from common.service_tools.device_pairing_service import PairingState, T3_CONNECT_GUIDANCE
+from common.service_tools.web_panel_agent_hub import agent_document
 from common.service_tools.web_panel_diagnostics import _bounded_command
 from common.service_tools.web_panel_status import Reading, StatusBusy, StatusCache
 from common.service_tools.web_panel_templates import render_heading
 from lib.t3code_runtime import read_t3_running_version
-from lib.validation import validate_network_ip, validate_no_control_characters
+from lib.validation import validate_filesystem_path, validate_network_ip, validate_no_control_characters
 from lib.validators import validate_host
 
 
 _UNIT = "t3code.service"
 _HEALTH_CACHE_SECONDS = 30
+PAIRING_PAGE = "/t3/devices"
+PAIRING_ACTION = "/actions/t3/pair"
+PAIRING_MAX_BYTES = 1024
 
 
 def _workspace_route(services: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -55,6 +61,86 @@ def workspace_url(state: Any) -> str | None:
         return None
     route = _workspace_route(state.web_services().value or [])
     return route["url"] if route else None
+
+
+def _fresh_workspace_route(web: Reading) -> dict[str, Any] | None:
+    if web.failed or web.observed_at is None or not 0 <= time.time() - web.observed_at <= 180:
+        return None
+    return _workspace_route(web.value or [])
+
+
+def pairing_route(state: Any) -> dict[str, Any] | None:
+    route = _fresh_workspace_route(state.web_services())
+    return route if route and route.get("status") == "ready" and route.get("upstream") else None
+
+
+def panel_pairing_state(home: str) -> PairingState:
+    """Use the helper installed with T3 Code under the panel's own account."""
+    command = os.path.join(home, ".local", "bin", "t3code-pair")
+    validate_filesystem_path(command)
+    return PairingState({"t3code": {
+        "command": [command, "--json"],
+        "base_url_flag": "--base-url",
+        "url_field": "pairUrl",
+        "expires_field": "expiresAt",
+    }})
+
+
+def render_devices(
+    state: Any, style: str, route: dict[str, Any] | None, *,
+    error: str = "", pairing: tuple[str, str] | None = None, device: str = "",
+) -> str:
+    if pairing is not None:
+        url, expires = (escape(value, quote=True) for value in pairing)
+        if device == "browser":
+            action = (f'<a class="refresh-link" href="{url}" rel="noreferrer">'
+                      'Open and pair T3 Code ↗</a>')
+        else:
+            action = ('<p>Copy this link into the T3 Code app on the device you want to pair.</p>'
+                      '<label for="t3-pairing-link">One-time pairing link</label>'
+                      f'<textarea id="t3-pairing-link" rows="3" readonly>{url}</textarea>')
+        content = ('<section class="card agent-panel" aria-labelledby="t3-link-heading">'
+                   '<h2 id="t3-link-heading">Pairing link ready</h2>' + action +
+                   f'<p class="agent-help">Expires {expires}. Use once to grant access to this environment.</p>'
+                   f'<a class="refresh-link" href="{PAIRING_PAGE}">Back to device pairing</a></section>')
+    else:
+        notice = f'<p class="empty" role="alert">{escape(error)}</p>' if error else ""
+        if route is None:
+            action = ('<p>The managed T3 HTTPS route is unavailable. '
+                      'Check the T3 service and gateway, then reload this page.</p>')
+        else:
+            csrf = escape(state.csrf_token, quote=True)
+            nonce = escape(state.t3_pairing.new_nonce(), quote=True)
+            scope = ('<p class="agent-help">This route is reachable from the host only.</p>'
+                     if route.get("access_scope") == "host" else "")
+            action = (scope + f'<form method="post" action="{PAIRING_ACTION}">'
+                      f'<input type="hidden" name="csrf" value="{csrf}">'
+                      f'<input type="hidden" name="nonce" value="{nonce}">'
+                      '<div class="t3-pairing-actions">'
+                      '<button type="submit" name="device" value="browser">Pair this browser</button>'
+                      '<button type="submit" name="device" value="other">Pair another device</button>'
+                      '</div></form>')
+        content = ('<section class="card agent-panel" aria-labelledby="t3-pair-heading">'
+                   '<h2 id="t3-pair-heading">Pair a device</h2>' + notice + action + '</section>')
+    destination = (
+        f'<p><a class="refresh-link" href="{escape(route["url"], quote=True)}" '
+        'target="_blank" rel="noopener noreferrer">Open T3 Code ↗</a></p>' if route else ""
+    )
+    content += ('<section class="card agent-panel" aria-labelledby="t3-connect-heading">'
+                '<h2 id="t3-connect-heading">T3 Connect</h2>' + destination +
+                T3_CONNECT_GUIDANCE + '</section>')
+    return agent_document(
+        state, style + """
+.t3-pairing-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.t3-pairing-actions button { min-height:44px; max-width:100%; padding:8px 14px; font:inherit;
+  color:var(--accent); background:var(--panel); border:1px solid var(--accent); border-radius:8px; }
+.t3-pairing-actions button:first-child { color:var(--panel); background:var(--accent); }
+#t3-pairing-link { display:block; width:100%; max-width:42rem; margin:6px 0;
+  padding:8px; font:inherit; color:var(--text); background:var(--panel);
+  border:1px solid var(--line); border-radius:8px; }
+""", title="T3 Code devices", current="t3", content=content,
+        description="Create a one-time link to enroll a browser or app.",
+    )
 
 
 def _running_version(upstream: str | None) -> str | None:
@@ -97,13 +183,9 @@ def _checked_at(label: str, observed_at: float | None) -> str:
             f'{observed:%Y-%m-%d %H:%M UTC}</time></span>')
 
 
-def render_dashboard(cache: StatusCache, web: Reading) -> str:
+def render_dashboard(cache: StatusCache, web: Reading, *, pairing_available: bool = False) -> str:
     """Render a page-load snapshot using the dashboard's shared gateway discovery."""
-    now = time.time()
-    route = (
-        _workspace_route(web.value or [])
-        if not web.failed and web.observed_at is not None and 0 <= now - web.observed_at <= 180 else None
-    )
+    route = _fresh_workspace_route(web)
     upstream = route.get("upstream") if route else None
     try:
         health = cache.read("t3-dashboard", _HEALTH_CACHE_SECONDS, lambda: _collect_health(upstream))
@@ -135,10 +217,11 @@ def render_dashboard(cache: StatusCache, web: Reading) -> str:
         f'<a class="refresh-link" href="{escape(route["url"], quote=True)}" '
         'target="_blank" rel="noopener noreferrer">Open T3 Code ↗</a>' if route else ""
     )
-    help_action = (
-        '<a class="refresh-link" href="/agents?view=t3">T3 access help</a>'
-        if route_tone != "ready" else ""
-    )
+    help_action = ""
+    if pairing_available:
+        help_action = f'<a class="refresh-link" href="{PAIRING_PAGE}">Pair a device</a>'
+    elif route_tone != "ready":
+        help_action = '<a class="refresh-link" href="/agents?view=t3">T3 access help</a>'
     observed = _checked_at("Last service check", health.observed_at) + _checked_at("Last route check", web.observed_at)
     return f'''<section aria-labelledby="t3-health-heading">
 <div class="section-heading">{render_heading("T3 Code", "service-status", heading_id="t3-health-heading")}</div>
@@ -161,10 +244,13 @@ def render_workspace(state: Any) -> str:
               'target="_blank" rel="noopener noreferrer">Open T3 Code ↗</a>' if url else
               '<p class="empty">The T3 HTTPS address is unavailable. Check the gateway routes on the host '
               'or open your existing T3 Connect connection.</p>')
+    pairing = (f'<a class="refresh-link" href="{PAIRING_PAGE}">Pair a device</a>'
+               if state.credential_transport_available() else
+               '<p class="agent-help">Open the panel over HTTPS to pair a device.</p>')
     return ('<section class="agent-panel t3-workspace" aria-labelledby="t3-workspace-heading">'
             '<h2 id="t3-workspace-heading">Coding workspace</h2>'
             '<p>Use T3 Code for coding conversations, provider selection, goals, worktrees, '
-            'schedules, pull requests and browser preview.</p>' + action +
+            'schedules, pull requests and browser preview.</p>' + action + pairing +
             '<p class="agent-help">Manage T3 updates in its environment settings. '
             'Sign in or pair through T3 when requested.</p>'
             '<p class="agent-help">Independent tasks retain Basaltwater’s run limits, '

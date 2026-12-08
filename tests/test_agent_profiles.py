@@ -153,8 +153,9 @@ class TestAgentProfiles(unittest.TestCase):
         remote_parser = create_setup_argument_parser("remote", for_remote=True)
         for t3_flags, pairing in (
             ([], False),
-            (["--web-interface", "t3code"], True),
-            (["--web-interface", "t3code", "--web-interface-source", "192.168.1.42/32"], True),
+            (["--web-interface", "t3code"], False),
+            (["--web-interface", "t3code", "--device-pairing", "t3code"], True),
+            (["--web-interface", "t3code", "--web-interface-source", "192.168.1.42/32"], False),
             (["--web-interface", "t3code", "--no-device-pairing"], False),
         ):
             with self.subTest(t3_flags=t3_flags):
@@ -202,20 +203,20 @@ class TestAgentProfiles(unittest.TestCase):
         previous = config.to_dict()
         previous["device_pairing_providers"] = None
         restored = SetupConfig.from_dict(config.host, config.system_type, previous)
-        self.assertTrue(restored.disable_device_pairing)
+        self.assertIsNone(restored.device_pairing_providers)
         self.assertFalse(restored.publish_t3_https)
-        self.assertIn("--no-device-pairing", restored.to_setup_command())
+        self.assertNotIn("--device-pairing t3code", restored.to_setup_command())
 
-    def test_lite_vm_setup_prompts_for_default_portal_credentials_only_with_t3(self) -> None:
+    def test_lite_vm_setup_prompts_for_portal_credentials_only_on_opt_in(self) -> None:
         from lib.interactive_setup import prompt_for_missing_passwords
 
-        for interfaces, disable_pairing, expected in (
+        for providers, disable_pairing, expected in (
             (None, False, None), (["t3code"], False, "fixture-password"),
-            (["t3code"], True, None),
+            (None, True, None),
         ):
-            with self.subTest(interfaces=interfaces, disable_pairing=disable_pairing):
+            with self.subTest(providers=providers, disable_pairing=disable_pairing):
                 args = _setup_args(
-                    web_interfaces=interfaces, disable_device_pairing=disable_pairing,
+                    web_interfaces=["t3code"], device_pairing_providers=providers, disable_device_pairing=disable_pairing,
                     device_pairing_auth_password=None,
                 )
                 with (
@@ -227,7 +228,7 @@ class TestAgentProfiles(unittest.TestCase):
                     prompt_for_missing_passwords(args, "agent_vm_lite")
                 self.assertEqual(args.device_pairing_auth_password, expected)
 
-    def test_lite_vm_patch_enables_the_portal_with_a_new_t3_install(self) -> None:
+    def test_lite_vm_patch_adds_t3_without_enabling_the_portal(self) -> None:
         import basaltwater
 
         cached = SetupConfig.from_args(_setup_args(), "agent_vm_lite")
@@ -242,7 +243,7 @@ class TestAgentProfiles(unittest.TestCase):
             self.assertEqual(basaltwater.run_patch_command(args), 0)
         updated = apply.call_args.args[0]
         self.assertEqual(updated.selected_agent_tools(), ["codex"])
-        self.assertEqual(updated.device_pairing_providers, ["t3code"])
+        self.assertIsNone(updated.device_pairing_providers)
 
     def test_lite_vm_patch_disables_a_saved_t3_service_and_portal(self) -> None:
         import basaltwater
@@ -250,7 +251,7 @@ class TestAgentProfiles(unittest.TestCase):
         cached = SetupConfig.from_args(_setup_args(
             web_interfaces=["t3code"], web_interface_host="0.0.0.0",
             web_interface_sources=["192.168.1.42/32"], web_interface_port=7381,
-            device_pairing_port=7382,
+            device_pairing_providers=["t3code"], device_pairing_port=7382,
         ), "agent_vm_lite")
         validate_web_interface_settings(cached)
         parser, _, _ = basaltwater.create_basaltwater_parser()
@@ -343,7 +344,7 @@ class TestAgentProfiles(unittest.TestCase):
         self.assertIsNone(config.web_interface_sources)
         self.assertIsNone(config.rdp_allowed_sources)
         self.assertEqual(config.web_interface_host, "127.0.0.1")
-        self.assertEqual(config.device_pairing_providers, ["t3code"])
+        self.assertIsNone(config.device_pairing_providers)
 
         step_names = [name for name, _step in get_steps_for_system_type(config)]
         self.assertNotIn("Installing workstation editor", step_names)
@@ -462,10 +463,38 @@ class TestAgentProfiles(unittest.TestCase):
 
         self.assertEqual(config.selected_agent_tools(), ["gh", "codex"])
         self.assertEqual(config.web_interfaces, ["t3code"])
-        self.assertEqual(config.device_pairing_providers, ["t3code"])
+        self.assertIsNone(config.device_pairing_providers)
         self.assertEqual(config.git_access, "read-write")
         self.assertTrue(config.install_node)
         self.assertIn("--t3code-ready", config.to_remote_args())
+
+    def test_t3code_ready_accepts_existing_portal_credential_option_as_opt_in(self) -> None:
+        config = SetupConfig.from_args(_setup_args(
+            t3code_ready=True, device_pairing_auth_file="/fixture/portal.htpasswd",
+        ), "server_dev")
+        self.assertEqual(config.device_pairing_providers, ["t3code"])
+        self.assertIn("--device-pairing t3code", config.to_setup_command())
+
+    def test_lite_https_panel_publishes_t3_without_standalone_portal(self) -> None:
+        import basaltwater
+
+        parser, _, _ = basaltwater.create_basaltwater_parser()
+        args = parser.parse_args([
+            "setup", "agent_vm_lite", "192.0.2.10", "agent", "--machine", "vm",
+            "--codex", "--web-interface", "t3code", "--ssl", "--web-panel",
+        ])
+        config = SetupConfig.from_args(args, args.system_type)
+        remote_parser = create_setup_argument_parser("remote", for_remote=True)
+        remote_args = remote_parser.parse_args(shlex.split(" ".join(config.to_remote_args())))
+        remote_args.host = config.host
+        target = SetupConfig.from_args(remote_args, remote_args.system_type)
+        for resolved in (config, target):
+            self.assertIsNone(resolved.device_pairing_providers)
+            self.assertTrue(resolved.publish_t3_https)
+            self.assertIn(8443, resolved.effective_web_ports())
+            steps = {name for name, _ in get_steps_for_system_type(resolved)}
+            self.assertIn("Installing T3 Code web interface", steps)
+            self.assertIn("Configuring Basaltwater web panel", steps)
 
     def test_t3code_ready_respects_explicit_agent_and_pairing_opt_outs(self) -> None:
         config = SetupConfig.from_args(

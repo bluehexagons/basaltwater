@@ -132,18 +132,25 @@ and the terminal-worker protocol.
 
 The main dashboard's **T3 Code** card shows the panel account's service state,
 the version reported by the running server, and the managed HTTPS route's
-upstream status. The card dates each reading and links to **T3 service diagnostics**
-and **Open T3 Code**. Use **Refresh dashboard** to see the latest cached
-readings. The version is available when the managed route has a loopback target
-that responds with T3 environment information. The gateway checks its upstream
-with a TCP connection from the host and identifies host-only addresses.
+upstream status. The card dates each reading and links to **T3 service diagnostics**,
+**Open T3 Code**, and **Pair a device** on the HTTPS panel. Use **Refresh dashboard**
+to see the latest cached readings. The version is available when the managed
+route has a loopback target that responds with T3 environment information.
+The gateway uses a TCP connection from the host to check its upstream and
+identifies host-only addresses.
 
 When T3 is selected and installed, open **Agents → T3 Code** or the
 **Coding workspace** card on the Agents dashboard. **Open T3 Code** opens the
 HTTPS route registered as `t3code` by the gateway in a separate tab. The public
 port is allocated by the gateway; the panel does not guess it from its own URL
-or T3's loopback listener. Sign in or pair through T3 as needed. Opening the
-link does not issue credentials, start a task or update the server.
+or T3's loopback listener. **Open T3 Code** reuses that browser's T3 session.
+
+Use **Pair a device** for a browser or app that needs enrollment. Select
+**Pair this browser**, then **Open and pair T3 Code**, to exchange the one-time
+link in your browser. **Pair another device** displays a link to copy into a T3
+Code client. Pairing uses the HTTPS panel's login and works with the standalone
+portal disabled. Use the **T3 Connect** section to continue to native account
+linking, approvals, and remote access. [Device pairing](device-pairing.md)
 
 Use T3 for repository prompts, goals, worktrees, schedules, pull requests and
 browser preview. Manage updates in **Settings → Environments → Update server**.

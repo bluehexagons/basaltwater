@@ -2380,7 +2380,9 @@ def install_t3code_web(config: SetupConfig) -> None:
             "  Protected device enrollment HTTP compatibility: "
             f"port {config.device_pairing_port} ({host}); use the printed HTTPS endpoint"
         )
-    else:
+    if config.t3_panel_pairing:
+        print("  Enroll devices from Agents → T3 Code → Pair a device in the HTTPS Basaltwater panel")
+    elif not config.device_pairing_providers:
         print(
             "  Pairing is required: run 'basaltw agent web pair HOST USER' "
             "from the control system"

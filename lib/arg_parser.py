@@ -1014,8 +1014,8 @@ def add_setup_arguments(
         action="store_true",
         default=False,
         help=(
-            "Enable headless T3 Code with GitHub CLI, read-write Git, and device "
-            "pairing; requires --codex, --claude, or --opencode"
+            "Enable headless T3 Code with GitHub CLI and read-write Git; "
+            "requires --codex, --claude, or --opencode"
         ),
     )
     web_interface_group = parser.add_mutually_exclusive_group()
@@ -1104,7 +1104,7 @@ def add_setup_arguments(
         choices=DEVICE_PAIRING_PROVIDERS,
         metavar="PROVIDER",
         help=(
-            "Install a Basic-Auth-protected browser enrollment portal; repeat "
+            "Install the optional standalone device-pairing portal; repeat "
             "for future providers (currently: t3code)"
         ),
     )

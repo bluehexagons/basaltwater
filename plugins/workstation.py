@@ -71,7 +71,6 @@ PLUGIN = PluginDefinition(
             default_browser="firefox",
             default_agent_tools=("gh",),
             default_web_interfaces=("t3code",),
-            default_device_pairing_providers=("t3code",),
             default_enable_rdp=True,
             default_git_access="read-write",
             default_git_auth_source="active",

@@ -164,9 +164,10 @@ basaltw agent web pair HOST USER
 ```
 
 Use the full returned URL; a bare URL showing a pairing-key form is expected.
-Protected browser enrollment uses the HTTPS pairing endpoint and operator's
-Basic Auth credentials. It automatically issues a one-time browser credential
-and opens T3; `/devices` retains manual pairing and T3 Connect controls.
+In the HTTPS Basaltwater web panel, open **T3 Code → Pair a device** and use
+the panel login to create a one-time link for a browser or app. The optional
+standalone portal opens T3 automatically after its own login, with manual
+enrollment and T3 Connect guidance at `/devices`.
 Use the primary T3 URL afterwards to reuse the native session.
 
 With compatible 0.1.11 hosts and clients, directly paired device sessions

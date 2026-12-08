@@ -2496,13 +2496,6 @@ def run_patch_command(args: argparse.Namespace) -> int:
         if "gh" in requested_tools and new_config.install_gh:
             # An empty list explicitly clears the saved opt-out when reselecting gh.
             new_config.agent_tools_removed = new_config.agent_tools_removed or []
-        if (
-            cached_config.system_type == "agent_vm_lite"
-            and not cached_config.web_interfaces
-            and not cached_config.disable_device_pairing
-            and new_config.device_pairing_providers
-        ):
-            preserve_keys.difference_update({"device_pairing_providers", "disable_device_pairing"})
         merged_config = merge_setup_configs(
             cached_config,
             new_config,

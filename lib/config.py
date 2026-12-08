@@ -992,8 +992,6 @@ class SetupConfig:
             self.web_interfaces = ready_interfaces
             if self.git_access == "none":
                 self.git_access = "read-write"
-            if not self.disable_device_pairing and not self.device_pairing_providers:
-                self.device_pairing_providers = ["t3code"]
 
         from lib.validation import (
             validate_godot_bundle_settings,
@@ -1145,6 +1143,10 @@ class SetupConfig:
         if self.disable_device_pairing:
             pairing_providers = []
             self.device_pairing_port = 3774
+        elif (not pairing_providers and "t3code" in (self.web_interfaces or [])
+              and (self.device_pairing_auth_file is not None or self.device_pairing_auth_password is not None)):
+            # Older setup commands opted into the standalone portal by providing its credential.
+            pairing_providers = ["t3code"]
         for provider in pairing_providers:
             if provider not in DEVICE_PAIRING_PROVIDERS:
                 raise ValueError(f"Unsupported device pairing provider: {provider}")
@@ -1302,9 +1304,15 @@ class SetupConfig:
         )
 
     @property
+    def t3_panel_pairing(self) -> bool:
+        """The HTTPS panel and T3 use the same non-root account for enrollment."""
+        return ("t3code" in (self.web_interfaces or []) and self.username != "root"
+                and self.web_panel_port is not None and self.enable_ssl is True)
+
+    @property
     def publish_t3_https(self) -> bool:
         """Determine whether to add managed HTTPS routes when installing T3."""
-        return self.system_type != "agent_vm_lite" or bool(self.device_pairing_providers)
+        return self.system_type != "agent_vm_lite" or bool(self.device_pairing_providers) or self.t3_panel_pairing
 
     def default_web_interface_host(self) -> str:
         """Keep lite upstreams on loopback unless a bind was explicitly supplied."""
@@ -2349,11 +2357,9 @@ class SetupConfig:
             cmd_parts.append(f"--web-port {port}")
         if not self.default_web_ports:
             cmd_parts.append("--no-default-web-ports")
-        default_pairing_providers = list(system_type_defaults.default_pairing_for(self.web_interfaces))
         if self.disable_device_pairing:
-            if system_type_defaults.default_device_pairing_providers:
-                cmd_parts.append("--no-device-pairing")
-        elif list(self.device_pairing_providers or []) != default_pairing_providers:
+            cmd_parts.append("--no-device-pairing")
+        else:
             for provider in self.device_pairing_providers or []:
                 cmd_parts.append(f"--device-pairing {shlex.quote(provider)}")
         if self.device_pairing_providers and self.device_pairing_port != 3774:
@@ -2863,15 +2869,6 @@ class SetupConfig:
             data['browser_automation'] = system_defaults.default_browser_automation
         if 'enable_rdp' not in data or data.get('enable_rdp') is None:
             data['enable_rdp'] = system_defaults.default_enable_rdp
-        if not data.get('disable_device_pairing') and not data.get(
-            'device_pairing_providers'
-        ):
-            pairing_defaults = system_defaults.default_pairing_for(data.get('web_interfaces'))
-            if system_type == "agent_vm_lite" and pairing_defaults and 'device_pairing_providers' in data:
-                # Earlier lite setups could save T3 with no portal or credential.
-                data['disable_device_pairing'] = True
-            else:
-                data['device_pairing_providers'] = list(pairing_defaults) or None
         if 'git_access' not in data or data.get('git_access') is None:
             data['git_access'] = system_defaults.default_git_access
         if (
@@ -3276,15 +3273,7 @@ class SetupConfig:
             getattr(args, 'disable_device_pairing', False)
         )
         raw_pairing_providers = getattr(args, 'device_pairing_providers', None)
-        device_pairing_providers = (
-            None
-            if disable_device_pairing
-            else (
-                raw_pairing_providers
-                if isinstance(raw_pairing_providers, list) and raw_pairing_providers
-                else list(system_type_definition.default_pairing_for(web_interfaces)) or None
-            )
-        )
+        device_pairing_providers = raw_pairing_providers if isinstance(raw_pairing_providers, list) else None
         
         return cls(
             host=args.host,

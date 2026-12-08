@@ -21,7 +21,7 @@ identity's privileges.
 | Hardened evaluation VM | `agent_vm` with `--harden-user` | Unfamiliar code, unattended work, and disposable evaluation | No escalation path; many agent, browser, network, and credential capabilities are disabled |
 
 `agent_workstation` is the graphical alternative when you need a desktop and
-Firefox but not the T3 Code/RDP/pairing defaults of `agent_code_vm`. See
+Firefox with a smaller default tool set. See
 [Agentic coding security](agent-security.md) for the exact security boundaries
 of each privilege posture.
 
@@ -51,6 +51,7 @@ basaltw setup agent_vm_lite 192.168.1.61/24 agent \
   --memory 2G --cores 2 --storage root 16G \
   --swap-file burst /swapfile 2G \
   --codex --web-interface t3code \
+  --device-pairing t3code \
   --web-interface-source 192.168.1.42/32
 ```
 
@@ -59,16 +60,18 @@ reach the portal and T3 HTTPS endpoints. Run from a terminal to provide the
 portal password and authorize Codex. For unattended setup supply a
 [pairing password file](../services/device-pairing.md#configure-it).
 
-Selecting T3 Code also installs the protected device-pairing portal and its
-HTTPS gateway. Follow the printed pairing HTTPS URL to enroll a browser. For
+This command opts into the lightweight pairing portal and its HTTPS gateway.
+Follow the printed pairing HTTPS URL to enroll a browser. For
 the T3 app, open the portal's `/devices` page and choose **Pair another T3
 Code client**. If setup issues a VM-local certificate, enroll the
-[VM CA on the connecting device](../services/client-ca-trust.md).
+[VM CA on the connecting device](../services/client-ca-trust.md). For the
+full panel on this profile, replace `--device-pairing t3code` with
+`--web-panel --ssl --web-panel-password` and pair from its **T3 Code** card.
 
 For SSH-only operation, omit both `--web-interface t3code` and
 `--web-interface-source` on a fresh VM. On a VM that already runs managed T3,
 rerun setup with `--no-web-interface` to stop T3 and remove its ingress and
-portal while preserving T3 data. Add `--no-device-pairing` to a T3 setup to use the
+portal while preserving T3 data. With neither web panel selected, use the
 loopback service through [the T3 app's SSH connection](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/remote-access.md#desktop-managed-ssh)
 or a manual tunnel. Without an allowed source, the gateway's HTTPS endpoints
 also accept loopback connections only. For a separately hosted HTTPS client, use
@@ -108,8 +111,8 @@ for the supported actions, service allowlists, recovery path, and policy rules.
 
 ## A fully capable coding VM with a linked approval panel
 
-`agent_code_vm` is the complete graphical profile: it includes T3 Code,
-RDP, protected T3 pairing, read-write Git, active GitHub auth, and GitHub CLI.
+`agent_code_vm` is the complete graphical profile. It includes T3 Code,
+RDP, read-write Git, active GitHub auth, and GitHub CLI.
 Select providers explicitly with `--codex`, `--claude`, or `--opencode`; selected Codex gets target-owned
 login. Add OpenCode and Playwright when the project
 needs those tools. This example includes approvals in the web panel and also
@@ -138,7 +141,8 @@ process inspectors may still see the expanded argument. Run setup from a
 trusted controller and never put literal credentials in a saved or committed
 command. The approval password flag prompts without displaying the secret.
 Keep the panel password separate from the approval-page password. The web
-panel's **Admin controls** page includes an integrated review queue using the panel
+panel's **T3 Code** card opens device pairing with the panel login. Its
+**Admin controls** page includes an integrated review queue using the panel
 login. Its **Privilege approvals** service link opens the standalone HTTPS
 origin using its own password and service identity. Keep both
 passwords out of agent-controlled browsers. Omit the two `--approval-panel`
