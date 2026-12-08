@@ -15,13 +15,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Event, Lock, Thread
+import time
 from typing import Any
 import uuid
 
 from lib.atomic_io import write_json_atomic
 from lib.build_client import BuildHostClient, BuildHostConnectionError, _open_private_directory
 from lib.build_delivery import (
-    BuildDeliveryController, DeliveryRecoveryRequired, DeliveryStepError, MAX_PLANS, _check_workspace_capacity,
+    BuildDeliveryController, DeliveryRecoveryRequired, DeliveryStepError, MAX_PLANS, PROGRESS_INTERVAL,
+    _check_workspace_capacity,
 )
 from lib.build_protocol import encode_document
 from lib.build_selection import SSHEndpoint, resolve_saved_builder, resolve_target_endpoint
@@ -413,6 +416,39 @@ def _cancel_interrupted_delivery(applications: list[dict[str, Any]], builder: Bu
                 raise ValueError("The target did not confirm cancellation of the previous admission.")
 
 
+@contextmanager
+def _setup_progress() -> Iterator[Callable[[str], None]]:
+    """Keep the current stage visible even during a slow transfer or status call."""
+    stop = Event()
+    lock = Lock()
+    started = updated = time.monotonic()
+    stage = ""
+
+    def report(message: str) -> None:
+        nonlocal stage, updated
+        with lock:
+            stage, updated = message, time.monotonic()
+            print(f"  {message}", flush=True)
+
+    def heartbeat() -> None:
+        nonlocal updated
+        while not stop.wait(1):
+            with lock:
+                observed = time.monotonic()
+                if stage and observed - updated >= PROGRESS_INTERVAL:
+                    print(f"  Setup in progress ({int(observed - started)}s elapsed) · Last update: {stage}",
+                          flush=True)
+                    updated = observed
+
+    worker = Thread(target=heartbeat, name="build-setup-progress", daemon=True)
+    worker.start()
+    try:
+        yield report
+    finally:
+        stop.set()
+        worker.join()
+
+
 def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     publish_profile: Callable[[], None] | None = None, resume_bootstrap: bool = False,
                     retry_delivery: bool = False) -> int:
@@ -436,7 +472,9 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
         journal = require_no_pending_build_setup(config.host, workspace=workspace)
     selected = resolve_saved_builder(config.build_on)
     endpoint = resolve_target_endpoint(config)
-    with ExitStack() as stack:
+
+    with _setup_progress() as report, ExitStack() as stack:
+        report(f"Checking selected builder {selected.config.host} and target {config.host}")
         stack.enter_context(reuse_strict_root_connection(
             endpoint.host, identity_file=endpoint.identity_file,
             known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
@@ -457,6 +495,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
             _preflight_target(config, endpoint)
         _private_directory(workspace)
         if config.dry_run:
+            report("[DRY-RUN] Preparing pinned build sources and checking storage")
             with tempfile.TemporaryDirectory(prefix="basaltwater-build-preflight-", dir=workspace) as temporary:
                 plans = _plans(config, temporary, capabilities, endpoint.principal)
                 preflight_conversion_routes(endpoint, plans)
@@ -523,6 +562,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     )
                 attempt = os.path.join(host_root, uuid.uuid4().hex)
                 _private_directory(attempt)
+                report("Preparing pinned build sources and checking storage")
                 with _prepared_attempt(config, attempt, capabilities, selected, endpoint) as (plans, prepared_sha256):
                     context = {
                         "schema": 1, "attempt": attempt, "host": config.host,
@@ -543,6 +583,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
             phase = "delivering" if retry_delivery else "bootstrapping"
             try:
                 if not retry_delivery:
+                    report("Preparing target enrollment for the selected builder")
                     with strict_ssh_transport(
                         endpoint.host, identity_file=endpoint.identity_file,
                         known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,
@@ -554,13 +595,15 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     phase = "delivering"
                 delivery_root = os.path.join(attempt, "delivery")
                 _private_directory(delivery_root)
-                delivery = BuildDeliveryController(builder=builder, target=target, workspace=delivery_root).deliver(plans)
+                delivery = BuildDeliveryController(builder=builder, target=target, workspace=delivery_root,
+                                                   progress=report).deliver(plans)
                 expected = [{key: getattr(item, key) for key in (
                     "application", "operation_id", "generation", "artifact_sha256",
                 )} for item in delivery.applications]
                 context.update(delivery_receipt=delivery.receipt_path, expected_releases=expected)
                 profile_operation = store.transition(operation.operation_id, "profile_applying", context=context)
                 phase = "profile_applying"
+                report("Applying the final target profile")
                 with strict_ssh_transport(
                     endpoint.host, identity_file=endpoint.identity_file,
                     known_hosts_path=endpoint.known_hosts_file, port=endpoint.port,

@@ -41,6 +41,7 @@ MAX_PLANS = 16
 MAX_CONTEXT_BYTES = 64 * 1024
 MAX_DELIVERY_SECONDS = 24 * 3600
 MIN_WORKSPACE_HEADROOM_BYTES = 256 * 1024**2
+PROGRESS_INTERVAL = 15
 
 
 @dataclass(frozen=True)
@@ -238,13 +239,15 @@ class BuildDeliveryController:
     def __init__(self, *, builder: BuildHostClient, target: BuildTargetClient,
                  workspace: str | os.PathLike[str], timeout_seconds: float = 3600,
                  poll_interval: float = 1, clock: Callable[[], float] = time.monotonic,
-                 sleeper: Callable[[float], None] = time.sleep) -> None:
+                 sleeper: Callable[[float], None] = time.sleep,
+                 progress: Callable[[str], None] | None = None) -> None:
         self.builder = builder
         self.target = target
         self.workspace = _absolute_path(workspace, "Delivery workspace")
         self.timeout_seconds = _positive(timeout_seconds, MAX_DELIVERY_SECONDS, "Delivery timeout")
         self.poll_interval = _positive(poll_interval, 60, "Poll interval")
         self.clock, self.sleeper = clock, sleeper
+        self.progress = progress
         self.journal_path = os.path.join(self.workspace, "delivery.json")
 
     def deliver(self, plans: Sequence[DeliveryPlan]) -> DeliveryReceipt:
@@ -255,6 +258,10 @@ class BuildDeliveryController:
         """
         deadline = self.clock() + self.timeout_seconds
         active_plan = None
+
+        def report(message: str) -> None:
+            if self.progress is not None:
+                self.progress(message)
 
         def remaining() -> float:
             value = deadline - self.clock()
@@ -307,6 +314,7 @@ class BuildDeliveryController:
                 receipt_name = "receipt-" + selected[0].idempotency_key + ".json"
                 # Every plan is fully locally validated before the first probe;
                 # every grant/tool check finishes before the first mutation.
+                report(f"Checking builder and target access for {len(selected)} application(s)")
                 capabilities = invoke(self.builder, "capabilities")
                 for plan in selected:
                     active_plan = plan
@@ -332,6 +340,7 @@ class BuildDeliveryController:
 
                 build_failure = None
                 try:
+                    report("Reserving target deployments")
                     for plan, entry in zip(selected, context["applications"]):
                         active_plan = plan
                         save(entry, "reserving")
@@ -341,9 +350,14 @@ class BuildDeliveryController:
                                      bindings_sha256=admission["bindings_sha256"])
                         save(entry, "reserved")
                         self._current(plan, entry, admission)
-                    for plan, entry in zip(selected, context["applications"]):
+                    for index, (plan, entry) in enumerate(zip(selected, context["applications"]), start=1):
                         active_plan = plan
+                        label = f"[{index}/{len(selected)}] {entry['application']} ({entry['request_id']})"
                         save(entry, "submitting")
+                        report(f"{label} · Submitting build and pinned source")
+                        submitted_at = self.clock()
+                        last_update = submitted_at
+                        last_state = ""
                         job = invoke(self.builder, "submit", plan.request, plan.source_path)
                         while True:
                             job = _validate_job_record(job, entry["request_id"], dict(plan.request))
@@ -354,7 +368,14 @@ class BuildDeliveryController:
                                     entry["application"], entry["request_id"], job["state"],
                                     job["reason"] or "cancellation_requested",
                                 )
+                                report(f"{label} · Builder reported {build_failure.reason.replace('_', ' ')}")
                                 raise RuntimeError("Builder reported an unsuccessful build")
+                            observed = self.clock()
+                            if job["state"] != last_state or observed - last_update >= PROGRESS_INTERVAL:
+                                last_state, last_update = job["state"], observed
+                                status = {"queued": "Waiting for a builder slot", "running": "Building",
+                                          "succeeded": "Build succeeded"}[last_state]
+                                report(f"{label} · {status} ({int(observed - submitted_at)}s since submission started)")
                             tick()
                             if job["state"] == "succeeded":
                                 break
@@ -366,6 +387,7 @@ class BuildDeliveryController:
                         entry.update(artifact_sha256=artifact["sha256"], artifact_size=artifact["size"])
                         path = os.path.join(self.workspace, "artifact-" + entry["request_id"] + ".bundle")
                         save(entry, "downloading")
+                        report(f"{label} · Downloading artifact ({artifact['size'] / 1024**2:.1f} MiB)")
                         invoke(self.builder, "download_artifact", entry["request_id"], path,
                                artifact["sha256"], artifact["size"])
                         tick()
@@ -374,6 +396,7 @@ class BuildDeliveryController:
                         if (digest, size) != (artifact["sha256"], artifact["size"]):
                             raise ValueError("Downloaded artifact identity differs")
                         save(entry, "verifying")
+                        report(f"{label} · Verifying and unpacking artifact")
                         descriptor = unpack_artifact(
                             path, plan.request, os.path.join(self.workspace, "verified-" + entry["request_id"]),
                             expected_sha256=artifact["sha256"],
@@ -384,6 +407,7 @@ class BuildDeliveryController:
                         if descriptor_digest != artifact["descriptor_sha256"]:
                             raise ValueError("Downloaded descriptor identity differs")
                         save(entry, "staging")
+                        report(f"{label} · Staging artifact on target")
                         acknowledgement = invoke(self.target, "stage", **self._mutation(plan, entry),
                                                  artifact_path=path, artifact_size=size)
                         entry["stage_receipt"] = _acknowledgement(
@@ -392,6 +416,7 @@ class BuildDeliveryController:
                         save(entry, "staged")
                     # Refresh ALL admissions after the last stage and immediately
                     # before the activation loop. The target still checks under lock.
+                    report("Checking staged deployments before activation")
                     for plan, entry in zip(selected, context["applications"]):
                         active_plan = plan
                         admission = invoke(self.target, "status", entry["operation_id"])
@@ -399,6 +424,7 @@ class BuildDeliveryController:
                     for plan, entry in zip(selected, context["applications"]):
                         active_plan = plan
                         save(entry, "activating")
+                        report(f"{entry['application']} · Activating staged deployment")
                         acknowledgement = invoke(self.target, "activate", **self._mutation(plan, entry))
                         entry["activation_receipt"] = _acknowledgement(
                             acknowledgement, "activate", self._mutation(plan, entry),

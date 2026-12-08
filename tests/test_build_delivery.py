@@ -502,6 +502,27 @@ class TestBuildDelivery(BuildDeliveryFixture, unittest.TestCase):
         self.assertEqual(self.builder.timeout, 1)
         self.assertEqual(self.target._transport.timeout, 300)
 
+    def test_progress_reports_queue_and_running_heartbeat_before_delivery(self) -> None:
+        self.controller.timeout_seconds = 90
+        self.controller.poll_interval = 5
+        messages = []
+        self.controller.progress = messages.append
+        plan = self.plans[0]
+        self.plans = [plan]
+        self.builder.submit.side_effect = None
+        self.builder.submit.return_value = self.job(plan, "queued")
+        self.builder.status.side_effect = [
+            self.job(plan, state) for state in ["running"] * 4 + ["succeeded"]
+        ]
+        self.controller.deliver([plan])
+        updates = [message for message in messages if plan.request["request_id"] in message]
+        stages = [message.split(" · ")[1].split(" (")[0] for message in updates]
+        self.assertEqual(stages, ["Submitting build and pinned source", "Waiting for a builder slot",
+                                  "Building", "Building", "Build succeeded", "Downloading artifact",
+                                  "Verifying and unpacking artifact", "Staging artifact on target"])
+        self.assertIn("20s since submission started", updates[3])
+        self.assertEqual(self.builder.status.call_count, 5)
+
     def test_deadline_retains_unresolved_build_without_cancellation(self) -> None:
         self.controller.timeout_seconds = 3
         self.builder.submit.side_effect = lambda request, source: self.job(self.by_request[request["request_id"]], "running")

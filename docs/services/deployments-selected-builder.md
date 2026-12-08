@@ -45,6 +45,12 @@ builder's setup. Selection can proceed past retired fields in an unrelated
 setup when its host, name and tags are readable. A chosen builder's failure
 never falls back to another builder or to building on the target.
 
+During setup, Basaltwater prints the selected builder and target, then the build
+request ID and queue or running state for each application. It reports artifact
+download, verification, staging, and activation. If a stage takes more than
+about 15 seconds, setup prints an elapsed-time update. Use the request ID to
+correlate a setup failure with the builder's job record.
+
 The controller reuses authenticated SSH connections during setup and delivery,
 so `--build-on` works with the default managed SSH rate limit. If you choose
 to restrict SSH ingress, use `--ssh-access-source` with the controller's
