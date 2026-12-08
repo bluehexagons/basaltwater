@@ -719,7 +719,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     secure = not read_only and state.credential_transport_available() and os.geteuid() != 0
     sessions = state.publishing_auth.views() if secure and not workflow_only else []
     try:
-        snapshot = state.publishing.status(include_tools=not workflow_only, run_id=run_id)
+        snapshot = state.publishing.status(include_tools=not workflow_only, include_uploads=True, run_id=run_id)
     except (OSError, RuntimeError, ValueError):
         if workflow_only:
             raise
@@ -779,9 +779,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     providers = [service for service in _PROVIDERS if service in features.tools]
     unresolved_uploads = {(run["project_config"]["provider"], run["project_config"]["target"]): run["id"]
                           for run in reversed(attention) if run["operation"] == "upload"}
-    existing_uploads = {run["artifact"]: run for run in sorted(snapshot["runs"], key=lambda item: item["created"])
-                        if run["operation"] == "upload" and run.get("artifact")
-                        and run["state"] in {"uploaded", "operator-confirmed", *_IN_PROGRESS}}
+    existing_uploads = snapshot.get("artifact_uploads", {})
     run_ids = {item["id"] for item in snapshot["runs"]}
     content = '<section id="builds" class="publishing-section"><h2>Prepared builds</h2>'
     artifact_ids = {artifact["id"] for artifact in snapshot["artifacts"]}
@@ -835,18 +833,21 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         }
         unresolved = unresolved_uploads.get((service, project["target"]))
         upload = existing_uploads.get(artifact["id"])
+        if upload and upload["state"] in _RECONCILE:
+            unresolved = unresolved or upload["id"]
+        upload_blocked = bool(unresolved or upload)
         if stale:
             label, tone = "Reprepare for current destination", "attention"
+        elif unresolved:
+            label, tone = "Previous upload needs reconciliation", "attention"
+        elif upload:
+            label, tone = ("Upload in progress", "active") if upload["state"] in _IN_PROGRESS else ("Upload recorded", "success")
         elif damaged:
             label, tone = "Prepare again", "error"
         elif needs_restore:
             label, tone = "Archive needs restoration", "attention"
-        elif unresolved:
-            label, tone = "Previous upload needs reconciliation", "attention"
         elif missing_notes:
             label, tone = "Release notes need review", "attention"
-        elif upload:
-            label, tone = ("Upload in progress", "active") if upload["state"] in _IN_PROGRESS else ("Upload recorded", "success")
         else:
             label, tone = "Prepared", "neutral"
         name = project.get("title", project["id"])
@@ -865,10 +866,19 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
             details += _fact("Archive mount", '<code>' + _escape(storage["mount"]) + '</code>')
         details += _source_details(artifact) + _fact("SHA-256", '<code>' + _escape(artifact["digest"]) + '</code>') + '</dl>'
         previews = ""
-        if stale or damaged:
+        if not stale and upload_blocked:
+            linked_run = unresolved or upload["id"]
+            link = ("/publishing?" + urlencode({"run": linked_run}) if linked_run not in run_ids else "") + "#run-" + linked_run
+            if unresolved:
+                content += '<p><a href="' + _escape(link) + '">Reconcile the previous upload</a> before publishing to this destination.</p>'
+            else:
+                if upload["build_id"] and upload["build_id"] != artifact["build_id"]:
+                    content += '<p>The same files were approved as <strong>' + _escape(upload["build_id"]) + '</strong>.</p>'
+                content += '<p><a href="' + _escape(link) + '">View upload status</a></p>'
+        elif stale or damaged:
             reason = "The destination configuration changed or is unavailable." if stale else "The retained snapshot changed or is unavailable."
             content += '<p>' + reason + ' <a href="#project-' + _escape(project["id"]) + '">Prepare the build again</a> before publishing.</p>'
-        else:
+        if not (stale or damaged):
             if service == "butler" and not needs_restore and (butler and secure or artifact.get("itch_preview")):
                 previews = _disclose("itch.io file comparison", _itch_preview(artifact, form, fragment),
                                      opened=bool(artifact.get("itch_preview")))
@@ -896,11 +906,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                 if missing_notes.difference(artifact.get("bundled_text", [])) and not reviewed_options:
                     content += '<p><a href="#writing">Review the exact release text</a> to attach it to this build.</p>'
                 content += '</div>'
-            if unresolved:
-                content += '<p><a href="#run-' + _escape(unresolved) + '">Reconcile the previous upload</a> before publishing to this destination.</p>'
-            elif upload:
-                content += '<p><a href="#run-' + _escape(upload["id"]) + '">View upload status</a></p>'
-            elif not (missing_notes or needs_restore) and service in features.tools and secure:
+            if not (upload_blocked or missing_notes or needs_restore) and service in features.tools and secure:
                 if service == "steamcmd":
                     visibility = "Steam uploads stage the build for a separate release step."
                 elif project.get("hidden"):
@@ -911,7 +917,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                 content += form("upload", _hidden("artifact", artifact["id"]) +
                                 _checkbox("confirmation", f'Approve {artifact["build_id"]} for {destination}', required=True),
                                 "Publish to itch.io" if service == "butler" else "Upload to Steam", fragment="history", style="primary") + '</div>'
-            elif service not in features.tools:
+            elif not upload_blocked and service not in features.tools:
                 content += '<p><a href="#accounts">Check the publishing tool</a> for this destination.</p>'
         content += previews + _disclose("Checksums and build details", details)
         sibling_channels = [(candidate["id"], candidate["target"]) for candidate in projects.values()
@@ -923,7 +929,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
             archives = "archives" if artifact.get("depot_archives") else "archive"
             restore_form = form("artifact-restore", _hidden("artifact", artifact["id"]),
                                 "Restore reviewed " + archives + " from GitHub", fragment="build-preparations")
-            if needs_restore:
+            if needs_restore and not upload_blocked:
                 content += '<p>Restore the exact archive from GitHub or from your backup before approving again.</p>' + restore_form
             else:
                 other_actions += restore_form

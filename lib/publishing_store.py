@@ -127,7 +127,7 @@ class PublishingStore:
         rows = connection.execute("SELECT document FROM records WHERE kind=? ORDER BY rowid DESC LIMIT ?", (kind, limit))
         return [json.loads(row[0]) for row in rows]
 
-    def snapshot(self, *, run_id: str = "") -> dict:
+    def snapshot(self, *, include_uploads: bool = False, run_id: str = "") -> dict:
         from lib.publishing_release_storage import archive_default
 
         with self.transaction() as db:
@@ -172,6 +172,8 @@ class PublishingStore:
             projects = {record["project"] for kind in ("artifacts", "runs", "jobs", "drafts", "releases", "preparations") for record in result[kind]}
             projects -= {project["id"] for project in result["projects"]}
             result["projects"].extend(self.get(db, "projects", project) for project in sorted(projects))
+            if include_uploads:
+                result["artifact_uploads"] = self._artifact_uploads(db, result["artifacts"], result["projects"])
             reviews = {}
             for draft in result["drafts"]:
                 row = db.execute("SELECT hash,principal,reviewed FROM reviews WHERE revision=?", (draft["id"],)).fetchone()
@@ -195,6 +197,28 @@ class PublishingStore:
         for draft in result["drafts"]:
             draft["review"] = reviews.get(draft["id"])
         return result
+
+    @staticmethod
+    def _artifact_uploads(db, artifacts: list[dict], projects: list[dict]) -> dict:
+        """Read the reservations an approval would encounter, even outside recent history."""
+        from lib.publishing import upload_identity
+
+        projects_by_id = {project["id"]: project for project in projects}
+        identities = {artifact["id"]: upload_identity(projects_by_id[artifact["project"]], artifact["digest"])
+                      for artifact in artifacts}
+        if not identities:
+            return {}
+        unique = set(identities.values())
+        placeholders = ",".join("?" for _ in unique)
+        rows = db.execute(f"""
+            SELECT dispatches.identity, records.id, json_extract(document, '$.state'),
+                   json_extract(document, '$.build_id')
+            FROM dispatches JOIN records ON records.kind='runs' AND records.id=dispatches.run
+            WHERE dispatches.identity IN ({placeholders})
+              AND (json_extract(document, '$.state') != 'queued' OR coalesce(json_extract(document, '$.job'), '') = '')
+            """, tuple(unique))
+        runs = {identity: {"id": run, "state": state, "build_id": build_id} for identity, run, state, build_id in rows}
+        return {artifact: runs[identity] for artifact, identity in identities.items() if identity in runs}
 
     @staticmethod
     def new_id() -> str:

@@ -18,10 +18,11 @@ from lib.publishing_release_storage import archive_default, release_mount
 from lib.publishing_store import identifier, safe_text
 
 ACTION = "/actions/publishing/import"
+ID_CHANGED = "The suggested destination ID changed. Review the destination again."
 OPTIONS = {"hidden", "github_private", "github_prerelease", "github_unwrap"}
 SETTINGS = {"game", "title", "id", "channel", "github_repository", "github_workflow", "github_asset", "github_storage",
             "gogs_repository", "archive_root", "build_root", "repository", *OPTIONS}
-FIELDS = {"step", "game_choice", "channel_choice", "asset_choice", *SETTINGS}
+FIELDS = {"step", "game_choice", "channel_choice", "asset_choice", "suggested_id", *SETTINGS}
 
 
 def _button(label: str, step: str, *, primary: bool = False) -> str:
@@ -84,7 +85,7 @@ def _channels(channels: list[dict]) -> str:
 
 
 def _configure(state, values: dict[str, str], *, channels: list | None = None, release: tuple[str, list] | None = None,
-               notice: str = "", error: str = "") -> str:
+               notice: str = "", error: str = "", existing: str = "") -> str:
     game = values["game"]
     fields = _hidden("game", game)
     channel_names = [channel["name"] for channel in channels or []]
@@ -107,7 +108,8 @@ def _configure(state, values: dict[str, str], *, channels: list | None = None, r
         label = f"Found {len(names)} usable {'archive' if len(names) == 1 else 'archives'} in {tag}."
         github += '<p class="publishing-import-wide">' + _escape(label if names else f"{tag} has no release archives this VM can prepare.") + "</p>"
     fields += _fieldset("GitHub releases", github)
-    advanced = (_fieldset("Channel settings", _input("id", "Destination ID", values.get("id", ""), hint="Use a unique ID for this channel.") +
+    advanced = (_fieldset("Channel settings", _input("id", "Destination ID", values.get("id", ""), required=False,
+                                                    hint="Leave blank to generate a unique ID from the game and channel.") +
                           _checkbox("hidden", "Create a new channel as hidden", checked=values.get("hidden") == "yes") +
                           _button("Check itch.io channels", "channels")) +
                 _fieldset("GitHub options", _input("github_workflow", "GitHub Actions workflow", values.get("github_workflow", ""), required=False,
@@ -126,15 +128,17 @@ def _configure(state, values: dict[str, str], *, channels: list | None = None, r
                         hint="Use this for release writing or as the base directory for completed exports."))
     fields += _disclose("Advanced destination settings", advanced + _fieldset("Completed builds and Gogs", completed),
                        opened=bool(error or notice))
+    existing_link = ('<p class="status" role="status">This itch.io channel is already configured. '
+                     '<a href="/publishing#project-' + _escape(existing) + '">Open the saved destination</a></p>') if existing else ""
     return ('<section class="publishing-card"><h2>Configure ' + _escape(values.get("title") or game) + "</h2><p><code>" + _escape(game) +
             '</code> · <a href="' + IMPORT_PATH + '">Choose a different game</a></p>' +
-            (_notice(error, error=True) if error else _notice(notice) if notice else "") +
+            existing_link + (_notice(error, error=True) if error else _notice(notice) if notice else "") +
             _form(state, fields + _button("Review destination", "review", primary=True)) + '</section>')
 
 
-def _review(state, values: dict[str, str]) -> str:
+def _review(state, values: dict[str, str], suggested_id: str) -> str:
     destination = values["game"] + ":" + values["channel"]
-    rows = [("itch.io channel", destination), ("Destination ID", values["id"])]
+    rows = [("itch.io channel", destination), ("Destination ID", values.get("id") or suggested_id)]
     if values["github_repository"]:
         track = "Prereleases" if values.get("github_prerelease") else "Stable releases"
         rows.extend([("GitHub repository", values["github_repository"]), ("Release track", track)])
@@ -154,6 +158,8 @@ def _review(state, values: dict[str, str]) -> str:
             rows.append((label, values[key]))
     facts = "".join(f'<div><dt>{label}</dt><dd>{_escape(value)}</dd></div>' for label, value in rows)
     fields = "".join(_hidden(key, value) for key, value in values.items())
+    if suggested_id:
+        fields += _hidden("suggested_id", suggested_id)
     return ('<section class="publishing-card"><h2>Review ' + _escape(values.get("title") or values["game"]) +
             '</h2><dl class="publishing-facts">' + facts + '</dl>' +
             '<p>You can prepare a build after saving. Uploads require separate approval.</p>' +
@@ -181,20 +187,33 @@ def render_import(state, page_style: str, content: str | None = None) -> str:
     )
 
 
-def _validate(values: dict[str, str]) -> None:
-    try:
-        identifier(values.get("id", ""))
-        channel = values.get("channel", "").strip()
-        target(values["game"] + ":" + channel, "butler")
-    except ValueError as exc:
-        raise DiscoveryError(str(exc)) from None
-    values["channel"] = channel
+def _suggest_destination(manager, destination: str) -> tuple[str, str]:
+    with manager.store.transaction() as db:
+        destinations = dict(db.execute("SELECT id, json_extract(document, '$.target') FROM records WHERE kind='projects'"))
+    for project_id, saved_target in destinations.items():
+        if saved_target == destination:
+            return "", project_id
+    slug, channel = destination.split("/", 1)[1].split(":", 1)
+    if slug[:80] not in destinations:
+        return slug[:80], ""
+    channel = channel[:78]
+    base = slug[:79 - len(channel)] + "-" + channel
+    candidate = base
+    number = 2
+    while candidate in destinations:
+        suffix = f"-{number}"
+        candidate = base[:80 - len(suffix)] + suffix
+        number += 1
+    return candidate, ""
+
+
+def _validate_source(values: dict[str, str]) -> None:
     if values.get("title"):
         try:
             values["title"] = safe_text(values["title"].strip(), limit=160)
         except ValueError:
             raise DiscoveryError("Enter a project name of at most 160 characters.") from None
-    github = values.get("github_repository", "")
+    github = values.setdefault("github_repository", "")
     if github:
         values["github_repository"] = github_repository(github)
         if values.get("github_workflow"):
@@ -234,6 +253,7 @@ def import_action(state, values: dict[str, str]) -> tuple[str, str]:
     """Return the next view and its saved destination ID, if any."""
     manager = state.publishing
     step = values.pop("step", "")
+    suggested_id = values.pop("suggested_id", "")
     if any(values.get(key, "") != "yes" for key in OPTIONS & values.keys()):
         raise ValueError("Invalid destination option")
     if step == "catalog":
@@ -264,7 +284,6 @@ def import_action(state, values: dict[str, str]) -> tuple[str, str]:
             with manager.store.transaction() as db:
                 mount = archive_default(db)
             values["github_storage"] = mount
-            values["id"] = game.split("/", 1)[1][:80]
             values.setdefault("title", "")
         if step in {"choose", "channels"}:
             channels = list_channels(manager, game)
@@ -291,11 +310,28 @@ def import_action(state, values: dict[str, str]) -> tuple[str, str]:
             return _configure(state, values), ""
         if step not in {"review", "save"}:
             raise DiscoveryError("Select a project import action.")
-        _validate(values)
+        channel = values.get("channel", "").strip()
+        try:
+            destination = target(game + ":" + channel, "butler")
+            project_id = identifier(values["id"]) if values.get("id") else ""
+        except ValueError as exc:
+            raise DiscoveryError(str(exc)) from None
+        values["channel"] = channel
+        if not project_id:
+            available_id, existing = _suggest_destination(manager, destination)
+            if existing:
+                return _configure(state, values, existing=existing), ""
+            if step == "save" and suggested_id != available_id:
+                raise DiscoveryError(ID_CHANGED)
+            suggested_id = available_id
+        else:
+            suggested_id = ""
+        _validate_source(values)
         if step == "review":
-            return _review(state, values), ""
+            return _review(state, values, suggested_id), ""
+        project_id = project_id or suggested_id
         manager.save_project(
-            values["id"], values.get("repository", ""), "butler", game + ":" + values["channel"],
+            project_id, values.get("repository", ""), "butler", destination,
             hidden=values.get("hidden") == "yes", title=values.get("title", ""), create_only=True,
             github_repository=values["github_repository"], github_asset=values.get("github_asset", ""),
             github_storage=values.get("github_storage") if values["github_repository"] else None,
@@ -304,11 +340,11 @@ def import_action(state, values: dict[str, str]) -> tuple[str, str]:
             archive_root=values.get("archive_root", ""), build_root=values.get("build_root", ""),
             github_workflow=values.get("github_workflow", ""),
         )
-        return "", values["id"]
+        return "", project_id
     except ReleasePending:
         error = "GitHub returned no published release on this track. You can enter the planned archive filename."
     except DestinationExists as exc:
-        error = str(exc)
+        error = str(exc) if values.get("id") else ID_CHANGED
     except (DiscoveryError, ReleaseImportError) as exc:
         error = str(exc)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):

@@ -129,6 +129,25 @@ class ProjectImportTests(unittest.TestCase):
         with self.assertRaises(DiscoveryError):
             itch_game("https://owner.itch.io/game#private-key")
 
+    def test_guided_import_generates_a_free_id_and_links_an_existing_channel(self):
+        fields = dict(game="owner/game", channel="web", build_root=str(self.output))
+        page = self.submit("review", **fields)._send.call_args.args[1]
+        self.assertIn('<dt>Destination ID</dt><dd>game-web</dd>', page)
+        self.assertIn('name="suggested_id" value="game-web"', page)
+        page = self.submit("edit", **fields, suggested_id="game-web")._send.call_args.args[1]
+        self.assertIn('name="id" type="text" value=""', page)
+        saved = self.submit("save", **fields, suggested_id="game-web")
+        self.assertEqual(saved._send.call_args.kwargs["headers"]["Location"], "/publishing#project-game-web")
+        page = self.submit("review", game="owner/game", channel="web")._send.call_args.args[1]
+        self.assertIn('href="/publishing#project-game-web">Open the saved destination', page)
+        self.assertNotIn("Save destination", page)
+        page = self.submit("review", **{**fields, "game": "other/game"})._send.call_args.args[1]
+        self.assertIn('<dt>Destination ID</dt><dd>game-web-2</dd>', page)
+        self.publisher.save_project("game-web-2", str(self.repo), "butler", "other/game:linux")
+        page = self.submit("save", **{**fields, "game": "other/game"}, suggested_id="game-web-2")._send.call_args.args[1]
+        self.assertIn("The suggested destination ID changed. Review the destination again.", page)
+        self.assertNotIn("Save destination", page)
+
     def test_gogs_check_requires_configured_origin_and_never_configures_credentials(self):
         home = Path(self.home)
         managed = home / MANAGED_GIT_RELATIVE_DIR

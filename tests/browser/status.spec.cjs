@@ -46,6 +46,7 @@ with TemporaryDirectory() as directory:
         if mode == "import":
             posted = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
             posted.pop("csrf", None)
+            publisher.save_project("snake", "", "butler", "owner/snake:linux", github_repository="owner/snake")
             with patch.object(importer, "list_itch_games", return_value=[
                      {"title": "A Simple Snake Game", "game": "owner/snake", "unpublished": False}]), \
                  patch.object(importer, "list_channels", return_value=[
@@ -141,6 +142,10 @@ with TemporaryDirectory() as directory:
                     if mode == "upload-done":
                         with publisher.store.transaction() as db:
                             publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "42"})
+            if mode == "upload-done":
+                complete_record(str(root), "export", "v3", project["record"])
+                with patch.object(publisher.store, "new_id", return_value="repeated-build"):
+                    publisher.prepare(project["id"])
             state.publishing_auth = SimpleNamespace(views=lambda: [])
             print(render_publishing(state, _PAGE_STYLE, workflow_only=mode == "upload-done",
                                     run_id="upload-fixture" if mode != "upload-ready" else ""))
@@ -363,6 +368,12 @@ test.describe('publishing live updates', () => {
     const build = page.locator('[data-publishing-card="build-build-fixture"]');
     await expect(build.getByRole('link', {name: 'View upload status'})).toBeVisible();
     await expect(build.getByRole('button', {name: 'Publish to itch.io'})).toHaveCount(0);
+    const repeated = page.locator('[data-publishing-card="build-repeated-build"]');
+    await repeated.locator(':scope > summary').click();
+    await expect(repeated.getByText('The same files were approved as v2.')).toBeVisible();
+    await expect(repeated.getByRole('button', {name: 'Publish to itch.io'})).toHaveCount(0);
+    await repeated.getByRole('link', {name: 'View upload status'}).click();
+    await expect(page).toHaveURL(destination);
   });
 
   test('Butler file comparison updates while preserving the upload approval', async ({page}) => {
@@ -600,6 +611,7 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await page.getByRole('button', {name: 'Review destination'}).click();
   await expect(page.getByRole('heading', {name: 'Review A Simple Snake Game'})).toBeVisible();
   await expect(page.getByText('owner/snake:web', {exact: true})).toBeVisible();
+  await expect(page.getByText('snake-web', {exact: true})).toBeVisible();
   await expect(page.getByText('snake-web.zip', {exact: true})).toBeVisible();
   await expect(page.getByText('release.yml', {exact: true})).toBeVisible();
   for (const colorScheme of ['light', 'dark']) {
@@ -610,6 +622,11 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await expect(page.getByLabel('Release asset filename', {exact: false})).toHaveValue('snake-web.zip');
   await advanced.click();
   await expect(page.getByLabel('GitHub Actions workflow')).toHaveValue('release.yml');
+  await expect(page.getByLabel('Destination ID')).toHaveValue('');
+  await page.getByLabel('itch.io channel name', {exact: false}).fill('linux');
+  await page.getByRole('button', {name: 'Review destination'}).click();
+  await expect(page.getByRole('link', {name: 'Open the saved destination'})).toHaveAttribute('href', '/publishing#project-snake');
+  await expect(page.getByRole('button', {name: 'Save destination'})).toHaveCount(0);
 });
 
 test.describe('status agent review', () => {

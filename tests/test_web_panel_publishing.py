@@ -24,6 +24,7 @@ from common.service_tools import web_panel_publishing as view
 from common.service_tools.web_panel_features import PanelFeatures
 from lib.publishing import project_revision
 from lib.publishing_archive import complete_archive
+from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import PublishingAuth, credential_paths
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import queue_check, work_check
@@ -1015,6 +1016,34 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('id="project-game"', page)
         self.assertIn(artifact["digest"], page)
         self.assertNotIn('action="/actions/publishing/upload', page)
+
+    def test_identical_files_link_to_the_original_upload_outside_recent_history(self):
+        first = self.publisher.prepare("game")
+        run = self.publisher.upload(first["id"], principal="operator")
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "42"})
+            for index in range(200):
+                self.publisher.store.put(db, "runs", {**run, "id": f"prior-{index}", "state": "preflight-failed"})
+        self.publisher.remove_artifact(first["id"])
+        complete_record(str(self.repo), "build", "internal-2", self.project["record"])
+        repeated = self.publisher.prepare("game")
+        self.assertEqual(repeated["digest"], first["digest"])
+        self.assertEqual(self.publisher.upload(repeated["id"])["id"], run["id"])
+
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("The same files were approved as <strong>internal-1</strong>.", page)
+        self.assertNotIn('action="/actions/publishing/upload', page)
+        link = f'/publishing?run={run["id"]}#run-{run["id"]}'
+        self.assertIn(f'href="{link}">View upload status', page)
+        handler = self.handler(link.split("#")[0])
+        handler.do_GET()
+        self.assertIn(f'id="run-{run["id"]}"', handler._send.call_args.args[1])
+
+        self.publisher.save_project("new-channel", str(self.repo), "butler", "owner/game:web")
+        self.publisher.prepare("new-channel")
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Approve internal-2 for owner/game:web", page)
+        self.assertNotIn("Approve internal-2 for owner/game:linux", page)
 
     def test_build_with_revoked_notes_review_points_back_to_writing(self):
         body = "Fixture notes"

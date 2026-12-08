@@ -329,7 +329,8 @@ Under **Publishing → Projects**, select **Add from itch.io**. Use **Find my it
 projects** with a saved itch.io account API key, or paste your game’s URL with
 a Butler browser login. Choose an existing channel to reuse it or enter a new
 channel name. Add a build source and use **Review destination** to verify the
-channel and source before saving.
+channel and source before saving. The panel creates a destination ID for you
+and links to the saved destination if you choose a channel you already configured.
 
 Open **Set up a destination manually** to enter `owner/game:channel` for itch.io,
 or the AppID, DepotID and build account for Steam. Use a test destination for
@@ -430,6 +431,8 @@ channel receipts, and Steam upload and branch BuildIDs for a tag.
    Attach any required release-note review, check the approval box,
    then choose **Publish to itch.io** or **Upload to Steam**.
 3. Approval opens the run in **Publish history** with its status and provider BuildID.
+   When a build contains files already approved for the same destination, use
+   **View upload status** to open the original run.
    Basaltwater follows processing after a successful itch.io upload. Use
    **Check this BuildID on itch.io** to check again. If an
    upload needs reconciliation, inspect the storefront before recording the

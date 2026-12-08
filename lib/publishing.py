@@ -75,6 +75,14 @@ def steam_depots(project: dict) -> list[str]:
     return [project["depot"], *project.get("extra_depots", [])]
 
 
+def upload_identity(project: dict, artifact_digest: str) -> str:
+    fields = {"provider": project["provider"], "destination": project["target"],
+              "depot": project.get("depot", ""), "digest": artifact_digest}
+    if project.get("extra_depots"):
+        fields.update(depot="", depots=sorted(steam_depots(project), key=int))
+    return digest(fields)
+
+
 def project_languages(project: dict) -> dict:
     manifest = load_manifest(project["repository"]) if project["repository"] else None
     return parse_publishing(manifest.publishing if manifest else {})["languages"]
@@ -138,9 +146,9 @@ class Publishing:
             accounts = self.store.records(db, "accounts")
         return {"accounts": accounts, "tools": self._tools()}
 
-    def status(self, *, include_tools: bool = True, run_id: str = "") -> dict:
+    def status(self, *, include_tools: bool = True, include_uploads: bool = False, run_id: str = "") -> dict:
         """Local saved state only: no subprocesses or provider requests."""
-        result = self.store.snapshot(run_id=run_id)
+        result = self.store.snapshot(include_uploads=include_uploads, run_id=run_id)
         if include_tools:
             result["tools"] = self._tools()
         for project in result["projects"]:
@@ -716,11 +724,7 @@ class Publishing:
             # The durable worker verifies bytes immediately before dispatch.
             # Hand the browser a receipt without hashing a large build inside its request.
             project = self._valid_artifact(db, artifact)
-            identity_fields = {"provider": project["provider"], "destination": project["target"],
-                               "depot": project.get("depot", ""), "digest": artifact["digest"]}
-            if project.get("extra_depots"):
-                identity_fields.update(depot="", depots=sorted(steam_depots(project), key=int))
-            identity = digest(identity_fields)
+            identity = upload_identity(project, artifact["digest"])
             previous = db.execute("SELECT run FROM dispatches WHERE identity=?", (identity,)).fetchone()
             if previous:
                 run = self.store.get(db, "runs", previous[0])
