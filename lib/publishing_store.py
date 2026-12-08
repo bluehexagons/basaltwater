@@ -176,6 +176,13 @@ class PublishingStore:
                         """, (run["artifact"],)).fetchone()
                     if row:
                         run["build_id"], run["artifact_digest"] = row
+            recent_runs = {run["id"] for run in result["runs"]}
+            for release in result["releases"]:
+                if release["run"] not in recent_runs:
+                    row = db.execute("""SELECT json_extract(document, '$.source'), json_extract(document, '$.project_config')
+                        FROM records WHERE kind='runs' AND id=?""", (release["run"],)).fetchone()
+                    if row and row[0] and row[1]:
+                        release["upload"] = {"source": json.loads(row[0]), "project_config": json.loads(row[1])}
         for draft in result["drafts"]:
             draft["review"] = reviews.get(draft["id"])
         return result

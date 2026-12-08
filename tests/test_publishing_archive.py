@@ -137,7 +137,7 @@ class PublishingArchiveTests(unittest.TestCase):
             with unpack_archive(source, workspace) as payload:
                 yield payload
 
-        with patch("lib.publishing_worker.unpack_archive", side_effect=cancel_before_unpack), \
+        with patch("lib.publishing_archive.unpack_archive", side_effect=cancel_before_unpack), \
                 patch("lib.publishing_worker.upload_command") as command:
             work(self.publisher, queue="dispatch")
         command.assert_not_called()

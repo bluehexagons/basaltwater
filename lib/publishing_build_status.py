@@ -32,6 +32,8 @@ def project_build_sources(project: dict) -> list[BuildSource]:
     if project.get("github_repository"):
         sources.append(BuildSource("github", project["github_repository"].lower(),
                                    private=bool(project.get("github_private")), workflow=project.get("github_workflow", "")))
+    if project.get("extra_depots") or project.get("github_attest"):
+        return sources
     if project.get("archive_root"):
         sources.append(BuildSource("archive", project["archive_root"]))
     elif root := project.get("build_root") or project.get("repository"):

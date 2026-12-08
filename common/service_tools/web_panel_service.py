@@ -2487,7 +2487,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         steam_lookup = action in STEAM_LOOKUPS
         picked_release = action == "prepare-depots" or action == "prepare" and "archive" in values
-        if (picked_release or action == "itch-preview") and not self._secure_publishing_discovery():
+        if (picked_release or action in {"itch-preview", "steam-preview"}) and not self._secure_publishing_discovery():
             return
         if action in STEAM_API_ACTIONS and (self.headers.get_all("X-Forwarded-Proto") != ["https"]
                                             or self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]):
@@ -2527,9 +2527,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             location = "/publishing#" + result["fragment"]
         elif action in {"itch-key", "steam-api", "login", "login-input", "login-cancel", "logout"}:
             location = "/publishing#accounts"
-        elif picked_release:
+        elif action in {"prepare", "prepare-depots", "artifact-restore"}:
             location = "/publishing#build-preparations"
-        elif action == "itch-preview":
+        elif action in {"itch-preview", "steam-preview"}:
             location = "/publishing#build-" + values["artifact"][0]
         else:
             location = "/publishing"

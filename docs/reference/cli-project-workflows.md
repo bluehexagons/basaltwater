@@ -121,6 +121,10 @@ configured track (stable by default). `prepare --tag TAG` imports a specific
 published release and uses the saved filename unless `--asset` is supplied.
 Both commands return a preparation ID. Check `status` for the artifact or
 failure. The import leaves the artifact awaiting approval.
+For a multi-depot Steam app, set the primary `--depot` and a comma-separated
+`--extra-depots` list. Repeat `--github-depot-asset DEPOT_ID=FILENAME` for every
+depot to enable scheduled preparation, `prepare --latest`, and `prepare --tag`.
+Use the same `{tag}` and `{version}` placeholders as `--github-asset`.
 
 `auth` requires a human non-root terminal and accepts no secret arguments.
 Provider dialogue uses stderr, and the final JSON result uses stdout.

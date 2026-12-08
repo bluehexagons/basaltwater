@@ -27,6 +27,12 @@ from lib.publishing_store import digest, file_lock, identifier, now, private_dir
 from lib.release_management import validate_release_tag
 
 
+def _mapped_depot_source(project: dict, tag: str = "") -> dict:
+    return {"kind": "github-depots", "repository": project["github_repository"], "tag": tag,
+            "depots": {depot: {"asset": filename} for depot, filename in project["github_depot_assets"].items()},
+            "pattern": True, "prerelease": not tag and bool(project.get("github_prerelease"))}
+
+
 def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "", asset: str = "",
                       latest: bool = False, archive_pin: str = "", expected_revision: str = "",
                       depots: dict[str, str] | None = None) -> dict:
@@ -39,7 +45,10 @@ def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "",
         if expected_revision and expected_revision != revision:
             raise ValueError("Destination changed; browse releases again")
         source = {"kind": "directory"}
-        if project.get("extra_depots") or depots is not None:
+        if (depots is None and project.get("github_depot_assets") and (latest or tag)
+                and not (asset or archive_pin or latest and tag)):
+            source = _mapped_depot_source(project, validate_release_tag(tag) if tag else "")
+        elif project.get("extra_depots") or depots is not None:
             if (not project.get("extra_depots") or not depots or set(depots) != set(steam_depots(project))
                     or not expected_revision or not tag or asset or latest or archive_pin):
                 raise ValueError("Choose an archive for every Steam depot from one GitHub release.")
@@ -121,7 +130,9 @@ def queue_github_check(publishing: Publishing, db, job: dict) -> bool:
     project = publishing.store.get(db, "projects", job["project"])
     source = {"kind": "github", "repository": project.get("github_repository", ""), "tag": "",
               "asset": project.get("github_asset", ""), "pattern": True}
-    if project.get("github_prerelease"):
+    if project.get("github_depot_assets"):
+        source = _mapped_depot_source(project)
+    elif project.get("github_prerelease"):
         source["prerelease"] = True
     record = {"id": publishing.store.new_id(), "project": job["project"], "project_revision": job["project_revision"],
               "source": source, "state": "queued", "created": now(), "job": job["id"], "job_revision": job.get("revision", 0)}
@@ -219,6 +230,8 @@ def allow_separate_preparation_worker(publishing: Publishing) -> None:
 
 
 def work_preparations(publishing: Publishing) -> None:
+    from lib.publishing_steam_preview import work_steam_preview
+
     root = private_directory(publishing.store.root)
     with publishing.store.transaction() as db:
         separated = db.execute("SELECT 1 FROM records WHERE kind='settings' AND id='separate-preparation-worker'").fetchone()
@@ -229,7 +242,7 @@ def work_preparations(publishing: Publishing) -> None:
             allow_separate_preparation_worker(publishing)
     with file_lock(root / "preparation-worker.lock"):
         recover_preparations(publishing)
-        while work_check(publishing) or work_preparation(publishing) or work_preview(publishing):
+        while work_check(publishing) or work_preparation(publishing) or work_preview(publishing) or work_steam_preview(publishing):
             pass
         clean_release_archives(publishing.store)
 
@@ -238,7 +251,8 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
     source = request["source"]
     if source["kind"] == "github-depots":
         metadata, token = resolve_depot_archives(publishing.home, source["repository"], source["tag"], source["depots"],
-                                                private=project.get("github_private", False))
+                                                private=project.get("github_private", False), patterns=source.get("pattern", False),
+                                                prerelease=source.get("prerelease", False))
     else:
         metadata, token = resolve_release(publishing.home, source["repository"], source["tag"], source["asset"],
                                           private=project.get("github_private", False), prerelease=source.get("prerelease", False),
@@ -272,7 +286,7 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
         else:
             return existing
     if metadata["kind"] == "github-depots":
-        return _prepare_depots(publishing, project, request, artifact, source, token)
+        return _prepare_depots(publishing, project, request, artifact, source, token, job)
     if project.get("github_storage"):
         return _retain_github(publishing, project, request, artifact, job, source, token)
 
@@ -309,7 +323,8 @@ def _verify_provenance(publishing: Publishing, project: dict, artifact: dict, me
         provenance["required_workflow"] = workflow
 
 
-def _prepare_depots(publishing: Publishing, project: dict, request: dict, artifact: dict, selector: dict, token: str) -> dict:
+def _prepare_depots(publishing: Publishing, project: dict, request: dict, artifact: dict, selector: dict, token: str,
+                    job: dict | None) -> dict:
     staging, destination = _paths(publishing, request)
     private_directory(staging.parent)
     staging.mkdir(mode=0o700)
@@ -358,7 +373,7 @@ def _prepare_depots(publishing: Publishing, project: dict, request: dict, artifa
             artifact["depot_archives"] = request["depot_archives"]
         else:
             artifact["snapshot"] = str(payload)
-        saved = publishing._save_prepared(project, artifact, payload=payload)
+        saved = publishing._save_prepared(project, artifact, payload=payload, job=job)
         kept = saved["id"] == artifact["id"]
         return saved
     finally:

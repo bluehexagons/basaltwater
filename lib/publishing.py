@@ -43,10 +43,11 @@ def polling_interval(minutes: int) -> int:
 
 
 def schedule_source(project: dict, source: str = "") -> str:
-    if project.get("extra_depots"):
-        raise ValueError("Choose all Steam depot archives together in Browse GitHub releases.")
-    local = not project.get("github_attest") and bool(project.get("archive_root") or project.get("build_root") or project["repository"])
-    github = bool(project.get("github_asset"))
+    if project.get("extra_depots") and not project.get("github_depot_assets"):
+        raise ValueError("Save one GitHub archive filename for each Steam depot before scheduling preparation.")
+    local = not (project.get("github_attest") or project.get("extra_depots")) and bool(
+        project.get("archive_root") or project.get("build_root") or project["repository"])
+    github = bool(project.get("github_depot_assets") or project.get("github_asset"))
     source = source or ("completed" if local else "github")
     if source == "completed" and local or source == "github" and github:
         return source
@@ -158,6 +159,7 @@ class Publishing:
                      github_prerelease: bool = False, github_storage: str | None = None, github_unwrap: bool = False,
                      title: str | None = None, gogs_repository: str | None = None, create_only: bool = False,
                      github_workflow: str | None = None, extra_depots: str | None = None,
+                     github_depot_assets: str | None = None,
                      github_attest: bool | None = None) -> dict:
         service = provider(service)
         project = {"id": identifier(project_id), "repository": str(checked_directory(repository)) if repository else "",
@@ -198,12 +200,30 @@ class Publishing:
                 depots = (extra_depots.replace(",", " ").split() if extra_depots is not None
                           else previous.get("extra_depots", []))
                 if depots:
-                    if not github_repository or repository or build_root or archive_root:
+                    if not github_repository or build_root or archive_root:
                         raise ValueError("Multi-depot Steam destinations use GitHub release archives as their build source.")
                     depots = [target(value, service) for value in depots]
                     if len(depots) >= MAX_STEAM_DEPOTS or len({depot, *depots}) != len(depots) + 1:
                         raise ValueError("Use up to eight distinct Steam depot IDs.")
                     project["extra_depots"] = sorted(depots, key=int)
+            if github_depot_assets is None and project.get("extra_depots"):
+                mappings = previous.get("github_depot_assets", {})
+            else:
+                mappings = {}
+                for line in (github_depot_assets or "").splitlines():
+                    if not line.strip():
+                        continue
+                    key, separator, filename = line.partition("=")
+                    key = key.strip()
+                    if not separator or key in mappings or len(mappings) >= MAX_STEAM_DEPOTS:
+                        raise ValueError("Enter one DEPOT_ID=archive.zip mapping per line.")
+                    mappings[key] = release_asset_pattern(filename.strip())
+            if mappings:
+                if not project.get("extra_depots") or set(mappings) != set(steam_depots(project)):
+                    raise ValueError("Map each configured Steam depot to one GitHub release archive filename.")
+                if len(set(mappings.values())) != len(mappings):
+                    raise ValueError("Use a different archive filename for each Steam depot.")
+                project["github_depot_assets"] = mappings
             title = previous.get("title", "") if title is None else title.strip()
             gogs_repository = previous.get("gogs_repository", "") if gogs_repository is None else gogs_repository
             if title:
@@ -543,6 +563,8 @@ class Publishing:
                 raise ValueError("Release artifacts are retained; remove only builds without release records")
             if artifact.get("itch_preview", {}).get("state") in {"queued", "running"}:
                 raise ValueError("Wait for the itch.io comparison before removing this build")
+            if artifact.get("steam_preview", {}).get("state") in {"queued", "running"}:
+                raise ValueError("Wait for the SteamPipe preview before removing this build")
             retained = retained_archives(artifact)
             if retained:
                 if db.execute("""SELECT 1 FROM records WHERE kind='preparations'
@@ -862,7 +884,8 @@ class Publishing:
                 AND (json_extract(document,'$.itch_check.state')='running'
                      OR (json_extract(document,'$.itch_check.state')='queued'
                          AND COALESCE(json_extract(document,'$.itch_check.next_at'),0)<=?))) OR (kind='artifacts'
-                AND json_extract(document,'$.itch_preview.state') IN ('queued','running')) OR (kind='archive_cleanup'
+                AND (json_extract(document,'$.itch_preview.state') IN ('queued','running')
+                     OR json_extract(document,'$.steam_preview.state') IN ('queued','running'))) OR (kind='archive_cleanup'
                 AND json_extract(document,'$.retry_at')<=?) LIMIT 1
                 """, (tick_time, tick_time)).fetchone()
             pending_recovery = db.execute("""

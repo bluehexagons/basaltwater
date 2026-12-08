@@ -16,14 +16,13 @@ import time
 
 from lib.atomic_io import write_text_atomic
 from lib.publishing import PROVIDERS, Publishing, steam_depots
-from lib.publishing_archive import archive_backed, clear_workspace, unpack_archive, unpack_depots, unpack_retained_release
-from lib.publishing_artifacts import scan
+from lib.publishing_archive import archive_backed, clear_workspace, stage_archive
 from lib.publishing_auth import credential_paths, environment, executable
 from lib.publishing_github import ReleaseImportError
 from lib.publishing_itch import assigned_build_id, follow_uploaded_build
 from lib.publishing_preparation import allow_separate_preparation_worker, work_preparations
 from lib.publishing_release_storage import RetainedArchiveError
-from lib.publishing_store import digest, file_lock, now, private_directory
+from lib.publishing_store import file_lock, now, private_directory
 
 
 def upload_command(publishing: Publishing, run: dict, artifact: dict) -> list[str]:
@@ -41,6 +40,10 @@ def upload_command(publishing: Publishing, run: dict, artifact: dict) -> list[st
         return command
     directory = private_directory(Path(artifact["snapshot"]).parent / "steam" if archive_backed(artifact)
                                   else publishing.store.root / "run-files" / run["id"])
+    return steam_build_command(project, artifact["snapshot"], directory, run["id"], binary)
+
+
+def steam_build_command(project: dict, payload: str, directory: Path, label: str, binary: str, *, preview: bool = False) -> list[str]:
     # All paths are generated local paths; VDF escaping is stricter than shell
     # quoting. No user-supplied VDF or SetLive is ever accepted.
     def quote(value: str) -> str:
@@ -52,14 +55,14 @@ def upload_command(publishing: Publishing, run: dict, artifact: dict) -> list[st
     grouped = bool(project.get("extra_depots"))
     for depot_id in steam_depots(project):
         depot = directory / (f"depot-{depot_id}.vdf" if grouped else "depot.vdf")
-        content = str(Path(artifact["snapshot"]) / depot_id) if grouped else artifact["snapshot"]
+        content = str(Path(payload) / depot_id) if grouped else payload
         write_text_atomic(str(depot), '"DepotBuild" { "DepotID" ' + quote(depot_id) +
                           ' "ContentRoot" ' + quote(content) +
                           ' "FileMapping" { "LocalPath" "*" "DepotPath" "." "Recursive" "1" } }\n', mode=0o600)
         mappings.append(quote(depot_id) + " " + quote(str(depot)))
     app = directory / "app.vdf"
-    write_text_atomic(str(app), '"AppBuild" { "AppID" ' + quote(project["target"]) + ' "Desc" ' + quote(run["id"]) +
-                      ' "BuildOutput" ' + quote(str(output)) + ' "ContentRoot" ' + quote(artifact["snapshot"]) +
+    write_text_atomic(str(app), '"AppBuild" { "AppID" ' + quote(project["target"]) + ' "Desc" ' + quote(label) +
+                      (' "Preview" "1"' if preview else '') + ' "BuildOutput" ' + quote(str(output)) + ' "ContentRoot" ' + quote(payload) +
                       ' "Depots" { ' + " ".join(mappings) + ' } }\n', mode=0o600)
     return [binary, "+login", project["username"], "+run_app_build", str(app), "+quit"]
 
@@ -214,15 +217,7 @@ def _dispatch(publishing: Publishing) -> None:
                                 with publishing.store.transaction() as db:
                                     artifact = publishing.store.get(db, "artifacts", saved["artifact"])
                                 if archive_backed(artifact):
-                                    workdir = root / "archive-work" / service
-                                    if artifact.get("depot_archives"):
-                                        payload = workspace.enter_context(unpack_depots(artifact, workdir))
-                                    elif storage := artifact.get("archive_storage"):
-                                        payload = workspace.enter_context(unpack_retained_release(storage, artifact["source"], workdir))
-                                    else:
-                                        payload = workspace.enter_context(unpack_archive(artifact["source"], workdir))
-                                    if digest(scan(payload)) != artifact["digest"]:
-                                        raise ReleaseImportError("The unpacked archive does not match the prepared build.")
+                                    payload = workspace.enter_context(stage_archive(artifact, root / "archive-work" / service))
                                 else:
                                     publishing.verify_snapshot(artifact)
                                 snapshot_ok = True

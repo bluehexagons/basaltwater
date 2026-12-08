@@ -22,7 +22,8 @@ from lib.publishing_github import ReleaseImportError, extract_release_archive, r
 from lib.publishing_preparation import queue_archive_restore, queue_preparation, work_preparations
 from lib.publishing_provenance import release_provenance, verify_archive
 from lib.publishing_release_storage import ARCHIVE_DIRECTORY, configure_archive_default
-from lib.publishing_store import now
+from lib.publishing_steam_preview import queue_steam_preview
+from lib.publishing_store import file_lock, now
 from lib.publishing_worker import work
 
 
@@ -141,21 +142,49 @@ class GitHubCITests(unittest.TestCase):
                     self.assertEqual(artifact["file_count"], 2)
                     self.assertFalse(any(run["artifact"] == artifact["id"] for run in status["runs"]))
                     self.assertEqual(set(artifact["source"]["depots"]), {"124", "125"})
-                    if layout == "retained":
-                        missing = artifact["depot_archives"]["125"]
-                        (mount / ARCHIVE_DIRECTORY / (missing["id"] + ".archive")).unlink()
-                        queue_archive_restore(self.publisher, artifact["id"])
-                        work_preparations(self.publisher)
 
-                    def check_command(publishing, run, command, **kwargs):
+                    def check_script(command, *, preview):
                         script = Path(command[4])
                         app = script.read_text()
                         self.assertNotIn("SetLive", app)
+                        self.assertEqual('"Preview" "1"' in app, preview)
                         for depot, contents in (("124", "Linux"), ("125", "Windows")):
                             depot_script = script.with_name(f"depot-{depot}.vdf")
                             self.assertIn(f'"{depot}" "{depot_script}"', app)
                             path = depot_script.read_text().split('"ContentRoot" "')[1].split('"')[0]
                             self.assertEqual((Path(path) / "index.html").read_text(), contents)
+
+                    def check_preview(command, *, on_output, **kwargs):
+                        check_script(command, preview=True)
+                        on_output(f'Successfully finished AppID {saved["target"]} build preview.')
+                        return 0
+
+                    with patch("lib.publishing_steam_preview.executable", return_value="/fixture/steamcmd"), \
+                            patch("lib.publishing_steam_preview.run_streamed", side_effect=check_preview) as preview:
+                        if layout == "retained":
+                            missing = artifact["depot_archives"]["125"]
+                            (mount / ARCHIVE_DIRECTORY / (missing["id"] + ".archive")).unlink()
+                            queue_steam_preview(self.publisher, artifact["id"])
+                            work_preparations(self.publisher)
+                            preview.assert_not_called()
+                            failed = next(item for item in self.publisher.status()["artifacts"] if item["id"] == artifact["id"])
+                            self.assertEqual(failed["steam_preview"]["state"], "failed")
+                            self.assertTrue(failed["archive_needs_restore"])
+                            queue_archive_restore(self.publisher, artifact["id"])
+                            work_preparations(self.publisher)
+                        queue_steam_preview(self.publisher, artifact["id"])
+                        with file_lock(self.publisher.store.root / "steamcmd.lock"):
+                            work_preparations(self.publisher)
+                            preview.assert_not_called()
+                        work_preparations(self.publisher)
+                        preview.assert_called_once()
+                        with self.publisher.store.transaction() as db:
+                            checked = self.publisher.store.get(db, "artifacts", artifact["id"])
+                        self.assertEqual(checked["steam_preview"]["state"], "verified")
+                        self.assertFalse(any(run["artifact"] == artifact["id"] for run in self.publisher.status()["runs"]))
+
+                    def check_command(publishing, run, command, **kwargs):
+                        check_script(command, preview=False)
                         return {"state": "uploaded", "receipt": "456"}
 
                     run = self.publisher.upload(artifact["id"], principal="operator")
@@ -165,6 +194,36 @@ class GitHubCITests(unittest.TestCase):
                     execute.assert_called_once()
                     with self.publisher.store.transaction() as db:
                         self.assertEqual(self.publisher.store.get(db, "runs", run["id"])["receipt"], "456")
+
+    def test_steam_depot_schedule_waits_for_every_archive_and_skips_prepared_sets(self):
+        payload = archive_bytes("fixture")
+        project_args = {"depot": "124", "username": "publisher", "extra_depots": "125", "github_repository": "example/game"}
+        self.publisher.save_project("multi", "", "steamcmd", "123", **project_args)
+        with self.assertRaisesRegex(ValueError, "one GitHub archive filename"):
+            self.publisher.schedule("multi", 60)
+        mapping = "124=linux-{tag}.zip\n125=win-{version}.zip"
+        with self.assertRaisesRegex(ValueError, "each configured Steam depot"):
+            self.publisher.save_project("multi", "", "steamcmd", "123", github_depot_assets=mapping.partition("\n")[0], **project_args)
+        self.publisher.save_project("multi", "", "steamcmd", "123", github_depot_assets=mapping, **project_args)
+        job = self.publisher.schedule("multi", 60)
+        linux = release(payload, asset="linux-v1.2.3.zip")
+        with self.response(linux, payload) as fetch:
+            for _ in range(3):
+                self.poll(job)
+            self.assertFalse(any(call.kwargs.get("download") for call in fetch.call_args_list))
+        status = self.publisher.status()
+        self.assertEqual(status["jobs"][0]["state"], "enabled")
+        self.assertIn("Steam depot 125", status["jobs"][0]["last_error"])
+        self.assertEqual(status["artifacts"], [])
+        linux["assets"] += release(payload, asset="win-1.2.3.zip", asset_id=43)["assets"]
+        with self.response(linux, payload) as fetch:
+            self.poll(job)
+            self.poll(job)
+            self.assertEqual(sum(bool(call.kwargs.get("download")) for call in fetch.call_args_list), 2)
+        status = self.publisher.status()
+        self.assertEqual(len(status["artifacts"]), 1)
+        self.assertEqual(status["runs"], [])
+        self.assertEqual(status["jobs"][0]["last_source"], status["artifacts"][0]["source"])
 
     def test_steam_depots_enforce_a_shared_unpacked_size_limit(self):
         payload = archive_bytes("123456")
@@ -297,23 +356,37 @@ class GitHubCITests(unittest.TestCase):
         self.assertNotIn("last_error", status["jobs"][0])
 
     def test_pausing_a_schedule_during_download_invalidates_its_preparation(self):
-        self.configure()
-        job = self.publisher.schedule("remote", 60)
         payload = archive_bytes("Build in progress")
 
-        @contextmanager
-        def respond(path, accept, token, *, download=False):
-            if download:
-                self.publisher.job_action(job["id"], "pause")
-            yield BytesIO(payload if download else json.dumps(release(payload)).encode())
+        for layout in ("single", "multiple"):
+            with self.subTest(layout=layout):
+                metadata = release(payload)
+                if layout == "single":
+                    self.configure()
+                    project = "remote"
+                else:
+                    project = "multi"
+                    metadata["assets"] += release(payload, asset="windows.zip", asset_id=43)["assets"]
+                    filename = metadata["assets"][0]["name"]
+                    self.publisher.save_project(project, "", "steamcmd", "123", depot="124", username="publisher",
+                        extra_depots="125", github_repository="example/game",
+                        github_depot_assets=f"124={filename}\n125=windows.zip")
+                job = self.publisher.schedule(project, 60)
 
-        with patch("lib.publishing_github._response", side_effect=respond):
-            self.poll(job)
-        status = self.publisher.status()
-        self.assertEqual(status["jobs"][0]["state"], "paused")
-        self.assertEqual(status["artifacts"], [])
-        self.assertEqual(status["preparations"], [])
-        self.assertEqual(list((self.publisher.store.root / "artifacts").iterdir()), [])
+                @contextmanager
+                def respond(path, accept, token, *, download=False):
+                    if download and path.endswith("/42"):
+                        self.publisher.job_action(job["id"], "pause")
+                    yield BytesIO(payload if download else json.dumps(metadata).encode())
+
+                with patch("lib.publishing_github._response", side_effect=respond):
+                    self.poll(job)
+                status = self.publisher.status()
+                saved_job = next(item for item in status["jobs"] if item["id"] == job["id"])
+                self.assertEqual(saved_job["state"], "paused")
+                self.assertEqual(status["artifacts"], [])
+                self.assertEqual(status["preparations"], [])
+                self.assertEqual(list((self.publisher.store.root / "artifacts").iterdir()), [])
 
     def test_temporary_github_failures_delay_polling_and_recover_without_resuming(self):
         self.configure()

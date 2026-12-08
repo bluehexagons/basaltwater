@@ -75,6 +75,10 @@ def release_asset_pattern(value: str) -> str:
     return value
 
 
+def expand_asset_pattern(pattern: str, tag: str) -> str:
+    return pattern.replace("{tag}", tag).replace("{version}", tag.removeprefix("v"))
+
+
 def _github_token(home: Path) -> str:
     from lib.publishing_auth import environment
 
@@ -266,7 +270,8 @@ def _unique_uploaded_assets(assets: list) -> Iterator[dict]:
             and counts[asset["name"]] == 1 and asset.get("state") == "uploaded")
 
 
-def release_archive_choices(home: Path, repository: str, *, private: bool, preferred: str = "") -> list[dict]:
+def release_archive_choices(home: Path, repository: str, *, private: bool, preferred: str = "",
+                            depot_patterns: tuple[str, ...] = ()) -> list[dict]:
     """List a bounded set of published archives as exact preparation sources."""
     repository = validate_github_runner_repository(repository)
     token = _github_token(home) if private else ""
@@ -290,8 +295,9 @@ def release_archive_choices(home: Path, repository: str, *, private: bool, prefe
                 assets[name] = _archive_source(repository, tag, name, asset)
             except ValueError:
                 continue
-        expected = preferred.replace("{tag}", tag).replace("{version}", tag.removeprefix("v"))
-        names = sorted(assets, key=lambda name: (name != expected, name.casefold(), name))
+        expected = expand_asset_pattern(preferred, tag)
+        first = {expected, *(expand_asset_pattern(pattern, tag) for pattern in depot_patterns)}
+        names = sorted(assets, key=lambda name: (name not in first, name.casefold(), name))
         archives = [{"source": assets[name], "pin": digest(assets[name]), "preferred": name == expected}
                     for name in names[:BROWSE_ASSETS_PER_RELEASE]]
         if archives:
@@ -326,7 +332,7 @@ def resolve_release(home: Path, repository: str, tag: str, name: str, *, private
     token = _github_token(home) if private else ""
     published_tag, assets = _published_release(repository, tag, prerelease, partial(_metadata, token=token))
     if pattern:
-        name = name.replace("{tag}", published_tag).replace("{version}", published_tag.removeprefix("v"))
+        name = expand_asset_pattern(name, published_tag)
     name = release_asset_name(name)
     matches = [item for item in assets if isinstance(item, dict) and item.get("name") == name]
     if len(matches) != 1 or matches[0].get("state") != "uploaded":
@@ -334,20 +340,38 @@ def resolve_release(home: Path, repository: str, tag: str, name: str, *, private
     return _archive_source(repository, published_tag, name, matches[0]), token
 
 
-def resolve_depot_archives(home: Path, repository: str, tag: str, selection: dict, *, private: bool) -> tuple[dict, str]:
+def resolve_depot_archives(home: Path, repository: str, tag: str, selection: dict, *, private: bool,
+                           patterns: bool = False, prerelease: bool = False) -> tuple[dict, str]:
     repository = validate_github_runner_repository(repository)
     token = _github_token(home) if private else ""
-    tag, assets = _published_release(repository, tag, False, partial(_metadata, token=token))
-    uploaded = {asset["name"]: asset for asset in _unique_uploaded_assets(assets)}
-    depots = {}
+    tag, assets = _published_release(repository, tag, prerelease, partial(_metadata, token=token))
+    selections = {}
     for depot, choice in selection.items():
         name = choice["asset"]
-        if name not in uploaded:
+        if patterns:
+            name = release_asset_name(expand_asset_pattern(name, tag))
+        selections[depot] = name
+    if len(set(selections.values())) != len(selections):
+        raise ReleaseImportError("Each Steam depot must resolve to a distinct GitHub release archive.")
+    by_name = {name: [] for name in selections.values()}
+    for asset in assets:
+        if isinstance(asset, dict) and isinstance(name := asset.get("name"), str) and name in by_name:
+            by_name[name].append(asset)
+    depots = {}
+    for depot, name in selections.items():
+        matches = by_name[name]
+        if len(matches) > 1:
+            raise ReleaseImportError("GitHub returned multiple assets for a selected Steam depot archive.")
+        if not matches or matches[0].get("state") != "uploaded":
+            if patterns:
+                raise ReleasePending(f"Waiting for the configured archive for Steam depot {depot} on GitHub release {tag}.")
             raise ReleaseImportError("A selected depot archive is no longer available. Browse releases again.")
-        metadata = _archive_source(repository, tag, name, uploaded[name])
-        if digest(metadata) != choice["archive_pin"]:
+        metadata = _archive_source(repository, tag, name, matches[0])
+        if not patterns and digest(metadata) != selection[depot]["archive_pin"]:
             raise ReleaseImportError("A selected depot archive changed. Browse releases again.")
         depots[depot] = metadata
+    if len({archive["asset_id"] for archive in depots.values()}) != len(depots):
+        raise ReleaseImportError("Each Steam depot must resolve to a distinct GitHub release archive.")
     return {"kind": "github-depots", "repository": repository, "tag": tag, "depots": depots}, token
 
 

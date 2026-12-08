@@ -389,7 +389,8 @@ versioned ZIPs on the share for later approval and retries. See the
    prereleases** to follow that track. **Browse GitHub releases** lists recent
    stable releases and prereleases with their downloadable archives, including
    the filename that matches the destination. For a multi-depot Steam app,
-   choose the archive for each depot from one release. Single-archive
+   choose the archive for each depot from one release, or save a filename
+   for each depot to prepare from a tag or on a schedule. Single-archive
    destinations can also use **Import a specific tag** for older releases.
 3. Review the version and archive under **Prepared builds**, then approve the
    upload. For the first itch.io web upload, configure the uploaded file as
@@ -403,6 +404,8 @@ to the release tag's commit and a matching Actions run when available.
 Destinations can also require signed artifact attestations before preparation.
 For versioned filenames and archives with an outer directory,
 see the [GitHub import requirements](game-publishing-operations.md#import-a-github-release).
+Open **GitHub releases** in the panel to find the prepared builds, itch.io
+channel receipts, and Steam upload and branch BuildIDs for a tag.
 
 <a id="unattended-uploads-and-promotion"></a>
 
@@ -416,6 +419,8 @@ see the [GitHub import requirements](game-publishing-operations.md#import-a-gith
    destination. For itch.io, **Compare with current itch.io build** shows added,
    changed, and removed files. Use **View itch.io channels** in Projects to see
    current and pending BuildIDs for channels your Butler account can access.
+   For Steam, **Run SteamPipe preview** generates the manifests locally
+   so you can check the build before uploading.
    Attach any required release-note review, check the approval box,
    then choose **Publish to itch.io** or **Upload to Steam**.
 3. In **Publish history**, open the run for its status and provider BuildID.
@@ -432,7 +437,7 @@ see the [GitHub import requirements](game-publishing-operations.md#import-a-gith
    and rollbacks, use **Steamworks Builds & Betas** and record the live BuildID
    in the panel.
 
-Preparation, upload, beta promotion, and requested itch.io checks update
+Preparation, previews, upload, beta promotion, and requested itch.io checks update
 automatically while the panel is open.
 
 See [schedule behavior, channel promotion, and recovery](game-publishing-operations.md#preparation-schedules-and-manual-publishing).

@@ -8,7 +8,7 @@ from urllib.parse import quote
 from common.service_tools.web_panel_publishing import _STYLE, _escape, _fact, _hidden, _publishing_form, _select, _time
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import project_revision, steam_depots
-from lib.publishing_github import release_archive_choices
+from lib.publishing_github import expand_asset_pattern, release_archive_choices
 from lib.publishing_itch import list_channels
 from lib.publishing_store import identifier, now
 
@@ -28,6 +28,7 @@ def render_releases(state, page_style: str, project_id: str) -> str:
     title = project.get("title", project_id)
     context = project["target"]
     depots = steam_depots(project) if project.get("extra_depots") else []
+    mappings = project.get("github_depot_assets", {})
     if project["provider"] == "steamcmd":
         context = "Steam AppID " + context + " · " + ("Depots " + ", ".join(depots) if depots else "Depot " + project["depot"])
     form = _publishing_form(state, True)
@@ -38,7 +39,7 @@ def render_releases(state, page_style: str, project_id: str) -> str:
                '</a>. Preparation queues the build for review.</p>')
     try:
         releases = release_archive_choices(publishing.home, repository, private=project.get("github_private", False),
-                                           preferred=project.get("github_asset", ""))
+                                           preferred=project.get("github_asset", ""), depot_patterns=tuple(mappings.values()))
     except (OSError, RuntimeError, ValueError):
         content += ('<p class="status failed" role="alert">Could not list GitHub releases. Check the repository URL, '
                     'the VM’s connection, and saved GitHub access for private repositories.</p>' + refresh)
@@ -53,6 +54,7 @@ def render_releases(state, page_style: str, project_id: str) -> str:
             url = "https://github.com/" + repository + "/releases/tag/" + quote(tag, safe="")
             track = 'Prerelease' if release["prerelease"] else 'Stable release'
             options = [("", "Choose an archive")]
+            archive_ids = {}
             for archive in release["archives"]:
                 source = archive["source"]
                 name = source["asset"]
@@ -60,10 +62,13 @@ def render_releases(state, page_style: str, project_id: str) -> str:
                 label = name + ' · ' + (f'{size / (1024 * 1024):,.1f} MiB' if size >= 1024 * 1024 else f'{size:,} bytes')
                 if archive["preferred"]:
                     label += ' · Matches destination'
-                options.append((archive["pin"] + "|" + name, label))
+                archive_ids[name] = archive["pin"] + "|" + name
+                options.append((archive_ids[name], label))
             fields = _hidden("project", project_id) + _hidden("tag", tag) + _hidden("revision", revision)
             if depots:
-                fields += "".join(_select("depot_" + depot, "Archive for depot " + depot, options) for depot in depots)
+                fields += "".join(_select("depot_" + depot, "Archive for depot " + depot, options,
+                                          selected=archive_ids.get(expand_asset_pattern(mappings.get(depot, ""), tag), ""))
+                                  for depot in depots)
             else:
                 fields += _select("archive", "Archive for " + tag, options)
             content += ('<section class="publishing-card"><h2><a href="' + _escape(url) + '">' +

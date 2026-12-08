@@ -144,10 +144,17 @@ Use **Browse GitHub releases** to select a different archive for each of up to
 eight depots from one published tag. The panel reviews one app build with
 all archive names and checksums. SteamCMD uploads the grouped build in one
 operation, followed by the usual separately approved beta promotion.
-The multi-depot picker covers up to 15 recent releases and 20 eligible archives
-per release. Use single-depot destinations for scheduled preparation and local
-or shared build sources. Find the DepotIDs in Steamworks and check that the
-right depots are included in the package used for beta testing.
+The picker covers up to 15 recent releases and 20 eligible archives per release.
+For recurring releases, fill **Steam depot archive filenames** with one
+`DEPOT_ID=filename` entry per line. For example, use `1234=game-windows-{tag}.zip`
+and `1235=game-linux-{version}.tar.gz`. With every depot mapped, you can prepare
+the latest release, enter a specific tag, or enable a preparation schedule.
+The release picker starts with the matching files selected when available.
+Preparation waits until every mapped archive is uploaded on the same release.
+Update the filename mappings when changing the depot list, or clear the
+field to go back to selecting archives in the picker.
+Find the DepotIDs in Steamworks and check that the right depots are included in
+the package used for beta testing.
 HDD and SMB retention work for each selected archive. Keep room on the SSD
 to unpack all selected depots together during preparation and upload.
 
@@ -489,6 +496,11 @@ cleanup. A changed destination configuration requires a fresh preparation.
 Open **Publish history** to reconcile an uncertain upload or follow its provider
 link directly from the run.
 
+**GitHub releases** groups the latest ten tags recorded by the panel. Open a
+tag to see the most recent record per destination, including Steam beta
+promotions and itch.io processing checks. The displayed times come from the
+panel's saved records. Follow a receipt to request another provider check.
+
 Basaltwater automatically checks processing after Butler reports a successful
 upload with a BuildID. Checks stop when itch.io reports completion or failure,
 or after several attempts with increasing delays. Select **Check this BuildID
@@ -505,6 +517,14 @@ verified build. It shows a point-in-time comparison with the reported channel
 BuildID, or identifies the first build on a channel. Run it again after an
 external upload if you need a fresh comparison. It makes no storefront changes
 and requires Butler 15.32.0 or newer.
+
+**Run SteamPipe preview** in **Prepared builds** uses the VM's SteamCMD
+session and generates manifests for the exact reviewed files. This is
+SteamPipe's local preview mode and it creates no Steam BuildID. The panel
+keeps the result and clears the temporary manifests after the check.
+Keep enough local disk space to unpack any retained depot archives.
+Use the separate upload approval when ready to submit the build.
+See the [SteamPipe build script reference](https://partner.steamgames.com/doc/sdk/uploading).
 
 If Butler reports an assigned BuildID before an upload stops, **Publish history**
 keeps that ID and offers the same read-only status check. Use the observation

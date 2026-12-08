@@ -341,7 +341,7 @@ SCRIPT = r'''(() => {
     if (messages.length) announcement.textContent = messages.join(' ');
   }
   function applyPublishingWorkflow(root, fragment) {
-    const ids = ['publishing-activity', 'builds', 'history', 'releases'];
+    const ids = ['publishing-activity', 'builds', 'history', 'releases', 'release-overview'];
     const sections = ids.map(id => [document.getElementById(id), fragment.getElementById(id)]);
     if (sections.slice(0, 3).some(([current, next]) => !current || !next)) throw Error('Invalid publishing status');
     const main = root.closest('.publishing');
@@ -376,6 +376,18 @@ SCRIPT = r'''(() => {
     () => publishingAccounts.querySelector('[data-state="running"]'),
     fragment => applyAccountCards(publishingAccounts, fragment), document.querySelector('[data-publishing-update-error]'));
   const publishingWorkflow = document.querySelector('[data-publishing-workflow]');
+  function revealLinkedPublishingRecord() {
+    const target = document.getElementById(location.hash.slice(1));
+    if (!target || !target.classList.contains('publishing-record-content')) return;
+    for (let disclosure = target.closest('details'); disclosure; disclosure = disclosure.parentElement.closest('details')) {
+      disclosure.open = true;
+    }
+    target.scrollIntoView();
+  }
+  if (publishingWorkflow) {
+    revealLinkedPublishingRecord();
+    window.addEventListener('hashchange', revealLinkedPublishingRecord);
+  }
   if (publishingWorkflow) watchPublishing(publishingWorkflow.dataset.publishingWorkflow, 5000,
     () => publishingWorkflow.dataset.active === 'true',
     fragment => applyPublishingWorkflow(publishingWorkflow, fragment), document.querySelector('[data-workflow-update-error]'));

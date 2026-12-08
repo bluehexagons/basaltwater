@@ -15,9 +15,9 @@ from typing import BinaryIO
 from zipfile import BadZipFile
 
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, checked_directory
+from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, checked_directory, scan
 from lib.publishing_github import MAX_ARCHIVE_BYTES, ReleaseImportError, asset_name, extract_release_archive, extract_zip
-from lib.publishing_store import private_directory
+from lib.publishing_store import digest, private_directory
 from lib.release_management import validate_release_sha256_digest, validate_release_tag
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path, validate_no_control_characters
@@ -39,6 +39,20 @@ def retained_archives(artifact: dict) -> list[dict]:
     if storage := artifact.get("archive_storage"):
         return [storage]
     return list(artifact.get("depot_archives", {}).values())
+
+
+@contextmanager
+def stage_archive(artifact: dict, workdir: Path):
+    if artifact.get("depot_archives"):
+        unpack = unpack_depots(artifact, workdir)
+    elif storage := artifact.get("archive_storage"):
+        unpack = unpack_retained_release(storage, artifact["source"], workdir)
+    else:
+        unpack = unpack_archive(artifact["source"], workdir)
+    with unpack as payload:
+        if digest(scan(payload)) != artifact["digest"]:
+            raise ReleaseImportError("The unpacked archive does not match the prepared build.")
+        yield payload
 
 
 @contextmanager

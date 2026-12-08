@@ -58,7 +58,8 @@ with TemporaryDirectory() as directory:
             multi = "-multi-" in mode
             if multi:
                 publisher.save_project("web", "", "steamcmd", "123", depot="124", username="publisher",
-                                       extra_depots="125", github_repository="example/game")
+                                       extra_depots="125", github_repository="example/game",
+                                       github_depot_assets="124=game-{tag}.zip\\n125=game-linux.tar.gz")
             else:
                 publisher.save_project("web", "", "butler", "example/game:web",
                                        github_repository="example/game", github_asset="game-{tag}.zip")
@@ -74,18 +75,25 @@ with TemporaryDirectory() as directory:
                 outcome = OSError() if mode == "release-picker-failed" else None
                 with patch("lib.publishing_github._metadata", return_value=listed, side_effect=outcome):
                     print(render_releases(state, _PAGE_STYLE, "web"))
-        elif mode.startswith("itch-preview"):
+        elif mode.startswith(("itch-preview", "steam-preview")):
+            steam = mode.startswith("steam-preview")
             root = Path(directory) / "project"
             export = root / "export"
             export.mkdir(parents=True)
             (export / "game.exe").write_text("fixture content")
-            project = publisher.save_project("web", "", "butler", "example/game:web", build_root=str(root))
+            steam_fields = {"depot": "124", "username": "publisher"} if steam else {}
+            project = publisher.save_project("web", "", "steamcmd" if steam else "butler",
+                                             "123" if steam else "example/game:web", build_root=str(root), **steam_fields)
             complete_record(str(root), "export", "v2", project["record"])
             with patch.object(publisher.store, "new_id", return_value="build-fixture"):
                 artifact = publisher.prepare(project["id"])
-            artifact["itch_preview"] = {"state": "queued"} if mode.endswith("-start") else {
-                "state": "observed", "parent": 42, "counts": {"new": 0, "modified": 1, "deleted": 0, "same": 0},
-                "examples": {"modified": ["game.exe"]}, "finished": time.time()}
+            if steam:
+                artifact["steam_preview"] = {"state": "queued"} if mode.endswith("-start") else {
+                    "state": "verified", "finished": time.time()}
+            else:
+                artifact["itch_preview"] = {"state": "queued"} if mode.endswith("-start") else {
+                    "state": "observed", "parent": 42, "counts": {"new": 0, "modified": 1, "deleted": 0, "same": 0},
+                    "examples": {"modified": ["game.exe"]}, "finished": time.time()}
             with publisher.store.transaction() as db:
                 publisher.store.put(db, "artifacts", artifact)
             state.publishing_auth = SimpleNamespace(views=lambda: [])
@@ -122,20 +130,28 @@ with TemporaryDirectory() as directory:
                 publisher.store.put(db, "runs", run)
             state.publishing_auth = SimpleNamespace(views=lambda: [])
             print(render_publishing(state, "", workflow_only=mode != "workflow-start"))
-        elif mode.startswith("steam-beta"):
+        elif mode.startswith("steam-beta") or mode == "github-release-overview":
             project = publisher.save_project("example", "", "steamcmd", "123", depot="124", username="publisher",
                                              github_repository="example/game")
             set_api_key_from_panel(publisher, "a" * 32)
             run = {"id": "steam-upload", "state": "uploaded", "created": 1, "build_id": "v2", "receipt": "456",
                    "project": "example", "project_config": project, "operation": "upload", "artifact": "example-build"}
+            if mode == "github-release-overview":
+                run["source"] = {"kind": "github-depots", "repository": "example/game", "tag": "v2", "depots": {}}
+                web = publisher.save_project("web", "", "butler", "example/game:web", github_repository="example/game")
             with publisher.store.transaction() as db:
                 publisher.store.put(db, "runs", run)
+                if mode == "github-release-overview":
+                    publisher.store.put(db, "runs", {**run, "id": "itch-upload", "project": "web", "created": 2,
+                        "source": {"kind": "github", "repository": "Example/Game", "tag": "v2", "asset": "web.zip"},
+                        "project_config": web, "receipt": "42",
+                        "itch_observation": {"result": "current", "head_build_id": "42", "at": 3}})
             branch_response = {"betas": {"public": {"buildid": 100}, "qa": {"buildid": 200, "reqpassword": True}}}
             with patch("lib.publishing_steam.request", side_effect=[branch_response, {"builds": [{"buildid": 456}]}, branch_response]), \
                  patch.object(publisher.store, "new_id", return_value="steam-promotion"):
                 if mode != "steam-beta-start":
                     refresh_branches(publisher, run["id"])
-                if mode == "steam-beta-review":
+                if mode in ("steam-beta-review", "github-release-overview"):
                     prepare_beta(publisher, run["id"], "qa")
             state.publishing_auth = SimpleNamespace(views=lambda: [])
             print(render_publishing(state, _PAGE_STYLE))
@@ -303,6 +319,40 @@ test.describe('publishing live updates', () => {
     await expect(card.getByText('game.exe', {exact: true})).toBeVisible();
   });
 
+  test('SteamPipe preview updates in place while upload still needs approval', async ({page}) => {
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const done = publishingFragment('steam-preview-done');
+    await page.route(origin + '/publishing/workflow-status', async route => {
+      await pending;
+      await route.fulfill({contentType: 'text/html', body: done});
+    });
+    await openPublishing(page, 'steam-preview-start', '#build-build-fixture');
+    const card = page.locator('[data-publishing-card="build-build-fixture"]');
+    await expect(card.getByText('SteamPipe preview queued.')).toBeVisible();
+    const approval = card.getByRole('checkbox', {name: 'Approve v2 for 123 / depot 124'});
+    await approval.focus();
+    finish();
+    await expect(card.getByText(/SteamPipe preview passed/)).toBeVisible();
+    await expect(approval).not.toBeChecked();
+    await expect(approval).toBeFocused();
+    await expect(card.getByRole('button', {name: 'Run SteamPipe preview'})).toBeVisible();
+  });
+
+  test('GitHub release overview opens its Steam and itch.io receipts', async ({page}) => {
+    await page.setViewportSize({width: 360, height: 800});
+    await openPublishing(page, 'github-release-overview', '#release-overview');
+    const overview = page.locator('#release-overview');
+    await overview.locator('summary').click();
+    await expect(overview.getByRole('link', {name: 'View tag on GitHub'}))
+      .toHaveAttribute('href', 'https://github.com/example/game/releases/tag/v2');
+    await overview.getByRole('link', {name: 'Processed at last itch.io check · BuildID 42'}).click();
+    await expect(page.locator('[data-publishing-card="run-itch-upload"]')).toHaveAttribute('open', '');
+    await overview.getByRole('link', {name: 'Awaiting approval · BuildID 456'}).click();
+    await expect(page.locator('[data-publishing-card="release-steam-promotion"]')).toHaveAttribute('open', '');
+    expect(await overview.evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
+  });
+
   test('publishing build jobs refresh without reloading the narrow panel', async ({page}) => {
     const url = origin + '/publishing';
     await page.setViewportSize({width: 360, height: 800});
@@ -408,8 +458,8 @@ test('Steam depot picker submits the archives together without approving an uplo
   });
   await page.goto(origin + '/publishing#project-web');
   await page.getByRole('button', {name: 'Browse GitHub releases'}).click();
-  await page.getByRole('combobox', {name: 'Archive for depot 124'}).selectOption({label: 'game-v2-rc1.zip · 4,567 bytes'});
-  await page.getByRole('combobox', {name: 'Archive for depot 125'}).selectOption({label: 'game-linux.tar.gz · 9,876 bytes'});
+  await expect(page.getByRole('combobox', {name: 'Archive for depot 124'})).toHaveValue(/\|game-v2-rc1\.zip$/);
+  await expect(page.getByRole('combobox', {name: 'Archive for depot 125'})).toHaveValue(/\|game-linux\.tar\.gz$/);
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.getByRole('button', {name: 'Prepare all selected depots'}).click();
   await expect(page.getByText('Fixture Steam preparation queued')).toBeVisible();

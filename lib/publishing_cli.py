@@ -36,6 +36,7 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("provider", choices=PROVIDERS)
     command.add_argument("target")
     command.add_argument("--depot", default="")
+    command.add_argument("--extra-depots", help="Comma-separated additional Steam DepotIDs; pass an empty string to clear")
     command.add_argument("--username", default="")
     command.add_argument("--record", default=".basaltwater/publishing-complete.json")
     command.add_argument("--hidden", action="store_true", help="Request hidden visibility when creating an itch.io channel")
@@ -45,6 +46,8 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("--github-repository", default="", help="GitHub OWNER/REPO used for release archives")
     command.add_argument("--github-workflow", metavar="FILENAME", help="Filter panel build runs to a workflow such as release.yml")
     command.add_argument("--github-asset", default="", help="ZIP or tar.gz filename with optional {tag} or {version}")
+    command.add_argument("--github-depot-asset", action="append", metavar="DEPOT_ID=FILENAME",
+                         help="GitHub ZIP or tar.gz filename for a Steam depot; repeat for each depot or pass an empty string to clear")
     command.add_argument("--github-private", action="store_true", help="Use the VM account's GitHub CLI credentials")
     command.add_argument("--github-prerelease", action="store_true", help="Track published GitHub prereleases")
     command.add_argument("--github-unwrap", action="store_true", help="Remove the single outer archive directory")
@@ -174,7 +177,8 @@ def run_publishing_command(args: argparse.Namespace) -> int:
                                             github_private=args.github_private, github_asset=args.github_asset,
                                             archive_root=args.archive_root, github_prerelease=args.github_prerelease,
                                             github_unwrap=args.github_unwrap, github_storage=args.github_storage,
-                                            github_workflow=args.github_workflow)
+                                            github_workflow=args.github_workflow, extra_depots=args.extra_depots,
+                                            github_depot_assets="\n".join(args.github_depot_asset) if args.github_depot_asset is not None else None)
         elif name == "complete":
             result = complete_record(args.repository, args.path, args.build_id, args.record)
         elif name == "archive-complete":

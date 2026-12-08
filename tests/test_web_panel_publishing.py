@@ -506,7 +506,7 @@ class PublishingPanelTests(unittest.TestCase):
 
     def test_destination_forms_only_require_fields_for_the_selected_storefront(self):
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
-        forms = re.findall(r'<form [^>]+action="/actions/publishing/project#projects">(.*?)</form>', page)
+        forms = re.findall(r'<form [^>]+action="/actions/publishing/project#projects">(.*?)</form>', page, re.DOTALL)
         self.assertEqual(len(forms), 2)
         itch, steam = forms
         self.assertIn('name="provider" value="butler"', itch)
@@ -638,6 +638,54 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("Compared with channel BuildID <code>42</code>", page)
         self.assertIn("old &lt;name&gt;.bin", page)
         self.assertEqual(self.publisher.status()["runs"], [])
+
+    def test_steam_preview_requires_panel_auth_and_rejects_upload_receipts(self):
+        manager = self.state.publishing
+        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
+        artifact = self.publisher.prepare("steam")
+        artifact_id = artifact["id"]
+        action = "/actions/publishing/steam-preview"
+        values = {"csrf": self.state.csrf_token, "artifact": artifact_id}
+        handler = self.handler(action, values)
+        handler.headers.replace_header("X-Basaltwater-User", "other")
+        handler.do_POST()
+        self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+        self.assertNotIn("steam_preview", self.publisher.status()["artifacts"][0])
+
+        def preview(command, *, on_output, pass_fds, **options):
+            self.assertEqual(command[:4], ["/fixture/steamcmd", "+login", "publisher", "+run_app_build"])
+            self.assertEqual(command[-1], "+quit")
+            self.assertEqual(len(pass_fds), 1)
+            script = Path(command[4])
+            vdf = script.read_text()
+            self.assertIn('"Preview" "1"', vdf)
+            self.assertNotIn("SetLive", vdf)
+            self.assertIn(artifact["snapshot"], vdf)
+            self.assertIn('"DepotID" "124"', (script.parent / "depot.vdf").read_text())
+            for line in lines:
+                on_output(line)
+            return 0
+
+        for lines, outcome in (
+                (["Successfully finished AppID 123 build preview."], "passed"),
+                (["Successfully finished AppID 321 build preview."], "failed"),
+                (["Could not read /content/Successfully finished AppID 123 build preview.txt"], "failed"),
+                (["Successfully finished AppID 123 build preview.",
+                  "Successfully finished AppID 123 build (BuildID 456)."], "failed")):
+            with self.subTest(lines=lines), patch.object(manager, "start_worker") as start, \
+                    patch("lib.publishing_steam_preview.executable", return_value="/fixture/steamcmd"), \
+                    patch("lib.publishing_steam_preview.run_streamed", side_effect=preview):
+                handler = self.handler(action, values)
+                handler.do_POST()
+                handler.send_header.assert_any_call("Location", "/publishing#build-" + artifact_id)
+                start.assert_called_once_with(queue="preparation")
+                self.assertIn("SteamPipe preview in progress", view.render_publishing(self.state, panel._PAGE_STYLE))
+                with self.assertRaisesRegex(ValueError, "Wait for the SteamPipe preview"):
+                    self.publisher.remove_artifact(artifact_id)
+                work_preparations(manager)
+                self.assertIn("SteamPipe preview " + outcome, view.render_publishing(self.state, panel._PAGE_STYLE))
+                self.assertFalse((self.publisher.store.root / "archive-work/steam-preview").exists())
+                self.assertEqual(self.publisher.status()["runs"], [])
 
     def test_workflow_filter_can_change_through_panel_without_changing_review_revision(self):
         project = self.publisher.save_project("ci", "", "butler", "owner/game:linux",
