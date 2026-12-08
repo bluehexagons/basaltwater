@@ -24,6 +24,7 @@ from common.service_tools import web_panel_publishing_import as importer
 from common.service_tools.web_panel_publishing_releases import render_releases
 from common.service_tools.web_panel_service import _PAGE_STYLE
 from lib.publishing import Publishing
+from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import login_view
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_preparation import queue_preparation
@@ -54,16 +55,41 @@ with TemporaryDirectory() as directory:
                 content, _ = importer.import_action(state, posted) if posted else (None, "")
             print(importer.render_import(state, _PAGE_STYLE, content))
         elif mode.startswith("release-picker"):
-            publisher.save_project("web", "", "butler", "example/game:web", github_repository="example/game", github_asset="game-{tag}.zip")
+            multi = "-multi-" in mode
+            if multi:
+                publisher.save_project("web", "", "steamcmd", "123", depot="124", username="publisher",
+                                       extra_depots="125", github_repository="example/game")
+            else:
+                publisher.save_project("web", "", "butler", "example/game:web",
+                                       github_repository="example/game", github_asset="game-{tag}.zip")
             state.publishing_auth = SimpleNamespace(views=lambda: [])
             listed = [{"tag_name": "v2-rc1", "draft": False, "prerelease": True, "assets": [
                 {"name": "game-v2-rc1.zip", "state": "uploaded", "id": 42, "size": 4567, "digest": "sha256:" + "a" * 64}]}]
-            if mode == "release-picker-start":
+            if multi:
+                listed[0]["assets"].append({"name": "game-linux.tar.gz", "state": "uploaded", "id": 43,
+                                            "size": 9876, "digest": "sha256:" + "b" * 64})
+            if mode.endswith("-start"):
                 print(render_publishing(state, _PAGE_STYLE))
             else:
                 outcome = OSError() if mode == "release-picker-failed" else None
                 with patch("lib.publishing_github._metadata", return_value=listed, side_effect=outcome):
                     print(render_releases(state, _PAGE_STYLE, "web"))
+        elif mode.startswith("itch-preview"):
+            root = Path(directory) / "project"
+            export = root / "export"
+            export.mkdir(parents=True)
+            (export / "game.exe").write_text("fixture content")
+            project = publisher.save_project("web", "", "butler", "example/game:web", build_root=str(root))
+            complete_record(str(root), "export", "v2", project["record"])
+            with patch.object(publisher.store, "new_id", return_value="build-fixture"):
+                artifact = publisher.prepare(project["id"])
+            artifact["itch_preview"] = {"state": "queued"} if mode.endswith("-start") else {
+                "state": "observed", "parent": 42, "counts": {"new": 0, "modified": 1, "deleted": 0, "same": 0},
+                "examples": {"modified": ["game.exe"]}, "finished": time.time()}
+            with publisher.store.transaction() as db:
+                publisher.store.put(db, "artifacts", artifact)
+            state.publishing_auth = SimpleNamespace(views=lambda: [])
+            print(render_publishing(state, _PAGE_STYLE, workflow_only=mode.endswith("-done")))
         elif mode.startswith("build-jobs"):
             project = publisher.save_project("example", "", "butler", "example/game:web",
                                              github_repository="example/game", github_workflow="release.yml")
@@ -254,6 +280,29 @@ test.describe('publishing live updates', () => {
     expect(page.url()).toBe(url + '#build-preparations');
   });
 
+  test('Butler file comparison updates while preserving the upload approval', async ({page}) => {
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const done = publishingFragment('itch-preview-done');
+    await page.route(origin + '/publishing/workflow-status', async route => {
+      await pending;
+      await route.fulfill({contentType: 'text/html', body: done});
+    });
+    await openPublishing(page, 'itch-preview-start', '#builds');
+    const card = page.locator('[data-publishing-card="build-build-fixture"]');
+    await card.locator('summary').first().click();
+    await expect(card.getByText('Butler comparison queued.')).toBeVisible();
+    const approval = card.getByRole('checkbox', {name: 'Approve v2 for example/game:web'});
+    await expect(approval).not.toBeChecked();
+    await approval.focus();
+    finish();
+    await expect(card.getByText('Compared with channel BuildID 42')).toBeVisible();
+    await expect(approval).not.toBeChecked();
+    await expect(approval).toBeFocused();
+    await card.getByText('Largest changes', {exact: true}).click();
+    await expect(card.getByText('game.exe', {exact: true})).toBeVisible();
+  });
+
   test('publishing build jobs refresh without reloading the narrow panel', async ({page}) => {
     const url = origin + '/publishing';
     await page.setViewportSize({width: 360, height: 800});
@@ -340,6 +389,30 @@ test('GitHub release picker recovers from a lookup error and submits the selecte
   expect(await page.locator('html').evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
   await page.getByRole('button', {name: 'Prepare selected archive'}).click();
   await expect(page.getByText('Fixture preparation queued')).toBeVisible();
+});
+
+test('Steam depot picker submits the archives together without approving an upload', async ({page}) => {
+  await page.setViewportSize({width: 360, height: 800});
+  const response = await page.request.get(origin + '/');
+  const headers = {...response.headers(), 'content-type': 'text/html; charset=utf-8'};
+  delete headers['content-length'];
+  await page.route(origin + '/publishing', route => route.fulfill({headers, body: publishingFragment('release-picker-multi-start')}));
+  await page.route(origin + '/actions/publishing/browse-releases', route => route.fulfill({headers, body: publishingFragment('release-picker-multi-list')}));
+  await page.route(origin + '/actions/publishing/prepare-depots', route => {
+    const form = new URLSearchParams(route.request().postData());
+    expect(form.get('tag')).toBe('v2-rc1');
+    expect(form.get('depot_124')).toMatch(/^[a-f0-9]{64}\|game-v2-rc1\.zip$/);
+    expect(form.get('depot_125')).toMatch(/^[a-f0-9]{64}\|game-linux\.tar\.gz$/);
+    expect(form.get('confirmation')).toBeNull();
+    return route.fulfill({contentType: 'text/plain', body: 'Fixture Steam preparation queued'});
+  });
+  await page.goto(origin + '/publishing#project-web');
+  await page.getByRole('button', {name: 'Browse GitHub releases'}).click();
+  await page.getByRole('combobox', {name: 'Archive for depot 124'}).selectOption({label: 'game-v2-rc1.zip · 4,567 bytes'});
+  await page.getByRole('combobox', {name: 'Archive for depot 125'}).selectOption({label: 'game-linux.tar.gz · 9,876 bytes'});
+  expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.getByRole('button', {name: 'Prepare all selected depots'}).click();
+  await expect(page.getByText('Fixture Steam preparation queued')).toBeVisible();
 });
 
 test('publishing project import supports keyboard entry and review on a narrow screen', async ({page}) => {

@@ -334,6 +334,23 @@ def resolve_release(home: Path, repository: str, tag: str, name: str, *, private
     return _archive_source(repository, published_tag, name, matches[0]), token
 
 
+def resolve_depot_archives(home: Path, repository: str, tag: str, selection: dict, *, private: bool) -> tuple[dict, str]:
+    repository = validate_github_runner_repository(repository)
+    token = _github_token(home) if private else ""
+    tag, assets = _published_release(repository, tag, False, partial(_metadata, token=token))
+    uploaded = {asset["name"]: asset for asset in _unique_uploaded_assets(assets)}
+    depots = {}
+    for depot, choice in selection.items():
+        name = choice["asset"]
+        if name not in uploaded:
+            raise ReleaseImportError("A selected depot archive is no longer available. Browse releases again.")
+        metadata = _archive_source(repository, tag, name, uploaded[name])
+        if digest(metadata) != choice["archive_pin"]:
+            raise ReleaseImportError("A selected depot archive changed. Browse releases again.")
+        depots[depot] = metadata
+    return {"kind": "github-depots", "repository": repository, "tag": tag, "depots": depots}, token
+
+
 def download_release(metadata: dict, token: str, output: Path) -> None:
     endpoint = f"/repos/{metadata['repository']}/releases/assets/{metadata['asset_id']}"
     size = metadata["size"]
@@ -387,7 +404,8 @@ def _extract_file(source, output: Path, mode: int) -> None:
         os.fsync(target.fileno())
 
 
-def extract_zip(archive: Path, destination: Path) -> None:
+def extract_zip(archive: Path, destination: Path, *, max_files: int = MAX_FILES,
+                max_bytes: int = MAX_BYTES) -> tuple[int, int]:
     # Bound the central directory before ZipFile loads it into memory.
     # Multi-volume and ZIP64 layouts are excluded.
     with archive.open("rb") as stream:
@@ -403,6 +421,7 @@ def extract_zip(archive: Path, destination: Path) -> None:
             raise ReleaseImportError("The ZIP directory is invalid or exceeds the metadata or file limit.")
         with zipfile.ZipFile(stream) as zipped:
             seen = set()
+            count = 0
             total = 0
             for info in zipped.infolist():
                 if len(seen) >= MAX_FILES:
@@ -414,18 +433,20 @@ def extract_zip(archive: Path, destination: Path) -> None:
                     raise ReleaseImportError("The ZIP contains links, special files or encrypted files.")
                 if info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}:
                     raise ReleaseImportError("Use stored or deflated ZIP compression.")
-                total += info.file_size
-                if total > MAX_BYTES:
-                    raise ReleaseImportError("The unpacked ZIP exceeds the artifact size limit.")
                 output = destination / path
                 if info.is_dir():
                     output.mkdir(mode=0o700, parents=True, exist_ok=True)
                 else:
+                    count += 1
+                    total += info.file_size
+                    if count > max_files or total > max_bytes:
+                        raise ReleaseImportError("The unpacked ZIP exceeds the artifact file or size limit.")
                     try:
                         with zipped.open(info) as source:
                             _extract_file(source, output, mode)
                     except zlib.error:
                         raise ReleaseImportError("The ZIP contains invalid compressed data.") from None
+            return count, total
 
 
 class _ReleaseTarInfo(tarfile.TarInfo):
@@ -447,12 +468,13 @@ class _ReleaseTarInfo(tarfile.TarInfo):
         return super()._proc_member(archive)
 
 
-def extract_release_archive(archive: Path, destination: Path, name: str) -> None:
+def extract_release_archive(archive: Path, destination: Path, name: str, *, max_files: int = MAX_FILES,
+                            max_bytes: int = MAX_BYTES) -> tuple[int, int]:
     if name.lower().endswith(".zip"):
-        extract_zip(archive, destination)
-        return
+        return extract_zip(archive, destination, max_files=max_files, max_bytes=max_bytes)
     seen: set[str] = set()
     has_root = False
+    count = 0
     total = 0
     try:
         with tarfile.open(archive, "r|gz", tarinfo=_ReleaseTarInfo) as packed:
@@ -463,14 +485,16 @@ def extract_release_archive(archive: Path, destination: Path, name: str) -> None
                     has_root = True
                     continue
                 path = _archive_path(member.name.removeprefix("./").removesuffix("/"), seen)
-                total += member.size
-                if total > MAX_BYTES:
-                    raise ReleaseImportError("The unpacked tar archive exceeds the artifact size limit.")
                 output = destination / path
                 if member.isdir():
                     output.mkdir(mode=0o700, parents=True, exist_ok=True)
                 else:
+                    count += 1
+                    total += member.size
+                    if count > max_files or total > max_bytes:
+                        raise ReleaseImportError("The unpacked tar archive exceeds the artifact file or size limit.")
                     with packed.extractfile(member) as source:
                         _extract_file(source, output, member.mode)
     except (tarfile.TarError, EOFError, zlib.error):
         raise ReleaseImportError("The GitHub tar archive could not be unpacked.") from None
+    return count, total

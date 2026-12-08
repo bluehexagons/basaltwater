@@ -51,13 +51,14 @@ def api_key_saved(publishing: Publishing) -> bool:
 
 
 def request(publishing: Publishing, method: str, fields: dict, *, mutate: bool = False) -> dict:
-    allowed = {"GetAppBetas", "GetAppBuilds", "SetAppBuildLive"}
+    catalog = method == "GetPartnerAppListForWebAPIKey"
+    allowed = {"GetAppBetas", "GetAppBuilds", "SetAppBuildLive", "GetPartnerAppListForWebAPIKey"}
     if method not in allowed:
         raise ValueError("Unsupported Steam operation")
     if mutate != (method == "SetAppBuildLive"):
         raise ValueError("Invalid Steam request mode")
     allowed_fields = {"appid", "buildid", "betakey"} if mutate else {"appid", "count"} if method == "GetAppBuilds" else {"appid"}
-    if set(fields) - allowed_fields or "appid" not in fields:
+    if (catalog and fields) or (not catalog and (set(fields) - allowed_fields or "appid" not in fields)):
         raise ValueError("Unsupported Steam request fields")
     for name in ("appid", "buildid", "count"):
         if name in fields:
@@ -68,20 +69,22 @@ def request(publishing: Publishing, method: str, fields: dict, *, mutate: bool =
             raise ValueError("Steam promotion accepts only app, build and beta branch")
     headers = {"x-webapi-key": _api_key(publishing), "Cache-Control": "no-cache"}
     encoded = urllib.parse.urlencode(fields)
-    endpoint = f"/ISteamApps/{method}/{'v2' if mutate else 'v1'}/"
+    endpoint = f"/ISteamApps/{method}/{'v2' if mutate or catalog else 'v1'}/"
     connection = http.client.HTTPSConnection("partner.steam-api.com", timeout=30 if mutate else 10)
     try:
         if mutate:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
             connection.request("POST", endpoint, body=encoded, headers=headers)
         else:
-            connection.request("GET", endpoint + "?" + encoded, headers=headers)
+            connection.request("GET", endpoint + ("?" + encoded if fields else ""), headers=headers)
         response = connection.getresponse()
         payload = response.read(MAX_RESPONSE + 1)
         # No redirects, response reflection, URL logging, or default confirmation.
         if response.status != 200 or len(payload) > MAX_RESPONSE:
             raise RuntimeError("Steam response unavailable; inspect the operation before retrying")
         value = json.loads(payload)
+        if catalog and isinstance(value, dict) and isinstance(value.get("applist"), dict):
+            return value["applist"]
         if not isinstance(value, dict) or not isinstance(value.get("response"), dict):
             raise ValueError("Unsupported Steam response schema")
         document = value["response"]
@@ -90,6 +93,27 @@ def request(publishing: Publishing, method: str, fields: dict, *, mutate: bool =
         return document
     finally:
         connection.close()
+
+
+def partner_apps(publishing: Publishing) -> list[tuple[str, str]]:
+    document = request(publishing, "GetPartnerAppListForWebAPIKey", {})
+    apps = document.get("apps")
+    if isinstance(apps, dict):
+        apps = apps.get("app", [])
+    if not isinstance(apps, list) or len(apps) > 1000:
+        raise ValueError("Unsupported Steamworks app list")
+    choices = {}
+    for app in apps:
+        if not isinstance(app, dict):
+            continue
+        try:
+            app_id = target(str(app.get("appid")), "steamcmd")
+            name = safe_text(app.get("app_name"), limit=160)
+            name.encode("utf-8")
+        except ValueError:
+            continue
+        choices[app_id] = f"{name} · {app_id}"
+    return sorted(choices.items(), key=lambda item: item[1].casefold())
 
 
 def branches(response: dict) -> dict[str, dict]:
@@ -202,6 +226,8 @@ def queue_beta(publishing: Publishing, release_id: str, *, principal: str = "") 
                "artifact": uploaded["artifact"], "build_id": uploaded.get("build_id"),
                "artifact_digest": uploaded.get("artifact_digest"), "source": uploaded.get("source"),
                "branch": release["branch"]}
+        if "github_provenance" in uploaded:
+            run["github_provenance"] = uploaded["github_provenance"]
         if principal:
             run["approved_by"] = safe_text(principal, limit=80)
         db.execute("INSERT INTO dispatches VALUES(?,?)", (identity, run["id"]))

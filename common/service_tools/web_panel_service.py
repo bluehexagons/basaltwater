@@ -1922,6 +1922,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             "/publishing": "publishing", PUBLISHING_ACCOUNT_STATUS_PATH: "publishing", PUBLISHING_WORKFLOW_STATUS_PATH: "publishing",
             PUBLISHING_BUILD_STATUS_PATH: "publishing",
             PUBLISHING_IMPORT_PATH: "publishing", publishing_import.ACTION: "publishing", publishing_releases.ACTION: "publishing",
+            publishing_releases.ITCH_CHANNELS_ACTION: "publishing", "/actions/publishing/steam-catalog": "publishing",
             "/admin": "admin", "/shares-data": "shares-data",
             "/actions/data/review": "shares-data", "/actions/data/submit": "shares-data",
             COMPARE_ACTION: "shares-data", VERIFY_ACTION: "shares-data", MEDIA_PATH: "shares-data",
@@ -2255,7 +2256,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         publishing_paths = {"/actions/publishing/" + action for action in PUBLISHING_FIELDS}
         maintenance_paths = {"/actions/maintenance-agent", "/actions/agent-inbox"}
         storage_paths = {"/actions/storage-scan", storage_cleanup.ACTION}
-        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths | {publishing_import.ACTION, publishing_releases.ACTION}:
+        publishing_read_paths = {publishing_releases.ACTION, publishing_releases.ITCH_CHANNELS_ACTION,
+                                 "/actions/publishing/steam-catalog"}
+        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths | {publishing_import.ACTION} | publishing_read_paths:
             self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
             return
         if parsed.query:
@@ -2317,8 +2320,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if path == publishing_import.ACTION:
             self._handle_publishing_import(values)
             return
-        if path == publishing_releases.ACTION:
-            self._handle_publishing_releases(values)
+        if path in publishing_read_paths:
+            self._handle_publishing_lookup(path, values)
             return
         if path == "/actions/storage-scan":
             try:
@@ -2478,12 +2481,13 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.FORBIDDEN, "Secure transport required for publishing changes\n", "text/plain")
             return
         action = path.rsplit("/", 1)[-1]
-        if set(values) - {"csrf", *PUBLISHING_FIELDS[action]} or any(len(entries) != 1 for entries in values.values()):
+        fields = {key for key in values if action != "prepare-depots" or not key.startswith("depot_")}
+        if fields - {"csrf", *PUBLISHING_FIELDS[action]} or any(len(entries) != 1 for entries in values.values()):
             self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing action\n", "text/plain")
             return
         steam_lookup = action in STEAM_LOOKUPS
-        picked_release = action == "prepare" and "archive" in values
-        if picked_release and not self._secure_publishing_discovery():
+        picked_release = action == "prepare-depots" or action == "prepare" and "archive" in values
+        if (picked_release or action == "itch-preview") and not self._secure_publishing_discovery():
             return
         if action in STEAM_API_ACTIONS and (self.headers.get_all("X-Forwarded-Proto") != ["https"]
                                             or self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]):
@@ -2525,25 +2529,42 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             location = "/publishing#accounts"
         elif picked_release:
             location = "/publishing#build-preparations"
+        elif action == "itch-preview":
+            location = "/publishing#build-" + values["artifact"][0]
         else:
             location = "/publishing"
         self.send_header("Location", location)
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
 
-    def _handle_publishing_releases(self, values: dict[str, list[str]]) -> None:
+    def _handle_publishing_lookup(self, path: str, values: dict[str, list[str]]) -> None:
         if not self._secure_publishing_discovery():
             return
-        if set(values) != {"csrf", "project"} or len(values["project"]) != 1:
+        catalog = path == "/actions/publishing/steam-catalog"
+        fields = {"csrf"} if catalog else {"csrf", "project"}
+        if set(values) != fields or any(len(entries) != 1 for entries in values.values()):
             self._send(HTTPStatus.BAD_REQUEST, "Choose a publishing destination\n", "text/plain")
             return
         if not self.state.status.requests.acquire(blocking=False):
             self._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try this request again.\n", "text/plain")
             return
         try:
-            page = publishing_releases.render_releases(self.state, _PAGE_STYLE, values["project"][0])
-        except (OSError, RuntimeError, ValueError):
-            self._send(HTTPStatus.UNPROCESSABLE_ENTITY, "Could not load the publishing destination. Return to Projects and try again.\n", "text/plain")
+            if catalog:
+                from lib.publishing_steam import partner_apps
+
+                if "steamcmd" not in self.state.features().tools:
+                    raise ValueError("SteamCMD is not installed.")
+                apps = partner_apps(self.state.publishing)
+                error = "" if apps else "Steamworks returned no apps for this publisher key."
+                page = render_publishing(self.state, _PAGE_STYLE, steam_catalog=apps, error=error)
+            else:
+                render = (publishing_releases.render_releases if path == publishing_releases.ACTION
+                          else publishing_releases.render_itch_channels)
+                page = render(self.state, _PAGE_STYLE, values["project"][0])
+        except (KeyError, OSError, RuntimeError, ValueError, http.client.HTTPException):
+            message = ("Could not list Steam apps. Check the saved Steamworks publisher key in Accounts." if catalog
+                       else "Could not load the publishing destination. Return to Projects and try again.")
+            self._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_publishing(self.state, _PAGE_STYLE, error=message), "text/html")
             return
         finally:
             self.state.status.requests.release()

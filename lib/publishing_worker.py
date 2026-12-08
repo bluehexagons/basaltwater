@@ -15,8 +15,8 @@ import subprocess
 import time
 
 from lib.atomic_io import write_text_atomic
-from lib.publishing import PROVIDERS, Publishing
-from lib.publishing_archive import archive_backed, clear_workspace, unpack_archive, unpack_retained_release
+from lib.publishing import PROVIDERS, Publishing, steam_depots
+from lib.publishing_archive import archive_backed, clear_workspace, unpack_archive, unpack_depots, unpack_retained_release
 from lib.publishing_artifacts import scan
 from lib.publishing_auth import credential_paths, environment, executable
 from lib.publishing_github import ReleaseImportError
@@ -47,15 +47,20 @@ def upload_command(publishing: Publishing, run: dict, artifact: dict) -> list[st
         if any(c in value for c in '\\"\r\n'):
             raise ValueError("Unsafe VDF path")
         return '"' + value + '"'
-    depot = directory / "depot.vdf"
     output = private_directory(directory / "output")
-    write_text_atomic(str(depot), '"DepotBuildConfig" { "DepotID" ' + quote(project["depot"]) +
-                      ' "ContentRoot" ' + quote(artifact["snapshot"]) +
-                      ' "FileMapping" { "LocalPath" "*" "DepotPath" "." "recursive" "1" } }\n', mode=0o600)
+    mappings = []
+    grouped = bool(project.get("extra_depots"))
+    for depot_id in steam_depots(project):
+        depot = directory / (f"depot-{depot_id}.vdf" if grouped else "depot.vdf")
+        content = str(Path(artifact["snapshot"]) / depot_id) if grouped else artifact["snapshot"]
+        write_text_atomic(str(depot), '"DepotBuild" { "DepotID" ' + quote(depot_id) +
+                          ' "ContentRoot" ' + quote(content) +
+                          ' "FileMapping" { "LocalPath" "*" "DepotPath" "." "Recursive" "1" } }\n', mode=0o600)
+        mappings.append(quote(depot_id) + " " + quote(str(depot)))
     app = directory / "app.vdf"
     write_text_atomic(str(app), '"AppBuild" { "AppID" ' + quote(project["target"]) + ' "Desc" ' + quote(run["id"]) +
                       ' "BuildOutput" ' + quote(str(output)) + ' "ContentRoot" ' + quote(artifact["snapshot"]) +
-                      ' "Depots" { ' + quote(project["depot"]) + ' ' + quote(str(depot)) + ' } }\n', mode=0o600)
+                      ' "Depots" { ' + " ".join(mappings) + ' } }\n', mode=0o600)
     return [binary, "+login", project["username"], "+run_app_build", str(app), "+quit"]
 
 
@@ -210,7 +215,9 @@ def _dispatch(publishing: Publishing) -> None:
                                     artifact = publishing.store.get(db, "artifacts", saved["artifact"])
                                 if archive_backed(artifact):
                                     workdir = root / "archive-work" / service
-                                    if storage := artifact.get("archive_storage"):
+                                    if artifact.get("depot_archives"):
+                                        payload = workspace.enter_context(unpack_depots(artifact, workdir))
+                                    elif storage := artifact.get("archive_storage"):
                                         payload = workspace.enter_context(unpack_retained_release(storage, artifact["source"], workdir))
                                     else:
                                         payload = workspace.enter_context(unpack_archive(artifact["source"], workdir))

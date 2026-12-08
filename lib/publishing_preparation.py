@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import http.client
 import json
 import os
@@ -10,14 +11,15 @@ import re
 import shutil
 import zipfile
 
-from lib.publishing import Publishing, project_revision
-from lib.publishing_archive import clear_workspace, unpack_retained_release, unwrap_release
-from lib.publishing_artifacts import scan
+from lib.publishing import Publishing, project_revision, steam_depots
+from lib.publishing_archive import clear_workspace, retained_archives, unpack_retained_release, unwrap_release
+from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, scan
 from lib.publishing_github import (
     GitHubRetry, ReleaseImportError, ReleasePending, download_release, extract_release_archive,
-    redownload_release, release_asset_name, resolve_release,
+    redownload_release, release_asset_name, resolve_depot_archives, resolve_release,
 )
-from lib.publishing_itch import work_check
+from lib.publishing_itch import work_check, work_preview
+from lib.publishing_provenance import release_provenance, verify_archive
 from lib.publishing_release_storage import (
     ArchiveMountPending, clean_release_archives, queue_archive_cleanup, release_storage, retained_name,
 )
@@ -26,7 +28,8 @@ from lib.release_management import validate_release_tag
 
 
 def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "", asset: str = "",
-                      latest: bool = False, archive_pin: str = "", expected_revision: str = "") -> dict:
+                      latest: bool = False, archive_pin: str = "", expected_revision: str = "",
+                      depots: dict[str, str] | None = None) -> dict:
     with publishing.store.transaction() as db:
         project = publishing.store.get(db, "projects", project_id)
         revision = project_revision(project)
@@ -36,7 +39,21 @@ def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "",
         if expected_revision and expected_revision != revision:
             raise ValueError("Destination changed; browse releases again")
         source = {"kind": "directory"}
-        if latest or tag or asset:
+        if project.get("extra_depots") or depots is not None:
+            if (not project.get("extra_depots") or not depots or set(depots) != set(steam_depots(project))
+                    or not expected_revision or not tag or asset or latest or archive_pin):
+                raise ValueError("Choose an archive for every Steam depot from one GitHub release.")
+            choices = {}
+            for depot in sorted(depots, key=int):
+                pin, separator, name = depots[depot].partition("|")
+                if not separator or not re.fullmatch(r"[0-9a-f]{64}", pin):
+                    raise ValueError("Choose an archive for every Steam depot.")
+                choices[depot] = {"asset": release_asset_name(name), "archive_pin": pin}
+            if len({choice["asset"] for choice in choices.values()}) != len(choices):
+                raise ValueError("Choose a distinct archive for each Steam depot.")
+            source = {"kind": "github-depots", "repository": project["github_repository"],
+                      "tag": validate_release_tag(tag), "depots": choices}
+        elif latest or tag or asset:
             if not project.get("github_repository"):
                 raise ValueError("Configure a GitHub repository first")
             if latest and (tag or asset):
@@ -54,6 +71,8 @@ def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "",
                 source["prerelease"] = True
             if archive_pin:
                 source["archive_pin"] = archive_pin
+        elif project.get("github_attest"):
+            raise ReleaseImportError("Choose a GitHub release archive. This destination requires a verified attestation.")
         elif project.get("archive_root"):
             source = {"kind": "archive"}
         elif not (project.get("build_root") or project["repository"]):
@@ -75,7 +94,7 @@ def queue_archive_restore(publishing: Publishing, artifact_id: str) -> dict:
     with publishing.store.transaction() as db:
         artifact = publishing.store.get(db, "artifacts", artifact_id)
         project = publishing.store.get(db, "projects", artifact["project"])
-        if not artifact.get("archive_storage") or artifact["project_revision"] != project_revision(project):
+        if not retained_archives(artifact) or artifact["project_revision"] != project_revision(project):
             raise ReleaseImportError("Select a retained GitHub archive for the current destination settings.")
         pending = db.execute("""SELECT document FROM records WHERE kind='preparations'
             AND json_extract(document,'$.restore_archive')=?
@@ -119,6 +138,12 @@ def _current_job(publishing: Publishing, db, request: dict) -> dict | None:
 
 def _finish(publishing: Publishing, db, request: dict, *, unchanged: bool = False, waiting: bool = False,
             retry: GitHubRetry | None = None) -> None:
+    retained = request.pop("depot_archives", {})
+    if retained and request.get("artifact") != request["id"]:
+        for storage in retained.values():
+            queue_archive_cleanup(publishing.store, db, storage)
+    for partial in request.pop("restore_parts", []):
+        queue_archive_cleanup(publishing.store, db, partial)
     storage = request.pop("archive_storage", None)
     if storage and request.get("artifact") != storage["id"]:
         exists = db.execute("SELECT 1 FROM records WHERE kind='artifacts' AND id=?", (storage["id"],)).fetchone()
@@ -175,7 +200,7 @@ def recover_preparations(publishing: Publishing) -> None:
             shutil.rmtree(staging)
         with publishing.store.transaction() as db:
             exists = db.execute("SELECT 1 FROM records WHERE kind='artifacts' AND id=?", (request["id"],)).fetchone()
-            if exists and request["source"]["kind"] == "github":
+            if exists and request["source"]["kind"] in {"github", "github-depots"}:
                 request["source"] = publishing.store.get(db, "artifacts", request["id"])["source"]
         if exists:
             request.update(state="prepared", artifact=request["id"], message="Ready for build review.")
@@ -204,16 +229,20 @@ def work_preparations(publishing: Publishing) -> None:
             allow_separate_preparation_worker(publishing)
     with file_lock(root / "preparation-worker.lock"):
         recover_preparations(publishing)
-        while work_check(publishing) or work_preparation(publishing):
+        while work_check(publishing) or work_preparation(publishing) or work_preview(publishing):
             pass
         clean_release_archives(publishing.store)
 
 
 def _import_github(publishing: Publishing, project: dict, request: dict, job: dict | None = None) -> dict | None:
     source = request["source"]
-    metadata, token = resolve_release(publishing.home, source["repository"], source["tag"], source["asset"],
-                                      private=project.get("github_private", False), prerelease=source.get("prerelease", False),
-                                      pattern=source.get("pattern", False))
+    if source["kind"] == "github-depots":
+        metadata, token = resolve_depot_archives(publishing.home, source["repository"], source["tag"], source["depots"],
+                                                private=project.get("github_private", False))
+    else:
+        metadata, token = resolve_release(publishing.home, source["repository"], source["tag"], source["asset"],
+                                          private=project.get("github_private", False), prerelease=source.get("prerelease", False),
+                                          pattern=source.get("pattern", False))
     if source.get("archive_pin") and digest(metadata) != source["archive_pin"]:
         raise ReleaseImportError("The selected GitHub archive changed. Browse releases again and review the replacement.")
     request["source"] = metadata
@@ -224,8 +253,26 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
             return None
         if job and job.get("last_source") == metadata:
             return None
-        if existing := publishing._matching_prepared(db, artifact):
+        existing = publishing._matching_prepared(db, artifact)
+        if existing and existing.get("github_provenance") and not project.get("github_attest"):
             return existing
+    provenance = release_provenance(metadata, project, token)
+    if existing and project.get("github_attest") and (previous := existing.get("github_provenance")):
+        if previous["commit"] != provenance["commit"]:
+            raise ReleaseImportError("The tag moved after this archive was verified. Choose an archive attested for the new commit.")
+        return existing
+    if provenance:
+        artifact["github_provenance"] = provenance
+    if existing and not project.get("github_attest"):
+        if provenance:
+            with publishing.store.transaction() as db:
+                if current := publishing._matching_prepared(db, artifact):
+                    current.setdefault("github_provenance", provenance)
+                    return publishing.store.put(db, "artifacts", current)
+        else:
+            return existing
+    if metadata["kind"] == "github-depots":
+        return _prepare_depots(publishing, project, request, artifact, source, token)
     if project.get("github_storage"):
         return _retain_github(publishing, project, request, artifact, job, source, token)
 
@@ -235,6 +282,7 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
     try:
         archive = staging / "release.archive"
         download_release(metadata, token, archive)
+        _verify_provenance(publishing, project, artifact, metadata, archive, token)
         private_directory(destination.parent)
         destination.mkdir(mode=0o700)
         try:
@@ -251,6 +299,74 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
         shutil.rmtree(staging)
 
 
+def _verify_provenance(publishing: Publishing, project: dict, artifact: dict, metadata: dict, archive: Path, token: str,
+                       *, depot: str = "") -> None:
+    if project.get("github_attest"):
+        provenance = artifact["github_provenance"]
+        workflow = project.get("github_workflow", "")
+        runs = verify_archive(publishing.home, archive, metadata, provenance["commit"], workflow, token)
+        provenance.setdefault("verified", {})[depot or "archive"] = runs
+        provenance["required_workflow"] = workflow
+
+
+def _prepare_depots(publishing: Publishing, project: dict, request: dict, artifact: dict, selector: dict, token: str) -> dict:
+    staging, destination = _paths(publishing, request)
+    private_directory(staging.parent)
+    staging.mkdir(mode=0o700)
+    mount = project.get("github_storage")
+    kept = False
+    payload = staging / "payload" if mount else destination
+    try:
+        private_directory(payload.parent)
+        payload.mkdir(mode=0o700)
+        files_left, bytes_left = MAX_FILES, MAX_BYTES
+        with ExitStack() as opened:
+            if mount:
+                root, fd = opened.enter_context(release_storage(mount, create=True))
+            for depot, metadata in artifact["source"]["depots"].items():
+                if mount:
+                    storage = {"mount": mount, "id": publishing.store.new_id(),
+                               "private": bool(project.get("github_private")), "unwrap": bool(project.get("github_unwrap"))}
+                    request.setdefault("depot_archives", {})[depot] = storage
+                    with publishing.store.transaction() as db:
+                        publishing.store.put(db, "preparations", {**request, "source": selector})
+                    archive = root / retained_name(storage["id"], partial=True)
+                else:
+                    archive = staging / "release.archive"
+                download_release(metadata, token, archive)
+                # The archive path on a mounted share uses /proc/self/fd. A
+                # subprocess needs its parent's descriptor path to read it.
+                verify_path = Path(f"/proc/{os.getpid()}/fd/{fd}") / archive.name if mount else archive
+                _verify_provenance(publishing, project, artifact, metadata, verify_path, token, depot=depot)
+                extracted = private_directory(payload / depot)
+                count, size = extract_release_archive(archive, extracted, metadata["asset"],
+                                                      max_files=files_left, max_bytes=bytes_left)
+                if not count:
+                    raise ReleaseImportError("Every Steam depot archive must contain at least one file.")
+                files_left -= count
+                bytes_left -= size
+                if project.get("github_unwrap"):
+                    unwrap_release(extracted)
+                if mount:
+                    archive.rename(root / retained_name(storage["id"]))
+                    os.fsync(fd)
+                else:
+                    archive.unlink()
+        entries = scan(payload)
+        artifact.update(entries=entries, digest=digest(entries))
+        if mount:
+            artifact["depot_archives"] = request["depot_archives"]
+        else:
+            artifact["snapshot"] = str(payload)
+        saved = publishing._save_prepared(project, artifact, payload=payload)
+        kept = saved["id"] == artifact["id"]
+        return saved
+    finally:
+        shutil.rmtree(staging)
+        if not mount and not kept and destination.exists():
+            shutil.rmtree(destination)
+
+
 def _retain_github(publishing: Publishing, project: dict, request: dict, artifact: dict, job: dict | None,
                    selector: dict, token: str) -> dict:
     metadata = artifact["source"]
@@ -263,6 +379,8 @@ def _retain_github(publishing: Publishing, project: dict, request: dict, artifac
             publishing.store.put(db, "preparations", {**request, "source": selector})
         temporary = root / retained_name(storage["id"], partial=True)
         download_release(metadata, token, temporary)
+        _verify_provenance(publishing, project, artifact, metadata,
+                           Path(f"/proc/{os.getpid()}/fd/{fd}") / temporary.name, token)
         temporary.rename(root / retained_name(storage["id"]))
         os.fsync(fd)
     with unpack_retained_release(storage, metadata, publishing.store.root / "archive-work/github") as payload:
@@ -274,6 +392,27 @@ def _retain_github(publishing: Publishing, project: dict, request: dict, artifac
 def _restore_archive(publishing: Publishing, project: dict, request: dict) -> dict:
     with publishing.store.transaction() as db:
         artifact = publishing.store.get(db, "artifacts", request["restore_archive"])
+    if artifact.get("depot_archives"):
+        for depot, storage in artifact["depot_archives"].items():
+            partial = {"id": publishing.store.new_id(), "mount": storage["mount"], "partial_only": True}
+            request.setdefault("restore_parts", []).append(partial)
+            with publishing.store.transaction() as db:
+                publishing.store.put(db, "preparations", request)
+            with release_storage(storage["mount"], create=True) as (root, fd):
+                temporary = root / retained_name(partial["id"], partial=True)
+                try:
+                    redownload_release(publishing.home, artifact["source"]["depots"][depot], temporary,
+                                       private=storage["private"])
+                except GitHubRetry:
+                    raise
+                except ReleaseImportError as exc:
+                    raise ReleaseImportError(str(exc) + " Restore the exact archive from backup if GitHub no longer has it.") from None
+                temporary.rename(root / retained_name(storage["id"]))
+                os.fsync(fd)
+        with publishing.store.transaction() as db:
+            artifact = publishing.store.get(db, "artifacts", artifact["id"])
+            artifact.pop("archive_needs_restore", None)
+            return publishing.store.put(db, "artifacts", artifact)
     storage = artifact["archive_storage"]
     metadata = artifact["source"]
     # Retried restores use their own staging path and leave a previously
@@ -329,7 +468,7 @@ def work_preparation(publishing: Publishing) -> bool:
             raise ReleaseImportError(message)
         if "restore_archive" in request:
             artifact = _restore_archive(publishing, project, request)
-        elif request["source"]["kind"] == "github":
+        elif request["source"]["kind"] in {"github", "github-depots"}:
             artifact = _import_github(publishing, project, request, job)
         else:
             artifact = publishing.prepare(request["project"], request=request)

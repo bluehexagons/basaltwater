@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import subprocess
 from urllib.parse import quote
 
-from common.service_tools.web_panel_publishing import _STYLE, _escape, _hidden, _publishing_form, _select
+from common.service_tools.web_panel_publishing import _STYLE, _escape, _fact, _hidden, _publishing_form, _select, _time
 from common.service_tools.web_panel_templates import render_document
-from lib.publishing import project_revision
+from lib.publishing import project_revision, steam_depots
 from lib.publishing_github import release_archive_choices
-from lib.publishing_store import identifier
+from lib.publishing_itch import list_channels
+from lib.publishing_store import identifier, now
 
 ACTION = "/actions/publishing/browse-releases"
+ITCH_CHANNELS_ACTION = "/actions/publishing/itch-channels"
 
 
 def render_releases(state, page_style: str, project_id: str) -> str:
@@ -24,13 +27,15 @@ def render_releases(state, page_style: str, project_id: str) -> str:
         raise ValueError("Choose an installed publishing destination with a GitHub repository")
     title = project.get("title", project_id)
     context = project["target"]
+    depots = steam_depots(project) if project.get("extra_depots") else []
     if project["provider"] == "steamcmd":
-        context = "Steam AppID " + context + " · Depot " + project["depot"]
+        context = "Steam AppID " + context + " · " + ("Depots " + ", ".join(depots) if depots else "Depot " + project["depot"])
     form = _publishing_form(state, True)
     refresh = form("browse-releases", _hidden("project", project_id), "Reload releases")
     content = ('<p><strong>' + _escape(title) + '</strong> · ' + _escape(context) + '</p>'
-               '<p>Choose an archive from <a href="https://github.com/' + _escape(repository) + '/releases">' +
-               _escape(repository) + '</a>. Preparation queues the build for review.</p>')
+               '<p>' + ('Choose a different archive for each depot from one release in ' if depots else 'Choose an archive from ') +
+               '<a href="https://github.com/' + _escape(repository) + '/releases">' + _escape(repository) +
+               '</a>. Preparation queues the build for review.</p>')
     try:
         releases = release_archive_choices(publishing.home, repository, private=project.get("github_private", False),
                                            preferred=project.get("github_asset", ""))
@@ -38,8 +43,11 @@ def render_releases(state, page_style: str, project_id: str) -> str:
         content += ('<p class="status failed" role="alert">Could not list GitHub releases. Check the repository URL, '
                     'the VM’s connection, and saved GitHub access for private repositories.</p>' + refresh)
     else:
+        releases = [release for release in releases if len(release["archives"]) >= len(depots)]
         if not releases:
-            content += '<p>No recent published releases contain a supported ZIP or tar.gz with a SHA-256 digest.</p>' + refresh
+            message = ('No recent release has enough eligible archives for these depots.' if depots else
+                       'No recent published releases contain a supported ZIP or tar.gz with a SHA-256 digest.')
+            content += '<p>' + message + '</p>' + refresh
         for release in releases:
             tag = release["tag"]
             url = "https://github.com/" + repository + "/releases/tag/" + quote(tag, safe="")
@@ -53,16 +61,58 @@ def render_releases(state, page_style: str, project_id: str) -> str:
                 if archive["preferred"]:
                     label += ' · Matches destination'
                 options.append((archive["pin"] + "|" + name, label))
-            fields = (_hidden("project", project_id) + _hidden("tag", tag) + _hidden("revision", revision) +
-                      _select("archive", "Archive for " + tag, options))
+            fields = _hidden("project", project_id) + _hidden("tag", tag) + _hidden("revision", revision)
+            if depots:
+                fields += "".join(_select("depot_" + depot, "Archive for depot " + depot, options) for depot in depots)
+            else:
+                fields += _select("archive", "Archive for " + tag, options)
             content += ('<section class="publishing-card"><h2><a href="' + _escape(url) + '">' +
                         _escape(tag) + '</a></h2><p>' + track + '</p>' +
-                        form("prepare", fields, "Prepare selected archive", fragment="build-preparations", style="primary"))
-            if release["more_archives"]:
+                        form("prepare-depots" if depots else "prepare", fields,
+                             "Prepare all selected depots" if depots else "Prepare selected archive",
+                             fragment="build-preparations", style="primary"))
+            if release["more_archives"] and not depots:
                 content += '<p>Use the specific-tag form in Projects to enter an archive further down the list.</p>'
             content += '</section>'
     return render_document(title="Browse GitHub releases", style=page_style + _STYLE,
                            navigation=state.navigation("publishing"),
                            header='<header class="dashboard-header"><h1>Browse GitHub releases</h1>'
+                                  '<a class="refresh-link" href="/publishing#project-' + _escape(project_id) + '">Back to destination</a></header>',
+                           content='<div class="publishing">' + content + '</div>', footer="")
+
+
+def render_itch_channels(state, page_style: str, project_id: str) -> str:
+    project_id = identifier(project_id)
+    publishing = state.publishing
+    with publishing.store.transaction() as db:
+        project = publishing.store.get(db, "projects", project_id)
+    if project["provider"] != "butler" or "butler" not in state.features().tools:
+        raise ValueError("Choose an itch.io destination.")
+    game, selected = project["target"].split(":")
+    form = _publishing_form(state, True)
+    content = '<p>' + _escape(game) + '</p>'
+    try:
+        channels = list_channels(publishing, game)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        content += '<p role="alert">Could not read channels. Check Butler and the account saved in <a href="/publishing#accounts">Accounts</a>.</p>'
+    else:
+        if channels is None:
+            content += '<p><a href="/publishing#accounts">Sign in to itch.io</a> to list channels, including private projects you can manage.</p>'
+        elif not channels:
+            content += '<p>Butler returned no channels.</p>'
+        else:
+            content += '<p>Checked ' + _time(now()) + '. Check player access separately on itch.io.</p>'
+            for channel in sorted(channels, key=lambda item: (item["name"] != selected, item["name"])):
+                content += '<section class="publishing-card"><h2>' + _escape(channel["name"]) + '</h2><dl class="publishing-facts">'
+                for key, label in (("head", "Current build"), ("pending", "Pending build")):
+                    build = channel.get(key)
+                    detail = (" · ".join(filter(None, [build["version"], "BuildID " + str(build["id"]), build["state"]]))
+                              if build else "None reported")
+                    content += _fact(label, _escape(detail))
+                content += '</dl></section>'
+    content += form("itch-channels", _hidden("project", project_id), "Refresh channels")
+    return render_document(title="itch.io channels", style=page_style + _STYLE,
+                           navigation=state.navigation("publishing"),
+                           header='<header class="dashboard-header"><h1>itch.io channels</h1>'
                                   '<a class="refresh-link" href="/publishing#project-' + _escape(project_id) + '">Back to destination</a></header>',
                            content='<div class="publishing">' + content + '</div>', footer="")

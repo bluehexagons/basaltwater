@@ -32,6 +32,7 @@ class PreparationTests(unittest.TestCase):
     def setUp(self):
         fixtures.PublishingTests.setUp(self)
         self.enterContext(patch("lib.publishing_worker.os.geteuid", return_value=1000))
+        self.enterContext(patch("lib.publishing_preparation.release_provenance", return_value={}))
 
     def setup_github(self, *, private=False, asset=""):
         self.publisher.save_project("remote", "", "butler", "owner/game:test",

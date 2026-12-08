@@ -333,7 +333,10 @@ channel and source before saving.
 
 You can also add a destination manually. Enter `owner/game:channel` for itch.io,
 or the AppID, DepotID and build account for Steam. Use a test destination for
-the first upload. Each Steam destination uploads one depot. See
+the first upload. With a publisher API key saved, **Find Steam apps** fills
+the AppID from Steamworks. For one app build spanning several depots,
+enter **Additional Steam depot IDs** and choose one archive per depot from
+the same GitHub release. See
 [multi-depot considerations](game-publishing-operations.md#configure-a-project-and-completed-builds)
 if your releases require several depots in one build.
 
@@ -371,9 +374,9 @@ versioned ZIPs on the share for later approval and retries. See the
 
 ### Import a GitHub release
 
-1. Under **Projects**, add a destination for each platform archive you want to
-   publish. In **Add from itch.io**, paste the GitHub repository URL and select
-   **Find release archives** to pick the filename from a published release.
+1. Under **Projects**, add a destination for each itch.io channel or Steam app
+   you want to publish. In **Add from itch.io**, paste the GitHub repository URL
+   and select **Find release archives** to pick the filename from a published release.
    For A Simple Snake Game, use the `web` channel, the GitHub repository
    `bluehexagons/snake2d`, and the `snake-web.zip` release archive. You can
    enter the planned filename if the first release is still being built.
@@ -385,8 +388,9 @@ versioned ZIPs on the share for later approval and retries. See the
    **Import latest GitHub release** for the stable track, or enable **Track
    prereleases** to follow that track. **Browse GitHub releases** lists recent
    stable releases and prereleases with their downloadable archives, including
-   the filename that matches the destination. Use **Import a specific tag** for
-   older releases.
+   the filename that matches the destination. For a multi-depot Steam app,
+   choose the archive for each depot from one release. Single-archive
+   destinations can also use **Import a specific tag** for older releases.
 3. Review the version and archive under **Prepared builds**, then approve the
    upload. For the first itch.io web upload, configure the uploaded file as
    playable in the browser in the itch.io project editor.
@@ -394,8 +398,10 @@ versioned ZIPs on the share for later approval and retries. See the
 For private repositories, install `--gh`, save GitHub access under **Git &
 credentials** or during setup, and enable **Use the VM’s GitHub login for this
 repository**. A fine-grained token needs Actions read access to show runs in the
-panel and Contents read access for release imports. For versioned filenames
-and archives with an outer directory,
+panel and Contents read access for release imports. **Prepared builds** links
+to the release tag's commit and a matching Actions run when available.
+Destinations can also require signed artifact attestations before preparation.
+For versioned filenames and archives with an outer directory,
 see the [GitHub import requirements](game-publishing-operations.md#import-a-github-release).
 
 <a id="unattended-uploads-and-promotion"></a>
@@ -407,7 +413,10 @@ see the [GitHub import requirements](game-publishing-operations.md#import-a-gith
    GitHub schedule skips an unchanged asset; the schedule card shows the last
    check, prepared version, and any issue to resolve.
 2. In **Prepared builds**, open the build and verify the version, checksum and
-   destination. Attach any required release-note review, check the approval box,
+   destination. For itch.io, **Compare with current itch.io build** shows added,
+   changed, and removed files. Use **View itch.io channels** in Projects to see
+   current and pending BuildIDs for channels your Butler account can access.
+   Attach any required release-note review, check the approval box,
    then choose **Publish to itch.io** or **Upload to Steam**.
 3. In **Publish history**, open the run for its status and provider BuildID.
    Basaltwater follows processing after a successful itch.io upload. Use

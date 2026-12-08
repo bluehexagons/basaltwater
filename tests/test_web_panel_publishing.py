@@ -24,7 +24,7 @@ from common.service_tools import web_panel_publishing as view
 from common.service_tools.web_panel_features import PanelFeatures
 from lib.publishing import project_revision
 from lib.publishing_archive import complete_archive
-from lib.publishing_auth import PublishingAuth
+from lib.publishing_auth import PublishingAuth, credential_paths
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
@@ -40,6 +40,7 @@ class PublishingPanelTests(unittest.TestCase):
 
     def setUp(self):
         fixtures.PublishingTests.setUp(self)
+        self.enterContext(patch("lib.publishing_preparation.release_provenance", return_value={}))
         self.state = panel.WebPanelState({"host": "vm.example.test", "username": "operator", "system_type": "agent_vm",
             "features": {}, "services": [], "access": [], "panel_url": "https://vm.example.test/"}, agent_home=str(self.home))
         self.assertEqual(self.state.publishing.home, self.home)
@@ -569,6 +570,74 @@ class PublishingPanelTests(unittest.TestCase):
         handler = self.handler("/actions/publishing/prepare", submit)
         handler.do_POST()
         self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+
+    def test_steam_catalog_populates_destination_form_without_saving_a_project(self):
+        set_api_key_from_panel(self.publisher, "a" * 32)
+        path = "/actions/publishing/steam-catalog"
+        values = {"csrf": self.state.csrf_token}
+        response = {"applist": {"apps": {"app": [{"appid": 650, "app_name": "Fixture & Friends", "app_type": "game"}]}}}
+        with patch("lib.publishing_steam.http.client.HTTPSConnection") as connect:
+            self.handler(path, values, proto="http").do_POST()
+            connect.assert_not_called()
+            connection = connect.return_value
+            connection.getresponse.return_value = Mock(status=200, read=Mock(return_value=json.dumps(response).encode()))
+            handler = self.handler(path, values)
+            handler.do_POST()
+            connect.assert_called_once_with("partner.steam-api.com", timeout=10)
+            connection.request.assert_called_once_with("GET", "/ISteamApps/GetPartnerAppListForWebAPIKey/v2/",
+                                                       headers={"x-webapi-key": "a" * 32, "Cache-Control": "no-cache"})
+        self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.OK)
+        page = handler._send.call_args.args[1]
+        self.assertIn('<option value="650">Fixture &amp; Friends · 650</option>', page)
+        self.assertNotIn("a" * 32, page)
+        duplicate = self.handler("/actions/publishing/project", values | {
+            "id": "game", "provider": "steamcmd", "target": "650", "depot": "651", "username": "publisher",
+            "record": ".basaltwater/publishing-complete.json", "create": "yes"})
+        duplicate.do_POST()
+        self.assertEqual(duplicate._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertEqual([project["id"] for project in self.publisher.status()["projects"]], ["game"])
+
+    def test_itch_channel_overview_and_preview_are_read_only(self):
+        manager = self.state.publishing
+        identity = credential_paths("butler", self.home)
+        identity.write_text("fixture-key")
+        identity.chmod(0o600)
+        artifact = self.publisher.prepare("game")
+        csrf = self.state.csrf_token
+        overview = {"target": "owner/game", "channels": [
+            {"name": "private-playtest", "head": {"id": 42, "state": "completed", "userVersion": "1.0"},
+             "pending": {"id": 43, "state": "processing", "userVersion": "1.1"}}]}
+        comparison = {"channel": "linux", "hasParent": True, "parentBuildId": 42,
+                      "comparison": {"new": 1, "modified": 2, "deleted": 3, "same": 4},
+                      "topChangedFiles": {"deleted": [{"path": "old <name>.bin"}]}}
+        def native_preview(command, *, on_output, **options):
+            on_output(json.dumps({"type": "log", "message": "result"}))
+            on_output(json.dumps({"type": "result", "value": comparison}))
+            return 0
+
+        with patch("lib.publishing_itch.executable", return_value="/fixture/butler"), \
+                patch("lib.publishing_itch.run_captured", return_value=subprocess.CompletedProcess(
+                    [], 0, json.dumps({"type": "result", "value": overview}))), \
+                patch("lib.publishing_itch.run_streamed", side_effect=native_preview) as native, \
+                patch.object(manager, "start_worker"):
+            handler = self.handler("/actions/publishing/itch-channels", {"csrf": csrf, "project": "game"})
+            handler.do_POST()
+            page = handler._send.call_args.args[1]
+            self.assertIn("private-playtest", page)
+            self.assertIn("1.0 · BuildID 42 · completed", page)
+            self.assertIn("1.1 · BuildID 43 · processing", page)
+            handler = self.handler("/actions/publishing/itch-preview", {"csrf": csrf, "artifact": artifact["id"]})
+            handler.do_POST()
+            handler.send_header.assert_any_call("Location", "/publishing#build-" + artifact["id"])
+            self.assertIn("file comparison in progress", view.render_publishing(self.state, panel._PAGE_STYLE))
+            work_preparations(manager)
+        command = native.call_args.args[0]
+        self.assertIn("push-preview", command)
+        self.assertNotIn("push", command)
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Compared with channel BuildID <code>42</code>", page)
+        self.assertIn("old &lt;name&gt;.bin", page)
+        self.assertEqual(self.publisher.status()["runs"], [])
 
     def test_workflow_filter_can_change_through_panel_without_changing_review_revision(self):
         project = self.publisher.save_project("ci", "", "butler", "owner/game:linux",

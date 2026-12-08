@@ -118,11 +118,10 @@ to have Butler create it hidden. Clear that option for subsequent uploads to
 the same channel, whose visibility is managed on itch.io. Butler rejects a
 hidden creation request for an existing channel.
 
-Steam's first recipe maps one completed artifact to one depot. Additional depot
-destinations create separate app builds; they do **not** compose a multi-depot
-release. Projects needing an atomic multi-depot build should retain their native
-SteamPipe workflow until a coordinated recipe is supported. No repository VDF,
-shell hook, public version label, or public description is accepted.
+Use a single destination with the app’s DepotIDs when all platforms should ship
+as one Steam app build. Each destination produces its own app build. Basaltwater
+generates the SteamPipe scripts from the reviewed artifact and uses the internal
+upload ID as the Steam build description.
 
 ### Import a GitHub release
 
@@ -130,13 +129,40 @@ Save the GitHub `owner/repo` and the destination's exact archive filename or
 filename template. `{tag}` uses the whole tag (such as `v1.2.3`), and
 `{version}` removes one leading lowercase `v` (such as `1.2.3`). For example,
 `Game_{version}_linux-x64.tar.gz` selects `Game_1.2.3_linux-x64.tar.gz` from
-`v1.2.3`. Configure one destination per platform archive.
+`v1.2.3`. An itch.io channel or a single-depot Steam destination uses one
+archive per build.
 
 For a saved Steam or itch.io destination, use **Browse GitHub releases** to
 choose an archive from recent published tags. Basaltwater checks the selected
 asset ID, size, and SHA-256 before download. If the asset is replaced, reopen
 the picker to review the new selection. **Import a specific tag** also works
 for releases outside the picker’s recent list.
+
+For a Steam app that ships multiple platforms, add the other DepotIDs in
+**Additional Steam depot IDs**. Configure GitHub Releases as the build source.
+Use **Browse GitHub releases** to select a different archive for each of up to
+eight depots from one published tag. The panel reviews one app build with
+all archive names and checksums. SteamCMD uploads the grouped build in one
+operation, followed by the usual separately approved beta promotion.
+The multi-depot picker covers up to 15 recent releases and 20 eligible archives
+per release. Use single-depot destinations for scheduled preparation and local
+or shared build sources. Find the DepotIDs in Steamworks and check that the
+right depots are included in the package used for beta testing.
+HDD and SMB retention work for each selected archive. Keep room on the SSD
+to unpack all selected depots together during preparation and upload.
+
+Basaltwater resolves the release tag to its commit. With a configured
+**GitHub Actions workflow**, it links a uniquely matching successful run
+for that tag and commit as a lookup. A signed artifact attestation can
+identify the run and attempt that produced the exact archive.
+Enable **Require signed GitHub artifact attestations** to require verification
+for every selected archive before preparation. This setting requires release
+archives from the configured GitHub repository. Install a current `gh`,
+save GitHub credentials with read access to the repository and its
+attestations, and have Actions attest the final archive that it attaches
+to the release. When a workflow is configured, Basaltwater also requires it
+as the signer. Private repository attestations require a GitHub plan that
+supports them. See [GitHub CLI attestation verification](https://cli.github.com/manual/gh_attestation_verify).
 
 Public releases work without a login. For a private repository,
 select **Use the VM’s GitHub login for this repository** and save a
@@ -471,6 +497,14 @@ channel with the VM's Butler session and records when it last reported the exact
 build as current, pending or failed. Butler 15.32.0
 provides the structured status output this check uses. Confirm game and channel
 download access separately on itch.io.
+
+Use **View itch.io channels** on a saved destination to see the current and
+pending versions Butler reports for the whole game. In **Prepared builds**,
+**Compare with current itch.io build** runs Butler's `push-preview` on the
+verified build. It shows a point-in-time comparison with the reported channel
+BuildID, or identifies the first build on a channel. Run it again after an
+external upload if you need a fresh comparison. It makes no storefront changes
+and requires Butler 15.32.0 or newer.
 
 If Butler reports an assigned BuildID before an upload stops, **Publish history**
 keeps that ID and offers the same read-only status check. Use the observation

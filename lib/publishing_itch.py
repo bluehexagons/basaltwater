@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
+from pathlib import Path
 import re
 import subprocess
 
-from lib.publishing import Publishing, target
+from lib.publishing import Publishing, project_revision, target
+from lib.publishing_archive import archive_backed, unpack_archive, unpack_retained_release
+from lib.publishing_artifacts import scan
 from lib.publishing_auth import credential_paths, environment, executable
-from lib.publishing_store import file_lock, now, private_directory, safe_text
-from lib.streamed_process import run_captured
+from lib.publishing_store import digest, file_lock, now, private_directory, safe_text
+from lib.streamed_process import run_captured, run_streamed
 
 _POLL_INTERVALS = (15, 30, 60, 120, 240)
 _POLL_WINDOW = sum(_POLL_INTERVALS)
@@ -96,7 +100,7 @@ def _reported_build(channel: dict, key: str) -> tuple[int, str]:
     return record["id"], record["state"]
 
 
-def _status_channels(output: str, owner_game: str) -> list[dict]:
+def _butler_result(output: str) -> dict:
     results = []
     for line in output.splitlines():
         try:
@@ -105,9 +109,16 @@ def _status_channels(output: str, owner_game: str) -> list[dict]:
             continue
         if isinstance(entry, dict) and entry.get("type") == "result":
             results.append(entry.get("value"))
-    if len(results) != 1 or not isinstance(results[0], dict) or results[0].get("target") != owner_game:
+    if len(results) != 1 or not isinstance(results[0], dict):
+        raise ValueError("Unexpected Butler response")
+    return results[0]
+
+
+def _status_channels(output: str, owner_game: str) -> list[dict]:
+    result = _butler_result(output)
+    if result.get("target") != owner_game:
         raise ValueError("Unexpected Butler status response")
-    channels = results[0].get("channels")
+    channels = result.get("channels")
     if not isinstance(channels, list) or any(not isinstance(item, dict) for item in channels):
         raise ValueError("Unexpected Butler channel response")
     return channels
@@ -179,6 +190,113 @@ def list_channels(publishing: Publishing, game: str) -> list[dict] | None:
                 builds[key] = {"id": build_id, "state": state, "version": version}
         channels[name] = {"name": name, **builds}
     return list(channels.values())
+
+
+def queue_preview(publishing: Publishing, artifact_id: str) -> None:
+    with publishing.store.transaction() as db:
+        artifact = publishing.store.get(db, "artifacts", artifact_id)
+        project = publishing.store.get(db, "projects", artifact["project"])
+        if (project["provider"] != "butler" or artifact.get("invalid_snapshot") or artifact.get("archive_needs_restore")
+                or artifact["project_revision"] != project_revision(project)):
+            raise ValueError("Prepare a current itch.io build before comparing files.")
+        if artifact.get("itch_preview", {}).get("state") not in {"queued", "running"}:
+            artifact["itch_preview"] = {"state": "queued", "requested": now()}
+            publishing.store.put(db, "artifacts", artifact)
+
+
+def _push_preview(publishing: Publishing, project: dict, artifact: dict) -> dict:
+    root = publishing.store.root
+    destination = project["target"]
+    with file_lock(private_directory(root) / "butler.lock"), ExitStack() as stack:
+        identity = credential_paths("butler", publishing.home)
+        if not identity.is_file():
+            raise ValueError("Sign in to itch.io in Accounts.")
+        if archive_backed(artifact):
+            workdir = root / "archive-work" / "itch-preview"
+            if storage := artifact.get("archive_storage"):
+                payload = stack.enter_context(unpack_retained_release(storage, artifact["source"], workdir))
+            else:
+                payload = stack.enter_context(unpack_archive(artifact["source"], workdir))
+            if digest(scan(payload)) != artifact["digest"]:
+                raise ValueError("The archive does not match the prepared build.")
+        else:
+            publishing.verify_snapshot(artifact)
+            payload = Path(artifact["snapshot"])
+        if len(artifact["entries"]) == 1:
+            name = artifact["entries"][0]["path"]
+            if "/" not in name and name.lower().endswith(".zip"):
+                raise ValueError("Prepare the unzipped game files first.")
+        command = [executable("butler", publishing.home), "-i", str(identity), "--json", "push-preview",
+                   str(payload), destination, "--changes-only"]
+        # Butler emits one log per changed entry. Keep only its structured result.
+        results = []
+
+        def receive(line: str) -> None:
+            if '"result"' not in line:
+                return
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                return
+            if isinstance(entry, dict) and entry.get("type") == "result":
+                if results or not isinstance(entry.get("value"), dict):
+                    raise ValueError("Unexpected Butler comparison response")
+                results.append(entry["value"])
+
+        if run_streamed(command, timeout=600, on_output=receive, cwd=str(publishing.home),
+                        env=environment(publishing.home), discard_stderr=True) or not results:
+            raise ValueError("Butler comparison did not complete")
+    data = results[0]
+    comparison = data.get("comparison")
+    kinds = ("new", "modified", "deleted", "same")
+    if (data.get("channel") != destination.split(":")[1] or type(data.get("hasParent")) is not bool
+            or not isinstance(comparison, dict) or any(type(comparison.get(kind)) is not int
+                or not 0 <= comparison[kind] <= 2**31 - 1 for kind in kinds)):
+        raise ValueError("Unexpected Butler comparison")
+    parent = data.get("parentBuildId") if data["hasParent"] else None
+    if data["hasParent"] and not _native_build_id(parent):
+        raise ValueError("Unexpected Butler comparison baseline")
+    examples = {}
+    top = data.get("topChangedFiles")
+    if isinstance(top, dict):
+        for kind in kinds[:3]:
+            values = top.get(kind)
+            if isinstance(values, list):
+                names = []
+                for item in values[:5]:
+                    try:
+                        name = safe_text(item.get("path"), limit=360)
+                        name.encode("utf-8")
+                        names.append(name)
+                    except (AttributeError, ValueError):
+                        continue
+                examples[kind] = names
+    return {"state": "observed", "parent": parent, "counts": {kind: comparison[kind] for kind in kinds}, "examples": examples}
+
+
+def work_preview(publishing: Publishing) -> bool:
+    with publishing.store.transaction() as db:
+        row = db.execute("""SELECT document FROM records WHERE kind='artifacts'
+            AND json_extract(document,'$.itch_preview.state') IN ('queued','running')
+            ORDER BY json_extract(document,'$.itch_preview.requested') LIMIT 1""").fetchone()
+        if row is None:
+            return False
+        artifact = json.loads(row[0])
+        artifact["itch_preview"]["state"] = "running"
+        publishing.store.put(db, "artifacts", artifact)
+        project = publishing.store.get(db, "projects", artifact["project"])
+    try:
+        if artifact["project_revision"] != project_revision(project):
+            outcome = {"state": "failed", "message": "The destination changed. Prepare a fresh build."}
+        else:
+            outcome = _push_preview(publishing, project, artifact)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        outcome = {"state": "failed", "message": "Could not compare files. Check your Butler version, sign-in, and retained build, then run the comparison again."}
+    with publishing.store.transaction() as db:
+        current = publishing.store.get(db, "artifacts", artifact["id"])
+        current["itch_preview"].update(outcome, finished=now())
+        publishing.store.put(db, "artifacts", current)
+    return True
 
 
 def _observe(publishing: Publishing, run: dict, build_id: str) -> dict:

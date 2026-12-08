@@ -9,6 +9,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ from lib.publishing import Publishing
 from lib.publishing_auth import PublishingAuth
 from lib.publishing_github import ReleaseImportError, extract_release_archive, release_archive_choices
 from lib.publishing_preparation import queue_archive_restore, queue_preparation, work_preparations
+from lib.publishing_provenance import release_provenance, verify_archive
 from lib.publishing_release_storage import ARCHIVE_DIRECTORY, configure_archive_default
 from lib.publishing_store import now
 from lib.publishing_worker import work
@@ -43,6 +45,7 @@ class GitHubCITests(unittest.TestCase):
         self.publisher = Publishing(str(self.home))
         self.enterContext(patch.object(self.publisher, "start_worker"))
         self.enterContext(patch("lib.publishing_worker.os.geteuid", return_value=1000))
+        self.enterContext(patch("lib.publishing_preparation.release_provenance", return_value={}))
 
     def configure(self, *, project_id="remote", **options):
         self.publisher.save_project(project_id, "", "butler", "owner/game:test",
@@ -97,6 +100,150 @@ class GitHubCITests(unittest.TestCase):
             work_preparations(self.publisher)
         artifact, = self.publisher.status()["artifacts"]
         self.assertEqual(artifact["source"], selected["source"])
+
+    def test_steam_depots_are_reviewed_and_dispatched_as_one_app_build(self):
+        first, second = archive_bytes("Linux"), archive_bytes("Windows")
+        metadata = release(first, asset="linux.zip")
+        metadata["assets"] += release(second, asset="windows.zip", asset_id=43)["assets"]
+        for layout in ("local", "retained"):
+            with self.subTest(layout=layout):
+                mount = self.home / "mount"
+                mount.mkdir(exist_ok=True)
+                saved = self.publisher.save_project(layout, "", "steamcmd", "123" if layout == "local" else "223",
+                    depot="124", username="publisher", extra_depots="125", github_repository="example/game",
+                    github_storage=str(mount) if layout == "retained" else "")
+                with self.response([metadata], first):
+                    choice = release_archive_choices(self.home, "example/game", private=False)[0]
+                values = {depot: item["pin"] + "|" + item["source"]["asset"]
+                          for depot, item in zip(("124", "125"), choice["archives"])}
+                revision = next(p["revision"] for p in self.publisher.status()["projects"] if p["id"] == saved["id"])
+                with self.assertRaisesRegex(ValueError, "every Steam depot"):
+                    queue_preparation(self.publisher, saved["id"], tag=choice["tag"], expected_revision=revision,
+                                      depots={"124": values["124"]})
+                with self.assertRaisesRegex(ValueError, "distinct archive"):
+                    queue_preparation(self.publisher, saved["id"], tag=choice["tag"], expected_revision=revision,
+                                      depots={"124": values["124"], "125": values["124"]})
+                queue_preparation(self.publisher, saved["id"], tag=choice["tag"], expected_revision=revision, depots=values)
+
+                @contextmanager
+                def respond(path, accept, token, *, download=False, timeout=30):
+                    body = (first if path.endswith("/42") else second) if download else json.dumps(metadata).encode()
+                    yield BytesIO(body)
+
+                def mount_id(fd):
+                    return int(Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount))
+
+                with patch("lib.publishing_github._response", side_effect=respond), \
+                        patch("lib.publishing_handoff.mount_id", side_effect=mount_id):
+                    work_preparations(self.publisher)
+                    status = self.publisher.status()
+                    artifact = next(item for item in status["artifacts"] if item["project"] == saved["id"])
+                    self.assertEqual(artifact["file_count"], 2)
+                    self.assertFalse(any(run["artifact"] == artifact["id"] for run in status["runs"]))
+                    self.assertEqual(set(artifact["source"]["depots"]), {"124", "125"})
+                    if layout == "retained":
+                        missing = artifact["depot_archives"]["125"]
+                        (mount / ARCHIVE_DIRECTORY / (missing["id"] + ".archive")).unlink()
+                        queue_archive_restore(self.publisher, artifact["id"])
+                        work_preparations(self.publisher)
+
+                    def check_command(publishing, run, command, **kwargs):
+                        script = Path(command[4])
+                        app = script.read_text()
+                        self.assertNotIn("SetLive", app)
+                        for depot, contents in (("124", "Linux"), ("125", "Windows")):
+                            depot_script = script.with_name(f"depot-{depot}.vdf")
+                            self.assertIn(f'"{depot}" "{depot_script}"', app)
+                            path = depot_script.read_text().split('"ContentRoot" "')[1].split('"')[0]
+                            self.assertEqual((Path(path) / "index.html").read_text(), contents)
+                        return {"state": "uploaded", "receipt": "456"}
+
+                    run = self.publisher.upload(artifact["id"], principal="operator")
+                    with patch("lib.publishing_worker.executable", return_value="/fixture/steamcmd"), \
+                            patch("lib.publishing_worker.execute", side_effect=check_command) as execute:
+                        work(self.publisher, queue="dispatch")
+                    execute.assert_called_once()
+                    with self.publisher.store.transaction() as db:
+                        self.assertEqual(self.publisher.store.get(db, "runs", run["id"])["receipt"], "456")
+
+    def test_steam_depots_enforce_a_shared_unpacked_size_limit(self):
+        payload = archive_bytes("123456")
+        metadata = release(payload, asset="linux.zip")
+        metadata["assets"] += release(payload, asset="windows.zip", asset_id=43)["assets"]
+        self.publisher.save_project("multi", "", "steamcmd", "123", depot="124", username="publisher",
+                                    extra_depots="125", github_repository="example/game")
+        with self.response([metadata], payload):
+            choice, = release_archive_choices(self.home, "example/game", private=False)
+        values = {depot: item["pin"] + "|" + item["source"]["asset"]
+                  for depot, item in zip(("124", "125"), choice["archives"])}
+        revision = self.publisher.status()["projects"][0]["revision"]
+        queue_preparation(self.publisher, "multi", tag=choice["tag"], expected_revision=revision, depots=values)
+        with self.response(metadata, payload), patch("lib.publishing_preparation.MAX_BYTES", 10):
+            work_preparations(self.publisher)
+        status = self.publisher.status()
+        self.assertIn("size limit", status["preparations"][0]["message"])
+        self.assertEqual(status["artifacts"], [])
+        self.assertEqual(status["runs"], [])
+
+    def test_provenance_links_only_the_matching_run_and_uses_signed_claims_for_exact_run(self):
+        commit = "a" * 40
+        checksum = "b" * 64
+        source = {"repository": "example/game", "tag": "v1", "sha256": checksum}
+        project = {"github_workflow": "release.yml"}
+        run = {"id": 42, "head_branch": "v1", "head_sha": commit, "conclusion": "success"}
+        with patch("lib.publishing_provenance._metadata",
+                   side_effect=[{"sha": commit}, {"total_count": 1, "workflow_runs": [run]}]) as metadata:
+            self.assertEqual(release_provenance(source, project, "token"), {"commit": commit, "matched_run": 42})
+        self.assertIn("head_sha=" + commit, metadata.call_args.args[0])
+        with patch("lib.publishing_provenance._metadata",
+                   side_effect=[{"sha": commit}, {"total_count": 2, "workflow_runs": [run, run]}]):
+            self.assertEqual(release_provenance(source, project, ""), {"commit": commit})
+        result = [{"verificationResult": {"signature": {"certificate": {
+            "sourceRepositoryURI": "https://github.com/example/game", "sourceRepositoryDigest": commit,
+            "runInvocationURI": "https://github.com/example/game/actions/runs/42/attempts/2"}},
+            "statement": {"subject": [{"digest": {"sha256": checksum}}],
+                          "predicate": {"runDetails": {"metadata": {"invocationId": "https://elsewhere.example.test"}}}}}}]
+        with patch("lib.publishing_provenance.shutil.which", return_value="/fixture/gh"), \
+                patch("lib.publishing_provenance.run_captured", return_value=subprocess.CompletedProcess([], 0, json.dumps(result))) as gh:
+            self.assertEqual(verify_archive(self.home, self.home / "archive.zip", source, commit, "release.yml", "token"),
+                             ["42/attempts/2"])
+            self.assertIn("example/game/.github/workflows/release.yml", gh.call_args.args[0])
+            self.assertIn(commit, gh.call_args.args[0])
+            self.assertNotIn("token", gh.call_args.args[0])
+            with self.assertRaisesRegex(ReleaseImportError, "could not be verified"):
+                verify_archive(self.home, self.home / "archive.zip", {**source, "sha256": "c" * 64}, commit, "release.yml", "token")
+
+    def test_required_attestation_failure_prevents_preparation_and_reconfigured_signer_invalidates_it(self):
+        self.configure(github_attest=True, github_workflow="release.yml", build_root=str(self.home))
+        with self.assertRaisesRegex(ReleaseImportError, "requires a verified attestation"):
+            queue_preparation(self.publisher, "remote")
+        with self.assertRaises(ValueError):
+            self.publisher.schedule("remote", 60, source="completed")
+        payload = archive_bytes("Signed artifact")
+        with self.response(release(payload), payload), \
+                patch("lib.publishing_preparation.release_provenance", return_value={"commit": "a" * 40}), \
+                patch("lib.publishing_preparation.verify_archive", side_effect=[ReleaseImportError("No verified attestation"), ["42/attempts/2"]]):
+            queue_preparation(self.publisher, "remote", latest=True)
+            work_preparations(self.publisher)
+            self.assertEqual(self.publisher.status()["artifacts"], [])
+            queue_preparation(self.publisher, "remote", latest=True)
+            work_preparations(self.publisher)
+        artifact, = self.publisher.status()["artifacts"]
+        self.assertEqual(artifact["github_provenance"]["verified"], {"archive": ["42/attempts/2"]})
+        with self.response(release(payload), payload) as response, \
+                patch("lib.publishing_preparation.release_provenance", return_value={"commit": "b" * 40}):
+            moved = queue_preparation(self.publisher, "remote", latest=True)
+            work_preparations(self.publisher)
+        response.assert_called_once()
+        attempts = {item["id"]: item for item in self.publisher.status()["preparations"]}
+        self.assertIn("tag moved", attempts[moved["id"]]["message"])
+        self.publisher.save_project("next", "", "butler", "owner/game:next", github_repository="example/other",
+                                    github_attest=True, github_workflow="release.yml")
+        with self.assertRaisesRegex(ValueError, "configured repository and workflow"):
+            self.publisher.prepare_itch_promotion(artifact["id"], "next")
+        self.configure(github_attest=True, github_workflow="different.yml")
+        with self.assertRaisesRegex(ValueError, "Project changed"):
+            self.publisher.upload(artifact["id"])
 
     def test_schedule_deduplicates_and_prepares_a_replaced_asset_of_the_same_tag(self):
         self.configure()

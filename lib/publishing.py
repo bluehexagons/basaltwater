@@ -17,7 +17,7 @@ import urllib.parse
 
 from lib.gogs_repository import normalize_repository_url
 from lib.project_manifest import load_manifest
-from lib.publishing_archive import ArchivePending, archive_backed, archive_directory, load_archive, unpack_archive
+from lib.publishing_archive import ArchivePending, archive_backed, archive_directory, load_archive, retained_archives, unpack_archive
 from lib.publishing_artifacts import checked_directory, load_completion, relative_path, scan, snapshot
 from lib.publishing_github import ReleaseImportError, release_asset_pattern, workflow_filename
 from lib.publishing_languages import language_tag, parse_publishing
@@ -29,6 +29,7 @@ from lib.validators import validate_steam_account_name
 PROVIDERS = ("butler", "steamcmd")
 POST_CAPABILITIES = {"steamcmd": "human-editor-handoff", "butler": "human-editor-handoff"}
 MAX_DRAFT_BYTES = 64 * 1024
+MAX_STEAM_DEPOTS = 8
 
 
 class DestinationExists(ValueError):
@@ -42,7 +43,9 @@ def polling_interval(minutes: int) -> int:
 
 
 def schedule_source(project: dict, source: str = "") -> str:
-    local = bool(project.get("archive_root") or project.get("build_root") or project["repository"])
+    if project.get("extra_depots"):
+        raise ValueError("Choose all Steam depot archives together in Browse GitHub releases.")
+    local = not project.get("github_attest") and bool(project.get("archive_root") or project.get("build_root") or project["repository"])
     github = bool(project.get("github_asset"))
     source = source or ("completed" if local else "github")
     if source == "completed" and local or source == "github" and github:
@@ -66,18 +69,39 @@ def target(value: str, service: str) -> str:
     return value
 
 
+def steam_depots(project: dict) -> list[str]:
+    return [project["depot"], *project.get("extra_depots", [])]
+
+
 def project_languages(project: dict) -> dict:
     manifest = load_manifest(project["repository"]) if project["repository"] else None
     return parse_publishing(manifest.publishing if manifest else {})["languages"]
 
 
 def project_build_config(project: dict) -> dict:
-    return {key: value for key, value in project.items() if key not in {"title", "gogs_repository", "github_workflow"}}
+    excluded = {"title", "gogs_repository"}
+    if not project.get("github_attest"):
+        excluded.add("github_workflow")
+    return {key: value for key, value in project.items() if key not in excluded}
 
 
 def project_revision(project: dict, *, languages: dict | None = None) -> str:
     return digest({"project": project_build_config(project),
                    "languages": project_languages(project) if languages is None else languages})
+
+
+def _require_github_attestations(project: dict, artifact: dict) -> None:
+    if not project.get("github_attest"):
+        return
+    source = artifact.get("source") or {}
+    kind = source.get("kind")
+    provenance = artifact.get("github_provenance", {})
+    expected = set(source["depots"]) if kind == "github-depots" else {"archive"}
+    if (kind not in {"github", "github-depots"}
+            or source["repository"].lower() != project["github_repository"].lower()
+            or set(provenance.get("verified", {})) != expected
+            or provenance.get("required_workflow") != project.get("github_workflow", "")):
+        raise ValueError("Prepare a build with verified GitHub attestations for the configured repository and workflow.")
 
 
 def editor_link(project: dict) -> str:
@@ -133,7 +157,8 @@ class Publishing:
                      github_private: bool = False, github_asset: str = "", archive_root: str = "",
                      github_prerelease: bool = False, github_storage: str | None = None, github_unwrap: bool = False,
                      title: str | None = None, gogs_repository: str | None = None, create_only: bool = False,
-                     github_workflow: str | None = None) -> dict:
+                     github_workflow: str | None = None, extra_depots: str | None = None,
+                     github_attest: bool | None = None) -> dict:
         service = provider(service)
         project = {"id": identifier(project_id), "repository": str(checked_directory(repository)) if repository else "",
                    "provider": service, "target": target(destination, service), "record": relative_path(record)}
@@ -153,7 +178,7 @@ class Publishing:
                 project["github_prerelease"] = True
             if github_unwrap:
                 project["github_unwrap"] = True
-        elif github_asset or github_prerelease or github_storage or github_unwrap or github_workflow:
+        elif github_asset or github_prerelease or github_storage or github_unwrap or github_workflow or github_attest:
             raise ValueError("Configure a GitHub repository before saving release settings")
         if not (repository or build_root or github_repository or archive_root):
             raise ValueError("Configure a completed export, a shared ZIP directory or a GitHub repository")
@@ -169,6 +194,16 @@ class Publishing:
             if row and create_only:
                 raise DestinationExists("This destination ID is already in use. Choose a different ID.")
             previous = json.loads(row[0]) if row else {}
+            if service == "steamcmd":
+                depots = (extra_depots.replace(",", " ").split() if extra_depots is not None
+                          else previous.get("extra_depots", []))
+                if depots:
+                    if not github_repository or repository or build_root or archive_root:
+                        raise ValueError("Multi-depot Steam destinations use GitHub release archives as their build source.")
+                    depots = [target(value, service) for value in depots]
+                    if len(depots) >= MAX_STEAM_DEPOTS or len({depot, *depots}) != len(depots) + 1:
+                        raise ValueError("Use up to eight distinct Steam depot IDs.")
+                    project["extra_depots"] = sorted(depots, key=int)
             title = previous.get("title", "") if title is None else title.strip()
             gogs_repository = previous.get("gogs_repository", "") if gogs_repository is None else gogs_repository
             if title:
@@ -180,6 +215,9 @@ class Publishing:
                     github_workflow = previous.get("github_workflow")
                 if github_workflow:
                     project["github_workflow"] = workflow_filename(github_workflow)
+                if github_attest is True or (github_attest is None and project["github_repository"].lower() ==
+                                             previous.get("github_repository", "").lower() and previous.get("github_attest")):
+                    project["github_attest"] = True
                 if github_storage is None:
                     github_storage = previous.get("github_storage", "") if row else archive_default(db)
                 if github_storage:
@@ -189,6 +227,10 @@ class Publishing:
     def prepare(self, project_id: str, *, job: dict | None = None, request: dict | None = None) -> dict:
         with self.store.transaction() as db:
             project = self.store.get(db, "projects", project_id)
+        if project.get("extra_depots"):
+            raise ValueError("Choose all Steam depot archives together in Browse GitHub releases.")
+        if project.get("github_attest"):
+            raise ReleaseImportError("Choose a GitHub release archive. This destination requires a verified attestation.")
         revision = project_revision(project)
         if request is not None and request["project_revision"] != revision:
             raise ValueError("Project changed after preparation was requested")
@@ -285,6 +327,7 @@ class Publishing:
             with self.store.transaction() as db:
                 if project_revision(self.store.get(db, "projects", project_id)) != revision:
                     raise ValueError("Project changed during preparation; prepare again")
+                _require_github_attestations(project, artifact)
                 if artifact.get("promoted_from"):
                     source = self.store.get(db, "artifacts", artifact["promoted_from"])
                     self._valid_artifact(db, source)
@@ -498,11 +541,15 @@ class Publishing:
                 raise ValueError("Resolve active or ambiguous runs before removing their artifact")
             if any(release["run"] in {run["id"] for run in runs} for release in self.store.records(db, "releases")):
                 raise ValueError("Release artifacts are retained; remove only builds without release records")
-            if storage := artifact.get("archive_storage"):
+            if artifact.get("itch_preview", {}).get("state") in {"queued", "running"}:
+                raise ValueError("Wait for the itch.io comparison before removing this build")
+            retained = retained_archives(artifact)
+            if retained:
                 if db.execute("""SELECT 1 FROM records WHERE kind='preparations'
                     AND json_extract(document,'$.restore_archive')=?
                     AND json_extract(document,'$.state') IN ('queued','running') LIMIT 1""", (artifact_id,)).fetchone():
                     raise ReleaseImportError("Wait for this build's archive restore to finish before removing it.")
+            for storage in retained:
                 shared = db.execute("""SELECT 1 FROM records WHERE kind='artifacts' AND id!=?
                     AND json_extract(document,'$.archive_storage.id')=? LIMIT 1""", (artifact_id, storage["id"])).fetchone()
                 if not shared:
@@ -568,8 +615,10 @@ class Publishing:
                 raise ValueError("Choose a different itch.io channel")
             if artifact["public_text"]:
                 raise ValueError("Prepare destination-bound reviews for public text before channel promotion")
+            _require_github_attestations(destination, artifact)
             retained = {**artifact, "id": self.store.new_id(), "project": destination_project,
                         "project_revision": project_revision(destination), "created": now(), "promoted_from": artifact_id}
+            retained.pop("itch_preview", None)
         if not archive_backed(artifact):
             output = private_directory(self.store.root / "artifacts" / retained["id"])
             try:
@@ -601,6 +650,11 @@ class Publishing:
             raise ValueError("Project changed after preparation; prepare again")
         if artifact.get("invalid_snapshot"):
             raise ValueError("The retained snapshot was damaged; prepare again")
+        source = artifact.get("source") or {}
+        if project.get("extra_depots") and (source.get("kind") != "github-depots"
+                                             or set(source["depots"]) != set(steam_depots(project))):
+            raise ValueError("Prepare all configured Steam depot archives together.")
+        _require_github_attestations(project, artifact)
         for path in artifact["public_text"]:
             review = artifact.get("text_reviews", {}).get(path)
             if not review:
@@ -632,8 +686,11 @@ class Publishing:
             # The durable worker verifies bytes immediately before dispatch.
             # Hand the browser a receipt without hashing a large build inside its request.
             project = self._valid_artifact(db, artifact)
-            identity = digest({"provider": project["provider"], "destination": project["target"],
-                               "depot": project.get("depot", ""), "digest": artifact["digest"]})
+            identity_fields = {"provider": project["provider"], "destination": project["target"],
+                               "depot": project.get("depot", ""), "digest": artifact["digest"]}
+            if project.get("extra_depots"):
+                identity_fields.update(depot="", depots=sorted(steam_depots(project), key=int))
+            identity = digest(identity_fields)
             previous = db.execute("SELECT run FROM dispatches WHERE identity=?", (identity,)).fetchone()
             if previous:
                 run = self.store.get(db, "runs", previous[0])
@@ -646,6 +703,8 @@ class Publishing:
                       "identity": identity, "state": "queued", "created": now(), "job": "", "operation": "upload",
                       "build_id": artifact["build_id"], "artifact_digest": artifact["digest"],
                       "source": artifact.get("source")}
+            if "github_provenance" in artifact:
+                record["github_provenance"] = artifact["github_provenance"]
             if principal:
                 record["approved_by"] = safe_text(principal, limit=80)
             db.execute("INSERT INTO dispatches VALUES(?,?)", (identity, record["id"]))
@@ -802,7 +861,8 @@ class Publishing:
                 AND json_extract(document,'$.state') IN ('queued', 'running')) OR (kind='runs'
                 AND (json_extract(document,'$.itch_check.state')='running'
                      OR (json_extract(document,'$.itch_check.state')='queued'
-                         AND COALESCE(json_extract(document,'$.itch_check.next_at'),0)<=?))) OR (kind='archive_cleanup'
+                         AND COALESCE(json_extract(document,'$.itch_check.next_at'),0)<=?))) OR (kind='artifacts'
+                AND json_extract(document,'$.itch_preview.state') IN ('queued','running')) OR (kind='archive_cleanup'
                 AND json_extract(document,'$.retry_at')<=?) LIMIT 1
                 """, (tick_time, tick_time)).fetchone()
             pending_recovery = db.execute("""

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 import fcntl
 import grp
 import hashlib
@@ -15,7 +15,7 @@ from typing import BinaryIO
 from zipfile import BadZipFile
 
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.publishing_artifacts import checked_directory
+from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, checked_directory
 from lib.publishing_github import MAX_ARCHIVE_BYTES, ReleaseImportError, asset_name, extract_release_archive, extract_zip
 from lib.publishing_store import private_directory
 from lib.release_management import validate_release_sha256_digest, validate_release_tag
@@ -32,7 +32,37 @@ class ArchivePending(ReleaseImportError):
 
 
 def archive_backed(artifact: dict) -> bool:
-    return bool(artifact.get("archive_storage")) or (artifact.get("source") or {}).get("kind") == "archive"
+    return bool(artifact.get("archive_storage") or artifact.get("depot_archives")) or (artifact.get("source") or {}).get("kind") == "archive"
+
+
+def retained_archives(artifact: dict) -> list[dict]:
+    if storage := artifact.get("archive_storage"):
+        return [storage]
+    return list(artifact.get("depot_archives", {}).values())
+
+
+@contextmanager
+def unpack_depots(artifact: dict, workspace: Path):
+    clear_workspace(workspace)
+    private_directory(workspace)
+    try:
+        payload = private_directory(workspace / "payload")
+        totals = {depot: (0, 0) for depot in artifact["depot_archives"]}
+        for entry in artifact["entries"]:
+            depot = entry["path"].split("/", 1)[0]
+            count, size = totals[depot]
+            totals[depot] = count + 1, size + entry["size"]
+        with ExitStack() as stack:
+            for depot, storage in artifact["depot_archives"].items():
+                source = artifact["source"]["depots"][depot]
+                count, size = totals[depot]
+                extracted = stack.enter_context(unpack_retained_release(
+                    storage, source, workspace / ("archive-" + depot), max_files=count, max_bytes=size,
+                ))
+                extracted.rename(payload / depot)
+            yield payload
+    finally:
+        shutil.rmtree(workspace)
 
 
 def _archive_name(name: str) -> str:
@@ -231,7 +261,8 @@ def unpack_archive(source: dict, workspace: Path):
 
 
 @contextmanager
-def unpack_retained_release(storage: dict, source: dict, workspace: Path):
+def unpack_retained_release(storage: dict, source: dict, workspace: Path, *,
+                            max_files: int = MAX_FILES, max_bytes: int = MAX_BYTES):
     from lib.publishing_release_storage import RetainedArchiveError, open_release_archive
 
     clear_workspace(workspace)
@@ -250,7 +281,7 @@ def unpack_retained_release(storage: dict, source: dict, workspace: Path):
                 copy.write(chunk)
         if count != source["size"] or sha.hexdigest() != source["sha256"]:
             raise RetainedArchiveError("The retained GitHub archive no longer matches the reviewed SHA-256. Restore it from GitHub or prepare a new build.")
-        extract_release_archive(archive, payload, source["asset"])
+        extract_release_archive(archive, payload, source["asset"], max_files=max_files, max_bytes=max_bytes)
         archive.unlink()
         if storage.get("unwrap"):
             unwrap_release(payload)
