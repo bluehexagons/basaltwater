@@ -1400,8 +1400,14 @@ def _certificate_trust(policy: dict[str, object]) -> dict[str, object]:
         hostname = parsed.hostname
         if not hostname:
             raise ValueError("invalid endpoint hostname")
-        _verify_live_tls(hostname, parsed.port or 443, ca_path if isinstance(ca_path, str) else None)
+        port = parsed.port or 443
         if isinstance(ca_path, str):
+            # Managed HTTPS listeners include loopback. Keep the configured TLS
+            # identity, even when the VM cannot resolve its own advertised name.
+            try:
+                _verify_live_tls(hostname, port, ca_path, connect_host="127.0.0.1")
+            except (ConnectionError, TimeoutError):
+                _verify_live_tls(hostname, port, ca_path)
             digest = hashlib.sha256()
             with open(ca_path, "rb") as file_obj:
                 while chunk := file_obj.read(1024 * 1024):
@@ -1412,10 +1418,11 @@ def _certificate_trust(policy: dict[str, object]) -> dict[str, object]:
                 "sha256": digest.hexdigest(),
                 "url": f"{str(policy['base_url']).rstrip('/')}/basaltwater-ca.crt",
             }
+        _verify_live_tls(hostname, port, None)
         local_ca = "/srv/basaltwater/web/basaltwater-ca.crt"
         if os.path.isfile(local_ca):
             try:
-                _verify_live_tls(hostname, parsed.port or 443, local_ca)
+                _verify_live_tls(hostname, port, local_ca)
             except (OSError, ValueError, ssl.SSLError):
                 pass
             else:
@@ -1425,11 +1432,13 @@ def _certificate_trust(policy: dict[str, object]) -> dict[str, object]:
         return {"status": "unknown", "reason": f"live TLS verification failed ({type(exc).__name__})"}
 
 
-def _verify_live_tls(hostname: str, port: int, ca_path: str | None) -> None:
+def _verify_live_tls(
+    hostname: str, port: int, ca_path: str | None, *, connect_host: str | None = None,
+) -> None:
     """Require a valid chain and matching hostname at the configured endpoint."""
 
     context = ssl.create_default_context(cafile=ca_path)
-    with socket.create_connection((hostname, port), timeout=3) as connection:
+    with socket.create_connection((connect_host or hostname, port), timeout=3) as connection:
         with context.wrap_socket(connection, server_hostname=hostname):
             pass
 

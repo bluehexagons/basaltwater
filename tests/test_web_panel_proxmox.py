@@ -223,7 +223,7 @@ class ProxmoxPanelTrustTest(unittest.TestCase):
                 patch.object(panel, "_bounded_command", side_effect=collect) as subprocess_json,
             ):
                 trust = panel.discover_certificate_trust(manifest)
-            verify.assert_called_once_with("pve.example.test", 9443, ca)
+            verify.assert_called_once_with("pve.example.test", 9443, ca, connect_host="127.0.0.1")
             subprocess_json.assert_called_once()
             self.assertEqual(trust["sha256"], hashlib.sha256(b"public CA fixture").hexdigest())
             self.assertEqual(trust["url"], "https://pve.example.test:9443/basaltwater-ca.crt")

@@ -37,6 +37,18 @@ def certificate_download_ip(*identities: object) -> str | None:
     return None
 
 
+def certificate_ip_url(url: str, fallback_ip: object) -> str | None:
+    """Return the same certificate URL at a distinct IP address."""
+    parsed = urllib.parse.urlsplit(url)
+    address = certificate_download_ip(fallback_ip)
+    if not address or address == certificate_download_ip(parsed.hostname):
+        return None
+    authority = f"[{address}]" if ":" in address else address
+    if parsed.port is not None:
+        authority = f"{authority}:{parsed.port}"
+    return parsed._replace(netloc=authority).geturl()
+
+
 def _linux_trust_script(
     fingerprint: str,
     download_url: str,
@@ -97,13 +109,8 @@ def _certificate_scripts(fingerprint: str, download_url: str, *, fallback_ip: ob
         validate_network_ip(parsed.hostname, "certificate download host")
     host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
     http_url = f"http://{host}:{WEB_PANEL_CA_HTTP_PORT}/basaltwater-ca.crt"
-    http_fallback = https_fallback = None
-    address = certificate_download_ip(fallback_ip)
-    if address and address != certificate_download_ip(parsed.hostname):
-        authority = f"[{address}]" if ":" in address else address
-        http_fallback = f"http://{authority}:{WEB_PANEL_CA_HTTP_PORT}/basaltwater-ca.crt"
-        tls_authority = f"{authority}:{parsed.port}" if parsed.port is not None else authority
-        https_fallback = parsed._replace(netloc=tls_authority).geturl()
+    http_fallback = certificate_ip_url(http_url, fallback_ip)
+    https_fallback = certificate_ip_url(download_url, fallback_ip)
     platforms = (
         ("debian", "Debian / Ubuntu", '  sudo install -Dm0644 "$certificate" /usr/local/share/ca-certificates/basaltwater-ca.crt\n  sudo update-ca-certificates'),
         ("arch", "Arch Linux / CachyOS", '  sudo install -Dm0644 "$certificate" /etc/ca-certificates/trust-source/anchors/basaltwater-ca.crt\n  sudo update-ca-trust extract'),

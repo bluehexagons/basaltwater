@@ -268,7 +268,11 @@ def build_web_panel_manifest(
         scheme = "https" if config.enable_ssl else "http"
         manifest["panel_url"] = _http_url(host, config.web_panel_port, scheme)
         if config.enable_ssl:
-            fallback_ip = certificate_download_ip(config.host, *identities)
+            static_addresses = [
+                address for value in (config.static_ipv4, config.static_ipv6)
+                if value and (address := certificate_download_ip(value.partition("/")[0])) in identities
+            ]
+            fallback_ip = certificate_download_ip(config.host, *static_addresses, *identities)
             if fallback_ip:
                 manifest["ca_fallback_ip"] = fallback_ip
     return manifest

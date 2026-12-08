@@ -7,11 +7,12 @@ import base64
 import hashlib
 import json
 import shutil
+import ssl
 import subprocess
 import tempfile
 import unittest
 from html.parser import HTMLParser
-from unittest.mock import patch
+from unittest.mock import call, patch
 from types import SimpleNamespace
 
 from common import godot_web_steps
@@ -221,20 +222,53 @@ touch "$db/cert9.db"'''),
         self.assertEqual(result["status"], "unknown")
         self.assertEqual(verify.call_count, 2)
 
-    def test_local_ca_is_offered_after_live_verification(self):
+    def test_local_ca_is_verified_with_the_configured_name_over_loopback(self):
         with tempfile.TemporaryDirectory() as temporary:
             ca = os.path.join(temporary, "ca.crt")
             with open(ca, "wb") as file_obj:
                 file_obj.write(b"test CA")
-            with patch("common.service_tools.basaltwater_web._verify_live_tls") as verify:
-                result = _certificate_trust({
-                    "certificate": os.path.join(temporary, "server.crt"),
-                    "ca_certificate": ca,
-                    "base_url": "https://example.test:8443",
-                })
-            verify.assert_called_once_with("example.test", 8443, ca)
+            policy = {
+                "certificate": os.path.join(temporary, "server.crt"),
+                "ca_certificate": ca,
+                "base_url": "https://example.test:8443",
+            }
+            with (
+                patch("common.service_tools.basaltwater_web.ssl.create_default_context") as context,
+                patch("common.service_tools.basaltwater_web.socket.create_connection") as connect,
+            ):
+                result = _certificate_trust(policy)
+                connect.assert_called_once_with(("127.0.0.1", 8443), timeout=3)
+                context.assert_called_once_with(cafile=ca)
+                context.return_value.wrap_socket.assert_called_once_with(
+                    connect.return_value.__enter__.return_value, server_hostname="example.test",
+                )
+
+                connect.reset_mock()
+                context.return_value.wrap_socket.side_effect = ssl.SSLCertVerificationError("hostname mismatch")
+                failed = _certificate_trust(policy)
+                connect.assert_called_once_with(("127.0.0.1", 8443), timeout=3)
         self.assertEqual(result["status"], "local_ca")
-        self.assertEqual(len(result["sha256"]), 64)
+        self.assertEqual(result["sha256"], hashlib.sha256(b"test CA").hexdigest())
+        self.assertEqual(result["url"], "https://example.test:8443/basaltwater-ca.crt")
+        self.assertEqual(failed["status"], "unknown")
+        self.assertNotIn("sha256", failed)
+
+    def test_local_ca_probe_tries_configured_address_if_loopback_is_unavailable(self):
+        with (
+            tempfile.NamedTemporaryFile() as ca,
+            patch("common.service_tools.basaltwater_web._verify_live_tls",
+                  side_effect=[ConnectionRefusedError, None]) as verify,
+        ):
+            result = _certificate_trust({
+                "certificate": "/example/server.crt",
+                "ca_certificate": ca.name,
+                "base_url": "https://example.test:8443",
+            })
+            self.assertEqual(verify.call_args_list, [
+                call("example.test", 8443, ca.name, connect_host="127.0.0.1"),
+                call("example.test", 8443, ca.name),
+            ])
+        self.assertEqual(result["status"], "local_ca")
 
     def test_panel_shows_unknown_trust_without_installation_instructions(self):
         with (
@@ -402,6 +436,9 @@ touch "$db/cert9.db"'''),
                 {"url": download_url, "sha256": "a" * 64}, fallback_ip=manifest["ca_fallback_ip"],
             )
             authority = f"[{address}]" if ":" in address else address
+            self.assertIn(
+                f'href="https://{authority}:9443/basaltwater-ca.crt">Download via server IP</a>', rendered,
+            )
             parsed = ScriptTemplates(rendered)
             for (platform, method, shell), script in parsed.scripts.items():
                 with self.subTest(target=target, platform=platform, method=method, shell=shell):
@@ -415,6 +452,20 @@ touch "$db/cert9.db"'''),
                             script.index(f"{method}://{authority}:{port}/basaltwater-ca.crt"),
                         )
             self.assertIn(f"http://{authority}:8442/basaltwater-ca.crt", parsed.fallback_scripts[0])
+
+    def test_setup_prefers_an_active_static_ip_over_other_interfaces(self):
+        config = SetupConfig(
+            "panel.example.test", "root", "server_proxmox", web_panel_port=9443,
+            enable_ssl=True, static_ipv4="192.0.2.8/24", static_ipv6="2001:db8::8/64",
+        )
+        for addresses, expected in (
+            (["192.0.2.1", "2001:db8::8", "192.0.2.8"], "192.0.2.8"),
+            (["192.0.2.1", "2001:db8::8"], "2001:db8::8"),
+            (["192.0.2.1"], "192.0.2.1"),
+        ):
+            with self.subTest(addresses=addresses):
+                manifest = build_web_panel_manifest(config, ["panel.example.test", *addresses])
+                self.assertEqual(manifest["ca_fallback_ip"], expected)
 
     def test_invalid_and_duplicate_fallback_addresses_are_omitted(self):
         for address in (None, "other.example.test", "192.0.2.8/path", "::1", "2001:0db8:0:0::8"):

@@ -26,8 +26,9 @@ On the host running the shared web gateway, run:
 basaltwater-web ca
 ```
 
-On a Proxmox host with the Basaltwater HTTPS panel, use the hash command
-shown in **Certificate trust** over SSH or on the host console.
+On a Proxmox host with the Basaltwater HTTPS panel, run
+`sha256sum /srv/basaltwater/web/basaltwater-ca.crt` over SSH or on the host
+console to get the expected public certificate file hash.
 
 If `basaltwater-web ca` says that the endpoint uses a publicly trusted certificate,
 client enrollment is not required. If it says trust could not be verified,
@@ -40,6 +41,9 @@ prints three values:
 https://VM:8443/basaltwater-ca.crt
 SHA-256 EXPECTED_FILE_SHA256
 ```
+
+For a VM-local CA, the host checks its local HTTPS listener against the
+configured name and CA before reporting the certificate.
 
 Use this process only for an explicit certificate-authority error such as
 `ERR_CERT_AUTHORITY_INVALID`. A timeout, refused connection, DNS failure, or
@@ -90,10 +94,12 @@ existing client enrollment.
 
 ## Obtain and verify the public certificate
 
-Use the HTTPS URL from `basaltwater-web ca` on a device that already trusts
-the server. For a new device, copy the certificate over your existing SSH
-connection. Run this on the client and replace `USER@VM` with the SSH login
-you already use. Use the VM's IP if the client cannot resolve its name.
+On a device that already trusts the server, use the HTTPS URL from
+`basaltwater-web ca` or **Download VM CA certificate** in the panel. If the
+name does not resolve, use **Download via server IP** when it is available.
+For a new device, copy the certificate over your existing SSH connection.
+Run this on the client and replace `USER@VM` with the SSH login you already
+use. Use the VM's IP if the client cannot resolve its name.
 
 ```bash
 scp USER@VM:/srv/basaltwater/web/basaltwater-ca.crt .
@@ -142,9 +148,10 @@ It leaves existing port-80 sites alone. An upstream firewall must also allow
 publicly trusted gateway configurations have no local CA file to download.
 
 If a download through the hostname fails, the generated script retries using
-the server IP recorded during setup. Setup prefers the target IP you supplied
-and otherwise uses the first usable IP it finds. To add the fallback to an
-existing panel, rerun setup or refresh, then copy a fresh script.
+the server IP recorded during setup. Setup prefers an IP supplied as the setup
+target, then an active static address from `--ip` or `--ipv6`, then the first
+usable interface address it finds. To refresh an existing panel's fallback,
+rerun setup or refresh, then copy a fresh script.
 
 The copied script contains the expected SHA-256 of the **certificate file**
 and verifies it before any trust-store change. HTTP does not authenticate the

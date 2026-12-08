@@ -64,7 +64,7 @@ from lib.storage_diagnostics import StorageDiagnostics
 from common.service_tools.web_panel_github_runner import parse_runner_query, render_runner_page
 from common.service_tools.web_panel_features import AGENT_TOOLS, PanelFeatures, discover_features, unit_installed
 from common.service_tools.web_panel_ca_ui import PRESET_BUTTONS, SCRIPT_CSP as CA_SCRIPT_CSP, STYLE as CA_STYLE
-from common.service_tools.web_panel_ca_install import _certificate_scripts
+from common.service_tools.web_panel_ca_install import _certificate_scripts, certificate_ip_url
 from lib.github_runner_registration import (
     ENDPOINT as RUNNER_REGISTRATION_ENDPOINT, MAX_REQUEST_BYTES as RUNNER_REQUEST_LIMIT,
     registration_error_message, submit_registration,
@@ -1374,6 +1374,10 @@ basaltwater-web ca --json</code></pre>
 
     download_url = str(trust["url"])
     trust_url = html.escape(download_url, quote=True)
+    ip_url = certificate_ip_url(download_url, fallback_ip)
+    ip_download = (
+        f'<a class="trust-download" href="{html.escape(ip_url)}">Download via server IP</a>' if ip_url else ""
+    )
     fingerprint = str(trust["sha256"])
     scripts = _certificate_scripts(fingerprint, download_url, fallback_ip=fallback_ip)
     escaped_fingerprint = html.escape(fingerprint)
@@ -1390,7 +1394,7 @@ basaltwater-web ca --json</code></pre>
 <p class="trust-intro">For first enrollment, the script downloads the public certificate over HTTP and checks SHA-256 before installing. If the download fails, copy <code>/srv/basaltwater/web/basaltwater-ca.crt</code> through SSH and choose Local certificate file.</p>
 {scripts}
 <p class="trust-next"><strong>After installation:</strong> fully quit and reopen your browser or desktop client, then retry the server URL. If only one application still fails, check its separate certificate store.</p>
-<div class="trust-actions"><a class="trust-download" href="{trust_url}">Download VM CA certificate</a></div>
+<div class="trust-actions"><a class="trust-download" href="{trust_url}">Download VM CA certificate</a>{ip_download}</div>
 <details><summary>Manual / GUI installation</summary>
 <ol class="trust-gui">
 <li>Get <code>basaltwater-ca.crt</code> using the HTTPS link on a device that already trusts the server, or copy it over SSH.</li>

@@ -34,8 +34,17 @@ login credentials and any integrated approvals without encryption. The HTTP
 listener can be reachable from the network, so check its effective firewall
 rules before relying on local-only access. Use `--ssl` over shared or untrusted
 networks. With `--ssl`, the panel uses a suitable existing certificate or the
-managed VM CA. Enroll that CA on your client when required. See
-[Client CA trust](client-ca-trust.md).
+managed VM CA. For a client that needs the VM CA, enroll it before the first
+HTTPS sign-in.
+
+1. On the server console or through an existing trusted SSH connection, run
+   `sha256sum /srv/basaltwater/web/basaltwater-ca.crt`.
+2. Copy that public file to the client over SSH. Use the server's IP for SSH
+   if the client cannot resolve the hostname.
+3. Verify the file against the hash from step 1 and install it using the
+   manual instructions for your device. [Client CA trust](client-ca-trust.md#obtain-and-verify-the-public-certificate)
+4. Reopen your browser and sign in at the HTTPS URL printed by setup. If the
+   client cannot resolve the hostname, use the server's IP and the same HTTPS port.
 
 Setup checks ownership of both the panel Nginx site and its enabled link before
 replacing the site. An unrelated file, directory or symlink at either managed
