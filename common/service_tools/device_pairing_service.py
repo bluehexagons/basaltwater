@@ -441,11 +441,17 @@ class PairingRequestHandler(BaseHTTPRequestHandler):
             '<p>Use T3 Code for account linking, remote access and device approval.</p></div>'
             + destination
             + '<p>In the desktop app, open <strong>Settings → Sharing &amp; access</strong>. '
-            'For this headless server, use its T3 terminal or SSH and follow the native prompts:</p>'
+            'On a headless server with T3 0.1.15 or later, run '
+            '<code>t3 connect --for you@example.com</code> as the service account with your verified T3 account email. '
+            'On a signed-in device, open <strong>T3 Connect</strong> from the account menu and match the '
+            'verification code before approving the server.</p>'
+            '<p>Check approval with <code>t3 connect request status</code> '
+            'and relay access with <code>t3 connect status</code>.</p>'
+            '<details><summary>Sign in from the host</summary>'
+            '<p>Use the T3 terminal or SSH. Wait for active turns before restarting the service.</p>'
             '<pre><code>t3 connect link --headless\nt3 service restart</code></pre>'
-            '<p class="muted">Wait for active agent turns to finish before restarting. '
-            'Check the relay with <code>t3 connect status</code>. To disable it, run '
-            '<code>t3 connect unlink</code>, then <code>t3 service restart</code>.</p></section>'
+            '</details><p class="muted">To disable Connect, run <code>t3 connect unlink</code>, '
+            'then <code>t3 service restart</code>.</p></section>'
         )
 
     def do_GET(self) -> None:

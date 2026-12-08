@@ -198,8 +198,12 @@ TLS/authentication policy and upstream assets.
 T3 0.1.11 requires `relay:configure` for initial Connect linking and relay
 configuration. Basaltwater-issued links carry the standard client grant,
 including `relay:write` for existing relay preferences and unlinking.
-For initial setup on managed Debian, run `t3 connect link --headless` as the
-service account and arrange the restart described in
+On 0.1.15 and later, run `t3 connect --for you@example.com` as the service
+account with the intended owner's verified T3 account email and a healthy
+background service. Match the code in **T3 Connect** on a device signed in to
+that account. Check or withdraw the request with `t3 connect request status`
+or `t3 connect request cancel`. Keep the code private. On earlier hosts or for
+host sign-in, use `t3 connect link --headless` and arrange the restart in
 [Connect management](https://github.com/bluehexagons/basaltwater/blob/main/docs/services/device-pairing.md#t3-connect-management).
 
 In 0.1.10 the owner can enable **Require approval for new devices** in the

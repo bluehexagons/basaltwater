@@ -138,8 +138,25 @@ T3 owns account linking, relay preferences, and Connect device approval.
 Starting with T3 0.1.11, creating the Connect link and configuring its relay
 require `relay:configure`. The portal grants `relay:write` for existing relay
 preferences and unlinking. Use **Settings → Sharing & access** in the host's
-local desktop app, or run the native command as the service account through
-the headless server's integrated terminal or SSH:
+local desktop app. On a headless server, use the integrated terminal or SSH
+and run the managed T3 CLI as the service account.
+
+With T3 0.1.15 or later and a healthy background service, request enrollment
+using the verified email address of the account that should own the machine:
+
+```bash
+t3 connect --for you@example.com
+t3 connect request status
+```
+
+On a device signed in to that account, open **T3 Connect** from the account
+menu. Match the verification code and approve within seven days. The background
+service completes linking after approval. Run `t3 connect request cancel` to
+withdraw a pending request, or `t3 connect status` to check relay access.
+Compatible clients connect to the account's environments automatically. To
+leave one out on a device, disable or remove it in **Settings → Environments**.
+
+For earlier hosts or to sign in directly from the host:
 
 ```bash
 t3 connect link --headless
@@ -151,8 +168,8 @@ Wait for active turns to finish before restarting; a service restart interrupts
 them. The native command handles relay-install confirmation and authorization.
 Inspect the resulting relay status and verify a client connection. To turn
 Connect off, run `t3 connect unlink`, then `t3 service restart`.
-See upstream [remote access](https://github.com/pingdotgg/t3code/blob/v0.1.11/docs/user/remote-access.md)
-and [Connect troubleshooting](https://github.com/pingdotgg/t3code/blob/v0.1.11/docs/user/t3-connect-troubleshooting.md).
+See upstream [remote access](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/remote-access.md)
+and [Connect troubleshooting](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/t3-connect-troubleshooting.md).
 
 ### Migration from the portal console
 
@@ -164,7 +181,7 @@ root restart bridge. Refreshing setup replaces the broker and removes the old
 configuration.
 
 Finish or cancel any active legacy authorization before refreshing setup; its
-process and output were temporary broker state. Use the native command above
+process and output were temporary broker state. Use the native commands above
 to retry an incomplete authorization. Migration preserves T3's saved Connect
 preferences, account credentials, device sessions and relay installation. It
 does not enable, disable or unlink Connect. If the handoff cannot determine a
