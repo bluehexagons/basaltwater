@@ -99,7 +99,7 @@ key. With a Butler browser session, enter the game’s itch.io URL or
 versions and build IDs. It also accepts a new channel name and a planned
 GitHub archive filename before the first release exists.
 
-For manual entry, under **Projects → Add a destination**, choose **Add itch.io destination** or
+For manual entry, open **Projects → Add a destination → Set up a destination manually** and choose **Add itch.io destination** or
 **Add Steam destination**. Enter an itch.io `owner/game:channel` or a Steam
 AppID, DepotID and build account.
 Each destination can accept a shared ZIP or an unpacked export. GitHub releases
@@ -501,7 +501,7 @@ cleanup. A changed destination configuration requires a fresh preparation.
 Open **Publish history** to reconcile an uncertain upload or follow its provider
 link directly from the run.
 
-**GitHub releases** groups the latest ten tags recorded by the panel. Open a
+**More publishing tools → GitHub releases** groups the latest ten tags recorded by the panel. Open a
 tag to see the most recent record per destination, including Steam beta
 promotions and itch.io processing checks. The displayed times come from the
 panel's saved records. Follow a receipt to request another provider check.

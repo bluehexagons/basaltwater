@@ -360,7 +360,9 @@ test.describe('publishing live updates', () => {
     finish();
     await expect(run.getByText('42', {exact: true})).toBeVisible();
     await run.getByRole('link', {name: 'Return to the prepared build'}).click();
-    await expect(page.locator('#build-build-fixture').getByRole('heading', {name: 'Approve upload'})).toBeVisible();
+    const build = page.locator('[data-publishing-card="build-build-fixture"]');
+    await expect(build.getByRole('link', {name: 'View upload status'})).toBeVisible();
+    await expect(build.getByRole('button', {name: 'Publish to itch.io'})).toHaveCount(0);
   });
 
   test('Butler file comparison updates while preserving the upload approval', async ({page}) => {
@@ -458,8 +460,14 @@ test.describe('publishing live updates', () => {
     let mode = 'build-jobs-running';
     const statuses = Object.fromEntries(['build-jobs-running', 'build-jobs-passed'].map(key => [key, publishingFragment(key)]));
     await page.route(url + '/build-status', route => route.fulfill({contentType: 'text/html', body: statuses[mode]}));
-    await openPublishing(page, 'build-jobs-start', '#build-jobs');
+    await openPublishing(page, 'build-jobs-start', '');
+    const projects = page.getByRole('heading', {name: 'Projects and destinations'});
+    await expect(projects).toBeInViewport();
+    await expect(page.getByRole('button', {name: 'Browse GitHub releases'})).toBeVisible();
     const jobs = page.locator('#build-jobs');
+    await expect(jobs).toBeHidden();
+    await page.getByRole('link', {name: 'More publishing tools'}).click();
+    await page.getByRole('link', {name: 'Build jobs', exact: true}).click();
     await expect(jobs.getByRole('heading', {name: 'GitHub Actions · example/game · release.yml'})).toBeVisible();
     await expect(jobs.getByText('Running', {exact: true})).toBeVisible();
     const run = jobs.getByRole('link', {name: /Release build/});
@@ -534,7 +542,7 @@ test('GitHub release picker recovers from a lookup error and submits the selecte
   await page.getByRole('button', {name: 'Reload releases'}).click();
   await expect(page.getByText('Prerelease', {exact: true})).toBeVisible();
   const picker = page.getByRole('combobox', {name: 'Archive for v2-rc1'});
-  await picker.selectOption({label: 'game-v2-rc1.zip · 4,567 bytes · Matches destination'});
+  await expect(picker).toHaveValue(/^[a-f0-9]{64}\|game-v2-rc1\.zip$/);
   expect(await page.locator('html').evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
   await page.getByRole('button', {name: 'Prepare selected archive'}).click();
   await expect(page.getByText('Fixture preparation queued')).toBeVisible();
@@ -582,6 +590,9 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await expect(page.getByText('Current · 1.0 · #21 · completed')).toBeVisible();
   await page.getByLabel('Existing itch.io channel').selectOption('web');
   await page.getByLabel('GitHub repository', {exact: false}).fill('https://github.com/owner/snake');
+  const advanced = page.getByText('Advanced destination settings', {exact: true});
+  await expect(page.getByLabel('GitHub Actions workflow')).toBeHidden();
+  await advanced.click();
   await page.getByLabel('GitHub Actions workflow').fill('release.yml');
   await page.getByRole('button', {name: 'Find release archives'}).click();
   await expect(page.getByLabel('itch.io channel name', {exact: false})).toHaveValue('web');
@@ -597,6 +608,7 @@ test('publishing project import supports keyboard entry and review on a narrow s
   }
   await page.getByRole('button', {name: 'Edit settings'}).click();
   await expect(page.getByLabel('Release asset filename', {exact: false})).toHaveValue('snake-web.zip');
+  await advanced.click();
   await expect(page.getByLabel('GitHub Actions workflow')).toHaveValue('release.yml');
 });
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import subprocess
 
-from common.service_tools.web_panel_publishing import IMPORT_PATH, _STYLE, _checkbox, _escape, _fieldset, _hidden, _input, _select
+from common.service_tools.web_panel_publishing import IMPORT_PATH, _STYLE, _checkbox, _disclose, _escape, _fieldset, _hidden, _input, _select
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import DestinationExists, target
 from lib.publishing_archive import archive_directory
@@ -88,34 +88,34 @@ def _configure(state, values: dict[str, str], *, channels: list | None = None, r
     game = values["game"]
     fields = _hidden("game", game)
     channel_names = [channel["name"] for channel in channels or []]
-    destination = (_input("title", "Project name", values.get("title", ""), required=False) +
-                   _input("id", "Destination ID", values.get("id", ""), hint="Use a unique ID for this channel.") +
-                   _picker("channel_choice", "Existing itch.io channel", channel_names) +
-                   _input("channel", "itch.io channel name", values.get("channel", ""), required=not channel_names,
-                          hint="Use a name such as web. Selecting an existing channel fills this setting on continue.") +
-                   _checkbox("hidden", "Create a new channel as hidden", checked=values.get("hidden") == "yes") +
-                   _button("Check itch.io channels", "channels"))
+    choices = _picker("channel_choice", "Existing itch.io channel", channel_names) if len(channel_names) > 1 else ""
+    destination = (_input("title", "Project name", values.get("title", ""), required=False) + choices +
+                   _input("channel", "itch.io channel name", values.get("channel", ""), required=not choices,
+                          hint="Use a name such as web." if not choices else "Used when no existing channel is selected."))
     if channels is not None:
         destination += _channels(channels)
     fields += _fieldset("Destination", destination)
     github = (_input("github_repository", "GitHub repository", _safe_address(values.get("github_repository", "")), required=False,
                      hint="Paste the repository URL or enter owner/repo.") +
-              _input("github_workflow", "GitHub Actions workflow", values.get("github_workflow", ""), required=False,
-                     hint="Enter a filename such as release.yml, or leave blank to show all workflows.") +
               _checkbox("github_private", "Use the VM’s GitHub login", checked=values.get("github_private") == "yes") +
-              _checkbox("github_prerelease", "Track prereleases", checked=values.get("github_prerelease") == "yes") +
               _button("Find release archives", "github") +
-              _picker("asset_choice", "Archives in this release", release[1] if release else []) +
+              _picker("asset_choice", "Archives in this release", release[1] if release and len(release[1]) > 1 else []) +
               _input("github_asset", "Release asset filename", values.get("github_asset", ""), required=False,
-                     hint="Use a ZIP or tar.gz filename with optional {tag} or {version} placeholders."))
+                     hint="Use a ZIP or tar.gz filename, or choose an archive each time you prepare a build."))
     if release:
         tag, names = release
         label = f"Found {len(names)} usable {'archive' if len(names) == 1 else 'archives'} in {tag}."
         github += '<p class="publishing-import-wide">' + _escape(label if names else f"{tag} has no release archives this VM can prepare.") + "</p>"
-    github += (_checkbox("github_unwrap", "Remove the outer archive folder", checked=values.get("github_unwrap") == "yes") +
-               _input("github_storage", "Archive storage mount", values.get("github_storage", ""), required=False,
-                      hint="Use an HDD or Samba mount path. A blank field uses local publishing storage."))
     fields += _fieldset("GitHub releases", github)
+    advanced = (_fieldset("Channel settings", _input("id", "Destination ID", values.get("id", ""), hint="Use a unique ID for this channel.") +
+                          _checkbox("hidden", "Create a new channel as hidden", checked=values.get("hidden") == "yes") +
+                          _button("Check itch.io channels", "channels")) +
+                _fieldset("GitHub options", _input("github_workflow", "GitHub Actions workflow", values.get("github_workflow", ""), required=False,
+                                                    hint="Enter a filename such as release.yml, or leave blank to show all workflows.") +
+                          _checkbox("github_prerelease", "Track prereleases", checked=values.get("github_prerelease") == "yes") +
+                          _checkbox("github_unwrap", "Remove the outer archive folder", checked=values.get("github_unwrap") == "yes") +
+                          _input("github_storage", "Archive storage mount", values.get("github_storage", ""), required=False,
+                                 hint="Use an HDD or Samba mount path. A blank field uses local publishing storage.")))
     completed = (_input("gogs_repository", "Gogs repository URL", _safe_address(values.get("gogs_repository", "")), required=False,
                         hint="Optional. Link the builder’s repository or mirror.") +
                  _button("Check Gogs access", "gogs") +
@@ -124,7 +124,8 @@ def _configure(state, values: dict[str, str], *, channels: list | None = None, r
                  _input("build_root", "Completed export directory", values.get("build_root", ""), required=False) +
                  _input("repository", "Local project checkout", values.get("repository", ""), required=False,
                         hint="Use this for release writing or as the base directory for completed exports."))
-    fields += _fieldset("Completed builds and Gogs", completed)
+    fields += _disclose("Advanced destination settings", advanced + _fieldset("Completed builds and Gogs", completed),
+                       opened=bool(error or notice))
     return ('<section class="publishing-card"><h2>Configure ' + _escape(values.get("title") or game) + "</h2><p><code>" + _escape(game) +
             '</code> · <a href="' + IMPORT_PATH + '">Choose a different game</a></p>' +
             (_notice(error, error=True) if error else _notice(notice) if notice else "") +
@@ -165,6 +166,8 @@ def render_import(state, page_style: str, content: str | None = None) -> str:
 .publishing-import .publishing-card { max-width: 62rem; margin-inline: auto; }
 .publishing-import .publishing-fields { align-items: end; }
 .publishing-import .publishing-fields > button { justify-self: start; }
+.publishing-import .publishing-form > .publishing-disclosure { flex: 1 1 100%; }
+.publishing-import .publishing-disclosure > fieldset { margin-bottom: 10px; }
 .publishing-import .publishing-checkbox, .publishing-import-wide, .publishing-import-list { grid-column: 1 / -1; }
 .publishing-import-list { margin: 0; padding: 0; list-style: none; max-height: 14rem; overflow: auto; }
 .publishing-import-list li { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 5px 0; border-top: 1px solid var(--line); }

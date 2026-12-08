@@ -70,7 +70,11 @@ def render_releases(state, page_style: str, project_id: str) -> str:
                                           selected=archive_ids.get(expand_asset_pattern(mappings.get(depot, ""), tag), ""))
                                   for depot in depots)
             else:
-                fields += _select("archive", "Archive for " + tag, options)
+                pattern = project.get("github_asset", "")
+                selected = archive_ids.get(expand_asset_pattern(pattern, tag), "") if pattern else ""
+                if not pattern and len(archive_ids) == 1 and not release["more_archives"]:
+                    selected = next(iter(archive_ids.values()))
+                fields += _select("archive", "Archive for " + tag, options, selected=selected)
             content += ('<section class="publishing-card"><h2><a href="' + _escape(url) + '">' +
                         _escape(tag) + '</a></h2><p>' + track + '</p>' +
                         form("prepare-depots" if depots else "prepare", fields,

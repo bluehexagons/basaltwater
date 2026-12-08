@@ -363,7 +363,15 @@ SCRIPT = r'''(() => {
         const previous = previousCards.get(card.dataset.publishingCard);
         if (previous) preserveForms(previous, card);
       }
+      const target = current.id === 'builds' && location.hash.startsWith('#preparation-') ?
+        document.getElementById(location.hash.slice(1)) : null;
+      const nextTarget = target && fragment.getElementById(target.id);
+      const top = nextTarget?.closest('details:not([open])') ? target.getBoundingClientRect().top : null;
       current.replaceChildren(...next.childNodes);
+      if (top !== null && top >= 0 && top < window.innerHeight) {
+        nextTarget.closest('details').open = true;
+        window.scrollBy(0, nextTarget.getBoundingClientRect().top - top);
+      }
       if (current === root) {
         root.dataset.active = next.dataset.active;
         root.dataset.watchSchedules = next.dataset.watchSchedules;
@@ -379,17 +387,19 @@ SCRIPT = r'''(() => {
     () => publishingAccounts.querySelector('[data-state="running"]'),
     fragment => applyAccountCards(publishingAccounts, fragment), document.querySelector('[data-publishing-update-error]'));
   const publishingWorkflow = document.querySelector('[data-publishing-workflow]');
-  function revealLinkedPublishingRecord() {
+  function revealLinkedPublishingTarget() {
     const target = document.getElementById(location.hash.slice(1));
-    if (!target || !target.classList.contains('publishing-record-content')) return;
+    if (!target || !target.closest('.publishing')) return;
+    let revealed = target.classList.contains('publishing-record-content');
     for (let disclosure = target.closest('details'); disclosure; disclosure = disclosure.parentElement.closest('details')) {
+      revealed ||= !disclosure.open;
       disclosure.open = true;
     }
-    target.scrollIntoView();
+    if (revealed) (target.classList.contains('publishing-record-content') ? target.closest('details') : target).scrollIntoView();
   }
   if (publishingWorkflow) {
-    revealLinkedPublishingRecord();
-    window.addEventListener('hashchange', revealLinkedPublishingRecord);
+    revealLinkedPublishingTarget();
+    window.addEventListener('hashchange', revealLinkedPublishingTarget);
   }
   if (publishingWorkflow) watchPublishing(publishingWorkflow.dataset.publishingWorkflow, 5000,
     () => publishingWorkflow.dataset.active === 'true' || publishingWorkflow.dataset.watchSchedules === 'true',

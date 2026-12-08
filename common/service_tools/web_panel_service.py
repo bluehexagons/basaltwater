@@ -2526,15 +2526,13 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, result)
             return
         self.send_response(HTTPStatus.SEE_OTHER)
-        if steam_lookup:
+        if result is not None and "fragment" in result:
             location = "/publishing#" + result["fragment"]
         elif result is not None:
             run_id = result["run"]
             location = "/publishing?" + urllib.parse.urlencode({"run": run_id}) + "#run-" + run_id
         elif action in {"itch-key", "steam-api", "login", "login-input", "login-cancel", "logout"}:
             location = "/publishing#accounts"
-        elif action in {"prepare", "prepare-depots", "artifact-restore"}:
-            location = "/publishing#build-preparations"
         elif action in {"itch-preview", "steam-preview"}:
             location = "/publishing#build-" + values["artifact"][0]
         else:

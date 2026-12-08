@@ -331,7 +331,7 @@ a Butler browser login. Choose an existing channel to reuse it or enter a new
 channel name. Add a build source and use **Review destination** to verify the
 channel and source before saving.
 
-You can also add a destination manually. Enter `owner/game:channel` for itch.io,
+Open **Set up a destination manually** to enter `owner/game:channel` for itch.io,
 or the AppID, DepotID and build account for Steam. Use a test destination for
 the first upload. With a publisher API key saved, **Find Steam apps** fills
 the AppID from Steamworks. For one app build spanning several depots,
@@ -380,10 +380,12 @@ versioned ZIPs on the share for later approval and retries. See the
    For A Simple Snake Game, use the `web` channel, the GitHub repository
    `bluehexagons/snake2d`, and the `snake-web.zip` release archive. You can
    enter the planned filename if the first release is still being built.
-2. Create the tag or start the release workflow in GitHub as usual. **Build jobs**
+2. Create the tag or start the release workflow in GitHub as usual. **More
+   publishing tools → Build jobs**
    shows recent runs and links to their GitHub logs. To follow a specific
    workflow, enter its filename from `.github/workflows` in **GitHub Actions
-   workflow** when adding or editing the destination. Check that the workflow
+   workflow** under **Advanced destination settings** when adding from itch.io,
+   or under **Destination tools and settings** when editing. Check that the workflow
    attached the ZIP or tarball to the published release. Use
    **Import latest GitHub release** for the stable track, or enable **Track
    prereleases** to follow that track. **Browse GitHub releases** lists recent
@@ -391,7 +393,8 @@ versioned ZIPs on the share for later approval and retries. See the
    the filename that matches the destination. For a multi-depot Steam app,
    choose the archive for each depot from one release, or save a filename
    for each depot to prepare from a tag or on a schedule. Single-archive
-   destinations can also use **Import a specific tag** for older releases.
+   destinations can also use **Destination tools and settings → Import a specific
+   tag** for older releases.
 3. Review the version and archive under **Prepared builds**, then approve the
    upload. For the first itch.io web upload, configure the uploaded file as
    playable in the browser in the itch.io project editor.
@@ -404,26 +407,29 @@ to the release tag's commit and a matching Actions run when available.
 Destinations can also require signed artifact attestations before preparation.
 For versioned filenames and archives with an outer directory,
 see the [GitHub import requirements](game-publishing-operations.md#import-a-github-release).
-Open **GitHub releases** in the panel to find the prepared builds, itch.io
+Open **More publishing tools → GitHub releases** to find the prepared builds, itch.io
 channel receipts, and Steam upload and branch BuildIDs for a tag.
 
 <a id="unattended-uploads-and-promotion"></a>
 
 ## Preparation schedules and manual publishing
 
-1. In **Projects**, prepare the chosen source. Use **Schedule build preparation**
+1. In **Projects**, prepare the chosen source. Open **Destination tools and
+   settings → Schedule build preparation**
    to check regularly for a GitHub release, local export, or shared ZIP. A
    GitHub schedule skips an unchanged asset; the schedule card shows the last
    check, prepared version, and any issue to resolve.
-2. In **Prepared builds**, open the build and verify the version, checksum and
-   destination. For itch.io, **Compare with current itch.io build** shows added,
-   changed, and removed files. Use **View itch.io channels** in Projects to see
+2. In **Prepared builds**, open the build and verify the version and destination.
+   Expand **Checksums and build details** to inspect the archive and checksums.
+   For itch.io, **itch.io file comparison** shows added, changed, and removed
+   files after you select **Compare with current itch.io build**.
+   Use **Destination tools and settings → View itch.io channels** to see
    current and pending BuildIDs for channels your Butler account can access.
-   For Steam, **Run SteamPipe preview** generates the manifests locally
+   For Steam, expand **SteamPipe preview** to generate the manifests locally
    so you can check the build before uploading.
    Attach any required release-note review, check the approval box,
    then choose **Publish to itch.io** or **Upload to Steam**.
-3. In **Publish history**, open the run for its status and provider BuildID.
+3. Approval opens the run in **Publish history** with its status and provider BuildID.
    Basaltwater follows processing after a successful itch.io upload. Use
    **Check this BuildID on itch.io** to check again. If an
    upload needs reconciliation, inspect the storefront before recording the

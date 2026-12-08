@@ -639,10 +639,12 @@ class PublishingPanelTests(unittest.TestCase):
         with patch.object(self.state.publishing, "start_worker") as start:
             handler = self.handler("/actions/publishing/prepare", submit)
             handler.do_POST()
-            handler.send_header.assert_any_call("Location", "/publishing#build-preparations")
             start.assert_called_once_with(queue="preparation")
         status = self.publisher.status()
-        self.assertEqual(status["preparations"][0]["source"]["archive_pin"], choice.partition("|")[0])
+        request = status["preparations"][0]
+        self.assertEqual(request["source"]["archive_pin"], choice.partition("|")[0])
+        handler.send_header.assert_any_call("Location", "/publishing#preparation-" + request["id"])
+        self.assertIn(f'id="preparation-{request["id"]}"', view.render_publishing(self.state, panel._PAGE_STYLE))
         self.assertEqual(status["runs"], [])
         self.publisher.save_project("steam", "", "steamcmd", "555", depot="556", username="publisher", github_repository="example/game")
         handler = self.handler("/actions/publishing/prepare", submit)
