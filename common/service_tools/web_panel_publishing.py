@@ -7,7 +7,7 @@ import html
 import os
 from pathlib import Path
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import editor_link, steam_depots
@@ -104,8 +104,9 @@ def _record(title: str, context: str, status: str, tone: str, *, timestamp: floa
             f'<span class="publishing-record-status">{_status(status, tone)}{time}</span>')
 
 
-def _record_start(fragment: str, summary: str) -> str:
-    return (f'<details class="publishing-card publishing-record-card" data-publishing-card="{_escape(fragment)}">'
+def _record_start(fragment: str, summary: str, *, opened: bool = False) -> str:
+    return (f'<details class="publishing-card publishing-record-card" data-publishing-card="{_escape(fragment)}"'
+            f'{" open" if opened else ""}>'
             f'<summary class="publishing-summary">{summary}</summary>'
             f'<div class="publishing-record-content" id="{_escape(fragment)}">')
 
@@ -701,12 +702,12 @@ def _release_overview(snapshot: dict, projects: dict) -> str:
 
 
 def render_publishing(state, page_style: str, *, error: str = "", account_error: str = "",
-                      workflow_only: bool = False, read_only: bool = False, steam_catalog=()) -> str:
+                      workflow_only: bool = False, read_only: bool = False, steam_catalog=(), run_id: str = "") -> str:
     """Render saved observations and exact text only; GET never runs a tool."""
     secure = not read_only and state.credential_transport_available() and os.geteuid() != 0
     sessions = state.publishing_auth.views() if secure and not workflow_only else []
     try:
-        snapshot = state.publishing.status(include_tools=not workflow_only)
+        snapshot = state.publishing.status(include_tools=not workflow_only, run_id=run_id)
     except (OSError, RuntimeError, ValueError):
         if workflow_only:
             raise
@@ -742,7 +743,8 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                               if artifact.get("steam_preview", {}).get("state") in _IN_PROGRESS]
     workflow_active = bool(active or pending_preparations or pending_comparisons or pending_steam_previews)
     schedules_enabled = any(job["state"] == "enabled" for job in snapshot["jobs"])
-    intro += (f'<div id="publishing-activity" data-publishing-workflow="{WORKFLOW_STATUS_PATH}"'
+    workflow_url = WORKFLOW_STATUS_PATH + ("?" + urlencode({"run": run_id}) if run_id else "")
+    intro += (f'<div id="publishing-activity" data-publishing-workflow="{_escape(workflow_url)}"'
               f' data-active="{str(workflow_active).lower()}" data-watch-schedules="{str(schedules_enabled).lower()}">')
     if attention or workflow_active:
         intro += '<ul class="publishing-activity" aria-label="Release activity">'
@@ -909,9 +911,9 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         content += '<p class="empty">No uploads or promotions yet.</p>'
     attention_ids = {run["id"] for run in attention}
     active_ids = set(active)
-    history = sorted(snapshot["runs"], key=lambda row: (0 if row["id"] in attention_ids else 1 if row["id"] in active_ids else 2,
-                                                       -row["created"]))
-    visible_runs = max(10, len(attention_ids | active_ids))
+    history = sorted(snapshot["runs"], key=lambda row: (row["id"] != run_id,
+        0 if row["id"] in attention_ids else 1 if row["id"] in active_ids else 2, -row["created"]))
+    visible_runs = max(10, len(attention_ids | active_ids | ({run_id} if run_id else set())))
     for index, run in enumerate(history):
         if index == visible_runs:
             content += '<details class="publishing-disclosure publishing-older" data-publishing-card="older-runs"><summary>Older runs (' + str(len(history) - index) + ')</summary>'
@@ -920,16 +922,17 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         location = config["target"] + " / " + run["branch"] if run.get("branch") else _destination(config)
         operation = "Steam beta promotion" if run["operation"] == "promote-beta" else "Steam upload" if config["provider"] == "steamcmd" else "itch.io upload"
         history_state = _RUN_STATES.get(run["state"], run["state"])
+        if run["state"] == "running" and run.get("cancel_requested"):
+            history_state = "Cancellation requested"
         if run["state"] in {"uploaded", "operator-confirmed"}:
             observed_state = run.get("itch_observation", {}).get("result")
             history_state = _ITCH_HISTORY.get(observed_state, history_state)
         summary = _record(run.get("build_id") or "Version unavailable", config.get("title", run["project"]) + " · " + location,
                           history_state, _run_tone(run), timestamp=run.get("finished", run["created"]))
-        content += _record_start(fragment, summary) + '<h3>' + operation + '</h3>'
+        content += _record_start(fragment, summary, opened=run["id"] == run_id) + '<h3>' + operation + '</h3>'
         if run.get("message"):
             content += '<p>' + _escape(run["message"]) + '</p>'
-        if (run["state"] == "preflight-failed" and run["operation"] == "upload"
-                and (run.get("source") or {}).get("kind") in {"archive", "github", "github-depots"} and run["artifact"] in artifact_ids):
+        if run["operation"] == "upload" and run.get("artifact") in artifact_ids:
             content += '<p><a href="#build-' + _escape(run["artifact"]) + '">Return to the prepared build</a></p>'
         assigned = run.get("itch_assigned_build_id") if not run.get("receipt") else ""
         build_label = "BuildID assigned by Butler" if assigned else "Provider BuildID"
@@ -958,8 +961,10 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                 content += '<p>Retry allowed by ' + _escape(run["retry_authorized_by"]) + '.</p>'
                 if run.get("artifact") in artifact_ids:
                     content += '<p><a href="#build-' + _escape(run["artifact"]) + '">Review the retained build for a new upload</a></p>'
-        if run["state"] in _IN_PROGRESS:
-            content += _disclose("Run controls", form("cancel", _hidden("run", run["id"]),
+        if run["state"] in _IN_PROGRESS and not run.get("cancel_requested"):
+            warning = ('<p>After dispatch, check the storefront for changes before approving another attempt.</p>'
+                       if run["state"] == "running" else "")
+            content += _disclose("Run controls", warning + form("cancel", _hidden("run", run["id"]),
                                  "Cancel beta promotion" if run["operation"] == "promote-beta" else "Cancel upload",
                                  fragment=fragment, style="danger"))
         if run["state"] in _RECONCILE and secure:
@@ -1148,8 +1153,9 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         release = prepare_beta(manager, values["run"], values["branch"])
         return {"fragment": "release-" + release["id"]}
     elif action == "beta-promote":
-        queue_beta(manager, values["release"], principal=principal)
+        run = queue_beta(manager, values["release"], principal=principal)
         manager.start_worker()
+        return {"run": run["id"]}
     elif action == "promote-itch":
         manager.prepare_itch_promotion(values["artifact"], values["destination"])
     elif action == "itch-key":
@@ -1212,8 +1218,10 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         queue_steam_preview(manager, values["artifact"])
         manager.start_worker(queue="preparation")
     elif action == "upload":
-        manager.upload(values["artifact"], principal=principal)
-        manager.start_worker()
+        run = manager.upload(values["artifact"], principal=principal)
+        if run["state"] == "queued":
+            manager.start_worker()
+        return {"run": run["id"]}
     elif action == "artifact-review":
         manager.authorize_artifact_text(values["artifact"], values["path"], values["draft"])
     elif action == "artifact-draft":
@@ -1227,15 +1235,19 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         manager.remove_artifact(values["artifact"])
     elif action == "cancel":
         manager.cancel(values["run"])
+        return {"run": values["run"]}
     elif action == "reconcile":
         manager.reconcile_from_panel(values["run"], values["outcome"], values["receipt"], principal)
+        return {"run": values["run"]}
     elif action == "itch-status":
         if "butler" not in state.features().tools:
             raise ValueError("Install Butler before checking itch.io status")
         queue_check(manager, values["run"])
         manager.start_worker(queue="preparation")
+        return {"run": values["run"]}
     elif action == "itch-allow-retry":
         allow_retry_from_panel(manager, values["run"], values["observed_at"], principal)
+        return {"run": values["run"]}
     elif action == "release":
         manager.create_release(values["run"], values["branch"])
     elif action == "release-confirm":

@@ -23,7 +23,7 @@ from lib.publishing_github import ReleaseImportError
 from lib.publishing_itch import assigned_build_id, follow_uploaded_build
 from lib.publishing_preparation import allow_separate_preparation_worker, work_preparations
 from lib.publishing_release_storage import RetainedArchiveError
-from lib.publishing_store import file_lock, now, private_directory
+from lib.publishing_store import PublishingBusy, file_lock, now, private_directory
 
 
 _STEAM_BUILD_RESULT = re.compile(
@@ -151,9 +151,14 @@ def execute(publishing: Publishing, run: dict, command: list[str], *, timeout: f
     destination = run["project_config"]["target"]
     channel = destination.partition(":")[2] if service == "butler" else ""
     assignment = None
-    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          env=environment(publishing.home), cwd=str(publishing.home), umask=0o077, start_new_session=True,
-                          pass_fds=() if lease_fd is None else (lease_fd,)) as process:
+    try:
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 env=environment(publishing.home), cwd=str(publishing.home), umask=0o077, start_new_session=True,
+                                 pass_fds=() if lease_fd is None else (lease_fd,))
+    except OSError:
+        return {"state": "preflight-failed", "finished": now(),
+                "message": "The upload tool could not start. Check its installation and approve this build again."}
+    with child as process:
         try:
             assert process.stdout is not None
             with selectors.DefaultSelector() as selector:
@@ -215,33 +220,54 @@ def work(publishing: Publishing, *, queue: str = "all") -> None:
         work_preparations(publishing)
 
 
+def _recover_running(publishing: Publishing, root: Path) -> set[str]:
+    # The supervisor can die before its native uploader. Keep the run active
+    # until the inherited provider lease proves that native I/O has stopped.
+    with publishing.store.transaction() as db:
+        runs = [json.loads(row[0]) for row in db.execute(
+            "SELECT document FROM records WHERE kind='runs' AND json_extract(document,'$.state')='running'")]
+    busy = set()
+    for run in runs:
+        service = run["project_config"]["provider"]
+        lease = ExitStack()
+        try:
+            lease.enter_context(file_lock(root / (service + ".lock")))
+        except (PublishingBusy, OSError, ValueError):
+            # We also cannot prove the native tool exited if its lease is unreadable.
+            busy.add(service)
+            continue
+        with lease, publishing.store.transaction() as db:
+            run = publishing.store.get(db, "runs", run["id"])
+            if run["state"] != "running":
+                continue
+            run.update(state="unknown", message="Supervisor interrupted; reconcile before retrying", finished=now())
+            if run.get("release"):
+                release = publishing.store.get(db, "releases", run["release"])
+                # Older workers could save the release before its run.
+                if (release["state"] == "verified"
+                        and release.get("live_check", {}).get("build_id") == release["build_id"]):
+                    run.update(state="promoted", receipt=release["build_id"], finished=release["finished"],
+                               message="Live beta BuildID was verified by the previous worker")
+                elif release["state"] == "preflight-failed":
+                    run.update(state="preflight-failed", finished=release["finished"],
+                               message="The previous worker stopped the promotion before dispatch")
+                elif release["state"] != "unknown":
+                    release["state"] = "unknown"
+                    publishing.store.put(db, "releases", release)
+            publishing.store.put(db, "runs", run)
+    return busy
+
+
 def _dispatch(publishing: Publishing) -> None:
     root = private_directory(publishing.store.root)
     with file_lock(root / "worker.lock"):
         allow_separate_preparation_worker(publishing)
-        # Holding the supervisor lease proves prior supervisors have stopped.
-        # A running record is never reset to queued after a crash.
-        with publishing.store.transaction() as db:
-            for run in publishing.store.records(db, "runs"):
-                if run["state"] == "running":
-                    run.update(state="unknown", message="Supervisor interrupted; reconcile before retrying", finished=now())
-                    if run.get("release"):
-                        release = publishing.store.get(db, "releases", run["release"])
-                        # Older workers could save the release before its run.
-                        if (release["state"] == "verified"
-                                and release.get("live_check", {}).get("build_id") == release["build_id"]):
-                            run.update(state="promoted", receipt=release["build_id"], finished=release["finished"],
-                                       message="Live beta BuildID was verified by the previous worker")
-                        elif release["state"] == "preflight-failed":
-                            run.update(state="preflight-failed", finished=release["finished"],
-                                       message="The previous worker stopped the promotion before dispatch")
-                        elif release["state"] != "unknown":
-                            release["state"] = "unknown"
-                            publishing.store.put(db, "releases", release)
-                    publishing.store.put(db, "runs", run)
+        recovering = _recover_running(publishing, root)
         # A native child inherits the provider lease. Reclaim staging left by
         # an interrupted supervisor only after that child has released it.
         for service in PROVIDERS:
+            if service in recovering:
+                continue
             try:
                 with file_lock(root / (service + ".lock")):
                     clear_workspace(root / "archive-work" / service)
@@ -254,9 +280,23 @@ def _dispatch(publishing: Publishing) -> None:
                 return
             progress = False
             for saved in reversed(queued):
+                service = saved["project_config"]["provider"]
+                if service in recovering:
+                    continue
+                lock = ExitStack()
                 try:
-                    service = saved["project_config"]["provider"]
-                    with file_lock(root / (service + ".lock")) as lease_fd, ExitStack() as workspace:
+                    lease_fd = lock.enter_context(file_lock(root / (service + ".lock")))
+                except PublishingBusy:
+                    continue
+                except (OSError, ValueError):
+                    with publishing.store.transaction() as db:
+                        run = publishing.store.get(db, "runs", saved["id"])
+                        if run["state"] == "queued":
+                            _fail_preflight(publishing, db, run, "Could not use the storefront lock. Check the publishing VM's private state directory and permissions.")
+                            progress = True
+                    continue
+                try:
+                    with lock, ExitStack() as workspace:
                         snapshot_ok = False
                         needs_restore = False
                         steam_workdir_ok = True
@@ -326,13 +366,7 @@ def _dispatch(publishing: Publishing) -> None:
                                         raise ValueError(failure)
                                     command = upload_command(publishing, run, artifact)
                             except (OSError, RuntimeError, ValueError):
-                                run.update(state="preflight-failed", message=failure, finished=now())
-                                publishing.store.put(db, "runs", run)
-                                if run.get("release"):
-                                    release = publishing.store.get(db, "releases", run["release"])
-                                    release["state"] = "preflight-failed"
-                                    publishing.store.put(db, "releases", release)
-                                db.execute("DELETE FROM dispatches WHERE identity=?", (run["identity"],))
+                                _fail_preflight(publishing, db, run, failure)
                                 progress = True
                                 continue
                             run.update(state="running", started=now())
@@ -359,6 +393,8 @@ def _dispatch(publishing: Publishing) -> None:
                             run.update(outcome)
                             follow_uploaded_build(run)
                             publishing.store.put(db, "runs", run)
+                            if outcome["state"] == "preflight-failed" and run["operation"] == "upload":
+                                db.execute("DELETE FROM dispatches WHERE identity=? AND run=?", (run["identity"], run["id"]))
                             for job in publishing.store.records(db, "jobs"):
                                 if not outcome.get("needs_login") or job.get("source") == "github":
                                     continue
@@ -370,6 +406,16 @@ def _dispatch(publishing: Publishing) -> None:
                     continue
             if not progress:
                 return
+
+
+def _fail_preflight(publishing: Publishing, db, run: dict, message: str) -> None:
+    run.update(state="preflight-failed", message=message, finished=now())
+    publishing.store.put(db, "runs", run)
+    if run.get("release"):
+        release = publishing.store.get(db, "releases", run["release"])
+        release.update(state="preflight-failed", finished=run["finished"])
+        publishing.store.put(db, "releases", release)
+    db.execute("DELETE FROM dispatches WHERE identity=? AND run=?", (run["identity"], run["id"]))
 
 
 def main() -> int:

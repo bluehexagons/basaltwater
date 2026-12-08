@@ -350,9 +350,10 @@ class PreparationTests(unittest.TestCase):
         with file_lock(self.publisher.store.root / "butler.lock"), patch("lib.publishing_itch.executable") as executable:
             work(self.publisher, queue="preparation")
         executable.assert_not_called()
-        failed = self.publisher.status()["runs"][0]
-        self.assertEqual(failed["itch_check"]["state"], "failed")
-        self.assertEqual(failed["itch_observation"], observed["itch_observation"])
+        deferred = self.publisher.status()["runs"][0]
+        self.assertEqual(deferred["itch_check"]["state"], "queued")
+        self.assertGreater(deferred["itch_check"]["next_at"], deferred["itch_check"]["requested"])
+        self.assertEqual(deferred["itch_observation"], observed["itch_observation"])
 
     def test_unknown_first_upload_holds_the_next_approved_version(self):
         first = self.publisher.upload(self.publisher.prepare("game")["id"])

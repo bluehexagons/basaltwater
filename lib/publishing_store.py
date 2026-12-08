@@ -127,7 +127,7 @@ class PublishingStore:
         rows = connection.execute("SELECT document FROM records WHERE kind=? ORDER BY rowid DESC LIMIT ?", (kind, limit))
         return [json.loads(row[0]) for row in rows]
 
-    def snapshot(self) -> dict:
+    def snapshot(self, *, run_id: str = "") -> dict:
         from lib.publishing_release_storage import archive_default
 
         with self.transaction() as db:
@@ -156,6 +156,10 @@ class PublishingStore:
                         value["bundled_text"] = list(value["bundled_text"])
                     records.append(value)
                 result[kind] = records
+            if run_id and not any(run["id"] == run_id for run in result["runs"]):
+                row = db.execute("SELECT document FROM records WHERE kind='runs' AND id=?", (identifier(run_id),)).fetchone()
+                if row:
+                    result["runs"].append(json.loads(row[0]))
             # Retained builds still need their attached reviews after those
             # drafts fall out of the recent history.
             linked = {draft_id for artifact in result["artifacts"] for draft_id in artifact.get("text_reviews", {}).values()}

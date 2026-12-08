@@ -127,6 +127,23 @@ with TemporaryDirectory() as directory:
                         publisher.store.put(db, "jobs", {**job, "last_error": "Waiting for the next completed build."})
             state.publishing_auth = SimpleNamespace(views=lambda: [])
             print(render_publishing(state, _PAGE_STYLE, workflow_only=mode != "schedule-start"))
+        elif mode.startswith("upload-"):
+            root = Path(directory) / "project"
+            export = root / "export"
+            export.mkdir(parents=True)
+            (export / "game.exe").write_text("fixture content")
+            project = publisher.save_project("web", "", "butler", "example/game:web", build_root=str(root))
+            complete_record(str(root), "export", "v2", project["record"])
+            with patch.object(publisher.store, "new_id", side_effect=["build-fixture", "upload-fixture"]):
+                build = publisher.prepare(project["id"])
+                if mode != "upload-ready":
+                    run = publisher.upload(build["id"], principal="operator")
+                    if mode == "upload-done":
+                        with publisher.store.transaction() as db:
+                            publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "42"})
+            state.publishing_auth = SimpleNamespace(views=lambda: [])
+            print(render_publishing(state, _PAGE_STYLE, workflow_only=mode == "upload-done",
+                                    run_id="upload-fixture" if mode != "upload-ready" else ""))
         elif mode.startswith("workflow"):
             export = Path(directory) / "export"
             export.mkdir()
@@ -310,6 +327,40 @@ test.describe('publishing live updates', () => {
     await expect(evidence).toHaveValue('Unsubmitted evidence');
     await expect(evidence).toBeFocused();
     expect(page.url()).toBe(url + '#build-preparations');
+  });
+
+  test('approval opens the exact upload and its receipt arrives in place', async ({page}) => {
+    const url = origin + '/publishing?run=upload-fixture';
+    const destination = url + '#run-upload-fixture';
+    const pending = publishingFragment('upload-queued');
+    const uploaded = publishingFragment('upload-done');
+    const response = await page.request.get(origin + '/');
+    await page.route(origin + '/actions/publishing/upload', route => {
+      const fields = new URLSearchParams(route.request().postData());
+      expect(fields.get('artifact')).toBe('build-fixture');
+      expect(fields.get('confirmation')).toBe('yes');
+      return route.fulfill({headers: response.headers(), body: pending});
+    });
+    await page.route(candidate => candidate.origin + candidate.pathname + candidate.search === url,
+      route => route.fulfill({headers: response.headers(), body: pending}));
+    let finish;
+    const completed = new Promise(resolve => { finish = resolve; });
+    await page.route(candidate => candidate.pathname === '/publishing/workflow-status' && candidate.search === '?run=upload-fixture', async route => {
+      await completed;
+      await route.fulfill({contentType: 'text/html', body: uploaded});
+    });
+    await openPublishing(page, 'upload-ready', '#build-build-fixture');
+    await page.getByRole('checkbox', {name: 'Approve v2 for example/game:web'}).check();
+    await page.getByRole('button', {name: 'Publish to itch.io'}).click();
+    await expect(page).toHaveURL(origin + '/actions/publishing/upload#history');
+    await page.goto(destination);
+    const run = page.locator('#run-upload-fixture');
+    await expect(run.getByRole('heading', {name: 'itch.io upload'})).toBeVisible();
+    await expect(run.getByText('Unavailable', {exact: true})).toBeVisible();
+    finish();
+    await expect(run.getByText('42', {exact: true})).toBeVisible();
+    await run.getByRole('link', {name: 'Return to the prepared build'}).click();
+    await expect(page.locator('#build-build-fixture').getByRole('heading', {name: 'Approve upload'})).toBeVisible();
   });
 
   test('Butler file comparison updates while preserving the upload approval', async ({page}) => {

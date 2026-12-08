@@ -78,7 +78,7 @@ def failed_check(run: dict) -> dict | None:
 
 
 def allow_retry_from_panel(publishing: Publishing, run_id: str, observed_at: str, principal: str) -> None:
-    with publishing.store.transaction() as db:
+    with file_lock(publishing.store.root / "butler.lock"), publishing.store.transaction() as db:
         run = publishing.store.get(db, "runs", run_id)
         observation = failed_check(run)
         if observation is None or str(observation["at"]) != observed_at:
@@ -334,6 +334,16 @@ def work_check(publishing: Publishing) -> bool:
     build_id = status_build_id(run)
     try:
         outcome = _observe(publishing, run, build_id)
+    except PublishingBusy:
+        # A comparison, upload or sign-in can hold the provider lease for
+        # longer than the processing observation window.
+        with publishing.store.transaction() as db:
+            current = publishing.store.get(db, "runs", run["id"])
+            if (status_build_id(current) == build_id
+                    and current.get("itch_check", {}).get("requested") == check["requested"]):
+                current["itch_check"].update(state="queued", next_at=now() + _POLL_INTERVALS[0], waiting_for_butler=True)
+                publishing.store.put(db, "runs", current)
+        return True
     except RuntimeError:
         outcome = {"state": "failed", "message": "Finish any Butler operation, confirm Butler is installed, then check again."}
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -349,6 +359,7 @@ def work_check(publishing: Publishing) -> bool:
         check.update(state=outcome["state"], finished=finished)
         check.pop("next_at", None)
         check.pop("message", None)
+        waited_for_butler = check.pop("waiting_for_butler", False)
         if outcome["state"] == "failed":
             check["message"] = outcome["message"]
         else:
@@ -356,7 +367,9 @@ def work_check(publishing: Publishing) -> bool:
                                            "head_build_id": outcome.get("head_build_id", "")}
         attempt = check.get("attempt", 0)
         if check.get("automatic") and (outcome["state"] == "failed" or outcome.get("result") in _POLL_RESULTS):
-            if attempt < len(_POLL_INTERVALS) and finished - check["requested"] < _POLL_WINDOW:
+            if waited_for_butler and not attempt:
+                check["window_started"] = finished
+            if attempt < len(_POLL_INTERVALS) and finished - check.get("window_started", check["requested"]) < _POLL_WINDOW:
                 check.update(state="queued", next_at=finished + _POLL_INTERVALS[attempt], attempt=attempt + 1)
             else:
                 check["automatic_ended"] = True

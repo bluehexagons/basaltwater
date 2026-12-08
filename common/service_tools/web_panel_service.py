@@ -106,6 +106,7 @@ from common.service_tools import web_panel_publishing_releases as publishing_rel
 from lib.publishing import Publishing
 from lib.publishing_auth import PublishingAuth
 from lib.publishing_build_status import PublishingBuildStatus
+from lib.publishing_store import PublishingBusy, identifier
 from common.service_tools.web_panel_maintenance import (
     inbox_action, maintenance_action, render_inbox, render_maintenance,
 )
@@ -2116,12 +2117,19 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 return
             self._send(HTTPStatus.OK, render_credentials(self.state, _PAGE_STYLE, query), "text/html")
             return
-        if path == "/publishing":
-            if parsed.query:
+        run_id = ""
+        if path in {"/publishing", PUBLISHING_WORKFLOW_STATUS_PATH} and parsed.query:
+            try:
+                selection = urllib.parse.parse_qs(parsed.query, strict_parsing=True, max_num_fields=1)
+                if set(selection) != {"run"}:
+                    raise ValueError("Unknown publishing filter")
+                run_id = identifier(selection["run"][0])
+            except ValueError:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing query\n", "text/plain")
                 return
+        if path == "/publishing":
             https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
-            self._send(HTTPStatus.OK, render_publishing(self.state, _PAGE_STYLE, read_only=not https), "text/html")
+            self._send(HTTPStatus.OK, render_publishing(self.state, _PAGE_STYLE, read_only=not https, run_id=run_id), "text/html")
             return
         if path == PUBLISHING_IMPORT_PATH:
             if not self._secure_publishing_discovery():
@@ -2137,7 +2145,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             if (self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]
                     or account and (os.geteuid() == 0 or not self.state.credential_transport_available() or not https)):
                 self._send(HTTPStatus.FORBIDDEN, "Authenticated panel proxy required\n", "text/plain")
-            elif parsed.query:
+            elif parsed.query and not run_id:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing status query\n", "text/plain")
             else:
                 if not self.state.status.requests.acquire(blocking=False):
@@ -2148,7 +2156,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                     elif path == PUBLISHING_BUILD_STATUS_PATH:
                         body = render_build_jobs(self.state, refresh=True)
                     else:
-                        body = render_publishing(self.state, _PAGE_STYLE, workflow_only=True, read_only=not https)
+                        body = render_publishing(self.state, _PAGE_STYLE, workflow_only=True, read_only=not https, run_id=run_id)
                 except (OSError, RuntimeError, ValueError):
                     raise status_model.StatusBusy from None
                 finally:
@@ -2470,8 +2478,10 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         self._send(HTTPStatus.OK, publishing_import.render_import(self.state, _PAGE_STYLE, content), "text/html")
 
     def _handle_publishing_action(self, path: str, values: dict[str, list[str]]) -> None:
-        if os.geteuid() == 0 or not self.state.credential_transport_available() or self.headers.get("X-Forwarded-Proto", "").lower() != "https":
-            self._send(HTTPStatus.FORBIDDEN, "Secure transport required for publishing changes\n", "text/plain")
+        if (os.geteuid() == 0 or not self.state.credential_transport_available()
+                or self.headers.get_all("X-Forwarded-Proto") != ["https"]
+                or self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]):
+            self._send(HTTPStatus.FORBIDDEN, "Authenticated HTTPS panel required for publishing changes\n", "text/plain")
             return
         action = path.rsplit("/", 1)[-1]
         fields = {key for key in values if action != "prepare-depots" or not key.startswith("depot_")}
@@ -2480,18 +2490,12 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         steam_lookup = action in STEAM_LOOKUPS
         picked_release = action == "prepare-depots" or action == "prepare" and "archive" in values
-        if (picked_release or action in {"itch-preview", "steam-preview"}) and not self._secure_publishing_discovery():
-            return
-        if action in STEAM_API_ACTIONS and (self.headers.get_all("X-Forwarded-Proto") != ["https"]
-                                            or self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]):
-            self._send(HTTPStatus.FORBIDDEN, "Authenticated HTTPS panel required for Steamworks actions\n", "text/plain")
-            return
         if steam_lookup and not self.state.status.requests.acquire(blocking=False):
             self._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try this request again.\n", "text/plain")
             return
         try:
             result = publishing_action(self.state, action, {key: entries[0] for key, entries in values.items() if key != "csrf"})
-        except (KeyError, OSError, RuntimeError, ValueError, http.client.HTTPException, subprocess.SubprocessError):
+        except (KeyError, OSError, RuntimeError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
             if action == "itch-key":
                 feedback = {"account_error": "Could not verify and save the itch.io key. Check the key and VM connection to itch.io, and wait for any active Butler operation to finish before retrying."}
             elif action == "steam-api":
@@ -2502,6 +2506,12 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 feedback = {"error": "Could not check Steamworks. Verify the publisher key has access to this AppID, check the destination and wait for any active Steam operation to finish. Steamworks Builds & Betas is available from Publish history."}
             elif picked_release:
                 feedback = {"error": "Could not queue the selected GitHub archive. Check whether a preparation is already in progress or the destination changed, then browse releases again."}
+            elif isinstance(exc, PublishingBusy) and action in {"reconcile", "release-confirm", "itch-allow-retry"}:
+                body = render_publishing(self.state, _PAGE_STYLE,
+                    error="Wait for the active storefront operation to finish. Check the storefront again before recording the outcome.",
+                    run_id=values.get("run", [""])[0])
+                self._send(HTTPStatus.CONFLICT, body, "text/html")
+                return
             else:
                 feedback = {"error": "The publishing action could not complete. Check the selected project's configuration, review status, time window and saved operation history. Authentication inputs are never echoed; re-enter them to retry."}
             self._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_publishing(self.state, _PAGE_STYLE, **feedback), "text/html")
@@ -2509,7 +2519,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         finally:
             if steam_lookup:
                 self.state.status.requests.release()
-        if result is not None and not steam_lookup:
+        if action in {"writing-task", "export"}:
             if action == "writing-task":
                 self._send(HTTPStatus.OK, render_agents(self.state, _PAGE_STYLE, {}, submitted=result, prepared=True), "text/html")
             else:
@@ -2518,6 +2528,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.SEE_OTHER)
         if steam_lookup:
             location = "/publishing#" + result["fragment"]
+        elif result is not None:
+            run_id = result["run"]
+            location = "/publishing?" + urllib.parse.urlencode({"run": run_id}) + "#run-" + run_id
         elif action in {"itch-key", "steam-api", "login", "login-input", "login-cancel", "logout"}:
             location = "/publishing#accounts"
         elif action in {"prepare", "prepare-depots", "artifact-restore"}:

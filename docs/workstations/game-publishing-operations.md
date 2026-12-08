@@ -447,11 +447,14 @@ without `SetLive`; Steam default release/rollback always happen on Steamworks.
 An interrupted dispatch is held for reconciliation rather than repeated.
 
 The same content at the same provider/channel/app/depot returns the existing
-run across retries and restarts. Cancellation after dispatch can leave remote
-effects and is recorded as unknown. Inspect the provider, then use the panel's
-reconciliation control. **Not submitted** permits retry only after a human
-establishes that result. A zero exit status without an identified receipt is
-uploaded-unverified, not proof that players can download the build.
+run across retries and restarts. The panel opens the exact run after upload or
+beta approval. Use the run’s link to return to its prepared build. Cancellation
+after dispatch can leave remote effects. An interrupted upload stays active
+until the storefront tool exits, then it needs reconciliation. Inspect the
+storefront before recording an outcome. **Not submitted** permits retry only
+after a human establishes that result. If the tool could not start, the run
+reports a preflight failure and you can approve again after fixing the setup.
+A zero exit status without an identified receipt is uploaded-unverified.
 Steam upload receipts must identify the requested AppID and a nonzero BuildID;
 a success line for another app does not verify this upload.
 

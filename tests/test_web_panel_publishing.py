@@ -521,16 +521,66 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertEqual(self.publisher.status()["runs"], [])
             start.assert_not_called()
             handler = self.handler("/actions/publishing/upload", {**params, "confirmation": "yes"})
+            handler.headers.replace_header("X-Basaltwater-User", "another-user")
+            handler.do_POST()
+            self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+            self.assertEqual(self.publisher.status()["runs"], [])
+            start.assert_not_called()
+            handler = self.handler("/actions/publishing/upload", {**params, "confirmation": "yes"})
             handler.do_POST()
             self.assertEqual(handler.send_response.call_args.args[0].value, 303)
             start.assert_called_once_with()
         run = self.publisher.status()["runs"][0]
+        handler.send_header.assert_any_call("Location", f'/publishing?run={run["id"]}#run-{run["id"]}')
         self.assertEqual(run["approved_by"], "operator")
         self.publisher.cancel(run["id"])
         self.publisher.remove_artifact(artifact["id"])
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
         self.assertIn("<strong>internal-1</strong><span>game · owner/game:linux</span>", page)
         self.assertIn('class="publishing-status neutral">Cancelled</span>', page)
+
+    def test_upload_opens_the_exact_existing_run_outside_the_history_limit(self):
+        artifact = self.publisher.prepare("game")
+        run = self.publisher.upload(artifact["id"], principal="operator")
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "42"})
+            for index in range(200):
+                self.publisher.store.put(db, "runs", {**run, "id": f"newer-{index}", "state": "cancelled",
+                                                       "created": run["created"] + index + 1})
+        self.assertNotIn(run["id"], [item["id"] for item in self.publisher.status()["runs"]])
+        handler = self.handler("/actions/publishing/upload", {"csrf": self.state.csrf_token,
+            "artifact": artifact["id"], "confirmation": "yes"})
+        with patch.object(self.state.publishing, "start_worker") as start:
+            handler.do_POST()
+        start.assert_not_called()
+        page, fragment = (f"{path}?run={run['id']}" for path in ("/publishing", view.WORKFLOW_STATUS_PATH))
+        handler.send_header.assert_any_call("Location", page + "#run-" + run["id"])
+        for path in (page, fragment):
+            with self.subTest(path=path):
+                handler = self.handler(path)
+                handler.do_GET()
+                status, content = handler._send.call_args.args[:2]
+                self.assertEqual(status, panel.HTTPStatus.OK)
+                self.assertIn(f'id="run-{run["id"]}"', content)
+                self.assertIn(f'data-publishing-workflow="{fragment}"', content)
+        self.assertEqual(len(self.publisher.status()["runs"]), 200)
+
+    def test_reconciliation_waits_for_the_provider_lease_on_older_unknown_runs(self):
+        artifact = self.publisher.prepare("game")
+        run = self.publisher.upload(artifact["id"], principal="operator")
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", {**run, "state": "unknown"})
+        values = {"csrf": self.state.csrf_token, "run": run["id"], "outcome": "not-submitted", "receipt": "Dashboard checked"}
+        with file_lock(self.publisher.store.root / "butler.lock"):
+            busy = self.handler("/actions/publishing/reconcile", values)
+            busy.do_POST()
+            self.assertEqual(busy._send.call_args.args[0], panel.HTTPStatus.CONFLICT)
+            self.assertIn("Check the storefront again", busy._send.call_args.args[1])
+            self.assertEqual(self.publisher.upload(artifact["id"])["id"], run["id"])
+        ready = self.handler("/actions/publishing/reconcile", values)
+        ready.do_POST()
+        ready.send_header.assert_any_call("Location", f'/publishing?run={run["id"]}#run-{run["id"]}')
+        self.assertNotEqual(self.publisher.upload(artifact["id"])["id"], run["id"])
 
     def test_destination_forms_only_require_fields_for_the_selected_storefront(self):
         page = view.render_publishing(self.state, panel._PAGE_STYLE)

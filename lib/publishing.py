@@ -6,6 +6,7 @@ approval flags. Steam default releases and provider post editors are handoffs.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import hashlib
 import json
 from pathlib import Path
@@ -137,9 +138,9 @@ class Publishing:
             accounts = self.store.records(db, "accounts")
         return {"accounts": accounts, "tools": self._tools()}
 
-    def status(self, *, include_tools: bool = True) -> dict:
+    def status(self, *, include_tools: bool = True, run_id: str = "") -> dict:
         """Local saved state only: no subprocesses or provider requests."""
-        result = self.store.snapshot()
+        result = self.store.snapshot(run_id=run_id)
         if include_tools:
             result["tools"] = self._tools()
         for project in result["projects"]:
@@ -764,17 +765,20 @@ class Publishing:
         if outcome not in {"uploaded", "not-submitted"}:
             raise ValueError("Choose an observed outcome")
         safe_text(receipt, limit=512)
-        with self.store.transaction() as db:
+        with ExitStack() as leases, self.store.transaction() as db:
             run = self.store.get(db, "runs", run_id)
             if run["state"] not in {"unknown", "uploaded-unverified"}:
                 raise ValueError("Run does not need reconciliation")
-            if outcome == "uploaded" and run["project_config"]["provider"] == "steamcmd":
+            service = run["project_config"]["provider"]
+            # Nonblocking because the worker takes the provider lease first.
+            leases.enter_context(file_lock(self.store.root / (service + ".lock")))
+            if outcome == "uploaded" and service == "steamcmd":
                 target(receipt, "steamcmd")
             if run.get("release") and outcome == "uploaded":
                 release = self.store.get(db, "releases", run["release"])
                 if receipt != release["build_id"]:
                     raise ValueError("Confirm the exact promoted BuildID")
-            if run["project_config"]["provider"] == "butler" and (outcome != "uploaded" or receipt != run.get("itch_assigned_build_id")):
+            if service == "butler" and (outcome != "uploaded" or receipt != run.get("itch_assigned_build_id")):
                 run.pop("itch_check", None)
                 run.pop("itch_observation", None)
             run.update(state="operator-confirmed" if outcome == "uploaded" else "not-submitted", receipt=receipt,
@@ -807,13 +811,15 @@ class Publishing:
             return self.store.put(db, "releases", record)
 
     def confirm_release_from_panel(self, release_id: str, build_id: str, principal: str) -> None:
-        with self.store.transaction() as db:
+        with ExitStack() as leases, self.store.transaction() as db:
             release = self.store.get(db, "releases", release_id)
             project = self.store.get(db, "projects", release["project"])
             if release.get("project_revision") != project_revision(project):
                 raise ValueError("Release configuration changed; prepare a new release")
             if release["state"] not in {"awaiting-steamworks", "unknown"} or build_id != release["build_id"]:
                 raise ValueError("Confirm the exact BuildID selected on Steamworks")
+            if release["state"] == "unknown":
+                leases.enter_context(file_lock(self.store.root / "steamcmd.lock"))
             release.update(state="operator-confirmed", confirmed_at=now(), confirmed_by=safe_text(principal, limit=80))
             self.store.put(db, "releases", release)
             for run in self.store.records(db, "runs"):

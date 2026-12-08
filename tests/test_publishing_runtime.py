@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 from lib.agent_tasks import AgentTasks
 from lib.publishing_auth import PublishingAuth, credential_paths, executable
 from lib.publishing_itch import queue_check, work_check
-from lib.publishing_store import file_lock
+from lib.publishing_store import PublishingBusy, file_lock
 from lib.publishing_worker import execute, work
 from tests import test_publishing as fixtures
 
@@ -114,6 +114,32 @@ class PublishingRuntimeTests(unittest.TestCase):
         self.assertEqual(result["state"], "unknown")
         self.assertEqual(result["receipt"], "")
         self.assertTrue(kill.called)
+
+    def test_recovery_waits_for_native_exit_and_holds_the_next_upload(self):
+        first = self.publisher.upload(self.publisher.prepare("game")["id"])
+        (self.output / "game.bin").write_text("Next version")
+        self.complete()
+        second = self.publisher.upload(self.publisher.prepare("game")["id"])
+        root = self.publisher.store.root
+        staging = root / "archive-work/butler"
+        staging.mkdir(parents=True, mode=0o700)
+        (staging / "in-use").touch()
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", {**first, "state": "running"})
+
+        with patch("lib.publishing_worker.os.geteuid", return_value=1000), patch("lib.publishing_worker.execute") as native:
+            with file_lock(root / "butler.lock"):
+                work(self.publisher, queue="dispatch")
+                records = {run["id"]: run for run in self.publisher.status()["runs"]}
+                self.assertEqual(records[first["id"]]["state"], "running")
+                self.assertEqual(records[second["id"]]["state"], "queued")
+                self.assertTrue((staging / "in-use").exists())
+            work(self.publisher, queue="dispatch")
+            native.assert_not_called()
+        records = {run["id"]: run for run in self.publisher.status()["runs"]}
+        self.assertEqual(records[first["id"]]["state"], "unknown")
+        self.assertEqual(records[second["id"]]["state"], "preflight-failed")
+        self.assertFalse(staging.exists())
 
     def test_interrupted_butler_upload_keeps_assignment_before_output_tail_rotates(self):
         artifact = self.publisher.prepare("game")
@@ -233,6 +259,49 @@ class PublishingRuntimeTests(unittest.TestCase):
             self.assertNotIn("next_at", final["itch_check"])
             queue_check(self.publisher, run["id"])
             self.assertEqual(self.publisher.status()["runs"][0]["itch_check"], {"state": "queued", "requested": 1400})
+
+    def test_butler_contention_does_not_spend_the_processing_check_window(self):
+        run = self.publisher.upload(self.publisher.prepare("game")["id"])
+        run.update(state="uploaded", receipt="42", itch_check={"state": "queued", "requested": 500, "automatic": True})
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", run)
+        with patch("lib.publishing_itch.now", return_value=1400), \
+                patch("lib.publishing_itch._observe", side_effect=PublishingBusy("Fixture uploader still running")):
+            self.assertTrue(work_check(self.publisher))
+            self.assertFalse(work_check(self.publisher))
+        self.assertNotIn("attempt", self.publisher.status()["runs"][0]["itch_check"])
+        with patch("lib.publishing_itch.now", return_value=1415), \
+                patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "processing"}):
+            self.assertTrue(work_check(self.publisher))
+        checked = self.publisher.status()["runs"][0]["itch_check"]
+        self.assertEqual((checked["state"], checked["attempt"], checked["window_started"]), ("queued", 1, 1415))
+
+    def test_unstartable_upload_can_be_explicitly_approved_again(self):
+        artifact = self.publisher.prepare("game")
+        run = self.publisher.upload(artifact["id"])
+        with patch("lib.publishing_worker.os.geteuid", return_value=1000), \
+                patch("lib.publishing_worker.upload_command", return_value=["/fake/butler"]), \
+                patch("lib.publishing_worker.subprocess.Popen", side_effect=FileNotFoundError("PRIVATE PATH")):
+            work(self.publisher, queue="dispatch")
+        failed, = self.publisher.status()["runs"]
+        self.assertEqual(failed["state"], "preflight-failed")
+        self.assertIn("upload tool could not start", failed["message"])
+        self.assertNotIn("PRIVATE PATH", str(failed))
+        self.assertNotEqual(self.publisher.upload(artifact["id"])["id"], run["id"])
+
+    def test_invalid_storefront_lock_fails_a_queued_upload_without_dispatch(self):
+        artifact = self.publisher.prepare("game")
+        run = self.publisher.upload(artifact["id"])
+        lock = self.publisher.store.root / "butler.lock"
+        lock.touch()
+        lock.chmod(0o644)
+        with patch("lib.publishing_worker.os.geteuid", return_value=1000), patch("lib.publishing_worker.execute") as native:
+            work(self.publisher, queue="dispatch")
+        native.assert_not_called()
+        failed, = self.publisher.status()["runs"]
+        self.assertEqual(failed["state"], "preflight-failed")
+        self.assertIn("storefront lock", failed["message"])
+        self.assertNotEqual(self.publisher.upload(artifact["id"])["id"], run["id"])
 
     def test_steam_success_receipt_must_match_requested_app(self):
         self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
