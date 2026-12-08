@@ -28,6 +28,11 @@ replies, and merges within the requested scope. T3 can settle a thread when a
 linked PR merges, so read its worktree action settings before relying on logs
 or a long-running command after merge.
 
+T3 0.1.15 accepts custom review URLs. Give the native tool the full HTTP(S)
+URL, repository path, and numeric review ID. Check whether the configured
+hosting integration can track its status before relying on a watch.
+[Custom review links](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/source-control.md#linked-pull-requests-and-watching)
+
 If an authorized workflow handles the item, use its issue or PR as the run
 subject. In 0.1.14, the item's workflow list can also include runs that opened
 or touched it. Use the item's workflow list or the

@@ -128,6 +128,14 @@ Basaltwater and rerun the saved setup command to apply the readiness fix.
 
 ## Release tracks and archive layout
 
+Stable 0.1.15 retains launcher protocol 4 and accepts protocol 3 during remote
+updates. Its V2 database advances from migration 130 to 133. The 0.1.15 launcher
+resolves symlinked SQLite databases when backing up and restoring their WAL
+and SHM files. An update started by an older launcher can still use its older
+backup behavior. Keep a private, consistent recovery copy and honor the
+database compatibility check before switching versions.
+[0.1.15 operator record](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-releases/0.1.15.md)
+
 Stable 0.1.14 retains launcher protocol 4 and accepts protocol 3 during remote
 updates. Its database advances from migration 119 to 130. The 0.1.14 launcher
 can recreate a missing `service-state.json` from an installed runtime. After

@@ -16,6 +16,11 @@ can leave its scheduled run pending. Check the next run and result before
 retrying, pausing, or removing it. After server downtime, inspect active and
 missed work before assuming a trigger ran.
 
+T3 0.1.15 can recover a fixed-time slot interrupted before dispatch. A
+fresh-session task also waits for the prior occurrence's background work.
+Inspect the task's run history after an interruption before running it manually.
+[Scheduler fixes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.15)
+
 A bound schedule follows the thread's provider, model, options, and modes at
 dispatch. Review the schedule when those settings change. For unbound jobs,
 inspect the saved workspace and provider settings in T3's task settings if
@@ -87,8 +92,8 @@ wait. Resume reacquires held places before execution continues. Keep pool
 names distinct from capped workflow names, and release a place before
 invoking a child that needs the same pool. Avoid nesting `within` calls
 for the same pool.
-[T3 Workflows](https://github.com/pingdotgg/t3code/blob/v0.1.14/docs/user/workflows.md)
-· [Version-matched workflow authoring skill](https://github.com/pingdotgg/t3code/blob/v0.1.14/skills/t3-workflows/SKILL.md)
+[T3 Workflows](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/workflows.md)
+· [Version-matched workflow authoring skill](https://github.com/pingdotgg/t3code/blob/v0.1.15/skills/t3-workflows/SKILL.md)
 
 For planned maintenance, inspect executing steps separately from queued runs
 and open human questions. Use a bounded hold for external work that outlives

@@ -2,7 +2,7 @@
 
 Follow the active T3 instructions and live schemas. For native delegation,
 thread controls, queue operations, and tool results, use the
-[tagged T3 tool definitions](https://github.com/pingdotgg/t3code/tree/v0.1.14/apps/server/src/mcp/toolkits).
+[tagged T3 tool definitions](https://github.com/pingdotgg/t3code/tree/v0.1.15/apps/server/src/mcp/toolkits).
 Basaltwater's installed guidance does not grant access to those tools.
 
 ## Discovery and delegation fallback
@@ -18,7 +18,7 @@ session supplies an ACP bridge, use its instructions for reaching T3 tools.
 
 ## Linked environments
 
-Use the [T3 linked-environment guide](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/remote-access.md#link-another-environment)
+Use the [T3 linked-environment guide](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/remote-access.md#link-another-environment)
 for enrollment and revocation. The peer's grant limits operations in addition
 to the caller's runtime mode. Inspect provider readiness on the peer and
 resolve ambiguous project matches explicitly.
@@ -28,6 +28,11 @@ that requires isolation, use a local bound worktree or an explicitly requested
 remote thread with a T3-bound worktree. Disabling linking can leave work running
 on the peer. Check the peer before retrying after a disconnect or revocation.
 
+On 0.1.15, a managed policy locking `linkedEnvironmentsEnabled` to `false`
+also disables existing links. Inspect the policy loaded on the owning server
+if a saved link stops working. Unlinking and revocation remain available.
+[Linked-environment policy](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/managed-policy.md)
+
 In 0.1.12, the **Environments** map shows known routes and peer links.
 Links are directional, and establishing a link through the map creates a
 separate grant on the destination. A linked thread can stream read-only via
@@ -36,6 +41,17 @@ reach the destination directly. One-step pairing also requires a full-access
 link and permission to manage access on the connected environment. Verify
 which environment owns a thread, route, or grant before acting on it.
 [Linked thread access](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/remote-access.md#read-a-linked-machines-threads)
+
+Use the native handoff for a requested continuation of an idle thread on
+another machine. The move needs a Git repository with a commit and a
+destination that can open the same repository. The destination gets a new
+worktree. Before moving a repository with submodules on 0.1.15, commit and
+push changes inside each submodule so the destination can fetch them. Check
+the destination's worktree submodule setting and its credentials. With
+**Skip**, T3 refuses a move that has uncommitted submodule or parent gitlink
+changes. T3 also refuses moves for repositories with Git LFS files. Ignored
+local files stay on the source machine.
+[Thread handoff](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/remote-access.md#continue-a-thread-on-another-machine)
 
 ## Workspace ownership and retention
 

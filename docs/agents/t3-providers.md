@@ -87,7 +87,11 @@ PRs created through `gh` and each layer of a stack.
   instance sets `CLAUDE_CONFIG_DIR`, use the same directory for the native
   sign-in and status check. [Basaltwater's attended procedure](agent-authentication.md#claude-code-attended-testing) · [T3 Claude provider](https://github.com/pingdotgg/t3code/blob/v0.1.11/docs/user/providers-claude.md)
 - **Antigravity.** In **Settings → Providers** on web or desktop, select the
-  project environment, enable Antigravity, and install its managed runtime.
+  project environment and enable Antigravity. T3 0.1.15 prefers a compatible
+  `agy` on the server's `PATH` and falls back to its managed runtime. Check
+  the selected executable before installing a second copy. T3 can update a
+  supported standalone or managed install. Use the original installer for
+  package-managed and custom-path installations.
   Choose the Google account sign-in and follow the browser prompt using the
   account that owns the plan. If T3 asks for a code, paste it into the sign-in
   field of the client that started the flow. Wait for T3 to confirm access and
@@ -97,7 +101,7 @@ PRs created through `gh` and each layer of a stack.
   T3 0.1.12 discovers skills declared in Antigravity's `skills.json` manifests.
   To expose the account's managed `~/.agents/skills` bundle to Antigravity,
   include that folder in the selected instance's manifest and check which
-  skills the session lists. [T3 Antigravity provider](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/providers-antigravity.md#skills-and-attachments)
+  skills the session lists. [T3 Antigravity provider](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/providers-antigravity.md)
   · [Google's interactive ACP guidance](https://discuss.ai.google.dev/t/tos-clarification-is-human-supervised-codex-to-antigravity-acp-delegation-permitted/200697/2)
   · [Standalone integration plan](../plans/antigravity-integration.md)
 - **Grok Build.** T3 0.1.14 uses its bundled Cursor SDK and retains the
@@ -126,11 +130,13 @@ the T3 service. Keep credentials out of project files and `settings.json`.
 
 Review the scope before adding a server. Environment defaults apply across
 supported agents, and a project override can add or disable a server only
-for that project. Review the chosen thread's tools and skills after a session
+for that project. In 0.1.15, the Tools table shows discovered configurations
+from other projects after an import, including entries with distinct
+arguments. Review the chosen thread's tools and skills after a session
 restart. Basaltwater setup preserves the owner's gateway setting and manages
 its own skill files and provider configuration through the existing paths.
 [Basaltwater permissions guide](agent-security.md)
-· [Tagged T3 Tools guide](https://github.com/pingdotgg/t3code/blob/v0.1.14/docs/user/tools.md)
+· [Tagged T3 Tools guide](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/tools.md)
 
 ### Native mobile device workflows
 
