@@ -1,7 +1,8 @@
 # T3 Code device pairing
 
-On the HTTPS Basaltwater web panel, open **T3 Code → Pair a device** on the
-dashboard or under **Agents → T3 Code**. Sign in with the panel password.
+Sign in to the HTTPS Basaltwater web panel. On the dashboard or under
+**Agents → T3 Code**, choose **Pair a device**. For a host-only route, the
+action is labeled **T3 access**.
 Choose **Pair this browser** to open and enroll the browser, or **Pair another
 device** to copy a one-time link into the T3 Code desktop or mobile app.
 The app or browser must be able to reach and trust the managed T3 HTTPS route.
@@ -73,10 +74,11 @@ managed HTTPS forwards. Setup prints their URLs. A VM-local CA is used when a
 publicly trusted certificate is not available; install that CA once on client
 devices before opening the HTTPS URL.
 
-`--interactive` can generate the password file without a pre-existing source.
-When T3 Code web setup is selected, choose device enrollment and enter the
-portal username and password at the hidden prompts. The password is passed to
-OpenSSL over standard input, never as a process argument.
+When T3 Code web setup is selected without panel pairing, `--interactive`
+offers the optional standalone portal and defaults to leaving it disabled.
+If you choose to install it, enter the portal username and password when
+prompted. The password is hidden during entry and passed to OpenSSL over
+standard input.
 
 For a one-off setup, the password can instead be supplied directly:
 

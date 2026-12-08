@@ -13,6 +13,7 @@ from lib.config import (
     GIT_ACCESS_POLICIES,
 )
 from lib.plugin_registry import get_system_type_definition
+from lib.system_utils import get_current_username
 
 
 def _prompt(prompt: str, default: str = "") -> str:
@@ -151,7 +152,7 @@ def prompt_for_missing_passwords(args: Any, system_type: str) -> None:
         args.device_pairing_auth_password = pairing_password
 
 
-def run_interactive_setup(args: Any) -> None:
+def run_interactive_setup(args: Any, system_type: str) -> None:
     """Fill agent setup choices into a parsed setup namespace.
 
     Credential values are held only in the namespace for the current setup and
@@ -161,6 +162,7 @@ def run_interactive_setup(args: Any) -> None:
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise ValueError("--interactive requires a TTY")
 
+    system_defaults = get_system_type_definition(system_type)
     if not getattr(args, "agent_tools", None):
         raw_tools = _prompt("Agent tools, comma-separated", "").strip()
         selected = [tool.strip() for tool in raw_tools.split(",") if tool.strip()]
@@ -187,18 +189,28 @@ def run_interactive_setup(args: Any) -> None:
         args.git_access = _prompt_choice(
             "VM Git access",
             GIT_ACCESS_POLICIES,
-            getattr(args, "git_access", "none"),
+            getattr(args, "git_access", None) or system_defaults.default_git_access,
         )
 
-    web_interfaces = set(getattr(args, "web_interfaces", None) or [])
+    web_interfaces = getattr(args, "web_interfaces", None) or system_defaults.default_web_interfaces
+    t3_selected = not getattr(args, "disable_web_interface", False) and (
+        "t3code" in web_interfaces or getattr(args, "t3code_ready", False)
+    )
+    panel_pairing = (
+        getattr(args, "enable_ssl", None) is True
+        and getattr(args, "web_panel_port", None) is not None
+        and not getattr(args, "disable_web_panel", False)
+        and system_type != "server_proxmox"
+        and (getattr(args, "username", None) or get_current_username()) != "root"
+    )
     pairing_auth_supplied = bool(
         getattr(args, "device_pairing_auth_file", None)
         or getattr(args, "device_pairing_auth_username", None)
         or getattr(args, "device_pairing_auth_password", None)
     )
     if (
-        "t3code" in web_interfaces
-        and not getattr(args, "web_panel_port", None)
+        t3_selected
+        and not panel_pairing
         and not getattr(args, "device_pairing_providers", None)
         and not getattr(args, "disable_device_pairing", False)
         and not pairing_auth_supplied

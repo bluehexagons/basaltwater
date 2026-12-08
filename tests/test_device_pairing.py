@@ -6,14 +6,15 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 from email.message import Message
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlencode
 
+import basaltwater
 import remote_setup
 from common.service_tools.device_pairing_service import (
     PairingError,
@@ -175,6 +176,47 @@ class DevicePairingConfigTest(unittest.TestCase):
         self.assertIsNone(merged.device_pairing_providers)
         self.assertTrue(merged.disable_device_pairing)
 
+    def test_setup_offers_the_optional_portal_only_without_panel_pairing(self) -> None:
+        parser, _, _ = basaltwater.create_basaltwater_parser(_command="setup")
+        portal_prompt = "Install the standalone T3 Code pairing portal (yes/no) [no]: "
+        t3_web = ["--web-interface", "t3code"]
+
+        def answer(prompt: str) -> str:
+            return "yes" if prompt == portal_prompt else ""
+
+        for profile, options, offered in (
+            ("agent_vm_lite", [*t3_web, "--web-panel"], True),
+            ("agent_vm_lite", [*t3_web, "--web-panel", "--ssl"], False),
+            ("agent_vm_lite", [*t3_web, "--web-panel", "--no-device-pairing"], False),
+            ("agent_vm_lite", [*t3_web, "--no-web-panel", "--ssl"], True),
+            ("agent_vm_lite", ["--t3code-ready"], True),
+            ("agent_code_vm", [], True),
+            ("agent_code_vm", ["--no-web-interface"], False),
+        ):
+            with self.subTest(profile=profile, options=options):
+                args = parser.parse_args([
+                    "setup", profile, "agent-vm", "agent",
+                    "--codex", "--interactive", "--dry-run", *options,
+                ])
+                with (
+                    redirect_stdout(StringIO()) as output,
+                    patch("sys.stdin.isatty", return_value=True),
+                    patch.object(output, "isatty", return_value=True),
+                    patch("builtins.input", side_effect=answer) as input_prompt,
+                    patch("lib.interactive_setup.getpass.getpass") as password,
+                    patch.object(basaltwater, "load_setup_command", return_value=None),
+                    patch.object(basaltwater, "run_remote_setup", return_value=0) as setup,
+                ):
+                    self.assertEqual(basaltwater.run_setup_command(args), 0, output.getvalue())
+
+                self.assertEqual(
+                    any(call.args == (portal_prompt,) for call in input_prompt.call_args_list),
+                    offered,
+                )
+                setup.assert_called_once()
+                self.assertEqual(setup.call_args.args[0].device_pairing_providers, ["t3code"] if offered else None)
+                password.assert_not_called()
+
     def test_interactive_prompts_for_auth_when_provider_was_explicit(self) -> None:
         parser = create_setup_argument_parser("test")
         args = parser.parse_args(
@@ -202,7 +244,7 @@ class DevicePairingConfigTest(unittest.TestCase):
                 side_effect=["portal-secret", "portal-secret"],
             ),
         ):
-            run_interactive_setup(args)
+            run_interactive_setup(args, "server_dev")
 
         self.assertEqual(args.device_pairing_auth_username, "pair-admin")
         self.assertEqual(args.device_pairing_auth_password, "portal-secret")

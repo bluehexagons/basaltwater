@@ -121,7 +121,11 @@ from lib.setup_common import (
 from lib.setup_reboot import restart_after_setup, shutdown_after_setup
 from lib.ssh_utils import workspace_pinned_ssh
 from lib.state_read import StateReadError
-from lib.interactive_setup import prompt_for_missing_passwords, prompt_for_web_panel_password
+from lib.interactive_setup import (
+    prompt_for_missing_passwords,
+    prompt_for_web_panel_password,
+    run_interactive_setup,
+)
 from lib.system_utils import get_current_username
 from lib.types import Deployments, JSONDict, JSONList, NestedStrList, StrList
 from lib.validators import validate_host, validate_username
@@ -2015,6 +2019,8 @@ def run_setup_command(args: argparse.Namespace) -> int:
 
     try:
         resolve_approval_panel_args(args)
+        if getattr(args, "interactive", False) is True:
+            run_interactive_setup(args, args.system_type)
         prompt_for_missing_passwords(args, args.system_type)
     except (EOFError, KeyboardInterrupt, ValueError) as exc:
         print(f"Error: {exc}")

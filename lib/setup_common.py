@@ -1792,14 +1792,9 @@ def setup_main(system_type: str, description: str, success_msg_fn: Callable[[Set
             return 1
         set_workspace_dir(args.workspace)
 
-    if getattr(args, "interactive", False) is True:
-        try:
-            run_interactive_setup(args)
-        except (EOFError, KeyboardInterrupt, ValueError) as exc:
-            print(f"Error: {exc}")
-            return 1
-
     try:
+        if getattr(args, "interactive", False) is True:
+            run_interactive_setup(args, system_type)
         prompt_for_missing_passwords(args, system_type)
     except (EOFError, KeyboardInterrupt, ValueError) as exc:
         print(f"Error: {exc}")
@@ -1970,7 +1965,9 @@ def setup_main(system_type: str, description: str, success_msg_fn: Callable[[Set
     success_msg_fn(config)
     if "t3code" in (config.web_interfaces or []):
         print()
-        if "t3code" in (config.device_pairing_providers or []):
+        if config.t3_panel_pairing:
+            print("  Open Agents → T3 Code in the HTTPS Basaltwater panel to enroll devices.")
+        elif "t3code" in (config.device_pairing_providers or []):
             print("Protected T3 Code device enrollment:")
             print(
                 "  Use the T3 Code pairing HTTPS endpoint shown in setup output."
