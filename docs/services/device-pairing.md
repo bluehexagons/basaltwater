@@ -171,6 +171,11 @@ Connect off, run `t3 connect unlink`, then `t3 service restart`.
 See upstream [remote access](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/remote-access.md)
 and [Connect troubleshooting](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/t3-connect-troubleshooting.md).
 
+For a shareable Connect status alongside the local T3 service checks, run
+`basaltw agent doctor --t3-connect` as the service account. It reports relay
+reachability and enrollment state without the relay URL or verification code.
+See the [doctor command reference](../reference/cli-agent-diagnostics.md).
+
 ### Migration from the portal console
 
 Setup no longer installs the portal's authorization/input/startup forms or its

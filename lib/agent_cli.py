@@ -45,6 +45,7 @@ from lib.agent_credentials import (
 )
 from lib.ssh_utils import build_ssh_command, shell_join, ssh_batch_mode
 from lib.systemd_timers import format_timer_next_trigger
+from lib.t3code_connect import T3_CONNECT_PROBE_SECONDS, inspect_t3_connect
 from lib.tool_results import add_json_option, exception_issue, exit_status, failure, from_report, success, write_result
 from lib.types import BYTES_PER_GB, BYTES_PER_MB, JSONDict, StrList
 from lib.t3code_runtime import (
@@ -270,6 +271,11 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> None:
         "--wait-for-t3-startup",
         action="store_true",
         help="Wait up to 30 minutes for T3 Code service and endpoint readiness",
+    )
+    doctor.add_argument(
+        "--t3-connect",
+        action="store_true",
+        help="Check T3 Connect enrollment and relay reachability; includes T3 Code checks",
     )
     doctor_history = doctor.add_mutually_exclusive_group()
     doctor_history.add_argument(
@@ -2352,6 +2358,7 @@ def inspect_t3code(
     *,
     fix: bool = False,
     wait_for_startup: bool = False,
+    check_connect: bool = False,
 ) -> JSONDict:
     """Verify the managed T3 service, Git integration, and user onboarding."""
 
@@ -2563,7 +2570,7 @@ def inspect_t3code(
             warnings.append("GitHub CLI is installed but not authenticated; required only for GitHub operations")
         if not credential_helper:
             warnings.append("Git credential helper is missing; authenticated HTTPS Git operations may need configuration")
-    return {
+    report = {
         "capability": "t3code",
         "healthy": healthy,
         "status": "unhealthy" if not healthy else "warning" if warnings else "healthy",
@@ -2587,6 +2594,9 @@ def inspect_t3code(
         ),
         "fixes": fixes,
     }
+    if check_connect:
+        report["connect"] = inspect_t3_connect(user_home, t3_binary, node, _run_check, environment)
+    return report
 
 
 def run_agent_web_pair(args: argparse.Namespace) -> int:
@@ -3167,7 +3177,8 @@ def run_agent_command(args: argparse.Namespace) -> int:
     )
     if all_capabilities_requested:
         requested_capabilities = list(AGENT_DOCTOR_CAPABILITIES)
-    if getattr(args, "wait_for_t3_startup", False) and "t3code" not in requested_capabilities:
+    connect_requested = bool(getattr(args, "t3_connect", False))
+    if (connect_requested or getattr(args, "wait_for_t3_startup", False)) and "t3code" not in requested_capabilities:
         requested_capabilities.append("t3code")
     capabilities_explicit = bool(requested_capabilities)
     record_requested = bool(getattr(args, "record", False))
@@ -3194,6 +3205,8 @@ def run_agent_command(args: argparse.Namespace) -> int:
             remote_arguments.append("--fix")
         if getattr(args, "wait_for_t3_startup", False):
             remote_arguments.append("--wait-for-t3-startup")
+        if connect_requested:
+            remote_arguments.append("--t3-connect")
         if getattr(args, "container_storage", False):
             remote_arguments.append("--container-storage")
         if record_requested:
@@ -3214,6 +3227,7 @@ def run_agent_command(args: argparse.Namespace) -> int:
                 + (_T3_STARTUP_WAIT_SECONDS if getattr(args, "wait_for_t3_startup", False) else 0)
                 + (360 if getattr(args, "fix", False) and getattr(args, "wait_for_t3_startup", False) else 0)
                 + (40 if getattr(args, "container_storage", False) else 0)
+                + (T3_CONNECT_PROBE_SECONDS if connect_requested else 0)
             ),
         )
     if last_record_requested:
@@ -3269,6 +3283,7 @@ def run_agent_command(args: argparse.Namespace) -> int:
                 inspect_t3code(
                     fix=getattr(args, "fix", False),
                     wait_for_startup=getattr(args, "wait_for_t3_startup", False),
+                    check_connect=connect_requested,
                 )
             )
     record_error: Optional[str] = None
@@ -3320,6 +3335,15 @@ def run_agent_command(args: argparse.Namespace) -> int:
                     print(f"      warning: {warning}")
                 for fix in result.get("fixes", []):
                     print(f"      repaired: {fix}")
+                if connect := result.get("connect"):
+                    detail = str(connect["status"]).replace("_", " ")
+                    if enrollment := connect.get("enrollment"):
+                        detail += f" (enrollment {enrollment})"
+                    if cause := connect.get("cause"):
+                        detail += f" ({cause.replace('_', ' ')})"
+                    if connect.get("relay_client") in ("missing", "unsupported"):
+                        detail += f" (relay client {connect['relay_client']})"
+                    print(f"      T3 Connect: {detail}")
             elif result["capability"] == "development":
                 if result["healthy"] and result["installed"]:
                     versions = ", ".join(

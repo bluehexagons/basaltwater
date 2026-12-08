@@ -33,6 +33,7 @@ basaltw agent doctor --capability t3code --capability host --record
 basaltw agent doctor --last-record --json
 basaltw agent doctor --capability t3code --fix
 basaltw agent doctor --capability t3code --wait-for-t3-startup
+basaltw agent doctor --t3-connect --json
 basaltw agent doctor 10.0.0.10 agent --tool codex --json
 basaltw agent update --dry-run
 basaltw agent update --tool codex --tool claude
@@ -166,10 +167,10 @@ modules are missing. Missing project-owned SDL3/SDL3_image is reported in
 state remains an explicit failure. See [Debian native tooling](../agents/project-native-builds.md#debian-native-game-development).
 Absent optional toolchains do not fail the capability.
 `--capability t3code` checks the managed service, native runtime, pairing helper,
-endpoint, provider authentication, Git identity and credential helper, and the
-managed agent skill. Its `--fix` mode can rebuild blocked native dependencies,
-configure the GitHub HTTPS helper after a successful login, enable the service
-at boot, and restart it when inactive.
+loopback endpoint, GitHub CLI authentication, Git identity and credential
+helper, and managed agent skills. Its `--fix` mode can rebuild blocked native
+dependencies, configure the GitHub HTTPS helper after a successful login,
+enable the service at boot, and restart it when inactive.
 The normal check remains a quick snapshot. To wait for T3 Code startup after an
 update, opt in with:
 
@@ -185,6 +186,16 @@ update, with its readiness subprocess and outer action budgets including the
 wait window. When `--fix` performs native npm dependency repair, it skips that
 repair if stopping the service fails or times out, reports the diagnostic, and
 leaves T3 readiness unhealthy.
+
+Add `--t3-connect` to include T3 Code readiness and ask the installed T3 CLI
+to check its Connect relay. The flag works locally and with `doctor HOST USER`.
+The T3 capability's `connect` JSON object reports a status such as `reachable`,
+`unreachable`, `unchecked`, or `disabled`, with the relay client, reachability
+cause, or enrollment state when available. It excludes account information,
+relay URLs, and verification codes. This live result is advisory and appears
+only in the current command output. The readiness exit code and saved record
+continue to reflect the local service checks.
+
 `--capability host` reports memory and swap headroom, filesystem and bounded
 agent-storage use, T3 service cgroup counters, recurring maintenance timer
 state (including installed Node and Godot update jobs), the agent maintenance

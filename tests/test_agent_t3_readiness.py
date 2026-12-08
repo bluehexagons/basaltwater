@@ -213,7 +213,7 @@ class T3ReadinessTests(unittest.TestCase):
             self.assertIsNone(agent_cli._t3_active_binary(home))
 
     def inspect(self, *, gh=True, endpoint=True, fix=False, native=True, standalone=False,
-                wait_for_startup=False, initial_service_status=0, bind_host=None):
+                wait_for_startup=False, initial_service_status=0, bind_host=None, check_connect=False):
         with ExitStack() as stack:
             home = stack.enter_context(tempfile.TemporaryDirectory())
             if bind_host is not None:
@@ -259,7 +259,9 @@ class T3ReadinessTests(unittest.TestCase):
             stack.enter_context(patch.object(agent_cli, '_tool_path', side_effect=lambda tool, _home:
                                             '/fake/' + tool if tool == 'git' or (tool == 'gh' and gh) else None))
             stack.enter_context(patch.object(agent_cli, '_run_check', side_effect=run))
-            result = agent_cli.inspect_t3code(home, fix=fix, wait_for_startup=wait_for_startup)
+            result = agent_cli.inspect_t3code(
+                home, fix=fix, wait_for_startup=wait_for_startup, check_connect=check_connect,
+            )
             record = build_agent_readiness_record([], [result], trigger='manual',
                                                   boot_id_path=str(Path(home, 'absent-boot-id')))
             return result, record, commands
@@ -449,8 +451,31 @@ class T3ReadinessTests(unittest.TestCase):
                 patch.object(agent_cli, 'inspect_agent_tools', return_value=[]), \
                 redirect_stdout(io.StringIO()) as output:
             self.assertEqual(agent_cli.run_agent_command(args), 0)
-        inspect.assert_called_once_with(fix=False, wait_for_startup=True)
+        inspect.assert_called_once_with(fix=False, wait_for_startup=True, check_connect=False)
         self.assertEqual(json.loads(output.getvalue())["capabilities"], [result])
+
+    def test_connect_flag_is_live_and_advisory(self):
+        connect = {'status': 'unreachable', 'cause': 'dns_failed'}
+        with patch.object(agent_cli, 'inspect_t3_connect', return_value=connect) as probe:
+            regular, _, _ = self.inspect()
+            probe.assert_not_called()
+            result, record, _ = self.inspect(check_connect=True)
+            probe.assert_called_once()
+        self.assertNotIn('connect', regular)
+        self.assertEqual(result['connect'], connect)
+        self.assertTrue(result['healthy'])
+        self.assertNotIn('connect', record['capabilities'][0])
+
+        parser = argparse.ArgumentParser()
+        agent_cli.add_agent_subparser(parser.add_subparsers(dest='command'))
+        args = parser.parse_args(['agent', 'doctor', '--t3-connect'])
+        with patch.object(agent_cli, 'inspect_t3code', return_value=result) as inspect, \
+                patch.object(agent_cli, 'inspect_agent_tools', return_value=[]) as tools, \
+                redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(agent_cli.run_agent_command(args), 0)
+        inspect.assert_called_once_with(fix=False, wait_for_startup=False, check_connect=True)
+        tools.assert_called_once_with([])
+        self.assertIn('T3 Connect: unreachable (dns failed)', output.getvalue())
 
     def test_unstable_startup_fails_even_when_last_endpoint_probe_answered(self):
         with patch.object(agent_cli, '_wait_for_t3_startup', return_value=(True, True, 'startup deadline exceeded')):
@@ -480,6 +505,16 @@ class T3ReadinessTests(unittest.TestCase):
                                  agent_cli._T3_STARTUP_WAIT_SECONDS
                                  + capability_count * agent_cli._REMOTE_DOCTOR_TIMEOUT_SECONDS
                                  + repair_budget + storage_budget)
+
+    def test_remote_connect_includes_t3_and_the_probe_budget(self):
+        parser = argparse.ArgumentParser()
+        agent_cli.add_agent_subparser(parser.add_subparsers(dest='command'))
+        args = parser.parse_args(['agent', 'doctor', 'vm.example', 'agent', '--t3-connect', '--json'])
+        with patch.object(agent_cli, '_run_remote_agent_lifecycle', return_value=0) as remote:
+            self.assertEqual(agent_cli.run_agent_command(args), 0)
+        self.assertEqual(remote.call_args.args[2], ['--capability', 't3code', '--t3-connect', '--json'])
+        self.assertEqual(remote.call_args.kwargs['timeout'],
+                         agent_cli._REMOTE_DOCTOR_TIMEOUT_SECONDS + agent_cli.T3_CONNECT_PROBE_SECONDS)
 
     def test_doctor_text_displays_warnings_and_returns_success(self):
         result, _, _ = self.inspect()
