@@ -12,10 +12,10 @@ The safe default is loopback:
 --web-interface-port 3773
 ```
 
-Selecting T3 on the [`agent_vm_lite` profile](agentic-vms.md#a-low-memory-coding-vm)
-also enables the protected pairing portal and the HTTPS gateway. Use
-`--no-device-pairing` to run T3 without either component and connect through
-SSH, T3 Connect, or an existing external HTTPS endpoint.
+On the [`agent_vm_lite` profile](agentic-vms.md#a-low-memory-coding-vm), setup
+publishes the managed T3 HTTPS route when you enable the HTTPS web panel or
+explicitly select `--device-pairing t3code`. A lite setup with neither option
+can use SSH, T3 Connect, or an existing external HTTPS endpoint.
 On this profile, `--web-interface-source` restricts access to HTTPS while
 the T3 and pairing HTTP listeners stay on loopback. To close direct HTTP on
 an existing lite VM, rerun setup with `--web-interface-host 127.0.0.1`
@@ -31,12 +31,14 @@ non-loopback bind, declare private source networks:
 --web-interface-source 192.168.1.0/24
 ```
 
-On profiles with managed T3 HTTPS enabled by default, setup preserves the
-existing T3 HTTPS forward and its public port when device pairing is disabled.
-On `agent_vm_lite`, disabling the portal also removes both managed T3 forwards.
-Each T3 and pairing HTTPS route uses the current T3 source selection. Changing
-that selection removes previously managed exceptions from both routes. Without
-any sources, those HTTPS routes accept loopback connections only. Use the URL
+Setup preserves the T3 HTTPS forward and its public port when removing the
+standalone portal on a full profile or a lite host with the HTTPS panel. A
+lite host with neither web option removes both managed forwards on setup.
+`--no-web-interface` stops the managed T3 listener and removes its published
+routes and pairing portal while preserving T3 data.
+The T3 and standalone pairing HTTPS routes use the current T3 source selection.
+Changing that selection removes previously managed exceptions from both routes.
+Without any sources, those HTTPS routes accept loopback connections only. Use the URL
 printed by setup. If it names a public TLS hostname, resolve that name to
 loopback on the machine accessing the gateway locally so the certificate
 continues to match.
@@ -48,17 +50,17 @@ T3 supports loopback literals, `localhost`, and the wildcard binds `0.0.0.0`
 and `::`. Specific non-loopback addresses are rejected because readiness and
 administrative pairing require a local loopback connection. Use a wildcard
 with the source allowlist for LAN access. Local checks try both loopback
-families for `localhost`; IPv6-only listeners use IPv6 loopback for readiness
+families for `localhost`. IPv6-only listeners use IPv6 loopback for readiness
 and their managed HTTPS forwards, including the pairing route.
 
-The protected device-pairing broker uses port 3774 by default. Its Basic Auth
+The optional standalone pairing broker uses port 3774 by default. Its Basic Auth
 credential is staged for setup and is not written to the saved setup command.
 Prefer the HTTPS endpoints printed during setup.
 Opening the protected HTTPS endpoint completes browser pairing and opens T3
 automatically. Its `/devices` page retains manual enrollment and links to native
 T3 Connect controls, with host CLI guidance for headless servers. Use the primary
-T3 HTTPS URL after pairing; if a saved browser session stops working, reopen the
-protected entry to obtain a fresh native session.
+T3 HTTPS URL after pairing. If a saved browser session stops working, reopen the
+HTTPS panel's **Pair a device** page or the standalone portal to enroll again.
 See [device pairing](../services/device-pairing.md) for origin and cookie diagnostics.
 
 ### Browser authentication diagnostics

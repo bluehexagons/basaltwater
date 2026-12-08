@@ -33,6 +33,7 @@ class PanelT3PairingTests(unittest.TestCase):
         self.route = {"application": "t3code", "url": "https://coding.example.test:8457/",
                       "description": "live", "upstream": "http://127.0.0.1:3773", "label": "Coding"}
         self.discover = self.enterContext(patch.object(panel, "discover_basaltwater_web_services", return_value=[self.route]))
+        self.running_version = self.enterContext(patch.object(t3, "read_t3_running_version", return_value="0.1.15"))
         self.enterContext(patch.object(panel.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=33)))
         self.url = self.route["url"] + "pair#token=fixture-secret"
         self.result = {"pairUrl": self.url, "expiresAt": "2030-01-01T00:00:00Z"}
@@ -42,6 +43,7 @@ class PanelT3PairingTests(unittest.TestCase):
         ))
 
     def request(self, method, *, fields=None, proto="https", user="agent", uid=33,
+                host="panel.example.test", client_ip="192.0.2.10",
                 family=socket.AF_UNIX, path=None, content_type="application/x-www-form-urlencoded"):
         handler = object.__new__(panel.WebPanelHandler)
         handler.state = self.state
@@ -49,7 +51,8 @@ class PanelT3PairingTests(unittest.TestCase):
         handler.path = path or (t3.PAIRING_PAGE if method == "GET" else t3.PAIRING_ACTION)
         handler.request = SimpleNamespace(family=family, getsockopt=Mock(return_value=struct.pack("3i", 42, uid, uid)))
         handler.headers = Message()
-        handler.headers["Host"] = "panel.example.test"
+        handler.headers["Host"] = host
+        handler.headers["X-Real-IP"] = client_ip
         handler.headers["X-Forwarded-Host"] = "ignored.example.test"
         handler.headers["X-Forwarded-Proto"] = proto
         handler.headers["X-Basaltwater-User"] = user
@@ -65,11 +68,10 @@ class PanelT3PairingTests(unittest.TestCase):
         getattr(handler, "do_" + method)()
         return handler.wfile.getvalue().decode()
 
-    def form(self, device="browser"):
-        response = self.request("GET")
+    def form(self, device="browser", **kwargs):
+        response = self.request("GET", **kwargs)
         self.assertIn("200 OK", response)
         self.assertIn("Pair this browser", response)
-        self.assertIn("Pair another device", response)
         nonce = re.search(r'name="nonce" value="([^"]+)"', response)
         self.assertIsNotNone(nonce)
         return {"nonce": nonce[1], "csrf": self.state.csrf_token, "device": device}
@@ -88,12 +90,52 @@ class PanelT3PairingTests(unittest.TestCase):
         self.native.assert_called_once()
         self.assertEqual(self.native.call_args.args[0], [
             f"{self.home}/.local/bin/t3code-pair", "--json", "--base-url", self.route["url"],
+            "--expected-upstream", self.route["upstream"],
         ])
+        self.running_version.assert_called_with("127.0.0.1", 3773)
+        self.assertEqual(self.discover.call_count, 2)
+        self.discover.assert_called_with(forwards_only=True)
         self.assertIn("403 Forbidden", self.request("POST", fields=fields))
         self.native.assert_called_once()
         response = self.request("POST", fields=self.form("other"))
         self.assertIn(f'rows="3" readonly>{self.url}</textarea>', response)
         self.assertNotIn("Open and pair T3 Code", response)
+
+    def test_gateway_must_still_reach_t3_on_form_submission(self):
+        fields = self.form()
+        self.running_version.return_value = None
+        response = self.request("POST", fields=fields)
+        self.assertIn("503 Service Unavailable", response)
+        self.assertNotIn(self.route["url"], response)
+        self.native.assert_not_called()
+
+    def test_gateway_route_removed_after_page_load_prevents_issuance(self):
+        self.state.web_services()
+        fields = self.form()
+        self.discover.return_value = []
+        self.assertIn("503 Service Unavailable", self.request("POST", fields=fields))
+        self.native.assert_not_called()
+
+    def test_host_only_routes_offer_enrollment_only_to_a_loopback_browser(self):
+        self.route["access_scope"] = "host"
+        local = {"host": "localhost", "client_ip": "::1"}
+        for address in ({}, {"host": "localhost"}, {"client_ip": "127.0.0.1"}):
+            with self.subTest(address=address):
+                response = self.request("GET", **address)
+                self.assertIn("T3 HTTPS route is host-only", response)
+                self.assertNotIn('name="nonce"', response)
+                self.assertNotIn(self.route["url"], response)
+                self.assertIn("403 Forbidden", self.request("POST", fields=self.form(**local), **address))
+        self.assertIn("Pair this browser", self.request("GET", host="coding.example.test", client_ip="127.0.0.1"))
+        response = self.request("GET", **local)
+        self.assertNotIn("Pair another device", response)
+        fields = self.form(device="other", **local)
+        self.assertIn("403 Forbidden", self.request("POST", fields=fields, **local))
+        self.native.assert_not_called()
+        response = self.request("POST", fields=self.form(**local), **local)
+        self.assertIn("200 OK", response)
+        self.assertIn(f'href="{self.url}"', response)
+        self.native.assert_called_once()
 
     def test_only_configured_https_operator_can_issue_a_link(self):
         fields = self.form()
@@ -120,7 +162,6 @@ class PanelT3PairingTests(unittest.TestCase):
         self.assertNotIn('name="nonce"', response)
         fields = {"nonce": self.state.t3_pairing.new_nonce(), "csrf": self.state.csrf_token, "device": "other"}
         self.assertIn("503 Service Unavailable", self.request("POST", fields=fields))
-        self.state.status_cache = panel.status_model.StatusCache()
         self.discover.return_value = [self.route]
         with patch.object(self.state.t3_pairing, "allow_request", return_value=False):
             response = self.request("POST", fields=self.form())

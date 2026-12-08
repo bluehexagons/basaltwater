@@ -59,6 +59,20 @@ class T3CodeAdministrativePairingTest(unittest.TestCase):
                 local_only=True,
             )
 
+    def test_gateway_upstream_must_match_the_managed_listener_before_issuing(self) -> None:
+        with tempfile.TemporaryDirectory() as base_dir:
+            t3_binary = os.path.join(base_dir, "t3")
+            with open(t3_binary, "w", encoding="utf-8") as file_obj:
+                file_obj.write("#!/bin/sh\n")
+            with patch.object(t3code_admin_pair, "_issue_temporary_session") as issue:
+                for target in ("http://127.0.0.1:3774", "http://127.0.0.2:3773", "http://[::1]:3773", "http://localhost:3773"):
+                    with self.subTest(target=target), self.assertRaisesRegex(ValueError, "gateway upstream differs"):
+                        t3code_admin_pair.issue_administrative_pairing(
+                            t3_binary, base_dir, "http://127.0.0.1:3773",
+                            "https://agent.example", "Remote app", expected_upstream=target,
+                        )
+                issue.assert_not_called()
+
     def test_issues_admin_link_and_revokes_temporary_session(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             t3_binary = os.path.join(temporary, "t3")
@@ -93,9 +107,10 @@ class T3CodeAdministrativePairingTest(unittest.TestCase):
                 result = t3code_admin_pair.issue_administrative_pairing(
                     t3_binary,
                     base_dir,
-                    "http://127.0.0.1:3773",
+                    "http://localhost:3773",
                     "https://agent.example:3773",
                     "Remote app",
+                    expected_upstream="http://[::1]:3773",
                 )
 
         self.assertEqual(
@@ -104,7 +119,7 @@ class T3CodeAdministrativePairingTest(unittest.TestCase):
         )
         self.assertIn("access:write", result["scopes"])
         request_pairing.assert_called_once_with(
-            "http://127.0.0.1:3773",
+            "http://[::1]:3773",
             "temporary-secret",
             "Remote app",
             t3code_admin_pair.ADMINISTRATIVE_SCOPES,

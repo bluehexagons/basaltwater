@@ -288,7 +288,7 @@ class PairingState:
             self._requests[source] = recent
         return True
 
-    def issue(self, provider_name: str, base_url: str) -> tuple[str, str]:
+    def issue(self, provider_name: str, base_url: str, *, upstream: str | None = None) -> tuple[str, str]:
         provider = self.providers.get(provider_name)
         if provider is None:
             raise PairingError("Unknown device-pairing provider")
@@ -297,6 +297,10 @@ class PairingState:
             provider["base_url_flag"],
             base_url,
         ]
+        if upstream_flag := provider.get("expected_upstream_flag"):
+            if not upstream:
+                raise PairingError("The managed gateway upstream is unavailable")
+            command.extend((upstream_flag, upstream))
         try:
             result = subprocess.run(
                 command,

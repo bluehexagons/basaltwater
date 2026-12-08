@@ -747,7 +747,9 @@ def merge_setup_configs(
         merged_dict["disable_syncthing"] = True
         merged_dict["syncthing_admin"] = None
 
-    if new_config.system_type == "agent_vm_lite" and new_config.disable_web_interface:
+    if new_config.disable_web_interface:
+        # The merge preserves omitted values. Disabling T3 also clears the
+        # saved listener and portal settings that require an active interface.
         for field in (
             "web_interfaces", "web_interface_host", "web_interface_port",
             "device_pairing_providers", "device_pairing_port",

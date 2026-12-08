@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from html import escape
+import ipaddress
 import os
 import time
 from typing import Any
@@ -69,9 +70,12 @@ def _fresh_workspace_route(web: Reading) -> dict[str, Any] | None:
     return _workspace_route(web.value or [])
 
 
-def pairing_route(state: Any) -> dict[str, Any] | None:
-    route = _fresh_workspace_route(state.web_services())
-    return route if route and route.get("status") == "ready" and route.get("upstream") else None
+def pairing_route(forwards: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Validate a fresh gateway observation before issuing a native link."""
+    route = _workspace_route(forwards)
+    if route and route.get("description") == "live" and _running_version(route.get("upstream")):
+        return route
+    return None
 
 
 def panel_pairing_state(home: str) -> PairingState:
@@ -81,6 +85,7 @@ def panel_pairing_state(home: str) -> PairingState:
     return PairingState({"t3code": {
         "command": [command, "--json"],
         "base_url_flag": "--base-url",
+        "expected_upstream_flag": "--expected-upstream",
         "url_field": "pairUrl",
         "expires_field": "expiresAt",
     }})
@@ -88,8 +93,10 @@ def panel_pairing_state(home: str) -> PairingState:
 
 def render_devices(
     state: Any, style: str, route: dict[str, Any] | None, *,
-    error: str = "", pairing: tuple[str, str] | None = None, device: str = "",
+    local_browser: bool = False, error: str = "", pairing: tuple[str, str] | None = None, device: str = "",
 ) -> str:
+    host_only = route is not None and route.get("access_scope") == "host"
+    can_open = route is not None and (not host_only or local_browser)
     if pairing is not None:
         url, expires = (escape(value, quote=True) for value in pairing)
         if device == "browser":
@@ -107,24 +114,30 @@ def render_devices(
         notice = f'<p class="empty" role="alert">{escape(error)}</p>' if error else ""
         if route is None:
             action = ('<p>The managed T3 HTTPS route is unavailable. '
-                      'Check the T3 service and gateway, then reload this page.</p>')
+                      'Check the gateway and '
+                      f'<a href="/logs?service={_UNIT}">T3 service diagnostics</a>, then reload this page.</p>')
+        elif not can_open:
+            action = ('<p>The T3 HTTPS route is host-only. Open the HTTPS panel at its loopback address '
+                      'on the host to pair a local browser, or use T3 Connect from another device.</p>')
         else:
             csrf = escape(state.csrf_token, quote=True)
             nonce = escape(state.t3_pairing.new_nonce(), quote=True)
             scope = ('<p class="agent-help">This route is reachable from the host only.</p>'
-                     if route.get("access_scope") == "host" else "")
+                     if host_only else '<p class="agent-help">The device must reach the T3 HTTPS address and '
+                     '<a href="/#trust-heading">trust its certificate</a>.</p>')
+            other = ('' if host_only else
+                     '<button type="submit" name="device" value="other">Pair another device</button>')
             action = (scope + f'<form method="post" action="{PAIRING_ACTION}">'
                       f'<input type="hidden" name="csrf" value="{csrf}">'
                       f'<input type="hidden" name="nonce" value="{nonce}">'
                       '<div class="t3-pairing-actions">'
-                      '<button type="submit" name="device" value="browser">Pair this browser</button>'
-                      '<button type="submit" name="device" value="other">Pair another device</button>'
-                      '</div></form>')
+                      '<button type="submit" name="device" value="browser">Pair this browser</button>' +
+                      other + '</div></form>')
         content = ('<section class="card agent-panel" aria-labelledby="t3-pair-heading">'
                    '<h2 id="t3-pair-heading">Pair a device</h2>' + notice + action + '</section>')
     destination = (
         f'<p><a class="refresh-link" href="{escape(route["url"], quote=True)}" '
-        'target="_blank" rel="noopener noreferrer">Open T3 Code ↗</a></p>' if route else ""
+        'target="_blank" rel="noopener noreferrer">Open T3 Code ↗</a></p>' if can_open else ""
     )
     content += ('<section class="card agent-panel" aria-labelledby="t3-connect-heading">'
                 '<h2 id="t3-connect-heading">T3 Connect</h2>' + destination +
@@ -144,18 +157,18 @@ def render_devices(
 
 
 def _running_version(upstream: str | None) -> str | None:
-    if not upstream:
+    if not isinstance(upstream, str):
         return None
     try:
         parsed = urlsplit(upstream)
-        host, port = parsed.hostname, parsed.port
+        address = ipaddress.ip_address(parsed.hostname or "")
+        port = parsed.port
     except ValueError:
         return None
-    if (parsed.scheme != "http" or host not in {"127.0.0.1", "::1"} or not port
-            or parsed.netloc != (f"[{host}]:{port}" if host == "::1" else f"{host}:{port}")
-            or parsed.path or parsed.query or parsed.fragment):
+    authority = f"[{address}]:{port}" if address.version == 6 else f"{address}:{port}"
+    if not address.is_loopback or not port or upstream != "http://" + authority:
         return None
-    return read_t3_running_version(host, port)
+    return read_t3_running_version(str(address), port)
 
 
 def _collect_health(upstream: str | None) -> tuple[str, str | None, str | None]:

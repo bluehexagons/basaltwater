@@ -32,7 +32,8 @@ class T3WorkspaceTest(unittest.TestCase):
         with patch.object(panel.shutil, "which", return_value="/fixture/basaltwater-web"), patch.object(
             panel, "_internal_web_landing_service", return_value=None,
         ), patch.object(panel, "_run_json", side_effect=[
-            {"forwards": [{"name": "t3code", "url": url, "ready": False}]},
+            {"forwards": [{"name": "t3code", "url": url, "ready": False,
+                           "target_host": "127.0.0.2", "target_port": 3773}]},
             {"sites": [{"name": "t3code", "url": "https://site.example.test/"}]},
         ]) as command:
             discovered = collect_routes()
@@ -41,6 +42,7 @@ class T3WorkspaceTest(unittest.TestCase):
         self.assertEqual(t3.workspace_url(self.state), url)
         self.assertEqual(command.call_count, 2)
         self.assertEqual(self.state.web_services().value[0]["application"], "t3code")
+        self.assertEqual(self.state.web_services().value[0]["upstream"], "http://127.0.0.2:3773")
 
     def test_handoff_requires_an_unambiguous_safe_https_root_and_application_identity(self) -> None:
         valid = "https://coding.example.test:8457/"
@@ -94,7 +96,7 @@ class T3WorkspaceTest(unittest.TestCase):
         route = "https://coding.example.test:8457/"
         self.routes.return_value = [{
             "application": "t3code", "label": "T3 Code", "url": route,
-            "upstream": "http://127.0.0.1:3773", "description": "live", "access_scope": "host",
+            "upstream": "http://127.0.0.2:3773", "description": "live", "access_scope": "host",
         }]
         with (
             patch.object(t3, "_bounded_command", return_value=(
@@ -121,7 +123,7 @@ class T3WorkspaceTest(unittest.TestCase):
         self.assertNotIn("private fixture", card)
         systemctl.assert_called_once()
         self.assertEqual(systemctl.call_args.args[0][:4], ["systemctl", "--user", "show", "t3code.service"])
-        probe.assert_called_once_with("127.0.0.1", 3773, "/.well-known/t3/environment", timeout=1, max_bytes=8192)
+        probe.assert_called_once_with("127.0.0.2", 3773, "/.well-known/t3/environment", timeout=1, max_bytes=8192)
 
     def test_dashboard_does_not_offer_an_ambiguous_or_stale_route(self) -> None:
         routes = [{"application": "t3code", "url": f"https://{host}.example.test/", "status": "ready"}

@@ -9,12 +9,13 @@ availability remains profile-specific; `agent_cachyos` accepts only its local
 workstation subset documented in [CachyOS](../workstations/cachyos.md). `agent_vm` is the
 recommended terminal-only profile,
 `agent_workstation` adds a desktop and Firefox ESR, and `agent_code_vm` adds
-the common T3 Code web service, RDP, private source ranges, protected T3
-pairing, read-write Git, active GitHub auth, and target-owned login when Codex is selected. Playwright remains an explicit
+the T3 Code web service, RDP, private source ranges, read-write Git, active
+GitHub auth, and target-owned login when Codex is selected. Playwright remains an explicit
 fallback through `--browser-automation playwright` for SSH-only or standalone
 Codex and OpenCode sessions.
 The [`agent_vm_lite` profile](../agents/agentic-vms.md#a-low-memory-coding-vm)
-targets 2 GiB with an SSH-first baseline and opt-in T3 Code with device pairing.
+targets 2 GiB with an SSH-first baseline. T3 Code and the standalone pairing
+portal are opt-in.
 The other Debian agent profiles default to GitHub CLI. Select at least one
 coding provider explicitly with `--codex`, `--claude`, or `--opencode`.
 `--agent-tool` values add to those
@@ -104,9 +105,9 @@ basaltw setup agent_code_vm 10.0.0.11 agentuser \
 The profile supplies T3 Code, RDP, read-write Git, active GitHub auth,
 and target-owned Codex subscription login when Codex is selected. The example
 uses `--lan-access`, while a narrower deployment can use
-`--access-source` or the service-specific source flags. Passwords omitted from
-the command are requested with hidden prompts;
-an empty pairing password reuses the target account password. Use
+`--access-source` or the service-specific source flags. Setup uses hidden
+prompts for omitted passwords. When you select the standalone pairing portal,
+an empty portal password reuses the target account password. Use
 `--git-access none --git-auth none --agent-auth none` or the `--no-*` switches
 when a deployment needs a narrower posture.
 
@@ -142,7 +143,7 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 | `--web-interface-host IP` | Bind address for the selected web interface; `agent_vm_lite` defaults to loopback, other managed VM/server profiles default to loopback or `0.0.0.0` with a source, and CachyOS accepts loopback or an explicit private IPv4 |
 | `--web-interface-port PORT` | TCP port for the selected web interface; default `3773` |
 | `--web-interface-source IP_OR_CIDR` | Managed VM/server source restriction for HTTPS and any direct LAN access; repeatable; CachyOS uses `--web-interface-host` for direct LAN mode |
-| `--no-web-interface` | Disable profile-provided web interfaces; on `agent_vm_lite`, also stop the managed T3 service and remove its ingress while preserving T3 data |
+| `--no-web-interface` | Disable profile-provided web interfaces. On managed Debian profiles, stops the T3 service and removes its ingress and standalone pairing portal while preserving T3 data. |
 | `--no-web-interface-source` | Clear profile-provided web-interface source ranges |
 | `--web-port PORT` | Manage an additional TCP web port through guest UFW; repeatable and source-restricted when generic sources are set |
 | `--no-default-web-ports` | Disable the agent-VM defaults of TCP 80, 443, 8080, and 8081, already omitted by `agent_vm_lite` |

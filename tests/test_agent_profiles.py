@@ -245,30 +245,35 @@ class TestAgentProfiles(unittest.TestCase):
         self.assertEqual(updated.selected_agent_tools(), ["codex"])
         self.assertIsNone(updated.device_pairing_providers)
 
-    def test_lite_vm_patch_disables_a_saved_t3_service_and_portal(self) -> None:
+    def test_patch_disables_a_saved_t3_service_and_portal(self) -> None:
         import basaltwater
 
-        cached = SetupConfig.from_args(_setup_args(
-            web_interfaces=["t3code"], web_interface_host="0.0.0.0",
-            web_interface_sources=["192.168.1.42/32"], web_interface_port=7381,
-            device_pairing_providers=["t3code"], device_pairing_port=7382,
-        ), "agent_vm_lite")
-        validate_web_interface_settings(cached)
         parser, _, _ = basaltwater.create_basaltwater_parser()
-        args = parser.parse_args(["patch", cached.host, cached.username, "--no-web-interface"])
-        with (
-            patch("basaltwater.load_setup_command", return_value=cached),
-            patch("basaltwater._execute_patch_config", return_value=0) as apply,
-        ):
-            self.assertEqual(basaltwater.run_patch_command(args), 0)
-        updated = apply.call_args.args[0]
-        validate_web_interface_settings(updated)
-        self.assertIsNone(updated.web_interfaces)
-        self.assertIsNone(updated.device_pairing_providers)
-        self.assertEqual(updated.effective_web_ports(), [])
-        steps = {name for name, _ in get_steps_for_system_type(updated)}
-        self.assertIn("Disabling managed T3 Code", steps)
-        self.assertNotIn("Installing T3 Code web interface", steps)
+        for profile in ("agent_vm_lite", "server_dev", "agent_code_vm"):
+            with self.subTest(profile=profile):
+                cached = SetupConfig.from_args(_setup_args(
+                    web_interfaces=["t3code"], web_interface_host="0.0.0.0",
+                    web_interface_sources=["192.168.1.42/32"], web_interface_port=7381,
+                    device_pairing_providers=["t3code"], device_pairing_port=7382,
+                ), profile)
+                validate_web_interface_settings(cached)
+                args = parser.parse_args(["patch", cached.host, cached.username, "--no-web-interface"])
+                with (
+                    patch("basaltwater.load_setup_command", return_value=cached),
+                    patch("basaltwater._execute_patch_config", return_value=0) as apply,
+                ):
+                    self.assertEqual(basaltwater.run_patch_command(args), 0)
+                updated = apply.call_args.args[0]
+                validate_web_interface_settings(updated)
+                self.assertIsNone(updated.web_interfaces)
+                self.assertIsNone(updated.web_interface_host)
+                self.assertIsNone(updated.web_interface_sources)
+                self.assertEqual(updated.web_interface_port, 3773)
+                self.assertIsNone(updated.device_pairing_providers)
+                self.assertEqual(updated.device_pairing_port, 3774)
+                steps = {name for name, _ in get_steps_for_system_type(updated)}
+                self.assertIn("Disabling managed T3 Code", steps)
+                self.assertNotIn("Installing T3 Code web interface", steps)
 
     def test_lite_vm_allows_explicit_web_additions(self) -> None:
         config = SetupConfig.from_args(

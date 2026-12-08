@@ -69,7 +69,7 @@ from lib.github_runner_registration import (
     ENDPOINT as RUNNER_REGISTRATION_ENDPOINT, MAX_REQUEST_BYTES as RUNNER_REQUEST_LIMIT,
     registration_error_message, submit_registration,
 )
-from lib.validation import validate_runner_registration_token
+from lib.validation import validate_network_ip, validate_runner_registration_token
 from common.service_tools.web_panel_host import (
     FILESYSTEM_STYLE, collect_filesystems, collect_pressure, render_filesystems,
 )
@@ -253,20 +253,24 @@ def _internal_web_landing_service(
     }
 
 
-def discover_basaltwater_web_services() -> list[dict[str, str]]:
+def discover_basaltwater_web_services(*, forwards_only: bool = False) -> list[dict[str, str]]:
     """Return live routes owned by the web panel service user."""
 
     utility = shutil.which("basaltwater-web")
     if not utility:
         return []
     services = _DiscoveredServices()
-    landing = _internal_web_landing_service(utility)
-    if landing:
-        services.append(landing)
-    for command, collection, name_field, label_prefix in (
+    collections = (
         ([utility, "forward", "list", "--json"], "forwards", "name", "HTTPS service"),
         ([utility, "site", "list", "--json"], "sites", "site", "Published site"),
-    ):
+    )
+    if forwards_only:
+        collections = collections[:1]
+    else:
+        landing = _internal_web_landing_service(utility)
+        if landing:
+            services.append(landing)
+    for command, collection, name_field, label_prefix in collections:
         payload = _run_json(command)
         records = payload.get(collection)
         if not isinstance(records, list):
@@ -292,8 +296,12 @@ def discover_basaltwater_web_services() -> list[dict[str, str]]:
                     if record.get("host_only") is True:
                         service["access_scope"] = "host"
                     host, port = record.get("target_host"), record.get("target_port")
-                    if host in ("127.0.0.1", "::1") and type(port) is int and 1 <= port <= 65535:
-                        authority = f"[{host}]" if host == "::1" else host
+                    try:
+                        address = ipaddress.ip_address(validate_network_ip(host)) if isinstance(host, str) else None
+                    except ValueError:
+                        address = None
+                    if address is not None and address.is_loopback and type(port) is int and 1 <= port <= 65535:
+                        authority = f"[{address}]" if address.version == 6 else str(address)
                         service["upstream"] = f"http://{authority}:{port}"
                         project, unit = record.get("project_name"), record.get("unit")
                         if isinstance(project, str) and project and isinstance(unit, str) and unit:
@@ -2004,6 +2012,23 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.FORBIDDEN, "Authenticated HTTPS panel proxy required\n", "text/plain")
         return valid
 
+    def _local_pairing_browser(self, route: dict[str, Any] | None) -> bool:
+        """Check the loopback address and client IP supplied by the admitted proxy."""
+        hosts = self.headers.get_all("Host") or []
+        addresses = self.headers.get_all("X-Real-IP") or []
+        if route is None or len(hosts) != 1 or len(addresses) != 1:
+            return False
+        host = hosts[0].lower().rstrip(".")
+        try:
+            if not ipaddress.ip_address(addresses[0]).is_loopback:
+                return False
+            # With a public certificate, the operator may resolve the gateway's name to loopback.
+            if host == "localhost" or host == urllib.parse.urlsplit(route["url"]).hostname:
+                return True
+            return ipaddress.ip_address(host.removeprefix("[").removesuffix("]")).is_loopback
+        except ValueError:
+            return False
+
     def _send_json(self, status: HTTPStatus, value: dict[str, object]) -> None:
         self._send(
             status,
@@ -2104,8 +2129,10 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             if parsed.query:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid pairing page\n", "text/plain")
             elif self._require_https_operator():
-                route = t3_panel.pairing_route(self.state)
-                self._send(HTTPStatus.OK, t3_panel.render_devices(self.state, _PAGE_STYLE, route), "text/html")
+                route = t3_panel.pairing_route(discover_basaltwater_web_services(forwards_only=True))
+                body = t3_panel.render_devices(self.state, _PAGE_STYLE, route,
+                                              local_browser=self._local_pairing_browser(route))
+                self._send(HTTPStatus.OK, body, "text/html")
             return
         if path == "/agent-tools":
             try:
@@ -2430,26 +2457,31 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if not pairing.consume_nonce(values["nonce"][0]):
             self._send(HTTPStatus.FORBIDDEN, "Pairing form expired. Return to T3 Code devices to try again.\n", "text/plain")
             return
-        try:
-            route = t3_panel.pairing_route(self.state)
-        except status_model.StatusBusy:
-            route = None
+        route = t3_panel.pairing_route(discover_basaltwater_web_services(forwards_only=True))
         if route is None:
             self._send(HTTPStatus.SERVICE_UNAVAILABLE, t3_panel.render_devices(self.state, _PAGE_STYLE, None), "text/html")
             return
+        device = values["device"][0]
+        local_browser = self._local_pairing_browser(route)
+        if route.get("access_scope") == "host" and (device != "browser" or not local_browser):
+            body = t3_panel.render_devices(self.state, _PAGE_STYLE, route, local_browser=local_browser,
+                                          error="This request needs a T3 HTTPS route that the device can reach.")
+            self._send(HTTPStatus.FORBIDDEN, body, "text/html")
+            return
         if not pairing.allow_request("panel"):
-            body = t3_panel.render_devices(self.state, _PAGE_STYLE, route, error="Too many pairing requests. Try again in a minute.")
+            body = t3_panel.render_devices(self.state, _PAGE_STYLE, route, local_browser=local_browser,
+                                          error="Too many pairing requests. Try again in a minute.")
             self._send(HTTPStatus.TOO_MANY_REQUESTS, body, "text/html", headers={"Retry-After": "60"})
             return
         try:
-            result = pairing.issue("t3code", route["url"])
+            result = pairing.issue("t3code", route["url"], upstream=route["upstream"])
         except (PairingError, ValueError, RecursionError):
-            body = t3_panel.render_devices(self.state, _PAGE_STYLE, route,
-                error="Could not create a pairing link. Check T3 service diagnostics and try again.")
+            body = t3_panel.render_devices(self.state, _PAGE_STYLE, route, local_browser=local_browser,
+                                          error="Could not create a pairing link. Check T3 service diagnostics and try again.")
             self._send(HTTPStatus.BAD_GATEWAY, body, "text/html")
             return
-        device = values["device"][0]
-        body = t3_panel.render_devices(self.state, _PAGE_STYLE, route, pairing=result, device=device)
+        body = t3_panel.render_devices(self.state, _PAGE_STYLE, route, local_browser=local_browser,
+                                      pairing=result, device=device)
         self._send(HTTPStatus.OK, body, "text/html")
 
     def _handle_runner_registration(self, query: str) -> None:

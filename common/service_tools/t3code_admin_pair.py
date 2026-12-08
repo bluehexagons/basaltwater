@@ -79,6 +79,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-dir", required=True)
     parser.add_argument("--server-url", required=True)
     parser.add_argument("--base-url", required=True)
+    parser.add_argument("--expected-upstream")
     parser.add_argument("--label", default="basaltwater remote environment")
     parser.add_argument("--json", action="store_true")
     return parser
@@ -297,6 +298,8 @@ def issue_administrative_pairing(
     server_url: str,
     base_url: str,
     label: str,
+    *,
+    expected_upstream: str | None = None,
 ) -> dict[str, object]:
     """Mint one administrative pairing link and revoke its bootstrap session."""
 
@@ -307,6 +310,16 @@ def issue_administrative_pairing(
     if os.path.islink(base_dir) or not os.path.isdir(base_dir):
         raise ValueError("T3 base directory must be a regular directory")
     local_url = _validated_url(server_url, "local T3 server URL", local_only=True)
+    if expected_upstream is not None:
+        upstream = _validated_url(expected_upstream, "gateway upstream", local_only=True)
+        configured, observed = (urllib.parse.urlsplit(url) for url in (local_url, upstream))
+        host_matches = configured.hostname == observed.hostname or (
+            configured.hostname == "localhost" and observed.hostname in {"127.0.0.1", "::1"}
+        )
+        if observed.hostname == "localhost" or observed.port != configured.port or not host_matches:
+            raise ValueError("The gateway upstream differs from the managed T3 listener")
+        # Match the gateway's address family when the configured bind is localhost.
+        local_url = upstream
     public_url = _validated_url(base_url, "public T3 base URL")
     pairing_label = _validated_label(label)
 
@@ -353,6 +366,7 @@ def main(argv: list[str] | None = None) -> int:
             args.server_url,
             args.base_url,
             args.label,
+            expected_upstream=args.expected_upstream,
         )
     except (OSError, RuntimeError, ValueError) as exc:
         if args.json:

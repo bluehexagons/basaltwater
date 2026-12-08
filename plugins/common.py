@@ -352,7 +352,7 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
 
     if "t3code" in (config.web_interfaces or []):
         steps.append(("Installing T3 Code web interface", install_t3code_web))
-    elif config.system_type == "agent_vm_lite" and config.disable_web_interface:
+    elif config.disable_web_interface:
         steps.append(("Disabling managed T3 Code", disable_t3code_web))
     elif config.disable_device_pairing:
         steps.append(("Removing managed device-pairing portal", remove_device_pairing))

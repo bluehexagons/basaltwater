@@ -9,9 +9,13 @@ managed T3 HTTPS route. `POST /actions/t3/pair` accepts `csrf`, a single-use
 `nonce`, and `device=browser` or `device=other` in a form up to 1 KiB. Both
 routes require the HTTPS Nginx proxy on the panel Unix socket and the
 configured Basic Auth user. Issuance is limited to five requests per minute
-per panel. The managed helper issues a native T3 link on the configured origin
+per panel. Host-only routes allow only the current browser through the HTTPS
+panel's loopback address. On submission, the panel re-reads the gateway route.
+The upstream must answer as T3 and match the listener configured in the managed
+pairing helper. The helper issues a native link on the managed HTTPS origin
 and revokes its temporary administrative session. The result is rendered in
-a no-store response, and its credential remains in the link fragment.
+a no-store response, and
+its credential stays in the link fragment.
 
 ## Git and credentials
 

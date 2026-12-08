@@ -270,14 +270,13 @@ class T3CodeWebTest(unittest.TestCase):
                     extend_agent_steps(config, steps)
                     functions = [function for _label, function in steps]
                     self.assertEqual(install_t3code_web in functions, not disable_web)
-                    self.assertEqual(
-                        functions.count(remove_device_pairing),
-                        int(disable_web and disable_pairing),
-                    )
+                    self.assertEqual(functions.count(disable_t3code_web), int(disable_web))
+                    self.assertNotIn(remove_device_pairing, functions)
 
     def test_pairing_opt_out_removes_existing_portal_without_installing_web(self) -> None:
         config = self._config(
-            disable_web_interface=True,
+            web_interfaces=[],
+            web_interface_sources=None,
             disable_device_pairing=True,
         )
         with tempfile.TemporaryDirectory() as home, ExitStack() as stack:

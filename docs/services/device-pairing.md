@@ -5,6 +5,9 @@ dashboard or under **Agents → T3 Code**. Sign in with the panel password.
 Choose **Pair this browser** to open and enroll the browser, or **Pair another
 device** to copy a one-time link into the T3 Code desktop or mobile app.
 The app or browser must be able to reach and trust the managed T3 HTTPS route.
+For a host-only route, use the panel at its loopback address on the host to
+enroll a local browser. For other devices, configure a trusted T3 access
+source or use [T3 Connect](#t3-connect-management).
 T3 issues and manages each resulting session. See [web panel setup](web-panel-setup.md#install-and-sign-in).
 
 For a low-memory host without the main panel, setup can install an optional
