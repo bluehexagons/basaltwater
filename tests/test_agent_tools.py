@@ -644,6 +644,7 @@ class TestAgentDoctor(unittest.TestCase):
             patch('lib.agent_cli._tool_path', return_value=None),
             patch('lib.agent_cli._run_check', side_effect=run_check),
             patch('lib.agent_cli._t3_endpoint_reachable', return_value=True),
+            patch('lib.agent_cli.read_t3_running_version', return_value=None),
             patch('lib.agent_cli._tool_version', return_value='t3 v0.0.35'),
         ):
             result = inspect_t3code(home, fix=True)
@@ -733,6 +734,7 @@ class TestAgentDoctor(unittest.TestCase):
                     return_value=True,
                 ) as repair,
                 patch('lib.agent_cli._t3_endpoint_reachable', return_value=True),
+                patch('lib.agent_cli.read_t3_running_version', return_value=None),
                 patch('lib.agent_cli._tool_version', return_value='t3 v0.0.35'),
             ):
                 result = inspect_t3code(home, fix=True)

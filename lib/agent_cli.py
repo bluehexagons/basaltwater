@@ -53,6 +53,7 @@ from lib.t3code_runtime import (
     inspect_t3_service_environment,
     is_t3_standalone_binary,
     is_t3_service_version,
+    read_t3_running_version,
     t3_native_probe_command,
     t3_service_environment_probe_command,
     t3_version_binary,
@@ -2205,6 +2206,19 @@ def _temporary_t3_npm_config() -> Iterator[str]:
             pass
 
 
+def _t3_local_probe_hosts(host: str) -> tuple[str, ...]:
+    if host.lower() == "localhost":
+        return ("127.0.0.1", "::1")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    try:
+        local_host = validate_network_ip(host, name="T3 Code bind address")
+    except ValueError:
+        return ()
+    # Match setup's wildcard mapping. Both HTTP helpers enforce literal loopback.
+    return ({"0.0.0.0": "127.0.0.1", "::": "::1"}.get(local_host, local_host),)
+
+
 def _t3_endpoint_reachable(
     port: int | None, *, host: str = "127.0.0.1", timeout: float = 5,
 ) -> bool:
@@ -2212,20 +2226,8 @@ def _t3_endpoint_reachable(
 
     if port is None:
         return False
-    try:
-        if host.lower() == "localhost":
-            local_hosts = ("127.0.0.1", "::1")
-        else:
-            if host.startswith("[") and host.endswith("]"):
-                host = host[1:-1]
-            local_host = validate_network_ip(host, name="T3 Code bind address")
-            # Match setup's wildcard mapping; open_loopback still rejects any
-            # specific non-loopback address and bypasses proxies and redirects.
-            local_hosts = ({"0.0.0.0": "127.0.0.1", "::": "::1"}.get(local_host, local_host),)
-    except ValueError:
-        return False
     deadline = time.monotonic() + timeout
-    for index, local_host in enumerate(local_hosts):
+    for index, local_host in enumerate(_t3_local_probe_hosts(host)):
         # Both localhost families share the caller's remaining probe budget.
         remaining = timeout if index == 0 else deadline - time.monotonic()
         if remaining <= 0:
@@ -2238,6 +2240,13 @@ def _t3_endpoint_reachable(
         except (OSError, urllib.error.URLError, TimeoutError, ValueError):
             pass
     return False
+
+
+def _t3_running_version(host: str, port: int) -> str | None:
+    for local_host in _t3_local_probe_hosts(host):
+        if version := read_t3_running_version(local_host, port):
+            return version
+    return None
 
 
 def _t3_service_enabled(environment: dict[str, str]) -> bool:
@@ -2549,6 +2558,14 @@ def inspect_t3code(
     healthy = all(checks.values())
     checks["git_identity"] = bool(git_name and git_email)
     warnings: list[str] = []
+    running_version = (
+        _t3_running_version(host, port)
+        if checks["service_active"] and endpoint and port is not None else None
+    )
+    version_root = t3_version_root(t3_binary) if t3_binary and running_version else None
+    selected_version = os.path.basename(version_root) if version_root else None
+    if is_t3_service_version(selected_version) and selected_version != running_version:
+        warnings.append(f"T3 Code is running {running_version} with {selected_version} selected on disk")
     if service_environment_error:
         warnings.append(service_environment_error)
     if startup_error:
@@ -2581,6 +2598,7 @@ def inspect_t3code(
         "version": _tool_version("t3", t3_binary)
         if checks["runtime"] and t3_binary
         else None,
+        "running_version": running_version,
         "git_identity": {
             "name": git_name or None,
             "email": git_email or None,
@@ -3331,6 +3349,8 @@ def run_agent_command(args: argparse.Namespace) -> int:
                     for check, healthy in result["checks"].items():
                         if not healthy and check in result.get("required_checks", result["checks"]):
                             print(f"      {check}: failed")
+                if running_version := result.get("running_version"):
+                    print(f"      running version: {running_version}")
                 for warning in result.get("warnings", []):
                     print(f"      warning: {warning}")
                 for fix in result.get("fixes", []):

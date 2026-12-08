@@ -8,6 +8,7 @@ import os
 import re
 from subprocess import CompletedProcess
 
+from lib.local_http import read_loopback_json
 from lib.validation import validate_filesystem_path
 
 
@@ -59,6 +60,20 @@ def is_t3_stable_service_version(value: object) -> bool:
     if not isinstance(value, str) or not is_t3_service_version(value):
         return False
     return "-" not in value and "+" not in value
+
+
+def read_t3_running_version(host: str, port: int) -> str | None:
+    """Return the server version from its bounded loopback descriptor."""
+    try:
+        descriptor = read_loopback_json(
+            host, port, "/.well-known/t3/environment", timeout=1, max_bytes=8192,
+        )
+    except ValueError:
+        return None
+    if not isinstance(descriptor, dict) or not isinstance(descriptor.get("environmentId"), str):
+        return None
+    version = descriptor.get("serverVersion")
+    return version if isinstance(version, str) and len(version) <= 80 and is_t3_service_version(version) else None
 
 
 def t3_version_binary(version_root: str) -> str | None:

@@ -100,7 +100,7 @@ class T3WorkspaceTest(unittest.TestCase):
             patch.object(t3, "_bounded_command", return_value=(
                 "Id=t3code.service\nLoadState=loaded\nActiveState=active\n", "",
             )) as systemctl,
-            patch.object(t3, "read_loopback_json", return_value={
+            patch("lib.t3code_runtime.read_loopback_json", return_value={
                 "environmentId": "fixture", "serverVersion": "0.1.14", "label": "private fixture",
             }) as probe,
             patch.object(self.state, "system_overview", return_value=Reading([], time.time())),
@@ -130,7 +130,7 @@ class T3WorkspaceTest(unittest.TestCase):
         cache = StatusCache()
         with patch.object(t3, "_bounded_command", return_value=(
             "Id=t3code.service\nLoadState=loaded\nActiveState=inactive\n", "",
-        )), patch.object(t3, "read_loopback_json") as probe:
+        )), patch("lib.t3code_runtime.read_loopback_json") as probe:
             for reading in (Reading(routes, now), Reading(routes[:1], now - 200), Reading(routes[:1], now, True)):
                 with self.subTest(reading=reading):
                     card = t3.render_dashboard(cache, reading)
@@ -141,7 +141,7 @@ class T3WorkspaceTest(unittest.TestCase):
         probe.assert_not_called()
 
     def test_version_probe_ignores_nonlocal_targets_and_invalid_versions(self) -> None:
-        with patch.object(t3, "read_loopback_json", return_value={
+        with patch("lib.t3code_runtime.read_loopback_json", return_value={
             "environmentId": "fixture", "serverVersion": "<script>",
         }) as probe:
             for upstream in ("http://example.test:3773", "http://127.0.0.1:3773/pair",

@@ -31,6 +31,7 @@ class T3ReadinessTests(unittest.TestCase):
                 'lib.agent_cli.' + name,
                 side_effect=AssertionError('Unexpected system or network call: ' + name),
             ))
+        self.running_version = self.enterContext(patch.object(agent_cli, 'read_t3_running_version', return_value=None))
 
     def test_host_inventory_counts_scratch_files_without_following_symlinks(self):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as outside:
@@ -476,6 +477,29 @@ class T3ReadinessTests(unittest.TestCase):
         inspect.assert_called_once_with(fix=False, wait_for_startup=False, check_connect=True)
         tools.assert_called_once_with([])
         self.assertIn('T3 Connect: unreachable (dns failed)', output.getvalue())
+
+    def test_running_version_uses_loopback_and_warns_about_a_staged_update(self):
+        self.running_version.side_effect = [None, '0.0.44']
+        result, record, commands = self.inspect(standalone=True, bind_host='localhost')
+        self.assertEqual([call.args for call in self.running_version.call_args_list], [
+            ('127.0.0.1', 3773), ('::1', 3773),
+        ])
+        self.assertEqual(result['running_version'], '0.0.44')
+        self.assertEqual(record['capabilities'][0]['running_version'], '0.0.44')
+        self.assertIn('T3 Code is running 0.0.44 with 0.0.45 selected on disk', result['warnings'])
+        self.assertTrue(result['healthy'])
+        self.assertFalse(any('restart' in command for command in commands))
+
+    def test_missing_descriptor_preserves_readiness_for_older_hosts(self):
+        result, record, _ = self.inspect(standalone=True)
+        self.assertTrue(result['healthy'])
+        self.assertIsNone(result['running_version'])
+        self.assertNotIn('running_version', record['capabilities'][0])
+
+    def test_unreachable_endpoint_skips_version_probe(self):
+        result, _, _ = self.inspect(endpoint=False)
+        self.assertIsNone(result['running_version'])
+        self.running_version.assert_not_called()
 
     def test_unstable_startup_fails_even_when_last_endpoint_probe_answered(self):
         with patch.object(agent_cli, '_wait_for_t3_startup', return_value=(True, True, 'startup deadline exceeded')):

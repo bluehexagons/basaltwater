@@ -11,8 +11,7 @@ from urllib.parse import urlsplit
 from common.service_tools.web_panel_diagnostics import _bounded_command
 from common.service_tools.web_panel_status import Reading, StatusBusy, StatusCache
 from common.service_tools.web_panel_templates import render_heading
-from lib.local_http import read_loopback_json
-from lib.t3code_runtime import is_t3_service_version
+from lib.t3code_runtime import read_t3_running_version
 from lib.validation import validate_network_ip, validate_no_control_characters
 from lib.validators import validate_host
 
@@ -70,13 +69,7 @@ def _running_version(upstream: str | None) -> str | None:
             or parsed.netloc != (f"[{host}]:{port}" if host == "::1" else f"{host}:{port}")
             or parsed.path or parsed.query or parsed.fragment):
         return None
-    descriptor = read_loopback_json(
-        host, port, "/.well-known/t3/environment", timeout=1, max_bytes=8192,
-    )
-    if not isinstance(descriptor, dict) or not isinstance(descriptor.get("environmentId"), str):
-        return None
-    version = descriptor.get("serverVersion")
-    return version if isinstance(version, str) and len(version) <= 80 and is_t3_service_version(version) else None
+    return read_t3_running_version(host, port)
 
 
 def _collect_health(upstream: str | None) -> tuple[str, str | None, str | None]:

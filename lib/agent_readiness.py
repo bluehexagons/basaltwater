@@ -12,6 +12,7 @@ from typing import Any, Optional
 from lib.atomic_io import write_json_atomic
 from lib.agent_containers import sanitize_container_storage
 from lib.agent_resources import sanitize_t3_resources, sanitize_workload_limits
+from lib.t3code_runtime import is_t3_service_version
 from lib.types import JSONDict
 from lib.validation import validate_filesystem_path
 
@@ -254,7 +255,7 @@ def _sanitize_capability(record: JSONDict) -> Optional[JSONDict]:
     if capability == "host":
         return _sanitize_host(record)
     if capability == "t3code":
-        return {
+        sanitized = {
             "capability": "t3code",
             "healthy": record.get("healthy") is True,
             "status": record.get("status"),
@@ -270,6 +271,10 @@ def _sanitize_capability(record: JSONDict) -> Optional[JSONDict]:
             if isinstance(record.get("fixes"), list)
             else [],
         }
+        running_version = record.get("running_version")
+        if isinstance(running_version, str) and len(running_version) <= 80 and is_t3_service_version(running_version):
+            sanitized["running_version"] = running_version
+        return sanitized
     if capability == "browser":
         launcher_features = _safe_mapping(record.get("launcher_features"))
         running_processes = _sanitize_browser_processes(

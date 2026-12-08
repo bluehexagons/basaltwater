@@ -171,6 +171,10 @@ loopback endpoint, GitHub CLI authentication, Git identity and credential
 helper, and managed agent skills. Its `--fix` mode can rebuild blocked native
 dependencies, configure the GitHub HTTPS helper after a successful login,
 enable the service at boot, and restart it when inactive.
+When the service returns a valid loopback descriptor, doctor reports the running
+server version alongside the executable version in JSON and in readiness records.
+A running version that differs from the runtime selected on disk appears as a
+warning, for example when an update is staged and a restart is pending.
 The normal check remains a quick snapshot. To wait for T3 Code startup after an
 update, opt in with:
 
