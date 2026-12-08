@@ -61,6 +61,8 @@ basaltw publish project ID [REPOSITORY] steamcmd APP_ID --depot DEPOT_ID --usern
 basaltw publish complete REPOSITORY ARTIFACT_SUBDIRECTORY INTERNAL_BUILD_ID [--record PATH]
 basaltw publish archive-complete DIRECTORY ZIP_FILENAME INTERNAL_BUILD_ID
 basaltw publish archive-transfer SOURCE_DIRECTORY DESTINATION_DIRECTORY [--group GROUP]
+basaltw publish build [--timeout SECONDS] EXPORT_DIRECTORY SMB_INBOX STREAM VERSION -- COMMAND [ARGS...]
+basaltw publish build-local [--record PATH] [--timeout SECONDS] REPOSITORY ARTIFACT_SUBDIRECTORY VERSION -- COMMAND [ARGS...]
 basaltw publish submit EXPORT_DIRECTORY SMB_INBOX STREAM VERSION
 basaltw publish prepare PROJECT_ID
 basaltw publish prepare PROJECT_ID --latest
@@ -90,8 +92,13 @@ returns the same handle with `issue: wait_timeout` while the worker continues.
 The `projects`, `jobs` and `runs` list commands return named arrays.
 
 `project` accepts `--build-root DIRECTORY` for an unpacked export or `--archive-root DIRECTORY`
-for shared ZIPs. For managed SMB handoff, add `submit` to the successful build
-recipe. The storage host configured with `--publishing-inbox` verifies each
+for shared ZIPs. For managed SMB handoff, use `build` to run the recipe in the
+current working directory, show its status in Publishing, and submit the export
+on success. For an already completed export, use `submit`. For local exports,
+`build-local` runs the recipe in the current working directory and writes status
+alongside the selected completion record. The recipe timeout defaults to 7,200
+seconds and accepts 1–86,400 seconds. Recipe output stays on the builder's
+stderr. The storage host configured with `--publishing-inbox` verifies each
 submitted ZIP and exposes it under `RELEASES/STREAM` for publishing preparation.
 For manually managed ZIPs, run `archive-complete` after finishing the versioned ZIP
 to write `publishing-archive.json`. Run `archive-transfer` on the storage host to

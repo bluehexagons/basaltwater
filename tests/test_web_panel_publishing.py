@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 from types import SimpleNamespace
 import unittest
 import urllib.parse
@@ -22,6 +23,7 @@ from common.service_tools import web_panel_publishing as view
 from common.service_tools.web_panel_features import PanelFeatures
 from lib.publishing_archive import complete_archive
 from lib.publishing_auth import PublishingAuth
+from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
 from lib.publishing_worker import work
@@ -72,6 +74,39 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('href="/publishing" aria-current="page"', page)
         self.assertIn('name="key" type="password" value=""', page)
         self.state.publishing_auth.begin.assert_not_called()
+
+    def test_build_status_is_proxy_only_and_renders_independent_observations(self):
+        project = self.publisher.save_project("ci", "", "butler", "owner/game:web",
+                                              github_repository="owner/game", github_asset="game.zip")
+        shared = self.publisher.save_project("shared", "", "butler", "owner/game:linux",
+                                              archive_root=str(self.home / "releases" / "game"))
+        now = time.time()
+        monitor = self.state.publishing_build_status
+        sources = [project_build_sources(item)[0] for item in (project, shared)]
+        observations = {
+            sources[0]: {"checked": now, "observed": now, "error": "",
+                         "data": {"runs": [{"name": "<Build>", "ref": "v2", "number": 42, "state": "in_progress",
+                                            "updated": now, "url": "https://github.com/owner/game/actions/runs/12"}]}},
+            sources[1]: {"checked": now, "observed": now, "error": "", "data": {"version": "v1",
+                         "job": {"state": "building", "job": "1" * 32, "version": "v2", "updated": now - 500}}},
+        }
+        with patch.object(monitor, "request") as refresh, patch.object(monitor, "readings", return_value=observations):
+            handler = self.handler(view.BUILD_STATUS_PATH)
+            handler.headers.replace_header("X-Basaltwater-User", "other")
+            handler.do_GET()
+            self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+            refresh.assert_not_called()
+            handler = self.handler(view.BUILD_STATUS_PATH)
+            handler.do_GET()
+        refresh.assert_called_once()
+        status, fragment, _ = handler._send.call_args.args
+        self.assertEqual(status, panel.HTTPStatus.OK)
+        self.assertIn("Build status stale", fragment)
+        self.assertIn("Latest received ZIP <code>v1</code>", fragment)
+        self.assertIn('href="https://github.com/owner/game/actions/runs/12"', fragment)
+        self.assertIn("&lt;Build&gt;", fragment)
+        self.assertIn(">Running<", fragment)
+        self.assertNotIn("Approve upload", fragment)
 
     def test_account_status_is_https_only_and_does_not_read_builds(self):
         session = {"provider": "butler", "state": "running", "id": "fixture-session", "challenge": "redirect",

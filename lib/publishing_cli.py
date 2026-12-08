@@ -66,6 +66,20 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("inbox", help="Mounted SMB publishing inbox")
     command.add_argument("stream", help="Build stream name, such as example-game-web")
     command.add_argument("version")
+    for local in (False, True):
+        command = commands.add_parser("build-local" if local else "build", help=(
+            "Run a recipe and register its finished local export" if local else
+            "Run a recipe and submit its finished export to SMB"))
+        command.add_argument("--timeout", type=int, default=7200, help="Recipe time limit in seconds (default 7200)")
+        if local:
+            command.add_argument("--record", default=".basaltwater/publishing-complete.json")
+            command.add_argument("repository")
+        command.add_argument("export", help="Directory the recipe will write (relative to REPOSITORY for build-local)")
+        if not local:
+            command.add_argument("inbox", help="Mounted SMB publishing inbox")
+            command.add_argument("stream")
+        command.add_argument("version")
+        command.add_argument("recipe", nargs=argparse.REMAINDER, metavar="COMMAND")
     command = commands.add_parser("inbox-receive", help="Process completed submissions on their storage host")
     command.add_argument("incoming")
     command.add_argument("releases")
@@ -170,6 +184,17 @@ def run_publishing_command(args: argparse.Namespace) -> int:
 
             stage = "submit"
             result = submit_export(args.export, args.inbox, args.stream, args.version)
+        elif name in {"build", "build-local"}:
+            from lib.publishing_build_recipe import build_and_complete, build_and_submit
+
+            stage = "build"
+            recipe = args.recipe
+            recipe = recipe[1:] if recipe[:1] == ["--"] else recipe
+            if name == "build-local":
+                result = build_and_complete(args.repository, args.export, args.version, recipe,
+                                            record=args.record, timeout=args.timeout)
+            else:
+                result = build_and_submit(args.export, args.inbox, args.stream, args.version, recipe, timeout=args.timeout)
         elif name == "inbox-receive":
             from lib.publishing_handoff import receive_inbox
 
@@ -282,6 +307,10 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             return write_result(from_report({**result, "stage": "authentication", "effect": "unknown"}, ok=False,
                                             issue="authentication_failed", error="The provider login did not succeed"))
         return write_result(success(**result))
+    except KeyboardInterrupt:
+        if name not in {"build", "build-local"}:
+            raise
+        return write_result(failure("build_cancelled", "The build was interrupted.", stage="build", effect="unknown"))
     except (OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError, http.client.HTTPException) as exc:
         # Never print provider exceptions, credentials, or imported text here.
         issue = "invalid_input" if isinstance(exc, (ValueError, TypeError)) and stage == "validate" else "publishing_failed"
@@ -301,4 +330,8 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             message = "Could not transfer the ZIP. Check both directories, local storage space and permissions on the storage host."
         elif name == "submit":
             message = "Could not submit the build. Check the completed export, SMB mount and available disk space."
+        elif name == "build":
+            message = "Could not finish the build or handoff. Check the recipe, timeout, export and SMB mount."
+        elif name == "build-local":
+            message = "Could not finish the build or completion record. Check the recipe, timeout and export."
         return write_result(failure(issue, message, **fields))

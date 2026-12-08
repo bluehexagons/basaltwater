@@ -31,6 +31,7 @@ MAX_METADATA_BYTES = 8 * 1024 ** 2
 API_HOST = "api.github.com"
 DOWNLOAD_HOSTS = {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 PUBLISHED_RELEASES = "/releases?per_page=30"
+WORKFLOW_RUN_LIMIT = 5
 
 
 class ReleaseImportError(ValueError):
@@ -160,6 +161,33 @@ def _metadata(path: str, token: str, *, timeout: int | None = None):
     if len(data) > MAX_METADATA_BYTES:
         raise ReleaseImportError("GitHub release metadata exceeds the size limit.")
     return parse_json(data)
+
+
+def recent_workflow_runs(home: Path, repository: str, *, private: bool) -> list[dict]:
+    repository = validate_github_runner_repository(repository)
+    token = _github_token(home) if private else ""
+    value = _metadata(f"/repos/{repository}/actions/runs?per_page={WORKFLOW_RUN_LIMIT}", token, timeout=8)
+    if not isinstance(value, dict) or not isinstance(value.get("workflow_runs"), list):
+        raise ReleaseImportError("GitHub returned invalid workflow run metadata.")
+    runs = []
+    for run in value["workflow_runs"][:WORKFLOW_RUN_LIMIT]:
+        if (not isinstance(run, dict) or type(run.get("id")) is not int or not 0 < run["id"] < 2**63
+                or type(run.get("run_number")) is not int or not 0 < run["run_number"] < 2**63):
+            continue
+        try:
+            instant = datetime.fromisoformat(run["updated_at"])
+            if instant.tzinfo is None or not 0 < (updated := instant.timestamp()) < 253402214400:
+                continue
+            name = safe_text(run["name"], limit=200)
+            ref = safe_text(run["head_branch"], limit=255) if run.get("head_branch") else ""
+            (name + ref).encode("utf-8")
+        except (KeyError, OSError, OverflowError, TypeError, ValueError):
+            continue
+        state = run.get("conclusion") if run.get("status") == "completed" else run.get("status")
+        runs.append({"name": name, "ref": ref, "number": run["run_number"], "updated": updated,
+                     "state": state if isinstance(state, str) else "unknown",
+                     "url": f"https://github.com/{repository}/actions/runs/{run['id']}"})
+    return runs
 
 
 def _published_release(repository: str, tag: str, prerelease: bool, metadata: Callable[[str], object]) -> tuple[str, list]:

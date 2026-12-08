@@ -13,6 +13,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, LargeZipFile, ZipFile, ZipInfo
 
@@ -22,6 +23,7 @@ from lib.publishing_archive import (
     _write_archive_record,
 )
 from lib.publishing_artifacts import checked_directory, scan
+from lib.publishing_build_reports import receive_reports, store_report, validate_report
 from lib.publishing_github import MAX_ARCHIVE_BYTES, MAX_METADATA_BYTES, ReleaseImportError
 from lib.publishing_handoff_config import STATE_DIR, inbox_paths
 from lib.publishing_store import identifier
@@ -51,7 +53,7 @@ def filesystem(fd: int) -> str:
     raise ReleaseImportError("The publishing storage mount is unavailable.")
 
 
-def submit_export(export: str, inbox: str, stream: str, version: str) -> dict:
+def submit_export(export: str, inbox: str, stream: str, version: str, *, build: dict | None = None) -> dict:
     """Finish a ZIP privately, then commit it to the SMB queue in one rename."""
     stream = identifier(stream)
     version = validate_release_tag(version)
@@ -105,7 +107,10 @@ def submit_export(export: str, inbox: str, stream: str, version: str) -> dict:
                             _read_archive(work_fd, archive, upload, expected=record)
                             upload.flush()
                             os.fsync(upload.fileno())
-                        write_json_atomic(path + "/stream.json", {"stream": stream})
+                        meta = {"stream": stream}
+                        if build:
+                            meta["build"] = build
+                        write_json_atomic(path + "/stream.json", meta)
                         _write_archive_record(request_fd, record)
                     os.rename(pending, job, src_dir_fd=inbox_fd, dst_dir_fd=inbox_fd)
                     os.fsync(inbox_fd)
@@ -143,6 +148,10 @@ def receive_inbox(incoming: str, releases: str, group: str, *, expected_mount: s
                 directory_fd_for_child(root_fd, source.name) as inbox_fd:
             if any(mount_id(fd) != disk for fd in (state_fd, release_fd, inbox_fd)):
                 raise ReleaseImportError("Publishing directories must be on the configured data disk.")
+            try:
+                receive_reports(inbox_fd, state_fd, destination, gid, disk)
+            except OSError:
+                print("Could not read publishing build reports. Continuing with submitted ZIPs.", file=sys.stderr)
             received = 0
             with os.scandir(state_fd) as entries:
                 for entry in entries:
@@ -160,15 +169,22 @@ def receive_inbox(incoming: str, releases: str, group: str, *, expected_mount: s
                     print(f"Could not claim {name}. Check the inbox permissions.", file=sys.stderr)
             claimed = _pending_requests(state_fd)
             for _, name in claimed:
+                report = None
                 try:
                     with directory_fd_for_child(state_fd, name) as request_fd:
                         if mount_id(request_fd) != disk:
                             raise ValueError("Submission directory is on a different filesystem")
                         meta = read_json_file("stream.json", max_bytes=512, dir_fd=request_fd)
-                        if not isinstance(meta, dict) or set(meta) != {"stream"}:
+                        if not isinstance(meta, dict) or set(meta) not in ({"stream"}, {"stream", "build"}):
                             raise ValueError("Invalid publishing submission")
                         stream = identifier(meta["stream"])
                         record = _load_archive_record(request_fd)
+                        if build := meta.get("build"):
+                            with suppress(ValueError, KeyError, TypeError):
+                                report = validate_report(
+                                    {"schema": 1, "stream": stream, "version": record["build_id"],
+                                     "job": build["job"], "started": build["started"], "state": "submitted",
+                                     "updated": max(time.time(), build["started"])}, incoming=True)
                         if record["archive"] != record["build_id"] + ".zip":
                             raise ValueError("Submission ZIP name must match its version")
                         if set(os.listdir(request_fd)) != {ARCHIVE_RECORD, "stream.json", record["archive"]}:
@@ -182,12 +198,20 @@ def receive_inbox(incoming: str, releases: str, group: str, *, expected_mount: s
                     if isinstance(exc, ValueError) or (isinstance(exc, OSError) and exc.errno in _BAD_REQUEST_ERRNOS):
                         os.rename(name, ".rejected-" + name, src_dir_fd=state_fd, dst_dir_fd=state_fd)
                         os.fsync(state_fd)
+                        if report:
+                            with suppress(OSError, ValueError, RuntimeError):
+                                store_report(report | {"state": "rejected", "updated": max(time.time(), report["started"])},
+                                             destination, gid, disk)
                         reason = str(exc) if isinstance(exc, ReleaseImportError) else "Check the completed request and version."
                         print(f"Rejected {name}. {reason}", file=sys.stderr)
                     else:
                         print(f"Could not receive {name}. Check storage; the receiver will retry.", file=sys.stderr)
                         break
                 else:
+                    if report:
+                        with suppress(OSError, ValueError, RuntimeError):
+                            store_report(report | {"state": "received", "updated": max(time.time(), report["started"])},
+                                         destination, gid, disk)
                     _remove_finished(state_fd, done)
                     received += 1
                     print(f"Received {name} for {stream} {record['build_id']}", file=sys.stderr)

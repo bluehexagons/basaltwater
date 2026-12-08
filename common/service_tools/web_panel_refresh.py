@@ -379,6 +379,21 @@ SCRIPT = r'''(() => {
   if (publishingWorkflow) watchPublishing(publishingWorkflow.dataset.publishingWorkflow, 5000,
     () => publishingWorkflow.dataset.active === 'true',
     fragment => applyPublishingWorkflow(publishingWorkflow, fragment), document.querySelector('[data-workflow-update-error]'));
+  const publishingBuildJobs = document.querySelector('[data-publishing-build-jobs]');
+  if (publishingBuildJobs) watchPublishing(publishingBuildJobs.dataset.publishingBuildJobs, 10000,
+    () => true, fragment => {
+      const next = fragment.querySelector('[data-build-job-list]');
+      const current = publishingBuildJobs.querySelector('[data-build-job-list]');
+      if (!next) throw Error('Build status is unavailable');
+      if (current.innerHTML === next.innerHTML) return;
+      const focused = document.activeElement;
+      if (current.contains(focused)) {
+        const target = Array.from(next.querySelectorAll('[data-build-run]')).find(link => link.href === focused.href);
+        if (!target) return;
+        current.replaceWith(next);
+        target.focus({preventScroll: true});
+      } else current.replaceWith(next);
+    }, publishingBuildJobs.querySelector('[data-build-job-error]'));
   const logTimes = document.querySelectorAll('time[data-local-time]');
   if (logTimes.length) {
     const formatTime = new Intl.DateTimeFormat(undefined, {

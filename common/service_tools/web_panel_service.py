@@ -90,16 +90,19 @@ from lib.agent_git_settings import AgentGitSettings
 from common.service_tools.web_panel_credentials import parse_credentials_query, render_credentials
 from common.service_tools.web_panel_publishing import (
     ACCOUNT_STATUS_PATH as PUBLISHING_ACCOUNT_STATUS_PATH,
+    BUILD_STATUS_PATH as PUBLISHING_BUILD_STATUS_PATH,
     FIELDS as PUBLISHING_FIELDS,
     IMPORT_PATH as PUBLISHING_IMPORT_PATH,
     WORKFLOW_STATUS_PATH as PUBLISHING_WORKFLOW_STATUS_PATH,
     publishing_action,
+    render_build_jobs,
     render_publishing,
     render_publishing_account_status,
 )
 from common.service_tools import web_panel_publishing_import as publishing_import
 from lib.publishing import Publishing
 from lib.publishing_auth import PublishingAuth
+from lib.publishing_build_status import PublishingBuildStatus
 from common.service_tools.web_panel_maintenance import (
     inbox_action, maintenance_action, render_inbox, render_maintenance,
 )
@@ -725,6 +728,7 @@ class WebPanelState:
         self.status = status_model.PanelStatus(self)
         self.publishing = Publishing(agent_home)
         self.publishing_auth = PublishingAuth(self.publishing)
+        self.publishing_build_status = PublishingBuildStatus(self.publishing.home)
         self.agent_tasks = AgentTasks(agent_home, background_tick=self.publishing_tick)
         self.git_settings = AgentGitSettings(self.agent_tasks.home, manifest.get("username", ""))
         self.admin = PanelAdmin(manifest)
@@ -1913,6 +1917,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             "/agents": "agents", "/agent-tools": "agent-tools", "/agent-inbox": "agent-inbox",
             "/maintenance-agent": "maintenance-agent", "/credentials": "credentials",
             "/publishing": "publishing", PUBLISHING_ACCOUNT_STATUS_PATH: "publishing", PUBLISHING_WORKFLOW_STATUS_PATH: "publishing",
+            PUBLISHING_BUILD_STATUS_PATH: "publishing",
             PUBLISHING_IMPORT_PATH: "publishing", publishing_import.ACTION: "publishing",
             "/admin": "admin", "/shares-data": "shares-data",
             "/actions/data/review": "shares-data", "/actions/data/submit": "shares-data",
@@ -2129,7 +2134,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 return
             self._send(HTTPStatus.OK, publishing_import.render_import(self.state, _PAGE_STYLE), "text/html")
             return
-        if path in {PUBLISHING_ACCOUNT_STATUS_PATH, PUBLISHING_WORKFLOW_STATUS_PATH}:
+        if path in {PUBLISHING_ACCOUNT_STATUS_PATH, PUBLISHING_WORKFLOW_STATUS_PATH, PUBLISHING_BUILD_STATUS_PATH}:
             account = path == PUBLISHING_ACCOUNT_STATUS_PATH
             https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
             if (self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]
@@ -2141,8 +2146,12 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 if not self.state.status.requests.acquire(blocking=False):
                     raise status_model.StatusBusy
                 try:
-                    body = (render_publishing_account_status(self.state) if account else
-                            render_publishing(self.state, _PAGE_STYLE, workflow_only=True, read_only=not https))
+                    if account:
+                        body = render_publishing_account_status(self.state)
+                    elif path == PUBLISHING_BUILD_STATUS_PATH:
+                        body = render_build_jobs(self.state)
+                    else:
+                        body = render_publishing(self.state, _PAGE_STYLE, workflow_only=True, read_only=not https)
                 except (OSError, RuntimeError, ValueError):
                     raise status_model.StatusBusy from None
                 finally:

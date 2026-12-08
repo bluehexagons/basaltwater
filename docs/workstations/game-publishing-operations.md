@@ -304,26 +304,31 @@ and approve again, or prepare the new version separately.
 
 #### Automatic handoff from a build VM
 
-Add `publish submit` to the end of the game's successful export in the
+Wrap the game's export recipe with `publish build` in the
 [two-VM](game-publishing.md#two-vms-with-an-ssd-and-hdd-each) or
 [three-VM](game-publishing.md#three-vms-with-shared-build-storage) setup.
 Use a distinct stream name for each game and platform. Pass the build's
 unique version from your recipe.
 
 ```bash
-basaltw publish submit exports/web /mnt/build-exports example-game-web v1.2.3
+basaltw publish build exports/web /mnt/build-exports example-game-web v1.2.3 -- ./scripts/export-web
 ```
 
-The command packages the export and commits a complete submission to the SMB
-inbox. The returned submission ID means the request reached the share. The
-storage service runs about every 30 seconds and verifies the ZIP before
-updating the selected stream's completion record. Configure that stream's
-directory in the panel. Use **Schedule build preparation** to have new builds
+The command packages a successful export and commits a complete submission to
+the SMB inbox. The returned submission ID means the request reached the share.
+The storage service runs about every 30 seconds, copies build reports to the
+readable stream directory, and verifies each ZIP before updating the
+completion record. Configure that stream's directory in the panel. **Build
+jobs** shows the latest reported recipe and latest received ZIP for each
+configured source. A build with no heartbeat for two minutes appears as stale.
+Use **Schedule build preparation** to have new builds
 show up for review automatically. Each poll prepares the latest received
 version. Storefront uploads still require approval.
 
-If submission fails before reaching the share, restore the SMB mount and rerun
-the recipe's submit step. Packaging uses temporary space alongside the export.
+If submission fails before reaching the share, restore the SMB mount and use
+`basaltw publish submit exports/web /mnt/build-exports example-game-web v1.2.3`
+to send an already completed export. Packaging uses temporary space alongside
+the export.
 Accepted submissions are removed from the inbox. A repeated version can
 reuse the same bytes, and a version collision requires a fresh version name.
 Keep retained ZIPs for approval and retries.
@@ -350,6 +355,8 @@ For three VMs, patch the Samba VM as the storage host and use the
 `smb_builds_read` group in place of `publisher` for read access.
 The publisher can keep using its current destination settings for older builds.
 Set **Shared ZIP directory** to the new stream directory when you switch to `submit`.
+Update the storage host's inbox runtime when using `publish build`. It accepts
+jobs from both `publish build` and `publish submit`.
 
 ### Import a completed local or builder export
 
@@ -581,6 +588,7 @@ detection cannot prove a binary or image contains no writing.
 | Item | Location or limit |
 | --- | --- |
 | Operational records, approval authority and dispatch ledger | `~/.local/share/basaltwater/publishing/state.sqlite3`; private owner-only directory/files |
+| Build jobs | The panel shows the latest recipe per configured local export or shared stream, and up to five recent GitHub runs per repository. GitHub checks run while the Publishing tab is open, with at least three minutes between checks of the same repository. |
 | Prepared builds | At most 100 records. Directory exports and default GitHub imports retain files in `~/.local/share/basaltwater/publishing/artifacts/`. A configured GitHub mount retains compressed archives. |
 | GitHub import staging | Up to 2 GiB for the compressed download, plus the unpacked build. Interrupted intake is shown in the panel and can be requested again. |
 | Mounted archive and shared ZIP staging | `~/.local/share/basaltwater/publishing/archive-work/`. Allow SSD space for the compressed and unpacked files during preparation and upload, plus Steam working files during upload. Preparation and upload can overlap. Workers reclaim interrupted staging when they next take its lease. |

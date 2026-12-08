@@ -8,15 +8,19 @@ from io import StringIO
 import os
 from pathlib import Path
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from common import publishing_handoff_steps as setup
 from lib.arg_parser import create_setup_argument_parser
+from lib.atomic_io import read_json_file, write_json_atomic
 from lib.config import SetupConfig
 from lib.publishing import Publishing
 from lib.publishing_archive import ARCHIVE_RECORD, load_archive
+from lib.publishing_build_recipe import build_and_complete, build_and_submit
+from lib.publishing_build_reports import REPORT
 from lib.publishing_handoff import STATE_DIR, receive_inbox, submit_export
 from plugins.post_setup import build_post_setup_steps
 
@@ -57,6 +61,71 @@ class PublishingHandoffTests(unittest.TestCase):
         artifact = publishing.prepare("linux")
         self.assertTrue(artifact["entries"][0]["executable"])
         self.assertEqual(publishing.status()["runs"], [])
+
+    def test_recipe_reports_success_and_waits_for_receiver_to_accept_bytes(self):
+        with patch("lib.publishing_build_recipe.filesystem", return_value="cifs"), \
+                patch("lib.publishing_handoff.filesystem", return_value="cifs"), \
+                patch("lib.publishing_build_recipe.run_streamed", return_value=0), redirect_stderr(StringIO()):
+            result = build_and_submit(str(self.export), str(self.inbox), "game-linux", "v1", ["./build"], timeout=60)
+        root = self.releases / "game-linux"
+        report = read_json_file(str(self.inbox / f"build-status-{result['build_job']}.json"))
+        self.assertEqual(report["state"], "submitted")
+        self.assertFalse((root / ARCHIVE_RECORD).exists())
+        self.assertEqual(self.receive(), 1)
+        self.assertEqual(read_json_file(str(root / REPORT))["state"], "received")
+        self.assertEqual(load_archive(str(root))[0], "v1")
+        self.assertEqual(list(self.inbox.iterdir()), [])
+
+        # A delayed builder write cannot replace the verified receiver outcome.
+        write_json_atomic(str(self.inbox / f"build-status-{report['job']}.json"), report)
+        self.assertEqual(self.receive(), 0)
+        self.assertEqual(read_json_file(str(root / REPORT))["state"], "received")
+
+    def test_failed_recipe_and_rejected_handoff_preserve_the_previous_completed_zip(self):
+        self.submit("v1")
+        self.assertEqual(self.receive(), 1)
+        with patch("lib.publishing_build_recipe.filesystem", return_value="cifs"), redirect_stderr(StringIO()), \
+                patch("lib.publishing_build_recipe.run_streamed", return_value=17):
+            with self.assertRaisesRegex(ValueError, "exited with status 17"):
+                build_and_submit(str(self.export), str(self.inbox), "game-linux", "v2", ["./build"], timeout=60)
+        self.assertEqual(self.receive(), 0)
+        root = self.releases / "game-linux"
+        self.assertEqual(read_json_file(str(root / REPORT))["state"], "failed")
+        self.assertEqual(load_archive(str(root))[0], "v1")
+        with patch("lib.publishing_build_recipe.filesystem", return_value="cifs"), \
+                patch("lib.publishing_handoff.filesystem", return_value="cifs"), \
+                patch("lib.publishing_build_recipe.run_streamed", return_value=0), redirect_stderr(StringIO()):
+            result = build_and_submit(str(self.export), str(self.inbox), "game-linux", "v3", ["./build"], timeout=60)
+            (self.inbox / result["submission"] / "v3.zip").write_bytes(b"bad archive")
+            self.assertEqual(self.receive(), 0)
+        self.assertEqual(read_json_file(str(root / REPORT))["state"], "rejected")
+        self.assertEqual(load_archive(str(root))[0], "v1")
+
+    def test_advisory_reports_cannot_forge_receipt_or_displace_newer_build(self):
+        stamp = time.time()
+        current = {"schema": 1, "job": "1" * 32, "stream": "game-linux", "version": "v2",
+                   "state": "building", "started": stamp, "updated": stamp}
+        for report in (current, {**current, "job": "2" * 32, "started": stamp - 1, "version": "v1"},
+                       {**current, "job": "3" * 32, "state": "received"},
+                       {**current, "job": "4" * 32, "stream": "../unsafe"}):
+            write_json_atomic(str(self.inbox / f"build-status-{report['job']}.json"), report)
+        self.assertEqual(self.receive(), 0)
+        root = self.releases / "game-linux"
+        self.assertEqual(read_json_file(str(root / REPORT)), current)
+        self.assertFalse((root / ARCHIVE_RECORD).exists())
+
+    def test_local_recipe_records_only_successful_exports(self):
+        record = ".basaltwater/publishing-complete.json"
+        with redirect_stderr(StringIO()), patch("lib.publishing_build_recipe.run_streamed", return_value=0):
+            result = build_and_complete(str(self.root), "export", "v1", ["./build"], record=record, timeout=60)
+        path = self.root / (record + ".build-status.json")
+        report = read_json_file(str(path))
+        self.assertEqual((report["state"], report["job"]), ("completed", result["build_job"]))
+        with redirect_stderr(StringIO()), patch("lib.publishing_build_recipe.run_streamed", return_value=2):
+            with self.assertRaisesRegex(ValueError, "exited with status 2"):
+                build_and_complete(str(self.root), "export", "v2", ["./build"], record=record, timeout=60)
+        self.assertEqual(read_json_file(str(path))["state"], "failed")
+        self.assertEqual(read_json_file(str(self.root / record))["build_id"], "v1")
 
     def test_schedule_waits_for_first_handoff_and_prepares_it_automatically(self):
         home = self.root / "publisher"

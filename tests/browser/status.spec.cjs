@@ -15,14 +15,16 @@ function publishingFragment(caseName, posted) {
   return execFileSync(process.env.BASALTW_BROWSER_PYTHON, ['-c', `
 from pathlib import Path
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 from common.service_tools.web_panel_features import PanelFeatures
-from common.service_tools.web_panel_publishing import render_publishing, render_publishing_account_status
+from common.service_tools.web_panel_publishing import render_build_jobs, render_publishing, render_publishing_account_status
 from common.service_tools import web_panel_publishing_import as importer
 from common.service_tools.web_panel_service import _PAGE_STYLE
 from lib.publishing import Publishing
 from lib.publishing_auth import login_view
+from lib.publishing_build_status import project_build_sources
 from lib.publishing_preparation import queue_preparation
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qsl
@@ -31,6 +33,7 @@ mode = sys.argv[1]
 with TemporaryDirectory() as directory:
     publisher = Publishing(directory)
     state = SimpleNamespace(publishing=publisher, csrf_token="fixture",
+        publishing_build_status=SimpleNamespace(readings=lambda: {}, request=lambda sources: None),
         credential_transport_available=lambda: True, navigation=lambda _: [],
         features=lambda: PanelFeatures(tools=frozenset({"butler", "steamcmd"})))
     providers = [{"provider": service, "installed": True,
@@ -48,6 +51,19 @@ with TemporaryDirectory() as directory:
                  patch.object(importer, "release_choices", return_value=("v1.2.3", ["snake-web.zip", "snake-linux.tar.gz"])):
                 content, _ = importer.import_action(state, posted) if posted else (None, "")
             print(importer.render_import(state, _PAGE_STYLE, content))
+        elif mode.startswith("build-jobs"):
+            project = publisher.save_project("example", "", "butler", "example/game:web",
+                                             github_repository="example/game")
+            source = project_build_sources(project)[0]
+            now = time.time()
+            state.publishing_auth = SimpleNamespace(views=lambda: [])
+            if mode != "build-jobs-start":
+                state.publishing_build_status.readings = lambda: {source: {
+                    "checked": now, "observed": now, "error": "", "data": {"runs": [{
+                        "name": "Release build", "ref": "v2", "number": 42, "updated": now,
+                        "state": "in_progress" if mode == "build-jobs-running" else "success",
+                        "url": "https://github.com/example/game/actions/runs/42"}]}}}
+            print(render_publishing(state, _PAGE_STYLE) if mode == "build-jobs-start" else render_build_jobs(state))
         elif mode.startswith("workflow"):
             export = Path(directory) / "export"
             export.mkdir()
@@ -206,6 +222,25 @@ test.describe('publishing live updates', () => {
     await expect(evidence).toHaveValue('Unsubmitted evidence');
     await expect(evidence).toBeFocused();
     expect(page.url()).toBe(url + '#build-preparations');
+  });
+
+  test('publishing build jobs refresh without reloading the narrow panel', async ({page}) => {
+    const url = origin + '/publishing';
+    await page.setViewportSize({width: 360, height: 800});
+    let mode = 'build-jobs-running';
+    const statuses = Object.fromEntries(['build-jobs-running', 'build-jobs-passed'].map(key => [key, publishingFragment(key)]));
+    await page.route(url + '/build-status', route => route.fulfill({contentType: 'text/html', body: statuses[mode]}));
+    await openPublishing(page, 'build-jobs-start', '#build-jobs');
+    const jobs = page.locator('#build-jobs');
+    await expect(jobs.getByText('Running', {exact: true})).toBeVisible();
+    const run = jobs.getByRole('link', {name: /Release build/});
+    await expect(run).toHaveAttribute('href', 'https://github.com/example/game/actions/runs/42');
+    expect(await jobs.evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
+    await run.focus();
+    mode = 'build-jobs-passed';
+    await expect(jobs.getByText('Passed', {exact: true})).toBeVisible({timeout: 15000});
+    await expect(run).toBeFocused();
+    expect(page.url()).toBe(url + '#build-jobs');
   });
 });
 

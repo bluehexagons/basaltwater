@@ -173,17 +173,18 @@ As `builder`, clone your game into `/srv/build-data/work` and run its export.
 
 #### Connect the build recipe to Publishing
 
-Add this as the final step of the builder's successful export, substituting
-the export directory, a name for this game's build stream, and the build
-version. Basaltwater packages and delivers it over the builder's existing SMB
-mount. The publisher's inbox service verifies and files it automatically.
+Wrap the builder's export command from the project checkout. Substitute the
+export directory, stream name, build version, and recipe command. Basaltwater
+reports progress, then packages and delivers a successful export over SMB.
+The inbox service verifies and files it automatically.
 
 ```bash
-basaltw publish submit exports/web /mnt/build-exports example-game-web v1.2.3
+basaltw publish build exports/web /mnt/build-exports example-game-web v1.2.3 -- ./scripts/export-web
 ```
 
 In the panel, set **Shared ZIP directory** to
-`/srv/release-data/builds/example-game-web`. Choose **Schedule build preparation**
+`/srv/release-data/builds/example-game-web`. Follow the build under
+**Build jobs**. Choose **Schedule build preparation**
 once for automatic intake, or choose **Prepare latest shared ZIP** after the
 inbox service has filed the build. Review and approve the upload in the panel.
 Keep the versioned ZIP for approval and retries. Allow space on the publisher
@@ -289,8 +290,8 @@ Setup clones the game into `~/repos/example-game` for `builder`. For a private
 repository, save a builder-specific [GitHub credential](../agents/git-access.md#github)
 and add `--gh --git-auth-credential NAME`. As `builder`, run `git fetch origin
 --tags` in the checkout when preparing a new release, then build the intended
-tag or commit. Use the game's normal build recipe and add `basaltw publish
-submit` as its final step. The storage VM files completed submissions into
+tag or commit. Wrap the game's recipe with [`basaltw publish build`](#connect-the-build-recipe-to-publishing).
+The storage VM files completed submissions into
 the publisher's read-only share.
 Set **Shared ZIP directory** to `/mnt/publishing-inbox/example-game-web` in the
 panel, then schedule automatic preparation or choose **Prepare latest shared ZIP**.
@@ -354,7 +355,9 @@ basaltw publish complete ~/repos/example-game exports/web v1.2.3
 
 Set the panel directory to `/home/agent/repos/example-game` for this example
 and choose **Prepare completed build**. Basaltwater keeps a private copy of
-the files it prepared.
+the files it prepared. To see progress while a local recipe runs, use
+`basaltw publish build-local . exports/web v1.2.3 -- ./scripts/export-web`
+from the project checkout.
 
 ### Import a shared build ZIP
 
@@ -374,8 +377,9 @@ versioned ZIPs on the share for later approval and retries. See the
    For A Simple Snake Game, use the `web` channel, the GitHub repository
    `bluehexagons/snake2d`, and the `snake-web.zip` release archive. You can
    enter the planned filename if the first release is still being built.
-2. Create the tag or start the release workflow in GitHub as usual. Wait for
-   GitHub Actions to attach the ZIP or tarball to the published release. Use
+2. Create the tag or start the release workflow in GitHub as usual. **Build jobs**
+   shows recent runs and links to their GitHub logs. Check that the workflow
+   attached the ZIP or tarball to the published release. Use
    **Import latest GitHub release** for the stable track, or enable **Track
    prereleases** to follow that track. **Import a specific tag** lets you select
    any published tag and optionally override the archive filename.
@@ -385,7 +389,9 @@ versioned ZIPs on the share for later approval and retries. See the
 
 For private repositories, install `--gh`, save GitHub access under **Git &
 credentials** or during setup, and enable **Use the VM’s GitHub login for this
-repository**. For versioned filenames and archives with an outer directory,
+repository**. A fine-grained token needs Actions read access to show runs in the
+panel and Contents read access for release imports. For versioned filenames
+and archives with an outer directory,
 see the [GitHub import requirements](game-publishing-operations.md#import-a-github-release).
 
 <a id="unattended-uploads-and-promotion"></a>

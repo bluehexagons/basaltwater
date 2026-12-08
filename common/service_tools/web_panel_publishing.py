@@ -5,9 +5,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import html
 import os
+from pathlib import Path
+import time
 
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import editor_link
+from lib.publishing_build_reports import ACTIVE, STALE_AFTER
+from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import allow_retry_from_panel, failed_check, queue_check, status_build_id
 
 
@@ -16,6 +20,7 @@ _IN_PROGRESS = {"queued", "running"}
 _PROVIDERS = {"butler": "itch.io", "steamcmd": "Steam"}
 ACCOUNT_STATUS_PATH = "/publishing/account-status"
 WORKFLOW_STATUS_PATH = "/publishing/workflow-status"
+BUILD_STATUS_PATH = "/publishing/build-status"
 IMPORT_PATH = "/publishing/import"
 _RUN_STATES = {"queued": "Queued", "running": "In progress", "unknown": "Needs reconciliation",
                "uploaded-unverified": "Upload receipt missing", "uploaded": "Upload recorded",
@@ -102,6 +107,79 @@ def _record_start(fragment: str, summary: str) -> str:
 
 def _fact(label: str, value: str) -> str:
     return f'<div><dt>{_escape(label)}</dt><dd>{value}</dd></div>'
+
+
+_BUILD_JOB_STATES = {
+    "building": ("Building", "active"), "packaging": ("Packaging and sending", "active"),
+    "submitted": ("Sent to inbox", "success"), "failed": ("Build or handoff failed", "error"),
+    "cancelled": ("Cancelled", "neutral"), "received": ("ZIP received", "success"),
+    "rejected": ("Handoff rejected", "error"),
+    "recording": ("Recording export", "active"), "completed": ("Export completed", "success"),
+}
+_GITHUB_JOB_STATES = {
+    "requested": ("Queued", "active"), "queued": ("Queued", "active"),
+    "pending": ("Queued", "active"), "waiting": ("Waiting", "active"),
+    "in_progress": ("Running", "active"), "success": ("Passed", "success"),
+    "failure": ("Failed", "error"), "timed_out": ("Timed out", "error"),
+    "cancelled": ("Cancelled", "neutral"), "neutral": ("Neutral", "neutral"),
+    "skipped": ("Skipped", "neutral"), "action_required": ("Action required", "attention"),
+    "stale": ("Stale", "attention"), "startup_failure": ("Could not start", "error"),
+}
+
+
+def render_build_jobs(state, projects: list[dict] | None = None) -> str:
+    refresh = projects is None
+    if refresh:
+        with state.publishing.store.transaction() as db:
+            projects = state.publishing.store.records(db, "projects")[:200]
+    sources = {}
+    for project in projects:
+        for source in project_build_sources(project):
+            sources.setdefault(source, []).append(project.get("title") or project["id"])
+    if refresh:
+        state.publishing_build_status.request(sources)
+    readings = state.publishing_build_status.readings()
+    content = '<div data-build-job-list>'
+    if not sources:
+        content += '<p class="empty">Add a <a href="#projects">project with a build source</a> to see its status.</p>'
+    for source, names in sources.items():
+        reading = readings.get(source, {})
+        data = reading.get("data", {})
+        title = {"github": "GitHub Actions · " + source.location, "archive": "Shared ZIPs · " + Path(source.location).name,
+                 "local": "Completed export"}[source.kind]
+        content += '<article class="publishing-card"><h3>' + _escape(title) + '</h3><p>' + _escape(", ".join(dict.fromkeys(names))) + '</p>'
+        if not reading:
+            content += '<p class="empty">Waiting for the first check.</p>'
+        elif reading["error"]:
+            content += '<p class="publishing-error">' + _escape(reading["error"]) + '</p>'
+        if source.kind == "github":
+            runs = data.get("runs", [])
+            if runs:
+                content += '<ul class="publishing-preparations">'
+                for run in runs:
+                    label, tone = _GITHUB_JOB_STATES.get(run["state"], ("Unknown", "neutral"))
+                    context = f"Run #{run['number']}" + (" · " + run["ref"] if run["ref"] else "")
+                    content += (f'<li><a href="{_escape(run["url"])}" data-build-run>'
+                                + _record(run["name"], context, label, tone, timestamp=run["updated"]) + '</a></li>')
+                content += '</ul>'
+            elif reading.get("observed"):
+                content += '<p class="empty">No recent workflow runs.</p>'
+        elif reading.get("observed"):
+            report = data.get("job")
+            if report:
+                label, tone = _BUILD_JOB_STATES[report["state"]]
+                if report["state"] in ACTIVE and time.time() - report["updated"] > STALE_AFTER:
+                    label, tone = "Build status stale", "attention"
+                content += '<div class="publishing-summary">' + _record(
+                    report["version"], "Builder job " + report["job"][:12], label, tone, timestamp=report["updated"]) + '</div>'
+            version = data.get("version")
+            label = "Latest received ZIP" if source.kind == "archive" else "Latest completed export"
+            content += '<p>' + label + (' <code>' + _escape(version) + '</code>' if version else ' · None recorded') + '</p>'
+        if reading.get("checked"):
+            checked = reading["observed"] if reading["error"] and reading["observed"] else reading["checked"]
+            content += '<p class="muted">' + ("Last successful check " if reading["error"] and reading["observed"] else "Checked ") + _time(checked) + '</p>'
+        content += '</article>'
+    return content + '</div>'
 
 
 def _run_tone(run: dict) -> str:
@@ -376,7 +454,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     intro = ""
     if not workflow_only:
         intro = content + ('<nav class="publishing-nav" aria-label="Publishing sections">'
-                           '<a href="#builds">Builds</a><a href="#history">History</a>' + releases_link +
+                           '<a href="#build-jobs">Build jobs</a><a href="#builds">Prepared builds</a><a href="#history">History</a>' + releases_link +
                            '<a href="#projects">Projects</a><a href="#accounts">Accounts</a>'
                            '<a href="#jobs">Schedules</a><a href="#writing">Writing &amp; translations</a></nav>')
     attention = [run for run in snapshot["runs"] if run["state"] in _RECONCILE]
@@ -400,6 +478,13 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     if not workflow_only and (active or pending_preparations):
         intro += ('<p class="publishing-error" data-workflow-update-error role="status"></p>'
                   '<span class="panel-announcement" data-workflow-announcement role="status"></span>')
+    if not workflow_only:
+        watch = f' data-publishing-build-jobs="{BUILD_STATUS_PATH}"' if any(
+            project_build_sources(item) for item in snapshot["projects"]) else ""
+        intro += ('<section id="build-jobs" class="publishing-section"' + watch +
+                  '><h2>Build jobs</h2><p>Follow builder and GitHub jobs here. Import or prepare a completed build to review it for upload.</p>'
+                  '<p class="publishing-error" data-build-job-error role="status"></p>'
+                  + render_build_jobs(state, snapshot["projects"]) + '</section>')
     projects = {item["id"]: item for item in snapshot["projects"]}
     providers = [service for service in _PROVIDERS if service in features.tools]
     unresolved_uploads = {(run["project_config"]["provider"], run["project_config"]["target"]): run["id"]
@@ -946,6 +1031,10 @@ _STYLE = '''
 }
 .publishing-preparations li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .publishing-preparations p { margin: 4px 0; }
+[data-build-job-list] { display: grid; gap: 12px; }
+[data-build-job-list] article { min-width: 0; overflow-wrap: anywhere; }
+[data-build-job-list] .publishing-preparations a { display: flex; justify-content: space-between; gap: 12px; }
+[data-build-job-list] .publishing-preparations a:focus-visible { outline-offset: 4px; }
 .publishing-record-card { padding: 0; }
 .publishing-summary {
   width: 100%; display: grid; grid-template-columns: 12px minmax(0, 1fr) minmax(0, 42%);
