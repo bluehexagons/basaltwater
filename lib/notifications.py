@@ -697,7 +697,7 @@ def normalize_notification_strict_https(value: object, ca_file: object = None) -
     """Return whether HTTPS notification webhooks must verify certificates."""
 
     if value is None:
-        return True
+        return ca_file not in (None, "")
     if not isinstance(value, bool):
         raise ValueError("Strict notification HTTPS setting must be boolean")
     if not value and ca_file not in (None, ""):

@@ -26,21 +26,19 @@ commands replace webhook URLs with `https://REPLACE_WITH_WEBHOOK_URL`; insert
 the real target before replaying a command. The saved target remains available
 to scheduled notification jobs.
 
-HTTPS webhook delivery verifies the certificate chain and hostname by default.
-Existing senders that relied on the former default now require a trusted
-certificate. For a private CA, install its verified public certificate in the
-sender's trust store or pass
-`--notification-ca-file /etc/basaltwater/receiver-ca.pem` to add a sender-local
-CA bundle. Use `--notification-strict-https` to re-enable verification after
-an explicit opt-out.
+HTTPS webhook delivery accepts self-signed certificates by default. This mode
+uses TLS with certificate and hostname verification disabled. Use
+`--notification-strict-https` to require both checks. For a private CA, install
+its verified public certificate in the sender's trust store and enable strict
+checking, or pass `--notification-ca-file /etc/basaltwater/receiver-ca.pem`
+to enable verification with an additional sender-local CA bundle.
 Keep the file and its directory under the control of the account that manages
 sender trust. The bundle adds trust for notification webhooks alongside the
 system CAs. Use `--notification-ca-file ''` to clear the saved bundle path.
 
-An explicitly saved opt-out remains in effect. Use
-`--notification-allow-unverified-https` (or `--no-notification-strict-https`)
+Use `--notification-allow-unverified-https` (or `--no-notification-strict-https`)
 to override a saved strict setting. Clear any saved CA bundle in the same
-command. The policy applies to setup and scheduled notifications. Tokenless
+command. Saved TLS settings apply to setup and scheduled notifications. Tokenless
 HTTP targets remain available on trusted networks. The setup summary labels
 HTTP webhooks as unencrypted and shows the certificate verification policy
 next to each HTTPS webhook.
@@ -55,7 +53,7 @@ Include targets in your initial selection:
 ```fish
 basaltw setup agent_cachyos localhost --node --python --git-lfs --codex \
   --notify webhook 'https://hooks.example.net/infra' \
-  --notification-level normal --notification-strict-https
+  --notification-level normal
 ```
 
 The JSON payload, bearer-token URL fragment, retries, and delivery levels below

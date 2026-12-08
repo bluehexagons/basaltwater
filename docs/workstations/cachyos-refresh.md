@@ -66,9 +66,9 @@ selection, first upgrade the installed CLI so it recognizes these new flags:
 ```fish
 basaltw upgrade
 basaltw refresh --notify webhook 'https://hooks.example.net/infra' \
-  --notification-level normal --notification-strict-https --dry-run
+  --notification-level normal --dry-run
 basaltw refresh --notify webhook 'https://hooks.example.net/infra' \
-  --notification-level normal --notification-strict-https
+  --notification-level normal
 ```
 
 Replace the example URL with your receiver's full link. Webhooks send setup
@@ -82,10 +82,11 @@ Repeatable `--notify` adds targets without exact duplicates. Omitted options
 preserve saved targets, level, and HTTPS policy. Use
 `basaltw refresh --notification-level off` to pause delivery; restore `normal`
 to receive completion/failure results again. `warning` or `error` keeps only
-failures. HTTPS verifies the receiver's certificate and hostname by default.
-Use `--notification-ca-file PATH` to trust an additional CA, or
-`--notification-strict-https` to re-enable verification after an explicit opt-out.
+failures. HTTPS accepts self-signed certificates by default. Use
+`--notification-strict-https` to verify the certificate and hostname, or
+`--notification-ca-file PATH` to enable verification with an additional CA.
 Use `--notification-allow-unverified-https` to override a saved strict setting.
+Use `--notification-ca-file ''` in the same command to clear a saved CA bundle.
 To replace or remove targets, run a full explicit `setup` with the desired
 software/access selection and new targets, or omit `--notify` to remove them.
 

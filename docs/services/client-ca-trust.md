@@ -168,10 +168,10 @@ error. Fully restart the client after installation. Obtain first-enrollment
 instructions and the expected hash through a trusted channel; do not trust
 a script or checksum from a page opened past a certificate warning.
 
-Webhook delivery verifies the certificate chain and hostname by default.
-For a private CA, independently verify its fingerprint and install the CA in
-the sender's trust store, or pass its absolute PEM path with
-`--notification-ca-file` to add it for webhook delivery. [Notification delivery](notifications.md)
+With `--notification-strict-https`, webhook delivery verifies the certificate
+chain and hostname. For a private CA, independently verify its fingerprint and
+install the CA in the sender's trust store. Passing its absolute PEM path with
+`--notification-ca-file` enables verification and adds trust for webhook delivery. [Notification delivery](notifications.md)
 
 Compare the downloaded file with the `SHA-256` value printed on the VM. On
 Linux:

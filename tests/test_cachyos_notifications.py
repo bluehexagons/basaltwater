@@ -173,7 +173,11 @@ class CachyOSNotificationTests(unittest.TestCase):
             self.assertNotIn(private, receipt + reason)
 
     def test_saved_workstation_selection_preserves_default_and_explicit_tls_policy(self):
-        for flags, strict in (((), True), (("--notification-allow-unverified-https",), False)):
+        for flags, strict in (
+            ((), False),
+            (("--notification-strict-https",), True),
+            (("--notification-allow-unverified-https",), False),
+        ):
             with self.subTest(flags=flags):
                 config = self.webhook_config(*flags)
                 refresh.save_successful_setup(config)

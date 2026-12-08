@@ -65,8 +65,9 @@ Claude, or OpenCode. Python
 is also installed when needed for native Node module builds. Existing
 version-manager runtimes are retained when their commands are on PATH.
 Readiness runs version checks for all selected language commands: Node, npm,
-and pnpm for `--node`, and Python and uv for `--python`. A missing or broken
-companion tool makes setup incomplete even if the main runtime works.
+and pnpm for `--node`, and Python and uv for `--python`. A missing command
+stops the readiness check. A failed version check for an installed command
+appears in the setup warnings.
 On CachyOS, `--av-tools` includes FFmpeg, ImageMagick, and ExifTool;
 `--gl-tools` includes Mesa/Vulkan diagnostics and apitrace.
 
@@ -78,7 +79,7 @@ or failure result. For example, after installing the launcher:
 ```fish
 basaltw setup agent_cachyos localhost --t3code-desktop --node --python --git-lfs --codex \
   --notify webhook 'https://hooks.example.net/infra' \
-  --notification-level normal --notification-strict-https
+  --notification-level normal
 ```
 
 CachyOS supports only `webhook` targets; `mailbox` is rejected before setup
@@ -95,9 +96,10 @@ event. Validated setup preflight or step failures send the failing phase and
 exception type; inspect local output for details. Delivery failure prints a
 warning and preserves the setup outcome.
 
-HTTPS verifies receiver certificates and hostnames by default. For a private
-CA, add trust on the workstation or supply a sender-local PEM path with
-`--notification-ca-file`. Notifications need outbound access
+HTTPS accepts self-signed certificates by default. Use
+`--notification-strict-https` to verify receiver certificates and hostnames.
+`--notification-ca-file` enables verification with an additional sender-local
+PEM bundle. Notifications need outbound access
 only; no listener, mail transport, or notification timer is installed. The
 CachyOS integration sends setup results, including those from refresh; it does
 not install the Debian maintenance/security notification jobs or monitor Sunshine.
