@@ -146,10 +146,10 @@ their working directory; unit syntax validation alone does not prove that path e
 T3 Connect is the cloud access option. It is separate from direct LAN pairing:
 the setup installs the T3 CLI and service, while you authorize the workstation
 with your T3 account once from the desktop session. Keep the default loopback
-bind when using T3 Connect; the managed relay expects the server's loopback
-origin. Use `connect link` instead of `connect`: the latter may offer to install
-a second upstream `t3code.service`, while Basaltwater already owns this unit.
-Run:
+bind when using T3 Connect. The managed relay expects the server's loopback
+origin. Use the scoped `connect link` command below for this unit. The
+`t3 connect --for EMAIL` flow in 0.1.15 can install or reconcile a separate
+upstream `t3code.service`.
 
 ```fish
 "$HOME/.local/share/basaltwater/cachyos-t3/bin/t3" connect link --base-dir "$HOME/.local/share/basaltwater/cachyos-t3/data"
@@ -157,11 +157,13 @@ systemctl --user restart basaltwater-cachyos-t3.service
 "$HOME/.local/share/basaltwater/cachyos-t3/bin/t3" connect status --base-dir "$HOME/.local/share/basaltwater/cachyos-t3/data"
 ```
 
-Follow the browser sign-in flow printed by `connect link`. Then sign in to the
-same T3 Connect account on the other desktop, web, or mobile client and choose
-this environment. Run `connect unlink` to disable cloud exposure while keeping
-the login, or `connect logout` to remove the login. T3 Connect does not require
-LAN firewall rules or router forwarding, but the host must remain powered on.
+Follow the browser sign-in flow printed by `connect link`. Sign in to the same
+T3 Connect account on the other desktop, web, or mobile client. On 0.1.15 and
+later, compatible clients connect automatically. Manage that connection per
+device in **Settings → Environments**. Run `connect unlink` to disable cloud
+exposure while keeping the login, or `connect logout` to remove the login.
+T3 Connect does not require LAN firewall rules or router forwarding. The host
+must remain powered on.
 The profile does not automatically enable systemd lingering; if the service
 must stay available after logout, enable it deliberately as the desktop user:
 

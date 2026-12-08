@@ -67,7 +67,7 @@ class AgentActivityTest(unittest.TestCase):
         self.writer.commit()
 
     def active(self):
-        return _t3_work_active(self.database, START, os.getuid())
+        return _t3_work_active(self.database, START, os.getuid(), v2=True)
 
     def workflow_schema(self):
         self.writer.executescript("""
@@ -276,6 +276,64 @@ class AgentActivityTest(unittest.TestCase):
         )
         self.writer.commit()
         self.assertFalse(self.active())
+
+    def test_relocated_live_database_uses_workflow_status_from_its_wal(self):
+        self.writer.close()
+        relocated = self.root / "relocated.sqlite"
+        self.database.rename(relocated)
+        self.database.symlink_to(relocated)
+        self.writer = sqlite3.connect(self.database)
+        self.addCleanup(self.writer.close)
+        self.writer.execute("PRAGMA journal_mode=WAL")
+        self.workflow_schema()
+        self.writer.execute("INSERT INTO workflow_runs VALUES ('run', 'running', NULL)")
+        self.writer.execute(
+            "INSERT INTO workflow_steps VALUES ('run', 'code', 'step', 'running', ?, NULL)",
+            (NOW,),
+        )
+        self.writer.commit()
+
+        ownership = self.database.with_name("server-owner.sqlite")
+        ownership.touch()
+        server = self.process(101, "t3", ["t3", "serve"])
+        (server / "fd/3").symlink_to(ownership)
+        # Linux reports the resolved path, even though SQLite opened statev2.sqlite.
+        (server / "fd/4").symlink_to(relocated)
+        self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)),
+                         ["T3 agent work"])
+        self.writer.execute("UPDATE workflow_runs SET status = 'waiting'")
+        self.writer.execute("UPDATE workflow_steps SET kind = 'ask'")
+        self.writer.commit()
+        self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)), [])
+
+    def test_legacy_t3_database_still_protects_live_turns(self):
+        legacy = self.database.with_name("state.sqlite")
+        writer = sqlite3.connect(legacy)
+        self.addCleanup(writer.close)
+        writer.execute(
+            "CREATE TABLE projection_thread_sessions (status TEXT, active_turn_id TEXT, updated_at TEXT)"
+        )
+        writer.execute("INSERT INTO projection_thread_sessions VALUES ('running', 'turn', ?)", (NOW,))
+        writer.commit()
+        server = self.process(101, "node", ["node", "server.js"])
+        (server / "fd/3").symlink_to(legacy)
+        self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)),
+                         ["T3 agent work"])
+
+    def test_ownership_probe_does_not_read_database_open_in_another_process(self):
+        self.writer.close()
+        relocated = self.root / "relocated.sqlite"
+        self.database.rename(relocated)
+        self.database.symlink_to(relocated)
+        # An unrelated process has the relocated file open, with no usable T3 schema.
+        relocated.write_text("not a database")
+        ownership = self.database.with_name("server-owner.sqlite")
+        ownership.touch()
+        probe = self.process(101, "t3", ["t3", "doctor"])
+        (probe / "fd/3").symlink_to(ownership)
+        reader = self.process(102, "reader", ["reader"])
+        (reader / "fd/3").symlink_to(relocated)
+        self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)), [])
 
     def test_incomplete_workflow_journal_reports_unknown_activity(self):
         self.workflow_schema()

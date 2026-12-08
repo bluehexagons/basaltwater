@@ -14,6 +14,7 @@ from lib.validation import validate_filesystem_path
 
 _PROVIDERS = frozenset({"codex", "claude", "opencode"})
 _ROLLOUT_LIMIT = 1024 * 1024
+_T3_V2_DATABASE = "statev2.sqlite"
 _CODEX_VALUE_OPTIONS = frozenset({
     b"-c", b"--config", b"--enable", b"--disable", b"--remote",
     b"--remote-auth-token-env", b"-i", b"--image", b"-m", b"--model",
@@ -141,7 +142,7 @@ def _t3_workflow_code_active(connection: sqlite3.Connection, started_at: str) ->
     """, (started_at,)).fetchone() is not None
 
 
-def _t3_work_active(database: Path, started_at: str, uid: int) -> bool:
+def _t3_work_active(database: Path, started_at: str, uid: int, *, v2: bool) -> bool:
     """Query activity metadata, using the live WAL and no database writes."""
     metadata = database.lstat()
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != uid:
@@ -161,7 +162,7 @@ def _t3_work_active(database: Path, started_at: str, uid: int) -> bool:
             return int(remaining <= 0)
 
         connection.set_progress_handler(progress, 1000)
-        if database.name == "statev2.sqlite":
+        if v2:
             query = """
                 WITH RECURSIVE waiting_nodes(node_id) AS (
                     SELECT node_id FROM orchestration_v2_projection_runtime_requests
@@ -232,9 +233,30 @@ def _t3_work_active(database: Path, started_at: str, uid: int) -> bool:
             parameters = (started_at,)
         if connection.execute(query, parameters).fetchone() is not None:
             return True
-        return database.name == "statev2.sqlite" and _t3_workflow_code_active(connection, started_at)
+        return v2 and _t3_workflow_code_active(connection, started_at)
     finally:
         connection.close()
+
+
+def _t3_databases(open_paths: set[Path]) -> dict[Path, bool]:
+    """Identify live databases by path and whether they use the V2 schema."""
+    databases = {
+        path: path.name == _T3_V2_DATABASE
+        for path in open_paths
+        if path.parent.name == "userdata" and path.name in {"state.sqlite", _T3_V2_DATABASE}
+    }
+    # Linux exposes the resolved path of an open file. The server keeps this
+    # lock beside its logical database path, even if the database is symlinked.
+    for path in open_paths:
+        if path.name != "server-owner.sqlite":
+            continue
+        try:
+            database = Path(os.path.realpath(path.with_name(_T3_V2_DATABASE), strict=True))
+        except FileNotFoundError:
+            continue
+        if database in open_paths:
+            databases[database] = True
+    return databases
 
 
 def active_agent_workloads(uid: int, *, proc_root: str = "/proc") -> list[str] | None:
@@ -247,7 +269,7 @@ def active_agent_workloads(uid: int, *, proc_root: str = "/proc") -> list[str] |
     validate_filesystem_path(proc_root, must_exist=True)
     root = Path(proc_root)
     categories: set[str] = set()
-    databases: dict[Path, str] = {}
+    databases: dict[tuple[Path, bool], str] = {}
     database_owners: set[int] = set()
     parents: dict[int, int] = {}
     providers: list[tuple[Path, str, list[Path]]] = []
@@ -264,27 +286,30 @@ def active_agent_workloads(uid: int, *, proc_root: str = "/proc") -> list[str] |
                 fields = (process / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
                 parents[int(process.name)] = int(fields[1])
                 rollouts: list[Path] = []
+                open_paths: set[Path] = set()
                 for descriptor in (process / "fd").iterdir():
                     try:
                         target = descriptor.readlink()
                     except FileNotFoundError:
                         continue
-                    if target.parent.name == "userdata" and target.name in {
-                        "state.sqlite", "statev2.sqlite",
-                    } and target.is_absolute():
-                        started_at = _process_started_at(process, root)
-                        databases[target] = min(databases.get(target, started_at), started_at)
-                        database_owners.add(int(process.name))
-                    elif name == "codex" and target.suffix == ".jsonl" and (
+                    if target.is_absolute():
+                        open_paths.add(target)
+                    if name == "codex" and target.suffix == ".jsonl" and (
                         "sessions" in target.parts and target.name.startswith("rollout-")
                     ):
                         rollouts.append(descriptor)
+                process_databases = _t3_databases(open_paths)
+                if process_databases:
+                    started_at = _process_started_at(process, root)
+                    for database in process_databases.items():
+                        databases[database] = min(databases.get(database, started_at), started_at)
+                    database_owners.add(int(process.name))
                 if name in _PROVIDERS:
                     providers.append((process, name, rollouts))
             except (FileNotFoundError, ProcessLookupError):
                 continue  # Normal /proc race, not a saved activity lease.
-        for database, started_at in databases.items():
-            if _t3_work_active(database, started_at, uid):
+        for (database, v2), started_at in databases.items():
+            if _t3_work_active(database, started_at, uid, v2=v2):
                 categories.add("T3 agent work")
         for process, name, rollouts in providers:
             ancestor = int(process.name)

@@ -63,10 +63,12 @@ systemctl --user restart basaltwater-cachyos-t3.service
 ```
 
 T3 Connect is separate from direct LAN pairing and does not require port
-forwarding. Use `connect link` here instead of `connect`: the latter may offer
-to install a second upstream `t3code.service`. Use `connect unlink` or
-`connect logout` to disable it. The service follows the user session unless the
-user deliberately enables systemd lingering.
+forwarding. Use the scoped `connect link` shown above for this unit. The
+`t3 connect --for EMAIL` flow in 0.1.15 can install or reconcile a separate
+upstream `t3code.service`. Signed-in compatible clients connect automatically.
+Manage that connection per device in **Settings → Environments**. Use
+`connect unlink` or `connect logout` to disable it on the host. The service
+follows the user session unless the user deliberately enables systemd lingering.
 
 Rerunning setup with T3 selected stages the latest runtime and validates its CLI,
 native PTY shell, and unit while the working service and its terminals remain
