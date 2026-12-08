@@ -102,6 +102,7 @@ from common.service_tools.web_panel_publishing import (
     render_publishing_account_status,
 )
 from common.service_tools import web_panel_publishing_import as publishing_import
+from common.service_tools import web_panel_publishing_releases as publishing_releases
 from lib.publishing import Publishing
 from lib.publishing_auth import PublishingAuth
 from lib.publishing_build_status import PublishingBuildStatus
@@ -1920,7 +1921,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             "/maintenance-agent": "maintenance-agent", "/credentials": "credentials",
             "/publishing": "publishing", PUBLISHING_ACCOUNT_STATUS_PATH: "publishing", PUBLISHING_WORKFLOW_STATUS_PATH: "publishing",
             PUBLISHING_BUILD_STATUS_PATH: "publishing",
-            PUBLISHING_IMPORT_PATH: "publishing", publishing_import.ACTION: "publishing",
+            PUBLISHING_IMPORT_PATH: "publishing", publishing_import.ACTION: "publishing", publishing_releases.ACTION: "publishing",
             "/admin": "admin", "/shares-data": "shares-data",
             "/actions/data/review": "shares-data", "/actions/data/submit": "shares-data",
             COMPARE_ACTION: "shares-data", VERIFY_ACTION: "shares-data", MEDIA_PATH: "shares-data",
@@ -2129,7 +2130,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, render_publishing(self.state, _PAGE_STYLE, read_only=not https), "text/html")
             return
         if path == PUBLISHING_IMPORT_PATH:
-            if not self._secure_publishing_import():
+            if not self._secure_publishing_discovery():
                 return
             if parsed.query:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing import query\n", "text/plain")
@@ -2254,7 +2255,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         publishing_paths = {"/actions/publishing/" + action for action in PUBLISHING_FIELDS}
         maintenance_paths = {"/actions/maintenance-agent", "/actions/agent-inbox"}
         storage_paths = {"/actions/storage-scan", storage_cleanup.ACTION}
-        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths | {publishing_import.ACTION}:
+        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths | {publishing_import.ACTION, publishing_releases.ACTION}:
             self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
             return
         if parsed.query:
@@ -2315,6 +2316,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         if path == publishing_import.ACTION:
             self._handle_publishing_import(values)
+            return
+        if path == publishing_releases.ACTION:
+            self._handle_publishing_releases(values)
             return
         if path == "/actions/storage-scan":
             try:
@@ -2438,16 +2442,16 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/github-runner?load=1"})
 
-    def _secure_publishing_import(self) -> bool:
+    def _secure_publishing_discovery(self) -> bool:
         if (os.geteuid() == 0 or not self.state.credential_transport_available()
                 or self.headers.get_all("X-Forwarded-Proto") != ["https"]
                 or self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]):
-            self._send(HTTPStatus.FORBIDDEN, "Authenticated HTTPS panel required for publishing import\n", "text/plain")
+            self._send(HTTPStatus.FORBIDDEN, "Authenticated HTTPS panel required for publishing discovery\n", "text/plain")
             return False
         return True
 
     def _handle_publishing_import(self, values: dict[str, list[str]]) -> None:
-        if not self._secure_publishing_import():
+        if not self._secure_publishing_discovery():
             return
         if set(values) - {"csrf", *publishing_import.FIELDS} or any(len(entries) != 1 for entries in values.values()):
             self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing import form\n", "text/plain")
@@ -2478,6 +2482,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing action\n", "text/plain")
             return
         steam_lookup = action in STEAM_LOOKUPS
+        picked_release = action == "prepare" and "archive" in values
+        if picked_release and not self._secure_publishing_discovery():
+            return
         if action in STEAM_API_ACTIONS and (self.headers.get_all("X-Forwarded-Proto") != ["https"]
                                             or self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]):
             self._send(HTTPStatus.FORBIDDEN, "Authenticated HTTPS panel required for Steamworks actions\n", "text/plain")
@@ -2496,6 +2503,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 feedback = {"account_error": "Could not submit the sign-in response. Check the active prompt and try again."}
             elif steam_lookup:
                 feedback = {"error": "Could not check Steamworks. Verify the publisher key has access to this AppID, check the destination and wait for any active Steam operation to finish. Steamworks Builds & Betas is available from Publish history."}
+            elif picked_release:
+                feedback = {"error": "Could not queue the selected GitHub archive. Check whether a preparation is already in progress or the destination changed, then browse releases again."}
             else:
                 feedback = {"error": "The publishing action could not complete. Check the selected project's configuration, review status, time window and saved operation history. Authentication inputs are never echoed; re-enter them to retry."}
             self._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_publishing(self.state, _PAGE_STYLE, **feedback), "text/html")
@@ -2514,11 +2523,31 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             location = "/publishing#" + result["fragment"]
         elif action in {"itch-key", "steam-api", "login", "login-input", "login-cancel", "logout"}:
             location = "/publishing#accounts"
+        elif picked_release:
+            location = "/publishing#build-preparations"
         else:
             location = "/publishing"
         self.send_header("Location", location)
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
+
+    def _handle_publishing_releases(self, values: dict[str, list[str]]) -> None:
+        if not self._secure_publishing_discovery():
+            return
+        if set(values) != {"csrf", "project"} or len(values["project"]) != 1:
+            self._send(HTTPStatus.BAD_REQUEST, "Choose a publishing destination\n", "text/plain")
+            return
+        if not self.state.status.requests.acquire(blocking=False):
+            self._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try this request again.\n", "text/plain")
+            return
+        try:
+            page = publishing_releases.render_releases(self.state, _PAGE_STYLE, values["project"][0])
+        except (OSError, RuntimeError, ValueError):
+            self._send(HTTPStatus.UNPROCESSABLE_ENTITY, "Could not load the publishing destination. Return to Projects and try again.\n", "text/plain")
+            return
+        finally:
+            self.state.status.requests.release()
+        self._send(HTTPStatus.OK, page, "text/html")
 
     def _handle_credential_action(self, path: str, values: dict[str, list[str]]) -> None:
         action = path.rsplit("/", 1)[-1]

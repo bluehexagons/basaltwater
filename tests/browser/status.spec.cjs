@@ -21,6 +21,7 @@ from unittest.mock import patch
 from common.service_tools.web_panel_features import PanelFeatures
 from common.service_tools.web_panel_publishing import render_build_jobs, render_publishing, render_publishing_account_status
 from common.service_tools import web_panel_publishing_import as importer
+from common.service_tools.web_panel_publishing_releases import render_releases
 from common.service_tools.web_panel_service import _PAGE_STYLE
 from lib.publishing import Publishing
 from lib.publishing_auth import login_view
@@ -52,6 +53,17 @@ with TemporaryDirectory() as directory:
                  patch.object(importer, "release_choices", return_value=("v1.2.3", ["snake-web.zip", "snake-linux.tar.gz"])):
                 content, _ = importer.import_action(state, posted) if posted else (None, "")
             print(importer.render_import(state, _PAGE_STYLE, content))
+        elif mode.startswith("release-picker"):
+            publisher.save_project("web", "", "butler", "example/game:web", github_repository="example/game", github_asset="game-{tag}.zip")
+            state.publishing_auth = SimpleNamespace(views=lambda: [])
+            listed = [{"tag_name": "v2-rc1", "draft": False, "prerelease": True, "assets": [
+                {"name": "game-v2-rc1.zip", "state": "uploaded", "id": 42, "size": 4567, "digest": "sha256:" + "a" * 64}]}]
+            if mode == "release-picker-start":
+                print(render_publishing(state, _PAGE_STYLE))
+            else:
+                outcome = OSError() if mode == "release-picker-failed" else None
+                with patch("lib.publishing_github._metadata", return_value=listed, side_effect=outcome):
+                    print(render_releases(state, _PAGE_STYLE, "web"))
         elif mode.startswith("build-jobs"):
             project = publisher.save_project("example", "", "butler", "example/game:web",
                                              github_repository="example/game", github_workflow="release.yml")
@@ -296,6 +308,38 @@ test('Steam beta branch lookup returns to the upload and promotion requires appr
   await expect(approval).not.toBeChecked();
   expect(await release.locator('form').evaluate(form => form.checkValidity())).toBe(false);
   expect(await release.evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
+});
+
+test('GitHub release picker recovers from a lookup error and submits the selected archive', async ({page}) => {
+  await page.setViewportSize({width: 360, height: 800});
+  const response = await page.request.get(origin + '/');
+  const headers = {...response.headers(), 'content-type': 'text/html; charset=utf-8'};
+  delete headers['content-length'];
+  let ordered = 0;
+  await page.route(origin + '/publishing', route => route.fulfill({headers, body: publishingFragment('release-picker-start')}));
+  await page.route(origin + '/actions/publishing/browse-releases', route => {
+    expect(new URLSearchParams(route.request().postData()).get('project')).toBe('web');
+    return route.fulfill({headers, body: publishingFragment(ordered++ ? 'release-picker-list' : 'release-picker-failed')});
+  });
+  await page.route(origin + '/actions/publishing/prepare', route => {
+    const form = new URLSearchParams(route.request().postData());
+    expect(form.get('archive')).toMatch(/^[a-f0-9]{64}\|game-v2-rc1\.zip$/);
+    expect(form.get('tag')).toBe('v2-rc1');
+    expect(form.get('confirmation')).toBeNull();
+    return route.fulfill({contentType: 'text/plain', body: 'Fixture preparation queued'});
+  });
+  await page.goto(origin + '/publishing#project-web');
+  const browse = page.getByRole('button', {name: 'Browse GitHub releases'});
+  await browse.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('Could not list GitHub releases');
+  await page.getByRole('button', {name: 'Reload releases'}).click();
+  await expect(page.getByText('Prerelease', {exact: true})).toBeVisible();
+  const picker = page.getByRole('combobox', {name: 'Archive for v2-rc1'});
+  await picker.selectOption({label: 'game-v2-rc1.zip · 4,567 bytes · Matches destination'});
+  expect(await page.locator('html').evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
+  await page.getByRole('button', {name: 'Prepare selected archive'}).click();
+  await expect(page.getByText('Fixture preparation queued')).toBeVisible();
 });
 
 test('publishing project import supports keyboard entry and review on a narrow screen', async ({page}) => {

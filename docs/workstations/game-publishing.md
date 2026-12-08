@@ -383,8 +383,10 @@ versioned ZIPs on the share for later approval and retries. See the
    workflow** when adding or editing the destination. Check that the workflow
    attached the ZIP or tarball to the published release. Use
    **Import latest GitHub release** for the stable track, or enable **Track
-   prereleases** to follow that track. **Import a specific tag** lets you select
-   any published tag and optionally override the archive filename.
+   prereleases** to follow that track. **Browse GitHub releases** lists recent
+   stable releases and prereleases with their downloadable archives, including
+   the filename that matches the destination. Use **Import a specific tag** for
+   older releases.
 3. Review the version and archive under **Prepared builds**, then approve the
    upload. For the first itch.io web upload, configure the uploaded file as
    playable in the browser in the itch.io project editor.
@@ -407,8 +409,9 @@ see the [GitHub import requirements](game-publishing-operations.md#import-a-gith
 2. In **Prepared builds**, open the build and verify the version, checksum and
    destination. Attach any required release-note review, check the approval box,
    then choose **Publish to itch.io** or **Upload to Steam**.
-3. In **Publish history**, open the run for its status and provider BuildID. For
-   itch.io, choose **Check this BuildID on itch.io** to check processing. If an
+3. In **Publish history**, open the run for its status and provider BuildID.
+   Basaltwater follows processing after a successful itch.io upload. Use
+   **Check this BuildID on itch.io** to check again. If an
    upload needs reconciliation, inspect the storefront before recording the
    outcome or approving another upload.
 4. For Steam, save a publisher API key under **Accounts → Steamworks API**.

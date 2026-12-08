@@ -796,12 +796,15 @@ class Publishing:
         from lib.publishing_preparation import queue_github_check
 
         with self.store.transaction() as db:
+            tick_time = now()
             pending_preparation = db.execute("""
                 SELECT 1 FROM records WHERE (kind='preparations'
                 AND json_extract(document,'$.state') IN ('queued', 'running')) OR (kind='runs'
-                AND json_extract(document,'$.itch_check.state') IN ('queued', 'running')) OR (kind='archive_cleanup'
+                AND (json_extract(document,'$.itch_check.state')='running'
+                     OR (json_extract(document,'$.itch_check.state')='queued'
+                         AND COALESCE(json_extract(document,'$.itch_check.next_at'),0)<=?))) OR (kind='archive_cleanup'
                 AND json_extract(document,'$.retry_at')<=?) LIMIT 1
-                """, (now(),)).fetchone()
+                """, (tick_time, tick_time)).fetchone()
             pending_recovery = db.execute("""
                 SELECT 1 FROM records WHERE kind='runs'
                 AND json_extract(document,'$.state') IN ('queued', 'running') LIMIT 1
@@ -809,9 +812,9 @@ class Publishing:
             for run in self.store.records(db, "runs"):
                 if run["state"] == "queued" and run.get("job"):
                     self._cancel_queued(db, run)
-            due = [job for job in self.store.records(db, "jobs") if job["state"] == "enabled" and job["next_at"] <= now()]
+            due = [job for job in self.store.records(db, "jobs") if job["state"] == "enabled" and job["next_at"] <= tick_time]
             for job in due:
-                job["next_at"] = now() + job["interval"]
+                job["next_at"] = tick_time + job["interval"]
                 self.store.put(db, "jobs", job)
                 if job.get("source") == "github" and queue_github_check(self, db, job):
                     pending_preparation = True

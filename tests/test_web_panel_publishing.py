@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from email.message import Message
 import hashlib
+import html
 from io import BytesIO
 import json
 import os
@@ -530,6 +531,45 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('href="https://github.com/example/game/releases"', page)
         self.assertEqual(self.publisher.status()["runs"], [])
 
+    def test_release_browser_checks_proxy_and_queues_a_pinned_steam_archive(self):
+        self.publisher.save_project("steam", "", "steamcmd", "123", depot="124", username="publisher",
+                                    github_repository="example/game", github_asset="windows-{tag}.zip", github_private=True)
+        csrf = self.state.csrf_token
+        values = {"csrf": csrf, "project": "steam"}
+        path = "/actions/publishing/browse-releases"
+        payload = archive_bytes("Fixture build")
+        metadata = release(payload, tag="v2", asset="windows-v2.zip")
+        with patch("lib.publishing_github._github_token", return_value="fixture-token"), \
+                patch("lib.publishing_github._metadata", return_value=[metadata, release(payload, tag="draft", draft=True)]) as fetch:
+            denied = self.handler(path, values, proto="http")
+            denied.do_POST()
+            self.assertEqual(denied._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+            fetch.assert_not_called()
+            handler = self.handler(path, values)
+            handler.do_POST()
+            self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.OK)
+            page = handler._send.call_args.args[1]
+            fetch.assert_called_once_with("/repos/example/game/releases?per_page=15", "fixture-token", timeout=7)
+        self.assertIn("windows-v2.zip", page)
+        self.assertIn("Matches destination", page)
+        self.assertNotIn("fixture-token", page)
+        self.assertNotIn("/releases/tag/draft", page)
+        revision = re.search(r'name="revision" value="([a-f0-9]+)"', page).group(1)
+        choice = html.unescape(re.search(r'<option value="([a-f0-9]+\|[^"]+)"', page).group(1))
+        submit = {**values, "tag": "v2", "archive": choice, "revision": revision}
+        with patch.object(self.state.publishing, "start_worker") as start:
+            handler = self.handler("/actions/publishing/prepare", submit)
+            handler.do_POST()
+            handler.send_header.assert_any_call("Location", "/publishing#build-preparations")
+            start.assert_called_once_with(queue="preparation")
+        status = self.publisher.status()
+        self.assertEqual(status["preparations"][0]["source"]["archive_pin"], choice.partition("|")[0])
+        self.assertEqual(status["runs"], [])
+        self.publisher.save_project("steam", "", "steamcmd", "555", depot="556", username="publisher", github_repository="example/game")
+        handler = self.handler("/actions/publishing/prepare", submit)
+        handler.do_POST()
+        self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+
     def test_workflow_filter_can_change_through_panel_without_changing_review_revision(self):
         project = self.publisher.save_project("ci", "", "butler", "owner/game:linux",
                                               github_repository="example/game", github_asset="game.zip")
@@ -742,6 +782,15 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("Processed at last itch.io check", page)
         self.assertIn("This is the current processed build on the channel", page)
         self.assertIn("Check download access separately on itch.io", page)
+
+        with self.publisher.store.transaction() as db:
+            run["itch_check"]["automatic_ended"] = True
+            run["itch_observation"]["result"] = "processing"
+            self.publisher.store.put(db, "runs", run)
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn('class="publishing-status neutral">Processing at last check', page)
+        self.assertIn("Automatic checks ended", page)
+        self.assertIn("Check this BuildID on itch.io", page)
 
     def test_stale_build_points_to_repreparation_instead_of_approval(self):
         artifact = self.publisher.prepare("game")

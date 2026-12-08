@@ -20,7 +20,7 @@ from lib.publishing_archive import archive_backed, clear_workspace, unpack_archi
 from lib.publishing_artifacts import scan
 from lib.publishing_auth import credential_paths, environment, executable
 from lib.publishing_github import ReleaseImportError
-from lib.publishing_itch import assigned_build_id
+from lib.publishing_itch import assigned_build_id, follow_uploaded_build
 from lib.publishing_preparation import allow_separate_preparation_worker, work_preparations
 from lib.publishing_release_storage import RetainedArchiveError
 from lib.publishing_store import digest, file_lock, now, private_directory
@@ -287,6 +287,7 @@ def _dispatch(publishing: Publishing) -> None:
                         with publishing.store.transaction() as db:
                             run = publishing.store.get(db, "runs", run["id"])
                             run.update(outcome)
+                            follow_uploaded_build(run)
                             publishing.store.put(db, "runs", run)
                             if run.get("release") and outcome["state"] == "unknown":
                                 release = publishing.store.get(db, "releases", run["release"])

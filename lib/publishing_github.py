@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
@@ -23,7 +24,7 @@ import zlib
 
 from lib.atomic_io import parse_json
 from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, relative_path, validate_artifact_name
-from lib.publishing_store import safe_text
+from lib.publishing_store import digest, safe_text
 from lib.release_management import validate_release_sha256_digest, validate_release_tag
 from lib.validation import validate_github_runner_repository, validate_github_token
 
@@ -33,6 +34,8 @@ API_HOST = "api.github.com"
 DOWNLOAD_HOSTS = {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 PUBLISHED_RELEASES = "/releases?per_page=30"
 WORKFLOW_RUN_LIMIT = 5
+BROWSE_RELEASE_LIMIT = 15
+BROWSE_ASSETS_PER_RELEASE = 20
 
 
 class ReleaseImportError(ValueError):
@@ -250,15 +253,60 @@ def _asset_metadata(asset: dict) -> tuple[int, int, str]:
     return asset_id, size, expected
 
 
+def _archive_source(repository: str, tag: str, name: str, asset: dict) -> dict:
+    asset_id, size, expected = _asset_metadata(asset)
+    return {"kind": "github", "repository": repository, "tag": tag, "asset": name,
+            "asset_id": asset_id, "sha256": expected, "size": size}
+
+
+def _unique_uploaded_assets(assets: list) -> Iterator[dict]:
+    counts = Counter(asset["name"] for asset in assets
+                     if isinstance(asset, dict) and isinstance(asset.get("name"), str))
+    return (asset for asset in assets if isinstance(asset, dict) and isinstance(asset.get("name"), str)
+            and counts[asset["name"]] == 1 and asset.get("state") == "uploaded")
+
+
+def release_archive_choices(home: Path, repository: str, *, private: bool, preferred: str = "") -> list[dict]:
+    """List a bounded set of published archives as exact preparation sources."""
+    repository = validate_github_runner_repository(repository)
+    token = _github_token(home) if private else ""
+    releases = _metadata(f"/repos/{repository}/releases?per_page={BROWSE_RELEASE_LIMIT}", token, timeout=7)
+    if not isinstance(releases, list):
+        raise ReleaseImportError("GitHub returned invalid release metadata.")
+    choices = []
+    for release in releases[:BROWSE_RELEASE_LIMIT]:
+        if (not isinstance(release, dict) or release.get("draft") is not False
+                or type(release.get("prerelease")) is not bool or not isinstance(release.get("assets"), list)):
+            continue
+        try:
+            tag = validate_release_tag(release.get("tag_name"))
+        except ValueError:
+            continue
+        assets = {}
+        for asset in _unique_uploaded_assets(release["assets"]):
+            try:
+                name = release_asset_name(asset["name"])
+                name.encode("utf-8")
+                assets[name] = _archive_source(repository, tag, name, asset)
+            except ValueError:
+                continue
+        expected = preferred.replace("{tag}", tag).replace("{version}", tag.removeprefix("v"))
+        names = sorted(assets, key=lambda name: (name != expected, name.casefold(), name))
+        archives = [{"source": assets[name], "pin": digest(assets[name]), "preferred": name == expected}
+                    for name in names[:BROWSE_ASSETS_PER_RELEASE]]
+        if archives:
+            choices.append({"tag": tag, "prerelease": release["prerelease"], "archives": archives,
+                            "more_archives": len(names) > BROWSE_ASSETS_PER_RELEASE})
+    return choices
+
+
 def release_choices(home: Path, repository: str, *, private: bool, prerelease: bool) -> tuple[str, list[str]]:
     """Return selectable archives from the same track used by preparation."""
     repository = validate_github_runner_repository(repository)
     token = _github_token(home) if private else ""
     tag, assets = _published_release(repository, "", prerelease, partial(_metadata, token=token, timeout=7))
     choices = []
-    for asset in assets:
-        if not isinstance(asset, dict) or asset.get("state") != "uploaded":
-            continue
+    for asset in _unique_uploaded_assets(assets):
         try:
             name = release_asset_pattern(asset.get("name"))
             # A name containing a placeholder cannot be saved as an exact name.
@@ -269,11 +317,12 @@ def release_choices(home: Path, repository: str, *, private: bool, prerelease: b
         except ValueError:
             continue
         choices.append(name)
-    return tag, sorted(set(choices))
+    return tag, sorted(choices)
 
 
 def resolve_release(home: Path, repository: str, tag: str, name: str, *, private: bool,
                     prerelease: bool = False, pattern: bool = False) -> tuple[dict, str]:
+    repository = validate_github_runner_repository(repository)
     token = _github_token(home) if private else ""
     published_tag, assets = _published_release(repository, tag, prerelease, partial(_metadata, token=token))
     if pattern:
@@ -282,9 +331,7 @@ def resolve_release(home: Path, repository: str, tag: str, name: str, *, private
     matches = [item for item in assets if isinstance(item, dict) and item.get("name") == name]
     if len(matches) != 1 or matches[0].get("state") != "uploaded":
         raise ReleaseImportError("The configured archive was not found in this release.")
-    asset_id, size, expected = _asset_metadata(matches[0])
-    return ({"kind": "github", "repository": repository, "tag": published_tag, "asset": name,
-             "asset_id": asset_id, "sha256": expected, "size": size}, token)
+    return _archive_source(repository, published_tag, name, matches[0]), token
 
 
 def download_release(metadata: dict, token: str, output: Path) -> None:

@@ -17,7 +17,7 @@ import zipfile
 
 from lib.publishing import Publishing
 from lib.publishing_auth import PublishingAuth
-from lib.publishing_github import ReleaseImportError, extract_release_archive
+from lib.publishing_github import ReleaseImportError, extract_release_archive, release_archive_choices
 from lib.publishing_preparation import queue_archive_restore, queue_preparation, work_preparations
 from lib.publishing_release_storage import ARCHIVE_DIRECTORY, configure_archive_default
 from lib.publishing_store import now
@@ -50,7 +50,7 @@ class GitHubCITests(unittest.TestCase):
 
     def response(self, metadata, payload: bytes):
         @contextmanager
-        def respond(path, accept, token, *, download=False):
+        def respond(path, accept, token, *, download=False, timeout=30):
             yield BytesIO(payload if download else json.dumps(metadata).encode())
 
         return patch("lib.publishing_github._response", side_effect=respond)
@@ -62,6 +62,41 @@ class GitHubCITests(unittest.TestCase):
             self.publisher.store.put(db, "jobs", current)
         self.publisher.tick()
         work_preparations(self.publisher)
+
+    def test_exact_archive_choice_rejects_a_replaced_asset_before_download(self):
+        self.configure(github_asset="game-{version}.zip")
+        payload = archive_bytes("First build")
+        previous = release(payload, tag="v1.0", asset="game-1.0.zip", asset_id=18)
+        visible = release(payload, tag="v2.0-rc1", asset="game-2.0-rc1.zip", prerelease=True)
+        draft = release(payload, tag="v2.0", draft=True)
+        visible["assets"].append({**visible["assets"][0], "name": "missing-digest.zip", "digest": None})
+        previous["assets"].extend([{**previous["assets"][0], "name": "ambiguous.zip", "state": state}
+                                   for state in ("uploaded", "starter")])
+        with self.response([visible, draft, previous], payload):
+            choices = release_archive_choices(self.publisher.home, "example/game", private=False, preferred="game-{version}.zip")
+        self.assertEqual([(item["tag"], item["prerelease"]) for item in choices], [("v2.0-rc1", True), ("v1.0", False)])
+        selected, = choices[0]["archives"]
+        self.assertEqual([archive["source"]["asset"] for archive in choices[1]["archives"]], ["game-1.0.zip"])
+        self.assertTrue(selected["preferred"])
+        revision = self.publisher.status()["projects"][0]["revision"]
+        request = queue_preparation(self.publisher, "remote", tag=choices[0]["tag"], asset=selected["source"]["asset"],
+                                    archive_pin=selected["pin"], expected_revision=revision)
+        replaced = release(payload, tag="v2.0-rc1", asset="game-2.0-rc1.zip", prerelease=True, asset_id=99)
+        with self.response(replaced, payload) as fetch:
+            work_preparations(self.publisher)
+        fetch.assert_called_once()
+        status = self.publisher.status()
+        self.assertEqual(status["preparations"][0]["id"], request["id"])
+        self.assertIn("selected GitHub archive changed", status["preparations"][0]["message"])
+        self.assertEqual(status["artifacts"], [])
+        self.assertEqual(status["runs"], [])
+
+        queue_preparation(self.publisher, "remote", tag=choices[0]["tag"], asset=selected["source"]["asset"],
+                          archive_pin=selected["pin"], expected_revision=revision)
+        with self.response(visible, payload):
+            work_preparations(self.publisher)
+        artifact, = self.publisher.status()["artifacts"]
+        self.assertEqual(artifact["source"], selected["source"])
 
     def test_schedule_deduplicates_and_prepares_a_replaced_asset_of_the_same_tag(self):
         self.configure()

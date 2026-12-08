@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import zipfile
 
@@ -25,10 +26,15 @@ from lib.release_management import validate_release_tag
 
 
 def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "", asset: str = "",
-                      latest: bool = False) -> dict:
+                      latest: bool = False, archive_pin: str = "", expected_revision: str = "") -> dict:
     with publishing.store.transaction() as db:
         project = publishing.store.get(db, "projects", project_id)
         revision = project_revision(project)
+        if archive_pin and (not tag or not asset or latest or not re.fullmatch(r"[0-9a-f]{64}", archive_pin)
+                            or not expected_revision):
+            raise ValueError("Select a GitHub release archive again")
+        if expected_revision and expected_revision != revision:
+            raise ValueError("Destination changed; browse releases again")
         source = {"kind": "directory"}
         if latest or tag or asset:
             if not project.get("github_repository"):
@@ -46,6 +52,8 @@ def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "",
                 source["pattern"] = True
             if latest and project.get("github_prerelease"):
                 source["prerelease"] = True
+            if archive_pin:
+                source["archive_pin"] = archive_pin
         elif project.get("archive_root"):
             source = {"kind": "archive"}
         elif not (project.get("build_root") or project["repository"]):
@@ -206,6 +214,8 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
     metadata, token = resolve_release(publishing.home, source["repository"], source["tag"], source["asset"],
                                       private=project.get("github_private", False), prerelease=source.get("prerelease", False),
                                       pattern=source.get("pattern", False))
+    if source.get("archive_pin") and digest(metadata) != source["archive_pin"]:
+        raise ReleaseImportError("The selected GitHub archive changed. Browse releases again and review the replacement.")
     request["source"] = metadata
     artifact = {"id": request["id"], "project": project["id"], "project_revision": request["project_revision"],
                 "source": metadata, "build_id": metadata["tag"], "created": now()}

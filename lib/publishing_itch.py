@@ -11,6 +11,10 @@ from lib.publishing_auth import credential_paths, environment, executable
 from lib.publishing_store import file_lock, now, private_directory, safe_text
 from lib.streamed_process import run_captured
 
+_POLL_INTERVALS = (15, 30, 60, 120, 240)
+_POLL_WINDOW = sum(_POLL_INTERVALS)
+_POLL_RESULTS = {"started", "queued", "processing", "reported", "not-reported", "channel-missing"}
+
 
 def status_build_id(run: dict) -> str:
     if run["operation"] != "upload" or run["project_config"]["provider"] != "butler":
@@ -51,6 +55,11 @@ def queue_check(publishing: Publishing, run_id: str) -> None:
         if run.get("itch_check", {}).get("state") not in {"queued", "running"}:
             run["itch_check"] = {"state": "queued", "requested": now()}
             publishing.store.put(db, "runs", run)
+
+
+def follow_uploaded_build(run: dict) -> None:
+    if run["state"] == "uploaded" and status_build_id(run) and not run.get("itch_check"):
+        run["itch_check"] = {"state": "queued", "requested": now(), "automatic": True}
 
 
 def failed_check(run: dict) -> dict | None:
@@ -186,9 +195,11 @@ def work_check(publishing: Publishing) -> bool:
     with publishing.store.transaction() as db:
         row = db.execute("""
             SELECT document FROM records WHERE kind='runs'
-            AND json_extract(document,'$.itch_check.state') IN ('queued', 'running')
+            AND (json_extract(document,'$.itch_check.state')='running'
+                 OR (json_extract(document,'$.itch_check.state')='queued'
+                     AND COALESCE(json_extract(document,'$.itch_check.next_at'),0)<=?))
             ORDER BY json_extract(document,'$.itch_check.requested') LIMIT 1
-            """).fetchone()
+            """, (now(),)).fetchone()
         if row is None:
             return False
         run = json.loads(row[0])
@@ -209,11 +220,20 @@ def work_check(publishing: Publishing) -> bool:
             # Reconciliation can close or change this check while Butler runs.
             return True
         finished = now()
-        current["itch_check"].update(state=outcome["state"], finished=finished)
+        check = current["itch_check"]
+        check.update(state=outcome["state"], finished=finished)
+        check.pop("next_at", None)
+        check.pop("message", None)
         if outcome["state"] == "failed":
-            current["itch_check"]["message"] = outcome["message"]
+            check["message"] = outcome["message"]
         else:
             current["itch_observation"] = {"at": finished, "build_id": build_id, "result": outcome["result"],
                                            "head_build_id": outcome.get("head_build_id", "")}
+        attempt = check.get("attempt", 0)
+        if check.get("automatic") and (outcome["state"] == "failed" or outcome.get("result") in _POLL_RESULTS):
+            if attempt < len(_POLL_INTERVALS) and finished - check["requested"] < _POLL_WINDOW:
+                check.update(state="queued", next_at=finished + _POLL_INTERVALS[attempt], attempt=attempt + 1)
+            else:
+                check["automatic_ended"] = True
         publishing.store.put(db, "runs", current)
     return True

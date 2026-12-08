@@ -7,6 +7,7 @@ import html
 import os
 from pathlib import Path
 import time
+from urllib.parse import quote
 
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import editor_link
@@ -196,10 +197,12 @@ def render_build_jobs(state, projects: list[dict] | None = None, *, refresh: boo
 def _run_tone(run: dict) -> str:
     if run["state"] in _RECONCILE:
         return "attention"
-    if run["state"] in _IN_PROGRESS or run.get("itch_observation", {}).get("result") in {"queued", "processing"}:
-        return "active"
     if run["state"] in {"processing-failed", "preflight-failed"} or run.get("itch_observation", {}).get("result") == "failed":
         return "error"
+    if run["state"] in _IN_PROGRESS or run.get("itch_check", {}).get("state") in _IN_PROGRESS:
+        return "active"
+    if run.get("itch_check", {}).get("automatic_ended") or run.get("itch_observation", {}).get("result") in {"queued", "processing"}:
+        return "neutral"
     return "success" if run["state"] in {"uploaded", "operator-confirmed", "promoted"} else "neutral"
 
 
@@ -212,14 +215,28 @@ def _source_label(source: dict | None) -> str:
     return "Completed export"
 
 
+def _source_fact(source: dict | None) -> str:
+    label = _escape(_source_label(source))
+    if source and source["kind"] == "github" and source["tag"]:
+        url = "https://github.com/" + source["repository"] + "/releases/tag/" + quote(source["tag"], safe="")
+        return '<a href="' + _escape(url) + '">' + label + '</a>'
+    return label
+
+
 def _run_detail(run: dict) -> str:
     check = run.get("itch_check", {})
     observation = run.get("itch_observation")
     content = ""
-    if check.get("state") in _IN_PROGRESS:
+    if check.get("state") == "queued" and check.get("next_at"):
+        content += '<p>Next itch.io check after ' + _time(check["next_at"]) + '.</p>'
+        if check.get("message"):
+            content += '<p>' + _escape(check["message"]) + '</p>'
+    elif check.get("state") in _IN_PROGRESS:
         content += '<p>itch.io check ' + _escape(check["state"]) + '.</p>'
     elif check.get("state") == "failed":
         content += '<p>' + _escape(check["message"]) + '</p>'
+    if check.get("automatic_ended"):
+        content += '<p>Automatic checks ended. You can check this BuildID again.</p>'
     if observation:
         content += '<p>' + _escape(_ITCH_RESULTS[observation["result"]]) + ' <span class="publishing-muted">Checked ' + _time(observation["at"]) + '.</span></p>'
         if observation.get("head_build_id") and observation["result"] != "current":
@@ -404,6 +421,7 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
             content += form("prepare", _hidden("project", project["id"]), "Prepare completed build", fragment="build-preparations", style="primary") + '</div>'
         if repository:
             content += '<div><h4>GitHub release</h4><p><a href="https://github.com/' + _escape(repository) + '/releases">GitHub releases</a> · ' + _escape(repository) + '</p>'
+            content += form("browse-releases", _hidden("project", project["id"]), "Browse GitHub releases")
             asset = project.get("github_asset", "")
             tagged_import = form("prepare", _hidden("project", project["id"]) + _input("tag", "Release tag") +
                                  _input("asset", "Archive filename override" if asset else "Release asset filename", required=not asset,
@@ -538,9 +556,8 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         for request in preparations[:10]:
             label, tone = {"queued": ("Queued", "active"), "running": ("Preparing", "active"),
                            "prepared": ("Prepared", "success"), "failed": ("Preparation failed", "error")}[request["state"]]
-            source = _source_label(request["source"])
             content += '<li><div class="publishing-heading"><strong>' + _escape(request["project"]) + '</strong>' + _status(label, tone) + '</div>'
-            content += '<p class="publishing-muted">' + _escape(source) + '</p>'
+            content += '<p class="publishing-muted">' + _source_fact(request["source"]) + '</p>'
             if request.get("restore_archive"):
                 content += '<p>' + ("Restoring the reviewed archive from GitHub." if request["state"] in _IN_PROGRESS
                                    else "The reviewed archive was restored." if request["state"] == "prepared" else "Archive restore failed.") + '</p>'
@@ -588,7 +605,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         fragment = "build-" + artifact["id"]
         source = artifact.get("source") or {}
         content += _record_start(fragment, summary) + '<dl class="publishing-facts">'
-        content += _fact("Source", _escape(_source_label(source))) + _fact("Files", str(artifact["file_count"]))
+        content += _fact("Source", _source_fact(source)) + _fact("Files", str(artifact["file_count"]))
         if source.get("kind") == "archive":
             content += _fact("ZIP SHA-256", '<code>' + _escape(source["sha256"]) + '</code>')
         elif source.get("kind") == "github":
@@ -688,7 +705,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         content += '<dl class="publishing-facts">' + _fact(build_label, '<code>' + _escape(assigned or run.get("receipt") or "Unavailable") + '</code>')
         content += _fact("Run ID", '<code>' + _escape(run["id"]) + '</code>')
         if run.get("source"):
-            content += _fact("Source", _escape(_source_label(run["source"])))
+            content += _fact("Source", _source_fact(run["source"]))
         if run.get("approved_by"):
             content += _fact("Approved by", _escape(run["approved_by"]))
         content += '</dl>'
@@ -899,7 +916,7 @@ FIELDS = {
     "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "archive_root",
                 "github_repository", "github_workflow", "github_asset", "github_private", "github_prerelease", "github_storage", "github_unwrap",
                 "title", "gogs_repository"},
-    "prepare": {"project", "tag", "asset", "latest"},
+    "prepare": {"project", "tag", "asset", "latest", "archive", "revision"},
     "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"},
     "artifact-draft": {"artifact", "path"}, "artifact-restore": {"artifact"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
     "reconcile": {"run", "outcome", "receipt"}, "itch-status": {"run"}, "itch-allow-retry": {"run", "observed_at"},
@@ -966,8 +983,14 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
     elif action == "prepare":
         from lib.publishing_preparation import queue_preparation
 
-        queue_preparation(manager, values["project"], tag=values.get("tag", ""), asset=values.get("asset", ""),
-                          latest=values.get("latest") == "yes")
+        pin, asset = "", values.get("asset", "")
+        if "archive" in values:
+            pin, separator, asset = values["archive"].partition("|")
+            if not pin or not separator or not asset or "asset" in values:
+                raise ValueError("Choose a GitHub release archive")
+        queue_preparation(manager, values["project"], tag=values.get("tag", ""), asset=asset,
+                          latest=values.get("latest") == "yes", archive_pin=pin,
+                          expected_revision=values.get("revision", ""))
         manager.start_worker(queue="preparation")
     elif action == "upload":
         manager.upload(values["artifact"], principal=principal)

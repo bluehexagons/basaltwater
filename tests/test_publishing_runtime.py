@@ -188,6 +188,51 @@ class PublishingRuntimeTests(unittest.TestCase):
         self.assertEqual(reconciled["itch_check"]["state"], "queued")
         self.assertNotIn("itch_observation", reconciled)
 
+    def test_uploaded_itch_build_is_followed_until_processing_finishes(self):
+        run = self.publisher.upload(self.publisher.prepare("game")["id"])
+        with patch("lib.publishing_worker.os.geteuid", return_value=1000), \
+                patch("lib.publishing_worker.upload_command", return_value=["/fake/butler"]), \
+                patch("lib.publishing_worker.execute", return_value={"state": "uploaded", "receipt": "42"}):
+            work(self.publisher, queue="dispatch")
+        self.assertTrue(self.publisher.status()["runs"][0]["itch_check"]["automatic"])
+        answers = [{"state": "observed", "result": "processing"}, {"state": "observed", "result": "current", "head_build_id": "42"}]
+        with patch("lib.publishing_itch._observe", side_effect=answers) as observe:
+            self.assertTrue(work_check(self.publisher))
+            waiting = self.publisher.status()["runs"][0]
+            self.assertEqual((waiting["state"], waiting["itch_check"]["state"], waiting["itch_observation"]["result"]),
+                             ("uploaded", "queued", "processing"))
+            self.assertFalse(work_check(self.publisher))
+            due = waiting["itch_check"]["next_at"]
+            with patch.object(self.publisher, "start_worker") as start, patch("lib.publishing.now", return_value=due - 1):
+                self.publisher.tick()
+                start.assert_not_called()
+            with patch.object(self.publisher, "start_worker") as start, patch("lib.publishing.now", return_value=due):
+                self.publisher.tick()
+                start.assert_called_once_with(queue="preparation")
+            with patch("lib.publishing_itch.now", return_value=due):
+                self.assertTrue(work_check(self.publisher))
+                self.assertFalse(work_check(self.publisher))
+        self.assertEqual([call.args[2] for call in observe.call_args_list], ["42", "42"])
+        current = self.publisher.status()["runs"][0]
+        self.assertEqual((current["id"], current["receipt"], current["itch_observation"]["result"]), (run["id"], "42", "current"))
+        self.assertNotIn("next_at", current["itch_check"])
+
+    def test_automatic_itch_checks_stop_and_allow_a_manual_check(self):
+        run = self.publisher.upload(self.publisher.prepare("game")["id"])
+        run.update(state="uploaded", receipt="42", itch_check={"state": "queued", "requested": 500, "automatic": True})
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", run)
+        with patch("lib.publishing_itch.now", return_value=1400), \
+                patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "processing"}) as observe:
+            self.assertTrue(work_check(self.publisher))
+            self.assertFalse(work_check(self.publisher))
+            observe.assert_called_once()
+            final = self.publisher.status()["runs"][0]
+            self.assertTrue(final["itch_check"]["automatic_ended"])
+            self.assertNotIn("next_at", final["itch_check"])
+            queue_check(self.publisher, run["id"])
+            self.assertEqual(self.publisher.status()["runs"][0]["itch_check"], {"state": "queued", "requested": 1400})
+
     def test_steam_success_receipt_must_match_requested_app(self):
         self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
         run = self.publisher.upload(self.publisher.prepare("steam")["id"])

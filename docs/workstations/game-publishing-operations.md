@@ -132,6 +132,12 @@ filename template. `{tag}` uses the whole tag (such as `v1.2.3`), and
 `Game_{version}_linux-x64.tar.gz` selects `Game_1.2.3_linux-x64.tar.gz` from
 `v1.2.3`. Configure one destination per platform archive.
 
+For a saved Steam or itch.io destination, use **Browse GitHub releases** to
+choose an archive from recent published tags. Basaltwater checks the selected
+asset ID, size, and SHA-256 before download. If the asset is replaced, reopen
+the picker to review the new selection. **Import a specific tag** also works
+for releases outside the picker’s recent list.
+
 Public releases work without a login. For a private repository,
 select **Use the VM’s GitHub login for this repository** and save a
 repository-scoped GitHub token with read access to Contents under **Git & credentials**.
@@ -457,10 +463,12 @@ cleanup. A changed destination configuration requires a fresh preparation.
 Open **Publish history** to reconcile an uncertain upload or follow its provider
 link directly from the run.
 
-For an itch.io upload with a BuildID, select **Check this BuildID on itch.io**
-in its history entry. The panel queries the original channel with the VM's
-Butler session and records when the channel last reported the exact build as
-current, pending or failed. Refresh the run to see the result. Butler 15.32.0
+Basaltwater automatically checks processing after Butler reports a successful
+upload with a BuildID. Checks stop when itch.io reports completion or failure,
+or after several attempts with increasing delays. Select **Check this BuildID
+on itch.io** in its history entry to check again. The panel queries the original
+channel with the VM's Butler session and records when it last reported the exact
+build as current, pending or failed. Butler 15.32.0
 provides the structured status output this check uses. Confirm game and channel
 download access separately on itch.io.
 
