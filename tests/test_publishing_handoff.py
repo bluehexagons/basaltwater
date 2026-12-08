@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from contextlib import redirect_stderr
+import argparse
+from contextlib import redirect_stderr, redirect_stdout
 import grp
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from common import publishing_handoff_steps as setup
 from lib.arg_parser import create_setup_argument_parser
@@ -21,7 +23,9 @@ from lib.publishing import Publishing
 from lib.publishing_archive import ARCHIVE_RECORD, load_archive
 from lib.publishing_build_recipe import build_and_complete, build_and_submit
 from lib.publishing_build_reports import REPORT
+from lib.publishing_cli import add_publishing_subparser, run_publishing_command
 from lib.publishing_handoff import STATE_DIR, receive_inbox, submit_export
+from lib.remote_utils import CommandTimeoutError
 from plugins.post_setup import build_post_setup_steps
 
 
@@ -81,6 +85,30 @@ class PublishingHandoffTests(unittest.TestCase):
         self.assertEqual(self.receive(), 0)
         self.assertEqual(read_json_file(str(root / REPORT))["state"], "received")
 
+    def test_receiver_retries_terminal_reports_and_receipts_after_storage_error(self):
+        with patch("lib.publishing_build_recipe.filesystem", return_value="cifs"), \
+                patch("lib.publishing_handoff.filesystem", return_value="cifs"), redirect_stderr(StringIO()):
+            with patch("lib.publishing_build_recipe.run_streamed", return_value=17):
+                with self.assertRaisesRegex(ValueError, "exited with status 17"):
+                    build_and_submit(str(self.export), str(self.inbox), "game-linux", "v1", ["./build"], timeout=60)
+            with patch("lib.publishing_build_reports.store_report", side_effect=OSError("disk full")):
+                self.assertEqual(self.receive(), 0)
+            self.assertEqual(len(list(self.state.glob("build-status-*.json"))), 1)
+            self.assertEqual(self.receive(), 0)
+            root = self.releases / "game-linux"
+            self.assertEqual(read_json_file(str(root / REPORT))["state"], "failed")
+            with patch("lib.publishing_build_recipe.run_streamed", return_value=0):
+                result = build_and_submit(str(self.export), str(self.inbox), "game-linux", "v2", ["./build"], timeout=60)
+            self.assertTrue(result["submission"].startswith("build-submission-"))
+            with patch("lib.publishing_build_reports.store_report", side_effect=OSError("disk full")):
+                self.assertEqual(self.receive(), 1)
+            self.assertFalse((self.state / result["submission"]).exists())
+            self.assertEqual(len(list(self.state.glob("build-outcome-*.json"))), 1)
+            self.assertEqual(load_archive(str(root))[0], "v2")
+            with patch("lib.publishing_handoff._store_submission", side_effect=AssertionError("ZIP was already accepted")):
+                self.assertEqual(self.receive(), 0)
+            self.assertEqual(read_json_file(str(root / REPORT))["state"], "received")
+
     def test_failed_recipe_and_rejected_handoff_preserve_the_previous_completed_zip(self):
         self.submit("v1")
         self.assertEqual(self.receive(), 1)
@@ -126,6 +154,39 @@ class PublishingHandoffTests(unittest.TestCase):
                 build_and_complete(str(self.root), "export", "v2", ["./build"], record=record, timeout=60)
         self.assertEqual(read_json_file(str(path))["state"], "failed")
         self.assertEqual(read_json_file(str(self.root / record))["build_id"], "v1")
+
+    def test_local_recipes_sharing_a_completion_record_are_serialized(self):
+        record = ".basaltwater/publishing-complete.json"
+        def competing_build(*args, **kwargs):
+            with self.assertRaisesRegex(RuntimeError, "busy"):
+                build_and_complete(str(self.root), "export", "v2", ["./second"], record=record, timeout=60)
+            return 0
+
+        with redirect_stderr(StringIO()), patch("lib.publishing_build_recipe.run_streamed", side_effect=competing_build) as spawn:
+            build_and_complete(str(self.root), "export", "v1", ["./first"], record=record, timeout=60)
+        spawn.assert_called_once()
+        self.assertEqual(read_json_file(str(self.root / record))["build_id"], "v1")
+
+    def test_recipe_cli_preserves_job_id_and_exit_status_on_failure(self):
+        parser = argparse.ArgumentParser()
+        add_publishing_subparser(parser.add_subparsers())
+        argv = ["publish", "build-local", str(self.root), "export", "v1", "--json", "--", "./build", "a b", "", "--json"]
+        report_name = ".basaltwater/publishing-complete.json.build-status.json"
+        for why, status, issue in ((17, 1, "build_failed"), (CommandTimeoutError("private-argument", 60), 124, "wait_timeout")):
+            result = {"side_effect": why} if isinstance(why, Exception) else {"return_value": why}
+            with self.subTest(issue=issue), redirect_stderr(StringIO()), redirect_stdout(StringIO()) as output, \
+                    patch("lib.publishing_build_recipe.run_streamed", **result) as spawn:
+                args = parser.parse_args(argv)
+                self.assertTrue(args.json)
+                self.assertEqual(run_publishing_command(args), status)
+                self.assertEqual(spawn.call_args.args[0], ["./build", "a b", "", "--json"])
+            document = json.loads(output.getvalue())
+            report = read_json_file(str(self.root / report_name))
+            self.assertEqual((document["issue"], document["build_job"]), (issue, report["job"]))
+            self.assertEqual(report["state"], "failed")
+            self.assertNotIn("private-argument", output.getvalue())
+            if issue == "build_failed":
+                self.assertEqual(document["child_exit_code"], 17)
 
     def test_schedule_waits_for_first_handoff_and_prepares_it_automatically(self):
         home = self.root / "publisher"
@@ -224,8 +285,10 @@ class PublishingInboxSetupTests(unittest.TestCase):
                 patch.object(setup, "run") as run:
             steps["Installing the command for game build recipes"](restored)
         install.assert_called_once_with("/opt/basaltwater/basaltwater.py", target_dir="/usr/local/bin")
-        run.assert_called_once_with(["/usr/local/bin/basaltw", "publish", "submit", "--help"],
-                                    capture_output=True, timeout=30)
+        self.assertEqual(run.call_args_list, [
+            call(["/usr/local/bin/basaltw", "publish", command, "--help"], capture_output=True, timeout=30)
+            for command in ("submit", "build")
+        ])
 
     def test_setup_parses_round_trips_and_orders_receiver_after_samba(self):
         parser = create_setup_argument_parser("Setup", for_remote=True)

@@ -29,7 +29,8 @@ def install_publishing_client(config: SetupConfig) -> None:
     if is_dry_run():
         return
     launcher = install_launcher(_MANAGED_SCRIPT, target_dir=SYSTEM_LAUNCHER_DIR)
-    run([launcher, "publish", "submit", "--help"], capture_output=True, timeout=30)
+    for command in ("submit", "build"):
+        run([launcher, "publish", command, "--help"], capture_output=True, timeout=30)
     print(f"  ✓ Verified the publishing client for {config.username}")
 
 

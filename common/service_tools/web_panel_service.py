@@ -2149,7 +2149,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                     if account:
                         body = render_publishing_account_status(self.state)
                     elif path == PUBLISHING_BUILD_STATUS_PATH:
-                        body = render_build_jobs(self.state)
+                        body = render_build_jobs(self.state, refresh=True)
                     else:
                         body = render_publishing(self.state, _PAGE_STYLE, workflow_only=True, read_only=not https)
                 except (OSError, RuntimeError, ValueError):

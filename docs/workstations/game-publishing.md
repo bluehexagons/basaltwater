@@ -378,7 +378,9 @@ versioned ZIPs on the share for later approval and retries. See the
    `bluehexagons/snake2d`, and the `snake-web.zip` release archive. You can
    enter the planned filename if the first release is still being built.
 2. Create the tag or start the release workflow in GitHub as usual. **Build jobs**
-   shows recent runs and links to their GitHub logs. Check that the workflow
+   shows recent runs and links to their GitHub logs. To follow a specific
+   workflow, enter its filename from `.github/workflows` in **GitHub Actions
+   workflow** when adding or editing the destination. Check that the workflow
    attached the ZIP or tarball to the published release. Use
    **Import latest GitHub release** for the stable track, or enable **Track
    prereleases** to follow that track. **Import a specific tag** lets you select

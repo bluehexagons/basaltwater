@@ -21,6 +21,7 @@ from zipfile import ZipFile
 from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_publishing as view
 from common.service_tools.web_panel_features import PanelFeatures
+from lib.publishing import project_revision
 from lib.publishing_archive import complete_archive
 from lib.publishing_auth import PublishingAuth
 from lib.publishing_build_status import project_build_sources
@@ -472,6 +473,21 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("example/game / v1.2.3 / web.zip", page)
         self.assertIn('href="https://github.com/example/game/releases"', page)
         self.assertEqual(self.publisher.status()["runs"], [])
+
+    def test_workflow_filter_can_change_through_panel_without_changing_review_revision(self):
+        project = self.publisher.save_project("ci", "", "butler", "owner/game:linux",
+                                              github_repository="example/game", github_asset="game.zip")
+        original = project_revision(project)
+        fields = {"csrf": self.state.csrf_token, "id": "ci", "provider": "butler", "target": "owner/game:linux",
+                  "record": project["record"], "github_repository": "example/game", "github_asset": "game.zip"}
+        for selection in ("release.yml", ""):
+            handler = self.handler("/actions/publishing/project", fields | {"github_workflow": selection})
+            handler.do_POST()
+            self.assertEqual(handler.send_response.call_args.args[0].value, 303)
+            with self.publisher.store.transaction() as db:
+                saved = self.publisher.store.get(db, "projects", "ci")
+            self.assertEqual(project_build_sources(saved)[0].workflow, selection)
+            self.assertEqual(project_revision(saved), original)
 
     def test_saved_github_asset_enables_one_click_preparation(self):
         csrf = self.state.csrf_token

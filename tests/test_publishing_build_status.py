@@ -5,10 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
-from lib.publishing_build_status import BuildSource, PublishingBuildStatus
+from lib.atomic_io import write_json_atomic
+from lib.publishing_build_reports import REPORT
+from lib.publishing_build_status import BuildSource, PublishingBuildStatus, _completed_build
 from lib.publishing_github import GitHubRetry, recent_workflow_runs
 
 
@@ -24,6 +27,47 @@ class PublishingBuildStatusTests(unittest.TestCase):
         self.assertEqual(result[0] | {"updated": 0},
                          {"name": "Release", "ref": "v2", "number": 21, "state": "success",
                           "updated": 0, "url": "https://github.com/team/game/actions/runs/41"})
+
+    def test_workflow_filter_validates_before_requesting_and_uses_literal_filename(self):
+        with patch("lib.publishing_github._metadata", return_value={"workflow_runs": []}) as metadata:
+            with self.assertRaises(ValueError):
+                recent_workflow_runs(Path("/unused"), "team/game", private=True, workflow="../release.yml")
+            metadata.assert_not_called()
+            recent_workflow_runs(Path("/unused"), "team/game", private=False, workflow="Release-web.yaml")
+        metadata.assert_called_once_with("/repos/team/game/actions/workflows/Release-web.yaml/runs?per_page=5", "", timeout=8)
+
+    def test_bad_completion_record_does_not_hide_a_current_builder_job(self):
+        stamp = time.time()
+        job = {"schema": 1, "job": "1" * 32, "stream": "game-web", "version": "v2",
+               "state": "building", "started": stamp, "updated": stamp}
+        with tempfile.TemporaryDirectory() as directory:
+            write_json_atomic(str(Path(directory) / REPORT), job)
+            write_json_atomic(str(Path(directory) / "publishing-archive.json"), {})
+            data = _completed_build(BuildSource("archive", directory))
+        self.assertEqual(data["job"], job)
+        self.assertEqual(data["version"], "")
+        self.assertIn("completion record is invalid", data["completion_error"])
+
+    def test_provider_backoff_does_not_delay_completed_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            monitor = PublishingBuildStatus(Path(directory))
+            github = BuildSource("github", "team/game")
+            source = BuildSource("archive", directory)
+            observed = threading.Event()
+            collect = monitor._collect
+
+            def refresh(kind, sources):
+                collect(kind, sources)
+                observed.set()
+
+            with patch("lib.publishing_build_status.recent_workflow_runs",
+                       side_effect=GitHubRetry("rate-limited", retry_at=time.time() + 600)) as request:
+                monitor._observe(github)
+                with patch.object(monitor, "_collect", side_effect=refresh):
+                    monitor.request([github, source])
+                    self.assertTrue(observed.wait(2))
+                request.assert_called_once()
+            self.assertIn(source, monitor.readings())
 
     def test_refresh_deduplicates_observations_and_keeps_last_good_result(self):
         with tempfile.TemporaryDirectory() as home:

@@ -321,6 +321,8 @@ readable stream directory, and verifies each ZIP before updating the
 completion record. Configure that stream's directory in the panel. **Build
 jobs** shows the latest reported recipe and latest received ZIP for each
 configured source. A build with no heartbeat for two minutes appears as stale.
+If a submitted build has no receipt after five minutes, check the inbox
+service log on the storage host.
 Use **Schedule build preparation** to have new builds
 show up for review automatically. Each poll prepares the latest received
 version. Storefront uploads still require approval.
@@ -354,9 +356,12 @@ basaltw patch 192.168.20.48 builder --publishing-client
 For three VMs, patch the Samba VM as the storage host and use the
 `smb_builds_read` group in place of `publisher` for read access.
 The publisher can keep using its current destination settings for older builds.
-Set **Shared ZIP directory** to the new stream directory when you switch to `submit`.
-Update the storage host's inbox runtime when using `publish build`. It accepts
-jobs from both `publish build` and `publish submit`.
+Set **Shared ZIP directory** to the stream directory on the publisher. Update
+the storage host's inbox runtime to pick up `publish build` submissions.
+Receivers that use the older inbox format leave new recipe submissions queued
+until upgraded. They can still receive completed exports sent with
+`publish submit`. If an earlier mixed-version attempt was already rejected,
+update the receiver and resend the completed export with `publish submit`.
 
 ### Import a completed local or builder export
 
@@ -588,7 +593,7 @@ detection cannot prove a binary or image contains no writing.
 | Item | Location or limit |
 | --- | --- |
 | Operational records, approval authority and dispatch ledger | `~/.local/share/basaltwater/publishing/state.sqlite3`; private owner-only directory/files |
-| Build jobs | The panel shows the latest recipe per configured local export or shared stream, and up to five recent GitHub runs per repository. GitHub checks run while the Publishing tab is open, with at least three minutes between checks of the same repository. |
+| Build jobs | The panel shows the latest recipe per configured local export or shared stream, and up to five recent GitHub runs per repository or selected workflow. GitHub checks run while the Publishing tab is open, with at least three minutes between checks of the same source. |
 | Prepared builds | At most 100 records. Directory exports and default GitHub imports retain files in `~/.local/share/basaltwater/publishing/artifacts/`. A configured GitHub mount retains compressed archives. |
 | GitHub import staging | Up to 2 GiB for the compressed download, plus the unpacked build. Interrupted intake is shown in the panel and can be requested again. |
 | Mounted archive and shared ZIP staging | `~/.local/share/basaltwater/publishing/archive-work/`. Allow SSD space for the compressed and unpacked files during preparation and upload, plus Steam working files during upload. Preparation and upload can overlap. Workers reclaim interrupted staging when they next take its lease. |

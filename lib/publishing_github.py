@@ -10,6 +10,7 @@ import hashlib
 import http.client
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import struct
@@ -163,10 +164,19 @@ def _metadata(path: str, token: str, *, timeout: int | None = None):
     return parse_json(data)
 
 
-def recent_workflow_runs(home: Path, repository: str, *, private: bool) -> list[dict]:
+def workflow_filename(value: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,118}\.ya?ml", value):
+        raise ValueError("Enter the workflow filename from .github/workflows, such as release.yml.")
+    return value
+
+
+def recent_workflow_runs(home: Path, repository: str, *, private: bool, workflow: str = "") -> list[dict]:
     repository = validate_github_runner_repository(repository)
+    actions = f"/repos/{repository}/actions"
+    if workflow:
+        actions += "/workflows/" + workflow_filename(workflow)
     token = _github_token(home) if private else ""
-    value = _metadata(f"/repos/{repository}/actions/runs?per_page={WORKFLOW_RUN_LIMIT}", token, timeout=8)
+    value = _metadata(f"{actions}/runs?per_page={WORKFLOW_RUN_LIMIT}", token, timeout=8)
     if not isinstance(value, dict) or not isinstance(value.get("workflow_runs"), list):
         raise ReleaseImportError("GitHub returned invalid workflow run metadata.")
     runs = []

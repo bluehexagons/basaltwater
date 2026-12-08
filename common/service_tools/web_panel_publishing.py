@@ -125,13 +125,13 @@ _GITHUB_JOB_STATES = {
     "skipped": ("Skipped", "neutral"), "action_required": ("Action required", "attention"),
     "stale": ("Stale", "attention"), "startup_failure": ("Could not start", "error"),
 }
+_INBOX_RECEIPT_WAIT = 300
 
 
-def render_build_jobs(state, projects: list[dict] | None = None) -> str:
-    refresh = projects is None
-    if refresh:
+def render_build_jobs(state, projects: list[dict] | None = None, *, refresh: bool = False) -> str:
+    if projects is None:
         with state.publishing.store.transaction() as db:
-            projects = state.publishing.store.records(db, "projects")[:200]
+            projects = state.publishing.store.records(db, "projects", limit=200)
     sources = {}
     for project in projects:
         for source in project_build_sources(project):
@@ -147,6 +147,8 @@ def render_build_jobs(state, projects: list[dict] | None = None) -> str:
         data = reading.get("data", {})
         title = {"github": "GitHub Actions · " + source.location, "archive": "Shared ZIPs · " + Path(source.location).name,
                  "local": "Completed export"}[source.kind]
+        if source.workflow:
+            title += " · " + source.workflow
         content += '<article class="publishing-card"><h3>' + _escape(title) + '</h3><p>' + _escape(", ".join(dict.fromkeys(names))) + '</p>'
         if not reading:
             content += '<p class="empty">Waiting for the first check.</p>'
@@ -168,13 +170,21 @@ def render_build_jobs(state, projects: list[dict] | None = None) -> str:
             report = data.get("job")
             if report:
                 label, tone = _BUILD_JOB_STATES[report["state"]]
-                if report["state"] in ACTIVE and time.time() - report["updated"] > STALE_AFTER:
+                age = time.time() - report["updated"]
+                if report["state"] in ACTIVE and age > STALE_AFTER:
                     label, tone = "Build status stale", "attention"
+                elif report["state"] == "submitted" and age > _INBOX_RECEIPT_WAIT:
+                    label, tone = "Inbox receipt overdue", "attention"
                 content += '<div class="publishing-summary">' + _record(
                     report["version"], "Builder job " + report["job"][:12], label, tone, timestamp=report["updated"]) + '</div>'
+            if data.get("job_error"):
+                content += '<p class="publishing-error">' + _escape(data["job_error"]) + '</p>'
             version = data.get("version")
             label = "Latest received ZIP" if source.kind == "archive" else "Latest completed export"
-            content += '<p>' + label + (' <code>' + _escape(version) + '</code>' if version else ' · None recorded') + '</p>'
+            if data.get("completion_error"):
+                content += '<p class="publishing-error">' + _escape(data["completion_error"]) + '</p>'
+            else:
+                content += '<p>' + label + (' <code>' + _escape(version) + '</code>' if version else ' · None recorded') + '</p>'
         if reading.get("checked"):
             checked = reading["observed"] if reading["error"] and reading["observed"] else reading["checked"]
             content += '<p class="muted">' + ("Last successful check " if reading["error"] and reading["observed"] else "Checked ") + _time(checked) + '</p>'
@@ -346,6 +356,8 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
         storage_hint = ("Prefilled from VM setup. Clear to use local storage or enter another mount." if setup_mount
                         else "Optional. Keep compressed builds on a writable HDD or SMB mount. Leave blank for local storage.")
         github = (_input("github_repository", "GitHub repository", project.get("github_repository", ""), required=False, hint="Use a GitHub URL or owner/repo.") +
+                  _input("github_workflow", "GitHub Actions workflow", project.get("github_workflow", ""), required=False,
+                         hint="Enter a filename such as release.yml, or leave blank to show all workflows.") +
                   _input("github_asset", "Release asset filename", project.get("github_asset", ""), required=False,
                          hint="Use a .zip or .tar.gz filename. Use {tag} for v1.2.3 or {version} for 1.2.3.") +
                   _checkbox("github_prerelease", "Track prereleases", checked=project.get("github_prerelease", False)) +
@@ -842,7 +854,7 @@ FIELDS = {
     "itch-key": {"api_key"}, "login": {"provider", "username"}, "login-input": {"id", "challenge", "response"},
     "login-cancel": {"id"}, "logout": {"provider", "confirmation"},
     "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "archive_root",
-                "github_repository", "github_asset", "github_private", "github_prerelease", "github_storage", "github_unwrap",
+                "github_repository", "github_workflow", "github_asset", "github_private", "github_prerelease", "github_storage", "github_unwrap",
                 "title", "gogs_repository"},
     "prepare": {"project", "tag", "asset", "latest"},
     "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"},
@@ -899,6 +911,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
                              depot=values.get("depot", ""), username=values.get("username", ""), record=values["record"],
                              hidden=values.get("hidden") == "yes", build_root=values.get("build_root", ""),
                              archive_root=values.get("archive_root", ""), github_repository=github,
+                             github_workflow=values.get("github_workflow", "").strip() if "github_workflow" in values else None,
                              github_asset=values.get("github_asset", ""), github_private=values.get("github_private") == "yes",
                              github_prerelease=values.get("github_prerelease") == "yes",
                              github_storage=values.get("github_storage") if values.get("github_repository") else None,

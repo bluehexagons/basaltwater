@@ -9,7 +9,7 @@ from common.service_tools.web_panel_templates import render_document
 from lib.publishing import DestinationExists, target
 from lib.publishing_archive import archive_directory
 from lib.publishing_artifacts import checked_directory
-from lib.publishing_github import ReleaseImportError, ReleasePending, release_asset_pattern, release_choices
+from lib.publishing_github import ReleaseImportError, ReleasePending, release_asset_pattern, release_choices, workflow_filename
 from lib.publishing_itch import list_channels
 from lib.publishing_project_import import (
     DiscoveryError, github_repository, gogs_default_branch, gogs_repository, itch_game, list_itch_games,
@@ -19,7 +19,7 @@ from lib.publishing_store import identifier, safe_text
 
 ACTION = "/actions/publishing/import"
 OPTIONS = {"hidden", "github_private", "github_prerelease", "github_unwrap"}
-SETTINGS = {"game", "title", "id", "channel", "github_repository", "github_asset", "github_storage",
+SETTINGS = {"game", "title", "id", "channel", "github_repository", "github_workflow", "github_asset", "github_storage",
             "gogs_repository", "archive_root", "build_root", "repository", *OPTIONS}
 FIELDS = {"step", "game_choice", "channel_choice", "asset_choice", *SETTINGS}
 
@@ -100,6 +100,8 @@ def _configure(state, values: dict[str, str], *, channels: list | None = None, r
     fields += _fieldset("Destination", destination)
     github = (_input("github_repository", "GitHub repository", _safe_address(values.get("github_repository", "")), required=False,
                      hint="Paste the repository URL or enter owner/repo.") +
+              _input("github_workflow", "GitHub Actions workflow", values.get("github_workflow", ""), required=False,
+                     hint="Enter a filename such as release.yml, or leave blank to show all workflows.") +
               _checkbox("github_private", "Use the VM’s GitHub login", checked=values.get("github_private") == "yes") +
               _checkbox("github_prerelease", "Track prereleases", checked=values.get("github_prerelease") == "yes") +
               _button("Find release archives", "github") +
@@ -135,6 +137,8 @@ def _review(state, values: dict[str, str]) -> str:
     if values["github_repository"]:
         track = "Prereleases" if values.get("github_prerelease") else "Stable releases"
         rows.extend([("GitHub repository", values["github_repository"]), ("Release track", track)])
+        if values.get("github_workflow"):
+            rows.append(("GitHub Actions workflow", values["github_workflow"]))
         rows.append(("Release asset", values.get("github_asset") or "Choose an archive when importing a specific tag"))
         rows.append(("Archive storage", values.get("github_storage") or "Local publishing storage"))
         if values.get("github_private"):
@@ -190,6 +194,11 @@ def _validate(values: dict[str, str]) -> None:
     github = values.get("github_repository", "")
     if github:
         values["github_repository"] = github_repository(github)
+        if values.get("github_workflow"):
+            try:
+                values["github_workflow"] = workflow_filename(values["github_workflow"].strip())
+            except ValueError as exc:
+                raise DiscoveryError(str(exc)) from None
         if values.get("github_asset"):
             try:
                 release_asset_pattern(values["github_asset"])
@@ -200,7 +209,7 @@ def _validate(values: dict[str, str]) -> None:
                 values["github_storage"] = release_mount(safe_text(mount, limit=4096))
             except ValueError:
                 raise DiscoveryError("Enter the absolute HDD or SMB mount path for GitHub archives.") from None
-    elif any(values.get(key) for key in ("github_asset", "github_prerelease", "github_unwrap")):
+    elif any(values.get(key) for key in ("github_asset", "github_prerelease", "github_unwrap", "github_workflow")):
         raise DiscoveryError("Enter a GitHub repository to use release asset settings.")
     if values.get("gogs_repository"):
         values["gogs_repository"] = gogs_repository(values["gogs_repository"])
@@ -290,6 +299,7 @@ def import_action(state, values: dict[str, str]) -> tuple[str, str]:
             github_prerelease=values.get("github_prerelease") == "yes", github_private=values.get("github_private") == "yes",
             github_unwrap=values.get("github_unwrap") == "yes", gogs_repository=values.get("gogs_repository", ""),
             archive_root=values.get("archive_root", ""), build_root=values.get("build_root", ""),
+            github_workflow=values.get("github_workflow", ""),
         )
         return "", values["id"]
     except ReleasePending:

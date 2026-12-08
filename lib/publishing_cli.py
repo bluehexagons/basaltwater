@@ -14,6 +14,7 @@ from lib.publishing import PROVIDERS, Publishing
 from lib.publishing_archive import complete_archive, transfer_archive
 from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import PublishingAuth, credential_paths, environment, executable
+from lib.publishing_build_recipe import BuildRecipeFailure
 from lib.publishing_github import ReleaseImportError
 from lib.publishing_store import file_lock, private_directory
 from lib.publishing_worker import work
@@ -42,6 +43,7 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     sources.add_argument("--build-root", default="", help="Completed export directory or mounted builder share")
     sources.add_argument("--archive-root", default="", help="Directory with completed ZIPs and publishing-archive.json")
     command.add_argument("--github-repository", default="", help="GitHub OWNER/REPO used for release archives")
+    command.add_argument("--github-workflow", metavar="FILENAME", help="Filter panel build runs to a workflow such as release.yml")
     command.add_argument("--github-asset", default="", help="ZIP or tar.gz filename with optional {tag} or {version}")
     command.add_argument("--github-private", action="store_true", help="Use the VM account's GitHub CLI credentials")
     command.add_argument("--github-prerelease", action="store_true", help="Track published GitHub prereleases")
@@ -79,7 +81,7 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
             command.add_argument("inbox", help="Mounted SMB publishing inbox")
             command.add_argument("stream")
         command.add_argument("version")
-        command.add_argument("recipe", nargs=argparse.REMAINDER, metavar="COMMAND")
+        command.add_argument("recipe", nargs="+", metavar="COMMAND")
     command = commands.add_parser("inbox-receive", help="Process completed submissions on their storage host")
     command.add_argument("incoming")
     command.add_argument("releases")
@@ -171,7 +173,8 @@ def run_publishing_command(args: argparse.Namespace) -> int:
                                             build_root=args.build_root, github_repository=args.github_repository,
                                             github_private=args.github_private, github_asset=args.github_asset,
                                             archive_root=args.archive_root, github_prerelease=args.github_prerelease,
-                                            github_unwrap=args.github_unwrap, github_storage=args.github_storage)
+                                            github_unwrap=args.github_unwrap, github_storage=args.github_storage,
+                                            github_workflow=args.github_workflow)
         elif name == "complete":
             result = complete_record(args.repository, args.path, args.build_id, args.record)
         elif name == "archive-complete":
@@ -187,14 +190,11 @@ def run_publishing_command(args: argparse.Namespace) -> int:
         elif name in {"build", "build-local"}:
             from lib.publishing_build_recipe import build_and_complete, build_and_submit
 
-            stage = "build"
-            recipe = args.recipe
-            recipe = recipe[1:] if recipe[:1] == ["--"] else recipe
             if name == "build-local":
-                result = build_and_complete(args.repository, args.export, args.version, recipe,
+                result = build_and_complete(args.repository, args.export, args.version, args.recipe,
                                             record=args.record, timeout=args.timeout)
             else:
-                result = build_and_submit(args.export, args.inbox, args.stream, args.version, recipe, timeout=args.timeout)
+                result = build_and_submit(args.export, args.inbox, args.stream, args.version, args.recipe, timeout=args.timeout)
         elif name == "inbox-receive":
             from lib.publishing_handoff import receive_inbox
 
@@ -307,6 +307,12 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             return write_result(from_report({**result, "stage": "authentication", "effect": "unknown"}, ok=False,
                                             issue="authentication_failed", error="The provider login did not succeed"))
         return write_result(success(**result))
+    except BuildRecipeFailure as exc:
+        fields = {"build_job": exc.job, "stage": exc.stage,
+                  "effect": "unknown" if exc.stage == "completion" else "none"}
+        if exc.exit_code is not None:
+            fields["child_exit_code"] = exc.exit_code
+        return write_result(failure(exc.issue, str(exc), **fields))
     except KeyboardInterrupt:
         if name not in {"build", "build-local"}:
             raise

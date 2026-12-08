@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import suppress
 from dataclasses import dataclass
+import os
 from pathlib import Path
+import stat
 from threading import Lock, Thread
 import time
 
@@ -21,13 +24,14 @@ class BuildSource:
     location: str
     record: str = ""
     private: bool = False
+    workflow: str = ""
 
 
 def project_build_sources(project: dict) -> list[BuildSource]:
     sources = []
     if project.get("github_repository"):
         sources.append(BuildSource("github", project["github_repository"].lower(),
-                                   private=bool(project.get("github_private"))))
+                                   private=bool(project.get("github_private")), workflow=project.get("github_workflow", "")))
     if project.get("archive_root"):
         sources.append(BuildSource("archive", project["archive_root"]))
     elif root := project.get("build_root") or project.get("repository"):
@@ -36,34 +40,42 @@ def project_build_sources(project: dict) -> list[BuildSource]:
 
 
 def _completed_build(source: BuildSource) -> dict:
+    data: dict = {"version": "", "job": None}
     if source.kind == "local":
         target = Path(source.location) / source.record
-        report = None
-        version = ""
         try:
             with directory_fd(str(target.parent)) as fd:
-                try:
-                    report = read_report(fd, target.name + ".build-status.json")
-                except ValueError:
-                    pass
+                _read_job(data, fd, target.name + ".build-status.json")
         except FileNotFoundError:
             pass
         try:
             record, _ = load_completion(source.location, source.record)
-            version = record["build_id"]
+            data["version"] = record["build_id"]
         except FileNotFoundError:
             pass
-        return {"version": version, "job": report}
-    try:
-        with directory_fd(source.location) as fd:
-            record = _load_archive_record(fd, optional=True)
+        except ValueError:
+            data["completion_error"] = "The completed export or its completion record is unavailable."
+    else:
+        with suppress(FileNotFoundError), directory_fd(source.location) as fd:
+            _read_job(data, fd)
             try:
-                report = read_report(fd)
+                if record := _load_archive_record(fd, optional=True):
+                    archive = os.stat(record["archive"], dir_fd=fd, follow_symlinks=False)
+                    if not stat.S_ISREG(archive.st_mode) or archive.st_nlink != 1 or archive.st_size != record["size"]:
+                        raise FileNotFoundError
+                    data["version"] = record["build_id"]
+            except FileNotFoundError:
+                data["completion_error"] = "The ZIP named by the completion record is missing or has changed."
             except ValueError:
-                report = None
-    except FileNotFoundError:
-        return {}
-    return {"version": record["build_id"] if record else "", "job": report}
+                data["completion_error"] = "The shared ZIP completion record is invalid."
+    return data
+
+
+def _read_job(data: dict, fd: int, name: str | None = None) -> None:
+    try:
+        data["job"] = read_report(fd) if name is None else read_report(fd, name)
+    except ValueError:
+        data["job_error"] = "The builder’s status report is invalid."
 
 
 class PublishingBuildStatus:
@@ -85,16 +97,17 @@ class PublishingBuildStatus:
         current = time.monotonic()
         with self._lock:
             self._cache = {source: self._cache[source] for source in sources if source in self._cache}
-            for kind in ("completed", "github"):
+            for kind in ("local", "archive", "github"):
                 if kind in self._running:
                     continue
                 due = [source for source in sources
-                       if (source.kind == "github") == (kind == "github")
+                       if source.kind == kind
                        and self._cache.get(source, {}).get("next", 0) <= current
-                       and (kind == "completed" or self._github_next[source.private] <= current)]
+                       and (kind != "github" or self._github_next[source.private] <= current)]
                 if not due:
                     continue
-                # Process local records together. Stagger provider requests across repositories.
+                # A slow SMB read must not hold up local exports or GitHub.
+                # Stagger provider requests across repositories.
                 if kind == "github":
                     due = [min(due, key=lambda source: self._cache.get(source, {}).get("checked", 0))]
                 self._running.add(kind)
@@ -118,7 +131,7 @@ class PublishingBuildStatus:
         delay = 180 if github else 10
         retry = 0.0
         try:
-            data = ({"runs": recent_workflow_runs(self.home, source.location, private=source.private)}
+            data = ({"runs": recent_workflow_runs(self.home, source.location, private=source.private, workflow=source.workflow)}
                     if github else _completed_build(source))
         except GitHubRetry as exc:
             error = "GitHub Actions is temporarily unavailable."

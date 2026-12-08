@@ -53,7 +53,7 @@ with TemporaryDirectory() as directory:
             print(importer.render_import(state, _PAGE_STYLE, content))
         elif mode.startswith("build-jobs"):
             project = publisher.save_project("example", "", "butler", "example/game:web",
-                                             github_repository="example/game")
+                                             github_repository="example/game", github_workflow="release.yml")
             source = project_build_sources(project)[0]
             now = time.time()
             state.publishing_auth = SimpleNamespace(views=lambda: [])
@@ -232,6 +232,7 @@ test.describe('publishing live updates', () => {
     await page.route(url + '/build-status', route => route.fulfill({contentType: 'text/html', body: statuses[mode]}));
     await openPublishing(page, 'build-jobs-start', '#build-jobs');
     const jobs = page.locator('#build-jobs');
+    await expect(jobs.getByRole('heading', {name: 'GitHub Actions · example/game · release.yml'})).toBeVisible();
     await expect(jobs.getByText('Running', {exact: true})).toBeVisible();
     const run = jobs.getByRole('link', {name: /Release build/});
     await expect(run).toHaveAttribute('href', 'https://github.com/example/game/actions/runs/42');
@@ -262,6 +263,7 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await expect(page.getByText('Current · 1.0 · #21 · completed')).toBeVisible();
   await page.getByLabel('Existing itch.io channel').selectOption('web');
   await page.getByLabel('GitHub repository', {exact: false}).fill('https://github.com/owner/snake');
+  await page.getByLabel('GitHub Actions workflow').fill('release.yml');
   await page.getByRole('button', {name: 'Find release archives'}).click();
   await expect(page.getByLabel('itch.io channel name', {exact: false})).toHaveValue('web');
   await page.getByLabel('Archives in this release').selectOption('snake-web.zip');
@@ -269,12 +271,14 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await expect(page.getByRole('heading', {name: 'Review A Simple Snake Game'})).toBeVisible();
   await expect(page.getByText('owner/snake:web', {exact: true})).toBeVisible();
   await expect(page.getByText('snake-web.zip', {exact: true})).toBeVisible();
+  await expect(page.getByText('release.yml', {exact: true})).toBeVisible();
   for (const colorScheme of ['light', 'dark']) {
     await page.emulateMedia({colorScheme});
     expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   }
   await page.getByRole('button', {name: 'Edit settings'}).click();
   await expect(page.getByLabel('Release asset filename', {exact: false})).toHaveValue('snake-web.zip');
+  await expect(page.getByLabel('GitHub Actions workflow')).toHaveValue('release.yml');
 });
 
 test.describe('status agent review', () => {

@@ -118,8 +118,9 @@ class PublishingStore:
         return value
 
     @staticmethod
-    def records(connection, kind: str) -> list[dict]:
-        return [json.loads(row[0]) for row in connection.execute("SELECT document FROM records WHERE kind=? ORDER BY rowid DESC", (kind,))]
+    def records(connection, kind: str, *, limit: int = -1) -> list[dict]:
+        rows = connection.execute("SELECT document FROM records WHERE kind=? ORDER BY rowid DESC LIMIT ?", (kind, limit))
+        return [json.loads(row[0]) for row in rows]
 
     def snapshot(self) -> dict:
         from lib.publishing_release_storage import archive_default

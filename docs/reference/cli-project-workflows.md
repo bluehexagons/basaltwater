@@ -98,13 +98,16 @@ on success. For an already completed export, use `submit`. For local exports,
 `build-local` runs the recipe in the current working directory and writes status
 alongside the selected completion record. The recipe timeout defaults to 7,200
 seconds and accepts 1–86,400 seconds. Recipe output stays on the builder's
-stderr. The storage host configured with `--publishing-inbox` verifies each
+stderr. Recipe failures return the build job ID and, when available, the child
+exit code. The storage host configured with `--publishing-inbox` verifies each
 submitted ZIP and exposes it under `RELEASES/STREAM` for publishing preparation.
 For manually managed ZIPs, run `archive-complete` after finishing the versioned ZIP
 to write `publishing-archive.json`. Run `archive-transfer` on the storage host to
 verify that ZIP, copy it into a local release directory, and advance the record.
 With `--group`, it grants that local group read access. Use
 `--github-repository OWNER/REPO` for release imports,
+`--github-workflow FILENAME` to filter the panel's build jobs to a workflow
+such as `release.yml` (pass an empty string to clear the filter),
 `--github-asset ARCHIVE_FILENAME` for a `.zip` or `.tar.gz` filename, and
 `--github-private` to use the VM's GitHub CLI login. A saved filename can use
 `{tag}` for the full tag or `{version}` to strip one leading `v`. Add

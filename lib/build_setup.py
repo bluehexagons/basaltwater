@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 import copy
 from dataclasses import asdict
 import hashlib
@@ -428,7 +428,9 @@ def _setup_progress() -> Iterator[Callable[[str], None]]:
         nonlocal stage, updated
         with lock:
             stage, updated = message, time.monotonic()
-            print(f"  {message}", flush=True)
+            # An output consumer can close while guarded work still runs.
+            with suppress(BrokenPipeError):
+                print(f"  {message}", flush=True)
 
     def heartbeat() -> None:
         nonlocal updated
@@ -436,8 +438,9 @@ def _setup_progress() -> Iterator[Callable[[str], None]]:
             with lock:
                 observed = time.monotonic()
                 if stage and observed - updated >= PROGRESS_INTERVAL:
-                    print(f"  Setup in progress ({int(observed - started)}s elapsed) · Last update: {stage}",
-                          flush=True)
+                    with suppress(BrokenPipeError):
+                        print(f"  Setup in progress ({int(observed - started)}s elapsed) · Last update: {stage}",
+                              flush=True)
                     updated = observed
 
     worker = Thread(target=heartbeat, name="build-setup-progress", daemon=True)

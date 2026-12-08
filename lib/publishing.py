@@ -19,7 +19,7 @@ from lib.gogs_repository import normalize_repository_url
 from lib.project_manifest import load_manifest
 from lib.publishing_archive import ArchivePending, archive_backed, archive_directory, load_archive, unpack_archive
 from lib.publishing_artifacts import checked_directory, load_completion, relative_path, scan, snapshot
-from lib.publishing_github import ReleaseImportError, release_asset_pattern
+from lib.publishing_github import ReleaseImportError, release_asset_pattern, workflow_filename
 from lib.publishing_languages import language_tag, parse_publishing
 from lib.publishing_release_storage import archive_default, queue_archive_cleanup, release_mount
 from lib.publishing_store import PublishingStore, digest, file_lock, identifier, now, private_directory, safe_text
@@ -72,7 +72,7 @@ def project_languages(project: dict) -> dict:
 
 
 def project_build_config(project: dict) -> dict:
-    return {key: value for key, value in project.items() if key not in {"title", "gogs_repository"}}
+    return {key: value for key, value in project.items() if key not in {"title", "gogs_repository", "github_workflow"}}
 
 
 def project_revision(project: dict, *, languages: dict | None = None) -> str:
@@ -132,7 +132,8 @@ class Publishing:
                      hidden: bool = False, build_root: str = "", github_repository: str = "",
                      github_private: bool = False, github_asset: str = "", archive_root: str = "",
                      github_prerelease: bool = False, github_storage: str | None = None, github_unwrap: bool = False,
-                     title: str | None = None, gogs_repository: str | None = None, create_only: bool = False) -> dict:
+                     title: str | None = None, gogs_repository: str | None = None, create_only: bool = False,
+                     github_workflow: str | None = None) -> dict:
         service = provider(service)
         project = {"id": identifier(project_id), "repository": str(checked_directory(repository)) if repository else "",
                    "provider": service, "target": target(destination, service), "record": relative_path(record)}
@@ -152,7 +153,7 @@ class Publishing:
                 project["github_prerelease"] = True
             if github_unwrap:
                 project["github_unwrap"] = True
-        elif github_asset or github_prerelease or github_storage or github_unwrap:
+        elif github_asset or github_prerelease or github_storage or github_unwrap or github_workflow:
             raise ValueError("Configure a GitHub repository before saving release settings")
         if not (repository or build_root or github_repository or archive_root):
             raise ValueError("Configure a completed export, a shared ZIP directory or a GitHub repository")
@@ -175,6 +176,10 @@ class Publishing:
             if gogs_repository:
                 project["gogs_repository"] = normalize_repository_url(safe_text(gogs_repository, limit=512), label="Gogs repository")
             if github_repository:
+                if github_workflow is None and github_repository.lower() == previous.get("github_repository", "").lower():
+                    github_workflow = previous.get("github_workflow")
+                if github_workflow:
+                    project["github_workflow"] = workflow_filename(github_workflow)
                 if github_storage is None:
                     github_storage = previous.get("github_storage", "") if row else archive_default(db)
                 if github_storage:

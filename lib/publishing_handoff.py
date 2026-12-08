@@ -23,7 +23,7 @@ from lib.publishing_archive import (
     _write_archive_record,
 )
 from lib.publishing_artifacts import checked_directory, scan
-from lib.publishing_build_reports import receive_reports, store_report, validate_report
+from lib.publishing_build_reports import queue_outcome, receive_reports, validate_report
 from lib.publishing_github import MAX_ARCHIVE_BYTES, MAX_METADATA_BYTES, ReleaseImportError
 from lib.publishing_handoff_config import STATE_DIR, inbox_paths
 from lib.publishing_store import identifier
@@ -32,7 +32,8 @@ from lib.setup_directories import directory_fd
 
 
 _SUBMISSION_PREFIX = "submission-"
-_SUBMISSION_NAME = re.compile(r"submission-[0-9a-f]{32}")
+_BUILD_SUBMISSION_PREFIX = "build-submission-"
+_SUBMISSION_NAME = re.compile(r"(?:build-)?submission-[0-9a-f]{32}")
 _BAD_REQUEST_ERRNOS = {errno.ELOOP, errno.ENOTDIR, errno.EISDIR, errno.ENOENT}
 
 
@@ -96,7 +97,9 @@ def submit_export(export: str, inbox: str, stream: str, version: str, *, build: 
             with directory_fd(work) as work_fd:
                 size, checksum = _read_archive(work_fd, archive)
                 record = {"version": 1, "archive": archive, "build_id": version, "size": size, "sha256": checksum}
-                job = _SUBMISSION_PREFIX + uuid4().hex
+                # Receivers predating recipe metadata ignore this prefix and
+                # leave the submission queued for the upgraded receiver.
+                job = (_BUILD_SUBMISSION_PREFIX if build else _SUBMISSION_PREFIX) + uuid4().hex
                 pending = "." + job
                 os.mkdir(pending, mode=0o700, dir_fd=inbox_fd)
                 path = f"/proc/self/fd/{inbox_fd}/{pending}"
@@ -151,7 +154,7 @@ def receive_inbox(incoming: str, releases: str, group: str, *, expected_mount: s
             try:
                 receive_reports(inbox_fd, state_fd, destination, gid, disk)
             except OSError:
-                print("Could not read publishing build reports. Continuing with submitted ZIPs.", file=sys.stderr)
+                print("Could not process some publishing build reports. The receiver will retry.", file=sys.stderr)
             received = 0
             with os.scandir(state_fd) as entries:
                 for entry in entries:
@@ -179,43 +182,56 @@ def receive_inbox(incoming: str, releases: str, group: str, *, expected_mount: s
                             raise ValueError("Invalid publishing submission")
                         stream = identifier(meta["stream"])
                         record = _load_archive_record(request_fd)
-                        if build := meta.get("build"):
-                            with suppress(ValueError, KeyError, TypeError):
-                                report = validate_report(
-                                    {"schema": 1, "stream": stream, "version": record["build_id"],
-                                     "job": build["job"], "started": build["started"], "state": "submitted",
-                                     "updated": max(time.time(), build["started"])}, incoming=True)
+                        report = _submission_report(meta.get("build"), stream, record["build_id"])
                         if record["archive"] != record["build_id"] + ".zip":
                             raise ValueError("Submission ZIP name must match its version")
                         if set(os.listdir(request_fd)) != {ARCHIVE_RECORD, "stream.json", record["archive"]}:
                             raise ValueError("Publishing submission contains unexpected files")
                         _store_submission(destination / stream, request_fd, record, gid, disk)
-                        # Rename the request before cleanup so an interruption retries only unsettled work.
-                        done = ".done-" + name
-                        os.rename(name, done, src_dir_fd=state_fd, dst_dir_fd=state_fd)
-                        os.fsync(state_fd)
                 except (OSError, RuntimeError, ValueError) as exc:
                     if isinstance(exc, ValueError) or (isinstance(exc, OSError) and exc.errno in _BAD_REQUEST_ERRNOS):
+                        if not _settle_report(state_fd, report, "rejected", destination, gid, disk):
+                            continue
                         os.rename(name, ".rejected-" + name, src_dir_fd=state_fd, dst_dir_fd=state_fd)
                         os.fsync(state_fd)
-                        if report:
-                            with suppress(OSError, ValueError, RuntimeError):
-                                store_report(report | {"state": "rejected", "updated": max(time.time(), report["started"])},
-                                             destination, gid, disk)
                         reason = str(exc) if isinstance(exc, ReleaseImportError) else "Check the completed request and version."
                         print(f"Rejected {name}. {reason}", file=sys.stderr)
                     else:
                         print(f"Could not receive {name}. Check storage; the receiver will retry.", file=sys.stderr)
                         break
                 else:
-                    if report:
-                        with suppress(OSError, ValueError, RuntimeError):
-                            store_report(report | {"state": "received", "updated": max(time.time(), report["started"])},
-                                         destination, gid, disk)
+                    if not _settle_report(state_fd, report, "received", destination, gid, disk):
+                        continue
+                    # Keep the claim until both the ZIP and its terminal report
+                    # are durable, then mark it done before deleting anything.
+                    done = ".done-" + name
+                    os.rename(name, done, src_dir_fd=state_fd, dst_dir_fd=state_fd)
+                    os.fsync(state_fd)
                     _remove_finished(state_fd, done)
                     received += 1
                     print(f"Received {name} for {stream} {record['build_id']}", file=sys.stderr)
     return received
+
+
+def _submission_report(build: object, stream: str, version: str) -> dict | None:
+    if not isinstance(build, dict) or set(build) != {"job", "started"} or type(build["started"]) not in (int, float):
+        return None
+    try:
+        return validate_report({"schema": 1, "stream": stream, "version": version, "job": build["job"],
+                                "started": build["started"], "state": "submitted",
+                                "updated": max(time.time(), build["started"])}, incoming=True)
+    except ValueError:
+        return None
+
+
+def _settle_report(state_fd: int, report: dict | None, state: str, destination: Path, gid: int, disk: int) -> bool:
+    if report:
+        try:
+            queue_outcome(state_fd, report, state, destination, gid, disk)
+        except OSError:
+            print(f"Could not record build job {report['job']}. The receiver will retry.", file=sys.stderr)
+            return False
+    return True
 
 
 def _remove_finished(fd: int, name: str) -> None:

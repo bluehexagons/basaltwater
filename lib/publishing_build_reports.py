@@ -21,6 +21,7 @@ INBOX_STATES = {"building", "packaging", "submitted", "failed", "cancelled"}
 RECEIVER_STATES = {"received", "rejected"}
 ALL_STATES = INBOX_STATES | RECEIVER_STATES | {"completed", "recording"}
 INBOX_REPORT = re.compile(r"build-status-([0-9a-f]{32})\.json")
+OUTCOME_REPORT = re.compile(r"build-outcome-([0-9a-f]{32})\.json")
 _FIELDS = {"schema", "job", "stream", "version", "state", "started", "updated"}
 
 
@@ -54,6 +55,21 @@ def store_report(report: dict, destination: Path, gid: int, disk: int) -> None:
         write_latest_report(target_fd, REPORT, report, gid=gid)
 
 
+def queue_outcome(state_fd: int, report: dict, state: str, destination: Path, gid: int, disk: int) -> None:
+    """Keep the verified outcome in private state until it reaches the stream."""
+    name = f"build-outcome-{report['job']}.json"
+    outcome = report | {"state": state, "updated": max(time.time(), report["started"])}
+    write_json_atomic(f"/proc/self/fd/{state_fd}/{name}", outcome)
+    try:
+        store_report(outcome, destination, gid, disk)
+    except (OSError, RuntimeError):
+        return
+    except ValueError:
+        pass
+    with suppress(OSError):
+        os.unlink(name, dir_fd=state_fd)
+
+
 def write_latest_report(fd: int, name: str, report: dict, *, gid: int = -1) -> None:
     """Publish a report while the caller owns the destination directory lock."""
     try:
@@ -76,7 +92,8 @@ def _report_names(fd: int, *, claimed: bool = False) -> list[str]:
     names = []
     with os.scandir(fd) as entries:
         for entry in entries:
-            if INBOX_REPORT.fullmatch(entry.name) and (claimed or entry.is_file(follow_symlinks=False)):
+            if (claimed and OUTCOME_REPORT.fullmatch(entry.name)
+                    or INBOX_REPORT.fullmatch(entry.name) and (claimed or entry.is_file(follow_symlinks=False))):
                 names.append(entry.name)
                 if len(names) == 128:
                     break
@@ -85,13 +102,20 @@ def _report_names(fd: int, *, claimed: bool = False) -> list[str]:
 
 def receive_reports(inbox_fd: int, state_fd: int, destination: Path, gid: int, disk: int) -> None:
     """Claim each complete report before reading it and keep the latest job per stream."""
+    failed = False
     for name in _report_names(inbox_fd):
-        with suppress(OSError):
+        try:
             # Same receiver lock as ZIPs. Keep an unprocessed claim on restart.
             try:
                 os.stat(name, dir_fd=state_fd, follow_symlinks=False)
             except FileNotFoundError:
                 os.rename(name, name, src_dir_fd=inbox_fd, dst_dir_fd=state_fd)
+                os.fsync(state_fd)
+                os.fsync(inbox_fd)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            failed = True
     for name in _report_names(state_fd, claimed=True):
         try:
             info = os.stat(name, dir_fd=state_fd, follow_symlinks=False)
@@ -99,15 +123,21 @@ def receive_reports(inbox_fd: int, state_fd: int, destination: Path, gid: int, d
                 # A replaced inbox entry must not block the job's next report.
                 os.rename(name, ".rejected-" + name, src_dir_fd=state_fd, dst_dir_fd=state_fd)
                 continue
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                continue
-            report = read_report(state_fd, name, incoming=True)
-            if not report or name != f"build-status-{report['job']}.json":
-                continue
-            store_report(report, destination, gid, disk)
-        except (OSError, RuntimeError, ValueError):
-            # Reports are advisory. A later heartbeat can recover from failed I/O.
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                outcome = OUTCOME_REPORT.fullmatch(name)
+                identity = outcome or INBOX_REPORT.fullmatch(name)
+                report = read_report(state_fd, name, incoming=not outcome)
+                if (report and identity and identity[1] == report["job"]
+                        and (not outcome or report["state"] in RECEIVER_STATES)):
+                    store_report(report, destination, gid, disk)
+        except (FileNotFoundError, ValueError):
+            # A nonconforming report cannot recover when retried.
+            pass
+        except (OSError, RuntimeError):
+            # A failed or cancelled recipe has no later heartbeat to restore its report.
+            failed = True
             continue
-        finally:
-            with suppress(OSError):
-                os.unlink(name, dir_fd=state_fd)
+        with suppress(OSError):
+            os.unlink(name, dir_fd=state_fd)
+    if failed:
+        raise OSError("Some publishing build reports could not be saved")
