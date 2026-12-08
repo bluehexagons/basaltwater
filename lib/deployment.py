@@ -51,6 +51,7 @@ from lib.validators import validate_username
 from lib.node_toolchain import is_supported_node
 from lib.project_build_tools import node_build_command, node_cli, source_has_marker
 from lib.managed_storage import guarded_deployment
+from lib.maintenance_defaults import build_node_restore_marker
 from lib.runtime_bindings import resolve_runtime_binding
 
 
@@ -1434,8 +1435,10 @@ class DeploymentOrchestrator:
     ) -> None:
         """Provision repository-declared user-scoped build tools once per app."""
         build_home = self._build_home(build_user)
+        restore_marker = build_node_restore_marker(build_home)
+        restore_node = os.path.lexists(restore_marker)
         needs_node = (
-            self._source_has_marker(source_path, {"package.json"})
+            restore_node or self._source_has_marker(source_path, {"package.json"})
             if build_runtimes is None else "node" in build_runtimes
         )
         if needs_node:
@@ -1458,7 +1461,7 @@ class DeploymentOrchestrator:
                 targets.append((project_path, target))
             # All project pins/engines are checked before any tool installation.
             nvm_script = os.path.join(build_home, ".nvm", "nvm.sh")
-            if not os.path.isfile(nvm_script):
+            if restore_node or not os.path.isfile(nvm_script):
                 from common.common_steps import install_node_for_user
 
                 install_node_for_user(build_user, build_home)
@@ -1471,6 +1474,8 @@ class DeploymentOrchestrator:
                 if result.returncode != 0:
                     error = self._get_command_error(result, "managed Node install failed")
                     raise RuntimeError(f"Node.js version setup failed for {build_user} in {project_path}: {error}")
+            if restore_node:
+                remove_file_durable(restore_marker)
 
         needs_python = self._source_has_marker(
             source_path,

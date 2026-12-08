@@ -155,11 +155,18 @@ alias. Versions referenced by running processes, unsafe inventories and busy
 runtime locks defer deletion. Removed versions include their installed global
 packages. Runtime capacity is checked at `.nvm/versions/node`, including when it
 uses a separate mount from the build home; pressure reports include that mount.
-Current services stay running; application data and deployed releases
-are preserved. Pressure cleanup is automatic before a setup refused for capacity
-and in the daily timer, alongside its ordinary cache and payload policy. Existing
-installations receive the timer change on their next setup. Manual preview
-does not change logs or runtime directories.
+If pressure remains on a selected-builder target, cleanup can also reclaim the
+otherwise retained Node versions in a former local build home. This requires a
+completed conversion, a matching current artifact release and admission, and
+the exact managed build account. Current source-built releases, busy accounts,
+custom aliases and additional global tools are protected by this pass. Cleanup
+records the need to restore the Node, npm and pnpm baseline before a future
+local build, which can require fresh downloads. Root's Node installations,
+active releases, and application data stay protected. Pressure cleanup runs
+before a setup refusal for capacity and through the daily timer, alongside its
+ordinary cache and payload policy. Existing installations receive the timer
+change on their next setup. Manual preview does not change logs or runtime
+directories.
 
 ## Managed build payloads
 

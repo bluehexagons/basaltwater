@@ -10,9 +10,12 @@ import shutil
 import stat
 import subprocess
 
-from lib.agent_storage_inventory import inspect_storage
+from lib.agent_storage_inventory import inspect_storage, _mounts
+from lib.atomic_io import write_json_atomic
+from lib.build_target_maintenance import trusted_path
 from lib.cleanup_paths import process_uses_path, remove_checked_path
-from lib.maintenance_defaults import BASALTWATER_TMP_DIRS
+from lib.maintenance_defaults import BASALTWATER_TMP_DIRS, build_node_restore_marker
+from lib.setup_directories import directory_fd
 from lib.temporary_storage import SETUP_UPLOAD_PARENT, clean_temporary_artifacts
 from lib.validation import validate_filesystem_path
 
@@ -143,13 +146,57 @@ def _kept_versions(root: Path, versions: list[Path]) -> set[str]:
 
 
 def clean_build_versions(*, target: int, apply: bool, requirements: dict[str, dict] | None = None) -> list[dict]:
-    from lib.managed_storage import BUILD_HOMES, accounts, activity, filesystem, needs_reclamation, safe_cache_path
+    from common.service_tools.build_target import DEFAULT_CONFIG
+    from lib.build_storage_maintenance import converted_build_accounts
+    from lib.build_target_maintenance import target_maintenance
+    from lib.managed_storage import BUILD_HOMES, accounts, filesystem, needs_reclamation
+
+    builders = [account for account in accounts([]) if account.pw_name.startswith("build-")
+                and account.pw_dir == f"{BUILD_HOMES}/{account.pw_name}"]
+    result = _clean_node_versions(builders, target=target, apply=apply, requirements=requirements)
+    if builders and os.path.lexists(DEFAULT_CONFIG):
+        try:
+            constrained = []
+            for account in builders:
+                path = os.path.join(account.pw_dir, ".nvm/versions/node")
+                if account.pw_uid != 0 and os.path.isdir(path) and needs_reclamation(
+                        filesystem(path), target=target, requirements=requirements):
+                    constrained.append(account)
+            if not constrained:
+                return result
+            with target_maintenance():
+                converted = converted_build_accounts()
+                result.extend(_clean_node_versions(
+                    [account for account in constrained if account.pw_name in converted],
+                    target=target, apply=apply, requirements=requirements, converted=True,
+                ))
+        except (OSError, ValueError, RuntimeError):
+            result.append({"category": "node-runtime", "path": DEFAULT_CONFIG, "status": "deferred",
+                           "reason": "Completed target conversion could not be verified"})
+    return result
+
+
+def _standard_build_runtime(version: Path) -> bool:
+    """Defer prefixes with global tools other than the ordinary provisioned set."""
+    packages = version / "lib/node_modules"
+    binaries = version / "bin"
+    if any(os.path.realpath(path) != str(path) for path in (packages, binaries)) or not (binaries / "node").is_file():
+        return False
+    return (all(path.name in {"bin", "include", "lib", "share", "CHANGELOG.md", "LICENSE", "README.md",
+                             ".basaltwater-runtime.json"} for path in version.iterdir())
+            and packages.is_dir()
+            and all(path.name in {"corepack", "npm", "pnpm"} for path in packages.iterdir())
+            and all(path.name in {"corepack", "node", "npm", "npx", "pnpm", "pnpx", "yarn", "yarnpkg", "pnpm.cjs"}
+                    for path in binaries.iterdir()))
+
+
+def _clean_node_versions(builders: list, *, target: int, apply: bool, requirements: dict[str, dict] | None,
+                         converted: bool = False) -> list[dict]:
+    from lib.managed_storage import activity, filesystem, needs_reclamation, safe_cache_path
 
     result = []
-    for account in accounts([]):
+    for account in builders:
         home = account.pw_dir
-        if not account.pw_name.startswith("build-") or home != f"{BUILD_HOMES}/{account.pw_name}":
-            continue
         root = Path(home) / ".nvm"
         parent = root / "versions/node"
         descriptor = None
@@ -161,13 +208,14 @@ def clean_build_versions(*, target: int, apply: bool, requirements: dict[str, di
             validate_filesystem_path(str(root), must_exist=True)
             if not safe_cache_path(str(root), home, account.pw_uid):
                 raise ValueError("Unsafe NVM root")
-            lock = root / ".basaltwater-runtime.lock"
             if apply:
-                try:
-                    descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-                    os.fchown(descriptor, account.pw_uid, account.pw_gid)
-                except FileExistsError:
-                    descriptor = os.open(lock, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
+                lock = ".basaltwater-runtime.lock"
+                with directory_fd(str(root)) as root_fd:
+                    try:
+                        descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=root_fd)
+                        os.fchown(descriptor, account.pw_uid, account.pw_gid)
+                    except FileExistsError:
+                        descriptor = os.open(lock, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
                 info = os.fstat(descriptor)
                 if not stat.S_ISREG(info.st_mode) or info.st_uid != account.pw_uid or info.st_mode & 0o077 or info.st_nlink != 1:
                     raise ValueError("Unsafe Node runtime lock")
@@ -183,9 +231,18 @@ def clean_build_versions(*, target: int, apply: bool, requirements: dict[str, di
                         raise ValueError("Unsafe installed Node version")
                     versions.append(path)
             keep = _kept_versions(root, versions)
+            if converted:
+                # An explicit local alias may still be used by external tools.
+                aliases = root / "alias"
+                if aliases.exists() and any(path.name not in {"default", "lts"} for path in aliases.iterdir()):
+                    continue
+            candidates = keep if converted else {version.name for version in versions} - keep
+            if not candidates:
+                continue
             uids = _process_uids()
             for version in sorted(versions, key=lambda p: tuple(map(int, p.name[1:].split(".")))):
-                if version.name in keep or not needs_reclamation(filesystem(str(version)), target=target, requirements=requirements):
+                if (version.name not in candidates
+                        or not needs_reclamation(filesystem(str(version)), target=target, requirements=requirements)):
                     continue
                 row = {"category": "node-runtime", "path": str(version), "status": "deferred"}
                 result.append(row)
@@ -203,9 +260,26 @@ def clean_build_versions(*, target: int, apply: bool, requirements: dict[str, di
                     row["reason"] = "Version inventory is unsafe or incomplete"
                     continue
                 row["allocated_bytes"] = scan["allocated_bytes"]
+                if converted and not _standard_build_runtime(version):
+                    row["reason"] = "Version contains custom tools or has an unexpected runtime layout"
+                    continue
+
                 def in_use():
-                    return bool(activity(account.pw_uid)) or any(
-                        process_uses_path(str(version), uid=uid, include_open_files=True) for uid in uids | _process_uids())
+                    return (bool(activity(account.pw_uid))
+                            or converted and any(Path(mount).is_relative_to(version) for mount in _mounts())
+                            or any(process_uses_path(str(version), uid=uid, include_open_files=True)
+                                   for uid in uids | _process_uids()))
+
+                if converted:
+                    row["rebuild_cost"] = "A future local build reinstalls the Node toolchain"
+                    marker = build_node_restore_marker(home)
+                    trusted_path(os.path.dirname(marker), directory=True)
+                    if apply:
+                        if in_use():
+                            row["reason"] = "Version is in use or process visibility is incomplete"
+                            continue
+                        if not os.path.lexists(marker):
+                            write_json_atomic(marker, {})
                 if remove_checked_path(str(version), identity, uid=account.pw_uid,
                                        in_use=in_use, dry_run=not apply):
                     row["status"] = "cleaned" if apply else "preview"

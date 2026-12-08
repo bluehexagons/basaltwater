@@ -26,6 +26,59 @@ def _payload_bytes(roots: list[str]) -> int:
     return total
 
 
+def converted_build_accounts() -> set[str]:
+    """Identify legacy source builders under exclusive target and storage ownership."""
+    from common.service_tools.build_target import load_config
+    from lib.atomic_io import parse_json
+    from lib.build_admission import DeploymentAdmissionStore
+    from lib.build_conversion import _load as conversion_snapshot
+    from lib.build_target_activation import TargetReleaseActivator
+    from lib.build_target_artifacts import BuildTargetArtifactStore
+    from lib.build_target_maintenance import read_protected
+    from lib.deploy_utils import get_deployment_metadata_path
+    from lib.deployment import DeploymentOrchestrator
+
+    snapshot = conversion_snapshot()
+    if (snapshot is None or snapshot["state"] != "completed"
+            or os.path.lexists("/var/lib/basaltwater/setup-operation.json")):
+        return set()
+    config = load_config()
+    roots = config["roots"]
+    artifacts = BuildTargetArtifactStore(roots["artifacts"], max_records=config["max_records"], max_bytes=config["max_bytes"])
+    activator = TargetReleaseActivator(roots["releases"], roots["verify"], open_artifact=artifacts.open_verified_bundle)
+    installed = activator._load(initialize=False)["applications"]
+    admissions = DeploymentAdmissionStore(os.path.join(roots["admission"], "admissions.json"))
+    names = set()
+    for app, prior in snapshot["applications"].items():
+        release = installed.get(app)
+        policy = config["policy"]["applications"].get(app)
+        if not isinstance(prior, dict) or release is None or policy is None:
+            continue
+        root = release["root"]
+        request = release["request"]
+        if root != prior.get("root") or root != policy["deployment_root"] or request["project"] != policy["project"]:
+            continue
+        parent, basename = os.path.split(root)
+        manager = DeploymentOrchestrator(base_dir=parent)
+        app_state = manager._get_persistent_root(basename)
+        if any(os.path.lexists(os.path.join(app_state, marker))
+               for marker in ("static-operation.json", "manifest-operation.json")):
+            continue
+        try:
+            metadata = read_protected(get_deployment_metadata_path(root), mode=0o600, maximum=4096)
+            if metadata is None or parse_json(metadata) != {
+                "git_url": f"https://basaltwater.invalid/{request['project']}.git",
+                "commit_hash": request["source"]["revision"],
+            }:
+                continue
+            expected = {key: release[key] for key in ("operation_id", "generation", "artifact_sha256")}
+            activator.check_expected_releases(expected_releases=[dict(expected, application=app)], admissions=admissions)
+        except (OSError, ValueError, RuntimeError):
+            continue
+        names.add(manager._build_identity(root))
+    return names
+
+
 def maintain_target(*, apply: bool, budget: int, target: int, min_age: int,
                     now: float | None = None, limit: int = 32,
                     retry_operation: str | None = None, expected_revision: str | None = None) -> dict:

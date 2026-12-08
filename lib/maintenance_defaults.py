@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from lib.types import BYTES_PER_GB
 
 JOURNAL_MAX_USE = "100M"
@@ -80,3 +82,9 @@ SETUP_STORAGE_PEAK_MIB = 512
 SETUP_STORAGE_TMP_RESERVE_MIB = 64
 SETUP_STORAGE_TMP_PEAK_MIB = 128
 SETUP_STORAGE_MIN_INODES = 10000
+
+
+def build_node_restore_marker(home: str) -> str:
+    """Keep the restore record in the root-owned parent of the build home."""
+    parent, name = os.path.split(home)
+    return os.path.join(parent, f".{name}.restore-node")
