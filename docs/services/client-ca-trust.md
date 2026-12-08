@@ -20,13 +20,16 @@ workaround.
 
 ## Confirm that trust is the problem
 
-On the VM, run:
+On the host running the shared web gateway, run:
 
 ```bash
 basaltwater-web ca
 ```
 
-If the command says that the endpoint uses a publicly trusted certificate,
+On a Proxmox host with the Basaltwater HTTPS panel, use the hash command
+shown in **Certificate trust** over SSH or on the host console.
+
+If `basaltwater-web ca` says that the endpoint uses a publicly trusted certificate,
 client enrollment is not required. If it says trust could not be verified,
 check the gateway certificate, CA file, and live HTTPS endpoint on the VM;
 do not install a CA based on that result. For a verified VM-local CA, it
@@ -87,27 +90,47 @@ existing client enrollment.
 
 ## Obtain and verify the public certificate
 
-The URL printed by `basaltwater-web ca` is convenient after at least one client
-already trusts the VM. A new client may block that download for the same reason
-it blocks the application. In that case, copy the public certificate over the
-existing SSH trust path instead of bypassing TLS:
+Use the HTTPS URL from `basaltwater-web ca` on a device that already trusts
+the server. For a new device, copy the certificate over your existing SSH
+connection. Run this on the client and replace `USER@VM` with the SSH login
+you already use. Use the VM's IP if the client cannot resolve its name.
 
 ```bash
 scp USER@VM:/srv/basaltwater/web/basaltwater-ca.crt .
 ```
 
-Another trusted transfer channel is also acceptable. Transfer only
-`basaltwater-ca.crt`; never request or copy the CA private key.
+If SSH uses a custom port, add `-P PORT` after `scp`. Transfer only the
+public `basaltwater-ca.crt` file.
 
-The web panel's **Certificate trust** section offers operating-system, shell,
-and certificate-source selectors, followed by **Copy script**. Choose the OS
-and shell on the client running the script. The browser selector distinguishes
-system trust, Chrome / Chromium, and Firefox. Common setup buttons in the
-Certificate trust heading select the platform, shell, and browser together,
-while preserving the selected certificate source. Arch Linux / CachyOS selects fish
-by default; its example explicitly invokes Bash so POSIX syntax is not parsed
-by fish. Without JavaScript, expand the Chrome / Chromium or Firefox instructions
-under your Linux platform to get the same browser-specific enrollment steps.
+Compare the certificate file's SHA-256 with the value from the host console
+or your SSH session. A certificate viewer may display a different fingerprint
+for the certificate data itself. Verify the file hash before installing it.
+
+| Client | Check the downloaded file |
+| --- | --- |
+| Linux | `sha256sum basaltwater-ca.crt` |
+| macOS | `shasum -a 256 basaltwater-ca.crt` |
+| Windows PowerShell | `(Get-FileHash -LiteralPath .\basaltwater-ca.crt -Algorithm SHA256).Hash` |
+
+On a phone or tablet, transfer the verified file from a trusted computer.
+
+## Install with a web panel script
+
+In **Certificate trust**, select the operating system and shell where you
+will run the script. On Linux, select the browser if it uses a separate trust
+store. Common setup buttons select those options together and keep the
+certificate source you chose.
+
+| Certificate source | When to use it |
+| --- | --- |
+| First enrollment · HTTP + SHA-256 | The client can reach TCP port 8442 and you have independently confirmed the script's expected hash. |
+| Already trusted · HTTPS | The client's terminal already trusts the HTTPS endpoint, for example after installing system trust on a Linux client that still needs browser trust. |
+| Local certificate file | You already have the public file. Run the script in its folder or set `certificate_file` in Bash or `$CertificateFile` in PowerShell to its path. |
+
+Use **Copy script** and paste it into the selected shell. The fish examples
+invoke Bash. With JavaScript disabled, expand **First enrollment over HTTP**
+or **Install from a local certificate file** and select your platform. If
+you used the HTTPS link to get the file, use the local file script.
 
 **First enrollment · HTTP + SHA-256** downloads only the public CA through
 `http://VM:8442/basaltwater-ca.crt`. HTTPS panel setup installs this
@@ -166,8 +189,6 @@ rather than automatic rotation. Enrollment cannot repair an expired CA, a
 hostname mismatch, or a server still serving an old certificate; inspect the
 exact failing URL and live chain before reinstalling client trust.
 
-If HTTP is unavailable, transfer the file over SSH and select **Local
-certificate file**, running the script from the directory containing it.
 **Already trusted · HTTPS** requires valid TLS for every download attempt.
 Fully restart the client after installation. Obtain first-enrollment
 instructions and the expected hash through a trusted channel; do not trust
@@ -178,44 +199,22 @@ chain and hostname. For a private CA, independently verify its fingerprint and
 install the CA in the sender's trust store. Passing its absolute PEM path with
 `--notification-ca-file` enables verification and adds trust for webhook delivery. [Notification delivery](notifications.md)
 
-Compare the downloaded file with the `SHA-256` value printed on the VM. On
-Linux:
-
-```bash
-sha256sum basaltwater-ca.crt
-```
-
-On Windows PowerShell:
-
-```powershell
-(Get-FileHash .\basaltwater-ca.crt -Algorithm SHA256).Hash
-```
-
-On macOS:
-
-```bash
-shasum -a 256 basaltwater-ca.crt
-```
-
-Ignore letter case and spacing when comparing the hexadecimal values. On
-Android or iPhone/iPad, use a trusted checksum utility or transfer the
-already-verified file from a trusted computer. Do not install a CA whose
-fingerprint you cannot verify through a path independent of the untrusted HTTPS
-connection.
-
 ## Linux
 
-The commands below install the CA system-wide. Run them from the directory
-containing the verified `basaltwater-ca.crt` file. Replace `EXPECTED_FILE_SHA256`
-in the destination filename with its independently verified 64-character file
-hash. This keeps certificates from different servers in separate anchors.
+Run the following examples in Bash from the folder containing
+`basaltwater-ca.crt`. Replace `PASTE_HOST_SHA256_HERE` with the lowercase
+64-character hash obtained from the host console or over SSH. Run the block
+for your distribution. It checks the file before installing it system-wide
+and uses the hash in the filename to keep different servers' roots separate.
 
 ### Debian, Ubuntu, and derivatives
 
 ```bash
-sudo install -m 0644 basaltwater-ca.crt \
-  /usr/local/share/ca-certificates/basaltwater-ca-EXPECTED_FILE_SHA256.crt
-sudo update-ca-certificates
+expected_sha256='PASTE_HOST_SHA256_HERE'
+printf '%s  %s\n' "$expected_sha256" basaltwater-ca.crt | sha256sum --check --strict &&
+  sudo install -Dm0644 basaltwater-ca.crt \
+    "/usr/local/share/ca-certificates/basaltwater-ca-$expected_sha256.crt" &&
+  sudo update-ca-certificates
 ```
 
 `update-ca-certificates` requires a PEM certificate with a `.crt` extension;
@@ -223,21 +222,22 @@ the file emitted by Basaltwater has that format.
 
 ### Arch Linux, CachyOS, Manjaro, and derivatives
 
-Use Arch's local anchor directory explicitly. These commands work in Bash,
-zsh, and fish after the file has been independently verified:
-
 ```bash
-sudo install -Dm0644 basaltwater-ca.crt \
-  /etc/ca-certificates/trust-source/anchors/basaltwater-ca-EXPECTED_FILE_SHA256.crt
-sudo update-ca-trust extract
+expected_sha256='PASTE_HOST_SHA256_HERE'
+printf '%s  %s\n' "$expected_sha256" basaltwater-ca.crt | sha256sum --check --strict &&
+  sudo install -Dm0644 basaltwater-ca.crt \
+    "/etc/ca-certificates/trust-source/anchors/basaltwater-ca-$expected_sha256.crt" &&
+  sudo update-ca-trust extract
 ```
 
 ### Fedora, RHEL, and derivatives
 
 ```bash
-sudo install -m 0644 basaltwater-ca.crt \
-  /etc/pki/ca-trust/source/anchors/basaltwater-ca-EXPECTED_FILE_SHA256.crt
-sudo update-ca-trust extract
+expected_sha256='PASTE_HOST_SHA256_HERE'
+printf '%s  %s\n' "$expected_sha256" basaltwater-ca.crt | sha256sum --check --strict &&
+  sudo install -Dm0644 basaltwater-ca.crt \
+    "/etc/pki/ca-trust/source/anchors/basaltwater-ca-$expected_sha256.crt" &&
+  sudo update-ca-trust extract
 ```
 
 Fully exit and restart T3 Code or the browser after changing Linux trust.
@@ -257,22 +257,32 @@ guidance.
 
 ## macOS
 
-Import the verified `basaltwater-ca.crt` into the **System** keychain with
-Keychain Access. Double-click the imported certificate, expand **Trust**, and
-set certificate trust to **Always Trust** only after confirming its SHA-256
-fingerprint. Authenticate the change when macOS requests administrator
-approval, then fully exit and reopen T3 Code or the browser.
+1. Open Keychain Access and select the **System** keychain.
+2. Choose **File → Import Items** and select the verified `basaltwater-ca.crt`.
+3. Open the imported certificate, expand **Trust**, and set
+   **Secure Sockets Layer (SSL)** to **Always Trust**.
+4. Authenticate when macOS requests administrator approval, then quit and
+   reopen T3 Code or the browser.
 
 Apple documents importing certificate files through Keychain Access and
 [changing certificate trust settings](https://support.apple.com/guide/keychain-access/change-the-trust-settings-of-a-certificate-kyca11871/mac).
 
 ## Windows
 
-For one Windows account, open PowerShell or Command Prompt as that user and
-run:
+For one Windows account, open PowerShell as that user in the folder with
+`basaltwater-ca.crt`. Replace `PASTE_HOST_SHA256_HERE` with the hash from the
+host, then run the block.
 
 ```powershell
-certutil -user -addstore -f Root .\basaltwater-ca.crt
+& {
+  $ExpectedSha256 = 'PASTE_HOST_SHA256_HERE'
+  $CertificateFile = '.\basaltwater-ca.crt'
+  $ActualSha256 = (Get-FileHash -LiteralPath $CertificateFile -Algorithm SHA256 -ErrorAction Stop).Hash
+  if ($ActualSha256 -ne $ExpectedSha256) {
+    throw 'SHA-256 mismatch. Certificate was not installed.'
+  }
+  certutil.exe -user -addstore -f Root $CertificateFile
+}
 ```
 
 For every account on a managed computer, an administrator can omit `-user` to
@@ -328,18 +338,17 @@ and [managed ChromeOS CA deployment](https://support.google.com/chrome/a/answer/
 
 ## iPhone and iPad
 
-Transfer the already-verified public certificate to the device through a
-trusted channel and install the downloaded certificate profile. A manually
-installed root is not automatically trusted for websites: open **Settings >
-General > About > Certificate Trust Settings**, enable full trust for that
-root, and confirm the warning only after checking the fingerprint through the
-independent path above. Then fully close and reopen T3 Code or the browser.
+1. Transfer the verified `basaltwater-ca.crt` through a trusted channel and open it.
+2. In Settings, tap **Profile Downloaded** and install the certificate.
+3. Go to **Settings → General → About → Certificate Trust Settings**. Under
+   **Enable Full Trust for Root Certificates**, turn on trust for this CA.
+4. Close and reopen T3 Code or the browser and retry the server URL.
 
 On managed devices, prefer the administrator's approved Apple Configurator or
 mobile-device-management policy rather than asking the user to override
 organizational controls. Apple documents the additional
-[manual root trust step](https://support.apple.com/en-ie/102390) for iOS and
-iPadOS.
+[profile installation](https://support.apple.com/en-us/102400) and
+[manual root trust](https://support.apple.com/en-ie/102390) steps.
 
 ## Android
 
@@ -371,9 +380,9 @@ documentation for the application-side behavior.
 ## Verify and troubleshoot
 
 After restarting the client, reopen the exact URL printed by `basaltwater-web` and
-confirm that it renders without a certificate warning. On Linux, macOS, or
-Windows, this system-trust check must succeed without `-k` or another insecure
-option:
+confirm that it renders without a certificate warning. To check system trust
+from a terminal, substitute your exact HTTPS URL and port. In Windows
+PowerShell use `curl.exe` to invoke the executable.
 
 ```bash
 curl https://VM:8443/

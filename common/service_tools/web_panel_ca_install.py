@@ -47,20 +47,20 @@ def _linux_trust_script(
     macos: bool = False,
 ) -> str:
     if local_file:
-        download = '  cp ./basaltwater-ca.crt "$temporary"'
+        source = _script_source("file.sh")
     else:
         protocol = urllib.parse.urlsplit(download_url).scheme
         urls = " ".join(shlex.quote(url) for url in (download_url, fallback_url) if url)
-        download = (_script_source("download.sh")
-                    .replace("@PROTOCOL@", protocol)
-                    .replace("@WGET_HTTPS@", "--https-only " if protocol == "https" else "")
-                    .replace("@URLS@", urls))
+        source = (_script_source("download.sh")
+                  .replace("@PROTOCOL@", protocol)
+                  .replace("@WGET_HTTPS@", "--https-only " if protocol == "https" else "")
+                  .replace("@URLS@", urls))
     checksum = "shasum -a 256" if macos else "sha256sum"
     return (_script_source("install.sh")
             .replace("@FINGERPRINT@", fingerprint)
             .replace("@CHECKSUM@", checksum)
             .replace("  # @INSTALL@", install_commands)
-            .replace("  # @DOWNLOAD@", download))
+            .replace("  # @DOWNLOAD@", source))
 
 
 def _macos_trust_script(
@@ -76,11 +76,14 @@ def _macos_trust_script(
 def _windows_trust_script(
     fingerprint: str, download_url: str, *, fallback_url: str | None = None, local_file: bool = False,
 ) -> str:
-    urls = () if local_file else (download_url, fallback_url)
-    literals = ", ".join("'" + url.replace("'", "''") + "'" for url in urls if url)
+    if local_file:
+        source = _script_source("file.ps1")
+    else:
+        urls = ", ".join("'" + url.replace("'", "''") + "'" for url in (download_url, fallback_url) if url)
+        source = _script_source("download.ps1").replace("'@URLS@'", urls)
     return (_script_source("install.ps1")
             .replace("@FINGERPRINT@", fingerprint)
-            .replace("'@URLS@'", literals))
+            .replace("    # @DOWNLOAD@", source))
 
 
 def _certificate_scripts(fingerprint: str, download_url: str, *, fallback_ip: object = None) -> str:
@@ -108,12 +111,12 @@ def _certificate_scripts(fingerprint: str, download_url: str, *, fallback_ip: ob
         ("macos", "macOS", ""), ("windows", "Windows PowerShell", ""),
     )
     templates: list[str] = []
-    fallback: list[str] = []
+    fallback: dict[str, list[str]] = {"http": [], "file": []}
     for key, label, commands in platforms:
-        browser_fallback: list[str] = []
         # A client can enroll several independent VM roots without replacing one.
         commands = commands.replace("basaltwater-ca.crt", f"basaltwater-ca-{fingerprint}.crt")
         for method in ("http", "https", "file"):
+            browser_fallback: list[str] = []
             url = http_url if method == "http" else download_url
             fallback_url = http_fallback if method == "http" else https_fallback
             local_file = method == "file"
@@ -136,12 +139,12 @@ def _certificate_scripts(fingerprint: str, download_url: str, *, fallback_ip: ob
                     if shell == "fish":
                         browser_script = "bash -c " + shlex.quote(browser_script)
                     templates.append(f'<template data-platform="{key}" data-method="{method}" data-shell="{shell}" data-browser="{browser}">{html.escape(browser_script)}</template>')
-                    if key in {"debian", "arch", "fedora"} and method == "http" and shell == "fish" and browser != "system":
+                    if commands and method in fallback and shell == "fish" and browser != "system":
                         browser_label = "Chrome / Chromium" if browser == "chromium" else "Firefox"
                         browser_fallback.append(f'<details><summary>{browser_label}</summary><pre><code>{html.escape(browser_script)}</code></pre></details>')
-            if method == "http":
+            if method in fallback:
                 portable = script if key == "windows" else variants["fish"]
-                fallback.append(f'<div class="platform-script"><h3>{label}</h3><p>System trust / other app</p><pre><code>{html.escape(portable)}</code></pre>{"".join(browser_fallback)}</div>')
+                fallback[method].append(f'<div class="platform-script"><h3>{label}</h3><p>System trust / other app</p><pre><code>{html.escape(portable)}</code></pre>{"".join(browser_fallback)}</div>')
     fallback_attribute = ' data-trust-ip-fallback="true"' if http_fallback else ""
     return f'''<div data-trust-installer{fallback_attribute}>
 <div class="trust-picker" data-trust-controls hidden>
@@ -162,7 +165,12 @@ def _certificate_scripts(fingerprint: str, download_url: str, *, fallback_ip: ob
 <p class="trust-intro" data-trust-method-note></p>
 <textarea class="trust-script-output" aria-label="Certificate installation script" data-trust-output readonly spellcheck="false"></textarea>
 <p class="trust-copy-status" role="status" data-trust-status></p></div>
-<div data-trust-fallback><p>First enrollment scripts for your local computer. Linux and macOS examples work in Bash, zsh, and fish by invoking Bash explicitly.</p>{''.join(fallback)}</div>
+<div data-trust-fallback>
+<p>Linux and macOS examples invoke Bash and can be pasted into Bash, zsh, or fish.</p>
+<details><summary>First enrollment over HTTP</summary>{''.join(fallback["http"])}</details>
+<details><summary>Install from a local certificate file</summary>
+<p>Transfer the certificate through SSH or another trusted channel. Open a terminal in the folder with <code>basaltwater-ca.crt</code>, or set the file path in the script.</p>
+{''.join(fallback["file"])}</details></div>
 {''.join(templates)}</div><script>{CA_SCRIPT}</script>'''
 
 

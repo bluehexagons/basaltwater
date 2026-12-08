@@ -1392,14 +1392,19 @@ basaltwater-web ca --json</code></pre>
 <p class="trust-next"><strong>After installation:</strong> fully quit and reopen your browser or desktop client, then retry the server URL. If only one application still fails, check its separate certificate store.</p>
 <div class="trust-actions"><a class="trust-download" href="{trust_url}">Download VM CA certificate</a></div>
 <details><summary>Manual / GUI installation</summary>
-<p class="trust-intro">The download link uses verified HTTPS. For a new device, transfer the public certificate through SSH or another trusted device. Compare the file's SHA-256 with the independently obtained fingerprint before installation.</p><ul class="trust-gui">
-<li><strong>Windows:</strong> download the certificate, open it, choose Install Certificate → Current User, then place it in Trusted Root Certification Authorities.</li>
-<li><strong>macOS:</strong> download it, import it into the System keychain with Keychain Access, open the certificate, and set Trust to Always Trust.</li>
-<li><strong>Linux:</strong> choose your distribution's script above and select Local certificate file after transferring the verified certificate. Arch Linux and CachyOS install into <code>/etc/ca-certificates/trust-source/anchors/</code> and run <code>sudo update-ca-trust extract</code>.</li>
-<li><strong>Firefox on Linux:</strong> Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import. Sandboxed browsers may also require their own certificate import.</li>
-<li><strong>ChromeOS:</strong> Certificate Manager → Authorities → Import, then enable website trust.</li>
-<li><strong>Android:</strong> Security &amp; privacy → Install a certificate → CA certificate.</li>
-<li><strong>iPhone / iPad:</strong> install the downloaded profile, then enable it under Settings → General → About → Certificate Trust Settings.</li>
+<ol class="trust-gui">
+<li>Get <code>basaltwater-ca.crt</code> using the HTTPS link on a device that already trusts the server, or copy it over SSH.</li>
+<li>Compare the file's SHA-256 with the fingerprint obtained over SSH or at the host console. For a phone or tablet, transfer the verified file from a trusted computer.</li>
+<li>Install the verified file using the instructions for your device.</li>
+</ol>
+<ul class="trust-gui">
+<li><strong>Windows.</strong> Open the file and choose <strong>Install Certificate → Current User</strong>. Choose <strong>Place all certificates in the following store</strong> and select <strong>Trusted Root Certification Authorities</strong>.</li>
+<li><strong>macOS.</strong> Import the file into the <strong>System</strong> keychain in Keychain Access. Open the imported certificate, expand <strong>Trust</strong>, and set <strong>Secure Sockets Layer (SSL)</strong> to <strong>Always Trust</strong>.</li>
+<li><strong>Linux.</strong> Select your distribution and <strong>Local certificate file</strong> above. Select Chrome / Chromium for the browser's NSS store or Firefox for its import steps.</li>
+<li><strong>Firefox on Linux.</strong> Open <strong>Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import</strong>, select the verified file, and enable website trust.</li>
+<li><strong>ChromeOS.</strong> Open <code>chrome://certificate-manager</code>, choose <strong>Authorities → Import</strong>, and enable website trust.</li>
+<li><strong>Android.</strong> Open <strong>Security &amp; privacy → More security settings → Encryption &amp; credentials → Install a certificate → CA certificate</strong> and select the verified file.</li>
+<li><strong>iPhone / iPad.</strong> Open the transferred certificate and install it under <strong>Profile Downloaded</strong> in Settings. Then enable full trust under <strong>General → About → Certificate Trust Settings</strong>.</li>
 </ul></details>
 <p class="trust-intro">Transfer only the public certificate. Keep the CA private key on the VM.</p>
 </div></details></section>'''

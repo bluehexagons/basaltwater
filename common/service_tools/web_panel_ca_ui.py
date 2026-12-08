@@ -51,18 +51,21 @@ SCRIPT = r"""(() => {
   if (/Win/i.test(os)) platform.value = 'windows';
   function update() {
     const windows = platform.value === 'windows';
+    const linux = !windows && platform.value !== 'macos';
     shell.closest('label').hidden = windows;
+    if (browser) browser.closest('label').hidden = !linux;
+    const client = linux ? browser?.value || 'system' : 'system';
     const selected = templates.find(item => item.dataset.platform === platform.value &&
       item.dataset.method === method.value && item.dataset.shell === (windows ? 'powershell' : shell.value) &&
-      (item.dataset.browser || 'system') === (browser?.value || 'system'));
+      (item.dataset.browser || 'system') === client);
     output.value = selected.content.textContent;
     panel.querySelector('[data-trust-title]').textContent =
-      platform.selectedOptions[0].textContent + ' · ' + (windows ? 'PowerShell' : shell.selectedOptions[0].textContent) +
-      (browser ? ' · ' + browser.selectedOptions[0].textContent : '');
+      platform.selectedOptions[0].textContent + (windows ? '' : ' · ' + shell.selectedOptions[0].textContent) +
+      (linux && browser ? ' · ' + browser.selectedOptions[0].textContent : '');
     panel.querySelector('[data-trust-method-note]').textContent = {
       http: 'Allow TCP port 8442 from this device for first enrollment.',
       https: 'Use this when your terminal already trusts the HTTPS endpoint. Each download attempt requires valid TLS.',
-      file: 'Run from the folder containing basaltwater-ca.crt, obtained through SSH or another trusted transfer. No download is needed.'
+      file: 'Transfer basaltwater-ca.crt through SSH or another trusted channel. Run this script in the folder containing the file, or set its path in the script.'
     }[method.value];
     if (panel.dataset.trustIpFallback && method.value !== 'file') {
       panel.querySelector('[data-trust-method-note]').textContent +=

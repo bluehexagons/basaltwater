@@ -37,6 +37,7 @@ class ScriptTemplates(HTMLParser):
         self.current = None
         self.fallback_scripts = []
         self.fallback_depth = 0
+        self.in_fallback_pre = False
         self.in_fallback_code = False
         self.feed(markup)
 
@@ -44,7 +45,9 @@ class ScriptTemplates(HTMLParser):
         attrs = dict(attrs)
         if tag == "div" and (self.fallback_depth or "data-trust-fallback" in attrs):
             self.fallback_depth += 1
-        if tag == "code" and self.fallback_depth:
+        if tag == "pre" and self.fallback_depth:
+            self.in_fallback_pre = True
+        if tag == "code" and self.in_fallback_pre:
             self.in_fallback_code = True
             self.fallback_scripts.append("")
         if tag == "button" and "data-trust-preset" in attrs:
@@ -67,6 +70,8 @@ class ScriptTemplates(HTMLParser):
             self.fallback_depth -= 1
         if tag == "code":
             self.in_fallback_code = False
+        if tag == "pre":
+            self.in_fallback_pre = False
         if tag == "template":
             self.current = None
 
@@ -140,9 +145,9 @@ touch "$db/cert9.db"'''),
 
     def test_no_javascript_fallback_includes_browser_specific_linux_enrollment(self):
         parsed = ScriptTemplates(_certificate_scripts("a" * 64, "https://example.test/ca"))
-        self.assertEqual(len(parsed.fallback_scripts), 11)
+        self.assertEqual(len(parsed.fallback_scripts), 22)
         for (platform, method, shell, browser), script in parsed.browser_scripts.items():
-            if method != "http" or shell not in {"fish", "powershell"}:
+            if method not in {"http", "file"} or shell not in {"fish", "powershell"}:
                 continue
             if platform in {"macos", "windows"} and browser != "system":
                 continue
@@ -365,6 +370,9 @@ touch "$db/cert9.db"'''),
                 if shell == "powershell":
                     self.assertIn("finally", script)
                     self.assertLess(script.index("Get-FileHash"), script.index("& certutil.exe"))
+                    if method == "file":
+                        self.assertNotIn("Invoke-WebRequest", script)
+                        self.assertIn("Copy-Item -LiteralPath $CertificateFile", script)
                     continue
                 result = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -374,7 +382,8 @@ touch "$db/cert9.db"'''),
                     self.assertIn("http://example.test:8442/basaltwater-ca.crt", script)
                 if method == "file":
                     self.assertNotIn("curl ", script)
-                    self.assertIn("cp ./basaltwater-ca.crt", script)
+                    self.assertIn("./basaltwater-ca.crt", script)
+                    self.assertIn('cp -- "$certificate_file"', script)
 
     def test_ipv6_http_download_uses_a_bracketed_host(self):
         rendered = _certificate_scripts("a" * 64, "https://[fd00::1]:8443/basaltwater-ca.crt")
@@ -491,6 +500,25 @@ exit "$TRUST_TEST_INSTALL_EXIT"'''),
                         self.assertEqual(file_obj.read(), contents)
                     self.assertFalse(any(name.startswith("tmp.") for name in os.listdir(directory)))
 
+    def test_local_installer_accepts_a_custom_path_and_names_a_missing_file(self):
+        payload = "public certificate fixture"
+        digest = hashlib.sha256(payload.encode()).hexdigest()
+        scripts = ScriptTemplates(_certificate_scripts(digest, "https://example.test/ca")).scripts
+        script = scripts["debian", "file", "posix"].replace("./basaltwater-ca.crt", "./root CA.crt")
+        for present in (True, False):
+            with self.subTest(present=present), tempfile.TemporaryDirectory() as directory:
+                if present:
+                    with open(os.path.join(directory, "root CA.crt"), "w") as file_obj:
+                        file_obj.write(payload)
+                result = self._run_installer(directory, script, payload)
+                self.assertEqual(result.returncode == 0, present, result.stderr)
+                self.assertEqual(os.path.exists(os.path.join(directory, "installed")), present)
+                self.assertFalse(os.path.exists(os.path.join(directory, "download-attempts")))
+                self.assertFalse(any(name.startswith("tmp.") for name in os.listdir(directory)))
+                if not present:
+                    self.assertIn("Certificate file not found at ./root CA.crt", result.stderr)
+                    self.assertIn("Set certificate_file", result.stderr)
+
     def test_fish_can_execute_the_copied_arch_script(self):
         fish = shutil.which("fish")
         if fish is None:
@@ -539,6 +567,7 @@ const shell = elements['[data-trust-shell]']; shell.value = 'posix';
 const method = elements['[data-trust-method]']; method.value = 'http';
 const browser = elements['[data-trust-browser]']; browser.value = 'system';
 const shellLabel = element(); shell.closest = () => shellLabel;
+const browserLabel = element(); browser.closest = () => browserLabel;
 const details = {open: false};
 const panel = {dataset: {trustIpFallback: 'true'}, querySelector: name => elements[name],
   querySelectorAll: () => TEMPLATES, closest: () => details};
@@ -578,7 +607,7 @@ UI_SCRIPT
   shell.value = 'posix'; shell.listeners.change();
   assert.ok(output.value.startsWith('('));
   method.value = 'file'; method.listeners.change();
-  assert.ok(output.value.includes('cp ./basaltwater-ca.crt'));
+  assert.ok(output.value.includes('cp -- "$certificate_file"'));
   assert.ok(!output.value.includes('curl '));
   assert.doesNotMatch(note.textContent, /retries using the server IP/);
   presets[0].listeners.click();
@@ -589,7 +618,10 @@ UI_SCRIPT
   presets[1].listeners.click();
   assert.equal(browser.value, 'firefox'); assert.match(output.value, /Authorities > Import/);
   presets[2].listeners.click(); assert.equal(platform.value, 'windows'); assert.equal(shellLabel.hidden, true);
+  assert.equal(browserLabel.hidden, true);
+  assert.ok(!output.value.includes('Invoke-WebRequest'));
   presets[3].listeners.click(); assert.equal(platform.value, 'macos'); assert.equal(shellLabel.hidden, false);
+  assert.equal(browserLabel.hidden, true);
   navigator.clipboard.writeText = async () => { throw Error('clipboard blocked'); };
   await copy.listeners.click(); assert.equal(output.selected, true);
   assert.match(status.textContent, /selected/);
@@ -599,6 +631,8 @@ UI_SCRIPT
   platform.value = 'macos'; platform.listeners.change();
   assert.equal(shellLabel.hidden, false);
   assert.ok(output.value.includes('shasum -a 256'));
+  platform.value = 'debian'; platform.listeners.change();
+  assert.equal(browserLabel.hidden, false);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 '''
         result = subprocess.run(["node", "-"], input=harness.replace("TEMPLATES", json.dumps(templates)).replace("PRESETS", json.dumps(ScriptTemplates(PRESET_BUTTONS).presets)).replace("UI_SCRIPT", SCRIPT),

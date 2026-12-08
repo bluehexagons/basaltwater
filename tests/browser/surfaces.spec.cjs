@@ -237,10 +237,34 @@ test('certificate shortcuts open details, select browser scripts and focus outpu
   await page.getByRole('button', { name: 'CachyOS · Firefox', exact: true }).click();
   await expect(output).toBeFocused();
   await expect(output).toHaveValue(/Authorities > Import/);
-  await expect(output).toHaveValue(/cp .\/basaltwater-ca.crt/);
+  await expect(output).toHaveValue(/cp -- "\$certificate_file"/);
+  await page.getByRole('button', { name: 'Windows · Edge / Chrome', exact: true }).click();
+  await expect(page.locator('[data-trust-browser]')).toBeHidden();
+  await expect(output).toHaveValue(/Copy-Item -LiteralPath \$CertificateFile/);
+  await expect(output).not.toHaveValue(/Invoke-WebRequest/);
   await page.setViewportSize({ width: 320, height: 900 });
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+});
+
+test.describe('certificate installation without JavaScript', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('local file installers are reachable from Certificate trust', async ({ page }) => {
+    await page.goto(urls.panel);
+    const disclosure = page.locator('.trust-disclosure');
+    await disclosure.locator(':scope > summary').click();
+    const summary = disclosure.getByText('Install from a local certificate file', { exact: true });
+    await summary.click();
+    const local = summary.locator('..');
+    const windows = local.locator('.platform-script').filter({ has: page.getByRole('heading', { name: 'Windows PowerShell' }) });
+    await expect(windows.locator('pre')).toBeVisible();
+    await expect(windows.locator('pre')).toContainText('Copy-Item -LiteralPath $CertificateFile');
+    await expect(windows.locator('pre')).not.toContainText('Invoke-WebRequest');
+    const arch = local.locator('.platform-script').filter({ has: page.getByRole('heading', { name: 'Arch Linux / CachyOS' }) });
+    await arch.getByText('Firefox', { exact: true }).click();
+    await expect(arch.locator('details[open] pre')).toContainText('Authorities > Import');
+  });
 });
 
 test('panel retired updater rejection and CA download', async ({ page, diagnostics }, info) => {
