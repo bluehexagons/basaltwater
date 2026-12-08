@@ -11,6 +11,12 @@ Setup and refresh upgrade the system `npm` package through `pacman -Syu`.
 first on `PATH`. Check the system version with `/usr/bin/npm --version` and a
 project's selected version with `basaltw node exec -- npm --version`.
 
+If `/usr/bin/node --version` reports a missing shared library after a full
+upgrade, the installed Node build may need to be rebuilt for the current
+library. Check the CachyOS repository for a compatible build and install it
+through Pacman. Avoid downgrading the library on its own or symlinking it to a
+different ABI. [Arch Linux system maintenance](https://wiki.archlinux.org/title/System_maintenance#Partial_upgrades_are_unsupported)
+
 To also keep npm current for one installed Node version under `~/.nvm`, choose
 an exact version in your usual setup command or add it to the saved selection:
 
@@ -211,9 +217,15 @@ updates with interactive package review when an update is available. Finish
 active work first.
 
 Missing or invalid saved options stop refresh before the source upgrade.
-An upgrade failure prevents setup. If setup fails after a successful upgrade,
-Basaltwater stays upgraded and returns setup's failure status; resolve the
-error and repeat `refresh`, or run an explicit setup to change the selection.
+An upgrade failure prevents setup. During the local coding tool readiness
+step, failures to run an installed command's version check appear in the run
+notes as warnings. Setup continues checking the remaining tools and saves the
+selection if the setup steps succeed. Missing requested commands still fail
+the readiness step.
+
+If setup fails after a successful upgrade, Basaltwater stays upgraded and
+returns setup's failure status. Resolve the error and repeat `refresh`, or run
+an explicit setup to change the selection.
 On CachyOS this repeats the local `agent_cachyos` profile. Debian also supports
 refresh, using its existing target-side record and root setup runner; see
 [refresh on Debian](../reference/command-line.md#refresh-this-machine).

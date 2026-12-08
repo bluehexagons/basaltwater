@@ -207,6 +207,45 @@ class CachyOSSetupTests(unittest.TestCase):
         run.assert_not_called()
         self.assertIn("✗ Step 'Checking workstation prerequisites' failed:", output.getvalue())
 
+    def test_apply_saves_and_finalizes_after_a_node_version_failure(self):
+        config = self.config("--node")
+
+        def run(argv, home, **kwargs):
+            if argv == ["/usr/bin/node", "--version"]:
+                return subprocess.CompletedProcess(
+                    argv, 127, "", "/usr/bin/node: error while loading shared libraries: "
+                    "libexample.so.37: cannot open shared object file: No such file or directory\n"
+                    "private command output\n",
+                )
+            return subprocess.CompletedProcess(argv, 0, "version\n", "")
+
+        with patch("lib.cachyos.preflight_cachyos"), \
+                patch("common.cachyos_t3.setup_completion_lock", return_value=nullcontext()), \
+                patch("common.cachyos_t3.finalize_setup") as finalize, \
+                patch("common.cachyos_reboot.report_reboot_notice"), \
+                patch("lib.cachyos_refresh.save_successful_setup") as save, \
+                patch.object(remote_setup.SetupReport, "include_disk_usage"), \
+                patch.object(remote_setup, "get_steps_for_system_type", return_value=[
+                    ("Checking local coding tool readiness", steps.report_cachyos_readiness),
+                    ("Saving successful local setup", steps.save_cachyos_setup),
+                ]), \
+                patch.object(steps, "_home", return_value=Path("/home/human")), \
+                patch.object(steps.shutil, "which", side_effect=lambda name, **kw: "/usr/bin/" + name), \
+                patch.object(steps, "_user_run", side_effect=run), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(remote_setup.run_cachyos_setup(config), 0)
+
+        save.assert_called_once_with(config)
+        finalize.assert_called_once_with(config)
+        transcript = output.getvalue()
+        self.assertIn("⚠ [Checking local coding tool readiness] WARNING: node failed its version check "
+                      "(exit status 127, missing shared library libexample.so.37)", transcript)
+        self.assertIn("npm: executable verified", transcript)
+        self.assertIn("pnpm: executable verified", transcript)
+        self.assertIn("✓ CachyOS coding setup complete!", transcript)
+        self.assertNotIn("private command output", transcript)
+        self.assertNotIn("Errors (", transcript)
+
     def test_preflight_rejects_different_user_and_virtual_machine(self):
         account = SimpleNamespace(pw_uid=1000, pw_dir="/home/human")
         with patch("lib.cachyos.is_cachyos", return_value=True), \
@@ -584,22 +623,35 @@ class CachyOSSetupTests(unittest.TestCase):
             steps.report_cachyos_readiness(self.config("--go"))
         self.assertIn(["/usr/bin/go", "version"], [call.args[0][-2:] for call in run.call_args_list])
 
-    def test_readiness_checks_all_selected_language_commands(self):
+    def test_readiness_rejects_missing_selected_language_commands(self):
         for command in ("node", "npm", "pnpm", "python", "uv"):
-            for failure in ("missing", "broken"):
-                with self.subTest(command=command, failure=failure):
-                    def which(name, **kwargs):
-                        return None if name == command and failure == "missing" else "/usr/bin/" + name
+            with self.subTest(command=command), \
+                    patch.object(steps, "_home", return_value=Path("/home/human")), \
+                    patch.object(steps.shutil, "which", side_effect=lambda name, **kw:
+                                 None if name == command else "/usr/bin/" + name), \
+                    patch.object(steps, "_user_run", return_value=subprocess.CompletedProcess([], 0, "version\n")), \
+                    self.assertRaisesRegex(RuntimeError, f"Requested command missing: {command}"):
+                steps.report_cachyos_readiness(self.config("--node", "--python"))
 
-                    def run(argv, home, **kwargs):
-                        code = int(argv[0] == "/usr/bin/" + command and failure == "broken")
-                        return subprocess.CompletedProcess(argv, code, "version\n", "")
+    def test_readiness_warns_when_a_version_probe_cannot_start_or_times_out(self):
+        def run(argv, home, **kwargs):
+            if argv == ["/usr/bin/git", "--version"]:
+                raise PermissionError(13, "private detail")
+            if argv == ["/usr/bin/codex", "--version"]:
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"], stderr="private detail")
+            return subprocess.CompletedProcess(argv, 0, "version\n", "")
 
-                    with patch.object(steps, "_home", return_value=Path("/home/human")), \
-                            patch.object(steps.shutil, "which", side_effect=which), \
-                            patch.object(steps, "_user_run", side_effect=run), \
-                            self.assertRaisesRegex(RuntimeError, command):
-                        steps.report_cachyos_readiness(self.config("--node", "--python"))
+        with patch.object(steps, "_home", return_value=Path("/home/human")), \
+                patch.object(steps.shutil, "which", side_effect=lambda name, **kw: "/usr/bin/" + name), \
+                patch.object(steps, "_user_run", side_effect=run) as probe, \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            steps.report_cachyos_readiness(self.config("--git-lfs"))
+
+        self.assertTrue(all(call.args[0][-1] == "--version" for call in probe.call_args_list))
+        self.assertIn("git failed its version check (could not start, OS error 13)", output.getvalue())
+        self.assertIn("codex failed its version check (timed out after 30 seconds)", output.getvalue())
+        self.assertIn("git-lfs: executable verified", output.getvalue())
+        self.assertNotIn("private detail", output.getvalue())
 
     def test_readiness_uses_last_lfs_value_and_preserves_empty_overrides(self):
         with patch.object(steps, "_home", return_value=Path("/home/human")), \

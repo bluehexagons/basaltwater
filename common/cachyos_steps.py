@@ -5,10 +5,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import pwd
+import re
 import shlex
 import shutil
 import stat
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, TimeoutExpired
 import sys
 from typing import Any
 
@@ -468,6 +469,30 @@ def install_cachyos_t3_desktop(config: SetupConfig) -> None:
     install_desktop(config)
 
 
+def _verify_command_version(command: str, executable: str, home: Path) -> bool:
+    argv = [executable, "version" if command == "go" else "--version"]
+    try:
+        result = _user_run(argv, home, cwd="/", capture_output=True, check=False, timeout=30)
+    except TimeoutExpired:
+        detail = "timed out after 30 seconds"
+    except OSError as exc:
+        detail = f"could not start, OS error {exc.errno}"
+    else:
+        if result.returncode == 0:
+            print(f"  {command}: executable verified")
+            return True
+        detail = f"exit status {result.returncode}"
+        # Retain the loader's library name without copying arbitrary tool output.
+        missing_library = re.search(
+            r": error while loading shared libraries: ([A-Za-z0-9_.+-]+):", result.stderr or "",
+        )
+        if missing_library:
+            detail += f", missing shared library {missing_library[1]}"
+    print(f"  WARNING: {command} failed its version check ({detail}). "
+          f"Run `{shlex.join(argv)}` locally for details.")
+    return False
+
+
 def report_cachyos_readiness(config: SetupConfig) -> None:
     from common.cachyos_software import report_software_readiness
 
@@ -489,24 +514,23 @@ def report_cachyos_readiness(config: SetupConfig) -> None:
     ):
         if enabled:
             commands.extend(selected_commands)
+    verified = {}
     for command in commands:
         executable = shutil.which(command, path=_tool_path(home))
         if executable is None:
             raise RuntimeError(f"Requested command missing: {command}")
-        version_arg = "version" if command == "go" else "--version"
-        result = _user_run([executable, version_arg], home, cwd="/", capture_output=True, check=False, timeout=30)
-        if result.returncode:
-            raise RuntimeError(f"{command} failed its version check")
-        print(f"  {command}: executable verified")
-    identity = _user_run(["git", "var", "GIT_AUTHOR_IDENT"], home,
-                         cwd="/", capture_output=True, check=False, timeout=15)
-    if identity.returncode:
-        print("  WARNING: Default Git author identity unavailable; commits may fail. "
-              "Configure user.name and user.email with git config --global, or set "
-              "them per repository. Provider login does not configure commit identity.")
-    else:
-        print("  Git author identity: available outside a project; repository overrides may differ")
-    if config.install_git_lfs:
+        if _verify_command_version(command, executable, home):
+            verified[command] = executable
+    if "git" in verified:
+        identity = _user_run([verified["git"], "var", "GIT_AUTHOR_IDENT"], home,
+                             cwd="/", capture_output=True, check=False, timeout=15)
+        if identity.returncode:
+            print("  WARNING: Default Git author identity unavailable; commits may fail. "
+                  "Configure user.name and user.email with git config --global, or set "
+                  "them per repository. Provider login does not configure commit identity.")
+        else:
+            print("  Git author identity: available outside a project; repository overrides may differ")
+    if config.install_git_lfs and "git" in verified:
         for key in _LFS_FILTERS:
             values = _git_config_values(home, key)
             # Git uses the last value for these scalar settings. An empty
@@ -553,9 +577,8 @@ def report_cachyos_readiness(config: SetupConfig) -> None:
             "  Sysadmin tools do not enable libvirt, grant packet-capture access, "
             "or change network policy"
         )
-    if config.install_codex:
-        codex = shutil.which("codex", path=_tool_path(home))
-        status = _user_run([codex, "login", "status"], home,
+    if config.install_codex and "codex" in verified:
+        status = _user_run([verified["codex"], "login", "status"], home,
                            cwd=str(home), capture_output=True, check=False, timeout=30)
         if status.returncode == 0:
             print("  Codex: local login available; provider access still requires a real task")
