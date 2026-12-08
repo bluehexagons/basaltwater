@@ -57,13 +57,6 @@ def _workspace_route(services: list[dict[str, Any]]) -> dict[str, Any] | None:
     return next(iter(routes.values())) if len(routes) == 1 else None
 
 
-def workspace_url(state: Any) -> str | None:
-    if not state.features().t3:
-        return None
-    route = _workspace_route(state.web_services().value or [])
-    return route["url"] if route else None
-
-
 def _fresh_workspace_route(web: Reading) -> dict[str, Any] | None:
     if web.failed or web.observed_at is None or not 0 <= time.time() - web.observed_at <= 180:
         return None
@@ -225,14 +218,17 @@ def render_dashboard(cache: StatusCache, web: Reading, *, pairing_available: boo
     }.get(route.get("status") if route else None,
           ("Readiness not reported", "unchecked") if route else ("Address unavailable", "unchecked"))
     route_origin = '<span class="card-description">TCP check from this host</span>' if route_tone != "unchecked" else ""
-    host_only = '<span class="card-description">Host-only address</span>' if route and route.get("access_scope") == "host" else ""
+    host_only = route is not None and route.get("access_scope") == "host"
+    scope = '<span class="card-description">Host-only address</span>' if host_only else ""
     open_action = (
         f'<a class="refresh-link" href="{escape(route["url"], quote=True)}" '
-        'target="_blank" rel="noopener noreferrer">Open T3 Code ↗</a>' if route else ""
+        'target="_blank" rel="noopener noreferrer">Open T3 Code ↗</a>'
+        if route and not (host_only and pairing_available) else ""
     )
     help_action = ""
     if pairing_available:
-        help_action = f'<a class="refresh-link" href="{PAIRING_PAGE}">Pair a device</a>'
+        label = "T3 access" if host_only else "Pair a device"
+        help_action = f'<a class="refresh-link" href="{PAIRING_PAGE}">{label}</a>'
     elif route_tone != "ready":
         help_action = '<a class="refresh-link" href="/agents?view=t3">T3 access help</a>'
     observed = _checked_at("Last service check", health.observed_at) + _checked_at("Last route check", web.observed_at)
@@ -241,7 +237,7 @@ def render_dashboard(cache: StatusCache, web: Reading, *, pairing_available: boo
 <div class="card tone-workspace">
 <div class="service-detail"><strong>Service</strong><span class="card-status {service_tone}">{service_label}</span></div>
 <div class="service-detail"><strong>Running version</strong><span>{escape(version or "Unavailable")}</span></div>
-<div class="service-detail"><strong>HTTPS route</strong><span class="card-status {route_tone}">{route_label}</span>{route_origin}{host_only}</div>
+<div class="service-detail"><strong>HTTPS route</strong><span class="card-status {route_tone}">{route_label}</span>{route_origin}{scope}</div>
 <div class="service-detail card-description">{observed}</div>
 <div class="service-detail">{open_action}<a class="refresh-link" href="/logs?service={_UNIT}">T3 service diagnostics</a>{help_action}</div>
 </div></section>'''
@@ -252,13 +248,19 @@ def render_workspace(state: Any) -> str:
 
     if not state.features().t3:
         return ""
-    url = workspace_url(state)
-    action = (f'<a class="refresh-link agent-primary" href="{escape(url, quote=True)}" '
-              'target="_blank" rel="noopener noreferrer">Open T3 Code ↗</a>' if url else
-              '<p class="empty">The T3 HTTPS address is unavailable. Check the gateway routes on the host '
-              'or open your existing T3 Connect connection.</p>')
-    pairing = (f'<a class="refresh-link" href="{PAIRING_PAGE}">Pair a device</a>'
-               if state.credential_transport_available() else
+    route = _fresh_workspace_route(state.web_services())
+    host_only = route is not None and route.get("access_scope") == "host"
+    pairing_available = state.credential_transport_available()
+    if route is None:
+        action = ('<p class="empty">The T3 HTTPS address is unavailable. Check the gateway routes on the host '
+                  'or open your existing T3 Connect connection.</p>')
+    elif host_only and pairing_available:
+        action = '<p class="agent-help">The HTTPS route is host-only. Use T3 Connect from another device.</p>'
+    else:
+        action = (f'<a class="refresh-link agent-primary" href="{escape(route["url"], quote=True)}" '
+                  'target="_blank" rel="noopener noreferrer">Open T3 Code ↗</a>')
+    label = "T3 access" if host_only else "Pair a device"
+    pairing = (f'<a class="refresh-link" href="{PAIRING_PAGE}">{label}</a>' if pairing_available else
                '<p class="agent-help">Open the panel over HTTPS to pair a device.</p>')
     return ('<section class="agent-panel t3-workspace" aria-labelledby="t3-workspace-heading">'
             '<h2 id="t3-workspace-heading">Coding workspace</h2>'

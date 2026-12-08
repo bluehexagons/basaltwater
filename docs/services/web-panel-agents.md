@@ -144,6 +144,9 @@ When T3 is selected and installed, open **Agents → T3 Code** or the
 HTTPS route registered as `t3code` by the gateway in a separate tab. The public
 port is allocated by the gateway; the panel does not guess it from its own URL
 or T3's loopback listener. **Open T3 Code** reuses that browser's T3 session.
+For a host-only route, the HTTPS panel shows **T3 access**. That page offers
+the workspace link to browsers on the host and T3 Connect guidance to remote
+devices.
 
 Use **Pair a device** for a browser or app that needs enrollment. Select
 **Pair this browser**, then **Open and pair T3 Code**, to exchange the one-time

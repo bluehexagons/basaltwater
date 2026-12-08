@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from io import BytesIO
-from types import SimpleNamespace
 import tempfile
 import time
 import unittest
@@ -39,7 +38,7 @@ class T3WorkspaceTest(unittest.TestCase):
             discovered = collect_routes()
         self.assertEqual([record.get("application") for record in discovered], ["t3code", None])
         self.routes.return_value = discovered
-        self.assertEqual(t3.workspace_url(self.state), url)
+        self.assertIn(f'href="{url}"', t3.render_workspace(self.state))
         self.assertEqual(command.call_count, 2)
         self.assertEqual(self.state.web_services().value[0]["application"], "t3code")
         self.assertEqual(self.state.web_services().value[0]["upstream"], "http://127.0.0.2:3773")
@@ -53,18 +52,18 @@ class T3WorkspaceTest(unittest.TestCase):
                    "https://coding.example.test:bad/", "https://bad host/", "https://bad\\host/",
                    "https://coding.example.test/\n", "https://-invalid/", "//coding.example.test/", None)
         for url in invalid:
-            with self.subTest(url=url), patch.object(self.state, "web_services", return_value=SimpleNamespace(
-                value=[{"application": "t3code", "url": url}],
+            with self.subTest(url=url), patch.object(self.state, "web_services", return_value=Reading(
+                [{"application": "t3code", "url": url}], time.time(),
             )):
-                self.assertIsNone(t3.workspace_url(self.state))
+                self.assertNotIn("Open T3 Code", t3.render_workspace(self.state))
         for records in ([{"label": "T3 Code", "url": valid}],
                         [{"application": "t3code", "url": url} for url in (valid, "https://other.example.test/")]):
-            with self.subTest(records=records), patch.object(self.state, "web_services", return_value=SimpleNamespace(value=records)):
-                self.assertIsNone(t3.workspace_url(self.state))
-        with patch.object(self.state, "web_services", return_value=SimpleNamespace(value=[
+            with self.subTest(records=records), patch.object(self.state, "web_services", return_value=Reading(records, time.time())):
+                self.assertNotIn("Open T3 Code", t3.render_workspace(self.state))
+        with patch.object(self.state, "web_services", return_value=Reading([
             {"application": "t3code", "url": "https://[2001:db8::1]:8457"},
-        ])):
-            self.assertEqual(t3.workspace_url(self.state), "https://[2001:db8::1]:8457/")
+        ], time.time())):
+            self.assertIn('href="https://[2001:db8::1]:8457/"', t3.render_workspace(self.state))
 
     def test_t3_only_view_does_not_need_task_storage_or_create_authentication(self) -> None:
         self.routes.return_value = [{"application": "t3code", "label": "Coding", "url": "https://coding.example.test:8457/"}]
@@ -140,7 +139,25 @@ class T3WorkspaceTest(unittest.TestCase):
                     self.assertIn("Address unavailable", card)
                     self.assertIn("T3 access help", card)
                     self.assertNotIn("Open T3 Code", card)
+                    with patch.object(self.state, "web_services", return_value=reading):
+                        self.assertNotIn("Open T3 Code", t3.render_workspace(self.state))
         probe.assert_not_called()
+
+    def test_host_only_t3_actions_lead_to_the_panels_access_page(self) -> None:
+        self.state.manifest["panel_url"] = "https://panel.example.test/"
+        url = "https://localhost:8457/"
+        self.routes.return_value = [{
+            "application": "t3code", "label": "T3 Code", "url": url,
+            "access_scope": "host", "description": "live",
+        }]
+        with patch.object(t3, "_bounded_command", return_value=(
+            "Id=t3code.service\nLoadState=loaded\nActiveState=active\n", "",
+        )):
+            card = t3.render_dashboard(self.state.status_cache, self.state.web_services(), pairing_available=True)
+        workspace = agents.render_agents(self.state, panel._PAGE_STYLE, {"view": "t3"})
+        for page in (card, workspace):
+            self.assertIn(f'href="{t3.PAIRING_PAGE}">T3 access</a>', page)
+            self.assertNotIn(f'href="{url}"', page)
 
     def test_version_probe_ignores_nonlocal_targets_and_invalid_versions(self) -> None:
         with patch("lib.t3code_runtime.read_loopback_json", return_value={
