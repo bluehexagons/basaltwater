@@ -511,19 +511,33 @@ handoff**, including rollback to a previously uploaded build. A human releases
 that exact BuildID on the selected branch, then records it in the panel. Posts
 linked to the release remain held until its completion is recorded.
 
-Optional non-default beta promotion uses a separate publisher API key entered
-through Accounts. It stays in a private VM file and is not needed for uploads.
-**Observe and prepare beta promotion** checks app build history and current
-branches, records the previous BuildID, and expires after five minutes.
+Branch lookup and beta promotion use a Steamworks publisher API key from a group
+that contains the AppID and has General API permissions. Save it under
+**Accounts → Steamworks API**. The key stays in a private VM file. SteamCMD uses
+its own sign-in for uploads. See the [Steamworks publisher key setup](https://partner.steamgames.com/doc/webapi_overview/auth).
+
+**Load Steam beta branches** under an uploaded run lists the beta branch names
+and live BuildIDs from Steamworks. The picker labels branches Steam reports as
+password-protected. Check access in Steamworks before approving a test release.
+**Review beta promotion** rechecks app build history and the selected branch,
+records the previous BuildID, and creates a review that expires after five minutes.
 **Promote to Steam beta** rechecks those observations, then validates current
-project settings, writing reviews, timing and cancellation before dispatch. It reads
-the branch back afterward. Repeated submission of the same prepared release
-returns its saved operation rather than dispatching again.
+project settings, writing reviews, timing and cancellation before dispatch. If
+the approved BuildID is already live, the panel records that result. Otherwise,
+it sends the promotion once and reads back the branch even if the write response
+is lost. Repeated submissions of the same review return the saved operation.
+
+An unresolved promotion blocks later promotions to that app and branch. In
+**Steam releases**, select **Check live BuildID on Steam** to verify the exact
+approved BuildID or see what the branch reports. If the review still needs
+reconciliation, open **Steamworks Builds & Betas**, verify the outcome, and
+record it in the release or its publish history run.
+
 `public`, `default`, implicit targets, unknown schemas and default aliases fail
 closed. CLI equivalents are `beta-prepare RUN_ID BRANCH` and `beta-promote
 RELEASE_ID`. API schemas need live qualification; use the Steamworks handoff
 if unsupported. The API has no conditional branch-update guarantee, so avoid
-concurrent external promotions during that operation. Audience stays unknown.
+concurrent external promotions during that operation.
 
 ## Write, translate, review and publish posts
 

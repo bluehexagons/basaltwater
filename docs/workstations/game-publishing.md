@@ -411,11 +411,14 @@ see the [GitHub import requirements](game-publishing-operations.md#import-a-gith
    itch.io, choose **Check this BuildID on itch.io** to check processing. If an
    upload needs reconciliation, inspect the storefront before recording the
    outcome or approving another upload.
-4. For Steam, an upload stages the build. Use **Prepare a Steam beta promotion**
-   on the upload and approve the observed change under **Steam releases**. Set a
-   Steam publisher API key under **Accounts** to enable this workflow. Use
-   **Steamworks Builds & Betas** for the default branch or a rollback, then record
-   the live BuildID in the panel.
+4. For Steam, save a publisher API key under **Accounts → Steamworks API**.
+   Open the upload in **Publish history**, expand **Prepare a Steam beta
+   promotion**, and select **Load Steam beta branches**. Choose a branch to
+   review its current and proposed BuildIDs under **Steam releases**, then
+   approve the exact change. If a promotion needs reconciliation, select
+   **Check live BuildID on Steam** in its release. For default branch releases
+   and rollbacks, use **Steamworks Builds & Betas** and record the live BuildID
+   in the panel.
 
 Preparation, upload, beta promotion, and requested itch.io checks update
 automatically while the panel is open.

@@ -1,4 +1,4 @@
-"""Optional Steam beta promotion with fresh observations and no default path."""
+"""Read Steamworks branch state and promote explicitly approved beta builds."""
 
 from __future__ import annotations
 
@@ -9,11 +9,12 @@ import re
 import urllib.parse
 
 from lib.atomic_io import write_text_atomic
-from lib.publishing import Publishing, project_build_config, project_revision
+from lib.publishing import Publishing, project_build_config, project_revision, target
 from lib.publishing_archive import archive_backed
 from lib.publishing_store import digest, file_lock, now, private_directory, private_file, safe_text
 
 MAX_RESPONSE = 1024 * 1024
+STEAM_ERRORS = (OSError, RuntimeError, ValueError, http.client.HTTPException)
 
 
 def beta_branch(value: str) -> str:
@@ -31,6 +32,24 @@ def set_api_key_from_panel(publishing: Publishing, value: str) -> None:
         write_text_atomic(str(path), value, mode=0o600)
 
 
+def _api_key(publishing: Publishing) -> str:
+    path = private_directory(publishing.store.root) / "steam-api.key"
+    private_file(path)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        key = source.read(33)
+    if not re.fullmatch(rb"[A-Fa-f0-9]{32}", key):
+        raise ValueError("Steam publisher API key is unavailable")
+    return key.decode("ascii")
+
+
+def api_key_saved(publishing: Publishing) -> bool:
+    try:
+        return bool(_api_key(publishing))
+    except (OSError, ValueError):
+        return False
+
+
 def request(publishing: Publishing, method: str, fields: dict, *, mutate: bool = False) -> dict:
     allowed = {"GetAppBetas", "GetAppBuilds", "SetAppBuildLive"}
     if method not in allowed:
@@ -41,27 +60,22 @@ def request(publishing: Publishing, method: str, fields: dict, *, mutate: bool =
     if set(fields) - allowed_fields or "appid" not in fields:
         raise ValueError("Unsupported Steam request fields")
     for name in ("appid", "buildid", "count"):
-        if name in fields and (not re.fullmatch(r"[1-9][0-9]{0,9}", str(fields[name])) or int(fields[name]) > 4294967295):
-            raise ValueError("Invalid Steam numeric identifier")
+        if name in fields:
+            target(str(fields[name]), "steamcmd")
     if method == "SetAppBuildLive":
         beta_branch(fields.get("betakey"))
         if set(fields) != {"appid", "buildid", "betakey"}:
             raise ValueError("Steam promotion accepts only app, build and beta branch")
-    path = publishing.store.root / "steam-api.key"
-    private_file(path)
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(fd, "r", encoding="ascii") as source:
-        key = source.read(33)
-    if not re.fullmatch(r"[A-Fa-f0-9]{32}", key):
-        raise ValueError("Steam publisher API key is unavailable")
-    encoded = urllib.parse.urlencode({"key": key, **fields})
+    headers = {"x-webapi-key": _api_key(publishing), "Cache-Control": "no-cache"}
+    encoded = urllib.parse.urlencode(fields)
     endpoint = f"/ISteamApps/{method}/{'v2' if mutate else 'v1'}/"
-    connection = http.client.HTTPSConnection("partner.steam-api.com", timeout=30)
+    connection = http.client.HTTPSConnection("partner.steam-api.com", timeout=30 if mutate else 10)
     try:
         if mutate:
-            connection.request("POST", endpoint, body=encoded, headers={"Content-Type": "application/x-www-form-urlencoded"})
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            connection.request("POST", endpoint, body=encoded, headers=headers)
         else:
-            connection.request("GET", endpoint + "?" + encoded)
+            connection.request("GET", endpoint + "?" + encoded, headers=headers)
         response = connection.getresponse()
         payload = response.read(MAX_RESPONSE + 1)
         # No redirects, response reflection, URL logging, or default confirmation.
@@ -70,65 +84,101 @@ def request(publishing: Publishing, method: str, fields: dict, *, mutate: bool =
         value = json.loads(payload)
         if not isinstance(value, dict) or not isinstance(value.get("response"), dict):
             raise ValueError("Unsupported Steam response schema")
-        return value["response"]
+        document = value["response"]
+        if str(document.get("result", 1)) != "1" or document.get("success") is False:
+            raise RuntimeError("Steam rejected the request")
+        return document
     finally:
         connection.close()
 
 
 def branches(response: dict) -> dict[str, dict]:
     values = response.get("betas")
-    if isinstance(values, dict):
-        if any(not isinstance(value, dict) for value in values.values()):
-            raise ValueError("Invalid Steam branch response")
-        values = [dict(value, name=name) for name, value in values.items()]
-    if not isinstance(values, list) or len(values) > 1000:
+    if not isinstance(values, (dict, list)) or len(values) > 1000:
         raise ValueError("Unsupported Steam branch response; use a Steamworks handoff")
     result = {}
-    for value in values:
-        if not isinstance(value, dict) or not isinstance(value.get("name"), str):
+    entries = values.items() if isinstance(values, dict) else ((None, value) for value in values)
+    for key, value in entries:
+        if not isinstance(value, dict):
             raise ValueError("Invalid Steam branch response")
-        name = value["name"]
-        build_id = str(value.get("buildid", ""))
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) or not build_id.isascii() or not build_id.isdigit() or name in result:
+        fields = {field.lower(): item for field, item in value.items()}
+        name = fields.get("name", fields.get("betakey", key))
+        build_id = str(fields.get("buildid", ""))
+        if len(fields) != len(value) or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) or name in result:
             raise ValueError("Invalid Steam branch observation")
-        if "isdefault" in value and type(value["isdefault"]) is not bool:
+        if (key is not None and key != name) or fields.get("betakey", name) != name:
+            raise ValueError("Conflicting Steam branch identities")
+        if build_id != "0":
+            target(build_id, "steamcmd")
+        if "isdefault" in fields and type(fields["isdefault"]) is not bool:
             raise ValueError("Unsupported Steam default-branch indicator")
-        result[name] = {"build_id": build_id, "default": name.lower() in {"public", "default"} or value.get("isdefault") is True}
+        result[name] = {"build_id": build_id,
+                        "default": name.lower() in {"public", "default"} or fields.get("isdefault") is True,
+                        "password_required": fields.get("reqpassword") is True or str(fields.get("reqpassword")) == "1"}
     if "public" not in result:
         raise ValueError("Default branch identity cannot be verified; use Steamworks")
     return result
 
 
+def _app_branches(publishing: Publishing, app_id: str) -> dict[str, dict]:
+    return branches(request(publishing, "GetAppBetas", {"appid": app_id}))
+
+
+def _steam_upload(db, publishing: Publishing, run_id: str) -> tuple[dict, dict]:
+    run = publishing.store.get(db, "runs", run_id)
+    project = publishing.store.get(db, "projects", run["project"])
+    if (project["provider"] != "steamcmd" or run["operation"] != "upload"
+            or run["state"] not in {"uploaded", "operator-confirmed"} or not run.get("receipt")):
+        raise ValueError("Select an identified uploaded Steam build")
+    target(run["receipt"], "steamcmd")
+    if project_build_config(run["project_config"]) != project_build_config(project):
+        raise ValueError("Select an upload for the current destination configuration")
+    return run, project
+
+
+def refresh_branches(publishing: Publishing, run_id: str) -> None:
+    with publishing.store.transaction() as db:
+        _, project = _steam_upload(db, publishing, run_id)
+    app_id = project["target"]
+    observed = _app_branches(publishing, app_id)
+    with publishing.store.transaction() as db:
+        run, current = _steam_upload(db, publishing, run_id)
+        if current["target"] != app_id:
+            raise ValueError("Steam destination changed during branch lookup")
+        run["steam_branches"] = {"branches": observed, "checked_at": now()}
+        publishing.store.put(db, "runs", run)
+
+
 def observe(publishing: Publishing, project: dict, branch: str, build_id: str) -> dict:
     branch = beta_branch(branch)
-    observed = branches(request(publishing, "GetAppBetas", {"appid": project["target"]}))
-    selected = observed.get(branch)
+    target(build_id, "steamcmd")
+    builds = request(publishing, "GetAppBuilds", {"appid": project["target"], "count": 100}).get("builds")
+    if not isinstance(builds, (dict, list)):
+        raise ValueError("Unsupported Steam build history response")
+    entries = builds.items() if isinstance(builds, dict) else ((None, item) for item in builds)
+    if not any(isinstance(item, dict) and str(item.get("buildid", item.get("buildID", key))) == build_id for key, item in entries):
+        raise ValueError("BuildID does not belong to this app's observed build history")
+    selected = _app_branches(publishing, project["target"]).get(branch)
     if not selected or selected["default"]:
         raise ValueError("Selected branch is unavailable or aliases the default branch")
-    builds = request(publishing, "GetAppBuilds", {"appid": project["target"], "count": 100}).get("builds")
-    if isinstance(builds, dict):
-        builds = list(builds.values())
-    if not isinstance(builds, list) or not any(isinstance(item, dict) and str(item.get("buildid")) == build_id for item in builds):
-        raise ValueError("BuildID does not belong to this app's observed build history")
-    return {"previous_build": selected["build_id"], "observed_at": now(), "audience": "unknown"}
+    return {"previous_build": selected["build_id"], "observed_at": now(),
+            "audience": "password-required" if selected["password_required"] else "unknown"}
 
 
 def prepare_beta(publishing: Publishing, run_id: str, branch: str) -> dict:
     branch = beta_branch(branch)
     with publishing.store.transaction() as db:
-        run = publishing.store.get(db, "runs", run_id)
-        project = publishing.store.get(db, "projects", run["project"])
-        if project["provider"] != "steamcmd" or run["state"] not in {"uploaded", "operator-confirmed"} or not str(run.get("receipt", "")).isdigit():
-            raise ValueError("Select an identified uploaded Steam build")
-        if run["operation"] != "upload" or project_build_config(run["project_config"]) != project_build_config(project):
-            raise ValueError("Select an upload for the current destination configuration")
+        run, project = _steam_upload(db, publishing, run_id)
     with file_lock(private_directory(publishing.store.root) / "steamcmd.lock"):
         observation = observe(publishing, project, branch, run["receipt"])
-    release = {"id": publishing.store.new_id(), "project": project["id"], "project_revision": project_revision(project),
-               "run": run_id, "build_id": run["receipt"], "branch": branch, "state": "prepared-beta", **observation,
-               "link": "https://partner.steamgames.com/apps/builds/" + project["target"], "created": now()}
-    with publishing.store.transaction() as db:
-        return publishing.store.put(db, "releases", release)
+        with publishing.store.transaction() as db:
+            current_run, current = _steam_upload(db, publishing, run_id)
+            if project_build_config(project) != project_build_config(current) or run["receipt"] != current_run["receipt"]:
+                raise ValueError("Steam destination changed during promotion preparation")
+            release = {"id": publishing.store.new_id(), "project": current["id"], "project_revision": project_revision(current),
+                       "run": run_id, "build_id": current_run["receipt"], "branch": branch, "state": "prepared-beta", **observation,
+                       "link": "https://partner.steamgames.com/apps/builds/" + current["target"], "created": now()}
+            return publishing.store.put(db, "releases", release)
 
 
 def queue_beta(publishing: Publishing, release_id: str, *, principal: str = "") -> dict:
@@ -144,6 +194,8 @@ def queue_beta(publishing: Publishing, release_id: str, *, principal: str = "") 
             return publishing.store.get(db, "runs", old[0])
         if release["state"] != "prepared-beta" or now() - release["observed_at"] > 300:
             raise ValueError("Promotion preparation is stale; observe and prepare again")
+        if _unresolved_beta(db, project["target"], release["branch"]):
+            raise ValueError("Reconcile the previous Steam promotion on this branch before approving another")
         uploaded = publishing.store.get(db, "runs", release["run"])
         run = {"id": publishing.store.new_id(), "project": project["id"], "project_config": project, "release": release_id,
                "identity": identity, "state": "queued", "created": now(), "job": "", "operation": "promote-beta",
@@ -163,17 +215,21 @@ def execute_beta(publishing: Publishing, run: dict) -> dict:
     with publishing.store.transaction() as db:
         release = publishing.store.get(db, "releases", run["release"])
         project = publishing.store.get(db, "projects", release["project"])
+        unresolved = _unresolved_beta(db, project["target"], release["branch"])
     branch = beta_branch(release["branch"])
-    dispatched = False
+
     def preflight_failure(message: str) -> dict:
         with publishing.store.transaction() as db:
             release.update(state="preflight-failed", finished=now())
             publishing.store.put(db, "releases", release)
         return {"state": "preflight-failed", "message": message, "finished": now()}
 
+    if unresolved:
+        return preflight_failure("Reconcile the previous Steam promotion on this branch before approving another")
     try:
         observed = observe(publishing, project, branch, release["build_id"])
-        if observed["previous_build"] != release["previous_build"]:
+        if (observed["previous_build"] != release["previous_build"]
+                or (release.get("audience") == "password-required" and observed["audience"] != "password-required")):
             return preflight_failure("Branch changed or preparation expired; prepare promotion again")
         with publishing.store.transaction() as db:
             uploaded = publishing.store.get(db, "runs", release["run"])
@@ -196,16 +252,77 @@ def execute_beta(publishing: Publishing, run: dict) -> dict:
                     raise ValueError("Promotion preparation changed or expired")
         if cancelled:
             return preflight_failure("Cancelled before promotion dispatch")
-        dispatched = True
-        request(publishing, "SetAppBuildLive", {"appid": project["target"], "buildid": release["build_id"], "betakey": branch}, mutate=True)
-        after = branches(request(publishing, "GetAppBetas", {"appid": project["target"]})).get(branch)
-        verified = bool(after and not after["default"] and after["build_id"] == release["build_id"])
-    except (OSError, RuntimeError, ValueError, http.client.HTTPException):
-        if not dispatched:
-            return preflight_failure("Cannot validate the beta destination; inspect Steamworks and prepare again")
-        verified = False
+    except STEAM_ERRORS:
+        return preflight_failure("Cannot validate the beta destination; inspect Steamworks and prepare again")
+
+    already_live = observed["previous_build"] == release["build_id"]
+    if already_live:
+        checked = {"at": observed["observed_at"], "build_id": release["build_id"]}
+    else:
+        try:
+            request(publishing, "SetAppBuildLive", {"appid": project["target"], "buildid": release["build_id"], "betakey": branch}, mutate=True)
+        except STEAM_ERRORS:
+            # Steam may have accepted a request whose response was lost.
+            pass
+        try:
+            checked = _live_beta(publishing, project["target"], branch)
+        except STEAM_ERRORS:
+            checked = {}
+    verified = checked.get("build_id") == release["build_id"]
     with publishing.store.transaction() as db:
-        release.update(state="verified" if verified else "unknown", finished=now())
+        release.update(state="verified" if verified else "unknown", finished=now(), live_check=checked)
         publishing.store.put(db, "releases", release)
+    message = "BuildID was already live on the approved beta" if already_live else "Beta branch promotion verified"
     return {"state": "promoted" if verified else "unknown", "receipt": release["build_id"], "finished": now(),
-            "message": "Beta branch promotion verified" if verified else "Promotion outcome needs Steamworks reconciliation"}
+            "message": message if verified else "Check the live beta BuildID before trying another promotion"}
+
+
+def _live_beta(publishing: Publishing, app_id: str, branch: str) -> dict:
+    selected = _app_branches(publishing, app_id).get(beta_branch(branch))
+    return {"at": now(), "build_id": selected["build_id"] if selected and not selected["default"] else ""}
+
+
+def _unresolved_beta(db, app_id: str, branch: str) -> bool:
+    return bool(db.execute("""
+        SELECT 1 FROM records WHERE kind='runs'
+        AND json_extract(document,'$.operation')='promote-beta'
+        AND json_extract(document,'$.state')='unknown'
+        AND json_extract(document,'$.project_config.target')=?
+        AND json_extract(document,'$.branch')=? COLLATE NOCASE LIMIT 1
+        """, (app_id, branch)).fetchone())
+
+
+def check_unknown_beta(publishing: Publishing, release_id: str) -> None:
+    """Reconcile a Steam beta using an exact readback and no provider writes."""
+    with file_lock(private_directory(publishing.store.root) / "steamcmd.lock"):
+        with publishing.store.transaction() as db:
+            release = publishing.store.get(db, "releases", release_id)
+            if release["state"] != "unknown":
+                raise ValueError("Only unresolved beta promotions can be checked")
+            branch = beta_branch(release["branch"])
+            upload = publishing.store.get(db, "runs", release["run"])
+            config = upload["project_config"]
+            if config["provider"] != "steamcmd" or upload["operation"] != "upload" or upload.get("receipt") != release["build_id"]:
+                raise ValueError("The original Steam BuildID is unavailable")
+            row = db.execute("""
+                SELECT id FROM records WHERE kind='runs'
+                AND json_extract(document,'$.operation')='promote-beta'
+                AND json_extract(document,'$.state')='unknown'
+                AND json_extract(document,'$.release')=?
+                """, (release_id,)).fetchone()
+            if not row:
+                raise ValueError("There is no unresolved Steam promotion for this release")
+            run_id = row[0]
+        checked = _live_beta(publishing, config["target"], branch)
+        with publishing.store.transaction() as db:
+            release = publishing.store.get(db, "releases", release_id)
+            run = publishing.store.get(db, "runs", run_id)
+            if release["state"] != "unknown" or run["state"] != "unknown":
+                return  # An operator reconciled it while Steam was responding.
+            release["live_check"] = checked
+            if checked["build_id"] == release["build_id"]:
+                release.update(state="verified", finished=checked["at"])
+                run.update(state="promoted", receipt=release["build_id"], finished=checked["at"],
+                           message="Live beta BuildID verified on Steam")
+                publishing.store.put(db, "runs", run)
+            publishing.store.put(db, "releases", release)

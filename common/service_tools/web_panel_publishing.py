@@ -13,6 +13,7 @@ from lib.publishing import editor_link
 from lib.publishing_build_reports import ACTIVE, STALE_AFTER
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import allow_retry_from_panel, failed_check, queue_check, status_build_id
+from lib.publishing_steam import api_key_saved, check_unknown_beta, prepare_beta, queue_beta, refresh_branches, set_api_key_from_panel
 
 
 _RECONCILE = {"unknown", "uploaded-unverified"}
@@ -318,7 +319,7 @@ def _account_cards(snapshot, sessions, form, tools, *, secure: bool, account_err
     return content + '</div>'
 
 
-def _render_publishing_settings(snapshot, sessions, form, tools, projects, providers, *, secure, account_error):
+def _render_publishing_settings(snapshot, sessions, form, tools, projects, providers, *, secure, account_error, steam_key):
     content = '<section id="accounts" class="publishing-section"><h2>Publishing accounts</h2>'
     if account_error:
         content += '<aside class="status failed" role="alert">' + _escape(account_error) + '</aside>'
@@ -329,8 +330,11 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
                     '<button class="publishing-button secondary">Refresh sign-in status</button></form></noscript>')
     content += _account_cards(snapshot, sessions, form, tools, secure=secure, account_error=account_error)
     if "steamcmd" in tools and secure:
-        content += _disclose("Steam beta promotion API access", '<p>Save a Steam publisher API key to enable beta promotion from this VM. Use Steamworks for the default branch.</p>' +
-                             form("steam-api", _input("key", "Steam publisher API key", kind="password"), "Save API key", fragment="accounts"))
+        content += _disclose("Steamworks API · " + ("Key saved" if steam_key else "Setup available"),
+                             '<p>A publisher API key lets this VM look up branches and promote approved beta builds. SteamCMD sign-in handles uploads.</p>'
+                             '<p><a href="https://partner.steamgames.com/doc/webapi_overview/auth">Steamworks publisher key setup</a></p>' +
+                             form("steam-api", _input("key", "Steam publisher API key", kind="password"), "Save API key", fragment="accounts"),
+                             opened=bool(account_error))
     accounts_section = content + '</section>'
     content = '<section id="projects" class="publishing-section"><h2>Projects and destinations</h2>'
 
@@ -440,6 +444,29 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
     return content + '</section>' + accounts_section
 
 
+def _steam_beta_controls(run: dict, form, *, steam_key: bool) -> str:
+    if not steam_key:
+        return '<p><a href="#accounts">Save a Steam publisher API key</a> to choose a beta branch here.</p>'
+    fields = _hidden("run", run["id"])
+    saved = run.get("steam_branches")
+    if not saved:
+        return form("steam-branches", fields, "Load Steam beta branches", fragment="run-" + run["id"])
+    branches = saved["branches"]
+    options = [(name, name + (" · BuildID " + entry["build_id"] if entry["build_id"] != "0" else " · No live build")
+                + (" · Password required" if entry["password_required"] else ""))
+               for name, entry in sorted(branches.items()) if not entry["default"]]
+    content = '<p class="publishing-muted">Branches checked ' + _time(saved["checked_at"]) + '.</p>'
+    default_build = branches["public"]["build_id"]
+    if default_build != "0":
+        content += '<p>Default branch · BuildID <code>' + _escape(default_build) + '</code></p>'
+    if options:
+        content += form("beta-prepare", fields + _select("branch", "Beta branch", [("", "Choose a branch"), *options]),
+                        "Review beta promotion", fragment="releases", style="primary")
+    else:
+        content += '<p>No eligible beta branches. Create a branch in Steamworks Builds &amp; Betas and check again.</p>'
+    return content + form("steam-branches", fields, "Refresh Steam beta branches", fragment="run-" + run["id"])
+
+
 def render_publishing(state, page_style: str, *, error: str = "", account_error: str = "",
                       workflow_only: bool = False, read_only: bool = False) -> str:
     """Render saved observations and exact text only; GET never runs a tool."""
@@ -454,6 +481,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         error = "Publishing state is unavailable. Check the VM account's private state directory and permissions."
     features = state.features()
     steam = "steamcmd" in features.tools
+    steam_key = steam and secure and api_key_saved(state.publishing)
     butler = "butler" in features.tools
 
     form = _publishing_form(state, secure)
@@ -686,17 +714,22 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                                  "Cancel beta promotion" if run["operation"] == "promote-beta" else "Cancel upload",
                                  fragment=fragment, style="danger"))
         if run["state"] in _RECONCILE and secure:
-            content += '<div class="publishing-approval"><h4>Reconcile this run</h4><p>Check the provider before allowing another upload to this destination.</p>'
+            content += '<div class="publishing-approval"><h4>Reconcile this run</h4>'
+            if run["operation"] == "promote-beta":
+                content += '<p><a href="#release-' + _escape(run["release"]) + '">Check the live beta in Steam releases</a> before trying another promotion.</p>'
+                outcomes = [("uploaded", "Promoted — I confirmed the BuildID"), ("not-submitted", "Not applied — I confirmed in Steamworks")]
+            else:
+                content += '<p>Check the provider before allowing another upload to this destination.</p>'
+                outcomes = [("uploaded", "Uploaded — I checked the provider"), ("not-submitted", "Not submitted — safe to retry")]
             content += form("reconcile", _hidden("run", run["id"]) + _select("outcome", "Observed outcome", [
-                ("", "Choose an outcome"), ("uploaded", "Uploaded — I checked the provider"),
-                ("not-submitted", "Not submitted — safe to retry")]) + _input("receipt", "BuildID or evidence from provider"),
+                ("", "Choose an outcome"), *outcomes]) + _input("receipt", "BuildID or evidence from provider"),
                 "Record reconciliation", fragment=fragment, style="primary") + '</div>'
-        if steam and run["operation"] == "upload" and run["state"] in {"uploaded", "operator-confirmed"} and config["provider"] == "steamcmd":
+        if (steam and secure and config["provider"] == "steamcmd" and run["operation"] == "upload"
+                and run["state"] in {"uploaded", "operator-confirmed"} and run.get("receipt")):
+            content += _disclose("Prepare a Steam beta promotion", _steam_beta_controls(run, form, steam_key=steam_key),
+                                 opened=bool(steam_key and run.get("steam_branches")))
             content += _disclose("Prepare a manual Steamworks handoff", form("release", _hidden("run", run["id"]) +
                                  _input("branch", "Branch in Steamworks", "default"), "Create Steamworks handoff",
-                                 fragment="releases"))
-            content += _disclose("Prepare a Steam beta promotion", form("beta-prepare", _hidden("run", run["id"]) +
-                                 _input("branch", "Non-default beta branch"), "Observe and prepare beta promotion",
                                  fragment="releases"))
         content += '</div></details>'
     if len(history) > visible_runs:
@@ -713,8 +746,10 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                           _RELEASE_STATES.get(status, _RUN_STATES.get(status, status)), tone)
         releases += _record_start(fragment, summary) + '<p><a href="' + _escape(release["link"]) + '">Steamworks Builds &amp; Betas</a></p>'
         if release["state"] == "prepared-beta":
-            releases += '<dl class="publishing-facts">' + _fact("Previous BuildID", _escape(release["previous_build"]))
-            releases += _fact("Branch checked", _time(release["observed_at"])) + _fact("Beta audience", "Unknown") + '</dl>'
+            previous = release["previous_build"] if release["previous_build"] != "0" else "No live build"
+            releases += '<dl class="publishing-facts">' + _fact("Previous BuildID", _escape(previous))
+            access = "Password required" if release.get("audience") == "password-required" else "Check in Steamworks"
+            releases += _fact("Branch checked", _time(release["observed_at"])) + _fact("Branch access", access) + '</dl>'
             if steam and secure:
                 releases += '<div class="publishing-approval"><h3>Approve beta promotion</h3><p>The branch check is valid for five minutes after preparation.</p>'
                 if release["run"] in run_ids:
@@ -722,7 +757,14 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                 releases += form("beta-promote", _hidden("release", release["id"]) +
                                  _checkbox("confirmation", f'Approve BuildID {release["build_id"]} for {release["branch"]}', required=True),
                                  "Promote to Steam beta", fragment=fragment, style="primary") + '</div>'
+        if check := release.get("live_check"):
+            build = check["build_id"]
+            seen = ("Live BuildID " + _escape(build) if build and build != "0" else
+                    "Steam reports no live build" if build == "0" else "Steam did not report an eligible beta branch")
+            releases += '<p>' + seen + ' · checked ' + _time(check["at"]) + '.</p>'
         if release["state"] in {"awaiting-steamworks", "unknown"}:
+            if release["state"] == "unknown" and steam_key:
+                releases += form("steam-beta-check", _hidden("release", release["id"]), "Check live BuildID on Steam", fragment=fragment)
             releases += '<p>Confirm the live BuildID after checking Steamworks. Linked posts stay held until confirmation.</p>'
             releases += form("release-confirm", _hidden("release", release["id"]) + _input("build_id", "BuildID now live on this branch"),
                              "Record Steamworks release", fragment=fragment, style="primary")
@@ -732,7 +774,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     if workflow_only:
         return workflow
     settings = _render_publishing_settings(snapshot, sessions, form, features.tools, projects, providers,
-                                           secure=secure, account_error=account_error)
+                                           secure=secure, account_error=account_error, steam_key=steam_key)
     project_options = [(item["id"], item.get("title", item["id"]) + " → " + item["target"]) for item in snapshot["projects"]]
     linked_reviews = {draft_id for artifact in snapshot["artifacts"] for draft_id in artifact.get("text_reviews", {}).values()}
     source_options = [(item["id"], item["title"] + " · " + item["language"]) for item in snapshot["drafts"] if not item["source"]]
@@ -850,6 +892,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
 
 
 FIELDS = {
+    "steam-branches": {"run"}, "steam-beta-check": {"release"},
     "steam-api": {"key"}, "beta-prepare": {"run", "branch"}, "beta-promote": {"release", "confirmation"}, "promote-itch": {"artifact", "destination"},
     "itch-key": {"api_key"}, "login": {"provider", "username"}, "login-input": {"id", "challenge", "response"},
     "login-cancel": {"id"}, "logout": {"provider", "confirmation"},
@@ -865,6 +908,8 @@ FIELDS = {
     "draft": {"project", "language", "title", "body", "source", "replaces", "release", "publish_at", "late_minutes"},
     "review": {"draft", "hash", "decision"}, "export": {"draft"}, "handoff": {"draft"}, "post-confirm": {"draft", "url", "confirmation"},
 }
+STEAM_LOOKUPS = frozenset({"steam-branches", "steam-beta-check", "beta-prepare"})
+STEAM_API_ACTIONS = STEAM_LOOKUPS | {"steam-api", "beta-promote"}
 
 
 def publishing_action(state, action: str, values: dict[str, str]) -> dict | None:
@@ -875,16 +920,17 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
     if action in {"upload", "beta-promote"} and values.get("confirmation") != "yes":
         raise ValueError("Approve the exact build and destination before publishing")
     if action == "steam-api":
-        from lib.publishing_steam import set_api_key_from_panel
-
         set_api_key_from_panel(manager, values["key"])
+    elif action == "steam-branches":
+        refresh_branches(manager, values["run"])
+        return {"fragment": "run-" + values["run"]}
+    elif action == "steam-beta-check":
+        check_unknown_beta(manager, values["release"])
+        return {"fragment": "release-" + values["release"]}
     elif action == "beta-prepare":
-        from lib.publishing_steam import prepare_beta
-
-        prepare_beta(manager, values["run"], values["branch"])
+        release = prepare_beta(manager, values["run"], values["branch"])
+        return {"fragment": "release-" + release["id"]}
     elif action == "beta-promote":
-        from lib.publishing_steam import queue_beta
-
         queue_beta(manager, values["release"], principal=principal)
         manager.start_worker()
     elif action == "promote-itch":
@@ -1087,6 +1133,7 @@ _STYLE = '''
   display: block; width: 100%; min-height: 44px; margin-top: 6px; padding: 8px; font: inherit;
   background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
 }
+.publishing-form select { min-width: 0; }
 .publishing-form textarea { resize: vertical; }
 .publishing :is(summary, button, textarea):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .publishing-fields {

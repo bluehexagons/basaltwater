@@ -93,7 +93,7 @@ class PublishingArchiveTests(unittest.TestCase):
         current = {"betas": {"public": {"buildid": "10"}, "test": {"buildid": "100"}}}
         live = {"betas": {"public": {"buildid": "10"}, "test": {"buildid": "456"}}}
         builds = {"builds": [{"buildid": "456"}]}
-        with patch.object(steam, "request", side_effect=[current, builds, current, builds, {}, live]) as request:
+        with patch.object(steam, "request", side_effect=[builds, current, builds, current, {}, live]) as request:
             release = steam.prepare_beta(self.publisher, steam_upload["id"], "test")
             self.assertTrue(all(run["operation"] == "upload" for run in self.publisher.status()["runs"]))
             promotion = steam.queue_beta(self.publisher, release["id"], principal="operator")

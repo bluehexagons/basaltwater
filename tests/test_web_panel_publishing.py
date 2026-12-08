@@ -27,6 +27,7 @@ from lib.publishing_auth import PublishingAuth
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
+from lib.publishing_steam import set_api_key_from_panel
 from lib.publishing_worker import work
 from tests import test_publishing as fixtures
 from tests.test_publishing_github_ci import archive_bytes, release
@@ -75,6 +76,61 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('href="/publishing" aria-current="page"', page)
         self.assertIn('name="key" type="password" value=""', page)
         self.state.publishing_auth.begin.assert_not_called()
+
+    def test_steam_branch_picker_and_live_check_keep_review_and_default_handoff(self):
+        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
+        upload = self.publisher.upload(self.publisher.prepare("steam")["id"])
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", {**upload, "state": "uploaded", "receipt": "456"})
+        manual = self.publisher.create_release(upload["id"])
+        set_api_key_from_panel(self.publisher, "a" * 32)
+
+        def post(action, **values):
+            handler = self.handler("/actions/publishing/" + action, {"csrf": self.state.csrf_token, **values})
+            handler.do_POST()
+            handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+            return handler.send_header.call_args_list[0].args[1]
+
+        beta = {"betas": {"public": {"buildid": 100}, "qa": {"buildid": 200, "reqpassword": True},
+                          "primary": {"buildid": 100, "isdefault": True}}}
+        with patch("lib.publishing_steam.request", return_value=beta) as request:
+            denied = self.handler("/actions/publishing/steam-branches", {"csrf": self.state.csrf_token, "run": upload["id"]})
+            denied.headers.replace_header("X-Basaltwater-User", "other")
+            denied.do_POST()
+            self.assertEqual(denied._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+            request.assert_not_called()
+            self.assertEqual(post("steam-branches", run=upload["id"]), "/publishing#run-" + upload["id"])
+            request.assert_called_once_with(self.state.publishing, "GetAppBetas", {"appid": "123"})
+        handler = self.handler("/publishing")
+        with patch("lib.publishing_steam.request", side_effect=AssertionError("GET network")):
+            handler.do_GET()
+        page = handler._send.call_args.args[1]
+        picker = re.search(r'<select name="branch"[^>]*>(.*?)</select>', page).group(1)
+        self.assertIn('<option value="qa">qa · BuildID 200 · Password required</option>', picker)
+        self.assertNotIn('value="public"', picker)
+        self.assertNotIn('value="primary"', picker)
+        self.assertNotIn("a" * 32, page)
+
+        with patch("lib.publishing_steam.request", side_effect=[{"builds": [{"buildid": 456}]}, beta]):
+            release_id = post("beta-prepare", run=upload["id"], branch="qa").removeprefix("/publishing#release-")
+        missing_approval = self.handler("/actions/publishing/beta-promote", {"csrf": self.state.csrf_token, "release": release_id})
+        missing_approval.do_POST()
+        self.assertEqual(missing_approval._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+        with patch.object(self.state.publishing, "start_worker"):
+            post("beta-promote", release=release_id, confirmation="yes")
+        with self.publisher.store.transaction() as db:
+            promote = next(item for item in self.publisher.store.records(db, "runs") if item["operation"] == "promote-beta")
+            self.publisher.store.put(db, "runs", {**promote, "state": "unknown"})
+            release = self.publisher.store.get(db, "releases", release_id)
+            self.publisher.store.put(db, "releases", {**release, "state": "unknown"})
+
+        beta["betas"]["qa"]["buildid"] = 456
+        with patch("lib.publishing_steam.request", return_value=beta) as request:
+            self.assertEqual(post("steam-beta-check", release=release_id), "/publishing#release-" + release_id)
+            request.assert_called_once_with(self.state.publishing, "GetAppBetas", {"appid": "123"})
+        with self.publisher.store.transaction() as db:
+            self.assertEqual(self.publisher.store.get(db, "releases", release_id)["state"], "verified")
+            self.assertEqual(self.publisher.store.get(db, "releases", manual["id"])["state"], "awaiting-steamworks")
 
     def test_build_status_is_proxy_only_and_renders_independent_observations(self):
         project = self.publisher.save_project("ci", "", "butler", "owner/game:web",

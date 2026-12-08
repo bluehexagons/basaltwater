@@ -26,6 +26,7 @@ from lib.publishing import Publishing
 from lib.publishing_auth import login_view
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_preparation import queue_preparation
+from lib.publishing_steam import prepare_beta, refresh_branches, set_api_key_from_panel
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qsl
 
@@ -83,6 +84,23 @@ with TemporaryDirectory() as directory:
                 publisher.store.put(db, "runs", run)
             state.publishing_auth = SimpleNamespace(views=lambda: [])
             print(render_publishing(state, "", workflow_only=mode != "workflow-start"))
+        elif mode.startswith("steam-beta"):
+            project = publisher.save_project("example", "", "steamcmd", "123", depot="124", username="publisher",
+                                             github_repository="example/game")
+            set_api_key_from_panel(publisher, "a" * 32)
+            run = {"id": "steam-upload", "state": "uploaded", "created": 1, "build_id": "v2", "receipt": "456",
+                   "project": "example", "project_config": project, "operation": "upload", "artifact": "example-build"}
+            with publisher.store.transaction() as db:
+                publisher.store.put(db, "runs", run)
+            branch_response = {"betas": {"public": {"buildid": 100}, "qa": {"buildid": 200, "reqpassword": True}}}
+            with patch("lib.publishing_steam.request", side_effect=[branch_response, {"builds": [{"buildid": 456}]}, branch_response]), \
+                 patch.object(publisher.store, "new_id", return_value="steam-promotion"):
+                if mode != "steam-beta-start":
+                    refresh_branches(publisher, run["id"])
+                if mode == "steam-beta-review":
+                    prepare_beta(publisher, run["id"], "qa")
+            state.publishing_auth = SimpleNamespace(views=lambda: [])
+            print(render_publishing(state, _PAGE_STYLE))
         else:
             steam = {"start": "", "password": "Enter password:",
                      "guard": "Enter Steam Guard code", "done": ""}[mode]
@@ -243,6 +261,41 @@ test.describe('publishing live updates', () => {
     await expect(run).toBeFocused();
     expect(page.url()).toBe(url + '#build-jobs');
   });
+});
+
+test('Steam beta branch lookup returns to the upload and promotion requires approval', async ({page}) => {
+  const url = origin + '/publishing';
+  await page.setViewportSize({width: 360, height: 800});
+  const response = await page.request.get(origin + '/');
+  const headers = {...response.headers(), 'content-type': 'text/html; charset=utf-8'};
+  delete headers['content-length'];
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('steam-beta-start')}));
+  await page.route(origin + '/actions/publishing/steam-branches', async route => {
+    expect(new URLSearchParams(route.request().postData()).get('run')).toBe('steam-upload');
+    await route.fulfill({headers, body: publishingFragment('steam-beta-branches')});
+  });
+  await page.route(origin + '/actions/publishing/beta-prepare', async route => {
+    expect(new URLSearchParams(route.request().postData()).get('branch')).toBe('qa');
+    await route.fulfill({headers, body: publishingFragment('steam-beta-review')});
+  });
+  await page.goto(url + '#history');
+  const run = page.locator('[data-publishing-card="run-steam-upload"]');
+  await run.locator('summary').first().click();
+  await run.getByText('Prepare a Steam beta promotion', {exact: true}).click();
+  await run.getByRole('button', {name: 'Load Steam beta branches'}).click();
+  await expect(page).toHaveURL(origin + '/actions/publishing/steam-branches#run-steam-upload');
+  const picker = run.getByRole('combobox', {name: 'Beta branch', exact: true});
+  await expect(picker).toBeVisible();
+  await expect(picker.locator('option')).toHaveText(['Choose a branch', 'qa · BuildID 200 · Password required']);
+  await picker.selectOption('qa');
+  await run.getByRole('button', {name: 'Review beta promotion'}).click();
+  await page.locator('[data-publishing-card="release-steam-promotion"] > summary').click();
+  const release = page.locator('[data-publishing-card="release-steam-promotion"]');
+  const approval = release.getByRole('checkbox', {name: 'Approve BuildID 456 for qa'});
+  await expect(approval).toBeVisible();
+  await expect(approval).not.toBeChecked();
+  expect(await release.locator('form').evaluate(form => form.checkValidity())).toBe(false);
+  expect(await release.evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
 });
 
 test('publishing project import supports keyboard entry and review on a narrow screen', async ({page}) => {

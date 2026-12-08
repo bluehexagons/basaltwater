@@ -93,6 +93,8 @@ from common.service_tools.web_panel_publishing import (
     BUILD_STATUS_PATH as PUBLISHING_BUILD_STATUS_PATH,
     FIELDS as PUBLISHING_FIELDS,
     IMPORT_PATH as PUBLISHING_IMPORT_PATH,
+    STEAM_API_ACTIONS,
+    STEAM_LOOKUPS,
     WORKFLOW_STATUS_PATH as PUBLISHING_WORKFLOW_STATUS_PATH,
     publishing_action,
     render_build_jobs,
@@ -1945,7 +1947,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return False
         if path == "/actions/publishing/writing-task" and not features.prompts:
             return False
-        if path in {"/actions/publishing/steam-api", "/actions/publishing/beta-prepare", "/actions/publishing/beta-promote"} and "steamcmd" not in features.tools:
+        if path.removeprefix("/actions/publishing/") in STEAM_API_ACTIONS and "steamcmd" not in features.tools:
             return False
         return page in features.pages
 
@@ -2475,25 +2477,46 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if set(values) - {"csrf", *PUBLISHING_FIELDS[action]} or any(len(entries) != 1 for entries in values.values()):
             self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing action\n", "text/plain")
             return
+        steam_lookup = action in STEAM_LOOKUPS
+        if action in STEAM_API_ACTIONS and (self.headers.get_all("X-Forwarded-Proto") != ["https"]
+                                            or self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]):
+            self._send(HTTPStatus.FORBIDDEN, "Authenticated HTTPS panel required for Steamworks actions\n", "text/plain")
+            return
+        if steam_lookup and not self.state.status.requests.acquire(blocking=False):
+            self._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try this request again.\n", "text/plain")
+            return
         try:
             result = publishing_action(self.state, action, {key: entries[0] for key, entries in values.items() if key != "csrf"})
         except (KeyError, OSError, RuntimeError, ValueError, http.client.HTTPException, subprocess.SubprocessError):
             if action == "itch-key":
                 feedback = {"account_error": "Could not verify and save the itch.io key. Check the key and VM connection to itch.io, and wait for any active Butler operation to finish before retrying."}
+            elif action == "steam-api":
+                feedback = {"account_error": "Could not save the Steamworks key. Check the key format and wait for any active Steam operation to finish."}
             elif action == "login-input":
                 feedback = {"account_error": "Could not submit the sign-in response. Check the active prompt and try again."}
+            elif steam_lookup:
+                feedback = {"error": "Could not check Steamworks. Verify the publisher key has access to this AppID, check the destination and wait for any active Steam operation to finish. Steamworks Builds & Betas is available from Publish history."}
             else:
                 feedback = {"error": "The publishing action could not complete. Check the selected project's configuration, review status, time window and saved operation history. Authentication inputs are never echoed; re-enter them to retry."}
             self._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_publishing(self.state, _PAGE_STYLE, **feedback), "text/html")
             return
-        if result is not None:
+        finally:
+            if steam_lookup:
+                self.state.status.requests.release()
+        if result is not None and not steam_lookup:
             if action == "writing-task":
                 self._send(HTTPStatus.OK, render_agents(self.state, _PAGE_STYLE, {}, submitted=result, prepared=True), "text/html")
             else:
                 self._send_json(HTTPStatus.OK, result)
             return
         self.send_response(HTTPStatus.SEE_OTHER)
-        self.send_header("Location", "/publishing#accounts" if action in {"itch-key", "login", "login-input", "login-cancel", "logout"} else "/publishing")
+        if steam_lookup:
+            location = "/publishing#" + result["fragment"]
+        elif action in {"itch-key", "steam-api", "login", "login-input", "login-cancel", "logout"}:
+            location = "/publishing#accounts"
+        else:
+            location = "/publishing"
+        self.send_header("Location", location)
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
 

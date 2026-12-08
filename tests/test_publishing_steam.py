@@ -53,6 +53,81 @@ class SteamPromotionTests(unittest.TestCase):
         self.assertEqual(self.get("releases", release)["state"], "verified")
         self.assertEqual(sum(method == "SetAppBuildLive" for method, _ in self.calls), 1)
 
+    def test_already_live_build_is_verified_without_a_write(self):
+        self.live = "456"
+        release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
+        run = steam.queue_beta(self.publisher, release["id"])
+        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+            work(self.publisher)
+        self.assertEqual(self.get("runs", run)["state"], "promoted")
+        self.assertEqual(self.get("releases", release)["live_check"]["build_id"], "456")
+        self.assertFalse(any(method == "SetAppBuildLive" for method, _ in self.calls))
+
+    def test_lost_write_response_is_verified_without_retrying_the_write(self):
+        release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
+        run = steam.queue_beta(self.publisher, release["id"])
+
+        def lose_response(publisher, method, fields, **kwargs):
+            answer = self.api(publisher, method, fields, **kwargs)
+            if method == "SetAppBuildLive":
+                raise TimeoutError()
+            return answer
+
+        with patch.object(steam, "request", side_effect=lose_response), patch("lib.publishing_worker.os.geteuid", return_value=1000):
+            work(self.publisher)
+        self.assertEqual(self.get("runs", run)["state"], "promoted")
+        self.assertEqual(sum(method == "SetAppBuildLive" for method, _ in self.calls), 1)
+
+    def test_unresolved_promotion_blocks_followups_until_exact_readback(self):
+        release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
+        queued = steam.queue_beta(self.publisher, release["id"])
+        second = steam.prepare_beta(self.publisher, self.upload["id"], "test")
+        later = steam.queue_beta(self.publisher, second["id"])
+
+        def lose_before_observation(publisher, method, fields, **kwargs):
+            if method == "SetAppBuildLive":
+                self.calls.append((method, fields))
+                raise TimeoutError()
+            return self.api(publisher, method, fields, **kwargs)
+
+        with patch.object(steam, "request", side_effect=lose_before_observation), patch("lib.publishing_worker.os.geteuid", return_value=1000):
+            work(self.publisher)
+        self.assertEqual(self.get("runs", later)["state"], "preflight-failed")
+        another = steam.prepare_beta(self.publisher, self.upload["id"], "test")
+        with self.assertRaisesRegex(ValueError, "Reconcile the previous Steam promotion"):
+            steam.queue_beta(self.publisher, another["id"])
+        steam.check_unknown_beta(self.publisher, release["id"])
+        self.assertEqual(self.get("releases", release)["live_check"]["build_id"], "100")
+        self.assertEqual(self.get("runs", queued)["state"], "unknown")
+        self.live = "456"
+        steam.check_unknown_beta(self.publisher, release["id"])
+        self.assertEqual(self.get("releases", release)["state"], "verified")
+        self.assertEqual(self.get("runs", queued)["state"], "promoted")
+        self.assertEqual(sum(method == "SetAppBuildLive" for method, _ in self.calls), 1)
+
+    def test_branch_lookup_accepts_steam_list_fields_and_keyed_build_history(self):
+        betas = {"betas": [{"betakey": "public", "buildID": 10}, {"betakey": "test", "buildID": 0, "reqpassword": "1"}]}
+        builds = {"builds": {"456": {"description": "Fixture"}}}
+        with patch.object(steam, "request", side_effect=[betas, builds, betas]):
+            steam.refresh_branches(self.publisher, self.upload["id"])
+            branches = self.get("runs", self.upload)["steam_branches"]["branches"]
+            prepared = steam.prepare_beta(self.publisher, self.upload["id"], "test")
+        self.assertTrue(branches["public"]["default"])
+        self.assertEqual(branches["test"]["build_id"], "0")
+        self.assertEqual(prepared["previous_build"], "0")
+        self.assertEqual(prepared["audience"], "password-required")
+
+    def test_password_protection_lost_after_review_blocks_promotion(self):
+        betas = self.api(self.publisher, "GetAppBetas", {})
+        betas["betas"]["test"]["reqpassword"] = True
+        with patch.object(steam, "_app_branches", return_value=steam.branches(betas)):
+            release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
+        run = steam.queue_beta(self.publisher, release["id"])
+        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+            work(self.publisher)
+        self.assertEqual(self.get("runs", run)["state"], "preflight-failed")
+        self.assertFalse(any(method == "SetAppBuildLive" for method, _ in self.calls))
+
     def test_repeated_promotion_submissions_return_the_saved_operation(self):
         release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
         run = steam.queue_beta(self.publisher, release["id"])
@@ -169,6 +244,7 @@ class SteamPromotionTests(unittest.TestCase):
                 steam.prepare_beta(self.publisher, self.upload["id"], branch)
         self.assertEqual(self.calls, [])
         for response in ({"betas": {"test": {"buildid": "100"}}},
+                         {"betas": {"public": {"buildid": "10"}, "test": {"betakey": "public", "buildid": "100"}}},
                          {"betas": {"public": {"buildid": "10"}, "test": {"buildid": "100", "isdefault": 1}}}):
             with self.assertRaises(ValueError):
                 steam.branches(response)
@@ -200,6 +276,8 @@ class SteamPromotionTests(unittest.TestCase):
 
     def test_default_release_gate_requires_manual_confirmation(self):
         release = self.publisher.create_release(self.upload["id"])
+        with self.assertRaises(ValueError):
+            steam.check_unknown_beta(self.publisher, release["id"])
         draft = self.publisher.draft("steam", "en", "Now available", "The update is live.", release=release["id"])
         self.approve(draft)
         with self.assertRaises(ValueError):
@@ -249,6 +327,20 @@ class SteamPromotionTests(unittest.TestCase):
         self.assertEqual(result, {"success": True})
         method, endpoint = connection.return_value.request.call_args.args
         self.assertEqual((method, endpoint), ("POST", "/ISteamApps/SetAppBuildLive/v2/"))
-        self.assertNotIn("steamid", connection.return_value.request.call_args.kwargs["body"])
+        sent = connection.return_value.request.call_args.kwargs
+        self.assertEqual(sent["body"], "appid=123&buildid=456&betakey=test")
+        self.assertEqual(sent["headers"]["x-webapi-key"], "a" * 32)
         response.read.assert_called_once_with(steam.MAX_RESPONSE + 1)
         connection.return_value.close.assert_called_once()
+
+    def test_native_branch_lookup_uses_header_and_rejects_provider_error(self):
+        steam.set_api_key_from_panel(self.publisher, "a" * 32)
+        response = MagicMock(status=200)
+        response.read.return_value = b'{"response":{"result":2,"betas":{}}}'
+        with patch.object(steam.http.client, "HTTPSConnection") as connection:
+            connection.return_value.getresponse.return_value = response
+            with self.assertRaisesRegex(RuntimeError, "Steam rejected"):
+                self.native_request(self.publisher, "GetAppBetas", {"appid": "123"})
+        sent = connection.return_value.request.call_args
+        self.assertEqual(sent.args, ("GET", "/ISteamApps/GetAppBetas/v1/?appid=123"))
+        self.assertEqual(sent.kwargs["headers"]["x-webapi-key"], "a" * 32)
