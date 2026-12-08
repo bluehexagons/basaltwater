@@ -268,8 +268,8 @@ class Publishing:
             with file_lock(root / "archive-preparation.lock", blocking=True):
                 with unpack_archive(source, root / "archive-work" / "preparation") as payload:
                     entries = scan(payload)
-            artifact.update(entries=entries, digest=digest(entries), created=now())
-            return self._save_prepared(project, artifact, job=job)
+                    artifact.update(entries=entries, digest=digest(entries), created=now())
+                    return self._save_prepared(project, artifact, job=job, payload=payload)
         root = project.get("build_root") or project["repository"]
         if not root:
             raise ValueError("Configure a completed-build directory before preparing")
@@ -360,6 +360,13 @@ class Publishing:
                         raise ValueError("Preparation schedule changed or stopped")
                 duplicate = self._matching_prepared(db, artifact)
                 if duplicate:
+                    # Older shared ZIP preparations kept only file hashes.
+                    # Re-preparing the same bytes can recover text for review.
+                    text = artifact.get("bundled_text", {})
+                    saved_text = duplicate.get("bundled_text", {})
+                    if text.keys() - saved_text.keys():
+                        duplicate["bundled_text"] = text | saved_text
+                        self.store.put(db, "artifacts", duplicate)
                     return duplicate
                 if db.execute("SELECT COUNT(*) FROM records WHERE kind='artifacts'").fetchone()[0] >= 100:
                     raise ValueError("Remove unused prepared builds before preparing more (limit: 100)")
@@ -865,6 +872,7 @@ class Publishing:
                 revision = project_revision(project)
                 if revision != job["project_revision"]:
                     job.pop("last_source", None)
+                    job.pop("last_build", None)
                 job["project_revision"] = revision
                 job["failures"] = 0
                 job.pop("last_error", None)
@@ -916,12 +924,13 @@ class Publishing:
                         continue
                     if job["project_revision"] != project_revision(project):
                         raise ValueError("Project configuration changed")
-                self.prepare(job["project"], job=job)
+                artifact = self.prepare(job["project"], job=job)
                 with self.store.transaction() as db:
                     current = self.store.get(db, "jobs", job["id"])
                     if current["state"] != "enabled" or current.get("revision", 0) != job.get("revision", 0):
                         continue
-                    current["failures"] = 0
+                    current.update(failures=0, last_checked=now(),
+                                   last_build={"id": artifact["id"], "version": artifact["build_id"]})
                     current.pop("last_error", None)
                     self.store.put(db, "jobs", current)
             except (OSError, RuntimeError, ValueError) as exc:
@@ -929,6 +938,7 @@ class Publishing:
                     current = self.store.get(db, "jobs", job["id"])
                     if current["state"] != "enabled" or current.get("revision", 0) != job.get("revision", 0):
                         continue
+                    current["last_checked"] = now()
                     current["failures"] = 0 if isinstance(exc, ArchivePending) else current["failures"] + 1
                     current["last_error"] = (str(exc) if isinstance(exc, ReleaseImportError) else
                                              "Preparation or configuration failed; inspect the project and completed artifact")

@@ -559,6 +559,52 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
     return content + '</section>' + accounts_section
 
 
+def _render_schedules(jobs: list[dict], projects: dict, artifact_ids: set[str], form, *, secure: bool) -> str:
+    content = '<section id="jobs" class="publishing-section"><h2>Preparation schedules</h2><p>Schedules prepare completed builds for manual approval.</p>'
+    if not jobs:
+        content += '<p class="empty">No preparation schedules yet. <a href="#projects">Schedule a build check from its project</a>.</p>'
+    for job in jobs:
+        fragment = "job-" + job["id"]
+        enabled = job["state"] == "enabled"
+        content += (f'<article class="publishing-card" data-publishing-schedule data-publishing-card="{_escape(fragment)}"'
+                    f' id="{_escape(fragment)}"><div class="publishing-heading"><h3>{_escape(job["project"])}</h3>')
+        content += _status(job["state"].capitalize(), "success" if enabled else "neutral") + '</div>'
+        content += '<dl class="publishing-facts">' + _fact("Interval", str(job["interval"] // 60) + " minutes")
+        if job.get("source") == "github":
+            content += _fact("Build source", "GitHub prereleases" if projects[job["project"]].get("github_prerelease")
+                             else "GitHub releases")
+        if job.get("last_checked"):
+            content += _fact("Last check", _time(job["last_checked"]))
+        if build := job.get("last_build"):
+            label = _escape(build["version"])
+            if build["id"] in artifact_ids:
+                label = '<a href="#build-' + _escape(build["id"]) + '">' + label + '</a>'
+            content += _fact("Last prepared", label)
+        elif job.get("last_source"):
+            content += _fact("Last prepared", _escape(_source_label(job["last_source"])))
+        if enabled:
+            content += _fact("Next preparation check", _time(job["next_at"]))
+        content += _fact("Failures", str(job["failures"])) + _fact("Schedule ID", '<code>' + _escape(job["id"]) + '</code>') + '</dl>'
+        if job.get("last_error"):
+            css = 'publishing-error' if job["failures"] else 'publishing-muted'
+            content += f'<p class="{css}">' + _escape(job["last_error"]) + '</p>'
+        if job["state"] == "removed":
+            content += '<p>Schedule removed. Prior upload history is retained.</p>'
+        else:
+            content += form("job", _hidden("job", job["id"]) + _hidden("action", "pause" if enabled else "resume"),
+                            "Pause schedule" if enabled else "Resume with current project settings", fragment=fragment)
+            if secure:
+                content += _disclose("Edit interval", '<p>The next check moves to one full interval from now.</p>' +
+                                     form("job-edit", _hidden("job", job["id"]) +
+                                          _input("interval", "Preparation interval (minutes)", str(job["interval"] // 60),
+                                                 kind="number", hint="Enter 5 to 43,200 minutes."),
+                                          "Save interval", fragment=fragment))
+            content += _disclose("Remove this schedule", form("job", _hidden("job", job["id"]) + _hidden("action", "remove"),
+                                 "Remove schedule", fragment=fragment, style="danger"))
+        content += '</article>'
+    return content + '</section>'
+
+
 def _steam_beta_controls(run: dict, form, *, steam_key: bool) -> str:
     if not steam_key:
         return '<p><a href="#accounts">Save a Steam publisher API key</a> to choose a beta branch here.</p>'
@@ -695,8 +741,9 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     pending_steam_previews = [artifact["id"] for artifact in snapshot["artifacts"]
                               if artifact.get("steam_preview", {}).get("state") in _IN_PROGRESS]
     workflow_active = bool(active or pending_preparations or pending_comparisons or pending_steam_previews)
+    schedules_enabled = any(job["state"] == "enabled" for job in snapshot["jobs"])
     intro += (f'<div id="publishing-activity" data-publishing-workflow="{WORKFLOW_STATUS_PATH}"'
-              f' data-active="{str(workflow_active).lower()}">')
+              f' data-active="{str(workflow_active).lower()}" data-watch-schedules="{str(schedules_enabled).lower()}">')
     if attention or workflow_active:
         intro += '<ul class="publishing-activity" aria-label="Release activity">'
         if attention:
@@ -712,7 +759,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
             intro += '<li><a href="#build-' + _escape(pending_steam_previews[0]) + '">SteamPipe preview in progress</a></li>'
         intro += '</ul>'
     intro += '</div>'
-    if not workflow_only and workflow_active:
+    if not workflow_only and (workflow_active or schedules_enabled):
         intro += ('<p class="publishing-error" data-workflow-update-error role="status"></p>'
                   '<span class="panel-announcement" data-workflow-announcement role="status"></span>')
     if not workflow_only:
@@ -973,8 +1020,9 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         releases += '</div></details>'
     if releases_link:
         workflow += releases + '</section>'
+    schedules = _render_schedules(snapshot["jobs"], projects, artifact_ids, form, secure=secure)
     if workflow_only:
-        return workflow
+        return workflow + schedules
     settings = _render_publishing_settings(snapshot, sessions, form, features.tools, projects, providers,
                                            secure=secure, account_error=account_error, steam_key=steam_key, steam_catalog=steam_catalog)
     project_options = [(item["id"], item.get("title", item["id"]) + " → " + item["target"]) for item in snapshot["projects"]]
@@ -982,43 +1030,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     source_options = [(item["id"], item["title"] + " · " + item["language"]) for item in snapshot["drafts"] if not item["source"]]
     release_options = [(item["id"], item["build_id"] + " · " + item["branch"]) for item in snapshot["releases"]]
     release_ids = {key for key, _ in release_options}
-    content = settings + '<section id="jobs" class="publishing-section"><h2>Preparation schedules</h2><p>Schedules prepare completed builds for manual approval.</p>'
-    if not snapshot["jobs"]:
-        content += '<p class="empty">No preparation schedules yet. <a href="#projects">Schedule a build check from its project</a>.</p>'
-    for job in snapshot["jobs"]:
-        fragment = "job-" + job["id"]
-        enabled = job["state"] == "enabled"
-        content += '<article class="publishing-card" id="' + _escape(fragment) + '"><div class="publishing-heading"><h3>' + _escape(job["project"]) + '</h3>'
-        content += _status(job["state"].capitalize(), "success" if enabled else "neutral") + '</div>'
-        content += '<dl class="publishing-facts">' + _fact("Interval", str(job["interval"] // 60) + " minutes")
-        if job.get("source") == "github":
-            content += _fact("Build source", "GitHub prereleases" if projects[job["project"]].get("github_prerelease")
-                             else "GitHub releases")
-            if job.get("last_checked"):
-                content += _fact("Last check", _time(job["last_checked"]))
-            if job.get("last_source"):
-                content += _fact("Last prepared", _escape(_source_label(job["last_source"])))
-        if enabled:
-            content += _fact("Next preparation check", _time(job["next_at"]))
-        content += _fact("Failures", str(job["failures"])) + _fact("Schedule ID", '<code>' + _escape(job["id"]) + '</code>') + '</dl>'
-        if job.get("last_error"):
-            css = 'publishing-error' if job["failures"] else 'publishing-muted'
-            content += f'<p class="{css}">' + _escape(job["last_error"]) + '</p>'
-        if job["state"] == "removed":
-            content += '<p>Schedule removed. Prior upload history is retained.</p>'
-        else:
-            content += form("job", _hidden("job", job["id"]) + _hidden("action", "pause" if enabled else "resume"),
-                            "Pause schedule" if enabled else "Resume with current project settings", fragment=fragment)
-            if secure:
-                content += _disclose("Edit interval", '<p>The next check moves to one full interval from now.</p>' +
-                                     form("job-edit", _hidden("job", job["id"]) +
-                                          _input("interval", "Preparation interval (minutes)", str(job["interval"] // 60),
-                                                 kind="number", hint="Enter 5 to 43,200 minutes."),
-                                          "Save interval", fragment=fragment))
-            content += _disclose("Remove this schedule", form("job", _hidden("job", job["id"]) + _hidden("action", "remove"),
-                                 "Remove schedule", fragment=fragment, style="danger"))
-        content += '</article>'
-    content += '</section><section id="writing" class="publishing-section"><h2>Writing and translations</h2><p>Review the final text for each language and destination before opening the storefront editor.</p>'
+    content = settings + schedules + '<section id="writing" class="publishing-section"><h2>Writing and translations</h2><p>Review the final text for each language and destination before opening the storefront editor.</p>'
     if secure and project_options:
         content += '<div class="publishing-card">'
         content += _disclose("Import a draft or translation", form("draft", _select("project", "Project", project_options) +

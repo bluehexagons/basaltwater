@@ -234,7 +234,7 @@ SCRIPT = r'''(() => {
       else schedule(region, Math.random() * 1000);
     }
   }
-  function watchPublishing(url, interval, active, applyFragment, error) {
+  function watchPublishing(url, interval, active, applyFragment, error, idleDelay = () => interval) {
     if (!active()) return;
     let timer, controller, retryAt = 0, failures = 0, stopped = false;
     function schedulePoll(delay) {
@@ -278,7 +278,7 @@ SCRIPT = r'''(() => {
         clearTimeout(deadline);
         const resume = controller.signal.reason === 'hidden';
         controller = null;
-        schedulePoll(resume ? 0 : Math.min(30000, interval * 2 ** failures));
+        schedulePoll(resume ? 0 : failures ? Math.min(30000, interval * 2 ** failures) : idleDelay());
       }
     }
     function suspendPoll() {
@@ -341,7 +341,7 @@ SCRIPT = r'''(() => {
     if (messages.length) announcement.textContent = messages.join(' ');
   }
   function applyPublishingWorkflow(root, fragment) {
-    const ids = ['publishing-activity', 'builds', 'history', 'releases', 'release-overview'];
+    const ids = ['publishing-activity', 'builds', 'history', 'releases', 'release-overview', 'jobs'];
     const sections = ids.map(id => [document.getElementById(id), fragment.getElementById(id)]);
     if (sections.slice(0, 3).some(([current, next]) => !current || !next)) throw Error('Invalid publishing status');
     const main = root.closest('.publishing');
@@ -355,16 +355,19 @@ SCRIPT = r'''(() => {
         const previous = previousCards.get(card.dataset.publishingCard);
         if (previous) {
           if (card.tagName === 'DETAILS') card.open = previous.open;
-          if (card.matches('.publishing-record-card')) preserveDisclosures(previous, card);
+          if (card.matches('.publishing-record-card, [data-publishing-schedule]')) preserveDisclosures(previous, card);
         }
       }
       if (current.isEqualNode(next)) continue;
-      for (const card of next.querySelectorAll('.publishing-record-card')) {
+      for (const card of next.querySelectorAll('.publishing-record-card, [data-publishing-schedule]')) {
         const previous = previousCards.get(card.dataset.publishingCard);
         if (previous) preserveForms(previous, card);
       }
       current.replaceChildren(...next.childNodes);
-      if (current === root) root.dataset.active = next.dataset.active;
+      if (current === root) {
+        root.dataset.active = next.dataset.active;
+        root.dataset.watchSchedules = next.dataset.watchSchedules;
+      }
     }
     restoreFocus(main, focused);
     if (active === 'true' && root.dataset.active === 'false') {
@@ -389,8 +392,9 @@ SCRIPT = r'''(() => {
     window.addEventListener('hashchange', revealLinkedPublishingRecord);
   }
   if (publishingWorkflow) watchPublishing(publishingWorkflow.dataset.publishingWorkflow, 5000,
-    () => publishingWorkflow.dataset.active === 'true',
-    fragment => applyPublishingWorkflow(publishingWorkflow, fragment), document.querySelector('[data-workflow-update-error]'));
+    () => publishingWorkflow.dataset.active === 'true' || publishingWorkflow.dataset.watchSchedules === 'true',
+    fragment => applyPublishingWorkflow(publishingWorkflow, fragment), document.querySelector('[data-workflow-update-error]'),
+    () => publishingWorkflow.dataset.active === 'true' ? 5000 : 30000);
   const publishingBuildJobs = document.querySelector('[data-publishing-build-jobs]');
   if (publishingBuildJobs) watchPublishing(publishingBuildJobs.dataset.publishingBuildJobs, 10000,
     () => true, fragment => {

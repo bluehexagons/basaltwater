@@ -5,14 +5,13 @@ from __future__ import annotations
 from contextlib import ExitStack
 import json
 from pathlib import Path
-import re
 import shutil
 
 from lib.publishing import Publishing, project_revision
 from lib.publishing_archive import archive_backed, clear_workspace, stage_archive
 from lib.publishing_auth import credential_paths, environment, executable
 from lib.publishing_release_storage import RetainedArchiveError
-from lib.publishing_store import file_lock, now, private_directory
+from lib.publishing_store import PublishingBusy, file_lock, now, private_directory
 from lib.streamed_process import run_streamed
 
 
@@ -34,7 +33,7 @@ def queue_steam_preview(publishing: Publishing, artifact_id: str) -> None:
 
 
 def _run_steam_preview(publishing: Publishing, project: dict, artifact: dict, lease: int) -> bool:
-    from lib.publishing_worker import receipt, steam_build_command
+    from lib.publishing_worker import read_steam_build_log, steam_build_command, steam_build_result
 
     directory = publishing.store.root / "archive-work" / "steam-preview"
     clear_workspace(directory)
@@ -49,17 +48,20 @@ def _run_steam_preview(publishing: Publishing, project: dict, artifact: dict, le
             credential_paths("steamcmd", publishing.home)
             command = steam_build_command(project, str(payload), directory, "Basaltwater preview " + artifact["id"],
                                           executable("steamcmd", publishing.home), preview=True)
-            expected = re.compile(r"^\s*Successfully finished AppID " + re.escape(project["target"]) + r" build preview\.?\s*$", re.I)
             completed = False
             upload_receipt = False
 
             def receive(line: str) -> None:
                 nonlocal completed, upload_receipt
-                completed = completed or expected.search(line) is not None
-                upload_receipt = upload_receipt or bool(receipt(line, "steamcmd"))
+                result = steam_build_result(line)
+                if result is not None:
+                    completed = completed or result == (project["target"], "")
+                    upload_receipt = upload_receipt or bool(result[1])
 
             code = run_streamed(command, timeout=900, on_output=receive, cwd=str(publishing.home),
                                 env=environment(publishing.home), pass_fds=(lease,))
+            for line in read_steam_build_log(Path(command[4])).splitlines():
+                receive(line)
             return code == 0 and completed and not upload_receipt
     finally:
         shutil.rmtree(directory)
@@ -74,19 +76,18 @@ def work_steam_preview(publishing: Publishing) -> bool:
         return False
     artifact = json.loads(row[0])
     with ExitStack() as locks:
-        try:
-            lease = locks.enter_context(file_lock(publishing.store.root / "steamcmd.lock"))
-        except (OSError, RuntimeError, ValueError):
-            # A native Steam command can hold the lease. The next tick retries.
-            return False
         needs_restore = False
         try:
+            lease = locks.enter_context(file_lock(publishing.store.root / "steamcmd.lock"))
             with publishing.store.transaction() as db:
                 artifact = publishing.store.get(db, "artifacts", artifact["id"])
                 project = _preview_project(publishing, db, artifact)
                 artifact["steam_preview"]["state"] = "running"
                 publishing.store.put(db, "artifacts", artifact)
             verified = _run_steam_preview(publishing, project, artifact, lease)
+        except PublishingBusy:
+            # A native Steam command can hold the lease. The next tick retries.
+            return False
         except RetainedArchiveError:
             verified = False
             needs_restore = True

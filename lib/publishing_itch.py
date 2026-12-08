@@ -9,10 +9,10 @@ import re
 import subprocess
 
 from lib.publishing import Publishing, project_revision, target
-from lib.publishing_archive import archive_backed, unpack_archive, unpack_retained_release
-from lib.publishing_artifacts import scan
+from lib.publishing_archive import archive_backed, stage_archive
 from lib.publishing_auth import credential_paths, environment, executable
-from lib.publishing_store import digest, file_lock, now, private_directory, safe_text
+from lib.publishing_release_storage import RetainedArchiveError
+from lib.publishing_store import PublishingBusy, file_lock, now, private_directory, safe_text
 from lib.streamed_process import run_captured, run_streamed
 
 _POLL_INTERVALS = (15, 30, 60, 120, 240)
@@ -204,21 +204,16 @@ def queue_preview(publishing: Publishing, artifact_id: str) -> None:
             publishing.store.put(db, "artifacts", artifact)
 
 
-def _push_preview(publishing: Publishing, project: dict, artifact: dict) -> dict:
+def _push_preview(publishing: Publishing, project: dict, artifact: dict, lease: int) -> dict:
     root = publishing.store.root
     destination = project["target"]
-    with file_lock(private_directory(root) / "butler.lock"), ExitStack() as stack:
+    with ExitStack() as stack:
         identity = credential_paths("butler", publishing.home)
         if not identity.is_file():
             raise ValueError("Sign in to itch.io in Accounts.")
         if archive_backed(artifact):
             workdir = root / "archive-work" / "itch-preview"
-            if storage := artifact.get("archive_storage"):
-                payload = stack.enter_context(unpack_retained_release(storage, artifact["source"], workdir))
-            else:
-                payload = stack.enter_context(unpack_archive(artifact["source"], workdir))
-            if digest(scan(payload)) != artifact["digest"]:
-                raise ValueError("The archive does not match the prepared build.")
+            payload = stack.enter_context(stage_archive(artifact, workdir))
         else:
             publishing.verify_snapshot(artifact)
             payload = Path(artifact["snapshot"])
@@ -244,7 +239,7 @@ def _push_preview(publishing: Publishing, project: dict, artifact: dict) -> dict
                 results.append(entry["value"])
 
         if run_streamed(command, timeout=600, on_output=receive, cwd=str(publishing.home),
-                        env=environment(publishing.home), discard_stderr=True) or not results:
+                        env=environment(publishing.home), discard_stderr=True, pass_fds=(lease,)) or not results:
             raise ValueError("Butler comparison did not complete")
     data = results[0]
     comparison = data.get("comparison")
@@ -282,20 +277,32 @@ def work_preview(publishing: Publishing) -> bool:
         if row is None:
             return False
         artifact = json.loads(row[0])
-        artifact["itch_preview"]["state"] = "running"
-        publishing.store.put(db, "artifacts", artifact)
-        project = publishing.store.get(db, "projects", artifact["project"])
-    try:
-        if artifact["project_revision"] != project_revision(project):
-            outcome = {"state": "failed", "message": "The destination changed. Prepare a fresh build."}
-        else:
-            outcome = _push_preview(publishing, project, artifact)
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-        outcome = {"state": "failed", "message": "Could not compare files. Check your Butler version, sign-in, and retained build, then run the comparison again."}
-    with publishing.store.transaction() as db:
-        current = publishing.store.get(db, "artifacts", artifact["id"])
-        current["itch_preview"].update(outcome, finished=now())
-        publishing.store.put(db, "artifacts", current)
+    with ExitStack() as locks:
+        needs_restore = False
+        try:
+            lease = locks.enter_context(file_lock(publishing.store.root / "butler.lock"))
+            with publishing.store.transaction() as db:
+                artifact = publishing.store.get(db, "artifacts", artifact["id"])
+                artifact["itch_preview"]["state"] = "running"
+                publishing.store.put(db, "artifacts", artifact)
+                project = publishing.store.get(db, "projects", artifact["project"])
+            if (project["provider"] != "butler" or artifact["project_revision"] != project_revision(project)
+                    or artifact.get("invalid_snapshot") or artifact.get("archive_needs_restore")):
+                raise ValueError("Prepare or restore a current itch.io build before comparing files.")
+            outcome = _push_preview(publishing, project, artifact, lease)
+        except PublishingBusy:
+            return False
+        except RetainedArchiveError:
+            needs_restore = True
+            outcome = {"state": "failed", "message": "Restore the retained archive before comparing files."}
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            outcome = {"state": "failed", "message": "Could not compare files. Check your Butler version, sign-in, and retained build, then run the comparison again."}
+        with publishing.store.transaction() as db:
+            current = publishing.store.get(db, "artifacts", artifact["id"])
+            current["itch_preview"].update(outcome, finished=now())
+            if needs_restore:
+                current["archive_needs_restore"] = True
+            publishing.store.put(db, "artifacts", current)
     return True
 
 

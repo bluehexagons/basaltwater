@@ -17,8 +17,9 @@ from unittest.mock import Mock, patch
 import zipfile
 
 from lib.publishing import Publishing
-from lib.publishing_auth import PublishingAuth
+from lib.publishing_auth import PublishingAuth, credential_paths
 from lib.publishing_github import ReleaseImportError, extract_release_archive, release_archive_choices
+from lib.publishing_itch import queue_preview
 from lib.publishing_preparation import queue_archive_restore, queue_preparation, work_preparations
 from lib.publishing_provenance import release_provenance, verify_archive
 from lib.publishing_release_storage import ARCHIVE_DIRECTORY, configure_archive_default
@@ -388,6 +389,29 @@ class GitHubCITests(unittest.TestCase):
                 self.assertEqual(status["preparations"], [])
                 self.assertEqual(list((self.publisher.store.root / "artifacts").iterdir()), [])
 
+    def test_single_archive_schedule_waits_for_actions_to_attach_the_build(self):
+        self.configure()
+        job = self.publisher.schedule("remote", 5)
+        payload = archive_bytes("Build completed")
+        metadata = release(payload)
+        archive = metadata["assets"].pop()
+        for asset in (None, {**archive, "state": "starter"}, None):
+            metadata["assets"] = [asset] if asset is not None else []
+            with self.response(metadata, payload) as fetch:
+                self.poll(job)
+            fetch.assert_called_once()
+        saved, = self.publisher.status()["jobs"]
+        self.assertEqual(saved["state"], "enabled")
+        self.assertEqual(saved["failures"], 0)
+        self.assertIn("Waiting for the configured archive", saved["last_error"])
+        metadata["assets"] = [archive]
+        with self.response(metadata, payload):
+            self.poll(job)
+        status = self.publisher.status()
+        artifact, = status["artifacts"]
+        self.assertEqual(status["jobs"][0]["last_build"], {"id": artifact["id"], "version": artifact["build_id"]})
+        self.assertEqual(status["runs"], [])
+
     def test_temporary_github_failures_delay_polling_and_recover_without_resuming(self):
         self.configure()
         job = self.publisher.schedule("remote", 5)
@@ -641,6 +665,39 @@ class GitHubCITests(unittest.TestCase):
             self.assertEqual(state["preparations"][0]["artifact"], artifact["id"])
             self.assertEqual([item["state"] for item in state["runs"]], ["preflight-failed"])
             self.assertEqual(list(archive.parent.iterdir()), [archive])
+
+    def test_itch_preview_offers_to_restore_a_missing_archive(self):
+        mount = self.home / "mount"
+        mount.mkdir()
+        self.configure(github_storage=str(mount))
+        identity = credential_paths("butler", self.home)
+        identity.write_text("fixture-key")
+        identity.chmod(0o600)
+        payload = archive_bytes("Build reviewed by publisher")
+
+        def mount_id(fd):
+            return int(Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount))
+
+        with patch("lib.publishing_handoff.mount_id", side_effect=mount_id), self.response(release(payload), payload):
+            queue_preparation(self.publisher, "remote", latest=True)
+            work_preparations(self.publisher)
+            artifact, = self.publisher.status()["artifacts"]
+            archive, = (mount / ARCHIVE_DIRECTORY).iterdir()
+            archive.unlink()
+            queue_preview(self.publisher, artifact["id"])
+            with patch("lib.publishing_itch.run_streamed") as native:
+                work_preparations(self.publisher)
+            native.assert_not_called()
+            failed, = self.publisher.status()["artifacts"]
+            self.assertEqual(failed["itch_preview"]["state"], "failed")
+            self.assertTrue(failed["archive_needs_restore"])
+            queue_archive_restore(self.publisher, artifact["id"])
+            work_preparations(self.publisher)
+        restored, = self.publisher.status()["artifacts"]
+        self.assertEqual(restored["id"], artifact["id"])
+        self.assertNotIn("archive_needs_restore", restored)
+        self.assertEqual(archive.read_bytes(), payload)
+        self.assertEqual(self.publisher.status()["runs"], [])
 
     def test_tar_wrapper_and_gnu_long_name_preserve_executable_and_reject_links(self):
         name = "game-1.2.3-linux.tar.gz"

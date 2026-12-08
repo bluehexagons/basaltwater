@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
@@ -236,22 +237,60 @@ class PublishingRuntimeTests(unittest.TestCase):
     def test_steam_success_receipt_must_match_requested_app(self):
         self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
         run = self.publisher.upload(self.publisher.prepare("steam")["id"])
-        for app, build, expected in (("999", "456", "uploaded-unverified"), ("123", "0", "uploaded-unverified"), ("123", "456", "uploaded")):
+        success = b"Successfully finished AppID 123 build (BuildID 456)"
+        timestamped = b"[2026-01-02 03:04:05]: " + success + b".\r\n"
+        script = self.home / "app_build_123.vdf"
+        log = self.home / "output/app_build_123.log"
+        log.parent.mkdir()
+        command = ["/fake/steamcmd", "+run_app_build", str(script), "+quit"]
+        cases = ((success.replace(b"123", b"999"), b"", "uploaded-unverified"),
+                 (success.replace(b"456", b"0"), b"", "uploaded-unverified"),
+                 (b"Cannot read " + success + b".txt", b"", "uploaded-unverified"),
+                 (success, success.replace(b"456", b"789"), "uploaded-unverified"),
+                 (timestamped, timestamped, "uploaded"),
+                 (b"Console omitted the completion line", timestamped, "uploaded"))
+        for output, log_contents, expected in cases:
+            log.write_bytes(log_contents)
             process = MagicMock()
             process.poll.side_effect = [None, 0]
             process.wait.return_value = 0
             selector = MagicMock()
             selector.get_map.return_value = {}
             selector.select.return_value = [(SimpleNamespace(fd=42, fileobj=process.stdout), 1)]
-            output = f"Successfully finished AppID {app} build (BuildID {build})".encode()
-            with self.subTest(app=app, build=build), patch("lib.publishing_worker.subprocess.Popen") as popen, \
+            with self.subTest(output=output), patch("lib.publishing_worker.subprocess.Popen") as popen, \
                     patch("lib.publishing_worker.selectors.DefaultSelector") as select, \
                     patch("lib.publishing_worker.os.read", return_value=output), patch("lib.publishing_worker.os.killpg"):
                 popen.return_value.__enter__.return_value = process
                 select.return_value.__enter__.return_value = selector
-                outcome = execute(self.publisher, run, ["/fake/steamcmd"])
+                outcome = execute(self.publisher, run, command)
             self.assertEqual(outcome["state"], expected)
             self.assertEqual(outcome["receipt"], "456" if expected == "uploaded" else "")
+
+    def test_local_steam_upload_reclaims_work_files_under_the_provider_lease(self):
+        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
+        artifact = self.publisher.prepare("steam")
+        run = self.publisher.upload(artifact["id"])
+        workdir = self.publisher.store.root / "archive-work" / "steamcmd"
+        workdir.mkdir(parents=True, mode=0o700)
+        (workdir / "stale").write_text("Interrupted work")
+
+        def finish(publishing, claimed, command, *, lease_fd):
+            self.assertEqual(claimed["id"], run["id"])
+            self.assertFalse((workdir / "stale").exists())
+            script = Path(command[-2])
+            self.assertTrue(script.is_relative_to(workdir))
+            self.assertTrue(script.is_file())
+            (script.parent / "output" / "cache").write_text("Native build cache")
+            return {"state": "uploaded", "receipt": "456"}
+
+        with patch("lib.publishing_worker.os.geteuid", return_value=1000), \
+                patch("lib.publishing_worker.executable", return_value="/fake/steamcmd"), \
+                patch("lib.publishing_worker.execute", side_effect=finish) as execute:
+            work(self.publisher, queue="dispatch")
+        execute.assert_called_once()
+        self.assertFalse(workdir.exists())
+        self.publisher.verify_snapshot(artifact)
+        self.assertEqual(self.publisher.status()["runs"][0]["receipt"], "456")
 
     def test_auth_failure_pauses_all_provider_jobs(self):
         self.publisher.schedule("game", 60)

@@ -172,6 +172,8 @@ def _finish(publishing: Publishing, db, request: dict, *, unchanged: bool = Fals
             job.pop("transient_failures", None)
         if request["state"] == "prepared" or unchanged:
             job["last_source"] = request["source"]
+            if request["state"] == "prepared":
+                job["last_build"] = {"id": request["artifact"], "version": request["source"]["tag"]}
             job["failures"] = 0
             job.pop("last_error", None)
         elif retry is not None:
@@ -256,7 +258,7 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
     else:
         metadata, token = resolve_release(publishing.home, source["repository"], source["tag"], source["asset"],
                                           private=project.get("github_private", False), prerelease=source.get("prerelease", False),
-                                          pattern=source.get("pattern", False))
+                                          pattern=source.get("pattern", False), scheduled=job is not None)
     if source.get("archive_pin") and digest(metadata) != source["archive_pin"]:
         raise ReleaseImportError("The selected GitHub archive changed. Browse releases again and review the replacement.")
     request["source"] = metadata

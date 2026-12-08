@@ -732,7 +732,7 @@ class WebPanelState:
         self.publishing = Publishing(agent_home)
         self.publishing_auth = PublishingAuth(self.publishing)
         self.publishing_build_status = PublishingBuildStatus(self.publishing.home)
-        self.agent_tasks = AgentTasks(agent_home, background_tick=self.publishing_tick)
+        self.agent_tasks = AgentTasks(agent_home, background_tick=self.publishing.tick)
         self.git_settings = AgentGitSettings(self.agent_tasks.home, manifest.get("username", ""))
         self.admin = PanelAdmin(manifest)
         self.data = PanelData()
@@ -772,13 +772,6 @@ class WebPanelState:
         return {unit: label for unit, label in SOURCES.items()
                 if (unit != "t3code.service" or self.features().t3)
                 and unit_installed(unit, self.agent_tasks.home, user=unit == "t3code.service")}
-
-    def publishing_tick(self) -> None:
-        self.publishing.tick()
-        with self.publishing.store.transaction() as db:
-            queued = any(run["state"] == "queued" for run in self.publishing.store.records(db, "runs"))
-        if queued:
-            self.publishing.start_worker()
 
     def credential_transport_available(self) -> bool:
         url = _safe_url(self.manifest.get("panel_url"))

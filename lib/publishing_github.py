@@ -327,7 +327,7 @@ def release_choices(home: Path, repository: str, *, private: bool, prerelease: b
 
 
 def resolve_release(home: Path, repository: str, tag: str, name: str, *, private: bool,
-                    prerelease: bool = False, pattern: bool = False) -> tuple[dict, str]:
+                    prerelease: bool = False, pattern: bool = False, scheduled: bool = False) -> tuple[dict, str]:
     repository = validate_github_runner_repository(repository)
     token = _github_token(home) if private else ""
     published_tag, assets = _published_release(repository, tag, prerelease, partial(_metadata, token=token))
@@ -335,6 +335,8 @@ def resolve_release(home: Path, repository: str, tag: str, name: str, *, private
         name = expand_asset_pattern(name, published_tag)
     name = release_asset_name(name)
     matches = [item for item in assets if isinstance(item, dict) and item.get("name") == name]
+    if scheduled and (not matches or len(matches) == 1 and matches[0].get("state") == "starter"):
+        raise ReleasePending(f"Waiting for the configured archive on GitHub release {published_tag}.")
     if len(matches) != 1 or matches[0].get("state") != "uploaded":
         raise ReleaseImportError("The configured archive was not found in this release.")
     return _archive_source(repository, published_tag, name, matches[0]), token

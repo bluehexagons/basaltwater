@@ -245,9 +245,6 @@ def execute_beta(publishing: Publishing, run: dict) -> dict:
     branch = beta_branch(release["branch"])
 
     def preflight_failure(message: str) -> dict:
-        with publishing.store.transaction() as db:
-            release.update(state="preflight-failed", finished=now())
-            publishing.store.put(db, "releases", release)
         return {"state": "preflight-failed", "message": message, "finished": now()}
 
     if unresolved:
@@ -295,12 +292,10 @@ def execute_beta(publishing: Publishing, run: dict) -> dict:
         except STEAM_ERRORS:
             checked = {}
     verified = checked.get("build_id") == release["build_id"]
-    with publishing.store.transaction() as db:
-        release.update(state="verified" if verified else "unknown", finished=now(), live_check=checked)
-        publishing.store.put(db, "releases", release)
     message = "BuildID was already live on the approved beta" if already_live else "Beta branch promotion verified"
     return {"state": "promoted" if verified else "unknown", "receipt": release["build_id"], "finished": now(),
-            "message": message if verified else "Check the live beta BuildID before trying another promotion"}
+            "message": message if verified else "Check the live beta BuildID before trying another promotion",
+            "live_check": checked}
 
 
 def _live_beta(publishing: Publishing, app_id: str, branch: str) -> dict:

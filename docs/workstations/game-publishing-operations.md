@@ -480,9 +480,11 @@ schedule skipped between polls. Select a source when a project combines GitHub
 with completed builds. Polling every 30–60 minutes is a reasonable starting
 point when several public destinations share an anonymous GitHub API quota.
 An empty shared ZIP stream or GitHub release track keeps waiting for its first
-build. GitHub rate limits and temporary network or service failures delay the
-next check automatically. The schedule shows the reason and the next check
-time. GitHub checks continue while the storefront is signed out. Three
+build. If a GitHub release is published before CI attaches the selected archive,
+the schedule keeps checking. Verify the saved archive name if it keeps waiting
+after CI finishes. GitHub rate limits and temporary network or service failures
+delay the next check automatically. The schedule shows the reason and the next
+check time. GitHub checks continue while the storefront is signed out. Three
 consecutive configuration or preparation failures pause the job.
 Resume accepts the current project configuration and schedules the next poll
 one full interval later. Existing schedules now prepare only. Queued uploads
@@ -524,6 +526,9 @@ SteamPipe's local preview mode and it creates no Steam BuildID. The panel
 keeps the result and clears the temporary manifests after the check.
 Keep enough local disk space to unpack any retained depot archives.
 Use the separate upload approval when ready to submit the build.
+Steam uploads also clear their temporary SteamPipe output, including the chunk
+cache. This saves disk space at the cost of rebuilding the local cache on the
+next upload.
 See the [SteamPipe build script reference](https://partner.steamgames.com/doc/sdk/uploading).
 
 If Butler reports an assigned BuildID before an upload stops, **Publish history**
@@ -541,8 +546,10 @@ itself stops, the panel recovers committed preparations and flags interrupted
 dispatches for reconciliation. Preparation schedules require the panel service.
 
 Each project can create one schedule at a time, including a paused schedule.
-Repeated creation is rejected; use the existing job's controls instead. The panel
-shows its identifier and links directly from the project to its schedule.
+Repeated creation is rejected; use the existing job's controls instead. Follow
+the project link to its schedule for the last check and latest prepared build.
+Open the build version to review it from there. The panel checks for scheduled
+work every 30 seconds while the tab is visible and no preparation is active.
 **Save interval** / `job edit --interval` accepts 5–43,200 minutes, keeps the
 current enabled/paused state, destination authority and failures, and moves the
 next poll to one full interval from saving. It cancels queued uploads for the
@@ -655,10 +662,12 @@ that review's timing window and release gate. Steam uploads may stage approved
 notes before their public release; beta promotion rechecks approval immediately
 before dispatch, and the final default release review stays manual on Steamworks.
 Use **Attach reviewed release notes** to attach a review to a listed file.
-For GitHub imports, **Prepare bundled text for review** opens the archived text
-in **Writing & translations** and attaches it to the build. You can then record
-a human review there. This shortcut supports UTF-8 files totaling up to 64 KiB
-per build. The upload still requires its own approval.
+In **Prepared builds**, **Prepare bundled text for review** opens the verified
+text in **Writing & translations** and attaches it to the build. You can then
+record a human review there. This shortcut supports UTF-8 files totaling up to
+64 KiB per build. If an older shared ZIP preparation lacks the shortcut,
+prepare the same ZIP again while it is available. The upload still requires
+its own approval.
 To declare another public text file and attach its review, use
 `publish artifact-text ARTIFACT_ID PATH DRAFT_ID`.
 Projects still own human review of other player-facing game content; filename

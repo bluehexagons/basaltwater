@@ -29,6 +29,7 @@ from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
 from lib.publishing_steam import set_api_key_from_panel
+from lib.publishing_store import file_lock
 from lib.publishing_worker import work
 from tests import test_publishing as fixtures
 from tests.test_publishing_github_ci import archive_bytes, release
@@ -256,6 +257,33 @@ class PublishingPanelTests(unittest.TestCase):
         handler.do_POST()
         self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
         self.assertEqual(self.publisher.status()["runs"], [])
+
+    def test_shared_zip_notes_can_be_reviewed_after_repreparing_an_older_build(self):
+        share = self.home / "build-share"
+        share.mkdir()
+        notes = "Exact notes from the builder\n"
+        with ZipFile(share / "game.zip", "w") as archive:
+            archive.writestr("index.html", "Web game")
+            archive.writestr("patch-notes.txt", notes)
+        complete_archive(str(share), "game.zip", "v1")
+        self.publisher.save_project("shared", "", "butler", "owner/game:web", archive_root=str(share))
+        artifact = self.publisher.prepare("shared")
+        self.assertEqual(artifact["bundled_text"], {"patch-notes.txt": notes})
+        with self.publisher.store.transaction() as db:
+            artifact.pop("bundled_text")
+            self.publisher.store.put(db, "artifacts", artifact)
+        self.assertEqual(self.publisher.prepare("shared")["id"], artifact["id"])
+        self.assertFalse((self.publisher.store.root / "archive-work/preparation").exists())
+        handler = self.handler("/actions/publishing/artifact-draft", {"csrf": self.state.csrf_token,
+            "artifact": artifact["id"], "path": "patch-notes.txt"})
+        handler.do_POST()
+        handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+        draft, = self.publisher.status()["drafts"]
+        self.assertEqual(draft["body"], notes)
+        with self.assertRaisesRegex(ValueError, "Human review is required"):
+            self.publisher.upload(artifact["id"])
+        self.approve(draft)
+        self.assertEqual(self.publisher.upload(artifact["id"])["state"], "queued")
 
     def test_review_exact_hash_and_translation_text_is_escaped(self):
         en = self.publisher.draft("game", "en", "Update <one>", "Hello <script>alert(1)</script>")
@@ -630,8 +658,13 @@ class PublishingPanelTests(unittest.TestCase):
             handler.do_POST()
             handler.send_header.assert_any_call("Location", "/publishing#build-" + artifact["id"])
             self.assertIn("file comparison in progress", view.render_publishing(self.state, panel._PAGE_STYLE))
+            with file_lock(self.publisher.store.root / "butler.lock"):
+                work_preparations(manager)
+            native.assert_not_called()
+            self.assertEqual(self.publisher.status()["artifacts"][0]["itch_preview"]["state"], "queued")
             work_preparations(manager)
         command = native.call_args.args[0]
+        self.assertEqual(len(native.call_args.kwargs["pass_fds"]), 1)
         self.assertIn("push-preview", command)
         self.assertNotIn("push", command)
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
@@ -664,15 +697,19 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertIn('"DepotID" "124"', (script.parent / "depot.vdf").read_text())
             for line in lines:
                 on_output(line)
+            (script.parent / "output/app_build_123.log").write_text(log)
             return 0
 
-        for lines, outcome in (
-                (["Successfully finished AppID 123 build preview."], "passed"),
-                (["Successfully finished AppID 321 build preview."], "failed"),
-                (["Could not read /content/Successfully finished AppID 123 build preview.txt"], "failed"),
+        timestamped = "[2026-01-02 03:04:05]: Successfully finished AppID 123 build preview."
+        for lines, log, outcome in (
+                ([timestamped], "", "passed"),
+                ([], timestamped, "passed"),
+                (["Successfully finished AppID 321 build preview."], "", "failed"),
+                (["Could not read /content/Successfully finished AppID 123 build preview.txt"], "", "failed"),
                 (["Successfully finished AppID 123 build preview.",
-                  "Successfully finished AppID 123 build (BuildID 456)."], "failed")):
-            with self.subTest(lines=lines), patch.object(manager, "start_worker") as start, \
+                  "Successfully finished AppID 123 build (BuildID 456)."], "", "failed"),
+                ([timestamped], "[2026-01-02 03:04:05]: Successfully finished AppID 123 build (BuildID 456).", "failed")):
+            with self.subTest(lines=lines, log=log), patch.object(manager, "start_worker") as start, \
                     patch("lib.publishing_steam_preview.executable", return_value="/fixture/steamcmd"), \
                     patch("lib.publishing_steam_preview.run_streamed", side_effect=preview):
                 handler = self.handler(action, values)
@@ -686,6 +723,14 @@ class PublishingPanelTests(unittest.TestCase):
                 self.assertIn("SteamPipe preview " + outcome, view.render_publishing(self.state, panel._PAGE_STYLE))
                 self.assertFalse((self.publisher.store.root / "archive-work/steam-preview").exists())
                 self.assertEqual(self.publisher.status()["runs"], [])
+
+        lock = self.publisher.store.root / "steamcmd.lock"
+        lock.chmod(0o644)
+        with patch.object(manager, "start_worker"), patch("lib.publishing_steam_preview.run_streamed") as native:
+            self.handler(action, values).do_POST()
+            work_preparations(manager)
+            native.assert_not_called()
+        self.assertIn("SteamPipe preview failed", view.render_publishing(self.state, panel._PAGE_STYLE))
 
     def test_workflow_filter_can_change_through_panel_without_changing_review_revision(self):
         project = self.publisher.save_project("ci", "", "butler", "owner/game:linux",

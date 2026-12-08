@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import selectors
 import signal
+import stat
 import subprocess
 import time
 
@@ -23,6 +24,37 @@ from lib.publishing_itch import assigned_build_id, follow_uploaded_build
 from lib.publishing_preparation import allow_separate_preparation_worker, work_preparations
 from lib.publishing_release_storage import RetainedArchiveError
 from lib.publishing_store import file_lock, now, private_directory
+
+
+_STEAM_BUILD_RESULT = re.compile(
+    r"[ \t]*(?:\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\]: )?"
+    r"Successfully finished AppID ([0-9]{1,10}) build (?:preview|\(BuildID ([1-9][0-9]{0,9})\))\.?[ \t]*",
+    re.IGNORECASE,
+)
+
+
+def steam_build_result(line: str) -> tuple[str, str] | None:
+    match = _STEAM_BUILD_RESULT.fullmatch(line.rstrip("\r\n"))
+    if match and (match[2] is None or int(match[2]) <= 4294967295):
+        return match[1], match[2] or ""
+    return None
+
+
+def read_steam_build_log(script: Path) -> str:
+    # SteamCMD can omit lines from the console. Each invocation has a fresh
+    # private output directory, including when the source is on a share.
+    path = script.parent / "output" / script.with_suffix(".log").name
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return ""
+            offset = max(0, info.st_size - 65536)
+            stream.seek(offset)
+            data = stream.read(65536)
+            return (data.partition(b"\n")[2] if offset else data).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
 
 
 def upload_command(publishing: Publishing, run: dict, artifact: dict) -> list[str]:
@@ -38,8 +70,10 @@ def upload_command(publishing: Publishing, run: dict, artifact: dict) -> list[st
         if project.get("hidden"):
             command.append("--hidden")
         return command
-    directory = private_directory(Path(artifact["snapshot"]).parent / "steam" if archive_backed(artifact)
-                                  else publishing.store.root / "run-files" / run["id"])
+    workspace = (Path(artifact["snapshot"]).parent if archive_backed(artifact)
+                 else publishing.store.root / "archive-work" / "steamcmd")
+    private_directory(workspace)
+    directory = private_directory(workspace / "steam")
     return steam_build_command(project, artifact["snapshot"], directory, run["id"], binary)
 
 
@@ -60,7 +94,7 @@ def steam_build_command(project: dict, payload: str, directory: Path, label: str
                           ' "ContentRoot" ' + quote(content) +
                           ' "FileMapping" { "LocalPath" "*" "DepotPath" "." "Recursive" "1" } }\n', mode=0o600)
         mappings.append(quote(depot_id) + " " + quote(str(depot)))
-    app = directory / "app.vdf"
+    app = directory / f'app_build_{project["target"]}.vdf'
     write_text_atomic(str(app), '"AppBuild" { "AppID" ' + quote(project["target"]) + ' "Desc" ' + quote(label) +
                       (' "Preview" "1"' if preview else '') + ' "BuildOutput" ' + quote(str(output)) + ' "ContentRoot" ' + quote(payload) +
                       ' "Depots" { ' + " ".join(mappings) + ' } }\n', mode=0o600)
@@ -80,9 +114,10 @@ def receipt(output: str, service: str, *, destination: str = "") -> str:
                 if not (result.get("dryRun") or result.get("skipped")) and (not channel or result.get("channel", channel) == channel):
                     return str(result["buildId"])
     else:
-        for match in re.finditer(r"Successfully finished AppID ([0-9]+) build \(BuildID ([0-9]+)\)", output, re.IGNORECASE):
-            if (not destination or match[1] == destination) and int(match[2]) > 0:
-                return match[2]
+        results = (steam_build_result(line) for line in output.splitlines())
+        builds = {result[1] for result in results if result and result[1] and (not destination or result[0] == destination)}
+        if len(builds) == 1:
+            return builds.pop()
     return ""
 
 
@@ -154,7 +189,12 @@ def execute(publishing: Publishing, run: dict, command: list[str], *, timeout: f
                 pass
     text = output.decode("utf-8", errors="replace")
     completed = code == 0 and not stopped
-    reported = receipt(text, service, destination=destination) if completed or assignment else ""
+    receipt_text = text
+    if completed and service == "steamcmd" and command[-3:-2] == ["+run_app_build"]:
+        if received > len(output):
+            receipt_text = receipt_text.partition("\n")[2]
+        receipt_text += "\n" + read_steam_build_log(Path(command[-2]))
+    reported = receipt(receipt_text, service, destination=destination) if completed or assignment else ""
     if reported and assignment is not None and assignment != reported:
         if assignment:
             _save_assignment(publishing, run["id"], "")
@@ -185,11 +225,20 @@ def _dispatch(publishing: Publishing) -> None:
             for run in publishing.store.records(db, "runs"):
                 if run["state"] == "running":
                     run.update(state="unknown", message="Supervisor interrupted; reconcile before retrying", finished=now())
-                    publishing.store.put(db, "runs", run)
                     if run.get("release"):
                         release = publishing.store.get(db, "releases", run["release"])
-                        release["state"] = "unknown"
-                        publishing.store.put(db, "releases", release)
+                        # Older workers could save the release before its run.
+                        if (release["state"] == "verified"
+                                and release.get("live_check", {}).get("build_id") == release["build_id"]):
+                            run.update(state="promoted", receipt=release["build_id"], finished=release["finished"],
+                                       message="Live beta BuildID was verified by the previous worker")
+                        elif release["state"] == "preflight-failed":
+                            run.update(state="preflight-failed", finished=release["finished"],
+                                       message="The previous worker stopped the promotion before dispatch")
+                        elif release["state"] != "unknown":
+                            release["state"] = "unknown"
+                            publishing.store.put(db, "releases", release)
+                    publishing.store.put(db, "runs", run)
         # A native child inherits the provider lease. Reclaim staging left by
         # an interrupted supervisor only after that child has released it.
         for service in PROVIDERS:
@@ -210,14 +259,16 @@ def _dispatch(publishing: Publishing) -> None:
                     with file_lock(root / (service + ".lock")) as lease_fd, ExitStack() as workspace:
                         snapshot_ok = False
                         needs_restore = False
+                        steam_workdir_ok = True
                         payload = None
                         source_failure = "Could not stage the retained archive. Check its mount, permissions and VM free space."
                         if saved["operation"] == "upload" and not saved.get("job"):
                             try:
                                 with publishing.store.transaction() as db:
                                     artifact = publishing.store.get(db, "artifacts", saved["artifact"])
+                                workdir = root / "archive-work" / service
                                 if archive_backed(artifact):
-                                    payload = workspace.enter_context(stage_archive(artifact, root / "archive-work" / service))
+                                    payload = workspace.enter_context(stage_archive(artifact, workdir))
                                 else:
                                     publishing.verify_snapshot(artifact)
                                 snapshot_ok = True
@@ -228,6 +279,12 @@ def _dispatch(publishing: Publishing) -> None:
                                 source_failure = str(exc)
                             except (OSError, RuntimeError, ValueError):
                                 pass
+                            if snapshot_ok and service == "steamcmd" and payload is None:
+                                try:
+                                    clear_workspace(workdir)
+                                    workspace.callback(clear_workspace, workdir)
+                                except (OSError, ValueError):
+                                    steam_workdir_ok = False
                         with publishing.store.transaction() as db:
                             run = publishing.store.get(db, "runs", saved["id"])
                             if run["state"] != "queued":
@@ -264,6 +321,9 @@ def _dispatch(publishing: Publishing) -> None:
                                         if artifact.pop("archive_needs_restore", None):
                                             publishing.store.put(db, "artifacts", artifact)
                                         artifact["snapshot"] = str(payload)
+                                    if not steam_workdir_ok:
+                                        failure = "Could not clear temporary SteamPipe files. Check the VM storage and permissions."
+                                        raise ValueError(failure)
                                     command = upload_command(publishing, run, artifact)
                             except (OSError, RuntimeError, ValueError):
                                 run.update(state="preflight-failed", message=failure, finished=now())
@@ -288,13 +348,17 @@ def _dispatch(publishing: Publishing) -> None:
                             outcome = {"state": "unknown", "message": "Worker interrupted; inspect provider state before retrying", "finished": now()}
                         with publishing.store.transaction() as db:
                             run = publishing.store.get(db, "runs", run["id"])
+                            if run.get("release"):
+                                release = publishing.store.get(db, "releases", run["release"])
+                                release.update(state={"promoted": "verified", "unknown": "unknown",
+                                                      "preflight-failed": "preflight-failed"}[outcome["state"]],
+                                               finished=outcome["finished"])
+                                if "live_check" in outcome:
+                                    release["live_check"] = outcome.pop("live_check")
+                                publishing.store.put(db, "releases", release)
                             run.update(outcome)
                             follow_uploaded_build(run)
                             publishing.store.put(db, "runs", run)
-                            if run.get("release") and outcome["state"] == "unknown":
-                                release = publishing.store.get(db, "releases", run["release"])
-                                release["state"] = "unknown"
-                                publishing.store.put(db, "releases", release)
                             for job in publishing.store.records(db, "jobs"):
                                 if not outcome.get("needs_login") or job.get("source") == "github":
                                     continue

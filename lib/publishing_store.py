@@ -49,15 +49,20 @@ def private_file(path: Path) -> None:
         raise ValueError("Publishing files must be private owned regular files without links")
 
 
+class PublishingBusy(RuntimeError):
+    """Another publishing operation holds the requested lease."""
+
+
 @contextmanager
 def file_lock(path: Path, *, blocking: bool = False):
     private_file(path)
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except BlockingIOError as exc:
+            raise PublishingBusy("Publishing account is busy") from exc
         yield fd
-    except BlockingIOError as exc:
-        raise RuntimeError("Publishing account is busy") from exc
     finally:
         os.close(fd)
 

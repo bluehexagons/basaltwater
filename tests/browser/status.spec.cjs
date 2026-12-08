@@ -111,6 +111,22 @@ with TemporaryDirectory() as directory:
                         "state": "in_progress" if mode == "build-jobs-running" else "success",
                         "url": "https://github.com/example/game/actions/runs/42"}]}}}
             print(render_publishing(state, _PAGE_STYLE) if mode == "build-jobs-start" else render_build_jobs(state))
+        elif mode.startswith("schedule-"):
+            root = Path(directory) / "project"
+            export = root / "export"
+            export.mkdir(parents=True)
+            (export / "game.exe").write_text("fixture content")
+            project = publisher.save_project("web", "", "butler", "example/game:web", build_root=str(root))
+            complete_record(str(root), "export", "v2", project["record"])
+            with patch.object(publisher.store, "new_id", side_effect=["job-fixture", "scheduled-build"]):
+                job = publisher.schedule(project["id"], 60)
+                if mode == "schedule-done":
+                    publisher.tick()
+                elif mode == "schedule-idle":
+                    with publisher.store.transaction() as db:
+                        publisher.store.put(db, "jobs", {**job, "last_error": "Waiting for the next completed build."})
+            state.publishing_auth = SimpleNamespace(views=lambda: [])
+            print(render_publishing(state, _PAGE_STYLE, workflow_only=mode != "schedule-start"))
         elif mode.startswith("workflow"):
             export = Path(directory) / "export"
             export.mkdir()
@@ -317,6 +333,38 @@ test.describe('publishing live updates', () => {
     await expect(approval).toBeFocused();
     await card.getByText('Largest changes', {exact: true}).click();
     await expect(card.getByText('game.exe', {exact: true})).toBeVisible();
+  });
+
+  test('an idle publishing tab shows scheduled builds and preserves the interval edit', async ({page}) => {
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now() + 1000));
+    let mode = 'schedule-idle';
+    const statuses = Object.fromEntries(['schedule-idle', 'schedule-done'].map(key => [key, publishingFragment(key)]));
+    let polls = 0;
+    await page.route(origin + '/publishing/workflow-status', route => {
+      polls += 1;
+      return route.fulfill({contentType: 'text/html', body: statuses[mode]});
+    });
+    await openPublishing(page, 'schedule-start', '#jobs');
+    await expect(page.locator('#publishing-activity')).toHaveAttribute('data-active', 'false');
+    const job = page.locator('#job-job-fixture');
+    await job.getByText('Edit interval', {exact: true}).click();
+    const interval = job.getByLabel('Preparation interval (minutes)');
+    await interval.fill('45');
+    await page.clock.runFor(1001);
+    await expect.poll(() => polls).toBe(1);
+    await expect(job.getByText('Waiting for the next completed build.')).toBeVisible();
+    await expect(job.getByRole('link', {name: 'v2'})).toHaveCount(0);
+    mode = 'schedule-done';
+    await page.clock.runFor(30001);
+    const link = job.getByRole('link', {name: 'v2'});
+    await expect(link).toBeVisible();
+    await expect(interval).toHaveValue('45');
+    await expect(interval).toBeFocused();
+    await link.click();
+    const build = page.locator('[data-publishing-card="build-scheduled-build"]');
+    await expect(build.getByRole('checkbox', {name: 'Approve v2 for example/game:web'})).toBeVisible();
+    await expect(build.getByRole('checkbox')).not.toBeChecked();
   });
 
   test('SteamPipe preview updates in place while upload still needs approval', async ({page}) => {

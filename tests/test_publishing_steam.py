@@ -53,6 +53,43 @@ class SteamPromotionTests(unittest.TestCase):
         self.assertEqual(self.get("releases", release)["state"], "verified")
         self.assertEqual(sum(method == "SetAppBuildLive" for method, _ in self.calls), 1)
 
+    def test_beta_result_rolls_back_both_records_when_recording_the_run_fails(self):
+        release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
+        run = steam.queue_beta(self.publisher, release["id"])
+        put = self.publisher.store.put
+
+        def interrupt(db, kind, value):
+            if kind == "runs" and value.get("state") == "promoted":
+                raise RuntimeError("Fixture database write failure")
+            return put(db, kind, value)
+
+        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+            with patch.object(self.publisher.store, "put", side_effect=interrupt):
+                work(self.publisher)
+            self.assertEqual(self.get("runs", run)["state"], "running")
+            self.assertEqual(self.get("releases", release)["state"], "promotion-queued")
+            work(self.publisher)
+        self.assertEqual(self.get("runs", run)["state"], "unknown")
+        self.assertEqual(self.get("releases", release)["state"], "unknown")
+        steam.check_unknown_beta(self.publisher, release["id"])
+        self.assertEqual(self.get("runs", run)["state"], "promoted")
+        self.assertEqual(sum(method == "SetAppBuildLive" for method, _ in self.calls), 1)
+
+    def test_recovery_preserves_a_verified_release_from_an_older_worker(self):
+        release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
+        run = steam.queue_beta(self.publisher, release["id"])
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", {**run, "state": "running"})
+            self.publisher.store.put(db, "releases", {**release, "state": "verified", "finished": 123,
+                                                     "live_check": {"build_id": "456", "at": 123}})
+        self.calls.clear()
+        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+            work(self.publisher)
+        self.assertEqual(self.get("runs", run)["state"], "promoted")
+        self.assertEqual(self.get("runs", run)["finished"], 123)
+        self.assertEqual(self.get("releases", release)["state"], "verified")
+        self.assertEqual(self.calls, [])
+
     def test_already_live_build_is_verified_without_a_write(self):
         self.live = "456"
         release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
