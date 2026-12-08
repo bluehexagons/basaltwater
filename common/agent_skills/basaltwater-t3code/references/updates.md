@@ -46,9 +46,12 @@ when preflight reports an incompatible or unreadable database. See the tagged
 ## Launcher recovery
 
 If the managed CLI is unavailable or the client requires a newer service
-launcher, rerun the saved Basaltwater setup command. To reconcile the launcher
-directly, set `T3_RELEASE` below to the exact stable version required by the
-client. This installation path can restart the service; arrange the
+launcher, rerun the saved Basaltwater setup command. When an existing V2
+database is present, setup checks its migration history before changing the
+service and installs the exact stable build that passed. This also covers
+reinstalling a missing unit. For direct launcher recovery, set `T3_RELEASE`
+below to a stable version that already opened this database successfully.
+This installation path can restart the service; arrange the
 interruption first. Nightly and preview builds are used only for isolated
 forward-compatibility testing. Stable `0.1.0` introduces orchestration V2:
 before the first upgrade follow the

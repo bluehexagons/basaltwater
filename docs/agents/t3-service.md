@@ -196,15 +196,22 @@ the interruption before accepting; without interactive input it stages the
 update unless `--yes` is supplied. If restart was deferred, run
 `t3 service restart` at the arranged time, then check readiness. A staged
 version is not necessarily running, and an older launcher can remain down
-after a crash or reboot until that restart. In 0.1.11 the local updater checks
+after a crash or reboot until that restart. The local updater checks
 the candidate against the database before switching. Preserve update-policy
 and downgrade refusals. See the tagged
-[native update guide](https://github.com/pingdotgg/t3code/blob/v0.1.11/docs/user/updating.md#update-a-connected-server).
+[native update guide](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/updating.md#update-a-connected-server-manually).
 
 The native command and Basaltwater setup operate on the same upstream-managed
 user service. To update through setup, rerun the saved command with its
 existing options; `--refresh-packages` is only needed when APT packages should
 also be refreshed.
+
+Before handing an existing V2 database to `t3 service install`, Debian setup
+runs the stable CLI's read-only database preflight. It uses the exact release
+that passed, including when `statev2.sqlite` links to a relocated file.
+An incompatible or unreadable database stops T3 setup before service
+reconciliation. This applies to reinstalling a missing user unit as well.
+Keep the database and use a T3 release that accepts its migration history.
 
 During an automatic setup update, an upstream updater failure does not take
 down a previously working installation. If the managed service file and active

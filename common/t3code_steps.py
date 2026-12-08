@@ -129,14 +129,15 @@ _UFW_NUMBERED_RULE_RE = re.compile(r"^\[\s*(\d+)\]\s+(.*)$")
 _T3_RUNTIME_RELATIVE_PATH = (".t3", "runtime")
 _T3_GH_CONFIG_EXPORT = 'export GH_CONFIG_DIR="$HOME/.config/gh"'
 _T3_NATIVE_PACKAGES = ("node-pty", "msgpackr-extract")
-_T3_SERVICE_INSTALL_INNER_COMMAND = (
-    "/usr/bin/env "
-    "-u npm_config_allow_scripts "
-    "-u NPM_CONFIG_ALLOW_SCRIPTS "
-    "-u npm_config_dangerously_allow_all_scripts "
-    "-u NPM_CONFIG_DANGEROUSLY_ALLOW_ALL_SCRIPTS "
-    "t3 service install"
+_T3_NPX_INNER_ENV = (
+    "/usr/bin/env",
+    "-u", "npm_config_allow_scripts",
+    "-u", "NPM_CONFIG_ALLOW_SCRIPTS",
+    "-u", "npm_config_dangerously_allow_all_scripts",
+    "-u", "NPM_CONFIG_DANGEROUSLY_ALLOW_ALL_SCRIPTS",
 )
+_T3_INSTALL_LAUNCHER_PROTOCOL = 4
+_T3_INSTALL_PREFLIGHT_TIMEOUT = 180
 # Match the upstream launcher's preparation window: database imports,
 # migrations and SQLite optimization can take minutes on existing histories.
 _T3_READINESS_TIMEOUT = 30 * 60
@@ -834,6 +835,53 @@ def _node_bin_directory(username: str, home: str) -> str:
     return path
 
 
+def _t3_npx_command(version: str, *arguments: str) -> str:
+    command = shlex.join((*_T3_NPX_INNER_ENV, "t3", *arguments))
+    return shlex.join(("npx", "--yes", f"--package=t3@{version}", "-c", command))
+
+
+def _t3_preflight_install_release(username: str, home: str, node_bin: str) -> str:
+    """Return the stable release that accepts the existing V2 database."""
+    database = os.path.join(home, ".t3", "userdata", "statev2.sqlite")
+    validate_filesystem_path(database)
+    unavailable = "Could not verify T3 Code compatibility with the existing V2 database"
+    try:
+        os.lstat(database)
+    except FileNotFoundError:
+        return "latest"  # No V2 database to check on first install.
+    except OSError as exc:
+        raise RuntimeError(unavailable) from exc
+    try:
+        # Debian's upstream launcher supports a database symlink.
+        if not stat.S_ISREG(os.stat(database).st_mode):
+            raise ValueError("T3 Code database is not a regular file")
+        command = _t3_npx_command(
+            "latest", "__service-preflight", "--database-path", database,
+            "--launcher-protocol", str(_T3_INSTALL_LAUNCHER_PROTOCOL),
+        )
+        result = _run_as_login_user(
+            username, home, f'export PATH={shlex.quote(node_bin)}:"$PATH" && {command}',
+            check=False, capture_output=True, timeout=_T3_INSTALL_PREFLIGHT_TIMEOUT,
+        )
+        payload = json.loads(result.stdout or "") if result.returncode == 0 else None
+    except (OSError, TypeError, ValueError) as exc:
+        raise RuntimeError(unavailable) from exc
+    if not isinstance(payload, dict) or not is_t3_stable_service_version(payload.get("version")):
+        raise RuntimeError(unavailable)
+    version = payload["version"]
+    if payload.get("status") == "blocked":
+        # Upstream's reason can contain private migration details.
+        raise RuntimeError(f"T3 Code {version} preflight refused the existing V2 database")
+    protocol = payload.get("launcherProtocol")
+    if (
+        payload.get("status") != "ready"
+        or type(protocol) is not int
+        or protocol != _T3_INSTALL_LAUNCHER_PROTOCOL
+    ):
+        raise RuntimeError(unavailable)
+    return version
+
+
 def _require_t3_service_environment(username: str, home: str, host: str, port: int) -> None:
     """Verify the effective listener before setup can restart the service."""
     def probe(base_dir: str) -> subprocess.CompletedProcess[str] | None:
@@ -1123,6 +1171,11 @@ def _install_locked_t3_service(
     node_bin = _node_bin_directory(username, home)
     service_file = _t3_service_file(home)
     service_was_present = os.path.isfile(service_file)
+    previous_binary = _active_t3_binary(home)
+    update_needed = refresh or previous_binary is None or not service_was_present
+    install_release = (
+        _t3_preflight_install_release(username, home, node_bin) if update_needed else None
+    )
     previous_invocation = (
         _t3_service_invocation(username, uid) if service_was_present else None
     )
@@ -1169,9 +1222,6 @@ def _install_locked_t3_service(
             pending["reload_confirmed"] = True
             write_json_atomic(reconciliation_path, pending, mode=0o600)
         previous_invocation = _t3_service_invocation(username, uid)
-    binary = _active_t3_binary(home)
-    previous_binary = binary
-    update_needed = refresh or binary is None or not os.path.isfile(service_file)
     update_failed = False
 
     legacy_present = os.path.lexists(LEGACY_T3_SERVICE_FILE)
@@ -1227,8 +1277,11 @@ def _install_locked_t3_service(
                     f"v{candidate_version} update candidate; "
                     "continuing with managed runtime checks"
                 )
-        if update_needed:
+        if install_release is not None:
             with _temporary_t3_loginctl_shim(home, username) as shim_path:
+                install_command = _t3_npx_command(
+                    install_release, "service", "install", "--base-dir", os.path.join(home, ".t3"),
+                )
                 result = _run_as_login_user(
                     username,
                     home,
@@ -1245,8 +1298,7 @@ def _install_locked_t3_service(
                     'export npm_config_foreground_scripts=true && '
                     f'export XDG_RUNTIME_DIR=/run/user/{uid} && '
                     f'export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus && '
-                    'npx --yes --package=t3@latest -c '
-                    f'{shlex.quote(_T3_SERVICE_INSTALL_INNER_COMMAND)}',
+                    f"{install_command}",
                     check=False,
                     capture_output=True,
                 )
