@@ -32,6 +32,9 @@ from lifecycle events in rollouts held open by the provider. Executing Codex
 `exec`/`review`, including scheduled tasks with global options before the
 subcommand and no saved rollout, Claude `--print`, and OpenCode `run` commands
 also count as work.
+An open Codex Cloud terminal alone is idle for this check. A running local
+`codex exec --cloud` process counts as work while it stays attached.
+[Codex CLI 0.175.0](https://github.com/openai/codex/releases/tag/rust-v0.175.0)
 Standalone interactive Claude and OpenCode sessions need an explicit hold when
 their work must cross the restart window.
 For T3 Workflows, this activity check covers executing provider turns and

@@ -2,6 +2,15 @@
 
 [Documentation index](agent-tasks.md)
 
+## Codex CLI compatibility
+
+The worker uses local `codex exec` and `codex exec resume`. Codex 0.175.0 still
+accepts the worker's legacy `-c` keys for task permissions, search, reasoning,
+and shell environment. A Linux smoke test with a local fixture provider
+covered fresh and resumed JSONL turns in inspect and workspace modes,
+including session IDs, cumulative token usage and extra workspace roots.
+[Codex CLI 0.175.0](https://github.com/openai/codex/releases/tag/rust-v0.175.0)
+
 ## MCP for Codex and T3 agents
 
 `basaltw agent tasks mcp` serves MCP revisions 2025-06-18 and 2025-11-25 on

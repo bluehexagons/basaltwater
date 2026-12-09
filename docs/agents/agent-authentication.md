@@ -21,10 +21,13 @@ browser is available. This still uses device authorization and does not require
 a callback port or SSH tunnel. Fully unattended subscription sign-in is not
 supported: the provider requires the account holder to authorize the device.
 
-The target needs a recent Codex version with device-code app-server support
-(the protocol is checked against 0.155.1). Add `--key PATH` or `--port PORT`
+The target needs a recent Codex version with device-code app-server support.
+The 0.175.0 schema still exposes device-code login. An offline check exercised
+app-server initialization, config writes, and the unauthenticated account read
+used by the login and maintenance helpers. Add `--key PATH` or `--port PORT`
 for SSH settings. Host-key enrollment follows the usual strict SSH policy.
 The target does not need an existing Basaltwater installation for this command.
+[Codex CLI 0.175.0](https://github.com/openai/codex/releases/tag/rust-v0.175.0)
 
 Authorization stages credentials privately on the target, then atomically
 replaces `~/.codex/auth.json` with mode `0600`. It sets the user's

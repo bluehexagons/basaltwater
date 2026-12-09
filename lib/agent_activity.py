@@ -20,11 +20,12 @@ _CODEX_VALUE_OPTIONS = frozenset({
     b"--remote-auth-token-env", b"-i", b"--image", b"-m", b"--model",
     b"--local-provider", b"-p", b"--profile", b"-s", b"--sandbox",
     b"-a", b"--ask-for-approval", b"-C", b"--cd", b"--add-dir",
+    b"--env",
 })
 _CODEX_SWITCHES = frozenset({
     b"--strict-config", b"--oss", b"--approve-for-me", b"--full-auto",
     b"--dangerously-bypass-approvals-and-sandbox", b"--dangerously-bypass-hook-trust",
-    b"--worktree", b"--search", b"--no-alt-screen", b"--no-daemon",
+    b"--worktree", b"--search", b"--no-alt-screen", b"--no-daemon", b"--cloud",
     b"-h", b"--help", b"-V", b"--version",
 })
 

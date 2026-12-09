@@ -94,6 +94,8 @@ class AgentActivityTest(unittest.TestCase):
             ["-c", "exec", "app-server"],
             ["--model=exec", "app-server"],
             ["-mexec", "app-server"],
+            ["--cloud", "--env", "exec"],
+            ["--cloud", "--env=exec"],
             ["--", "exec"],
             ["please review this", "exec"],
         )):
@@ -106,6 +108,11 @@ class AgentActivityTest(unittest.TestCase):
             process = self.process(101 + index, "codex",
                                    ["codex", "-cmodel=example", "--search", subcommand])
             self.assertTrue(_one_shot(process, "codex"))
+
+    def test_codex_cloud_exec_process_counts_as_work(self):
+        self.process(101, "codex", ["codex", "exec", "--cloud", "--env", "fixture", "Check"])
+        self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)),
+                         ["coding agent task"])
 
     def test_unknown_or_truncated_codex_options_report_unknown_activity(self):
         for index, arguments in enumerate((["--new-option", "value", "exec"],

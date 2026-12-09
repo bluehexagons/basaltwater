@@ -21,20 +21,37 @@ Preserve any separately authorized permanent user preference.
 
 ### Codex terminal
 
-After verifying the selected model/client supports at least 800K context, start
-or resume the intended conversation with launch-only overrides:
+After verifying the selected model and client support at least 800K context,
+put the approved values in a named profile such as
+`$CODEX_HOME/approved-context.config.toml`. `CODEX_HOME` defaults to `~/.codex`.
+
+```toml
+model_context_window = 800000
+model_auto_compact_token_limit = 700000
+model_auto_compact_token_limit_scope = "total"
+```
+
+Select that profile only for the approved launch:
+
+```bash
+codex --profile approved-context
+codex resume SESSION_ID --profile approved-context
+```
+
+Codex 0.175.0 deprecated `-c` for general configuration. The three legacy keys
+below remain available for clients using inline launch overrides.
+[Codex profiles](https://learn.chatgpt.com/docs/config-file/config-advanced#profiles) · [Codex CLI 0.175.0](https://github.com/openai/codex/releases/tag/rust-v0.175.0)
 
 ```bash
 codex -c model_context_window=800000 -c model_auto_compact_token_limit=700000 -c 'model_auto_compact_token_limit_scope="total"'
 codex resume SESSION_ID -c model_context_window=800000 -c model_auto_compact_token_limit=700000 -c 'model_auto_compact_token_limit_scope="total"'
 ```
 
-These commands are examples for an approved larger window, not setup defaults.
 For a temporary phase, use `/compact`, exit that provider process, and resume
-the same session with the previous settings (the managed compact threshold is
-240000). Remove the
-context-window override to return to the model's native default. Raising a
-configured window never grants access to a larger model.
+the same session with the previous settings. Omit the temporary profile or
+inline overrides to return to the usual window and compaction threshold. The
+managed compact threshold is 240000. Raising a configured window never grants
+access to a larger model.
 
 ### Claude Code terminal
 
@@ -46,8 +63,8 @@ claude --resume SESSION_ID --autocompact 800k
 ```
 
 The managed 80% override can compact earlier within that window. For a
-temporary phase, compact and resume without the flag afterward. A
-`CLAUDE_CODE_AUTO_COMPACT_WINDOW` environment override wins over the flag; check
+temporary phase, compact and resume without the flag afterward. A usable
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` value takes precedence over the flag. Check
 `/autocompact` for the effective value. `/autocompact 800k` inside Claude saves
 the choice to user settings as well as changing the session, so it is unsuitable
 for a session-only approval unless the saved value is deliberately restored.
