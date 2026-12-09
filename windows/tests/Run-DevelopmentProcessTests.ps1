@@ -15,6 +15,8 @@ $python = Get-Command python.exe -CommandType Application -ErrorAction Stop | Se
 if ($python.Source -like '*\WindowsApps\*') { throw 'Process qualification requires real Python, not a Store alias' }
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('basaltwater-process-' + [guid]::NewGuid().ToString('N'))
 $savedLocal = $env:LOCALAPPDATA
+# The native aggregate already redirects LOCALAPPDATA to a fixture directory.
+$powerShellAlias = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Microsoft\WindowsApps\pwsh.exe'
 $guardian = $null
 $unrelated = $null
 $diagnosticProbe = $null
@@ -107,8 +109,18 @@ if mode in ('cancel', 'timeout', 'orphan', 'crash', 'diagnostic-crash', 'session
 print(json.dumps({'argv': sys.argv[3:], 'date': os.environ.get('TASK_LITERAL_DATE')}))
 sys.exit(23 if mode == 'fail' else 0)
 '@
-    foreach ($mode in @('children','success','fail','flood','failed-flood','paused-flood','timeout','cancel','orphan','cleanup-fail','scheduler-cleanup-fail','crash','publication-crash','diagnostic-crash',
-        'session-ready','session-early','session-timeout','session-cancel','session-scheduler-cleanup-fail')) {
+    $modes = @('children','success','fail','flood','failed-flood','paused-flood','timeout','cancel','orphan','cleanup-fail','scheduler-cleanup-fail','crash','publication-crash','diagnostic-crash',
+        'session-ready','session-early','session-timeout','session-cancel','session-scheduler-cleanup-fail')
+    if (-not $ChildDiagnosticsOnly) {
+        if (Test-NativePowerShellExecutable $powerShellAlias) {
+            $aliasScript = Join-Path $project 'alias fixture.ps1'
+            Set-Content -LiteralPath $aliasScript -Encoding UTF8 -Value '[Console]::WriteLine($args[0]); exit 17'
+            $modes = @('app-alias') + $modes
+        } else {
+            Write-Host 'Skipping the app execution alias fixture: stable PowerShell alias unavailable.'
+        }
+    }
+    foreach ($mode in $modes) {
         if ($ChildDiagnosticsOnly -and $mode -notin @('children','crash','diagnostic-crash')) { continue }
         $id = [guid]::NewGuid().ToString('N')
         $directory = Get-DevelopmentDirectory $id
@@ -127,6 +139,10 @@ sys.exit(23 if mode == 'fail' else 0)
             Argv = @($fixture, $mode, $childFile) + $literal; Environment = $environment; Msvc = $false;
             # Include startup/compilation headroom so timeout exercises a live native tree.
             PowerShell = $shell; Node = ''; TimeoutSeconds = $(if ($mode -eq 'timeout') { 10 } else { 30 }) }
+        if ($mode -eq 'app-alias') {
+            $request.Executable = $powerShellAlias
+            $request.Argv = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $aliasScript, 'literal argument')
+        }
         $record = [pscustomobject]@{ Id = $id; OwnerSid = (Get-DevelopmentSid); SessionId = (Get-Process -Id $PID).SessionId;
             WorkerPid = 0; WorkerStartedUtc = ''; ChildPid = 0; ChildStartedUtc = ''; CreatedUtc = [datetime]::UtcNow.ToString('o');
             CompletedUtc = $null; State = 'queued'; ExitCode = $null; TaskName = 'Basaltwater Development ' + $id; Message = '' }
@@ -322,13 +338,20 @@ function Remove-Item {
             if ($descendant) { Assert-True ($descendant.WaitForExit(0)) 'Session terminal receipt preceded descendant cleanup'; $descendant.Dispose() }
             continue
         }
-        $expected = switch ($mode) { success { 'complete' }; fail { 'failed' }; flood { 'complete' }; failed-flood { 'failed' }; paused-flood { 'complete' }; timeout { 'timed-out' }; cancel { 'cancelled' }; orphan { 'complete' } }
+        $expected = switch ($mode) { 'app-alias' { 'failed' }; success { 'complete' }; fail { 'failed' }; flood { 'complete' }; failed-flood { 'failed' }; paused-flood { 'complete' }; timeout { 'timed-out' }; cancel { 'cancelled' }; orphan { 'complete' } }
         Assert-True ($result.State -eq $expected -and $result.CompletedUtc) "Expected $expected after process cleanup; got $($result.State): $($result.Message)"
         $retirement = Read-DevelopmentJson (Join-Path $directory 'scheduler-cleanup-observed.json')
         Assert-True (-not $retirement.TerminalPublished) 'Terminal receipt preceded Scheduler retirement'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $directory 'request.json'))) 'Terminal task retained its environment snapshot'
         Assert-True ($result.ExecutionStartedUtc.EndsWith('Z') -and $result.ExecutionEndedUtc.EndsWith('Z') -and
             $result.ElapsedSeconds -gt 0 -and $result.ElapsedSeconds -lt 40) "Invalid $mode execution timing"
+        if ($mode -eq 'app-alias') {
+            $output = Invoke-NativeDevelopmentCli @('logs',$id)
+            Assert-True ($result.ExitCode -eq 17 -and $target.ExitCode -eq 17 -and $output.Stdout.Trim() -ceq 'literal argument') (
+                "App execution alias did not preserve arguments or exit code. Stderr: $($output.Stderr)")
+            Write-Host 'Native PowerShell app execution alias fixture passed.'
+            continue
+        }
         if ($mode -in @('flood','failed-flood','paused-flood')) {
             if ($mode -eq 'paused-flood') { Assert-True $liveTailSeen 'Idle live stream did not publish its latest tail' }
             foreach ($stream in @($result.Streams.Stdout, $result.Streams.Stderr)) {

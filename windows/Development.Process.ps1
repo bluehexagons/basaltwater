@@ -31,7 +31,7 @@ namespace Basaltwater {
         static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returned);
         [DllImport("kernel32.dll")] static extern void DeleteProcThreadAttributeList(IntPtr list);
         [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-        static extern bool CreateProcess(string exe, StringBuilder command, IntPtr processSecurity, IntPtr threadSecurity,
+        static extern bool CreateProcess(string applicationName, StringBuilder command, IntPtr processSecurity, IntPtr threadSecurity,
             bool inherit, uint flags, IntPtr environment, string directory, ref StartupEx startup, out ProcessInfo process);
         [DllImport("kernel32.dll", SetLastError=true)] static extern uint ResumeThread(IntPtr thread);
         [DllImport("kernel32.dll", SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
@@ -116,7 +116,12 @@ namespace Basaltwater {
                 startup.Startup.Input = input; startup.Startup.Output = output; startup.Startup.Error = error;
                 // JOB_LIST assigns membership before any code can run. Suspend until
                 // our temporary job handle is closed, leaving lifetime with the guardian.
-                if (!CreateProcess(exe, command, IntPtr.Zero, IntPtr.Zero, true, 0x08080004,
+                // App execution aliases insert a second executable token if given
+                // both applicationName and argv[0]. Use the already resolved path
+                // from argv[0], except for long paths that exceed its MAX_PATH limit.
+                const int MaxPath = 260;
+                string applicationName = exe.Length >= MaxPath ? exe : null;
+                if (!CreateProcess(applicationName, command, IntPtr.Zero, IntPtr.Zero, true, 0x08080004,
                     IntPtr.Zero, directory, ref startup, out process)) throw Error();
                 CloseHandle(job); job = IntPtr.Zero;
                 long created,exitTime,kernel,user;
