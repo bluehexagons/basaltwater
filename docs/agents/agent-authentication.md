@@ -101,21 +101,23 @@ paste the one-time code back into the Claude Code prompt. Keep codes in that
 prompt and OAuth sessions on their originating host. [Claude CLI reference](https://code.claude.com/docs/en/cli-reference) · [SSH sign-in help](https://support.claude.com/en/articles/14554922-claude-code-user-faq)
 
 Run `claude auth status --text` in the target terminal to check the native
-login. Use `/status` inside `claude` to confirm the account and billing route
-before an attended turn in a synthetic repository. For a subscription-only
-test, clear API credentials and cloud or endpoint overrides from the actual
-process environment and settings, and disable plan usage credits for the
-test account. Exercise a read, one small edit, approval, cancellation, and a
-new session after setup refreshes skills and settings. Run
+login. In Claude Code 2.1.318 or later, the `Sign-in` line shows the expected
+end date when known. Run the check with the same `CLAUDE_CONFIG_DIR` as the
+intended session. Use `/status` inside `claude` to confirm the account and
+billing route before an attended turn in a synthetic repository. For a
+subscription-only test, clear API credentials and profile, federation, cloud,
+or endpoint overrides from the actual process environment and settings, and
+disable plan usage credits for the test account. Exercise a read, one small
+edit, approval, cancellation, and a new session after setup refreshes skills
+and settings. Run
 `claude auth logout` when retiring the disposable environment.
 [Claude authentication](https://code.claude.com/docs/en/authentication) · [Plan usage credits](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)
 
-Auth status inventories the standard credential file and reports the names of
-nonempty Claude credential, endpoint, config-directory, and cloud-platform
-environment overrides visible to its remote SSH process. Values are never
-reported, including OAuth access/refresh tokens and custom authentication
-headers, and Claude is never launched by the diagnostic. A valid login can
-use a different path or credential store. For T3, check the environment and
+Basaltwater auth status inventories the standard credential file and reports
+the names of nonempty Claude credential, endpoint, config-directory, profile,
+federation, and cloud-platform overrides visible to its remote SSH process.
+The diagnostic reads file metadata and reports only variable names. A valid
+login can use a different path or credential store. For T3, check the environment and
 configuration directory of the selected Claude instance. Its service
 environment, project settings, and key helpers can differ from the diagnostic
 SSH process. Keep native status output with account details private.

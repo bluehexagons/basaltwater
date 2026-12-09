@@ -7,6 +7,14 @@ skills, and inventory. The account holder signs in through Claude Code on the
 target. Native terminal and T3 provider turns still need Basaltwater
 qualification. The saved and scheduled task executor supports Codex only.
 
+The December 2026 CLI review checked Claude Code 2.1.340 on Linux x64 in a
+temporary home. The native CLI started, recognized the custom
+`CLAUDE_CONFIG_DIR` in `auth status --json`, and exposed `update` for native
+installs. The installer and updater continue to use Anthropic's native
+entrypoints. If 2.1.339 or later fails at startup on a Linux host with custom
+resource limits, check the stack limit, heap limit, and overcommit setting
+against the release notes. [Claude Code 2.1.340](https://github.com/anthropics/claude-code/releases/tag/v2.1.340) · [Claude Code 2.1.339](https://github.com/anthropics/claude-code/releases/tag/v2.1.339)
+
 ## Experimental task gate
 
 `--experimental-claude-tasks` records an explicit setup opt-in for restricted

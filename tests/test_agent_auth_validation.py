@@ -24,6 +24,11 @@ class AgentAuthValidationTests(unittest.TestCase):
             {"ANTHROPIC_API_KEY": "private-fixture", "CLAUDE_CONFIG_DIR": "/private/fixture"},
             {"CLAUDE_CODE_OAUTH_TOKEN": "private-fixture", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN": "private-fixture",
              "CLAUDE_CODE_OAUTH_SCOPES": "private-fixture", "ANTHROPIC_CUSTOM_HEADERS": "private-fixture"},
+            {"ANTHROPIC_PROFILE": "private-fixture", "ANTHROPIC_FEDERATION_RULE_ID": "private-fixture",
+             "ANTHROPIC_ORGANIZATION_ID": "private-fixture", "ANTHROPIC_IDENTITY_TOKEN_FILE": "/private/fixture"},
+            {"CLAUDE_CODE_USE_ANTHROPIC_AWS": "1", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD": "1",
+             "CLAUDE_CODE_USE_MANTLE": "1", "ANTHROPIC_AWS_API_KEY": "private-fixture",
+             "ANTHROPIC_FOUNDRY_AUTH_TOKEN": "private-fixture", "ANTHROPIC_GOOGLE_CLOUD_BASE_URL": "private-fixture"},
             {"CLAUDE_CODE_OAUTH_TOKEN": "", "UNRELATED_SECRET": "private-fixture"},
         ):
             with self.subTest(overrides=bool(overrides)), tempfile.TemporaryDirectory() as home:
