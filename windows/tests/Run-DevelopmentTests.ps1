@@ -268,6 +268,12 @@ try {
     $process | Add-Member ScriptMethod WaitForExit { param($Timeout); $script:events += 'blocked settled'; return $true }
     Stop-DevelopmentProcess $null $process $true @()
     Assert-True ($script:events[-1] -eq 'blocked settled') 'Containment failure returned before child exit'
+    $script:events = @()
+    $process | Add-Member ScriptMethod Kill { throw [ComponentModel.Win32Exception]::new(5) } -Force
+    Stop-DevelopmentProcess $null $process $true @()
+    Assert-True ($script:events[-1] -eq 'blocked settled') 'Concurrent exit was not confirmed after Kill was rejected'
+    $process | Add-Member ScriptMethod WaitForExit { param($Timeout); return $false } -Force
+    Assert-Throws { Stop-DevelopmentProcess $null $process $true @() } 'Access is denied'
     . (Join-Path $PSScriptRoot '..\Development.Process.ps1')
     Import-DevelopmentProcessType
     $payload = ('H' * 512) + ('discarded' * 2048) + ('T' * 508) + 'END!'

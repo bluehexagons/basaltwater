@@ -40,11 +40,17 @@ function Read-DevelopmentJson([string]$Path) {
         return Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json @options
     } finally { Exit-DevelopmentStateLock $lease }
 }
-function Stop-DevelopmentProcess($Job, $Process, [bool]$Started, [object[]]$Copies) {
+function Stop-DevelopmentProcess($Job, $Process, [bool]$Started, [object[]]$Copies,
+        [string]$ProcessTimeoutMessage = 'Gated child did not settle.') {
     if ($Job) { $Job.TerminateAndWait(10000) }
     elseif ($Started) {
-        if (-not $Process.HasExited) { $Process.Kill() }
-        if (-not $Process.WaitForExit(10000)) { throw 'Gated child did not settle.' }
+        try {
+            if (-not $Process.HasExited) { $Process.Kill() }
+        } catch {
+            # Windows can reject Kill when the process exits after HasExited.
+            if (-not $Process.WaitForExit(10000)) { throw }
+        }
+        if (-not $Process.WaitForExit(10000)) { throw $ProcessTimeoutMessage }
     }
     $streamIndex = 0
     foreach ($copy in $Copies) {
@@ -376,11 +382,8 @@ function Invoke-DevelopmentGit([string]$Git, [string]$Project, [string]$Argument
         if (-not $process.WaitForExit(1000) -or -not $errors.Wait(1000)) { throw 'Git metadata output did not settle' }
         return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = [string]::new($buffer, 0, $count).Trim(); HasOutput = ($count -gt 0) }
     } finally {
-        if (-not $process.HasExited) {
-            $process.Kill()
-            if (-not $process.WaitForExit(10000)) { throw 'Git metadata process cleanup could not be confirmed' }
-        }
-        $process.Dispose()
+        try { Stop-DevelopmentProcess $null $process $true @() 'Git metadata process cleanup could not be confirmed' }
+        finally { $process.Dispose() }
     }
 }
 function Get-DevelopmentCheckout([string]$Project, [string]$Git) {
