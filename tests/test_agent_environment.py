@@ -39,7 +39,7 @@ class TestAgentEnvironment(unittest.TestCase):
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
             patch.object(agent_workspace, "_effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "dev", "head": "a" * 40, "dirty": False}),
-            patch.object(agent_environment.shutil, "which", return_value=None),
+            patch.object(agent_environment.shutil, "which", side_effect=lambda name: "/bin/agy" if name == "agy" else None),
             patch.object(agent_environment.subprocess, "run") as execute,
         ):
             result = agent_environment.inspect_environment(self.directory)
@@ -47,6 +47,7 @@ class TestAgentEnvironment(unittest.TestCase):
         self.assertEqual(result["undeclared_branches"], ["dev", "staging"])
         self.assertEqual(result["deployments"], {})
         self.assertIsNone(result["tools"]["yarn"])
+        self.assertEqual(result["tools"]["agy"], "/bin/agy")
         self.assertEqual(result["desktop_applications"], {})
         self.assertEqual(result["desktop_skills"], [])
         self.assertEqual(result["publishing"]["tools"], {"butler": None, "steamcmd": None})

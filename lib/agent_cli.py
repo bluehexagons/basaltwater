@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
+from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigravity_version
 from lib.atomic_io import parse_json, write_json_atomic
 from lib.browser_registration import browser_registrations
 from lib.agent_containers import inspect_container_storage
@@ -549,18 +550,21 @@ def _tool_path(tool: str, home: str) -> Optional[str]:
 def _tool_version(tool: str, path: str) -> Optional[str]:
     environment = None
     if tool == "antigravity":
-        environment = {**os.environ, "AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+        environment = {**os.environ, DISABLE_AUTO_UPDATE: "true"}
     try:
         result = subprocess.run(
             [path, "--version"],
             check=False,
             capture_output=True,
             text=True,
+            errors="replace" if tool == "antigravity" else None,
             timeout=10,
             env=environment,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
+    if tool == "antigravity":
+        return parse_antigravity_version(result.stdout, result.stderr) if result.returncode == 0 else None
     output = (result.stdout or result.stderr).strip()
     return output.splitlines()[0] if result.returncode == 0 and output else None
 

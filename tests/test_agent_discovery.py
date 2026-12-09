@@ -14,7 +14,7 @@ from lib.agent_discovery import inspect_context
 
 class AgentDiscoveryTests(unittest.TestCase):
     def inspect(self, *, distro="cachyos", release="linux", system="Linux"):
-        installed = {"codex", "t3code", "vim", "rg", "blender", "shotcut", "lmms", "obs", "musescore4"}
+        installed = {"codex", "agy", "t3code", "vim", "rg", "blender", "shotcut", "lmms", "obs", "musescore4"}
         catalog = {"catalogs": [{"skills": [
             {"name": "basaltwater-subagents", "path": "/skills/subagents/SKILL.md", "status": "current"},
             {"name": "broken", "path": "/skills/broken/SKILL.md", "status": "unsafe"},
@@ -39,7 +39,7 @@ class AgentDiscoveryTests(unittest.TestCase):
     def test_presence_never_promotes_readiness_and_bad_guidance_is_omitted(self):
         result = self.inspect()
         self.assertEqual(result["readiness"], "unverified")
-        self.assertEqual(result["tools_on_path"]["agents"], ["codex", "t3code"])
+        self.assertEqual(result["tools_on_path"]["agents"], ["codex", "agy", "t3code"])
         self.assertEqual(result["tools_on_path"]["development"], ["vim", "rg"])
         self.assertEqual(result["tools_on_path"]["assets"], ["blender", "shotcut", "lmms", "obs", "musescore4"])
         self.assertEqual(result["tools_on_path"]["containers"], [])

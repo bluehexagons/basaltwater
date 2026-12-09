@@ -35,8 +35,8 @@ also count as work.
 An open Codex Cloud terminal alone is idle for this check. A running local
 `codex exec --cloud` process counts as work while it stays attached.
 [Codex CLI 0.175.0](https://github.com/openai/codex/releases/tag/rust-v0.175.0)
-Standalone interactive Claude and OpenCode sessions need an explicit hold when
-their work must cross the restart window.
+Standalone interactive Claude, OpenCode, and Antigravity sessions need an
+explicit hold when their work must cross the restart window.
 For T3 Workflows, this activity check covers executing provider turns and
 code steps recorded by the current server with a registered workflow runner.
 A code step can still be active while a sibling waits. T3 persists completed

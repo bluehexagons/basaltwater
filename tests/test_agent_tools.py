@@ -212,6 +212,37 @@ class TestOfficialAgentInstallers(unittest.TestCase):
         ] * 2)
         self.assertIn(f'{binary} (1.5.27)', output.getvalue())
 
+    def test_antigravity_reuses_custom_path_with_login_banner_and_shell_function(self):
+        with tempfile.TemporaryDirectory() as home:
+            bin_dir = os.path.join(home, 'vendor tools')
+            os.mkdir(bin_dir)
+            binary = os.path.join(bin_dir, 'agy')
+            with open(binary, 'w', encoding='utf-8') as executable:
+                executable.write(
+                    '#!/bin/sh\n[ "$1" = --version ] && '
+                    '[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 2\n'
+                    'echo "Antigravity CLI 1.5.27" >&2\n'
+                )
+            os.chmod(binary, 0o755)
+
+            def login_user(username, user_home, command, **kwargs):
+                return subprocess.run(
+                    ['/bin/bash', '-c', 'echo "Welcome"; agy() { return 99; }; ' + command],
+                    env={'HOME': user_home, 'PATH': bin_dir + ':/usr/bin:/bin'},
+                    text=True, **kwargs,
+                )
+
+            with (
+                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps._run_as_login_user', side_effect=login_user),
+                patch('common.agent_steps.run') as root_command,
+                redirect_stdout(io.StringIO()) as output,
+            ):
+                install_antigravity(self.config)
+
+            root_command.assert_not_called()
+            self.assertIn(f'{binary} (1.5.27)', output.getvalue())
+
     def test_antigravity_preserves_existing_unusable_entry(self):
         with tempfile.TemporaryDirectory() as home:
             bin_dir = os.path.join(home, '.local', 'bin')
@@ -932,9 +963,13 @@ class TestAgentDoctor(unittest.TestCase):
             bin_dir = os.path.join(home, '.local', 'bin')
             os.makedirs(bin_dir)
             binary = os.path.join(bin_dir, 'agy')
-            for working in (True, False):
-                with self.subTest(working=working):
-                    body = 'echo "1.5.27"' if working else 'exit 1'
+            for body, version in (
+                ('echo "1.5.27"', '1.5.27'),
+                ('echo "Warning"; echo "Antigravity CLI v1.5.27-beta.1+build" >&2', '1.5.27-beta.1+build'),
+                ('echo "Unexpected message"', None),
+                ('echo "1.5.27"; exit 1', None),
+            ):
+                with self.subTest(body=body):
                     with open(binary, 'w', encoding='utf-8') as file_obj:
                         file_obj.write(
                             '#!/bin/sh\n[ "$1" = --version ] && '
@@ -943,11 +978,11 @@ class TestAgentDoctor(unittest.TestCase):
                         )
                     os.chmod(binary, 0o755)
                     with patch.dict(os.environ, {'HOME': home}), redirect_stdout(io.StringIO()) as output:
-                        self.assertEqual(run_agent_command(args), 0 if working else 1)
+                        self.assertEqual(run_agent_command(args), 0 if version else 1)
                     result = json.loads(output.getvalue())['tools'][0]
                     self.assertEqual(result['path'], binary)
                     self.assertIsNone(result['credential'])
-                    self.assertEqual(result['version'], '1.5.27' if working else None)
+                    self.assertEqual(result['version'], version)
 
     def test_parser_accepts_remote_doctor_target(self):
         parser = argparse.ArgumentParser()

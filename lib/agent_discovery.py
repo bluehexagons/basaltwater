@@ -17,7 +17,7 @@ from lib.tool_results import exception_issue, exit_status, failure, success, wri
 
 GUIDE = "https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-environment.md"
 TOOL_GROUPS = {
-    "agents": ("codex", "claude", "opencode", "gh", "t3code", "t3"),
+    "agents": ("codex", "claude", "opencode", "agy", "gh", "t3code", "t3"),
     "development": ("git", *TERMINAL_EDITING_TOOLS, "node", "npm", "pnpm", "python3", "uv", "go",
                     "gcc", "clang", "godot", "dotnet"),
     "containers": ("podman", "docker"),

@@ -25,6 +25,7 @@ from lib.agent_skill_bundles import (
     remove_skill_bundle,
     skill_catalogs,
 )
+from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigravity_version
 from lib.config import SetupConfig
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.orchestrator_bootstrap import LAUNCHER_NAME
@@ -492,16 +493,17 @@ def _tool_path(
     result = _run_as_login_user(
         config.username,
         user_home,
-        f'export PATH="{path_prefix}:$PATH" && command -v {shlex.quote(command)}',
+        f'export PATH="{path_prefix}:$PATH" && type -P -- {shlex.quote(command)}',
         check=False,
         capture_output=True,
     )
     if result.returncode != 0:
         return None
-    lines = (result.stdout or "").strip().splitlines()
-    if len(lines) != 1 or not os.path.isabs(lines[0]):
+    # Login startup files can print a banner before the executable path.
+    path = (result.stdout or "").rstrip("\n").rpartition("\n")[2]
+    if not os.path.isabs(path):
         return None
-    return lines[0]
+    return path
 
 
 def _tool_available(config: SetupConfig, command: str, extra_path: str = "") -> bool:
@@ -735,13 +737,13 @@ def install_antigravity(config: SetupConfig) -> None:
 
     result = _run_as_login_user(
         config.username, user_home,
-        f"AGY_CLI_DISABLE_AUTO_UPDATE=true {shlex.join([path, '--version'])}",
+        f"{DISABLE_AUTO_UPDATE}=true {shlex.join([path, '--version'])}",
         check=False, capture_output=True, timeout=15,
     )
-    version = (result.stdout or result.stderr or "").strip()
-    if result.returncode != 0 or not version:
+    version = parse_antigravity_version(result.stdout, result.stderr)
+    if result.returncode != 0 or version is None:
         raise RuntimeError(f"Antigravity CLI version check failed for {path}; inspect the executable")
-    print(f"  Antigravity CLI available at {path} ({version.splitlines()[0]})")
+    print(f"  Antigravity CLI available at {path} ({version})")
     print("  For terminal sign-in, run agy acp --login as the target user.")
 
 

@@ -162,8 +162,15 @@ browser, and paste Google's one-time code into the same terminal. Run `agy`
 to start a session. If the command is missing in an already open shell, start
 a fresh login shell or use the path reported by doctor. Doctor checks the
 binary and version. Use the native UI to verify sign-in and inspect `/usage`.
-For keyring errors, check D-Bus and the keyring in the actual SSH session.
+For secure credential storage over SSH, Google requires an active user D-Bus
+session and an accessible, unlocked Linux keyring.
 [Google terminal sign-in](https://antigravity.google/docs/ide/extensions/acp/#flags) · [CLI troubleshooting](https://antigravity.google/docs/cli/troubleshooting/#authorize-keyring-permissions)
+
+For standalone work that must survive automatic restart windows, set a
+[maintenance hold](../operations/maintenance-holds.md#agent-maintenance-holds)
+before starting the session. `basaltw agent context` and `basaltw agent manifest`
+include `agy` when it is on PATH. If you installed it in a custom directory,
+run `agy --version` from your login shell.
 
 Antigravity manages its terminal credentials and native updates. If you only
 need Antigravity for T3 threads, use the [T3 provider setup](t3-providers.md#provider-sign-in)

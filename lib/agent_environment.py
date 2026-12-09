@@ -138,7 +138,7 @@ DESKTOP_APPLICATIONS = {
     },
 }
 TOOLS = (
-    "git", "gh", "codex", "claude", "opencode", "node", "npm", "yarn",
+    "git", "gh", "codex", "claude", "opencode", "agy", "node", "npm", "yarn",
     "pnpm", "corepack", "python3", "uv", "go", "gcc", "g++", "make",
     "cmake", "godot", "godot-mono", "dotnet", "glxinfo", "apitrace", "ffmpeg", "ffprobe",
     *NATIVE_COMMANDS, "clang", "llvm-symbolizer",
