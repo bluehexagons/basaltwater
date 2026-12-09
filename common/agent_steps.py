@@ -496,12 +496,12 @@ def _tool_path(
         f'export PATH="{path_prefix}:$PATH" && type -P -- {shlex.quote(command)}',
         check=False,
         capture_output=True,
+        command_stdout_only=True,
     )
     if result.returncode != 0:
         return None
-    # Login startup files can print a banner before the executable path.
-    path = (result.stdout or "").rstrip("\n").rpartition("\n")[2]
-    if not os.path.isabs(path):
+    path = (result.stdout or "").removesuffix("\n")
+    if "\n" in path or not os.path.isabs(path):
         return None
     return path
 
@@ -739,6 +739,7 @@ def install_antigravity(config: SetupConfig) -> None:
         config.username, user_home,
         f"{DISABLE_AUTO_UPDATE}=true {shlex.join([path, '--version'])}",
         check=False, capture_output=True, timeout=15,
+        command_stdout_only=True,
     )
     version = parse_antigravity_version(result.stdout, result.stderr)
     if result.returncode != 0 or version is None:

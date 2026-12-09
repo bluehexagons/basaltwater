@@ -225,9 +225,10 @@ class TestOfficialAgentInstallers(unittest.TestCase):
                 )
             os.chmod(binary, 0o755)
 
-            def login_user(username, user_home, command, **kwargs):
+            def login_user(username, user_home, command, *, command_stdout_only=False, **kwargs):
+                banner = 'echo "Welcome" >&2' if command_stdout_only else 'echo "Welcome"'
                 return subprocess.run(
-                    ['/bin/bash', '-c', 'echo "Welcome"; agy() { return 99; }; ' + command],
+                    ['/bin/bash', '-c', f'{banner}; agy() {{ return 99; }}; ' + command],
                     env={'HOME': user_home, 'PATH': bin_dir + ':/usr/bin:/bin'},
                     text=True, **kwargs,
                 )

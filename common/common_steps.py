@@ -826,6 +826,7 @@ def _run_as_login_user(
     check: bool = True,
     capture_output: bool = False,
     timeout: Optional[float] = DEFAULT_COMMAND_TIMEOUT_SECONDS,
+    command_stdout_only: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run a shell command in the target user's home and systemd session."""
     if not validate_username(username):
@@ -849,11 +850,17 @@ def _run_as_login_user(
         'DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" && '
         f"cd {safe_home} && {command}"
     )
+    shell_command = shlex.join(("bash", "-lc", shell_script))
+    if command_stdout_only:
+        # Send login startup output to stderr and give the command the original stdout.
+        shell_command = shlex.join((
+            "bash", "-c", 'exec 3>&1 >&2; exec bash -lc "$1"',
+            "bash", f"{{\n{shell_script}\n}} >&3 3>&-",
+        ))
     return run(
         f"runuser -u {safe_username} -- env {shlex.join(USER_SHELL_ENV_OPTIONS)} "
         f"HOME={safe_home} USER={safe_username} LOGNAME={safe_username} "
-        f"PATH={safe_path} "
-        f"bash -lc {shlex.quote(shell_script)}",
+        f"PATH={safe_path} {shell_command}",
         check=check,
         capture_output=capture_output,
         timeout=timeout,
@@ -1085,6 +1092,7 @@ def _node_baseline_is_usable(
         f"python3 -c {pnpm_probe} >/dev/null 2>&1",
         check=False,
         capture_output=True,
+        command_stdout_only=True,
     )
     return result.returncode == 0 and is_supported_node((result.stdout or "").strip())
 

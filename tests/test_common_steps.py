@@ -522,6 +522,37 @@ class TestUserCommandEnvironment(unittest.TestCase):
         self.assertIn("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", command)
         self.assertNotIn("/home/developer", command)
 
+    def test_machine_output_excludes_login_banner_and_preserves_exit_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            startup = home / "startup.sh"
+            startup.write_text("printf 'Welcome'; trap 'echo Goodbye' EXIT\n", encoding="utf-8")
+            launcher = home / "bash"
+            launcher.write_text(
+                '#!/bin/sh\nBASH_ENV="$TEST_LOGIN_STARTUP" exec /bin/bash "$@"\n',
+                encoding="utf-8",
+            )
+            launcher.chmod(0o755)
+
+            def run_shell(command, **kwargs):
+                shell = shlex.split(command)[-5:]
+                return subprocess.run(
+                    ["/bin/bash", *shell[1:]],
+                    env={"HOME": directory, "PATH": f"{directory}:/usr/bin:/bin",
+                         "TEST_LOGIN_STARTUP": str(startup)},
+                    text=True, **kwargs,
+                )
+
+            with patch("common.common_steps.run", side_effect=run_shell):
+                result = _run_as_login_user(
+                    "agent", directory, "echo v26.15.0 && (exit 7)",
+                    check=False, capture_output=True, command_stdout_only=True,
+                )
+
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(result.stdout, "v26.15.0\n")
+        self.assertEqual(result.stderr, "WelcomeGoodbye\n")
+
 
 class TestUserSSHKeys(unittest.TestCase):
     @patch("common.common_steps.run")

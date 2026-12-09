@@ -162,8 +162,8 @@ browser, and paste Google's one-time code into the same terminal. Run `agy`
 to start a session. If the command is missing in an already open shell, start
 a fresh login shell or use the path reported by doctor. Doctor checks the
 binary and version. Use the native UI to verify sign-in and inspect `/usage`.
-For secure credential storage over SSH, Google requires an active user D-Bus
-session and an accessible, unlocked Linux keyring.
+If Antigravity reports a Linux keyring error, check that D-Bus is active and the
+keyring is accessible and unlocked in the session where you run `agy`.
 [Google terminal sign-in](https://antigravity.google/docs/ide/extensions/acp/#flags) · [CLI troubleshooting](https://antigravity.google/docs/cli/troubleshooting/#authorize-keyring-permissions)
 
 For standalone work that must survive automatic restart windows, set a
