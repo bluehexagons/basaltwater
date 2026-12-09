@@ -32,7 +32,8 @@ namespace Basaltwater {
 function Invoke-NativeHealthProbe {
     param([string]$Command,
           [ValidateSet('--version', '-version', 'version', 'i', '--headless --version')][string]$Arguments = '--version',
-          [ValidateRange(1, 300)][int]$TimeoutSeconds = 30)
+          [ValidateRange(1, 300)][int]$TimeoutSeconds = 30,
+          [switch]$RequireOutput)
     if (-not $Command) {
         return [pscustomobject]@{ State = 'missing'; Command = $null; Detail = 'Not found; open a fresh terminal or reconcile setup.' }
     }
@@ -86,8 +87,12 @@ function Invoke-NativeHealthProbe {
                 $result.Detail = "Version probe exited with code $($process.ExitCode)."
             } else {
                 $version = $output.GetAwaiter().GetResult()
-                if (-not $version) { $version = 'Version probe exited successfully.' }
-                $result.State = 'ok'; $result.Detail = $version
+                if ($RequireOutput -and -not $version) {
+                    $result.Detail = 'Version probe produced no output.'
+                } else {
+                    $result.State = 'ok'
+                    $result.Detail = if ($version) { $version } else { 'Version probe exited successfully.' }
+                }
             }
         }
     } catch { $result.State = 'failed' }
@@ -140,7 +145,7 @@ function Get-NativeWorkstationHealth {
     $checks.Add([pscustomobject]@{ Name = 'setup'; State = $(if ($complete) { 'ok' } else { 'failed' });
         Command = $null; Detail = "Saved setup phase: $($Saved.Phase)." })
     $selected = { param($Name) return $Saved.PSObject.Properties[$Name] -and [bool]$Saved.$Name }
-    $tools = @('git', 'git-bash', 'gh', 'pwsh')
+    $tools = @('winget', 'git', 'git-bash', 'gh', 'pwsh')
     if ($Saved.PSObject.Properties['AgentTool']) {
         foreach ($tool in $Saved.AgentTool) {
             if ($tool -notin @('gh', 'codex', 'claude', 'opencode')) { throw 'Unsupported provider in saved Windows setup' }
@@ -177,7 +182,7 @@ function Get-NativeWorkstationHealth {
         }
     }
     foreach ($name in $tools | Select-Object -Unique) {
-        $command = Get-NativeCommand $name
+        $command = Get-NativeCommand $(if ($name -eq 'winget') { 'winget.exe' } else { $name })
         if ($name -eq 'git-bash') { $command = Get-NativeGitBash }
         if ($name -eq 'pwsh') { $command = Get-NativePowerShell7 }
         if ($name -eq 'godot' -and (-not $command -or
@@ -187,7 +192,10 @@ function Get-NativeWorkstationHealth {
             $command = Get-NativeGameCommand $name @(Get-NativeGameDirectories $name)
         }
         $arguments = switch ($name) { 'go' { 'version' }; '7z' { 'i' }; 'godot' { '--headless --version' }; default { '--version' } }
-        $check = Invoke-NativeHealthProbe $command -Arguments $arguments -TimeoutSeconds $TimeoutSeconds
+        $check = Invoke-NativeHealthProbe $command -Arguments $arguments -TimeoutSeconds $TimeoutSeconds -RequireOutput:($name -eq 'winget')
+        if ($name -eq 'winget' -and $check.State -ne 'ok') {
+            $check.Detail += ' Check the App Installer execution alias and run winget --version in a fresh terminal before refreshing.'
+        }
         if ($name -eq 'python' -and $command -like '*\Microsoft\WindowsApps\*' -and $check.State -ne 'ok') {
             $check.Detail += ' Microsoft Store alias did not provide a usable Python; use the project uv environment or adjust App execution aliases.'
         }

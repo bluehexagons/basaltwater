@@ -14,6 +14,7 @@ Select the local Windows connection and open a native repository, for example
 ```powershell
 basaltw --version
 basaltw info --json
+winget --version
 git --version
 gh --version
 gh auth status
@@ -37,9 +38,9 @@ be available in a fresh terminal. Setup does not collect or copy credentials.
 
 `info` describes saved selections and the last installer phase; `complete`
 does not establish current tool health. `doctor` checks that phase and runs
-version probes for Git, GitHub CLI, Codex, and saved optional providers/runtimes,
-including dependencies selected by providers and the game bundle. It checks
-Node/npm for Codex and OpenCode even without explicit `-Node`, identifies a
+version probes for WinGet, Git, GitHub CLI, Codex, and saved optional providers
+and runtimes, including dependencies selected by providers and the game bundle.
+It checks Node/npm for Codex and OpenCode even without explicit `-Node`, identifies a
 failing Microsoft Store Python alias, resolves managed Godot to its actual
 executable, and validates configured storage paths,
 required directories and the six persisted cache/runtime variables. Storage

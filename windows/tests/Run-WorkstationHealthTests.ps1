@@ -26,6 +26,7 @@ public class HealthProbeFixture {
     public static int Main(string[] args) {
         string mode = Environment.GetEnvironmentVariable("BASALTWATER_HEALTH_FIXTURE_MODE");
         if (mode == "fail") { Console.Error.WriteLine("private vendor diagnostic"); return 23; }
+        if (mode == "blank") return 0;
         if (mode == "flood") {
             string chunk = new string('x', 8192);
             for (int i = 0; i < 2048; i++) { Console.Out.Write(chunk); Console.Error.Write(chunk); }
@@ -56,6 +57,9 @@ public class HealthProbeFixture {
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = ''
     $result = Invoke-NativeHealthProbe $fixture -Arguments '--headless --version'
     Assert-True ($result.State -eq 'ok' -and $result.Detail -eq '--headless --version') 'Version arguments changed across the native boundary'
+    $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'blank'
+    $result = Invoke-NativeHealthProbe $fixture -RequireOutput
+    Assert-True ($result.State -eq 'failed' -and $result.Detail -match 'no output') 'Required version output was treated as optional'
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'fail'
     $result = Invoke-NativeHealthProbe $fixture
     Assert-True ($result.State -eq 'failed' -and $result.Detail -match '23' -and
@@ -99,6 +103,11 @@ public class HealthGuiFixture {
         function Add-NativeUserPath { throw 'Doctor tried to change PATH' }
         function Set-NativeGodotExecutable { throw 'Doctor tried to persist Godot discovery' }
         function Get-NativeCommand($Name) {
+            if ($Name -eq 'winget.exe') {
+                if ($script:MissingWinget) { return $null }
+                return 'C:\fixture\winget.exe'
+            }
+            if ($Name -eq 'winget') { throw 'Doctor must resolve the WinGet executable used by setup' }
             if ($Name -eq 'npm' -and $script:MissingNpm) { return $null }
             if ($Name -eq 'go' -and $script:MissingGo) { return $null }
             if ($Name -eq 'python' -and $script:StorePython) { return 'C:\Users\fixture\AppData\Local\Microsoft\WindowsApps\python.exe' }
@@ -138,9 +147,10 @@ public class HealthGuiFixture {
         function Assert-NativeDevelopmentStorage($StorageRoot) {
             if ($script:BadStorage) { throw 'unavailable volume' }
         }
-        function Invoke-NativeHealthProbe($Command, $Arguments, $TimeoutSeconds) {
-            $script:Probes += [pscustomobject]@{ Command = $Command; Arguments = $Arguments }
+        function Invoke-NativeHealthProbe($Command, $Arguments, $TimeoutSeconds, [switch]$RequireOutput) {
+            $script:Probes += [pscustomobject]@{ Command = $Command; Arguments = $Arguments; RequireOutput = [bool]$RequireOutput }
             $state = if (-not $Command) { 'missing' } elseif (($Command -like '*codex*' -and $script:BrokenCodex) -or
+                ($Command -like '*\winget.exe' -and $script:BrokenWinget) -or
                 ($Command -like '*WindowsApps*' -and $script:BrokenPython)) { 'failed' } else { 'ok' }
             return [pscustomobject]@{ State = $state; Command = $Command; Detail = 'fixture version' }
         }
@@ -150,6 +160,7 @@ public class HealthGuiFixture {
         $script:Probes = @(); $script:MissingGo = $false; $script:StorePython = $false; $script:MissingNpm = $false
         $script:BadStorage = $false; $script:BrokenCodex = $false
         $script:BrokenPython = $false; $script:BadLogin = $false; $script:BadSunshine = $false
+        $script:MissingWinget = $false; $script:BrokenWinget = $false
         $script:MissingPowerShell = $false; $script:LockedDesktop = $false; $script:MissingGitBash = $false
         $script:DesktopFailure=$null;$script:ReadinessObject=$false
         $script:MissingT3=$false;$script:T3MetadataFailure=$false;$script:T3MetadataAbsent=$false
@@ -227,7 +238,17 @@ public class HealthGuiFixture {
         $minimal = [pscustomobject]@{ Profile = 'agent_windows'; Revision = 'b' * 40; Phase = 'complete' }
         $script:Probes = @(); $script:BrokenCodex = $false
         Assert-True (Get-NativeWorkstationHealth $minimal).Healthy 'Legacy state without optional selections failed'
-        Assert-True ($script:Probes.Count -eq 4) 'Unselected providers or runtimes were required'
+        Assert-True ($script:Probes.Count -eq 5) 'Unselected providers or runtimes were required'
+        Assert-True (@($script:Probes | Where-Object { $_.Command -eq 'C:\fixture\winget.exe' -and $_.Arguments -eq '--version' -and $_.RequireOutput }).Count -eq 1) 'Doctor omitted the WinGet version probe or accepted blank output'
+        $script:MissingWinget = $true
+        $report = Get-NativeWorkstationHealth $minimal
+        $winget = $report.Checks | Where-Object Name -eq 'winget'
+        Assert-True (-not $report.Healthy -and $winget.State -eq 'missing' -and $winget.Detail -match 'App Installer') 'Doctor did not explain missing WinGet'
+        $script:MissingWinget = $false; $script:BrokenWinget = $true
+        $report = Get-NativeWorkstationHealth $minimal
+        $winget = $report.Checks | Where-Object Name -eq 'winget'
+        Assert-True (-not $report.Healthy -and $winget.State -eq 'failed' -and $winget.Detail -match 'winget --version') 'Doctor did not explain a broken WinGet executable'
+        $script:BrokenWinget = $false
         $minimal | Add-Member NoteProperty Node $false
         $minimal | Add-Member NoteProperty AgentTool @('claude')
         $script:Probes = @()
