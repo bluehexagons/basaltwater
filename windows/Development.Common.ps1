@@ -89,9 +89,16 @@ function Get-DevelopmentRecord([string]$Id, [int]$TimeoutMilliseconds = 5000) {
         return $record
     } finally { Exit-DevelopmentStateLock $lease }
 }
-function Resolve-DevelopmentProject([string]$Project) {
-    if (-not $Project -or -not (Test-Path -LiteralPath $Project -PathType Container)) { throw 'Supply --project PATH naming an existing local project directory.' }
-    $resolved = (Resolve-Path -LiteralPath $Project).ProviderPath
+function Resolve-DevelopmentProject([string]$Project, [switch]$AllowMissing) {
+    if ($Project -and (Test-Path -LiteralPath $Project -PathType Container)) {
+        $resolved = (Resolve-Path -LiteralPath $Project).ProviderPath
+    } elseif ($AllowMissing -and $Project -match '\A[A-Za-z]:[\\/]' -and -not (Test-Path -LiteralPath $Project)) {
+        $resolved = [IO.Path]::GetFullPath($Project)
+    } else {
+        $description = if ($AllowMissing) { 'an existing local directory or the original absolute path of a missing project' }
+            else { 'an existing local project directory' }
+        throw "Supply --project PATH naming $description."
+    }
     if ($resolved.StartsWith('\\')) { throw 'Use a local Windows project path, not a network share.' }
     Assert-DevelopmentPath $resolved
     return $resolved
@@ -119,7 +126,7 @@ function Get-DevelopmentInventory([string[]]$Arguments) {
         $value = $Arguments[$index]
         switch ($option) {
             '--project' {
-                try { $filters.project = Resolve-DevelopmentProject $value }
+                try { $filters.project = Resolve-DevelopmentProject $value -AllowMissing }
                 catch { throw [ArgumentException]::new($_.Exception.Message, $_.Exception) }
             }
             '--since' { $since = ConvertTo-DevelopmentCreationTime $value; $filters.since = $since.ToString('o') }
@@ -152,7 +159,7 @@ function Get-DevelopmentInventory([string[]]$Arguments) {
                 throw 'Incomplete development receipt.'
             }
         } catch { $result.records_skipped++; continue }
-        if (($filters.project -and $filters.project -ne $project) -or
+        if (($filters.project -and $filters.project.TrimEnd('\') -ne $project.TrimEnd('\')) -or
             ($null -ne $since -and $created -lt $since) -or ($null -ne $until -and $created -gt $until)) { continue }
         [pscustomobject]@{ task = $entry.Name; state = $state; project = $project;
             created_at = $created.ToString('o'); directory = $entry.FullName }
@@ -278,6 +285,7 @@ Commands emit a JSON result by default and accept --json. Submit, status,
 logs, ready and wait return job.id. List returns tasks[].job.id, using saved
 state from up to 500 entries and showing up to 50 matches. Use status for a
 current observation. Creation times require a time zone.
+For a removed project, use its original absolute local path with list --project.
 Exit: 0 for completed success, 1 for task failure or attention required,
 124 for caller wait timeout. Wait timeout/Ctrl+C does not cancel the task.
 Task timeout remains distinct in Receipt.State. Use logs separately for output.

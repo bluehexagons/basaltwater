@@ -241,6 +241,16 @@ function Invoke-NativeDevelopmentCli($Arguments) {
             $listing.tasks[0].job.state -eq 'succeeded' -and $response -notmatch 'do-not-return') 'Inventory lost a bounded match, its handle, or coverage information'
         $response = & $launcher desktop develop status $listing.tasks[0].job.id --json | Out-String
         Assert-True ($LASTEXITCODE -eq 0 -and ($response | ConvertFrom-Json).job.id -eq $listing.tasks[0].job.id) 'Inventory handle could not be used with status'
+        Remove-Item -LiteralPath $project
+        $response = & $launcher desktop develop list --project ($project + '/') --json | Out-String
+        $historical = $response | ConvertFrom-Json
+        Assert-True ($LASTEXITCODE -eq 0 -and $historical.ok -and
+            ($historical.tasks.job.id -join ',') -eq ($listing.tasks.job.id -join ',')) 'Removed project path lost its historical job handles'
+        $response = & $launcher desktop develop doctor --project $project --json | Out-String
+        Assert-True ($LASTEXITCODE -eq 2 -and ($response | ConvertFrom-Json).issue -eq 'invalid_input') 'Project doctor accepted a removed project'
+        [IO.File]::WriteAllText($project, 'file fixture')
+        $response = & $launcher desktop develop list --project $project --json | Out-String
+        Assert-True ($LASTEXITCODE -eq 2 -and ($response | ConvertFrom-Json).issue -eq 'invalid_input') 'Project filter accepted an existing file'
         $response = & $launcher desktop develop list --since '2026-01-01T12:00:00' --json | Out-String
         Assert-True ($LASTEXITCODE -eq 2 -and ($response | ConvertFrom-Json).issue -eq 'invalid_input') 'Inventory accepted a timestamp without a time zone'
     } finally {
