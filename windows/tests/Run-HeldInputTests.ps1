@@ -46,6 +46,12 @@ try {
     Assert-Held ($repeatStop.Invoke($null,@((2*$frequency),$frequency,(2*$frequency),$frequency)) -eq 'expired') 'A repeat could send after lease expiry'
     Assert-Held ($repeatStop.Invoke($null,@([long]($frequency+$frequency/5),$frequency,(3*$frequency),$frequency)) -eq 'schedule-late') 'A repeat could send after a slow guard'
     Assert-Held ($repeatStop.Invoke($null,@([long]($frequency+$frequency/20),$frequency,(3*$frequency),[long]($frequency/20))) -eq 'schedule-late') 'Missed repeat intervals could catch up in a burst'
+    # Model a live watchdog while the fixture writes its private ownership file.
+    $heartbeat=[Func[Basaltwater.Desktop.HeldStore+State,int]]{
+        param($s)
+        $s.heartbeat=[Diagnostics.Stopwatch]::GetTimestamp()+30*[Diagnostics.Stopwatch]::Frequency
+        return 0
+    }
     foreach ($case in @('complete','partial','rejected','release-failed','physical-owner','crashed-intent')) {
         $dir=Join-Path $temporary $case; New-NativeDesktopPrivateDirectory $dir
         New-NativeHeldOwnership $dir
@@ -66,11 +72,10 @@ try {
                 if ($script:HeldTestCase -eq 'release-failed' -and $script:HeldTestBatches.Count -eq 2) { return [uint32]1 }
                 return [uint32]$batch.Length
             },$press.GetParameters()[6].ParameterType)
-            $heartbeat=[Func[Basaltwater.Desktop.HeldStore+State,int]]{ param($s) $s.heartbeat=[Diagnostics.Stopwatch]::GetTimestamp(); return 0 }
             $null=$store.GetType().GetMethod('Locked').MakeGenericMethod([int]).Invoke($store,@($heartbeat))
             $receipt=[Basaltwater.Desktop.HeldReceipt]::new()
             $now=[Diagnostics.Stopwatch]::GetTimestamp(); $caught=$null
-            try { $null=$press.Invoke($null,@($store,$plan,$marker,$receipt,$now,($now+[Diagnostics.Stopwatch]::Frequency),$send)) } catch { $caught=$_ }
+            try { $null=$press.Invoke($null,@($store,$plan,$marker,$receipt,$now,($now+30*$frequency),$send)) } catch { $caught=$_ }
             Assert-Held (($null -ne $caught) -eq ($case -in @('partial','rejected','crashed-intent'))) "Unexpected down result: $case $caught"
             if ($case -eq 'physical-owner') { $null=$events[2].Set() }
             $null=$release.Invoke($null,@($store,$plan,$events,$marker,$receipt,'fixture-stop',$send))
@@ -141,13 +146,13 @@ try {
     New-NativeHeldOwnership $expired
     $store=[Basaltwater.Desktop.HeldStore]::new($expired,('Local\Basaltwater.HeldTest.'+[guid]::NewGuid().ToString('N')))
     try {
-        $heartbeat=[Func[Basaltwater.Desktop.HeldStore+State,int]]{param($s) $s.heartbeat=[Diagnostics.Stopwatch]::GetTimestamp();return 0}
         $null=$store.GetType().GetMethod('Locked').MakeGenericMethod([int]).Invoke($store,@($heartbeat))
         $script:ExpiredSendCalls=0
         $send=[Management.Automation.LanguagePrimitives]::ConvertTo({param($batch) $script:ExpiredSendCalls++;return [uint32]$batch.Length},$press.GetParameters()[6].ParameterType)
         $now=[Diagnostics.Stopwatch]::GetTimestamp();$caught=$null
         try {$null=$press.Invoke($null,@($store,$plan,$marker,[Basaltwater.Desktop.HeldReceipt]::new(),$now,($now-1),$send))} catch {$caught=$_}
-        Assert-Held ($null -ne $caught -and $script:ExpiredSendCalls -eq 0) 'Expired startup injected a down'
+        Assert-Held ($null -ne $caught -and $caught.Exception.GetBaseException().Message -eq 'Lease or watchdog expired before down; no input submitted' -and
+            $script:ExpiredSendCalls -eq 0) 'Expired deadline did not reject the held down'
     } finally {$store.Dispose()}
     & {
         $script:HeldSchedulerPresent=$true; $script:HeldSchedulerFailure=$false

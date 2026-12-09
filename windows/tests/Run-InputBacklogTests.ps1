@@ -57,18 +57,22 @@ try {
             if($script:BacklogReject){return [uint32]0}
             return [uint32]$batch.Length
         },$press.GetParameters()[6].ParameterType)
-        $heartbeat=[Func[Basaltwater.Desktop.HeldStore+State,int]]{param($s)$s.heartbeat=[Diagnostics.Stopwatch]::GetTimestamp();return 0}
+        # Model a live watchdog and on-time events in the ownership fixture.
+        # Disk flushes can outlast the real heartbeat and event budgets in CI.
+        $fixtureTime=[Diagnostics.Stopwatch]::GetTimestamp()+30*[Diagnostics.Stopwatch]::Frequency
+        $end=$fixtureTime+[Diagnostics.Stopwatch]::Frequency
+        $heartbeat=[Func[Basaltwater.Desktop.HeldStore+State,int]]{param($s)$s.heartbeat=$fixtureTime;return 0}
         $locked=$store.GetType().GetMethod('Locked').MakeGenericMethod([int])
         $null=$locked.Invoke($store,@($heartbeat))
-        $receipt=[Basaltwater.Desktop.HeldReceipt]::new();$now=[Diagnostics.Stopwatch]::GetTimestamp();$end=$now+5*[Diagnostics.Stopwatch]::Frequency
+        $receipt=[Basaltwater.Desktop.HeldReceipt]::new();$now=[Diagnostics.Stopwatch]::GetTimestamp()
         $null=$press.Invoke($null,@($store,$plan,$marker,$receipt,$now,$end,$send))
         $transition=[Basaltwater.Desktop.Native].GetMethod('HeldTransition',$flags)
-        $null=$transition.Invoke($null,@($store,$plan,$marker,$receipt,2,[Diagnostics.Stopwatch]::GetTimestamp(),$end,$send))
-        $null=$transition.Invoke($null,@($store,$plan,$marker,$receipt,6,[Diagnostics.Stopwatch]::GetTimestamp(),$end,$send))
+        $null=$transition.Invoke($null,@($store,$plan,$marker,$receipt,2,$fixtureTime,$end,$send))
+        $null=$transition.Invoke($null,@($store,$plan,$marker,$receipt,6,$fixtureTime,$end,$send))
         Assert-Backlog ($script:BacklogBatches.Count -eq 3 -and $script:BacklogBatches[1].Length -eq 1 -and ($script:BacklogBatches[1][0].data.key.flags -band 2) -ne 0 -and $script:BacklogBatches[2].Length -eq 1) 'Overlap transition replayed retained key'
         $script:BacklogReject=$true;$caught=$null
-        try{$null=$transition.Invoke($null,@($store,$plan,$marker,$receipt,0,[Diagnostics.Stopwatch]::GetTimestamp(),$end,$send))}catch{$caught=$_}
-        Assert-Backlog ($null -ne $caught) 'Partial timeline release hidden'
+        try{$null=$transition.Invoke($null,@($store,$plan,$marker,$receipt,0,$fixtureTime,$end,$send))}catch{$caught=$_}
+        Assert-Backlog ($null -ne $caught -and $caught.Exception.GetBaseException().Message -eq 'Partial timeline release; no replay') 'Partial timeline release hidden'
         $phase=[Func[Basaltwater.Desktop.HeldStore+State,int]]{param($s)return $s.phase}
         Assert-Backlog ($locked.Invoke($store,@($phase)) -eq 3) 'Failed timeline up did not retain uncertain ownership'
     } finally {$store.Dispose()}
@@ -80,14 +84,16 @@ try {
         $plan.observation_deadline=1
         $null=$locked.Invoke($store,@($heartbeat))
         $now=[Diagnostics.Stopwatch]::GetTimestamp();$caught=$null
-        try{$null=$press.Invoke($null,@($store,$plan,$marker,[Basaltwater.Desktop.HeldReceipt]::new(),$now,($now+[Diagnostics.Stopwatch]::Frequency),$send))}catch{$caught=$_}
-        Assert-Backlog ($null -ne $caught -and $script:BacklogBatches.Count -eq 0) 'Expired capture injected held down after ownership wait'
+        try{$null=$press.Invoke($null,@($store,$plan,$marker,[Basaltwater.Desktop.HeldReceipt]::new(),$now,$end,$send))}catch{$caught=$_}
+        Assert-Backlog ($null -ne $caught -and $caught.Exception.GetBaseException().Message -eq 'observation-expired' -and
+            $script:BacklogBatches.Count -eq 0) 'Expired capture did not reject the initial held down'
         $idleTimeline=$builder.Invoke($null,@('0:-,100:W',500,[Func[uint16,uint32]]{return [uint32]30}))
         $idleTimeline.observation_deadline=1
-        $active=[Func[Basaltwater.Desktop.HeldStore+State,int]]{param($s)$s.phase=1;$s.mask=0;$s.heartbeat=[Diagnostics.Stopwatch]::GetTimestamp();return 0}
+        $active=[Func[Basaltwater.Desktop.HeldStore+State,int]]{param($s)$s.phase=1;$s.mask=0;$s.heartbeat=$fixtureTime;return 0}
         $null=$locked.Invoke($store,@($active));$caught=$null
-        try{$null=$transition.Invoke($null,@($store,$idleTimeline,$marker,[Basaltwater.Desktop.HeldReceipt]::new(),1,[Diagnostics.Stopwatch]::GetTimestamp(),([Diagnostics.Stopwatch]::GetTimestamp()+[Diagnostics.Stopwatch]::Frequency),$send))}catch{$caught=$_}
-        Assert-Backlog ($null -ne $caught -and $script:BacklogBatches.Count -eq 0) 'Initially empty timeline bypassed first-down capture expiry'
+        try{$null=$transition.Invoke($null,@($store,$idleTimeline,$marker,[Basaltwater.Desktop.HeldReceipt]::new(),1,$fixtureTime,$end,$send))}catch{$caught=$_}
+        Assert-Backlog ($null -ne $caught -and $caught.Exception.GetBaseException().Message -eq 'observation-expired' -and
+            $script:BacklogBatches.Count -eq 0) 'Initially empty timeline bypassed first-down capture expiry'
     } finally {$store.Dispose()}
     & {
         function Get-NativeDesktopStatePath {return Join-Path $temporary 'state.json'}
