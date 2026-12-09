@@ -31,6 +31,7 @@ POLICIES = {
     "codex": ("https://chatgpt.com/codex/install.sh", "sh", "vendor-rolling"),
     "claude": ("https://claude.ai/install.sh", "bash", "vendor-rolling"),
     "opencode": ("https://opencode.ai/install", "bash", "vendor-rolling"),
+    "antigravity": ("https://antigravity.google/cli/install.sh", "bash", "vendor-rolling"),
     "uv": ("https://astral.sh/uv/install.sh", "sh", "vendor-rolling"),
     "nvm": ("https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.8/install.sh", "bash", "vendor-tagged-installer-rolling-node-lts"),
 }

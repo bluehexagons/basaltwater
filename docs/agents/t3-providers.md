@@ -88,22 +88,23 @@ PRs created through `gh` and each layer of a stack.
   sign-in and status check. [Basaltwater's attended procedure](agent-authentication.md#claude-code-attended-testing) · [T3 Claude provider](https://github.com/pingdotgg/t3code/blob/v0.1.11/docs/user/providers-claude.md)
 - **Antigravity.** In **Settings → Providers** on web or desktop, select the
   project environment and enable Antigravity. T3 0.1.15 prefers a compatible
-  `agy` on the server's `PATH` and falls back to its managed runtime. Check
-  the selected executable before installing a second copy. T3 can update a
+  `agy` on the server's `PATH` and falls back to its managed runtime. Use
+  T3's setup flow if you need Antigravity only in T3. Debian setup with
+  `--antigravity` can make a new `agy` visible on the service's `PATH`.
+  Check the selected executable in provider settings. T3 can update a
   supported standalone or managed install. Use the original installer for
   package-managed and custom-path installations.
   Choose the Google account sign-in and follow the browser prompt using the
   account that owns the plan. If T3 asks for a code, paste it into the sign-in
   field of the client that started the flow. Wait for T3 to confirm access and
-  display the available Gemini models. Use this for direct interactive prompts
-  by the account holder. T3 owns a separate sign-in from the terminal CLI, and
-  provider-backed Basaltwater qualification is pending.
+  display the available Gemini models. T3 owns a separate sign-in from the
+  terminal CLI. Provider-backed Basaltwater qualification is pending.
   T3 0.1.12 discovers skills declared in Antigravity's `skills.json` manifests.
   To expose the account's managed `~/.agents/skills` bundle to Antigravity,
   include that folder in the selected instance's manifest and check which
   skills the session lists. [T3 Antigravity provider](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/providers-antigravity.md)
-  · [Google's interactive ACP guidance](https://discuss.ai.google.dev/t/tos-clarification-is-human-supervised-codex-to-antigravity-acp-delegation-permitted/200697/2)
-  · [Standalone integration plan](../plans/antigravity-integration.md)
+  · [Google Antigravity terms](https://antigravity.google/terms/)
+  · [Standalone CLI setup](agent-authentication.md#antigravity-cli)
 - **Grok Build.** T3 0.1.14 uses its bundled Cursor SDK and retains the
   `cursor` provider ID for existing SDK configurations. Legacy Grok Build ACP
   threads remain readable. To continue one, select a supported provider and

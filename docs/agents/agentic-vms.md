@@ -113,8 +113,8 @@ for the supported actions, service allowlists, recovery path, and policy rules.
 
 `agent_code_vm` is the complete graphical profile. It includes T3 Code,
 RDP, read-write Git, active GitHub auth, and GitHub CLI.
-Select providers explicitly with `--codex`, `--claude`, or `--opencode`; selected Codex gets target-owned
-login. Add OpenCode and Playwright when the project
+Select providers explicitly with `--codex`, `--claude`, `--opencode`, or
+`--antigravity`. Selected Codex gets target-owned login. Add OpenCode and Playwright when the project
 needs those tools. This example includes approvals in the web panel and also
 installs the standalone approval page with its independent password.
 Set `RDP_PASSWORD` through your secure secret source for the desktop account;

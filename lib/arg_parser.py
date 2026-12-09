@@ -988,6 +988,8 @@ def add_setup_arguments(
     )
     parser.add_argument("--opencode", dest="agent_tools", action="append_const", const="opencode",
                         help="Install OpenCode")
+    parser.add_argument("--antigravity", dest="agent_tools", action="append_const", const="antigravity",
+                        help="Install Google Antigravity CLI (Debian agent profiles)")
     parser.add_argument(
         "--agent-tool",
         dest="agent_tools",
@@ -997,7 +999,7 @@ def add_setup_arguments(
         help=(
             "Install comma-separated agent tools; repeat as needed. The legacy gh value "
             "is equivalent to --gh. Agent setups "
-            "require --codex, --claude, or --opencode; no provider is selected by default"
+            "require an explicit coding provider"
         ),
     )
     parser.add_argument(
@@ -1015,7 +1017,7 @@ def add_setup_arguments(
         default=False,
         help=(
             "Enable headless T3 Code with GitHub CLI and read-write Git; "
-            "requires --codex, --claude, or --opencode"
+            "requires an explicit coding provider"
         ),
     )
     web_interface_group = parser.add_mutually_exclusive_group()

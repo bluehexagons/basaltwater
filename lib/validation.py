@@ -1571,7 +1571,7 @@ def validate_github_auth_sources(config: Any) -> None:
 
 def validate_agent_git_settings(config: Any) -> None:
     """Validate the VM Git policy and the currently supported auth provider."""
-    from lib.config import AGENT_TOOLS, GIT_ACCESS_POLICIES
+    from lib.config import AGENT_AUTH_FILE_TOOLS, AGENT_TOOLS, GIT_ACCESS_POLICIES
     from lib.credentials import get_runtime_credential
     from lib.git_credentials import (
         decode_git_ca_pem,
@@ -1693,10 +1693,9 @@ def validate_agent_git_settings(config: Any) -> None:
         if tool not in AGENT_TOOLS:
             raise ValueError(f"Unsupported --agent-tool: {tool}")
 
-    supported_auth_tools = {"gh", "codex", "claude", "opencode"}
     if (
         getattr(config, "agent_auth_source", None)
-        and not selected_tools.intersection(supported_auth_tools)
+        and not selected_tools.intersection(AGENT_AUTH_FILE_TOOLS)
     ):
         raise ValueError(
             "--agent-auth requires a selected tool with supported credentials"
@@ -1713,7 +1712,7 @@ def validate_agent_git_settings(config: Any) -> None:
             or len(spec) != 2
             or not all(isinstance(value, str) for value in spec)
             or spec[0] not in selected_tools
-            or spec[0] not in supported_auth_tools
+            or spec[0] not in AGENT_AUTH_FILE_TOOLS
         ):
             raise ValueError(
                 "--agent-auth-file requires a selected agent TOOL with supported credentials "

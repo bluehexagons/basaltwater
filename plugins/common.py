@@ -31,6 +31,7 @@ PLUGIN = PluginDefinition(
         "run_codex_auth_maintenance",
         "install_claude",
         "install_opencode",
+        "install_antigravity",
         "update_managed_agent_tools",
         "install_agent_cli_launcher",
         "install_agent_workflow_skills",
@@ -277,6 +278,7 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
         install_codex,
         install_github_cli,
         install_opencode,
+        install_antigravity,
         reconcile_agent_storage,
         update_managed_agent_tools,
     )
@@ -301,6 +303,9 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
 
     if config.install_opencode:
         steps.append(("Installing OpenCode", install_opencode))
+
+    if config.install_antigravity:
+        steps.append(("Installing Google Antigravity CLI", install_antigravity))
 
     # Git must be installed before payload seeding configures its identity/helper.
     if config.has_agent_features() or config.git_credentials or config.git_ca_pems or config.clear_git_credentials:
@@ -487,6 +492,7 @@ def get_custom_step_functions() -> Mapping[str, StepFunc]:
         install_codex,
         install_github_cli,
         install_opencode,
+        install_antigravity,
         update_managed_agent_tools,
         reconcile_agent_storage,
     )
@@ -522,6 +528,7 @@ def get_custom_step_functions() -> Mapping[str, StepFunc]:
         "run_codex_auth_maintenance": run_codex_auth_maintenance,
         "install_claude": install_claude,
         "install_opencode": install_opencode,
+        "install_antigravity": install_antigravity,
         "update_managed_agent_tools": update_managed_agent_tools,
         "install_agent_cli_launcher": install_agent_cli_launcher,
         "install_agent_workflow_skills": install_agent_workflow_skills,

@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -26,6 +27,7 @@ from common.agent_steps import (
     _user_home,
     copy_agent_tooling_payload,
     clone_agent_repositories,
+    install_antigravity,
     install_claude,
     install_codex,
     install_agent_cli_launcher,
@@ -184,6 +186,50 @@ class TestOfficialAgentInstallers(unittest.TestCase):
 
         commands = [call.kwargs['command'] for call in installer.call_args_list]
         self.assertEqual(commands, ['codex', 'claude', 'opencode'])
+
+    def test_antigravity_runs_vendor_installer_as_user_then_reuses_executable(self):
+        from lib.vendor_installer import installer_command
+
+        with tempfile.TemporaryDirectory() as home:
+            binary = os.path.join(home, '.local', 'bin', 'agy')
+            completed = subprocess.CompletedProcess([], 0, '1.5.27\n', '')
+            with (
+                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps._tool_path', side_effect=[None, binary, binary]),
+                patch('common.agent_steps.platform.machine', return_value='x86_64'),
+                patch('common.agent_steps._run_as_login_user', return_value=completed) as user_command,
+                patch('common.agent_steps.run') as root_command,
+                redirect_stdout(io.StringIO()) as output,
+            ):
+                install_antigravity(self.config)
+                install_antigravity(self.config)
+
+        root_command.assert_called_once()
+        self.assertEqual(user_command.call_args_list[0].args, ('agent', home, installer_command('antigravity')))
+        version_invocations = [call.args for call in user_command.call_args_list[1:]]
+        self.assertEqual(version_invocations, [
+            ('agent', home, f'AGY_CLI_DISABLE_AUTO_UPDATE=true {binary} --version'),
+        ] * 2)
+        self.assertIn(f'{binary} (1.5.27)', output.getvalue())
+
+    def test_antigravity_preserves_existing_unusable_entry(self):
+        with tempfile.TemporaryDirectory() as home:
+            bin_dir = os.path.join(home, '.local', 'bin')
+            os.makedirs(bin_dir)
+            binary = os.path.join(bin_dir, 'agy')
+            os.symlink(os.path.join(home, 'missing'), binary)
+            with (
+                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps._tool_path', return_value=None),
+                patch('common.agent_steps.platform.machine', return_value='aarch64'),
+                patch('common.agent_steps._run_as_login_user') as user_command,
+                patch('common.agent_steps.run') as root_command,
+                self.assertRaisesRegex(RuntimeError, 'inspect the existing entry'),
+            ):
+                install_antigravity(self.config)
+            self.assertTrue(os.path.islink(binary))
+            user_command.assert_not_called()
+            root_command.assert_not_called()
 
     def test_user_home_comes_from_account_database(self):
         account = type('Account', (), {'pw_dir': '/srv/agent'})()
@@ -877,6 +923,31 @@ class TestAgentDoctor(unittest.TestCase):
             }
         ]):
             self.assertEqual(run_agent_command(args), 1)
+
+    def test_antigravity_doctor_checks_version_without_probing_credentials(self):
+        parser = argparse.ArgumentParser()
+        add_agent_subparser(parser.add_subparsers(dest='command'))
+        args = parser.parse_args(['agent', 'doctor', '--tool', 'antigravity', '--json'])
+        with tempfile.TemporaryDirectory() as home:
+            bin_dir = os.path.join(home, '.local', 'bin')
+            os.makedirs(bin_dir)
+            binary = os.path.join(bin_dir, 'agy')
+            for working in (True, False):
+                with self.subTest(working=working):
+                    body = 'echo "1.5.27"' if working else 'exit 1'
+                    with open(binary, 'w', encoding='utf-8') as file_obj:
+                        file_obj.write(
+                            '#!/bin/sh\n[ "$1" = --version ] && '
+                            '[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 2\n'
+                            f'{body}\n'
+                        )
+                    os.chmod(binary, 0o755)
+                    with patch.dict(os.environ, {'HOME': home}), redirect_stdout(io.StringIO()) as output:
+                        self.assertEqual(run_agent_command(args), 0 if working else 1)
+                    result = json.loads(output.getvalue())['tools'][0]
+                    self.assertEqual(result['path'], binary)
+                    self.assertIsNone(result['credential'])
+                    self.assertEqual(result['version'], '1.5.27' if working else None)
 
     def test_parser_accepts_remote_doctor_target(self):
         parser = argparse.ArgumentParser()

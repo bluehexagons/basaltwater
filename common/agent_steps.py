@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import pwd
 import shlex
 import shutil
@@ -706,6 +707,42 @@ def install_opencode(config: SetupConfig) -> None:
         command="opencode",
         label="OpenCode",
     )
+
+
+def install_antigravity(config: SetupConfig) -> None:
+    """Make Google's CLI available without taking over an existing executable."""
+    from lib.vendor_installer import installer_command
+
+    if is_dry_run():
+        print("  [DRY-RUN] Would ensure Antigravity CLI is available for the target user")
+        return
+
+    user_home = _user_home(config)
+    path = _tool_path(config, "agy")
+    if path is None:
+        if platform.machine() not in {"x86_64", "amd64", "aarch64", "arm64"}:
+            raise RuntimeError("Antigravity CLI installation requires x86-64 or ARM64")
+        destination = os.path.join(user_home, ".local", "bin", "agy")
+        if os.path.lexists(destination):
+            raise RuntimeError(f"Antigravity CLI cannot run from {destination}; inspect the existing entry")
+        # Debian supplies the installer's coreutils and tar as essential packages.
+        run(["apt-get", "install", "-y", "-qq", "ca-certificates", "curl", "bash"],
+            env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
+        _run_as_login_user(config.username, user_home, installer_command("antigravity"))
+        path = _tool_path(config, "agy")
+        if path is None:
+            raise RuntimeError("Google's installer did not make agy available to the target user")
+
+    result = _run_as_login_user(
+        config.username, user_home,
+        f"AGY_CLI_DISABLE_AUTO_UPDATE=true {shlex.join([path, '--version'])}",
+        check=False, capture_output=True, timeout=15,
+    )
+    version = (result.stdout or result.stderr or "").strip()
+    if result.returncode != 0 or not version:
+        raise RuntimeError(f"Antigravity CLI version check failed for {path}; inspect the executable")
+    print(f"  Antigravity CLI available at {path} ({version.splitlines()[0]})")
+    print("  For terminal sign-in, run agy acp --login as the target user.")
 
 
 def update_managed_agent_tools(config: SetupConfig) -> None:

@@ -35,7 +35,9 @@ CLI_SYSTEMS = [
     if system_type.include_cli_tools
 ]
 
-AGENT_TOOLS = ("gh", "codex", "claude", "opencode")
+AGENT_AUTH_FILE_TOOLS = ("gh", "codex", "claude", "opencode")
+AGENT_TOOLS = (*AGENT_AUTH_FILE_TOOLS, "antigravity")
+_ANTIGRAVITY_PROFILES = {"agent_vm", "agent_vm_lite", "agent_workstation", "agent_code_vm"}
 WEB_INTERFACES = ("t3code",)
 DEVICE_PAIRING_PROVIDERS = ("t3code",)
 BROWSER_AUTOMATION_PROVIDERS = ("playwright",)
@@ -601,6 +603,7 @@ class SetupConfig:
     install_claude: bool = False
     experimental_claude_tasks: Optional[bool] = False
     install_opencode: bool = False
+    install_antigravity: bool = False
     agent_tools: Optional[StrList] = None
     agent_tools_removed: Optional[StrList] = None
     web_interfaces: Optional[StrList] = None
@@ -1086,6 +1089,11 @@ class SetupConfig:
         self.install_codex = "codex" in selected or self.install_codex
         self.install_claude = "claude" in selected or self.install_claude
         self.install_opencode = "opencode" in selected or self.install_opencode
+        self.install_antigravity = "antigravity" not in removed_tools and (
+            "antigravity" in selected or self.install_antigravity
+        )
+        if self.install_antigravity and self.system_type not in _ANTIGRAVITY_PROFILES:
+            raise ValueError("--antigravity requires a Debian agent profile")
         web_interfaces = list(dict.fromkeys(self.web_interfaces or []))
         for interface in web_interfaces:
             if interface not in WEB_INTERFACES:
@@ -1163,10 +1171,10 @@ class SetupConfig:
         ):
             self.device_pairing_auth_username = self.username
         if self.web_interfaces or self.t3code_desktop:
-            if not self.install_codex and not self.install_claude and not self.install_opencode:
+            if not self._has_coding_provider():
                 raise ValueError(
                     "T3 Code requires at least one provider CLI: "
-                    "--codex, --claude, or --opencode"
+                    "--codex, --claude, --opencode, or --antigravity on a Debian agent profile"
                 )
         if self.web_interfaces:
             if self.web_interface_host is None:
@@ -1270,19 +1278,21 @@ class SetupConfig:
             ("codex", self.install_codex),
             ("claude", self.install_claude),
             ("opencode", self.install_opencode),
+            ("antigravity", self.install_antigravity),
         ):
             if enabled:
                 tools.append(name)
         return tools
 
+    def _has_coding_provider(self) -> bool:
+        return any((self.install_codex, self.install_claude, self.install_opencode, self.install_antigravity))
+
     def validate_agent_provider_selection(self) -> None:
         """Require an explicit provider before applying an agent setup."""
-        if (self.system_type.startswith("agent_") or self.t3code_ready) and not any((
-            self.install_codex, self.install_claude, self.install_opencode,
-        )):
+        if (self.system_type.startswith("agent_") or self.t3code_ready) and not self._has_coding_provider():
             raise ValueError(
                 "Agent setup requires at least one provider: "
-                "--codex, --claude, or --opencode"
+                "--codex, --claude, --opencode, or --antigravity on a Debian agent profile"
             )
 
     def has_agent_features(self) -> bool:
@@ -2736,6 +2746,7 @@ class SetupConfig:
             'install_codex',
             'install_claude',
             'install_opencode',
+            'install_antigravity',
         ):
             data.pop(legacy_field, None)
         data['agent_tools'] = self.selected_agent_tools() or None

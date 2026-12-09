@@ -162,6 +162,7 @@ def _sanitize_tool(record: JSONDict) -> JSONDict:
             "tool",
             "installed",
             "version",
+            "healthy",
             "credential",
             "credential_healthy",
         )
@@ -355,6 +356,7 @@ def build_agent_readiness_record(
         record.get("required") is False
         or (
             record.get("installed") is True
+            and record.get("healthy") is not False
             and record.get("credential_healthy") is not False
         )
         for record in sanitized_tools

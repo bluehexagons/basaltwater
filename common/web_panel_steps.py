@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 from common.service_tools.web_panel_ca_install import certificate_download_ip
+from common.service_tools.web_panel_features import AGENT_TOOLS as PANEL_AGENT_TOOLS
 from common.web_panel_events import (
     WEB_PANEL_AUDIT_DIR,
     WEB_PANEL_AUDIT_SNAPSHOT,
@@ -255,7 +256,7 @@ def build_web_panel_manifest(
         "features": {
             "approvals": integrated_approvals(config),
             "managed_headscale": managed_installed(),
-            "agent_tools": config.selected_agent_tools(),
+            "agent_tools": [tool for tool in config.selected_agent_tools() if tool in PANEL_AGENT_TOOLS],
             "publishing_tools": sorted(publishing_tools),
             "git": bool(config.has_agent_features() or config.git_credentials
                         or config.git_ca_pems or config.clear_git_credentials),

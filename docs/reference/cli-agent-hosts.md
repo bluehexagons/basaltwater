@@ -17,7 +17,8 @@ The [`agent_vm_lite` profile](../agents/agentic-vms.md#a-low-memory-coding-vm)
 targets 2 GiB with an SSH-first baseline. T3 Code and the standalone pairing
 portal are opt-in.
 The other Debian agent profiles default to GitHub CLI. Select at least one
-coding provider explicitly with `--codex`, `--claude`, or `--opencode`.
+coding provider explicitly with `--codex`, `--claude`, `--opencode`, or
+`--antigravity`.
 `--agent-tool` values add to those
 defaults and accept comma-separated lists; use `--no-agent-tool` to remove a
 default. The full profile does not choose Proxmox capacity. It installs Node.js
@@ -136,7 +137,8 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 | `--harden-agent` / `--no-harden-agent` | Apply or remove administrator/root-equivalent supplementary-group restrictions and the stricter agent policy |
 | `--harden-user` / `--no-harden-user` | Apply or remove the password lock, private home, sensitive system-data/device-group restrictions, SSH forwarding/user-rc restrictions, and disabled lingering; enabling implies agent hardening and is incompatible with RDP |
 | `--codex`, `--claude`, `--opencode` | Select coding providers; combine flags to install more than one; agent setups require at least one |
-| `--agent-tool TOOL[,TOOL...]` | General tool selector (`gh`, `codex`, `claude`, or `opencode`). The `gh` value remains equivalent to `--gh`. |
+| `--antigravity` | Use an existing `agy` or run Google's official installer as the target user on `agent_vm`, `agent_vm_lite`, `agent_workstation`, or `agent_code_vm`. [Install and sign in](../agents/agent-authentication.md#antigravity-cli). |
+| `--agent-tool TOOL[,TOOL...]` | General tool selector (`gh`, `codex`, `claude`, `opencode`, `antigravity`). The `gh` value remains equivalent to `--gh`. |
 | `--no-agent-tool TOOL[,TOOL...]` | Disable one or more default or saved agent tools |
 | `--web-interface INTERFACE` | Install an explicit headless web interface; currently `t3code`; CachyOS uses its local user service |
 | `--t3code-desktop` | Latest CachyOS only: install or check/update `t3code-bin` through the default Shelly CLI (paru/yay if absent), preserving package-review prompts; disable the Basaltwater web service and preserve data; mutually exclusive with `--web-interface` |

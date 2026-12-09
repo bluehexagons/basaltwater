@@ -1033,6 +1033,13 @@ class WebPanelRenderingTest(unittest.TestCase):
         self.assertIn("agent-vm.local:3389", values)
         self.assertIn("smb://agent-vm.local/work_write", values)
 
+    def test_manifest_limits_agent_tools_to_panel_integrations(self) -> None:
+        config = _config(system_type="agent_vm_lite", agent_tools=["antigravity", "claude"],
+                         web_interfaces=["t3code"])
+        features = build_web_panel_manifest(config, ["agent-vm.local"])["features"]
+        self.assertEqual(features["agent_tools"], ["claude"])
+        self.assertTrue(features["t3code"])
+
 
     def test_homebox_probe_uses_only_the_local_status_endpoint(self) -> None:
         response = SimpleNamespace(

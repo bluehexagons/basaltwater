@@ -8,6 +8,7 @@ from typing import Any
 import warnings
 
 from lib.config import (
+    AGENT_AUTH_FILE_TOOLS,
     AGENT_TOOLS,
     BROWSER_AUTOMATION_PROVIDERS,
     GIT_ACCESS_POLICIES,
@@ -246,7 +247,8 @@ def run_interactive_setup(args: Any, system_type: str) -> None:
     elif "gh" in selected_tools and args.git_access == "none":
         print("GitHub credentials skipped because VM Git access is none.")
 
-    non_gh_tools = sorted(selected_tools.difference({"gh"}))
+    configurable_tools = selected_tools.intersection(AGENT_AUTH_FILE_TOOLS)
+    non_gh_tools = sorted(configurable_tools.difference({"gh"}))
     if non_gh_tools:
         agent_auth_choice = _prompt_choice(
             "Agent authentication (login authorizes Codex on the target)",
@@ -265,7 +267,7 @@ def run_interactive_setup(args: Any, system_type: str) -> None:
             if not args.agent_auth_files:
                 args.agent_auth_files = None
 
-    if selected_tools:
+    if configurable_tools:
         if (
             _prompt_choice(
                 "Copy optional non-secret agent config", ("no", "active"), "no"

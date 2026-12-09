@@ -12,6 +12,7 @@ and update options.
 | Codex | `https://chatgpt.com/codex/install.sh` | Vendor rolling |
 | Claude | `https://claude.ai/install.sh` | Vendor rolling |
 | OpenCode | `https://opencode.ai/install` | Vendor rolling |
+| Google Antigravity CLI | `https://antigravity.google/cli/install.sh` | Vendor rolling |
 | uv | `https://astral.sh/uv/install.sh` | Vendor rolling |
 | nvm / Node.js | `https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.8/install.sh` | Tagged nvm installer; vendor rolling Node LTS |
 

@@ -146,6 +146,30 @@ draw from eligible monthly API credits. Live unattended or API-billed testing
 requires a separate decision and budget.
 See the [integration plan](../plans/claude-code-integration.md#experimental-task-gate).
 
+## Antigravity CLI
+
+To use `agy` in a terminal on a Debian agent host, select Antigravity during
+setup. Setup reuses a working executable or runs Google's installer as the
+target user. Native sign-in runs after setup, in the target user's terminal.
+
+```bash
+basaltw setup agent_vm_lite HOST USER --antigravity
+basaltw agent doctor HOST USER --tool antigravity
+```
+
+Over SSH, run `agy acp --login` as the target user, open the URL in your
+browser, and paste Google's one-time code into the same terminal. Run `agy`
+to start a session. If the command is missing in an already open shell, start
+a fresh login shell or use the path reported by doctor. Doctor checks the
+binary and version. Use the native UI to verify sign-in and inspect `/usage`.
+For keyring errors, check D-Bus and the keyring in the actual SSH session.
+[Google terminal sign-in](https://antigravity.google/docs/ide/extensions/acp/#flags) · [CLI troubleshooting](https://antigravity.google/docs/cli/troubleshooting/#authorize-keyring-permissions)
+
+Antigravity manages its terminal credentials and native updates. If you only
+need Antigravity for T3 threads, use the [T3 provider setup](t3-providers.md#provider-sign-in)
+with its separate sign-in. Basaltwater's task worker and auth-file importer
+have no Antigravity integration. [Antigravity scope and qualification](../plans/antigravity-integration.md)
+
 ## Supported files
 
 | Tool | Target path |

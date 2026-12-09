@@ -65,9 +65,9 @@ from lib.remote_utils import CommandTimeoutError, run as run_command
 from lib.node_toolchain import SUPPORTED_NODE_RANGE, is_supported_node
 
 
-AGENT_DOCTOR_TOOLS = ("gh", "codex", "claude", "opencode")
 AGENT_DOCTOR_CAPABILITIES = ("browser", "development", "host", "t3code")
 DEFAULT_DOCTOR_TOOLS = ("gh", "codex", "claude", "opencode")
+AGENT_DOCTOR_TOOLS = (*DEFAULT_DOCTOR_TOOLS, "antigravity")
 AGENT_UPDATE_TOOLS = ("codex", "claude", "opencode")
 DEFAULT_UPDATE_TOOLS = AGENT_UPDATE_TOOLS
 
@@ -543,10 +543,13 @@ def _tool_path(tool: str, home: str) -> Optional[str]:
             _UPDATE_SYSTEM_PATH,
         )
     )
-    return shutil.which(tool, path=search_path)
+    return shutil.which("agy" if tool == "antigravity" else tool, path=search_path)
 
 
 def _tool_version(tool: str, path: str) -> Optional[str]:
+    environment = None
+    if tool == "antigravity":
+        environment = {**os.environ, "AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
     try:
         result = subprocess.run(
             [path, "--version"],
@@ -554,6 +557,7 @@ def _tool_version(tool: str, path: str) -> Optional[str]:
             capture_output=True,
             text=True,
             timeout=10,
+            env=environment,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -1033,6 +1037,8 @@ def inspect_agent_tools(tools: StrList, home: Optional[str] = None) -> list[JSON
             result["credential_healthy"] = codex_auth_is_healthy(
                 credential_status
             )
+        elif tool == "antigravity":
+            result["healthy"] = bool(result["version"])
         results.append(result)
     return results
 
@@ -3281,7 +3287,7 @@ def run_agent_command(args: argparse.Namespace) -> int:
     elif capabilities_explicit and not all_capabilities_requested:
         selected = []
     else:
-        selected = list(DEFAULT_DOCTOR_TOOLS)
+        selected = list(AGENT_DOCTOR_TOOLS if all_capabilities_requested else DEFAULT_DOCTOR_TOOLS)
     results = inspect_agent_tools(selected)
     if all_capabilities_requested:
         inventory_mode = not requested_tools
@@ -3327,6 +3333,9 @@ def run_agent_command(args: argparse.Namespace) -> int:
                     print(f"  ✗ {tool}: not installed")
                 continue
             version = result.get("version")
+            if result.get("healthy") is False:
+                print(f"  ✗ {tool}: {result['path']} (version check failed)")
+                continue
             detail = f" ({version})" if version else ""
             print(f"  ✓ {tool}: {result['path']}{detail}")
             credential = result.get("credential")
@@ -3339,6 +3348,8 @@ def run_agent_command(args: argparse.Namespace) -> int:
                         print(f"      warning: {warning}")
             elif credential is False:
                 print("      credentials: not found; run the tool to sign in")
+            elif tool == "antigravity":
+                print("      authentication: unverified; check in agy or T3 Code")
 
         for result in capability_results:
             if result["capability"] == "t3code":
@@ -3444,6 +3455,7 @@ def run_agent_command(args: argparse.Namespace) -> int:
         result.get("required") is False
         or (
             bool(result["installed"])
+            and result.get("healthy") is not False
             and result.get("credential_healthy") is not False
         )
         for result in results

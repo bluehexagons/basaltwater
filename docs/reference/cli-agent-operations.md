@@ -164,6 +164,12 @@ checkout commit does not create a setup receipt. Add `--container-storage` for
 aggregate engine/storage data; graph-root paths, image names, labels, registry
 URLs and cgroup paths remain excluded. Graphics probes are always separate.
 
+Use `basaltw agent doctor --tool antigravity` to check the `agy` path and version
+in the standard user-local and system tool directories. The check leaves
+authentication unverified. Inspect any T3 binary override in its provider
+settings. Google handles standalone updates through `agy` and T3 Code updates
+its supported runtimes through its provider settings.
+
 `agent update` deliberately updates installed user-managed terminal agents; it
 is never run by an automatic host timer. With no `--tool` selection, it skips
 absent or externally managed agents. An explicit `--tool` selection still

@@ -19,7 +19,7 @@ class AgentCapabilityFeedbackTests(unittest.TestCase):
         agent_cli.add_agent_subparser(subparsers)
         return parser
 
-    def test_all_capabilities_includes_default_tools_and_each_capability(self) -> None:
+    def test_all_capabilities_includes_supported_tools_and_each_capability(self) -> None:
         args = self._parser().parse_args(
             ["agent", "doctor", "--all-capabilities", "--json"]
         )
@@ -38,6 +38,7 @@ class AgentCapabilityFeedbackTests(unittest.TestCase):
                 return_value=[
                     {"tool": "codex", "installed": True},
                     {"tool": "claude", "installed": False},
+                    {"tool": "antigravity", "installed": False, "healthy": False},
                 ],
             ) as inspect_tools,
             patch.object(
@@ -65,12 +66,12 @@ class AgentCapabilityFeedbackTests(unittest.TestCase):
             result = agent_cli.run_agent_command(args)
 
         self.assertEqual(result, 0)
-        inspect_tools.assert_called_once_with(list(agent_cli.DEFAULT_DOCTOR_TOOLS))
+        inspect_tools.assert_called_once_with(list(agent_cli.AGENT_DOCTOR_TOOLS))
         payload = json.loads(output.getvalue())
         tools = payload["tools"]
         self.assertEqual(
             [(entry["tool"], entry["required"]) for entry in tools],
-            [("codex", True), ("claude", False)],
+            [("codex", True), ("claude", False), ("antigravity", False)],
         )
         self.assertEqual(
             [entry["capability"] for entry in payload["capabilities"]],

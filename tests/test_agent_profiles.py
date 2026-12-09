@@ -14,9 +14,10 @@ from unittest.mock import patch
 
 from lib.arg_parser import add_setup_arguments, create_setup_argument_parser
 from lib.config import SetupConfig
+from lib.interactive_setup import run_interactive_setup
 from lib.plugin_registry import get_system_type_definition, get_system_type_names
 from lib.system_types import get_steps_for_system_type
-from lib.validation import validate_web_interface_settings
+from lib.validation import validate_agent_git_settings, validate_web_interface_settings
 
 
 def _setup_args(**overrides: object) -> Namespace:
@@ -39,6 +40,7 @@ class TestAgentProfiles(unittest.TestCase):
         for flags, expected in (
             (["--claude"], ["gh", "claude"]),
             (["--codex", "--claude", "--opencode"], ["gh", "codex", "claude", "opencode"]),
+            (["--claude", "--agent-tool", "antigravity"], ["gh", "claude", "antigravity"]),
             (["--claude", "--agent-tool", "opencode,claude", "--codex", "--claude"],
              ["gh", "codex", "claude", "opencode"]),
         ):
@@ -89,6 +91,55 @@ class TestAgentProfiles(unittest.TestCase):
             names = [name for name, _ in get_steps_for_system_type(remote)]
             self.assertIn("Installing Claude Code", names)
             self.assertNotIn("Installing Codex CLI", names)
+
+    def test_antigravity_only_replays_as_a_t3_provider_without_worker_or_update(self) -> None:
+        from common.agent_steps import install_antigravity
+        from common.t3code_steps import install_t3code_web
+
+        parser = create_setup_argument_parser("test")
+        remote_parser = create_setup_argument_parser("remote", for_remote=True)
+        args = parser.parse_args([
+            "192.0.2.10", "agent", "--antigravity", "--t3code-ready", "--dry-run",
+        ])
+        config = SetupConfig.from_args(args, "agent_vm_lite")
+        config.validate_agent_provider_selection()
+        saved = SetupConfig.from_dict(config.host, config.system_type, config.to_dict())
+        remote_args = remote_parser.parse_args(shlex.split(" ".join(saved.to_remote_args())))
+        remote_args.host = config.host
+        remote = SetupConfig.from_args(remote_args, config.system_type)
+        self.assertEqual(remote.selected_agent_tools(), ["gh", "antigravity"])
+        self.assertIsNone(remote.agent_auth_source)
+        steps = get_steps_for_system_type(remote)
+        functions = [function for _, function in steps]
+        self.assertLess(functions.index(install_antigravity), functions.index(install_t3code_web))
+        self.assertTrue({
+            "install_codex", "configure_agent_task_worker", "update_managed_agent_tools",
+        }.isdisjoint(function.__name__ for function in functions))
+
+    def test_antigravity_rejects_other_profiles_and_credential_import(self) -> None:
+        for profile in ("agent_cachyos", "server_wsl", "server_dev"):
+            with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, "Debian agent profile"):
+                SetupConfig.from_args(_setup_args(agent_tools=["antigravity"]), profile)
+
+        config = SetupConfig.from_args(_setup_args(
+            agent_tools=["antigravity"], agent_auth_files=[["antigravity", "/tmp/unused"]],
+        ), "agent_vm_lite")
+        with self.assertRaisesRegex(ValueError, "supported credentials"):
+            validate_agent_git_settings(config)
+
+    def test_interactive_antigravity_only_uses_native_configuration(self) -> None:
+        args = _setup_args(agent_tools=None)
+        with (
+            redirect_stdout(StringIO()),
+            patch("lib.interactive_setup.sys.stdin.isatty", return_value=True),
+            patch("lib.interactive_setup.sys.stdout.isatty", return_value=True),
+            patch("lib.interactive_setup._prompt", return_value="antigravity"),
+            patch("lib.interactive_setup._prompt_repositories", return_value=[]),
+            patch("lib.interactive_setup._prompt_choice") as choice,
+        ):
+            run_interactive_setup(args, "agent_vm_lite")
+        self.assertEqual(args.agent_tools, ["antigravity"])
+        choice.assert_not_called()
 
     def test_blender_is_opt_in_for_debian_server_and_workstation_profiles(self) -> None:
         from desktop.apps_steps import install_blender
