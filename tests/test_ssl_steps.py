@@ -11,7 +11,39 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from web.ssl_steps import obtain_letsencrypt_certificate, setup_certificate_renewal
+from lib.remote_utils import CommandExecutionError
+from web.ssl_steps import install_certbot, obtain_letsencrypt_certificate, setup_certificate_renewal
+
+
+@patch("web.ssl_steps.run")
+@patch("web.ssl_steps.missing_packages")
+class TestInstallCertbot(unittest.TestCase):
+    def test_installed_bundle_does_not_require_apt_indexes(self, probe, command):
+        probe.return_value = []
+        install_certbot()
+        probe.assert_called_once_with(("certbot", "python3-certbot-nginx"))
+        command.assert_not_called()
+
+    def test_installs_and_verifies_missing_plugin(self, probe, command):
+        probe.side_effect = [["python3-certbot-nginx"], []]
+        install_certbot()
+        refresh, install = command.call_args_list
+        self.assertIn("APT::Update::Error-Mode=any", refresh.args[0])
+        self.assertEqual(install.args[0][-2:], ["-qq", "python3-certbot-nginx"])
+        self.assertEqual(probe.call_count, 2)
+
+    def test_index_failure_stops_before_installation(self, probe, command):
+        probe.return_value = ["certbot", "python3-certbot-nginx"]
+        command.side_effect = CommandExecutionError("apt-get update", 100)
+        with self.assertRaises(CommandExecutionError):
+            install_certbot()
+        command.assert_called_once()
+        probe.assert_called_once()
+
+    def test_missing_packages_after_apt_fail_setup(self, probe, command):
+        probe.return_value = ["python3-certbot-nginx"]
+        with self.assertRaisesRegex(RuntimeError, "still missing .*python3-certbot-nginx"):
+            install_certbot()
 
 
 class TestObtainLetsEncryptCertificate(unittest.TestCase):

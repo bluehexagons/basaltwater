@@ -470,6 +470,9 @@ class ProbeError(RuntimeError):
     """A required system probe could not determine the requested state."""
 
 
+_INSTALLED_PACKAGE_STATES = ("install ok installed", "hold ok installed")
+
+
 def _probe(command: list[str]) -> subprocess.CompletedProcess[str]:
     # Probes still execute in dry-run mode, but never authorize mutation when
     # the operating system cannot answer. These fixed system tools do not run
@@ -495,7 +498,7 @@ def is_package_installed(package: str) -> bool:
     result = _probe(
         ["dpkg-query", "-W", "-f=${Status}", safe_package],
     )
-    return result.returncode == 0 and "install ok installed" in result.stdout
+    return result.returncode == 0 and any(status in result.stdout for status in _INSTALLED_PACKAGE_STATES)
 
 
 def missing_packages(packages: Sequence[str]) -> list[str]:
@@ -519,7 +522,7 @@ def missing_packages(packages: Sequence[str]) -> list[str]:
         # ${Package} omits architecture qualifiers. A multiarch package can
         # have multiple records; preserve the single-package probe's any-match
         # behavior when at least one architecture is fully installed.
-        if status == "install ok installed":
+        if status in _INSTALLED_PACKAGE_STATES:
             installed.add(package)
     if result.returncode == 0 and observed != requested_names:
         raise ProbeError("System state is unknown: dpkg-query returned incomplete package status")

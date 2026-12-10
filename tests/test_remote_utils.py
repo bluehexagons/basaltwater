@@ -56,6 +56,15 @@ class TestProbeDeadlines(unittest.TestCase):
 
 class TestPackageBundles(unittest.TestCase):
     @patch("lib.remote_utils.subprocess.run")
+    def test_held_package_is_installed_for_single_and_bundle_probes(self, probe):
+        probe.side_effect = [
+            subprocess.CompletedProcess([], 0, "hold ok installed"),
+            subprocess.CompletedProcess([], 0, "curl\thold ok installed\n"),
+        ]
+        self.assertTrue(remote_utils.is_package_installed("curl"))
+        self.assertEqual(remote_utils.missing_packages(["curl"]), [])
+
+    @patch("lib.remote_utils.subprocess.run")
     def test_mixed_status_and_missing_names_use_one_query(self, probe):
         probe.return_value = subprocess.CompletedProcess([], 1,
             "curl\tinstall ok installed\njq\tdeinstall ok config-files\n")

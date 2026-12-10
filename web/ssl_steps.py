@@ -6,11 +6,12 @@ import shlex
 from typing import Optional
 
 from lib.atomic_io import write_text_atomic
+from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
 from lib.nginx_config import certificate_is_usable
 from lib.types import StrList, Deployments
 
 from lib.config import SetupConfig
-from lib.remote_utils import run, install_package
+from lib.remote_utils import is_dry_run, missing_packages, run
 
 
 CERTBOT_NGINX_DEPLOY_HOOK = (
@@ -24,9 +25,23 @@ def _certificate_is_usable(cert_path: str, key_path: str, domains: StrList) -> b
 
 
 def install_certbot(config: SetupConfig | None = None) -> None:
-    print("Installing certbot...")
-    run("apt-get update -qq", check=False)
-    install_package("certbot", "certbot", "apt-get install -y -qq certbot python3-certbot-nginx")
+    packages = ("certbot", "python3-certbot-nginx")
+    if is_dry_run():
+        print(f"  [DRY-RUN] Would install certificate tools: {', '.join(packages)}")
+        return
+    missing = missing_packages(packages)
+    if not missing:
+        print("  ✓ Certbot tools already installed")
+        return
+
+    print("  Installing certificate tools...")
+    run(["apt-get", *APT_LOCK_OPTIONS, *APT_UPDATE_OPTIONS, "update", "-qq"])
+    run(["apt-get", *APT_LOCK_OPTIONS, "install", "-y", "-qq", *missing],
+        env=os.environ | {"DEBIAN_FRONTEND": "noninteractive"})
+    remaining = missing_packages(packages)
+    if remaining:
+        raise RuntimeError(f"Certificate tools still missing after installation: {', '.join(remaining)}")
+    print("  ✓ Certbot tools installed")
 
 
 def obtain_letsencrypt_certificate(domains: StrList, email: Optional[str] = None, cert_name: Optional[str] = None) -> bool:
