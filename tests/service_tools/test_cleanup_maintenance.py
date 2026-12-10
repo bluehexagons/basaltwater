@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -518,9 +519,10 @@ class TestCleanupHelpers(unittest.TestCase):
         with patch.object(cleanup_maintenance, "_mounts", return_value={
             "/": "ext4", "/tmp": "tmpfs", "/run": "tmpfs",
         }):
-            mounts = cleanup_maintenance.discover_local_mount_points()
+            mounts, complete = cleanup_maintenance.discover_local_mount_points()
 
         self.assertEqual(mounts, ["/", "/tmp", "/srv/data"])
+        self.assertTrue(complete)
         mock_run.assert_called_once_with(
             [
                 "/usr/bin/findmnt",
@@ -550,52 +552,44 @@ class TestCleanupHelpers(unittest.TestCase):
         )
 
         with patch.object(cleanup_maintenance, "_mounts", return_value={"/": "ext4", "/tmp": "tmpfs"}):
-            mounts = cleanup_maintenance.discover_local_mount_points()
+            mounts, complete = cleanup_maintenance.discover_local_mount_points()
 
         self.assertEqual(mounts, ["/", "/tmp"])
+        self.assertFalse(complete)
 
     @patch("common.service_tools.cleanup_maintenance.os.statvfs")
     @patch("common.service_tools.cleanup_maintenance.os.stat")
-    @patch("common.service_tools.cleanup_maintenance.get_disk_usage_details")
     @patch(
         "common.service_tools.cleanup_maintenance.discover_local_mount_points",
-        return_value=["/", "/bind", "/srv/data"],
+        return_value=(["/", "/bind", "/srv/data"], True),
     )
     def test_collect_local_storage_usage_deduplicates_bind_mounts_and_counts_inodes(
         self,
         _discover,
-        mock_disk_usage,
         mock_stat,
         mock_statvfs,
     ):
-        root_usage = {
-            "total_mb": 1000,
-            "used_mb": 500,
-            "free_mb": 500,
-            "usage_percent": 50,
-        }
-        data_usage = {
-            "total_mb": 2000,
-            "used_mb": 1500,
-            "free_mb": 500,
-            "usage_percent": 75,
-        }
-        mock_disk_usage.side_effect = [root_usage.copy(), root_usage.copy(), data_usage]
+        root_usage = SimpleNamespace(
+            f_frsize=4096, f_blocks=256000, f_bfree=128000, f_bavail=102400, f_files=100, f_ffree=5,
+        )
+        data_usage = SimpleNamespace(
+            f_frsize=4096, f_blocks=200, f_bfree=50, f_bavail=50, f_files=200, f_ffree=100,
+        )
         mock_stat.side_effect = [
             SimpleNamespace(st_dev=1),
             SimpleNamespace(st_dev=1),
             SimpleNamespace(st_dev=2),
         ]
-        mock_statvfs.side_effect = [
-            SimpleNamespace(f_files=100, f_ffree=5),
-            SimpleNamespace(f_files=100, f_ffree=5),
-            SimpleNamespace(f_files=200, f_ffree=100),
-        ]
+        mock_statvfs.side_effect = [root_usage, root_usage, data_usage]
 
-        usage = cleanup_maintenance.collect_local_storage_usage()
+        usage, complete = cleanup_maintenance.collect_local_storage_usage()
 
+        self.assertTrue(complete)
         self.assertEqual(set(usage), {"/", "/srv/data"})
+        self.assertEqual(usage["/"]["free_mb"], 400)
+        self.assertEqual(usage["/"]["usage_percent"], 50)
         self.assertEqual(usage["/"]["inode_usage_percent"], 95)
+        self.assertEqual(usage["/srv/data"]["usage_percent"], 75)
         self.assertEqual(usage["/srv/data"]["inode_usage_percent"], 50)
 
     @patch("common.service_tools.cleanup_maintenance.send_notification_safe")
@@ -605,7 +599,7 @@ class TestCleanupHelpers(unittest.TestCase):
         mock_usage,
         mock_notify,
     ):
-        mock_usage.return_value = {
+        mock_usage.return_value = ({
             "/": {
                 "total_mb": 1000,
                 "used_mb": 920,
@@ -620,7 +614,7 @@ class TestCleanupHelpers(unittest.TestCase):
                 "usage_percent": 70,
                 "inode_usage_percent": 85,
             },
-        }
+        }, False)
 
         with tempfile.TemporaryDirectory() as state_dir:
             with patch.object(
@@ -639,7 +633,7 @@ class TestCleanupHelpers(unittest.TestCase):
     @patch("common.service_tools.cleanup_maintenance.send_notification_safe", return_value=True)
     @patch(
         "common.service_tools.cleanup_maintenance.collect_local_storage_usage",
-        return_value={
+        return_value=({
             "/": {
                 "total_mb": 1000,
                 "used_mb": 920,
@@ -647,7 +641,7 @@ class TestCleanupHelpers(unittest.TestCase):
                 "usage_percent": 92,
                 "inode_usage_percent": 40,
             },
-        },
+        }, True),
     )
     def test_repeated_storage_pressure_is_suppressed(self, _usage, mock_notify):
         with tempfile.TemporaryDirectory() as state_dir:
@@ -662,30 +656,44 @@ class TestCleanupHelpers(unittest.TestCase):
         mock_notify.assert_called_once()
 
     @patch("common.service_tools.cleanup_maintenance.send_notification_safe", return_value=True)
-    @patch(
-        "common.service_tools.cleanup_maintenance.collect_local_storage_usage",
-        side_effect=[
-            {
-                "/": {
-                    "total_mb": 1000,
-                    "used_mb": 920,
-                    "free_mb": 80,
-                    "usage_percent": 92,
-                    "inode_usage_percent": 40,
-                },
-            },
-            {},
-        ],
-    )
-    def test_storage_pressure_recovery_is_reported(self, _usage, mock_notify):
+    def test_storage_pressure_recovery_requires_a_complete_scan(self, mock_notify):
         with tempfile.TemporaryDirectory() as state_dir:
-            with patch.object(
-                cleanup_maintenance,
-                "STATE_FILE",
-                os.path.join(state_dir, "cleanup-state.json"),
+            data = os.path.join(state_dir, "data")
+            os.mkdir(data)
+            inventory = subprocess.CompletedProcess([], 0, json.dumps({
+                "filesystems": [{"target": "/", "fstype": "ext4"}, {"target": data, "fstype": "xfs"}],
+            }), "")
+            root_healthy = SimpleNamespace(
+                f_frsize=4096, f_blocks=4000, f_bfree=2000, f_bavail=2000, f_files=100, f_ffree=50,
+            )
+            data_healthy = SimpleNamespace(
+                f_frsize=4096, f_blocks=8000, f_bfree=4000, f_bavail=4000, f_files=100, f_ffree=50,
+            )
+            data_full = SimpleNamespace(
+                f_frsize=4096, f_blocks=8000, f_bfree=400, f_bavail=400, f_files=100, f_ffree=50,
+            )
+            with (
+                patch.object(cleanup_maintenance, "STATE_FILE", os.path.join(state_dir, "cleanup-state.json")),
+                patch.object(cleanup_maintenance, "_mounts", return_value={}),
+                patch.object(cleanup_maintenance.shutil, "which", return_value="/usr/bin/findmnt"),
+                patch.object(cleanup_maintenance, "run_command", side_effect=[
+                    inventory, inventory, subprocess.TimeoutExpired("findmnt", 30), inventory,
+                ]),
+                patch.object(cleanup_maintenance.os, "statvfs", side_effect=[
+                    root_healthy, data_full, root_healthy, OSError("probe failed"),
+                    root_healthy, root_healthy, data_healthy,
+                ]),
             ):
                 cleanup_maintenance.notify_if_storage_still_low(["cfg"])
+                firing_state = cleanup_maintenance._load_state()
+                self.assertIn("storage_pressure_fingerprint", firing_state)
+                for failure in ("usage probe", "mount discovery"):
+                    with self.subTest(failure=failure):
+                        cleanup_maintenance.notify_if_storage_still_low(["cfg"])
+                        self.assertEqual(cleanup_maintenance._load_state(), firing_state)
+                        mock_notify.assert_called_once()
                 cleanup_maintenance.notify_if_storage_still_low(["cfg"])
+                self.assertEqual(cleanup_maintenance._load_state(), {})
 
         self.assertEqual(mock_notify.call_count, 2)
         self.assertEqual(mock_notify.call_args_list[0].kwargs["state"], "firing")
@@ -694,7 +702,7 @@ class TestCleanupHelpers(unittest.TestCase):
     @patch("common.service_tools.cleanup_maintenance.send_notification_safe")
     @patch(
         "common.service_tools.cleanup_maintenance.collect_local_storage_usage",
-        return_value={
+        return_value=({
             "/": {
                 "total_mb": 1000,
                 "used_mb": 700,
@@ -702,7 +710,7 @@ class TestCleanupHelpers(unittest.TestCase):
                 "usage_percent": 70,
                 "inode_usage_percent": 20,
             },
-        },
+        }, True),
     )
     def test_low_space_notification_skips_when_usage_is_ok(self, _usage, mock_notify):
         cleanup_maintenance.notify_if_storage_still_low([])

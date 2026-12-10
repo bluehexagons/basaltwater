@@ -16,7 +16,6 @@ from logging import ERROR, INFO, WARNING, DEBUG
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../..'))
 
 from lib.agent_storage_inventory import _mounts
-from lib.disk_utils import get_disk_usage_details
 from lib.kernel_cleanup import obsolete_kernel_packages, obsolete_manual_kernels
 from lib.logging_utils import get_service_logger, log_event
 from lib.atomic_io import write_json_atomic
@@ -42,7 +41,7 @@ from lib.proxmox_preflight import (
     is_proxmox_host,
 )
 from lib.notifications import load_notification_configs_from_state, send_notification_safe
-from lib.types import JSONDict
+from lib.types import BYTES_PER_MB
 from lib.streamed_process import CommandOutputLimitError, run_captured
 from lib.temporary_storage import clean_temporary_artifacts
 from lib.validation import validate_filesystem_path, validate_positive_integer
@@ -476,19 +475,21 @@ def log_tmp_usage(tmp_dir: str = "/tmp") -> None:
         )
 
 
-def discover_local_mount_points() -> list[str]:
-    """Return real local filesystems and separate memory mounts for temp storage."""
+def discover_local_mount_points() -> tuple[list[str], bool]:
+    """Return local mount points and whether filesystem discovery completed."""
     targets = {"/"}
+    complete = True
     try:
         mounts = _mounts()
         targets.update(path for path in BASALTWATER_TMP_DIRS if mounts.get(path) in {"tmpfs", "ramfs"})
     except (OSError, ValueError) as exc:
         log_event(logger, "Could not discover temporary filesystems", level=WARNING, error=str(exc))
+        complete = False
     fallback = sorted(targets)
     findmnt = shutil.which("findmnt")
     if not findmnt:
         log_event(logger, "findmnt not found, using fallback filesystem inventory")
-        return fallback
+        return fallback, False
 
     try:
         result = run_command(
@@ -502,7 +503,7 @@ def discover_local_mount_points() -> list[str]:
             level=WARNING,
             error=str(exc),
         )
-        return fallback
+        return fallback, False
 
     if result.returncode != 0:
         details = result.stderr.strip() or f"findmnt exited {result.returncode}"
@@ -512,44 +513,44 @@ def discover_local_mount_points() -> list[str]:
             level=WARNING,
             error=details,
         )
-        return fallback
+        return fallback, False
 
     try:
-        document: JSONDict = json.loads(result.stdout)
+        document = json.loads(result.stdout)
     except (json.JSONDecodeError, TypeError):
         log_event(
             logger,
             "Could not parse local filesystem inventory, using fallback inventory",
             level=WARNING,
         )
-        return fallback
-    if not isinstance(document, dict):
+        return fallback, False
+    filesystems = document.get("filesystems") if isinstance(document, dict) else None
+    if not isinstance(filesystems, list):
         log_event(
             logger,
             "Invalid local filesystem inventory, using fallback inventory",
             level=WARNING,
         )
-        return fallback
+        return fallback, False
 
     def collect_targets(nodes: object) -> None:
+        nonlocal complete
         if not isinstance(nodes, list):
+            complete = False
             return
         for node in nodes:
             if not isinstance(node, dict):
+                complete = False
                 continue
             target = node.get("target")
             filesystem_type = node.get("fstype")
-            is_remote = (
-                isinstance(filesystem_type, str)
-                and (
-                    filesystem_type in _REMOTE_FILESYSTEM_TYPES
-                    or filesystem_type.startswith("fuse.")
-                )
-            )
-            if isinstance(target, str) and os.path.isabs(target) and not is_remote:
+            if not isinstance(target, str) or not os.path.isabs(target) or not isinstance(filesystem_type, str):
+                complete = False
+            elif filesystem_type not in _REMOTE_FILESYSTEM_TYPES and not filesystem_type.startswith("fuse."):
                 try:
                     validate_filesystem_path(target, must_exist=True)
                 except ValueError:
+                    complete = False
                     log_event(
                         logger,
                         "Skipping invalid filesystem mount point",
@@ -558,24 +559,24 @@ def discover_local_mount_points() -> list[str]:
                     )
                 else:
                     targets.add(target)
-            collect_targets(node.get("children"))
+            if "children" in node:
+                collect_targets(node["children"])
 
-    collect_targets(document.get("filesystems"))
-    return sorted(targets, key=lambda target: (target != "/", target.count("/"), target))
+    collect_targets(filesystems)
+    return sorted(targets, key=lambda target: (target != "/", target.count("/"), target)), complete
 
 
-def collect_local_storage_usage() -> dict[str, dict[str, int]]:
-    """Collect block and inode usage once per real local filesystem."""
+def collect_local_storage_usage() -> tuple[dict[str, dict[str, int]], bool]:
+    """Collect block and inode usage and retain discovery and probe failures."""
     usage_by_mount: dict[str, dict[str, int]] = {}
     seen_filesystems: set[tuple[int, int, int, int]] = set()
-    for mount_point in discover_local_mount_points():
-        usage = get_disk_usage_details(mount_point)
-        if usage.get("total_mb", 0) <= 0:
-            continue
+    mount_points, complete = discover_local_mount_points()
+    for mount_point in mount_points:
         try:
             stat_result = os.stat(mount_point)
             filesystem_stats = os.statvfs(mount_point)
         except OSError as exc:
+            complete = False
             log_event(
                 logger,
                 "Could not inspect local filesystem usage",
@@ -585,27 +586,29 @@ def collect_local_storage_usage() -> dict[str, dict[str, int]]:
             )
             continue
 
+        blocks = filesystem_stats.f_blocks
+        used_blocks = blocks - filesystem_stats.f_bfree
+        block_size = filesystem_stats.f_frsize
         inode_total = filesystem_stats.f_files
         inode_used = max(0, inode_total - filesystem_stats.f_ffree)
-        usage["inode_usage_percent"] = (
-            int((inode_used / inode_total) * 100) if inode_total > 0 else 0
-        )
-        signature = (
-            stat_result.st_dev,
-            usage.get("total_mb", 0),
-            usage.get("used_mb", 0),
-            usage.get("free_mb", 0),
-        )
+        usage = {
+            "total_mb": blocks * block_size // BYTES_PER_MB,
+            "used_mb": used_blocks * block_size // BYTES_PER_MB,
+            "free_mb": filesystem_stats.f_bavail * block_size // BYTES_PER_MB,
+            "usage_percent": used_blocks * 100 // blocks if blocks > 0 else 0,
+            "inode_usage_percent": inode_used * 100 // inode_total if inode_total > 0 else 0,
+        }
+        signature = (stat_result.st_dev, usage["total_mb"], usage["used_mb"], usage["free_mb"])
         if signature in seen_filesystems:
             continue
         seen_filesystems.add(signature)
         usage_by_mount[mount_point] = usage
-    return usage_by_mount
+    return usage_by_mount, complete
 
 
 def notify_if_storage_still_low(notification_configs) -> None:
     """Notify on storage-pressure transitions, not every maintenance run."""
-    usage_by_mount = collect_local_storage_usage()
+    usage_by_mount, complete = collect_local_storage_usage()
     crowded = {
         mount_point: usage
         for mount_point, usage in usage_by_mount.items()
@@ -618,7 +621,9 @@ def notify_if_storage_still_low(notification_configs) -> None:
         previous_fingerprint = ""
 
     if not crowded:
-        if previous_fingerprint:
+        if previous_fingerprint and not complete:
+            log_event(logger, "Storage pressure recovery deferred because the scan was incomplete", level=WARNING)
+        elif previous_fingerprint:
             delivered = send_notification_safe(
                 notification_configs,
                 subject="Info: storage pressure recovered",
