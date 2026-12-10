@@ -1,8 +1,13 @@
 <# Shared native Windows runner paths, state and bounded subprocess handling. #>
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$script:RunnerVersion = '2.338.1'
-$script:RunnerSha256 = '478f533ac2c349040fbaea7e158f7f7d0235085cf35bc81f661af0c715207ff9'
+
+function Get-RunnerBinaryVersion([string]$Application) {
+    $assembly = Join-Path $Application 'bin\Runner.Listener.dll'
+    if (Test-Path -LiteralPath $assembly -PathType Leaf) {
+        return [Reflection.AssemblyName]::GetAssemblyName($assembly).Version.ToString(3)
+    }
+}
 
 function Get-RunnerRoot {
     return Join-Path $env:LOCALAPPDATA 'Basaltwater\github-runner'

@@ -76,8 +76,8 @@ counts toward timeouts; order is unspecified and downloads before the hook can
 overlap. Drain jobs before setup and repeat the complete desired repository,
 allowlist and label sets. Omitted repos are disabled; re-adding reuses healthy
 credentials. Group/label changes retire credentials and accept a fresh token;
-remove retired GitHub entries. Self-updates are disabled; use a reviewed new
-Basaltwater source revision for updates. From an updated installer, run
+remove retired GitHub entries. To refresh Basaltwater's Windows and WSL
+integration scripts, run
 `& .\install.ps1 -Resume -UpdateSource` (optionally `-Version REF`);
 ordinary `-Resume` retains its pin. This also upgrades an existing WSL installation
 that predates runner support. Add the desired `-CIRepository`/`-CIAllowedUser`
@@ -90,7 +90,14 @@ the error identifies the retained `app.previous` recovery directory. Do not
 delete that directory before recovering its registration files. A subsequent
 setup also recovers an interruption between the application renames.
 
-The checksum-pinned official x64 runner is **2.338.1**. State, workspaces, bounded
+Setup verifies the latest stable GitHub runner archive against its published
+checksum. The scheduled task uses GitHub's launcher so registered runners can
+apply GitHub's native updates. Runners registered by older Basaltwater releases
+with native updates disabled require a one-time registration refresh. Update
+the WSL setup and invoke the runner's `register` action with a fresh token for
+each affected scope.
+
+State, workspaces, bounded
 gate outcomes and `_diag` logs live under `%LOCALAPPDATA%\Basaltwater\github-runner`,
 restricted to the owner, Administrators and SYSTEM. Registration diagnostics are
 discarded. Jobs can access the owner's Windows/WSL files and saved logins; use

@@ -58,14 +58,43 @@ function Get-RegistrationToken([string]$Target, [bool]$IsOrganization) {
     return $token
 }
 
-function Install-RunnerApplication([string]$Directory) {
-    $Directory = [IO.Path]::GetFullPath($Directory).TrimEnd('\')
+function Get-LatestRunnerRelease {
+    $release = Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 -Uri 'https://api.github.com/repos/actions/runner/releases/latest'
+    if ($release.draft -ne $false -or $release.prerelease -ne $false -or
+        $release.tag_name -cnotmatch '\Av(2\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4}))\z') {
+        throw 'GitHub did not publish a supported stable runner release'
+    }
+    $version = $Matches[1]
+    $name = "actions-runner-win-x64-$version.zip"
+    $url = "https://github.com/actions/runner/releases/download/v$version/$name"
+    $assets = @($release.assets | Where-Object { $_.name -ceq $name })
+    if ($assets.Count -ne 1 -or $assets[0].browser_download_url -cne $url -or
+        $assets[0].digest -notmatch '\Asha256:([0-9a-f]{64})\z') {
+        throw 'Official Windows runner asset or publisher checksum is unavailable'
+    }
+    return [pscustomobject]@{Version = $version; Name = $name; Url = $url; Sha256 = $Matches[1].ToLowerInvariant()}
+}
+
+function Test-RunnerSelfUpdateDisabled([string]$Application) {
+    $settingsPath = Join-Path $Application '.runner'
+    $settings = Get-Item -LiteralPath $settingsPath -Force -ErrorAction SilentlyContinue
+    if (-not $settings) { return $false }
+    if ($settings.PSIsContainer -or $settings.Length -gt 64KB -or
+        $settings.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Invalid runner settings file' }
+    $configuration = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
+    $flag = $configuration.PSObject.Properties['DisableUpdate']
+    return ($null -ne $flag -and $flag.Value -eq $true)
+}
+
+function Install-RunnerApplication([string]$Directory, $Release) {
+    $separator = [IO.Path]::DirectorySeparatorChar
+    $Directory = [IO.Path]::GetFullPath($Directory).TrimEnd($separator)
     $app = Join-Path $Directory 'app'
     $previous = Join-Path $Directory 'app.previous'
     $staged = Join-Path $Directory ('staging-' + [guid]::NewGuid().ToString('N'))
     # Verify every rename/recursive cleanup target stays inside this instance.
     foreach ($path in @($app, $previous, $staged)) {
-        if (-not [IO.Path]::GetFullPath($path).StartsWith(($Directory + '\'), [StringComparison]::OrdinalIgnoreCase)) {
+        if (-not [IO.Path]::GetFullPath($path).StartsWith(($Directory + $separator), [StringComparison]::OrdinalIgnoreCase)) {
             throw 'Runner application path escapes its instance'
         }
         if ((Test-Path -LiteralPath $path) -and
@@ -77,30 +106,28 @@ function Install-RunnerApplication([string]$Directory) {
     if ((Test-Path -LiteralPath $previous) -and -not (Test-Path -LiteralPath $app)) {
         Move-Item -LiteralPath $previous -Destination $app
     }
-    $marker = Join-Path $app 'basaltwater-version'
-    $ready = (Test-Path -LiteralPath $marker) -and
-        [IO.File]::ReadAllText($marker).Trim() -eq $script:RunnerVersion -and
+    $installed = Get-RunnerBinaryVersion $app
+    $ready = $installed -and [version]$installed -ge [version]$Release.Version -and
         (Test-Path -LiteralPath (Join-Path $app 'bin\Runner.Listener.exe')) -and
-        (Test-Path -LiteralPath (Join-Path $app 'bin\Runner.Worker.exe'))
+        (Test-Path -LiteralPath (Join-Path $app 'bin\Runner.Worker.exe')) -and
+        (Test-Path -LiteralPath (Join-Path $app 'run.cmd'))
     if (Test-Path -LiteralPath $previous) {
         if (-not $ready) { throw "Runner recovery backup needs inspection before retrying: $previous" }
         Remove-Item -LiteralPath $previous -Recurse -Force
     }
-    if ($ready) { return }
-    $archive = Join-Path (Get-RunnerRoot) ('actions-runner-win-x64-' + $script:RunnerVersion + '.zip')
+    if ($ready) { return $installed }
+    $archive = Join-Path (Get-RunnerRoot) $Release.Name
     if (-not (Test-Path -LiteralPath $archive)) {
         $download = $archive + '.download'
         try {
-            Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri (
-                'https://github.com/actions/runner/releases/download/v' + $script:RunnerVersion +
-                '/actions-runner-win-x64-' + $script:RunnerVersion + '.zip') -OutFile $download
-            if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant() -ne $script:RunnerSha256) {
+            Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri $Release.Url -OutFile $download
+            if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Release.Sha256) {
                 throw 'Runner archive checksum mismatch'
             }
             Move-Item -LiteralPath $download -Destination $archive -Force
         } finally { Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue }
     }
-    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $script:RunnerSha256) {
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Release.Sha256) {
         throw 'Runner archive checksum mismatch; remove the cached archive and retry'
     }
     try {
@@ -108,12 +135,15 @@ function Install-RunnerApplication([string]$Directory) {
         foreach ($name in @('Runner.Listener.exe', 'Runner.Worker.exe')) {
             if (-not (Test-Path -LiteralPath (Join-Path $staged ('bin\' + $name)))) { throw 'Incomplete runner archive' }
         }
+        if ((Get-RunnerBinaryVersion $staged) -ne $Release.Version -or
+            -not (Test-Path -LiteralPath (Join-Path $staged 'run.cmd') -PathType Leaf)) {
+            throw 'Staged GitHub runner version or launcher did not match the selected release'
+        }
         if (Test-Path -LiteralPath $app) {
             foreach ($name in @('.runner', '.credentials', '.credentials_rsaparams')) {
                 if (Test-Path -LiteralPath (Join-Path $app $name)) { Copy-Item -LiteralPath (Join-Path $app $name) -Destination $staged -Force }
             }
         }
-        [IO.File]::WriteAllText((Join-Path $staged 'basaltwater-version'), $script:RunnerVersion)
         if (Test-Path -LiteralPath $app) { Move-Item -LiteralPath $app -Destination $previous }
         try {
             Move-Item -LiteralPath $staged -Destination $app
@@ -126,6 +156,7 @@ function Install-RunnerApplication([string]$Directory) {
             throw $activationError
         }
         if (Test-Path -LiteralPath $previous) { Remove-Item -LiteralPath $previous -Recurse -Force }
+        return $Release.Version
     } finally { Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
@@ -154,7 +185,7 @@ function Register-Runner($Record, $Setup, [string]$Token) {
         $target = if ($policy.organization) { $policy.organization } else { $policy.repository }
         $id = Split-Path -Leaf $directory
         $work = Join-Path $directory 'work'
-        $arguments = 'configure --unattended --replace --disableupdate --url https://github.com/' + $target +
+        $arguments = 'configure --unattended --replace --url https://github.com/' + $target +
             ' --name basaltwater-' + $env:COMPUTERNAME + '-' + $id + ' --work "' + $work + '"'
         if ($policy.labels.Count) { $arguments += ' --labels ' + ($policy.labels -join ',') }
         # The group is an environment input too, so arbitrary group names never enter command parsing.
@@ -197,7 +228,8 @@ function Invoke-RunnerCommand {
             $task = Get-ScheduledTask -TaskName (Get-RunnerTaskName (Split-Path -Leaf $record.Directory)) -ErrorAction SilentlyContinue
             [pscustomobject]@{ Scope = ($policy.organization + $policy.repository); Registration = $policy.registration;
                 Enabled = $policy.enabled; Task = $(if ($task) { $task.State } else { 'missing' });
-                Version = $policy.runner_version; Outcomes = (Join-Path $record.Directory 'outcomes.json') }
+                Version = (Get-RunnerBinaryVersion (Join-Path $record.Directory 'app'));
+                Outcomes = (Join-Path $record.Directory 'outcomes.json') }
         }
         return
     }
@@ -210,6 +242,7 @@ function Invoke-RunnerCommand {
         }
         return
     }
+    if ($Action -eq 'setup') { $release = Get-LatestRunnerRelease }
     New-Item -ItemType Directory -Path $root -Force | Out-Null
     if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw 'Runner directory must not be a reparse point'
@@ -262,7 +295,7 @@ function Invoke-RunnerCommand {
             New-Item -ItemType Directory -Path $directory -Force | Out-Null
             $policy = [pscustomobject]@{ schema = 1; repository = $(if ($Organization) { '' } else { $target });
                 organization = $Organization; runner_group = $RunnerGroup; allowed_users = @($AllowedUser);
-                labels = @($Label); runner_version = $script:RunnerVersion; registration = 'pending'; enabled = $true }
+                labels = @($Label); runner_version = $release.Version; registration = 'pending'; enabled = $true }
             $policyPath = Join-Path $directory 'policy.json'
             $candidate = Join-Path $directory 'candidate.json'
             try {
@@ -286,8 +319,8 @@ function Invoke-RunnerCommand {
                     }
                 }
             }
+            $policy.runner_version = Install-RunnerApplication $directory $release
             Write-RunnerJson $policyPath $policy
-            Install-RunnerApplication $directory
             $hook = Join-Path $directory 'job-started.ps1'
             $invoke = "& '" + (Join-Path $tools 'Invoke-GitHubRunnerHook.ps1').Replace("'", "''") +
                 "' -PolicyPath '" + $policyPath.Replace("'", "''") + "'"
@@ -325,7 +358,13 @@ try {
     foreach ($record in $records) {
         $policy = $record.Policy
         $target = $policy.organization + $policy.repository
-        if ($policy.registration -eq 'registered') { continue }
+        if ($policy.registration -eq 'registered') {
+            if (-not (Test-RunnerSelfUpdateDisabled (Join-Path $record.Directory 'app'))) { continue }
+            if (-not ($RegisterWithGh -or $RegistrationTokenFile -or $PromptToken)) {
+                Write-Warning "$target was registered with native updates disabled. Repeat registration with a fresh token to enable them."
+                continue
+            }
+        }
         try {
             $token = Get-RegistrationToken $target ([bool]$policy.organization)
             if ($token) { Register-Runner $record $setup $token }

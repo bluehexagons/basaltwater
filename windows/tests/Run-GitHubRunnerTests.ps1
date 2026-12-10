@@ -55,9 +55,18 @@ try {
     Assert-True ((Get-Content -LiteralPath $json -Raw | ConvertFrom-Json).enabled) 'JSON round trip failed'
 
     $setupScript = Join-Path $windows 'Setup-GitHubRunner.ps1'
-    foreach ($name in @('Get-RegistrationToken', 'Register-Runner', 'Set-RunnerTask', 'Install-RunnerApplication')) {
+    foreach ($name in @('Get-RegistrationToken', 'Get-LatestRunnerRelease', 'Test-RunnerSelfUpdateDisabled',
+                          'Register-Runner', 'Set-RunnerTask', 'Install-RunnerApplication')) {
         Invoke-Expression (Import-TestFunction $setupScript $name)
     }
+    $script:PublishedVersion = '2.339.5'
+    function Invoke-RestMethod {
+        $name = "actions-runner-win-x64-$script:PublishedVersion.zip"
+        [pscustomobject]@{ tag_name = "v$script:PublishedVersion"; draft = $false; prerelease = $false;
+            assets = @([pscustomobject]@{ name = $name; digest = "sha256:$('a' * 64)";
+                browser_download_url = "https://github.com/actions/runner/releases/download/v$script:PublishedVersion/$name" }) }
+    }
+    Assert-True ((Get-LatestRunnerRelease).Version -eq '2.339.5') 'Windows bootstrap did not resolve the stable release'
     # Upgrade a disposable ZIP and inject a failed activation rename.
     & {
         $instance = Join-Path $temporary 'upgrade instance'
@@ -71,11 +80,16 @@ try {
         foreach ($name in @('.runner', '.credentials', '.credentials_rsaparams')) {
             [IO.File]::WriteAllText((Join-Path $app $name), 'preserved registration')
         }
-        [IO.File]::WriteAllText((Join-Path $app 'basaltwater-version'), 'old version')
-        $archive = Join-Path (Get-RunnerRoot) ('actions-runner-win-x64-' + $script:RunnerVersion + '.zip')
+        [IO.File]::WriteAllText((Join-Path $app 'bin\Runner.Listener.dll'), '2.338.1')
+        [IO.File]::WriteAllText((Join-Path $bundle 'bin\Runner.Listener.dll'), $script:PublishedVersion)
+        [IO.File]::WriteAllText((Join-Path $bundle 'run.cmd'), 'test runner launcher')
+        function Get-RunnerBinaryVersion([string]$Application) {
+            [IO.File]::ReadAllText((Join-Path $Application 'bin\Runner.Listener.dll'))
+        }
+        $release = Get-LatestRunnerRelease
+        $archive = Join-Path (Get-RunnerRoot) $release.Name
         Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath $archive
-        $savedDigest = $script:RunnerSha256
-        $script:RunnerSha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        $release.Sha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
         $script:FailActivation = $true
         $script:FailRollback = $false
         function Move-Item {
@@ -88,27 +102,27 @@ try {
             }
             Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
         }
-        try {
-            Assert-Throws { Install-RunnerApplication $instance } 'activation failure'
-            Assert-True ([IO.File]::ReadAllText((Join-Path $app 'basaltwater-version')) -eq 'old version') 'Failed upgrade lost the old app'
+        & {
+            Assert-Throws { Install-RunnerApplication $instance $release } 'activation failure'
+            Assert-True ((Get-RunnerBinaryVersion $app) -eq '2.338.1') 'Failed upgrade lost the old app'
             foreach ($name in @('.runner', '.credentials', '.credentials_rsaparams')) {
                 Assert-True ([IO.File]::ReadAllText((Join-Path $app $name)) -eq 'preserved registration') 'Failed upgrade lost registration'
             }
             Assert-True (@(Get-ChildItem -LiteralPath $instance -Filter 'staging-*').Count -eq 0) 'Failed upgrade left a staging directory'
             $script:FailRollback = $true
-            Assert-Throws { Install-RunnerApplication $instance } 'registration is preserved at'
+            Assert-Throws { Install-RunnerApplication $instance $release } 'registration is preserved at'
             $previous = Join-Path $instance 'app.previous'
             Assert-True ([IO.File]::ReadAllText((Join-Path $previous '.credentials')) -eq 'preserved registration') 'Failed rollback lost its recovery copy'
             $script:FailRollback = $false
             # Also exercise recovery after a process stops between the two renames.
-            Assert-Throws { Install-RunnerApplication $instance } 'activation failure'
+            Assert-Throws { Install-RunnerApplication $instance $release } 'activation failure'
             Assert-True (Test-Path -LiteralPath (Join-Path $app '.credentials')) 'Interrupted rename did not recover registration'
             $script:FailActivation = $false
-            Install-RunnerApplication $instance
-            Assert-True ([IO.File]::ReadAllText((Join-Path $app 'basaltwater-version')) -eq $script:RunnerVersion) 'Upgrade retry did not activate the new app'
+            $installed = Install-RunnerApplication $instance $release
+            Assert-True ($installed -eq $release.Version) 'Upgrade retry did not activate the new app'
             Assert-True ([IO.File]::ReadAllText((Join-Path $app '.credentials')) -eq 'preserved registration') 'Successful upgrade lost registration'
             Assert-True (-not (Test-Path -LiteralPath (Join-Path $instance 'app.previous'))) 'Successful upgrade left a backup'
-        } finally { $script:RunnerSha256 = $savedDigest }
+        }
     }
     $RegisterWithGh = $false; $PromptToken = $false
     $RegistrationTokenFile = Join-Path $temporary 'registration-token'
@@ -132,15 +146,19 @@ try {
         $script:RegistrationCalls++
         Assert-True ($Arguments -notmatch ('a' * 30)) 'Token was included in command arguments'
         Assert-True ($Environment.ACTIONS_RUNNER_INPUT_TOKEN -eq ('a' * 30)) 'Short-lived token missing from child environment'
-        Assert-True ($Arguments -match '--replace' -and $Arguments -match '--disableupdate') 'Registration settings missing'
+        Assert-True ($Arguments -match '--replace' -and $Arguments -notmatch '--disableupdate') 'Native runner auto-updates should be enabled'
         Assert-True ($File -match 'Runner.Listener.exe$') 'Wrong registration executable'
         [IO.File]::WriteAllText((Join-Path $Directory 'vendor-diagnostics'), 'sensitive')
         if ($script:ConfigurationFailure) { throw 'Runner configuration failed' }
         $names = if ($script:IncompleteCredentials) { @('.runner') } else { @('.runner', '.credentials', '.credentials_rsaparams') }
-        foreach ($name in $names) { [IO.File]::WriteAllText((Join-Path $Directory $name), 'fixture') }
+        foreach ($name in $names) { [IO.File]::WriteAllText((Join-Path $Directory $name), '{}') }
     }
     Register-Runner $record $null ('a' * 30)
     Assert-True ($record.Policy.registration -eq 'registered') 'Successful registration was not published'
+    $installedApp = Join-Path $directory 'app'
+    Assert-True (-not (Test-RunnerSelfUpdateDisabled $installedApp)) 'Fresh registration disables updates'
+    [IO.File]::WriteAllText((Join-Path $installedApp '.runner'), '{"DisableUpdate":true}')
+    Assert-True (Test-RunnerSelfUpdateDisabled $installedApp) 'Old runner update opt-out was not detected'
     Assert-True (@(Get-ChildItem -LiteralPath $directory -Filter 'registration-*').Count -eq 0) 'Registration diagnostics survived success'
     $record.Policy.registration = 'pending'
     $script:IncompleteCredentials = $true
@@ -179,8 +197,9 @@ try {
         Assert-True ($candidate.allowed_users.Count -gt 0) 'Policy validation received no allowlist'
     }
     function Install-RunnerApplication {
-        param($Directory)
+        param($Directory, $Release)
         New-Item -ItemType Directory -Path (Join-Path $Directory 'app/bin'), (Join-Path $Directory 'app/externals') -Force | Out-Null
+        return $Release.Version
     }
     $script:DeniedTarget = ''
     $script:TokenRequests = @()
@@ -194,7 +213,7 @@ try {
     function Invoke-RunnerProcess {
         param($File, $Arguments, $Directory, $Environment)
         foreach ($name in @('.runner', '.credentials', '.credentials_rsaparams')) {
-            [IO.File]::WriteAllText((Join-Path $Directory $name), 'fixture')
+            [IO.File]::WriteAllText((Join-Path $Directory $name), '{}')
         }
     }
     $Action = 'setup'; $Repository = @('owner/one', 'owner/two'); $Organization = ''
@@ -213,6 +232,17 @@ try {
     $Repository = @('owner/two', 'owner/one')
     Invoke-RunnerCommand
     Assert-True ($script:TokenRequests.Count -eq 0) 'Healthy reordered registrations requested new credentials'
+    $first = Get-RunnerPolicies | Where-Object { $_.Policy.repository -eq 'owner/one' }
+    $firstApp = Join-Path $first.Directory 'app'
+    [IO.File]::WriteAllText((Join-Path $firstApp '.runner'), '{"DisableUpdate":true}')
+    $RegisterWithGh = $false
+    Invoke-RunnerCommand -WarningAction SilentlyContinue
+    Assert-True (Test-RunnerSelfUpdateDisabled $firstApp) 'Tokenless setup replaced an existing registration'
+    $RegisterWithGh = $true
+    Invoke-RunnerCommand
+    Assert-True ($script:TokenRequests.Count -eq 1 -and $script:TokenRequests[0] -eq 'owner/one') 'Updater migration did not target only the opted-out runner'
+    Assert-True (-not (Test-RunnerSelfUpdateDisabled $firstApp)) 'Registration refresh did not enable native updates'
+    $script:TokenRequests = @()
     $Repository = @('owner/two')
     Invoke-RunnerCommand
     $disabled = @(Get-RunnerPolicies | Where-Object { -not $_.Policy.enabled })

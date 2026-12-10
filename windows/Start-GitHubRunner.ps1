@@ -11,8 +11,9 @@ try {
         $policy = Get-Content -LiteralPath (Join-Path $directory 'policy.json') -Raw | ConvertFrom-Json
         if (-not $policy.enabled -or $policy.registration -ne 'registered') { return }
         $info = New-Object Diagnostics.ProcessStartInfo
-        $info.FileName = Join-Path $directory 'app\bin\Runner.Listener.exe'
-        $info.Arguments = 'run'
+        # Keep the vendor launcher alive while Listener exits for a self-update.
+        $info.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
+        $info.Arguments = '/d /c run.cmd'
         $info.WorkingDirectory = Join-Path $directory 'app'
         $info.UseShellExecute = $false
         $info.CreateNoWindow = $true
