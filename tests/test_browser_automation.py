@@ -571,6 +571,11 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
     def test_wrapper_selects_engine_and_private_output_without_starting_browser(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            runtime = root / "runtime"
+            release = runtime / "release"
+            release.mkdir(parents=True)
+            current = runtime / "current"
+            current.symlink_to(release, target_is_directory=True)
             browser = root / "browser"
             browser.touch(mode=0o700)
             node = root / "node"
@@ -580,7 +585,11 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
                             f'  echo "{browser}"\nelse\n  printf "%s\\n" "$@"\nfi\n')
             node.chmod(0o700)
             wrapper = root / "mcp"
-            wrapper.write_text(browser_automation_steps._MCP_WRAPPER_CONTENT.replace(browser_automation_steps.SYSTEM_NODE, str(node)))
+            wrapper.write_text(
+                browser_automation_steps._MCP_WRAPPER_CONTENT
+                .replace(browser_automation_steps.PLAYWRIGHT_ROOT, str(runtime))
+                .replace(browser_automation_steps.SYSTEM_NODE, str(node))
+            )
             for engine, arguments, suffix in (("chromium", [], ""), ("firefox", ["--engine", "firefox"], "/firefox")):
                 result = subprocess.run(["sh", str(wrapper), *arguments], env={"HOME": directory,
                                         "NODE_OPTIONS": "--require=/unrelated/preload", "NODE_PATH": "/unrelated/modules",
@@ -588,6 +597,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
                                         text=True, capture_output=True, timeout=5, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 argv = result.stdout.splitlines()
+                self.assertEqual(argv[0], str(release / "node_modules/@playwright/mcp/cli.js"))
                 self.assertEqual(argv[argv.index("--browser") + 1], engine)
                 evidence = root / (".local/state/basaltwater/playwright-mcp" + suffix)
                 self.assertEqual(argv[argv.index("--output-dir") + 1], str(evidence))
@@ -598,8 +608,14 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
                                     "NODE_PATH": "/unrelated/modules", "NODE_EXTRA_CA_CERTS": "/fixture/ca.pem"},
                                     text=True, capture_output=True, timeout=5, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
+            current.unlink()
+            result = subprocess.run(["sh", str(wrapper)], env={"HOME": directory},
+                                    text=True, capture_output=True, timeout=5, check=False)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Managed Playwright runtime is missing", result.stderr)
             for args in (["--engine"], ["--engine", "invalid"]):
-                result = subprocess.run(["sh", str(wrapper), *args], capture_output=True, timeout=5, check=False)
+                result = subprocess.run(["sh", str(wrapper), *args], env={"HOME": directory},
+                                        capture_output=True, timeout=5, check=False)
                 self.assertEqual(result.returncode, 2)
 
     def test_smoke_test_reports_resource_pressure_on_process_timeout(self) -> None:
