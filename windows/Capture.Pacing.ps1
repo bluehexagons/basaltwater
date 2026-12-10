@@ -1,29 +1,119 @@
 <# Process-identity-bound, explicitly selected PresentMon 2.6 CSV collection.
    Requires Capture.Common, Development.Common and Development.Diagnostics. #>
 . (Join-Path $PSScriptRoot 'Evidence.Target.ps1')
-function Get-NativePresentMon([string]$Path='') {
-    if(-not $Path){$Path=Join-Path $env:LOCALAPPDATA 'Basaltwater\native-evidence-tools\PresentMon-2.6.0\PresentMon-2.6.0-x64.exe'}
-    Assert-NativeDesktopPath $Path
-    if(-not(Test-Path -LiteralPath $Path -PathType Leaf)){throw 'PresentMon absent; explicitly run desktop pacing install, or select a reviewed 2.6.0 executable with --presentmon PATH'}
-    if([IO.Path]::GetExtension($Path) -ine '.exe'){throw 'PresentMon must be a native executable'}
-    # This interface is qualified against a single reproducible console build.
-    if((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'b2a706bc6ad475749e3b7e3409263aa1e6906d45bdcf993f6dbc0f660188f1af'){throw 'PresentMon build is not the qualified 2.6.0 console release; review/update its CLI contract explicitly'}
-    return $Path
+$script:PresentMonVersionPattern = '2\.6\.(?:0|[1-9][0-9]{0,4})'
+$script:PresentMonLegacySha256 = 'b2a706bc6ad475749e3b7e3409263aa1e6906d45bdcf993f6dbc0f660188f1af'
+
+function Get-NativePresentMonRoot {
+    return Join-Path $env:LOCALAPPDATA 'Basaltwater\native-evidence-tools\PresentMon'
 }
+
+function Read-NativePresentMonRelease([string]$Root) {
+    $manifest = Join-Path $Root 'release.json'
+    Assert-NativeDesktopPath $manifest
+    if (-not (Test-Path -LiteralPath $manifest)) { return $null }
+    $record = Read-NativeHeldJson $manifest 4096
+    if ($record.version -cnotmatch "\A$script:PresentMonVersionPattern\z" -or
+        $record.sha256 -cnotmatch '\A[0-9a-f]{64}\z') { throw 'Invalid installed PresentMon release record' }
+    return $record
+}
+
+function Get-NativePresentMon([string]$Path='') {
+    $root = Get-NativePresentMonRoot
+    $record = Read-NativePresentMonRelease $root
+    $explicit = [bool]$Path
+    if (-not $Path) {
+        $Path = if ($record) { Join-Path $root "PresentMon-$($record.version)-x64.exe" }
+                else { Join-Path (Split-Path -Parent $root) 'PresentMon-2.6.0\PresentMon-2.6.0-x64.exe' }
+    }
+    Assert-NativeDesktopPath $Path
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'PresentMon absent; run desktop pacing install' }
+    if ($record -and -not $explicit) { Assert-NativeDesktopPrivatePath $Path }
+    if ([IO.Path]::GetExtension($Path) -ine '.exe' -or (Get-Item -LiteralPath $Path).Length -gt 16MB) {
+        throw 'PresentMon must be an executable no larger than 16 MiB'
+    }
+    $digest = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($record -and $digest -ceq $record.sha256) {
+        return @{ path = $Path; version = $record.version; sha256 = $digest }
+    }
+    if ($digest -ceq $script:PresentMonLegacySha256 -and ($explicit -or -not $record)) {
+        return @{ path = $Path; version = '2.6.0'; sha256 = $digest }
+    }
+    throw 'PresentMon checksum does not match a verified console release; run desktop pacing install'
+}
+
+function Get-LatestNativePresentMonRelease {
+    $release = Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 -Uri 'https://api.github.com/repos/GameTechDev/PresentMon/releases/latest'
+    if ($release.draft -ne $false -or $release.prerelease -ne $false -or
+        $release.tag_name -cnotmatch "\Av($script:PresentMonVersionPattern)\z") {
+        throw 'PresentMon did not publish a supported stable 2.6 console release'
+    }
+    $version = $Matches[1]
+    $name = "PresentMon-$version-x64.exe"
+    $url = "https://github.com/GameTechDev/PresentMon/releases/download/v$version/$name"
+    $assets = @($release.assets | Where-Object { $_.name -ceq $name })
+    if ($assets.Count -ne 1 -or $assets[0].browser_download_url -cne $url -or
+        $assets[0].size -lt 1 -or $assets[0].size -gt 16MB -or
+        $assets[0].digest -cnotmatch '\Asha256:([0-9a-f]{64})\z') {
+        throw 'Official PresentMon console asset or publisher checksum is unavailable'
+    }
+    return @{ version = $version; name = $name; url = $url; sha256 = $Matches[1] }
+}
+
+function Save-NativePresentMonDownload([string]$Url, [string]$Path) {
+    $curl = Get-Command curl.exe -CommandType Application -ErrorAction Stop
+    & $curl.Source -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' `
+        --max-time 120 --max-filesize 16777216 --output $Path $Url
+    if ($LASTEXITCODE -ne 0) { throw 'PresentMon download failed' }
+}
+
 function Install-NativePresentMon {
-    $root=Join-Path $env:LOCALAPPDATA 'Basaltwater\native-evidence-tools\PresentMon-2.6.0'
+    $root = Get-NativePresentMonRoot
     New-NativeDesktopPrivateDirectory $root
-    $exe=Join-Path $root 'PresentMon-2.6.0-x64.exe'
-    if(Test-Path -LiteralPath $exe){return @{ok=$true;path=(Get-NativePresentMon $exe);version='2.6.0'}}
-    $lease=[IO.File]::Open((Join-Path $root 'install.lock'),'OpenOrCreate','ReadWrite','None')
-    $temporary=Join-Path $root ([guid]::NewGuid().ToString('N')+'.exe')
+    $lock = Join-Path $root 'install.lock'
+    Assert-NativeDesktopPath $lock
+    $lease = [IO.File]::Open($lock, 'OpenOrCreate', 'ReadWrite', 'None')
+    $temporary = Join-Path $root ([guid]::NewGuid().ToString('N') + '.exe')
     try {
-        if(Test-Path -LiteralPath $exe){return @{ok=$true;path=(Get-NativePresentMon $exe);version='2.6.0'}}
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe' -OutFile $temporary -TimeoutSec 120
-        $null=Get-NativePresentMon $temporary
-        [IO.File]::Move($temporary,$exe)
-        return @{ok=$true;path=$exe;version='2.6.0';source='GameTechDev/PresentMon v2.6.0 console; release SHA256 verified'}
-    } finally {if(Test-Path -LiteralPath $temporary){Remove-Item -LiteralPath $temporary};$lease.Dispose()}
+        $record = Read-NativePresentMonRelease $root
+        $release = Get-LatestNativePresentMonRelease
+        if ($record -and [version]$record.version -gt [version]$release.version) {
+            $tool = Get-NativePresentMon
+            return @{ ok = $true; path = $tool.path; version = $tool.version; changed = $false }
+        }
+        if ($record -and $record.version -ceq $release.version -and $record.sha256 -cne $release.sha256) {
+            throw 'Publisher checksum changed for the installed PresentMon release'
+        }
+
+        $exe = Join-Path $root $release.name
+        Assert-NativeDesktopPath $exe
+        $download = -not (Test-Path -LiteralPath $exe -PathType Leaf)
+        $candidate = $exe
+        if ($download) {
+            $candidate = $temporary
+            Save-NativePresentMonDownload $release.url $candidate
+        }
+        if ((Get-Item -LiteralPath $candidate).Length -gt 16MB -or
+            (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash.ToLowerInvariant() -cne $release.sha256) {
+            throw 'PresentMon console checksum mismatch'
+        }
+        if ($download) {
+            Initialize-NativeEvidenceFileOwner $candidate
+            [IO.File]::Move($candidate, $exe)
+        }
+        Assert-NativeDesktopPrivatePath $exe
+        $changed = -not $record -or $record.version -cne $release.version -or $download
+        if ($changed) {
+            Write-NativeEvidenceJson (Join-Path $root 'release.json') @{
+                version = $release.version; sha256 = $release.sha256
+            } 4096
+        }
+        return @{ ok = $true; path = $exe; version = $release.version; changed = $changed;
+                  source = "GameTechDev/PresentMon v$($release.version) console; release SHA256 verified" }
+    } finally {
+        try { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary } }
+        finally { $lease.Dispose() }
+    }
 }
 function Get-NativePacingSummary([string]$Path,[int]$ProcessId) {
     Assert-NativeDesktopPrivatePath $Path
@@ -63,7 +153,7 @@ function Get-NativePacingSummary([string]$Path,[int]$ProcessId) {
         limitations=@('CPU frame intervals are not physical display scanout or input latency','PresentMon OpenGL/Vulkan metrics have documented limitations','Event-loss count unavailable unless separately established from retained collector diagnostics','Raw CSV is retained; raw ETL is not collected by this console route')}
 }
 function Invoke-NativePacing([string[]]$Arguments) {
-    if(-not $Arguments.Count -or ($Arguments.Count -eq 1 -and $Arguments[0] -in @('--help','-h'))){return @{ok=$true;help='pacing --task ID --project PATH --output NEW_DIRECTORY [--member PID:FILETIME] [--seconds 5] [--presentmon EXE] [--events PROJECT.jsonl]. Explicit PresentMon 2.6 CSV trace; no elevation/fallback. pacing install selects a pinned verified optional console download; pacing cleanup BUNDLE reconciles only its retained unique ETW session after interruption.'}}
+    if(-not $Arguments.Count -or ($Arguments.Count -eq 1 -and $Arguments[0] -in @('--help','-h'))){return @{ok=$true;help='pacing --task ID --project PATH --output NEW_DIRECTORY [--member PID:FILETIME] [--seconds 5] [--presentmon EXE] [--events PROJECT.jsonl]. Explicit PresentMon 2.6 CSV trace; no elevation/fallback. pacing install checks for verified 2.6 console updates; pacing cleanup BUNDLE reconciles only its retained unique ETW session after interruption.'}}
     if($Arguments.Count -eq 1 -and $Arguments[0] -eq 'install'){return Install-NativePresentMon}
     if($Arguments.Count -eq 2 -and $Arguments[0] -eq 'cleanup'){
         Assert-NativeDesktopPrivatePath $Arguments[1]
@@ -91,14 +181,14 @@ function Invoke-NativePacing([string[]]$Arguments) {
     $receipt=@{schema_version=1;kind='windows-process-pacing';status='incomplete';session_name=('BasaltwaterTrace-'+[guid]::NewGuid().ToString('N'));task=$options.task;
         target_token=([string]$selection.Target.ProcessId+':'+$selection.Target.CreatedFileTimeUtc);seconds=[int]$options.seconds;started_utc=[DateTime]::UtcNow.ToString('o');
         qpc_anchor=[Diagnostics.Stopwatch]::GetTimestamp();qpc_frequency=[Diagnostics.Stopwatch]::Frequency;clock_scope=(Get-NativeDesktopContext).Session;
-        tool_version='2.6.0';tool_sha256=(Get-FileHash -LiteralPath $presentmon).Hash.ToLowerInvariant();helper_sha256=(Get-FileHash -LiteralPath $helper).Hash.ToLowerInvariant();
+        tool_version=$presentmon.version;tool_sha256=$presentmon.sha256;helper_sha256=(Get-FileHash -LiteralPath $helper).Hash.ToLowerInvariant();
         cleanup_confirmed=$false;errors=@();summary=$null;project_events=$null}
     # Retain the unique session BEFORE starting ETW; a lost caller can reconcile
     # this exact resource, never stop an unrelated user's PresentMon session.
     Write-NativeEvidenceJson (Join-Path $directory 'manifest.json') $receipt 262144
     try {
         $selection=Get-DevelopmentEvidenceTarget $options.task $options.project $options['member']
-        $nativeArguments=@($presentmon,[string]$selection.Target.ProcessId,[string]$selection.Target.CreatedFileTimeUtc,[string]$caller.pid,[string]$caller.filetime,$selection.Record.JobName,$directory,$options.seconds,$receipt.session_name)
+        $nativeArguments=@($presentmon.path,[string]$selection.Target.ProcessId,[string]$selection.Target.CreatedFileTimeUtc,[string]$caller.pid,[string]$caller.filetime,$selection.Record.JobName,$directory,$options.seconds,$receipt.session_name)
         $result=Invoke-NativeEvidenceProcess $helper $nativeArguments ([int]$options.seconds+12) $directory
         $receipt.helper=$result.Receipt;$receipt.cleanup_confirmed=[bool]$result.Receipt.cleanup_confirmed
         if($result.ExitCode -ne 0 -or -not $result.Receipt.complete){throw 'PresentMon failed or tracing cleanup is uncertain; inspect retained logs and required ETW privileges'}

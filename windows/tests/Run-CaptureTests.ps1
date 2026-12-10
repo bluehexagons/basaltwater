@@ -25,6 +25,46 @@ try {
     Assert-CaptureThrows {ConvertTo-NativeEvidenceArgument ([string][char]0)} 'Invalid'
     Assert-Capture ((Invoke-NativeWindowCapture @('--help')).ok) 'Capture help contacted the desktop'
     Assert-Capture ((Invoke-NativePacing @('--help')).ok) 'Pacing help contacted the desktop'
+    $previousAppData = $env:LOCALAPPDATA
+    try {
+        $env:LOCALAPPDATA = $temporary
+        $script:PresentMonFixtureVersion = '2.6.10'
+        $script:PresentMonFixtureHash = 'a' * 64
+        $script:PresentMonFixtureDownloads = 0
+        function Invoke-RestMethod {
+            param([switch]$UseBasicParsing, [int]$TimeoutSec, [string]$Uri)
+            Assert-Capture ($Uri -ceq 'https://api.github.com/repos/GameTechDev/PresentMon/releases/latest' -and
+                $TimeoutSec -eq 30) 'PresentMon release lookup source or timeout changed'
+            $name = "PresentMon-$script:PresentMonFixtureVersion-x64.exe"
+            return @{ tag_name = "v$script:PresentMonFixtureVersion"; draft = $false; prerelease = $false; assets = @(@{
+                name = $name; digest = "sha256:$script:PresentMonFixtureHash"; size = 16;
+                browser_download_url = "https://github.com/GameTechDev/PresentMon/releases/download/v$script:PresentMonFixtureVersion/$name"
+            }) }
+        }
+        function Save-NativePresentMonDownload([string]$Url, [string]$Path) {
+            $script:PresentMonFixtureDownloads++
+            New-NativeDesktopPrivateFile $Path ([Text.Encoding]::ASCII.GetBytes('fixture console'))
+        }
+        Assert-CaptureThrows { Invoke-NativePacing @('install') } 'checksum mismatch'
+        Assert-CaptureThrows { Get-NativePresentMon } 'PresentMon absent'
+        $bytes = [Text.Encoding]::ASCII.GetBytes('fixture console')
+        $sha256 = [Security.Cryptography.SHA256]::Create()
+        try { $script:PresentMonFixtureHash = [BitConverter]::ToString($sha256.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant() }
+        finally { $sha256.Dispose() }
+        $installed = Invoke-NativePacing @('install')
+        Assert-Capture ($installed.changed -and $installed.version -ceq '2.6.10') 'PresentMon patch was not selected'
+        $selected = Get-NativePresentMon
+        Assert-Capture ($selected.path -ceq $installed.path -and $selected.sha256 -ceq $script:PresentMonFixtureHash) 'Verified PresentMon identity was not retained'
+        Assert-Capture (-not (Invoke-NativePacing @('install')).changed) 'PresentMon rerun changed the same release'
+        $script:PresentMonFixtureVersion = '2.6.9'
+        Assert-Capture ((Invoke-NativePacing @('install')).version -ceq '2.6.10') 'PresentMon downgraded to an earlier patch'
+        $script:PresentMonFixtureVersion = '2.6.11'
+        $script:PresentMonFixtureHash = 'b' * 64
+        Assert-CaptureThrows { Invoke-NativePacing @('install') } 'checksum mismatch'
+        $script:PresentMonFixtureVersion = '2.7.0'
+        Assert-CaptureThrows { Invoke-NativePacing @('install') } 'supported stable 2.6'
+        Assert-Capture ($script:PresentMonFixtureDownloads -eq 3 -and (Get-NativePresentMon).version -ceq '2.6.10') 'Rejected updates changed the selected collector'
+    } finally { $env:LOCALAPPDATA = $previousAppData }
     function Get-NativeDesktopContext {return @{Sid='fixture-owner';Session='fixture-session'}}
     function Get-NativeDesktopTime {return 100L}
     $script:CaptureFixtureState=@{generation='fixture-generation';window_observed=100L;windows=@(@{id=123L;identity='42:638000000000000000:fixture';width=640;height=480})}

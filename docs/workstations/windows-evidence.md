@@ -57,9 +57,11 @@ for guarded input.
 
 ## Process pacing
 
-Explicitly install the optional, hash-pinned
-[PresentMon 2.6.0 console release](https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.0),
-or supply that reviewed executable with `--presentmon`:
+Install or update the optional [PresentMon 2.6 console](https://github.com/GameTechDev/PresentMon/releases)
+with `pacing install`. It checks the official stable release and verifies the
+publisher's SHA-256 for the x64 executable. Captures use the verified local
+version offline. Existing verified 2.6.0 installations still work, and
+`--presentmon` accepts a local copy with a matching verified hash.
 
 ```powershell
 basaltw desktop pacing install
