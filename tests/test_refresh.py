@@ -299,7 +299,11 @@ class DebianRefreshTests(unittest.TestCase):
         store.close()
         before = self.setup_marker.read_bytes()
 
-        self.assertEqual(self.invoke(), 1)
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run), patch("sys.stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(self.invoke(dry_run=dry_run), 1)
+                self.assertIn("an interrupted target setup", output.getvalue())
+                self.assertNotIn("Would upgrade", output.getvalue())
 
         self.upgrade.assert_not_called()
         self.receipt.assert_not_called()
@@ -319,6 +323,10 @@ class DebianRefreshTests(unittest.TestCase):
         store.close()
         before = self.setup_marker.read_bytes()
 
+        self.assertEqual(self.invoke(dry_run=True), 0)
+        self.upgrade.assert_not_called()
+        self.receipt.assert_not_called()
+        self.run.assert_not_called()
         self.assertEqual(self.invoke(), 0)
 
         self.upgrade.assert_called_once()

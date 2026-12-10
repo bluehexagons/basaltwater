@@ -426,6 +426,7 @@ def run_refresh_command(args: argparse.Namespace) -> int:
         info = get_channel_info(repository)
         channel = _refresh_channel(info)
         if args.dry_run:
+            _assert_setup_operation_ready(config)
             print(f"[DRY-RUN] Would upgrade Basaltwater on channel {channel}; no fetch or checkout")
             print(f"Saved local setup: {config.system_type} for {config.username}")
             from plugins.post_setup import build_post_setup_steps
