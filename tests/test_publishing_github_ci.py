@@ -20,7 +20,7 @@ from lib.publishing import Publishing
 from lib.publishing_auth import PublishingAuth, credential_paths
 from lib.publishing_github import ReleaseImportError, extract_release_archive, release_archive_choices
 from lib.publishing_itch import queue_preview
-from lib.publishing_preparation import queue_archive_restore, queue_preparation, work_preparations
+from lib.publishing_preparation import queue_archive_restore, queue_preparation, retry_preparation, work_preparations
 from lib.publishing_provenance import release_provenance, verify_archive
 from lib.publishing_release_storage import ARCHIVE_DIRECTORY, configure_archive_default
 from lib.publishing_steam_preview import queue_steam_preview
@@ -93,6 +93,7 @@ class GitHubCITests(unittest.TestCase):
         status = self.publisher.status()
         self.assertEqual(status["preparations"][0]["id"], request["id"])
         self.assertIn("selected GitHub archive changed", status["preparations"][0]["message"])
+        self.assertNotIn("retry_source", status["preparations"][0])
         self.assertEqual(status["artifacts"], [])
         self.assertEqual(status["runs"], [])
 
@@ -102,6 +103,31 @@ class GitHubCITests(unittest.TestCase):
             work_preparations(self.publisher)
         artifact, = self.publisher.status()["artifacts"]
         self.assertEqual(artifact["source"], selected["source"])
+
+    def test_retrying_mapped_depots_rejects_a_replaced_archive_before_any_download(self):
+        first, second = archive_bytes("Linux"), archive_bytes("Windows")
+        metadata = release(first, asset="linux.zip")
+        metadata["assets"] += release(second, asset="windows.zip", asset_id=43)["assets"]
+        self.publisher.save_project("steam", "", "steamcmd", "123", depot="124", username="publisher",
+                                    extra_depots="125", github_repository="example/game",
+                                    github_depot_assets="124=linux.zip\n125=windows.zip")
+        queue_preparation(self.publisher, "steam", latest=True)
+        with self.response(metadata, first), patch("lib.publishing_preparation.download_release", side_effect=OSError):
+            work_preparations(self.publisher)
+        failed, = self.publisher.status()["preparations"]
+        retry = retry_preparation(self.publisher, failed["id"])
+        self.assertEqual(retry["source"]["tag"], "v1.2.3")
+        self.assertEqual(set(retry["source"]["depots"]), {"124", "125"})
+
+        metadata["assets"][1]["id"] = 44
+        with self.response(metadata, first), patch("lib.publishing_preparation.download_release") as download:
+            work_preparations(self.publisher)
+        download.assert_not_called()
+        snapshot = self.publisher.status()
+        self.assertIn("selected depot archive changed", snapshot["preparations"][0]["message"])
+        self.assertNotIn("retry_source", snapshot["preparations"][0])
+        self.assertEqual(snapshot["artifacts"], [])
+        self.assertEqual(snapshot["runs"], [])
 
     def test_steam_depots_are_reviewed_and_dispatched_as_one_app_build(self):
         first, second = archive_bytes("Linux"), archive_bytes("Windows")

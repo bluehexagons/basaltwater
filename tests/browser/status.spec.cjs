@@ -150,10 +150,10 @@ with TemporaryDirectory() as directory:
             print(render_publishing(state, _PAGE_STYLE, workflow_only=mode == "upload-done",
                                     run_id="upload-fixture" if mode != "upload-ready" else ""))
         elif mode.startswith("workflow"):
-            export = Path(directory) / "export"
-            export.mkdir()
-            publisher.save_project("example", "", "butler", "example/game:web", build_root=str(export))
-            request = queue_preparation(publisher, "example")
+            publisher.save_project("example", "", "butler", "example/game:web", github_repository="example/game")
+            with patch.object(publisher.store, "new_id", return_value="preparation-fixture"):
+                request = queue_preparation(publisher, "example", tag="v1", asset="game.zip", archive_pin="a" * 64,
+                                            expected_revision=publisher.status()["projects"][0]["revision"])
             run = {"id": "run-fixture", "state": "unknown", "created": 1, "build_id": "1.0",
                    "project": "example", "project_config": {"provider": "butler", "target": "example/game:web"},
                    "operation": "upload", "artifact": "build-fixture", "itch_assigned_build_id": "42",
@@ -163,7 +163,8 @@ with TemporaryDirectory() as directory:
                            itch_observation={"result": "current", "head_build_id": "42", "at": 1})
                 with publisher.store.transaction() as db:
                     publisher.store.put(db, "preparations", {**request, "state": "failed",
-                                                           "message": "Example preparation result"})
+                                                           "message": "Example preparation result",
+                                                           "retry_source": request["source"]})
             with publisher.store.transaction() as db:
                 publisher.store.put(db, "runs", run)
             state.publishing_auth = SimpleNamespace(views=lambda: [])
@@ -189,8 +190,12 @@ with TemporaryDirectory() as directory:
                  patch.object(publisher.store, "new_id", return_value="steam-promotion"):
                 if mode != "steam-beta-start":
                     refresh_branches(publisher, run["id"])
-                if mode in ("steam-beta-review", "github-release-overview"):
+                if mode in ("steam-beta-review", "steam-beta-expired", "github-release-overview"):
                     prepare_beta(publisher, run["id"], "qa")
+            if mode == "steam-beta-expired":
+                with publisher.store.transaction() as db:
+                    review = publisher.store.get(db, "releases", "steam-promotion")
+                    publisher.store.put(db, "releases", {**review, "observed_at": 1})
             state.publishing_auth = SimpleNamespace(views=lambda: [])
             print(render_publishing(state, _PAGE_STYLE))
         else:
@@ -332,6 +337,17 @@ test.describe('publishing live updates', () => {
     await expect(evidence).toHaveValue('Unsubmitted evidence');
     await expect(evidence).toBeFocused();
     expect(page.url()).toBe(url + '#build-preparations');
+    let submitted = false;
+    await page.route(origin + '/actions/publishing/prepare-retry', async route => {
+      const fields = new URLSearchParams(route.request().postData());
+      expect(fields.get('preparation')).toBe('preparation-fixture');
+      expect(fields.has('confirmation')).toBe(false);
+      submitted = true;
+      await route.fulfill({status: 303, headers: {location: '/publishing#preparation-fixture'}});
+    });
+    await page.getByRole('button', {name: 'Retry this archive selection'}).click();
+    await expect(page).toHaveURL(url + '#preparation-fixture');
+    expect(submitted).toBe(true);
   });
 
   test('approval opens the exact upload and its receipt arrives in place', async ({page}) => {
@@ -525,6 +541,30 @@ test('Steam beta branch lookup returns to the upload and promotion requires appr
   await expect(approval).not.toBeChecked();
   expect(await release.locator('form').evaluate(form => form.checkValidity())).toBe(false);
   expect(await release.evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
+});
+
+test('Steam beta review can refresh the same branch after expiry', async ({page}) => {
+  const url = origin + '/publishing';
+  const response = await page.request.get(origin + '/');
+  const headers = {...response.headers(), 'content-type': 'text/html; charset=utf-8'};
+  delete headers['content-length'];
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('steam-beta-expired')}));
+  await page.route(origin + '/actions/publishing/beta-prepare', route => {
+    const fields = new URLSearchParams(route.request().postData());
+    expect(fields.get('run')).toBe('steam-upload');
+    expect(fields.get('branch')).toBe('qa');
+    expect(fields.has('confirmation')).toBe(false);
+    return route.fulfill({headers, body: publishingFragment('steam-beta-review')});
+  });
+  await page.goto(url + '#release-steam-promotion');
+  const release = page.locator('[data-publishing-card="release-steam-promotion"]');
+  await expect(release.getByText('Branch check expired', {exact: true})).toBeVisible();
+  await expect(release.getByRole('checkbox')).toHaveCount(0);
+  await release.getByRole('button', {name: 'Check branch again'}).click();
+  await release.locator(':scope > summary').click();
+  const approval = release.getByRole('checkbox', {name: 'Approve BuildID 456 for qa'});
+  await expect(approval).toBeVisible();
+  await expect(approval).not.toBeChecked();
 });
 
 test('GitHub release picker recovers from a lookup error and submits the selected archive', async ({page}) => {

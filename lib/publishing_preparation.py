@@ -15,7 +15,7 @@ from lib.publishing import Publishing, project_revision, steam_depots
 from lib.publishing_archive import clear_workspace, retained_archives, unpack_retained_release, unwrap_release
 from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, scan
 from lib.publishing_github import (
-    GitHubRetry, ReleaseImportError, ReleasePending, download_release, extract_release_archive,
+    ArchiveSelectionChanged, GitHubRetry, ReleaseImportError, ReleasePending, download_release, extract_release_archive,
     redownload_release, release_asset_name, resolve_depot_archives, resolve_release,
 )
 from lib.publishing_itch import work_check, work_preview
@@ -86,17 +86,53 @@ def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "",
             source = {"kind": "archive"}
         elif not (project.get("build_root") or project["repository"]):
             raise ValueError("Configure a completed export or shared ZIP directory first")
-        pending = db.execute("""SELECT document FROM records WHERE kind='preparations'
-            AND json_extract(document,'$.project')=? AND json_extract(document,'$.restore_archive') IS NULL
-            AND json_extract(document,'$.state') IN ('queued','running') LIMIT 1""", (project_id,)).fetchone()
-        if pending:
-            request = json.loads(pending[0])
-            if request["project_revision"] == revision and request["source"] == source:
-                return request
-            raise ValueError("Wait for this project's current preparation")
-        record = {"id": publishing.store.new_id(), "project": project_id, "project_revision": revision,
-                  "source": source, "state": "queued", "created": now()}
-        return publishing.store.put(db, "preparations", record)
+        return _queue_preparation(publishing, db, project_id, revision, source)
+
+
+def _queue_preparation(publishing: Publishing, db, project_id: str, revision: str, source: dict) -> dict:
+    pending = db.execute("""SELECT document FROM records WHERE kind='preparations'
+        AND json_extract(document,'$.project')=? AND json_extract(document,'$.restore_archive') IS NULL
+        AND json_extract(document,'$.state') IN ('queued','running') LIMIT 1""", (project_id,)).fetchone()
+    if pending:
+        request = json.loads(pending[0])
+        if request["project_revision"] == revision and request["source"] == source:
+            return request
+        raise ValueError("Wait for this project's current preparation")
+    record = {"id": publishing.store.new_id(), "project": project_id, "project_revision": revision,
+              "source": source, "state": "queued", "created": now()}
+    return publishing.store.put(db, "preparations", record)
+
+
+def retry_preparation(publishing: Publishing, failed_id: str) -> dict:
+    """Queue the saved GitHub selection under the original destination revision."""
+    with publishing.store.transaction() as db:
+        previous = publishing.store.get(db, "preparations", failed_id)
+        project = publishing.store.get(db, "projects", previous["project"])
+        revision = project_revision(project)
+        source = previous.get("retry_source")
+        if previous["state"] != "failed" or not source or revision != previous["project_revision"]:
+            raise ValueError("Select a failed archive preparation for the current destination")
+        return _queue_preparation(publishing, db, project["id"], revision, source)
+
+
+def _pin_retry(request: dict) -> None:
+    if "job" in request or "restore_archive" in request:
+        return
+    source = request["source"]
+    if source["kind"] == "github":
+        if "asset_id" in source:
+            request["retry_source"] = {key: source[key] for key in ("kind", "repository", "tag", "asset")}
+            request["retry_source"]["archive_pin"] = digest(source)
+        elif "archive_pin" in source:
+            request["retry_source"] = source
+    elif source["kind"] == "github-depots":
+        if all("asset_id" in archive for archive in source["depots"].values()):
+            request["retry_source"] = {
+                **source, "depots": {depot: {"asset": archive["asset"], "archive_pin": digest(archive)}
+                                     for depot, archive in source["depots"].items()},
+            }
+        elif not source.get("pattern"):
+            request["retry_source"] = source
 
 
 def queue_archive_restore(publishing: Publishing, artifact_id: str) -> dict:
@@ -149,6 +185,7 @@ def _current_job(publishing: Publishing, db, request: dict) -> dict | None:
 
 def _finish(publishing: Publishing, db, request: dict, *, unchanged: bool = False, waiting: bool = False,
             retry: GitHubRetry | None = None) -> None:
+    request.pop("resolved_source", None)
     retained = request.pop("depot_archives", {})
     if retained and request.get("artifact") != request["id"]:
         for storage in retained.values():
@@ -208,6 +245,8 @@ def recover_preparations(publishing: Publishing) -> None:
         running = [json.loads(row[0]) for row in db.execute("""SELECT document FROM records
             WHERE kind='preparations' AND json_extract(document,'$.state')='running'""")]
     for request in running:
+        if resolved := request.get("resolved_source"):
+            request["source"] = resolved
         staging, destination = _paths(publishing, request)
         if staging.exists():
             shutil.rmtree(staging)
@@ -221,6 +260,7 @@ def recover_preparations(publishing: Publishing) -> None:
             if destination.exists():
                 shutil.rmtree(destination)
             request.update(state="failed", message="Preparation was interrupted. Prepare the build again.")
+            _pin_retry(request)
         with publishing.store.transaction() as db:
             _finish(publishing, db, request)
 
@@ -258,9 +298,13 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
     else:
         metadata, token = resolve_release(publishing.home, source["repository"], source["tag"], source["asset"],
                                           private=project.get("github_private", False), prerelease=source.get("prerelease", False),
-                                          pattern=source.get("pattern", False), scheduled=job is not None)
-    if source.get("archive_pin") and digest(metadata) != source["archive_pin"]:
-        raise ReleaseImportError("The selected GitHub archive changed. Browse releases again and review the replacement.")
+                                          pattern=source.get("pattern", False), scheduled=job is not None,
+                                          archive_pin=source.get("archive_pin", ""))
+    if "job" not in request:
+        request["resolved_source"] = metadata
+        # Preserve the resolved archive even if the worker stops mid-download.
+        with publishing.store.transaction() as db:
+            publishing.store.put(db, "preparations", request)
     request["source"] = metadata
     artifact = {"id": request["id"], "project": project["id"], "project_revision": request["project_revision"],
                 "source": metadata, "build_id": metadata["tag"], "created": now()}
@@ -493,16 +537,15 @@ def work_preparation(publishing: Publishing) -> bool:
         if artifact is not None:
             message = "The reviewed archive was restored." if "restore_archive" in request else "Ready for build review."
             request.update(state="prepared", artifact=artifact["id"], message=message)
-    except GitHubRetry as exc:
-        retry = exc
-        request.update(state="failed", message=str(exc))
-    except (ReleasePending, ArchiveMountPending) as exc:
-        waiting = True
-        request.update(state="failed", message=str(exc))
     except ReleaseImportError as exc:
+        retry = exc if isinstance(exc, GitHubRetry) else None
+        waiting = isinstance(exc, (ReleasePending, ArchiveMountPending))
         request.update(state="failed", message=str(exc))
+        if not isinstance(exc, ArchiveSelectionChanged):
+            _pin_retry(request)
     except (OSError, ValueError, RuntimeError, http.client.HTTPException, zipfile.BadZipFile, NotImplementedError):
         request.update(state="failed", message="Could not prepare the build. Check the completed export or archive contents, file permissions and free space.")
+        _pin_retry(request)
     with publishing.store.transaction() as db:
         _finish(publishing, db, request, unchanged=unchanged, waiting=waiting, retry=retry)
     return True

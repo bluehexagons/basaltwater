@@ -20,7 +20,7 @@ from lib.publishing_artifacts import complete_record
 from lib.publishing_cli import add_publishing_subparser, run_publishing_command
 from lib.publishing_github import ReleaseImportError, _response, extract_zip
 from lib.publishing_itch import channel_observation, queue_check
-from lib.publishing_preparation import _import_github, queue_preparation
+from lib.publishing_preparation import _import_github, queue_preparation, retry_preparation, work_preparation
 from lib.publishing_store import file_lock, private_directory
 from lib.publishing_worker import receipt, work
 from tests import test_publishing as fixtures
@@ -149,6 +149,28 @@ class PreparationTests(unittest.TestCase):
         status = self.publisher.status()
         self.assertIn("configured archive was not found", status["preparations"][0]["message"])
         self.assertEqual(status["artifacts"], [])
+
+    def test_interrupted_latest_lookup_can_retry_the_resolved_archive(self):
+        self.setup_github(asset="game.zip")
+        payload = BytesIO()
+        with zipfile.ZipFile(payload, "w") as archive:
+            archive.writestr("index.html", "Packaged game")
+        calls, response = self.mock_release(payload.getvalue())
+        request = queue_preparation(self.publisher, "remote", latest=True)
+        with response, patch("lib.publishing_preparation.download_release", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                work_preparation(self.publisher)
+        # Restart recovery keeps the same request and pins the resolved tag.
+        work(self.publisher, queue="preparation")
+        failed, = self.publisher.status()["preparations"]
+        self.assertEqual((failed["id"], failed["state"], failed["retry_source"]["tag"]),
+                         (request["id"], "failed", "v1.2.3"))
+        retry_preparation(self.publisher, failed["id"])
+        with response:
+            work(self.publisher, queue="preparation")
+        self.assertEqual([path.rsplit("/", 1)[-1] for path, _, _ in calls], ["latest", "v1.2.3", "42"])
+        self.assertEqual(self.publisher.status()["artifacts"][0]["build_id"], "v1.2.3")
+        self.assertEqual(self.publisher.status()["runs"], [])
 
     def test_latest_cli_prepares_only_and_rejects_a_prerelease_response(self):
         self.setup_github(asset="game.zip")

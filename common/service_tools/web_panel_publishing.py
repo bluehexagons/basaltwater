@@ -14,7 +14,9 @@ from lib.publishing import editor_link, steam_depots
 from lib.publishing_build_reports import ACTIVE, STALE_AFTER
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import allow_retry_from_panel, failed_check, queue_check, queue_preview, status_build_id
-from lib.publishing_steam import api_key_saved, check_unknown_beta, prepare_beta, queue_beta, refresh_branches, set_api_key_from_panel
+from lib.publishing_steam import (
+    BETA_REVIEW_SECONDS, api_key_saved, check_unknown_beta, prepare_beta, queue_beta, refresh_branches, set_api_key_from_panel,
+)
 from lib.publishing_steam_preview import queue_steam_preview
 from lib.publishing_store import digest
 
@@ -713,7 +715,7 @@ def _release_overview(snapshot: dict, projects: dict) -> str:
     return content + '</section>'
 
 
-def render_publishing(state, page_style: str, *, error: str = "", account_error: str = "",
+def render_publishing(state, page_style: str, *, error: str = "", account_error: str = "", beta_review_error: str = "",
                       workflow_only: bool = False, read_only: bool = False, steam_catalog=(), run_id: str = "") -> str:
     """Render saved observations and exact text only; GET never runs a tool."""
     secure = not read_only and state.credential_transport_available() and os.geteuid() != 0
@@ -747,7 +749,10 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     active = [run["id"] for run in snapshot["runs"]
               if run["state"] in _IN_PROGRESS or run.get("itch_check", {}).get("state") in _IN_PROGRESS]
     preparations = snapshot.get("preparations", [])
-    pending_preparations = any(request["state"] in _IN_PROGRESS for request in preparations)
+    active_preparations = [request for request in preparations if request["state"] in _IN_PROGRESS]
+    preparing_projects = {request["project"]: request["id"] for request in active_preparations
+                          if not request.get("restore_archive")}
+    pending_preparations = bool(active_preparations)
     pending_comparisons = [artifact["id"] for artifact in snapshot["artifacts"]
                            if artifact.get("itch_preview", {}).get("state") in _IN_PROGRESS]
     pending_steam_previews = [artifact["id"] for artifact in snapshot["artifacts"]
@@ -799,12 +804,21 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
             content += ('<li id="preparation-' + _escape(request["id"]) + '"><div class="publishing-heading"><strong>' +
                         _escape(project.get("title", project["id"])) +
                         '</strong>' + _status(label, tone) + '</div>')
-            content += '<p class="publishing-muted">' + _source_fact(request["source"]) + '</p>'
+            content += '<p class="publishing-muted">' + _source_fact(request.get("resolved_source") or request["source"]) + '</p>'
             if request.get("restore_archive"):
                 content += '<p>' + ("Restoring the reviewed archive from GitHub." if request["state"] in _IN_PROGRESS
                                    else "The reviewed archive was restored." if request["state"] == "prepared" else "Archive restore failed.") + '</p>'
-            if request["state"] == "failed" and request.get("message"):
-                content += '<p>' + _escape(request["message"]) + '</p>'
+            if request["state"] == "failed":
+                if request.get("message"):
+                    content += '<p>' + _escape(request["message"]) + '</p>'
+                if secure and request.get("retry_source") and project.get("revision") == request["project_revision"]:
+                    if active_id := preparing_projects.get(request["project"]):
+                        content += '<a href="#preparation-' + _escape(active_id) + '">View current preparation</a>'
+                    else:
+                        content += form("prepare-retry", _hidden("preparation", request["id"]), "Retry this archive selection",
+                                        fragment="build-preparations")
+                else:
+                    content += '<a href="#project-' + _escape(project["id"]) + '">Return to destination</a>'
             if request.get("artifact") in artifact_ids:
                 content += '<a href="#build-' + _escape(request["artifact"]) + '">Review prepared build</a>'
             content += '</li>'
@@ -1024,19 +1038,37 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     releases = '<section id="releases" class="publishing-section"><h2>Steam releases</h2><p>Approve beta promotions here. Use Steamworks for default branch releases and rollbacks, then record the live BuildID here.</p>'
     if not snapshot["releases"]:
         releases += '<p class="empty">No Steam releases prepared. Start from a Steam upload in <a href="#history">Publish history</a>.</p>'
+    rendered_at = time.time()
     for release in snapshot["releases"]:
         fragment = "release-" + release["id"]
         status = release["state"]
+        project = projects[release["project"]]
+        prepared_beta = status == "prepared-beta"
+        stale_beta = prepared_beta and release["project_revision"] != project.get("revision")
+        missed_beta_review = release["id"] == beta_review_error
+        expired_beta = prepared_beta and (missed_beta_review or rendered_at > release["observed_at"] + BETA_REVIEW_SECONDS)
         tone = "success" if status in {"verified", "operator-confirmed"} else "attention" if status in {"prepared-beta", "unknown", "awaiting-steamworks"} else "neutral"
-        summary = _record("BuildID " + release["build_id"], release["project"] + " · " + release["branch"],
-                          _RELEASE_STATES.get(status, _RUN_STATES.get(status, status)), tone)
-        releases += _record_start(fragment, summary) + '<p><a href="' + _escape(release["link"]) + '">Steamworks Builds &amp; Betas</a></p>'
-        if release["state"] == "prepared-beta":
+        label = ("Destination changed" if stale_beta else "Branch check expired" if expired_beta
+                 else _RELEASE_STATES.get(status, _RUN_STATES.get(status, status)))
+        summary = _record("BuildID " + release["build_id"], project.get("title", project["id"]) + " · " + release["branch"], label, tone)
+        releases += _record_start(fragment, summary, opened=missed_beta_review)
+        if missed_beta_review:
+            releases += '<p role="alert">The Steam beta review expired. Check the branch again and approve the new review.</p>'
+        releases += '<p><a href="' + _escape(release["link"]) + '">Steamworks Builds &amp; Betas</a></p>'
+        if prepared_beta:
             previous = release["previous_build"] if release["previous_build"] != "0" else "No live build"
             releases += '<dl class="publishing-facts">' + _fact("Previous BuildID", _escape(previous))
             access = "Password required" if release.get("audience") == "password-required" else "Check in Steamworks"
             releases += _fact("Branch checked", _time(release["observed_at"])) + _fact("Branch access", access) + '</dl>'
-            if steam and secure:
+            if stale_beta:
+                releases += '<p><a href="#project-' + _escape(project["id"]) + '">Prepare a build with the current destination settings</a> to start a new review.</p>'
+            elif steam and secure and not steam_key:
+                releases += '<p><a href="#accounts">Save a Steam publisher API key</a> to continue.</p>'
+            elif steam_key and expired_beta:
+                releases += '<p>Check the same beta branch again to review its current BuildID.</p>'
+                releases += form("beta-prepare", _hidden("run", release["run"]) + _hidden("branch", release["branch"]),
+                                 "Check branch again", fragment="releases", style="primary")
+            elif steam_key:
                 releases += '<div class="publishing-approval"><h3>Approve beta promotion</h3><p>The branch check is valid for five minutes after preparation.</p>'
                 if release["run"] in run_ids:
                     releases += '<p><a href="#run-' + _escape(release["run"]) + '">Return to the upload</a> to prepare a fresh check.</p>'
@@ -1164,6 +1196,7 @@ FIELDS = {
                 "title", "gogs_repository", "extra_depots", "github_attest", "github_depot_assets", "create"},
     "prepare": {"project", "tag", "asset", "latest", "archive", "revision"},
     "prepare-depots": {"project", "tag", "revision"},
+    "prepare-retry": {"preparation"},
     "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"},
     "artifact-draft": {"artifact", "path"}, "artifact-restore": {"artifact"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
     "reconcile": {"run", "outcome", "receipt"}, "itch-status": {"run"}, "itch-allow-retry": {"run", "observed_at"},
@@ -1251,6 +1284,12 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
 
         request = queue_preparation(manager, values["project"], tag=values["tag"], expected_revision=values["revision"],
                                     depots={key.removeprefix("depot_"): value for key, value in values.items() if key.startswith("depot_")})
+        manager.start_worker(queue="preparation")
+        return {"fragment": "preparation-" + request["id"]}
+    elif action == "prepare-retry":
+        from lib.publishing_preparation import retry_preparation
+
+        request = retry_preparation(manager, values["preparation"])
         manager.start_worker(queue="preparation")
         return {"fragment": "preparation-" + request["id"]}
     elif action == "itch-preview":

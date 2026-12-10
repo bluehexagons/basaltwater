@@ -430,6 +430,9 @@ channel receipts, and Steam upload and branch BuildIDs for a tag.
    so you can check the build before uploading.
    Attach any required release-note review, check the approval box,
    then choose **Publish to itch.io** or **Upload to Steam**.
+   If a GitHub preparation fails after the archive is pinned, use
+   **Retry this archive selection** in **Recent preparations** when available.
+   The retry checks the original archive identity and checksum again.
 3. Approval opens the run in **Publish history** with its status and provider BuildID.
    When a build contains files already approved for the same destination, use
    **View upload status** to open the original run.
@@ -441,10 +444,11 @@ channel receipts, and Steam upload and branch BuildIDs for a tag.
    Open the upload in **Publish history**, expand **Prepare a Steam beta
    promotion**, and select **Load Steam beta branches**. Choose a branch to
    review its current and proposed BuildIDs under **Steam releases**, then
-   approve the exact change. If a promotion needs reconciliation, select
-   **Check live BuildID on Steam** in its release. For default branch releases
-   and rollbacks, use **Steamworks Builds & Betas** and record the live BuildID
-   in the panel.
+   approve the exact change. If the review expires, select **Check branch again**
+   on its release card and review the refreshed BuildIDs. If a promotion needs
+   reconciliation, select **Check live BuildID on Steam** in its release. For
+   default branch releases and rollbacks, use **Steamworks Builds & Betas** and
+   record the live BuildID in the panel.
 
 Preparation, previews, upload, beta promotion, and requested itch.io checks update
 automatically while the panel is open.

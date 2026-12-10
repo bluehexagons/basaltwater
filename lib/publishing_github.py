@@ -46,6 +46,10 @@ class ReleasePending(ReleaseImportError):
     """The requested release track is visible but has no published build yet."""
 
 
+class ArchiveSelectionChanged(ReleaseImportError):
+    """The provider no longer offers the exact archive selected for preparation."""
+
+
 class GitHubRetry(ReleaseImportError):
     """A temporary GitHub failure that should delay a schedule check."""
 
@@ -327,7 +331,8 @@ def release_choices(home: Path, repository: str, *, private: bool, prerelease: b
 
 
 def resolve_release(home: Path, repository: str, tag: str, name: str, *, private: bool,
-                    prerelease: bool = False, pattern: bool = False, scheduled: bool = False) -> tuple[dict, str]:
+                    prerelease: bool = False, pattern: bool = False, scheduled: bool = False,
+                    archive_pin: str = "") -> tuple[dict, str]:
     repository = validate_github_runner_repository(repository)
     token = _github_token(home) if private else ""
     published_tag, assets = _published_release(repository, tag, prerelease, partial(_metadata, token=token))
@@ -338,8 +343,13 @@ def resolve_release(home: Path, repository: str, tag: str, name: str, *, private
     if scheduled and (not matches or len(matches) == 1 and matches[0].get("state") == "starter"):
         raise ReleasePending(f"Waiting for the configured archive on GitHub release {published_tag}.")
     if len(matches) != 1 or matches[0].get("state") != "uploaded":
+        if archive_pin:
+            raise ArchiveSelectionChanged("The selected GitHub archive is no longer available. Browse releases again.")
         raise ReleaseImportError("The configured archive was not found in this release.")
-    return _archive_source(repository, published_tag, name, matches[0]), token
+    source = _archive_source(repository, published_tag, name, matches[0])
+    if archive_pin and digest(source) != archive_pin:
+        raise ArchiveSelectionChanged("The selected GitHub archive changed. Browse releases again and review the replacement.")
+    return source, token
 
 
 def resolve_depot_archives(home: Path, repository: str, tag: str, selection: dict, *, private: bool,
@@ -367,10 +377,10 @@ def resolve_depot_archives(home: Path, repository: str, tag: str, selection: dic
         if not matches or matches[0].get("state") != "uploaded":
             if patterns:
                 raise ReleasePending(f"Waiting for the configured archive for Steam depot {depot} on GitHub release {tag}.")
-            raise ReleaseImportError("A selected depot archive is no longer available. Browse releases again.")
+            raise ArchiveSelectionChanged("A selected depot archive is no longer available. Browse releases again.")
         metadata = _archive_source(repository, tag, name, matches[0])
         if not patterns and digest(metadata) != selection[depot]["archive_pin"]:
-            raise ReleaseImportError("A selected depot archive changed. Browse releases again.")
+            raise ArchiveSelectionChanged("A selected depot archive changed. Browse releases again.")
         depots[depot] = metadata
     if len({archive["asset_id"] for archive in depots.values()}) != len(depots):
         raise ReleaseImportError("Each Steam depot must resolve to a distinct GitHub release archive.")

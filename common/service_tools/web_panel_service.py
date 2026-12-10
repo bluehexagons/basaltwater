@@ -107,6 +107,7 @@ from common.service_tools import web_panel_publishing_releases as publishing_rel
 from lib.publishing import Publishing
 from lib.publishing_auth import PublishingAuth
 from lib.publishing_build_status import PublishingBuildStatus
+from lib.publishing_steam import BetaReviewExpired
 from lib.publishing_store import PublishingBusy, identifier
 from common.service_tools.web_panel_maintenance import (
     inbox_action, maintenance_action, render_inbox, render_maintenance,
@@ -2606,6 +2607,10 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 feedback = {"error": "Could not check Steamworks. Verify the publisher key has access to this AppID, check the destination and wait for any active Steam operation to finish. Steamworks Builds & Betas is available from Publish history."}
             elif picked_release:
                 feedback = {"error": "Could not queue the selected GitHub archive. Check whether a preparation is already in progress or the destination changed, then browse releases again."}
+            elif action == "prepare-retry":
+                feedback = {"error": "Could not retry the selected archive. Wait for any active preparation to finish. If the destination changed, browse its releases again."}
+            elif isinstance(exc, BetaReviewExpired):
+                feedback = {"beta_review_error": values["release"][0]}
             elif isinstance(exc, PublishingBusy) and action in {"reconcile", "release-confirm", "itch-allow-retry"}:
                 body = render_publishing(self.state, _PAGE_STYLE,
                     error="Wait for the active storefront operation to finish. Check the storefront again before recording the outcome.",

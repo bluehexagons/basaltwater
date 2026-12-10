@@ -14,7 +14,12 @@ from lib.publishing_archive import archive_backed
 from lib.publishing_store import digest, file_lock, now, private_directory, private_file, safe_text
 
 MAX_RESPONSE = 1024 * 1024
+BETA_REVIEW_SECONDS = 300
 STEAM_ERRORS = (OSError, RuntimeError, ValueError, http.client.HTTPException)
+
+
+class BetaReviewExpired(ValueError):
+    """The operator needs a fresh observation before approving the beta."""
 
 
 def beta_branch(value: str) -> str:
@@ -216,8 +221,10 @@ def queue_beta(publishing: Publishing, release_id: str, *, principal: str = "") 
         old = db.execute("SELECT run FROM dispatches WHERE identity=?", (identity,)).fetchone()
         if old:
             return publishing.store.get(db, "runs", old[0])
-        if release["state"] != "prepared-beta" or now() - release["observed_at"] > 300:
+        if release["state"] != "prepared-beta":
             raise ValueError("Promotion preparation is stale; observe and prepare again")
+        if now() - release["observed_at"] > BETA_REVIEW_SECONDS:
+            raise BetaReviewExpired("The Steam beta review expired. Check the branch again and approve the new review.")
         if _unresolved_beta(db, project["target"], release["branch"]):
             raise ValueError("Reconcile the previous Steam promotion on this branch before approving another")
         uploaded = publishing.store.get(db, "runs", release["run"])
@@ -271,7 +278,7 @@ def execute_beta(publishing: Publishing, run: dict) -> dict:
                 current = publishing._valid_artifact(db, artifact, public=True)
                 if (release["project_revision"] != project_revision(current)
                         or project_build_config(current) != project_build_config(project)
-                        or now() - release["observed_at"] > 300):
+                        or now() - release["observed_at"] > BETA_REVIEW_SECONDS):
                     raise ValueError("Promotion preparation changed or expired")
         if cancelled:
             return preflight_failure("Cancelled before promotion dispatch")

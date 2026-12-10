@@ -136,6 +136,48 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertEqual(self.publisher.store.get(db, "releases", release_id)["state"], "verified")
             self.assertEqual(self.publisher.store.get(db, "releases", manual["id"])["state"], "awaiting-steamworks")
 
+    def test_expired_steam_beta_review_refreshes_the_same_branch_without_approval(self):
+        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
+        upload = self.publisher.upload(self.publisher.prepare("steam")["id"])
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", {**upload, "state": "uploaded", "receipt": "456"})
+        set_api_key_from_panel(self.publisher, "a" * 32)
+        from lib.publishing_steam import prepare_beta
+
+        betas = {"betas": {"public": {"buildid": 100}, "qa": {"buildid": 200, "reqpassword": True}}}
+        builds = {"builds": [{"buildid": 456}]}
+        with patch("lib.publishing_steam.request", side_effect=[builds, betas]), patch("lib.publishing_steam.now", return_value=1):
+            expired = prepare_beta(self.publisher, upload["id"], "qa")
+        self.state.publishing_auth.views = lambda: []
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Branch check expired", page)
+        self.assertIn("Check branch again", page)
+        self.assertNotIn("Approve BuildID 456 for qa", page)
+        approve = self.handler("/actions/publishing/beta-promote", {"csrf": self.state.csrf_token,
+                               "release": expired["id"], "confirmation": "yes"})
+        with patch("lib.publishing_steam.request") as request:
+            approve.do_POST()
+            request.assert_not_called()
+        self.assertEqual(approve._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+        error_page = approve._send.call_args.args[1]
+        self.assertIn(f'data-publishing-card="release-{expired["id"]}" open', error_page)
+        self.assertIn("The Steam beta review expired.", error_page)
+
+        betas["betas"]["qa"]["buildid"] = 300
+        refresh = self.handler("/actions/publishing/beta-prepare", {"csrf": self.state.csrf_token,
+                               "run": upload["id"], "branch": "qa"})
+        with patch("lib.publishing_steam.request", side_effect=[builds, betas]) as request:
+            refresh.do_POST()
+        refresh.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+        self.assertEqual([call.args[1] for call in request.call_args_list], ["GetAppBuilds", "GetAppBetas"])
+        snapshot = self.publisher.status()
+        updated = snapshot["releases"][0]
+        self.assertEqual((updated["branch"], updated["build_id"], updated["previous_build"]), ("qa", "456", "300"))
+        self.assertNotEqual(updated["id"], expired["id"])
+        self.assertEqual(len(snapshot["runs"]), 1)
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Approve BuildID 456 for qa", page)
+
     def test_build_status_is_proxy_only_and_renders_independent_observations(self):
         project = self.publisher.save_project("ci", "", "butler", "owner/game:web",
                                               github_repository="owner/game", github_asset="game.zip")
@@ -258,6 +300,62 @@ class PublishingPanelTests(unittest.TestCase):
         handler.do_POST()
         self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
         self.assertEqual(self.publisher.status()["runs"], [])
+
+    def test_preparation_retry_keeps_the_resolved_archive_when_latest_changes(self):
+        payload = archive_bytes("Fixture game")
+        original = release(payload, tag="v1", asset="game-v1.zip")
+        newer = release(payload, tag="v2", asset="game-v2.zip", asset_id=43)
+        self.publisher.save_project("github", "", "butler", "owner/game:web", github_repository="example/game",
+                                    github_asset="game-{tag}.zip")
+        requests = []
+
+        @contextmanager
+        def response(path, accept, token, *, download=False, timeout=30):
+            requests.append(path)
+            if download:
+                if requests.count(path) == 1:
+                    raise OSError("Fixture download interruption")
+                yield BytesIO(payload)
+            else:
+                metadata = newer if path.endswith("/latest") and requests.count(path) > 1 else original
+                yield BytesIO(json.dumps(metadata).encode())
+
+        with patch("lib.publishing_github._response", side_effect=response), \
+                patch.object(self.state.publishing, "start_worker") as worker:
+            post = self.handler("/actions/publishing/prepare", {"csrf": self.state.csrf_token,
+                                "project": "github", "latest": "yes"})
+            post.do_POST()
+            work_preparations(self.publisher)
+            failed, = self.publisher.status()["preparations"]
+            self.assertEqual(failed["source"]["tag"], "v1")
+            self.assertIn("Retry this archive selection", view.render_publishing(self.state, panel._PAGE_STYLE))
+            self.assertEqual(self.publisher.status()["runs"], [])
+            fields = {"csrf": self.state.csrf_token, "preparation": failed["id"]}
+            locations = []
+            for _ in range(2):
+                retry = self.handler("/actions/publishing/prepare-retry", fields)
+                retry.do_POST()
+                retry.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+                locations.append(retry.send_header.call_args_list[0].args[1])
+            self.assertEqual(locations[0], locations[1])
+            self.assertTrue(locations[0].startswith("/publishing#preparation-"))
+            worker.assert_called_with(queue="preparation")
+            page = view.render_publishing(self.state, panel._PAGE_STYLE, workflow_only=True)
+            self.assertIn(f'href="{locations[0].removeprefix("/publishing")}">View current preparation', page)
+            self.assertNotIn("Retry this archive selection", page)
+            work_preparations(self.publisher)
+
+        snapshot = self.publisher.status()
+        self.assertEqual([item["state"] for item in snapshot["preparations"]], ["prepared", "failed"])
+        self.assertEqual(snapshot["artifacts"][0]["build_id"], "v1")
+        self.assertEqual(snapshot["runs"], [])
+        self.assertEqual([path.rsplit("/", 1)[-1] for path in requests], ["latest", "42", "v1", "42"])
+        self.publisher.save_project("github", "", "butler", "owner/game:other", github_repository="example/game",
+                                    github_asset="game-{tag}.zip")
+        self.assertNotIn("Retry this archive selection", view.render_publishing(self.state, panel._PAGE_STYLE))
+        retry = self.handler("/actions/publishing/prepare-retry", fields)
+        retry.do_POST()
+        self.assertEqual(retry._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
 
     def test_shared_zip_notes_can_be_reviewed_after_repreparing_an_older_build(self):
         share = self.home / "build-share"
