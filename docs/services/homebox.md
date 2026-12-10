@@ -2,9 +2,9 @@
 
 Install one native [HomeBox](https://github.com/sysadminsmedia/homebox) instance
 per Debian server. It uses a dedicated `homebox` system account, systemd,
-SQLite, and local attachments. Initial installations use the verified
-`v0.27.1` release; amd64 hosts are supported. This is the upstream
-[security update](https://github.com/sysadminsmedia/homebox/releases/tag/v0.27.1).
+SQLite, and local attachments. Initial installations resolve and verify the
+[current upstream stable release](https://github.com/sysadminsmedia/homebox/releases/latest)
+on amd64 hosts.
 Stable tags before `v0.27.0` are unsupported in explicit requests, installed state,
 and backup metadata.
 

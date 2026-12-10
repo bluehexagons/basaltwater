@@ -34,7 +34,7 @@ import urllib.request
 
 from lib.atomic_io import remove_file_durable, write_json_atomic, write_text_atomic
 from lib.homebox_config import (
-    DEFAULT_VERSION, homebox_settings, parse_homebox_spec, paths_overlap,
+    homebox_settings, parse_homebox_spec, paths_overlap,
     validate_homebox_path, validate_homebox_settings, validate_homebox_version,
 )
 from lib.local_http import open_loopback
@@ -1129,13 +1129,13 @@ def setup_homebox(config) -> None:
         for package in ("ca-certificates", "curl"):
             if not install_package(package, package, f"apt-get install -y -qq {package}"):
                 raise RuntimeError(f"Failed to install HomeBox dependency {package}")
+        version = config.homebox_version or (previous["version"] if previous else latest_homebox_version())
         account = _ensure_account()
         _private_dir(CONFIG)
         CONFIG.chmod(0o711)
         _private_dir(BACKUPS)
         _safe_path(ROOT)
         ROOT.mkdir(mode=0o755, exist_ok=True)
-        version = config.homebox_version or (previous["version"] if previous else DEFAULT_VERSION)
         if previous and tuple(map(int, version[1:].split("."))) < tuple(map(int, previous["version"][1:].split("."))):
             raise ValueError("HomeBox downgrades require restoring a complete backup from that version")
         if previous and version == previous["version"]:

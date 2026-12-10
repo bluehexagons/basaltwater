@@ -187,7 +187,7 @@ updates, and recovery. One native systemd instance is supported per server.
 | `--homebox DOMAIN[:PORT] [DATA_PATH]` | HTTPS hostname (frontend default 443; requires `--ssl`), or `:PORT` for SSH-tunnel access; data defaults to `/var/lib/homebox` |
 | `--homebox-port PORT` | Hostname mode's loopback backend port, default 7745 |
 | `--homebox-admin EMAIL` | Initial owner email, default `admin@homebox.local`; target generates the password |
-| `--homebox-version TAG` | Explicit stable release for an immediate upgrade, minimum/default `v0.27.0`; ordinary reruns retain the installed release while the managed timer checks newer stable releases weekly |
+| `--homebox-version TAG` | Select a stable release explicitly. New installs default to the latest stable release. Ordinary reruns retain the installed release, and the managed timer checks for stable updates weekly. |
 | `--no-homebox` | Disable service and remove its ingress while retaining data, secrets, releases, and backups |
 
 Health, backup, and restore accept `--username`, `--key`, `--workspace`, and

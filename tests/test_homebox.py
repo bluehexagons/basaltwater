@@ -746,7 +746,7 @@ class HomeBoxTransactionTests(HomeBoxFixture, unittest.TestCase):
         h.UNIT.write_text(h.MARKER)
         return desired_config
 
-    def test_fresh_setup_without_version_stages_the_default_and_bootstraps(self):
+    def test_fresh_setup_without_version_resolves_latest_stable_and_bootstraps(self):
         cfg = self.fixture_setup()
         cfg.homebox_version = None
         h.STATE.unlink()
@@ -756,23 +756,23 @@ class HomeBoxTransactionTests(HomeBoxFixture, unittest.TestCase):
         shutil.rmtree(self.data)
         self.assertIsNone(h.read_state())
         release = {key: self.value[key] for key in ("version", "archive_sha256", "binary_sha256")}
-        release["version"] = "v0.27.1"
+        release["version"] = "v0.28.0"
         h.release_path(release).parent.mkdir(parents=True)
         h.release_path(release).write_bytes(b"binary")
         with patch.object(h, "_active", return_value=False), patch.object(h, "_reserve_backend_port"), \
                 patch.object(h, "can_manage_firewall", return_value=False), \
                 patch.object(h, "stage_release", return_value=release) as stage, \
-                patch.object(h, "latest_homebox_version") as latest, \
+                patch.object(h, "latest_homebox_version", return_value=release["version"]) as latest, \
                 patch.object(h, "_bootstrap") as bootstrap, \
                 patch.object(h, "_database", return_value={"users": 1}), \
                 contextlib.redirect_stdout(io.StringIO()):
             h.setup_homebox(cfg)
-        stage.assert_called_once_with("v0.27.1")
-        latest.assert_not_called()
+        stage.assert_called_once_with("v0.28.0")
+        latest.assert_called_once_with()
         bootstrap.assert_called_once()
-        self.assertEqual(bootstrap.call_args.args[0]["version"], "v0.27.1")
+        self.assertEqual(bootstrap.call_args.args[0]["version"], "v0.28.0")
         installed = h.read_state()
-        self.assertEqual(installed["version"], "v0.27.1")
+        self.assertEqual(installed["version"], "v0.28.0")
         self.assertEqual(installed["status"], "ready")
 
     def test_failed_activation_restores_full_snapshot_before_clearing_marker(self):
