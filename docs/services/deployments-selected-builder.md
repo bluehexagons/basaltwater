@@ -51,6 +51,14 @@ download, verification, staging, and activation. If a stage takes more than
 about 15 seconds, setup prints an elapsed-time update. Use the request ID to
 correlate a setup failure with the builder's job record.
 
+The builder preflight checks the managed worker and shared capacity over pinned
+administrative SSH. It refuses a confirmed stopped worker, host drain, or
+interrupted lease before target enrollment. An occupied slot can serve queued
+requests as it comes free. During a prolonged queue wait, setup samples the
+worker and capacity again and reports the observed blocker. GitHub's runner
+status covers Actions jobs and can show idle while the managed worker is down
+or a maintenance drain is present.
+
 The controller reuses authenticated SSH connections during setup and delivery,
 so `--build-on` works with the default managed SSH rate limit. If you choose
 to restrict SSH ingress, use `--ssh-access-source` with the controller's

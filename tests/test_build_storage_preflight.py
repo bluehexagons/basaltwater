@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext, redirect_stdout
+import fcntl
 import io
 from itertools import chain, repeat
 import json
@@ -22,7 +23,8 @@ from lib.build_enrollment import DEFAULT_POLICY_LIMITS
 from lib.build_protocol import MAX_DESCRIPTOR_BYTES
 from lib.build_selection import SSHEndpoint
 from lib.build_storage_preflight import (
-    INODE_RESERVE, RESERVE, SETUP_FREE_MINIMUM, TARGET_CAPACITY, TARGET_RECOVERY, StorageRequest,
+    BUILDER_WORKER_STATUS, BUILDER_WORKER_UNIT, INODE_RESERVE, RESERVE, SETUP_FREE_MINIMUM,
+    TARGET_CAPACITY, TARGET_RECOVERY, StorageRequest,
     check_observations, preflight_delivery_storage, probe, require_unadmitted_request,
 )
 from lib.build_target_artifacts import BuildTargetArtifactStore
@@ -348,11 +350,49 @@ class StoragePreflightTests(unittest.TestCase):
         capacity = {"schema": 1, "inputs": {"byte_headroom": 969 * 1024**2, "slot_headroom": 113},
                     "jobs": {"record_headroom": 4081, "draining": False}}
         with patch("lib.build_storage_preflight.subprocess.run", side_effect=[
-            physical, SimpleNamespace(stdout=json.dumps(capacity).encode()),
+            physical, SimpleNamespace(stdout=b"busy\n"), SimpleNamespace(stdout=json.dumps(capacity).encode()),
         ]) as run:
             with self.assertRaisesRegex(ValueError, "needs 24.00 GB of logical admission headroom"):
                 probe(endpoint, paths, phase="builder admission", role="host", builder_admission=(24 * 1024**3, 6))
         self.assertIn("--inspect-capacity", run.call_args.args[0][-1])
+
+    def test_blocked_worker_refuses_preflight_even_with_physical_space(self):
+        endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")
+        path = "/var/lib/store"
+        physical = SimpleNamespace(stdout=json.dumps([self.row(path)]).encode())
+        for status, message in ((b"stopped", "managed build worker is stopped"),
+                                (b"drained", "builder is drained"),
+                                (b"interrupted", "interrupted build lease requires recovery")):
+            with self.subTest(status=status), patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+                physical, SimpleNamespace(stdout=status + b"\n"),
+            ]) as run, self.assertRaisesRegex(ValueError, message):
+                probe(endpoint, [StorageRequest(path)], phase="builder admission", role="host", builder_admission=(1, 1))
+            command = run.call_args.args[0]
+            self.assertIn("StrictHostKeyChecking=yes", command)
+            self.assertEqual(shlex.split(command[-1])[-1], BUILDER_WORKER_UNIT)
+
+    def test_worker_probe_distinguishes_a_live_flock_from_a_retained_marker(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            slot = Path(temporary) / "slot.lock"
+            slot.write_bytes(b"retained lease evidence")
+            observed = SimpleNamespace(returncode=0, stdout="LoadState=loaded\nActiveState=active\nSubState=running\n")
+            with patch.object(sys, "argv", ["-c", BUILDER_WORKER_UNIT]), patch.object(sys, "path", sys.path[:]), \
+                 patch("subprocess.run", return_value=observed), \
+                 patch("lib.build_coordinator.open_slot", side_effect=lambda: os.open(slot, os.O_RDONLY)), \
+                 patch("lib.build_coordinator.drained", return_value=False) as drained:
+                for state in ("busy", "interrupted", "drained", "ready", "stopped"):
+                    with self.subTest(state=state), slot.open("rb") as held, redirect_stdout(io.StringIO()) as output:
+                        if state == "busy":
+                            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        elif state == "drained":
+                            slot.write_bytes(b"")
+                        drained.return_value = state == "drained"
+                        if state == "stopped":
+                            observed.stdout = "LoadState=loaded\nActiveState=failed\nSubState=failed\n"
+                        before = slot.read_bytes()
+                        exec(compile(BUILDER_WORKER_STATUS, "<builder-worker-status>", "exec"), {})
+                        self.assertEqual(output.getvalue().strip(), state)
+                        self.assertEqual(slot.read_bytes(), before)
 
     def test_target_logical_headroom_covers_the_whole_cohort(self):
         endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")

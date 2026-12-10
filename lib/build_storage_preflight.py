@@ -31,6 +31,72 @@ INODE_RESERVE = SETUP_STORAGE_MIN_INODES
 TEMP_RESERVE = SETUP_STORAGE_TMP_RESERVE_MIB * MIB
 SETUP_FREE_MINIMUM = RESERVE + SETUP_STORAGE_PEAK_MIB * MIB
 TARGET_ROOT = "/var/lib/basaltwater/build-target/"
+BUILDER_WORKER_UNIT = "basaltwater-build-host.service"
+BUILDER_WORKER_STATUS = r'''
+import fcntl
+import os
+import subprocess
+import sys
+
+
+def observe():
+    result = subprocess.run(
+        ["/usr/bin/systemctl", "show", sys.argv[1], "--property=LoadState,ActiveState,SubState", "--no-pager"],
+        capture_output=True, text=True, timeout=5, check=False,
+    )
+    properties = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    load = properties.get("LoadState")
+    active = properties.get("ActiveState")
+    if load in {"masked", "not-found"}:
+        worker = "stopped"
+    elif result.returncode != 0 or load != "loaded" or not active:
+        return "unavailable"
+    elif active in {"activating", "reloading"}:
+        worker = "starting"
+    elif active == "active" and properties.get("SubState") == "running":
+        worker = "ready"
+    else:
+        worker = "stopped"
+
+    sys.path.insert(0, "/opt/basaltwater")
+    from lib.build_coordinator import drained, open_slot
+
+    try:
+        slot = open_slot()
+    except FileNotFoundError:
+        return "stopped" if worker == "stopped" else "unavailable"
+    try:
+        try:
+            fcntl.flock(slot, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if worker == "stopped":
+                return worker
+            return "drained" if drained() else "busy"
+        if os.fstat(slot).st_size:
+            return "interrupted"
+        return "drained" if drained() else worker
+    finally:
+        os.close(slot)
+
+
+try:
+    print(observe())
+except (ImportError, KeyError, OSError, ValueError, subprocess.SubprocessError):
+    print("unavailable")
+'''
+_WORKER_STATUS_TEXT = {
+    "ready": "Queued with the worker running and the shared slot free at last check",
+    "busy": "Queued while shared build capacity is in use",
+    "starting": "Queued while the managed build worker starts",
+    "unavailable": "Queued, builder worker status unavailable",
+}
+_WORKER_BLOCKS = {
+    "stopped": "the managed build worker is stopped. "
+               f"Inspect it with sudo journalctl -u {BUILDER_WORKER_UNIT} -n 40 --no-pager.",
+    "interrupted": "an interrupted build lease requires recovery. "
+                   "See the interrupted build lease procedure in docs/services/build-operations.md.",
+    "drained": "the builder is drained. Check for builder setup, maintenance, or a pending reboot.",
+}
 
 
 @dataclass
@@ -297,6 +363,30 @@ def _builder_root(endpoint: SSHEndpoint):
     )
 
 
+def _read_builder_worker(endpoint: SSHEndpoint, *, timeout: float = 15) -> str:
+    arguments = ["/usr/bin/python3", "-BI", "-c", BUILDER_WORKER_STATUS, BUILDER_WORKER_UNIT]
+    try:
+        command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments),
+                                    connect_timeout=min(5, max(1, int(timeout))))
+        response = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, check=True)
+        status = response.stdout.decode("ascii").strip()
+        return status if status in _WORKER_STATUS_TEXT or status in _WORKER_BLOCKS else "unavailable"
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return "unavailable"
+
+
+def observe_builder_queue(endpoint: SSHEndpoint, timeout: float) -> str:
+    """Describe a queued wait over the same pinned administrative transport as preflight."""
+    with _builder_root(endpoint), strict_ssh_transport(
+        endpoint.host, identity_file=endpoint.identity_file, known_hosts_path=endpoint.known_hosts_file,
+        port=endpoint.port,
+    ):
+        status = _read_builder_worker(endpoint, timeout=min(timeout, 10))
+    if status in _WORKER_BLOCKS:
+        return f"Queued because {_WORKER_BLOCKS[status]}"
+    return _WORKER_STATUS_TEXT[status]
+
+
 def _read_builder_capacity(endpoint: SSHEndpoint, request_id: str | None = None) -> dict:
     arguments = ["/usr/bin/python3", "-BI", "/opt/basaltwater/common/service_tools/build_host.py", "--inspect-capacity"]
     if request_id is not None:
@@ -487,6 +577,9 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
                 if target_admission is not None:
                     usage = _read_target_usage(endpoint)
             if builder_admission is not None:
+                status = _read_builder_worker(endpoint)
+                if status in _WORKER_BLOCKS:
+                    raise ValueError(f"Builder {endpoint.host} cannot start builds because {_WORKER_BLOCKS[status]}")
                 capacity = _read_builder_capacity(endpoint)
     except subprocess.TimeoutExpired:
         raise ValueError(f"Storage preflight for {phase} timed out on {endpoint.host}.") from None

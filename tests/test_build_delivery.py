@@ -569,11 +569,30 @@ class TestBuildDelivery(BuildDeliveryFixture, unittest.TestCase):
         self.controller.deliver([plan])
         updates = [message for message in messages if plan.request["request_id"] in message]
         stages = [message.split(" · ")[1].split(" (")[0] for message in updates]
-        self.assertEqual(stages, ["Submitting build and pinned source", "Waiting for a builder slot",
+        self.assertEqual(stages, ["Submitting build and pinned source", "Queued for the builder worker",
                                   "Building", "Building", "Build succeeded", "Downloading artifact",
                                   "Verifying and unpacking artifact", "Staging artifact on target"])
         self.assertIn("20s since submission started", updates[3])
         self.assertEqual(self.builder.status.call_count, 5)
+
+    def test_stalled_queue_reports_worker_status_without_rewriting_the_same_state(self) -> None:
+        self.controller.timeout_seconds = 90
+        self.controller.poll_interval = 5
+        self.controller.progress = Mock()
+        self.controller.observe_queue = Mock(return_value="Queued because the managed build worker is stopped")
+        plan = self.plans[0]
+        self.builder.submit.side_effect = None
+        self.builder.submit.return_value = self.job(plan, "queued")
+        self.builder.status.side_effect = None
+        self.builder.status.return_value = self.job(plan, "queued")
+        with self.assertRaises(DeliveryRecoveryRequired):
+            self.controller.deliver([plan])
+        self.assertEqual(self.controller.observe_queue.call_count, 2)
+        self.assertTrue(any("managed build worker is stopped" in call.args[0]
+                            for call in self.controller.progress.call_args_list))
+        marker = OperationStateStore(self.controller.journal_path).load()
+        self.assertEqual(marker.phases.count("building"), 1)
+        self.assert_no_activation()
 
     def test_deadline_retains_unresolved_build_without_cancellation(self) -> None:
         self.controller.timeout_seconds = 3

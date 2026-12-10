@@ -256,6 +256,7 @@ class BuildDeliveryController:
                  poll_interval: float = 1, clock: Callable[[], float] = time.monotonic,
                  sleeper: Callable[[float], None] = time.sleep,
                  progress: Callable[[str], None] | None = None,
+                 observe_queue: Callable[[float], str] | None = None,
                  recover_stage: Callable[[DeliveryPlan, int], None] | None = None,
                  renew_stage: Callable[[list[dict[str, Any]]], None] | None = None) -> None:
         self.builder = builder
@@ -265,6 +266,7 @@ class BuildDeliveryController:
         self.poll_interval = _positive(poll_interval, 60, "Poll interval")
         self.clock, self.sleeper = clock, sleeper
         self.progress = progress
+        self.observe_queue = observe_queue
         self.recover_stage = recover_stage
         self.renew_stage = renew_stage
         self.journal_path = os.path.join(self.workspace, "delivery.json")
@@ -460,11 +462,14 @@ class BuildDeliveryController:
                         submitted_at = self.clock()
                         last_update = submitted_at
                         last_state = ""
+                        queue_status = "Queued for the builder worker"
+                        next_queue_observation = submitted_at + PROGRESS_INTERVAL
                         job = invoke(self.builder, "submit", plan.request, plan.source_path)
                         while True:
                             job = _validate_job_record(job, entry["request_id"], dict(plan.request))
-                            entry["build_state"] = job["state"]
-                            save(entry, "building")
+                            if entry.get("build_state") != job["state"]:
+                                entry["build_state"] = job["state"]
+                                save(entry, "building")
                             if job["state"] not in {"queued", "running", "succeeded"} or job["cancel_requested"]:
                                 build_failure = BuildFailure(
                                     entry["application"], entry["request_id"], job["state"],
@@ -473,9 +478,13 @@ class BuildDeliveryController:
                                 report(f"{label} · Builder reported {build_failure.reason.replace('_', ' ')}")
                                 raise RuntimeError("Builder reported an unsuccessful build")
                             observed = self.clock()
+                            if job["state"] == "queued" and self.observe_queue and observed >= next_queue_observation:
+                                queue_status = self.observe_queue(remaining())
+                                observed = self.clock()
+                                next_queue_observation = observed + 4 * PROGRESS_INTERVAL
                             if job["state"] != last_state or observed - last_update >= PROGRESS_INTERVAL:
                                 last_state, last_update = job["state"], observed
-                                status = {"queued": "Waiting for a builder slot", "running": "Building",
+                                status = {"queued": queue_status, "running": "Building",
                                           "succeeded": "Build succeeded"}[last_state]
                                 report(f"{label} · {status} ({int(observed - submitted_at)}s since submission started)")
                             tick()

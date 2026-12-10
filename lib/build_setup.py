@@ -34,7 +34,8 @@ from lib.build_setup_history import count_retained_attempts, record_setup_succes
 from lib.build_setup_recovery import load_bootstrap_attempt, load_retryable_delivery, load_staging_attempt
 from lib.build_setup_state import BuildSetupRecoveryRequired, build_setup_journal_path, require_no_pending_build_setup
 from lib.build_storage_preflight import (
-    _TARGET_RUNTIME, preflight_delivery_storage, recover_stage_storage, require_unadmitted_request,
+    _TARGET_RUNTIME, observe_builder_queue, preflight_delivery_storage, recover_stage_storage,
+    require_unadmitted_request,
 )
 from lib.build_target_client import BuildTargetClient, TargetConnectionError
 from lib.build_target_policy import authorize_target_deployment
@@ -680,6 +681,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                 _private_directory(delivery_root)
                 controller = BuildDeliveryController(
                     builder=builder, target=target, workspace=delivery_root, progress=report,
+                    observe_queue=lambda timeout: observe_builder_queue(selected.endpoint, timeout),
                     recover_stage=lambda plan, size: recover_stage_storage(config, endpoint, plan.request, size),
                     renew_stage=lambda entries: _renew_staging_reservations(endpoint, entries),
                 )
