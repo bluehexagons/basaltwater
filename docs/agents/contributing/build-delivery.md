@@ -130,6 +130,10 @@ cleanup also retains its client's separate bounded grace periods. Successful
 long-running builds can outlive individual short SSH calls because each poll
 opens a fresh status call. Failed, expired, cancelled, uncertain or timed-out
 builds never activate. Local timeout does not cancel accepted remote jobs.
+Setup can supply an administrative queue observation callback. The controller
+samples it after a prolonged queued wait, reports the worker or capacity
+condition, and rechecks the exact job before stopping on a confirmed worker
+failure. Repeated unchanged job statuses require no journal write.
 
 ## Private workspace and retained recovery evidence
 
@@ -183,10 +187,11 @@ Uncertain publication retains the exact expected filename, digest and size.
 An unrecovered exception or keyboard interruption after intent persistence
 leaves the unfinished guard and raises `DeliveryRecoveryRequired`. An ordinary
 second `deliver()` in that workspace stops before remote probes or mutations.
-The setup retry path passes an inspected pre-activation stage checkpoint to
-`deliver(plans, resume=checkpoint)`. Delivery matches it under the lock,
-rehashes the interrupted artifact and checks the original reservations before
-any new staging or activation. If saving the recovery
+The setup retry path passes an inspected build-wait or pre-activation stage
+checkpoint to `deliver(plans, resume=checkpoint)`. Delivery matches it under
+the lock and checks the original reservations before continuing. A build wait
+resumes by querying the original request. A stage resume rehashes the retained
+artifact before sending it again. If saving the recovery
 phase fails, the preceding durable mutation phase remains the guard. Corrupt or
 unsafe state is preserved and rejected. A successful delivery retains an
 exclusive `receipt-FIRST_KEY.json` plus the operation store's `.last.json`

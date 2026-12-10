@@ -579,20 +579,36 @@ class TestBuildDelivery(BuildDeliveryFixture, unittest.TestCase):
         self.controller.timeout_seconds = 90
         self.controller.poll_interval = 5
         self.controller.progress = Mock()
-        self.controller.observe_queue = Mock(return_value="Queued because the managed build worker is stopped")
+        self.controller.observe_queue = Mock(side_effect=[
+            ("Queued while shared build capacity is in use", False),
+            ("Queued because the managed build worker is stopped", True),
+        ])
         plan = self.plans[0]
         self.builder.submit.side_effect = None
         self.builder.submit.return_value = self.job(plan, "queued")
         self.builder.status.side_effect = None
         self.builder.status.return_value = self.job(plan, "queued")
-        with self.assertRaises(DeliveryRecoveryRequired):
+        with self.assertRaises(DeliveryRecoveryRequired) as caught:
             self.controller.deliver([plan])
+        self.assertTrue(caught.exception.build_retryable)
+        self.assertEqual(self.now, 75)
         self.assertEqual(self.controller.observe_queue.call_count, 2)
         self.assertTrue(any("managed build worker is stopped" in call.args[0]
                             for call in self.controller.progress.call_args_list))
         marker = OperationStateStore(self.controller.journal_path).load()
         self.assertEqual(marker.phases.count("building"), 1)
         self.assert_no_activation()
+
+    def test_worker_stop_observation_does_not_hide_a_build_that_just_completed(self) -> None:
+        plan = self.plans[0]
+        self.controller.poll_interval = 5
+        self.controller.observe_queue = Mock(return_value=("Managed worker stopped", True))
+        self.builder.submit.side_effect = None
+        self.builder.submit.return_value = self.job(plan, "queued")
+        self.builder.status.side_effect = [self.job(plan, "queued")] * 3 + [self.job(plan)]
+        receipt = self.controller.deliver([plan])
+        self.controller.observe_queue.assert_called_once()
+        self.assertEqual(receipt.applications[0].request_id, plan.request["request_id"])
 
     def test_deadline_retains_unresolved_build_without_cancellation(self) -> None:
         self.controller.timeout_seconds = 3

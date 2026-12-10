@@ -43,6 +43,7 @@ MAX_DELIVERY_SECONDS = 24 * 3600
 MIN_WORKSPACE_HEADROOM_BYTES = 256 * 1024**2
 PROGRESS_INTERVAL = 15
 _STAGE_STORAGE_ERRORS = {"artifact_byte_limit", "artifact_record_limit", "storage_exhausted"}
+_DELIVERABLE_BUILD_STATES = {"queued", "running", "succeeded"}
 
 
 @dataclass(frozen=True)
@@ -126,11 +127,16 @@ class DeliveryRecoveryRequired(RuntimeError):
     """Inspect durable identities before any explicit recovery or new work."""
 
     def __init__(self, journal_path: str, *, build_failure: BuildFailure | None = None,
-                 staging_retryable: bool = False) -> None:
+                 build_retryable: bool = False, staging_retryable: bool = False) -> None:
         self.journal_path = journal_path
         self.build_failure = build_failure
+        self.build_retryable = build_retryable
         self.staging_retryable = staging_retryable
-        detail = f"{build_failure} Inspect this request's log on the builder. " if build_failure else ""
+        detail = ""
+        if build_failure is not None:
+            guidance = ("Inspect the managed worker on the builder." if build_failure.state == "expired"
+                        else "Inspect this request's log on the builder.")
+            detail = f"{build_failure} {guidance} "
         super().__init__(
             f"{detail}Delivery stopped; preserve {journal_path} and all workspace files. "
             "Inspect builder.status(request_id) and target.status(operation_id) using "
@@ -256,7 +262,7 @@ class BuildDeliveryController:
                  poll_interval: float = 1, clock: Callable[[], float] = time.monotonic,
                  sleeper: Callable[[float], None] = time.sleep,
                  progress: Callable[[str], None] | None = None,
-                 observe_queue: Callable[[float], str] | None = None,
+                 observe_queue: Callable[[float], tuple[str, bool]] | None = None,
                  recover_stage: Callable[[DeliveryPlan, int], None] | None = None,
                  renew_stage: Callable[[list[dict[str, Any]]], None] | None = None) -> None:
         self.builder = builder
@@ -275,7 +281,7 @@ class BuildDeliveryController:
         """Reserve all, build/verify/stage all, then activate sequentially.
 
         Any failure after intent persistence keeps the unfinished guard.
-        The setup caller can resume a validated pre-activation stage checkpoint.
+        The setup caller can resume a validated build or stage checkpoint.
         """
         deadline = self.clock() + self.timeout_seconds
         active_plan = None
@@ -335,7 +341,7 @@ class BuildDeliveryController:
                         raise ValueError("Applications, request IDs and keys must each be unique")
                 capacity_plans = selected if resume is None else [
                     plan for plan, entry in zip(selected, resume.context["applications"], strict=True)
-                    if entry["status"] == "reserved"
+                    if entry["status"] in {"reserved", "building"}
                 ]
                 _check_workspace_capacity(root, capacity_plans)
                 receipt_name = "receipt-" + selected[0].idempotency_key + ".json"
@@ -364,15 +370,18 @@ class BuildDeliveryController:
                     entries = resume.context["applications"]
                     statuses = [entry["status"] for entry in entries]
                     staged = statuses.count("staged")
-                    staging = statuses.count("staging")
-                    if (resume.phase not in {"staging", "staged", "recovery_required"} or staged + staging == 0
-                            or staging > 1
-                            or statuses != ["staged"] * staged + ["staging"] * staging + ["reserved"] * (len(entries) - staged - staging)
+                    active = statuses[staged:staged + 1]
+                    checkpoint = active if active in (["building"], ["staging"]) else []
+                    retained = ["staged"] * staged + checkpoint
+                    if (resume.phase not in {"building", "staging", "staged", "recovery_required"}
+                            or not retained or statuses != retained + ["reserved"] * (len(entries) - len(retained))
+                            or (checkpoint == ["building"]
+                                and entries[staged].get("build_state") not in _DELIVERABLE_BUILD_STATES)
                             or any(any(saved.get(key) != value for key, value in prepared.items() if key != "status")
                                    for saved, prepared in zip(entries, context["applications"], strict=True))):
                         raise DeliveryRecoveryRequired(self.journal_path)
                     context = {"schema": 1, "applications": [dict(entry) for entry in entries]}
-                    if staging:
+                    if checkpoint == ["staging"]:
                         plan, entry = selected[staged], entries[staged]
                         path = os.path.join(self.workspace, "artifact-" + entry["request_id"] + ".bundle")
                         digest, size = _hash_private(path, plan.request["limits"]["artifact_bytes"]
@@ -457,20 +466,28 @@ class BuildDeliveryController:
                             report(f"{label} · Resuming the original artifact stage")
                             stage(plan, entry, path, resuming=True)
                             continue
-                        save(entry, "submitting")
-                        report(f"{label} · Submitting build and pinned source")
+                        resuming_build = entry["status"] == "building"
+                        if resuming_build:
+                            report(f"{label} · Checking the original builder request")
+                        else:
+                            save(entry, "submitting")
+                            report(f"{label} · Submitting build and pinned source")
                         submitted_at = self.clock()
+                        elapsed_label = "resuming the build" if resuming_build else "submission started"
                         last_update = submitted_at
                         last_state = ""
                         queue_status = "Queued for the builder worker"
                         next_queue_observation = submitted_at + PROGRESS_INTERVAL
-                        job = invoke(self.builder, "submit", plan.request, plan.source_path)
+                        if resuming_build:
+                            job = invoke(self.builder, "status", entry["request_id"])
+                        else:
+                            job = invoke(self.builder, "submit", plan.request, plan.source_path)
                         while True:
                             job = _validate_job_record(job, entry["request_id"], dict(plan.request))
                             if entry.get("build_state") != job["state"]:
                                 entry["build_state"] = job["state"]
                                 save(entry, "building")
-                            if job["state"] not in {"queued", "running", "succeeded"} or job["cancel_requested"]:
+                            if job["state"] not in _DELIVERABLE_BUILD_STATES or job["cancel_requested"]:
                                 build_failure = BuildFailure(
                                     entry["application"], entry["request_id"], job["state"],
                                     job["reason"] or "cancellation_requested",
@@ -478,15 +495,22 @@ class BuildDeliveryController:
                                 report(f"{label} · Builder reported {build_failure.reason.replace('_', ' ')}")
                                 raise RuntimeError("Builder reported an unsuccessful build")
                             observed = self.clock()
+                            worker_blocked = False
                             if job["state"] == "queued" and self.observe_queue and observed >= next_queue_observation:
-                                queue_status = self.observe_queue(remaining())
+                                queue_status, worker_blocked = self.observe_queue(remaining())
                                 observed = self.clock()
                                 next_queue_observation = observed + 4 * PROGRESS_INTERVAL
-                            if job["state"] != last_state or observed - last_update >= PROGRESS_INTERVAL:
+                                if worker_blocked:
+                                    job = invoke(self.builder, "status", entry["request_id"])
+                                    if job["state"] != "queued":
+                                        continue
+                            if worker_blocked or job["state"] != last_state or observed - last_update >= PROGRESS_INTERVAL:
                                 last_state, last_update = job["state"], observed
                                 status = {"queued": queue_status, "running": "Building",
                                           "succeeded": "Build succeeded"}[last_state]
-                                report(f"{label} · {status} ({int(observed - submitted_at)}s since submission started)")
+                                report(f"{label} · {status} ({int(observed - submitted_at)}s since {elapsed_label})")
+                            if worker_blocked:
+                                raise RuntimeError("Builder worker requires attention before the queued build can continue")
                             tick()
                             if job["state"] == "succeeded":
                                 break
@@ -565,9 +589,11 @@ class BuildDeliveryController:
                         BuildHostConnectionError, TargetConnectionError, DeliveryStepError, StagingRecoveryConflict,
                     )) else None
                     statuses = {entry["status"] for entry in context["applications"]}
+                    build_retryable = "building" in statuses and statuses <= {"reserved", "staged", "building"}
                     staging_retryable = (statuses <= {"reserved", "staged", "staging"}
                                          and not statuses.isdisjoint({"staged", "staging"}))
                     raise DeliveryRecoveryRequired(self.journal_path, build_failure=build_failure,
+                                                   build_retryable=build_retryable,
                                                    staging_retryable=staging_retryable) from cause
         finally:
             os.close(root)

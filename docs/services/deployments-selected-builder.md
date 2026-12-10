@@ -55,9 +55,10 @@ The builder preflight checks the managed worker and shared capacity over pinned
 administrative SSH. It refuses a confirmed stopped worker, host drain, or
 interrupted lease before target enrollment. An occupied slot can serve queued
 requests as it comes free. During a prolonged queue wait, setup samples the
-worker and capacity again and reports the observed blocker. GitHub's runner
-status covers Actions jobs and can show idle while the managed worker is down
-or a maintenance drain is present.
+worker and capacity again. It stops delivery if the worker is down or an
+interrupted lease requires recovery. The queued request is retained for retry.
+GitHub's runner status covers Actions jobs and can show idle while the managed
+worker is down or a maintenance drain is present.
 
 The controller reuses authenticated SSH connections during setup and delivery,
 so `--build-on` works with the default managed SSH rate limit. If you choose
@@ -302,18 +303,20 @@ journal and inspect the reported state before continuing.
 Add `--retry-build-setup` to the original `setup --build-on` command in the same
 controller workspace. Keep the original target, builder and setup options.
 
-For an interrupted stage, Basaltwater checks that delivery stopped before
-activation and that all recorded reservations still match the target. It
-verifies the retained bundle and resumes with the original request IDs,
-operation IDs and generations. It can renew expired reservations after
+For an interrupted wait, setup checks the original build ID and picks up the
+queued, running, or completed build. If the wait stops because the worker is
+down or an interrupted lease requires recovery, address the builder condition
+first. For an interrupted stage, setup verifies the retained bundle. Both
+paths preserve the original request IDs, operation IDs and generations, and
+reuse any acknowledged stages. Setup can renew expired reservations after
 confirming that all are still desired and unactivated. A superseding admission,
 an unfinished activation, or incomplete or conflicting artifact evidence
 requires inspection. A remaining storage shortage is reported with the guard
 still in place so the command can be rerun after capacity is available.
 
-For a failed build, fix the reported builder or project error first. Basaltwater
-verifies the failed job and the target's recorded admissions. If delivery stopped during submission,
-the builder's administrative probe must confirm the original request has neither
+For a failed, expired, or cancelled build, setup verifies the terminal job and
+the target's recorded admissions before switching to a replacement. If delivery
+stopped during submission, the builder's administrative probe must confirm the original request has neither
 a retained input nor a job. Update the builder if it lacks this probe. Basaltwater
 checks the replacement sources and capacity before cancelling the previous
 admissions. Re-pinning can pick up a newer commit on the same branch.

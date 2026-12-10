@@ -69,9 +69,9 @@ def observe():
         try:
             fcntl.flock(slot, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
-            if worker == "stopped":
-                return worker
-            return "drained" if drained() else "busy"
+            if drained():
+                return "drained"
+            return worker if worker == "stopped" else "busy"
         if os.fstat(slot).st_size:
             return "interrupted"
         return "drained" if drained() else worker
@@ -365,26 +365,32 @@ def _builder_root(endpoint: SSHEndpoint):
 
 def _read_builder_worker(endpoint: SSHEndpoint, *, timeout: float = 15) -> str:
     arguments = ["/usr/bin/python3", "-BI", "-c", BUILDER_WORKER_STATUS, BUILDER_WORKER_UNIT]
+    if timeout < 1:
+        return "unavailable"
+    deadline = time.monotonic() + timeout
     try:
         command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments),
-                                    connect_timeout=min(5, max(1, int(timeout))))
-        response = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, check=True)
+                                    connect_timeout=min(5, int(timeout)))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return "unavailable"
+        response = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=remaining, check=True)
         status = response.stdout.decode("ascii").strip()
         return status if status in _WORKER_STATUS_TEXT or status in _WORKER_BLOCKS else "unavailable"
     except (OSError, subprocess.SubprocessError, ValueError):
         return "unavailable"
 
 
-def observe_builder_queue(endpoint: SSHEndpoint, timeout: float) -> str:
-    """Describe a queued wait over the same pinned administrative transport as preflight."""
+def observe_builder_queue(endpoint: SSHEndpoint, timeout: float) -> tuple[str, bool]:
+    """Return the queue message and whether a confirmed worker failure should stop the wait."""
     with _builder_root(endpoint), strict_ssh_transport(
         endpoint.host, identity_file=endpoint.identity_file, known_hosts_path=endpoint.known_hosts_file,
         port=endpoint.port,
     ):
         status = _read_builder_worker(endpoint, timeout=min(timeout, 10))
     if status in _WORKER_BLOCKS:
-        return f"Queued because {_WORKER_BLOCKS[status]}"
-    return _WORKER_STATUS_TEXT[status]
+        return f"Queued because {_WORKER_BLOCKS[status]}", status in {"stopped", "interrupted"}
+    return _WORKER_STATUS_TEXT[status], False
 
 
 def _read_builder_capacity(endpoint: SSHEndpoint, request_id: str | None = None) -> dict:

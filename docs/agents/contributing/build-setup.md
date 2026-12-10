@@ -90,10 +90,15 @@ project selects the builder grant.
 
 Before target bootstrap, the controller checks manifests, source identities,
 application grants, tool availability, limits and aggregate retained artifact
-storage. The supervised builder checks project-specific Node pins, engines and
-package managers when it starts each build. Dry runs prepare sources in a
-disposable private directory under the configured controller workspace and
-perform read-only SSH probes.
+storage. A read-only probe checks the managed builder unit and uses a
+nonblocking shared flock to distinguish a held slot from an interrupted
+lease. It also observes the host drain. Setup refuses a confirmed block
+before enrollment. During a prolonged queued wait, it samples the worker
+again and stops on a stopped worker or an interrupted lease, retaining the
+acknowledged job and target admissions. The supervised builder checks
+project-specific Node pins, engines and package managers when it starts each
+build. Dry runs prepare sources in a disposable private directory under the
+configured controller workspace and perform read-only SSH probes.
 The target probes check the saved Cloudflare tunnel selection and credentials
 file availability, and refuse an unfinished Nginx transaction or a same-named
 unmanaged site before delivery. For a source-built profile, they compare the
@@ -189,9 +194,11 @@ operation ID and records the resumed bootstrap in its phase history. Delivery
 uses the retained plans and keys. A journal which reached delivery or profile
 application cannot resume bootstrap.
 
-`setup --retry-build-setup` can resume a delivery that stopped in pre-activation
-staging. It matches the profile, builder and prepared plan digests, reopens the
-same delivery checkpoint under ownership, and hashes the retained bundle.
+`setup --retry-build-setup` can resume delivery that stopped while waiting for
+an acknowledged build or during pre-activation staging. It matches the profile,
+builder and prepared plan digests and reopens the same delivery checkpoint
+under ownership. It checks the original build receipt or hashes the retained
+bundle, depending on the checkpoint.
 The existing target enrollment, conversion and serving policy must match.
 The controller checks every original reservation before continuing. When a
 reservation has expired, the pinned root path checks the entire cohort again
@@ -203,9 +210,10 @@ stage sends the same artifact and IDs, and any remaining builds use their
 original prepared plans. Uncertain activation or incomplete or conflicting
 target artifact evidence still defers to reconciliation.
 
-The same flag handles a verified failed build or unadmitted submission before
-activation. Under the controller locks it validates the retained profile, source
-identities and delivery journal. It checks the failed request on the selected
+The same flag handles a verified failed, expired or cancelled build, or an
+unadmitted submission, before activation. Under the controller locks it
+validates the retained profile, source identities and delivery journal. It
+checks the terminal request on the selected
 builder or checks for absence of both the job and the input via pinned root
 SSH. It verifies every recorded target admission before cancelling any.
 The controller pins the replacement sources and completes their preflight

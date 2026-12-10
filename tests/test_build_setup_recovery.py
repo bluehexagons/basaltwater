@@ -188,10 +188,10 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
         with OperationStateStore(str(self.journal)).ownership() as store:
             operation = store.load()
             with self.assertRaisesRegex(ValueError, "original setup configuration"):
-                recovery.load_staging_attempt(
+                recovery.load_delivery_attempt(
                     str(self.journal), operation, builder="builder.example", profile_sha256="f" * 64,
                 )
-            plans, marker = recovery.load_staging_attempt(
+            plans, marker = recovery.load_delivery_attempt(
                 str(self.journal), operation, builder="builder.example", profile_sha256=self.context["profile_sha256"],
             )
         original = self.inspect()["applications"]
@@ -222,6 +222,40 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
         self.assertEqual(self.builder.download_artifact.call_count, 2)
         self.assertEqual(self.target.reserve.call_count, 2)
         self.target.cancel.assert_not_called()
+
+    def test_queued_build_resume_reuses_the_acknowledged_request_and_staged_siblings(self) -> None:
+        self.start_delivery()
+        waiting = self.plans[1]
+
+        def submit(request, source):
+            job = self.submit(request, source)
+            return self.job(waiting, "queued") if request == waiting.request else job
+
+        self.builder.submit.side_effect = submit
+        self.builder.status.side_effect = KeyboardInterrupt()
+        with self.assertRaises(DeliveryRecoveryRequired) as caught:
+            self.controller.deliver(self.plans)
+        self.assertTrue(caught.exception.build_retryable)
+        self.transition("recovery_required", status="recovery_required")
+        self.assertEqual(recovery.retained_delivery_retry_reason(str(self.journal)), "build_wait_interrupted")
+        original = self.inspect()["applications"]
+
+        with OperationStateStore(str(self.journal)).ownership() as store:
+            plans, marker = recovery.load_delivery_attempt(
+                str(self.journal), store.load(), builder="builder.example", profile_sha256=self.context["profile_sha256"],
+            )
+        self.builder.status.reset_mock()
+        self.builder.status.side_effect = [self.job(waiting, "queued"), self.job(waiting)]
+        receipt = self.controller.deliver(plans, resume=marker)
+        self.assertEqual([call.args[0] for call in self.builder.status.call_args_list], [waiting.request["request_id"]] * 2)
+        self.assertEqual(self.builder.submit.call_count, 2)
+        self.assertEqual(self.builder.download_artifact.call_count, 2)
+        self.assertEqual(self.target.stage.call_count, 2)
+        self.assertEqual(self.target.reserve.call_count, 2)
+        self.assertEqual([item.operation_id for item in receipt.applications],
+                         [entry["operation_id"] for entry in original])
+        self.target.cancel.assert_not_called()
+        self.builder.cancel.assert_not_called()
 
     def test_target_renewal_checks_entire_cohort_before_writing(self) -> None:
         admission_root = self.root / "admission"

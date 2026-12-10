@@ -31,7 +31,9 @@ from lib.build_selection import SSHEndpoint, resolve_saved_builder, resolve_targ
 from lib.build_setup_plan import prepare_delivery_plan
 from lib.build_setup_routes import preflight_conversion_routes
 from lib.build_setup_history import count_retained_attempts, record_setup_success
-from lib.build_setup_recovery import load_bootstrap_attempt, load_retryable_delivery, load_staging_attempt
+from lib.build_setup_recovery import (
+    REPLACEABLE_BUILD_FAILURES, load_bootstrap_attempt, load_delivery_attempt, load_retryable_delivery,
+)
 from lib.build_setup_state import BuildSetupRecoveryRequired, build_setup_journal_path, require_no_pending_build_setup
 from lib.build_storage_preflight import (
     _TARGET_RUNTIME, observe_builder_queue, preflight_delivery_storage, recover_stage_storage,
@@ -460,9 +462,10 @@ def _cancel_interrupted_delivery(applications: list[dict[str, Any]], builder: Bu
         require_unadmitted_request(builder_endpoint, interrupted["request_id"])
     else:
         job = builder.status(interrupted["request_id"])
-        if (job["state"] != "failed" or job["reason"] != "build_failed"
+        expected_reason = REPLACEABLE_BUILD_FAILURES.get(job["state"])
+        if (expected_reason is None or job["reason"] != expected_reason
                 or any(job[key] != interrupted[key] for key in ("request_id", "project", "source"))):
-            raise ValueError("The builder did not confirm the recorded failed job.")
+            raise ValueError("The builder did not confirm the recorded build failed, expired, or was cancelled.")
 
     def verify(entry: dict[str, Any], admission: dict[str, Any]) -> None:
         if (any(admission[key] != entry[key] for key in (
@@ -591,12 +594,19 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
             profile_sha256 = hashlib.sha256(json.dumps(
                 config.to_remote_args(), separators=(",", ":"), ensure_ascii=True,
             ).encode()).hexdigest()
-            staging_attempt = None
+            delivery_attempt = None
             resume_delivery = None
             if retry_delivery and operation is not None:
-                staging_attempt = load_staging_attempt(
+                delivery_attempt = load_delivery_attempt(
                     journal, operation, builder=selected.config.host, profile_sha256=profile_sha256,
                 )
+                if delivery_attempt is not None:
+                    active = next((entry for entry in delivery_attempt[1].context["applications"]
+                                   if entry["status"] == "building"), None)
+                    if active is not None:
+                        job = builder.status(active["request_id"])
+                        if job["state"] in REPLACEABLE_BUILD_FAILURES:
+                            delivery_attempt = None
             if resume_bootstrap:
                 if operation is None:
                     raise ValueError("No unfinished build setup was found for bootstrap resume.")
@@ -623,13 +633,13 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                 if operation.phase == "recovery_required":
                     operation = store.transition(operation.operation_id, "bootstrapping", expected_record=operation)
                 print(f"  Resuming build setup {operation.operation_id} with its original pinned inputs")
-            elif staging_attempt is not None:
-                plans, resume_delivery = staging_attempt
+            elif delivery_attempt is not None:
+                plans, resume_delivery = delivery_attempt
                 context = dict(operation.context)
                 attempt = context["attempt"]
                 if operation.phase == "recovery_required":
                     operation = store.transition(operation.operation_id, "delivering", expected_record=operation)
-                report("Resuming target staging with the original pinned artifacts and reservation IDs")
+                report("Resuming delivery with the original pinned inputs and reservation IDs")
             else:
                 if operation is not None and not retry_delivery:
                     raise BuildSetupRecoveryRequired(journal)
@@ -721,10 +731,12 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                 elif (stage_failure is None and isinstance(error, DeliveryRecoveryRequired)
                         and error.staging_retryable and phase == "delivering"):
                     stage_failure = "staging_interrupted"
+                build_wait_interrupted = isinstance(error, DeliveryRecoveryRequired) and error.build_retryable
                 failure = ("storage_exhausted" if isinstance(error, OSError) and error.errno == 28
                            else "interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit))
-                           else "ssh_connection_failed" if ssh_failed
                            else build_failure.reason if build_failure is not None
+                           else "build_wait_interrupted" if build_wait_interrupted
+                           else "ssh_connection_failed" if ssh_failed
                            else stage_failure or "operation_failed")
                 try:
                     write_json_atomic(os.path.join(attempt, "failure.json"),
@@ -739,6 +751,10 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     print(f"  {diagnostic}")
                 if build_failure is not None:
                     print(f"  {build_failure}")
-                    print(f"  On the builder ({selected.config.host}), inspect the log with")
-                    print(f"    sudo tail -n 12 /var/lib/basaltwater/build-host/logs/{build_failure.request_id}.log")
+                    if build_failure.state == "expired":
+                        print(f"  On the builder ({selected.config.host}), inspect the worker with")
+                        print("    sudo journalctl -u basaltwater-build-host.service -n 40 --no-pager")
+                    else:
+                        print(f"  On the builder ({selected.config.host}), inspect the log with")
+                        print(f"    sudo tail -n 12 /var/lib/basaltwater/build-host/logs/{build_failure.request_id}.log")
                 raise BuildSetupRecoveryRequired(journal, phase=phase, failure=failure) from None

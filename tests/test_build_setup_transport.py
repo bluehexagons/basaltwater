@@ -244,7 +244,10 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
     def test_public_retry_after_unadmitted_submission_reuses_target(self):
         self.exercise_delivery_retry(interrupted_submission=True)
 
-    def exercise_delivery_retry(self, *, interrupted_submission):
+    def test_public_retry_repins_after_the_acknowledged_queue_entry_expires(self):
+        self.exercise_delivery_retry(interrupted_submission=False, queued=True)
+
+    def exercise_delivery_retry(self, *, interrupted_submission, queued=False):
         cache = self.save_ordinary_profile()
         previous = cache.read_bytes()
         policy = self.root / "target-policy.json"
@@ -265,6 +268,10 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
                        created_at=1, expires_at=100, started_at=2, finished_at=3, artifact=None)
             if interrupted_submission:
                 builder.submit.side_effect = BuildSubmissionUnconfirmed(identity["request_id"], BuildHostRemoteError("rejected"))
+            elif queued:
+                builder.submit.return_value = job | dict(state="queued", reason=None, started_at=None, finished_at=None)
+                builder.status.side_effect = BuildHostConnectionError("Fixture lost connection during the queue wait")
+                builder.status.return_value = job | dict(state="expired", reason="queue_expired", started_at=None, finished_at=100)
             else:
                 builder.submit.return_value = builder.status.return_value = job
             target.preflight.side_effect = lambda app: next(
@@ -286,13 +293,17 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
             target.reserve.side_effect = reserve
             builder.timeout = target.timeout = 10
             workspace = self.delivery.call_args.kwargs["workspace"]
-            return BuildDeliveryController(builder=builder, target=target, workspace=workspace).deliver(plans)
+            return BuildDeliveryController(builder=builder, target=target, workspace=workspace,
+                                           sleeper=lambda _delay: None).deliver(plans)
 
         self.delivery.return_value.deliver.side_effect = build_failure
         with patch("lib.build_delivery._check_workspace_capacity"):
             self.assertEqual(basaltwater.run_setup_command(self.parser.parse_args(command)), 1)
         if interrupted_submission:
             self.assertIn("stopped (outcome unconfirmed, service code rejected)", sys.stdout.getvalue())
+        elif queued:
+            self.assertIn("failure=build_wait_interrupted", sys.stdout.getvalue())
+            builder.status.side_effect = None
         else:
             self.assertIn("failure=build_failed", sys.stdout.getvalue())
         self.assertEqual(cache.read_bytes(), previous)

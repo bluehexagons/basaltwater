@@ -36,6 +36,7 @@ MAX_REPORT_BYTES = 64 * 1024
 MAX_PREPARED_BYTES = 32 * 1024**2
 MAX_STATE_BYTES = 1024 * 1024
 MAX_APPLICATIONS = 16
+REPLACEABLE_BUILD_FAILURES = {"failed": "build_failed", "expired": "queue_expired", "cancelled": "cancelled"}
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 _DIRECTORY = _READ | os.O_DIRECTORY
 _SETUP_PHASES = {"bootstrapping", "delivering", "profile_applying", "recovery_required"}
@@ -439,17 +440,32 @@ def _staging_checkpoint(report: dict[str, Any], operation: OperationRecord) -> b
             and any(phase in {"staged", "staging"} for phase in phases))
 
 
-def load_staging_attempt(journal: str, operation: OperationRecord, *,
-                         builder: str, profile_sha256: str) -> tuple[list[DeliveryPlan], OperationRecord] | None:
-    """Load exact same-attempt staging inputs after validating held setup ownership."""
+def _checkpoint_build_state(report: dict[str, Any], operation: OperationRecord) -> str | None:
+    if setup_history(operation) not in {("bootstrapping", "delivering"),
+                                        ("bootstrapping", "delivering", "recovery_required")}:
+        return None
+    delivery = report["delivery"]
+    active = [item for item in report["applications"] if item["local_status"] not in {"staged", "reserved"}]
+    if (delivery["unfinished_guard"] and not delivery["completed_receipt"]
+            and delivery["phase"] in {"building", "recovery_required"}
+            and len(active) == 1 and active[0]["local_status"] == "building"):
+        return active[0]["build_state"]
+    return None
+
+
+def load_delivery_attempt(journal: str, operation: OperationRecord, *,
+                          builder: str, profile_sha256: str) -> tuple[list[DeliveryPlan], OperationRecord] | None:
+    """Load original build or staging inputs after validating held setup ownership."""
     with ExitStack() as stack:
         evidence = _Evidence(stack)
         report, _, delivery, prepared = _inspect(evidence, journal, owned_setup=operation)
-        if delivery is None or not _staging_checkpoint(report, operation):
+        build_state = _checkpoint_build_state(report, operation)
+        if delivery is None or not (_staging_checkpoint(report, operation)
+                                    or build_state in {"queued", "running", "succeeded"}):
             return None
         if (operation.context["builder"] != builder
                 or operation.context["profile_sha256"] != profile_sha256):
-            raise ValueError("Staging resume requires the original setup configuration and saved builder.")
+            raise ValueError("Delivery resume requires the original setup configuration and saved builder.")
         plans = _retained_plans(prepared, operation.context["attempt"])
         evidence.verify()
         return plans, delivery
@@ -458,6 +474,11 @@ def load_staging_attempt(journal: str, operation: OperationRecord, *,
 def _delivery_retry_reason(report: dict[str, Any], operation: OperationRecord) -> str | None:
     if _staging_checkpoint(report, operation):
         return "staging_interrupted"
+    build_state = _checkpoint_build_state(report, operation)
+    if build_state in {"queued", "running", "succeeded"}:
+        return "build_wait_interrupted"
+    if build_state is not None:
+        return REPLACEABLE_BUILD_FAILURES.get(build_state)
     if (setup_history(operation) != ("bootstrapping", "delivering", "recovery_required")
             or report["delivery"]["status"] != "recovery_required"):
         return None
@@ -467,22 +488,22 @@ def _delivery_retry_reason(report: dict[str, Any], operation: OperationRecord) -
     entry = interrupted[0]
     if entry["local_status"] == "submitting":
         return "submission_unconfirmed"
-    if (entry["local_status"], entry["build_state"]) == ("building", "failed"):
-        return "build_failed"
     return None
 
 
 def load_retryable_delivery(journal: str, operation: OperationRecord, *,
                             builder: str, profile_sha256: str) -> list[dict[str, Any]]:
-    """Identify a failed build or interrupted submit before any activation."""
+    """Identify a build or submission eligible for live retry verification."""
     with ExitStack() as stack:
         evidence = _Evidence(stack)
         report, _, _, _ = _inspect(evidence, journal, owned_setup=operation)
         if (operation.context["builder"] != builder
                 or operation.context["profile_sha256"] != profile_sha256):
             raise ValueError("Build setup retry requires the original setup configuration and saved builder.")
-        if _delivery_retry_reason(report, operation) not in {"build_failed", "submission_unconfirmed"}:
-            raise ValueError("Build setup retry requires a recorded failed build or interrupted submission "
+        if _delivery_retry_reason(report, operation) not in {
+            *REPLACEABLE_BUILD_FAILURES.values(), "build_wait_interrupted", "submission_unconfirmed",
+        }:
+            raise ValueError("Build setup retry requires an acknowledged build or interrupted submission "
                              "before any activation.")
         evidence.verify()
     return report["applications"]

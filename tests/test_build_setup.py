@@ -205,8 +205,8 @@ class BuildSetupTests(unittest.TestCase):
         self.apply.reset_mock()
         self.probe.reset_mock()
         self.deliver.side_effect = lambda selected, **_: self.delivered(selected)
-        retained_delivery = Mock()
-        with patch.object(build_setup, "load_staging_attempt", return_value=(plans, retained_delivery)):
+        retained_delivery = Mock(context={"applications": [{"status": "staging"}]})
+        with patch.object(build_setup, "load_delivery_attempt", return_value=(plans, retained_delivery)):
             self.assertEqual(build_setup.run_build_setup(self.config, apply_setup=self.apply, retry_delivery=True), 0)
         self.deliver.assert_called_with(plans, resume=retained_delivery)
         self.probe.assert_called_once_with(self.config, self.endpoint, retry_delivery=True)

@@ -22,15 +22,22 @@ class BuildSetupRecoveryRequired(ValueError):
                 f"original reservations and artifacts. Preserve the recorded setup at {journal_path}."
             )
             return
-        if phase == "delivering" and failure in {"build_failed", "submission_unconfirmed"}:
-            guidance = ("After fixing the failed build, rerun the original setup command with --retry-build-setup."
-                        if failure == "build_failed" else
-                        "Rerun the original setup command with --retry-build-setup. "
-                        "Basaltwater will check that the builder retained neither the job nor its input "
-                        "and that the target has not started activation.")
+        retry_guidance = {
+            "build_failed": "After fixing the failed build, rerun the original setup command with --retry-build-setup.",
+            "queue_expired": "After restoring the builder, rerun the original setup command with --retry-build-setup.",
+            "cancelled": "Rerun the original setup command with --retry-build-setup to replace the cancelled build.",
+            "build_wait_interrupted": "Rerun the original setup command with --retry-build-setup to check the "
+                                      "original build and target reservations.",
+            "cancellation_requested": "After the builder confirms cancellation, rerun the original setup command "
+                                      "with --retry-build-setup.",
+            "submission_unconfirmed": "Rerun the original setup command with --retry-build-setup. "
+                                      "Basaltwater will check that the builder retained neither the job nor its "
+                                      "input and that the target has not started activation.",
+        }
+        if phase == "delivering" and failure in retry_guidance:
             super().__init__(
-                f"Remote-build setup stopped (phase={phase}, failure={failure}). {guidance} "
-                f"Basaltwater uses the recorded setup at {journal_path} to verify that delivery can restart."
+                f"Remote-build setup stopped (phase={phase}, failure={failure}). {retry_guidance[failure]} "
+                f"Basaltwater uses the recorded setup at {journal_path} to verify recovery."
             )
             return
         super().__init__(
