@@ -501,7 +501,11 @@ class TestAgentEnvironment(unittest.TestCase):
         self.assertEqual(runtime["tools"], {"node": "26.12.1", "npm": "12.1.0"})
         self.assertEqual(runtime["metadata"]["pin_source"], str(root / ".nvmrc"))
         self.assertEqual(agent_environment.scoped_environment(result, ["development"])["project_runtime"], runtime)
-        self.assertEqual(probe.call_count, 2)
+        self.assertEqual([call.args[0] for call in probe.call_args_list], [
+            [str(node), "--version"],
+            [str(node), "--version"],
+            [str(node.with_name("npm")), "--version"],
+        ])
         execute.assert_not_called()
 
     def test_cli_missing_project_runtime_is_reported_without_losing_manifest(self) -> None:

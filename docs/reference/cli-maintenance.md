@@ -170,7 +170,7 @@ basaltw proxmox pause <host> <vmid>  # alias: suspend
 basaltw proxmox resume <host> <vmid>
 basaltw proxmox stop <host> <vmid> [--force]
 basaltw proxmox destroy <host> <vmid> [-y] [--force]
-basaltw proxmox health <host> <vmid> [--no-ssh]
+basaltw proxmox health <host> <vmid> [--no-ssh] [--json]
 basaltw proxmox config <host> <vmid> [--pending]
 basaltw proxmox reconfigure <host> <vmid> --set KEY=VALUE [--set ...]
 basaltw proxmox modify <host> <vmid> [--cores N] [--memory N[M|G]]
@@ -266,6 +266,13 @@ omitted. Name resolution is fail-closed: the saved setup must identify a QEMU
 VM and a registered provider host, and both its expected Proxmox name and
 configured IPv4 address must match the observed guest. Tags are not accepted
 as VM names.
+
+Guest health on Proxmox returns 0 when the guest is running, has a configured
+IPv4 address, responds to ping from its node, and accepts TCP connections on
+port 22. `--no-ssh` omits the port check. A failed or unavailable required
+check returns 1 with a health result. In JSON, a confirmed probe failure is
+`false`, while an unavailable or skipped probe is `null`. The notes identify
+skipped and unavailable probes.
 
 Use `start`, `pause`/`suspend`, `resume`, `shutdown`, `stop`, and
 `reboot`/`restart` for power-state lifecycle. `shutdown` requests a clean guest

@@ -480,7 +480,8 @@ class BuildHostSetupUnitTests(unittest.TestCase):
                     version = {"24": "24.22.3", "26": "26.13.1", "lts/*": "26.13.1"}.get(version, version)
                     node = nvm / "versions/node" / ("v" + version) / "bin/node"
                     node.parent.mkdir(parents=True, exist_ok=True)
-                    node.touch(mode=0o755)
+                    node.write_text(f"#!/bin/sh\nprintf 'v%s\\n' '{version}'\n")
+                    node.chmod(0o755)
 
             with patch.object(setup, "BUILD_NODE_HOME", str(home)), \
                  patch.object(setup, "_ensure_directory"), \

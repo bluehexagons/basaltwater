@@ -7,7 +7,7 @@ from typing import Optional
 
 from lib.atomic_io import write_text_atomic
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
-from lib.nginx_config import certificate_is_usable
+from lib.nginx_config import certificate_is_usable, get_ssl_cert_path
 from lib.types import StrList, Deployments
 
 from lib.config import SetupConfig
@@ -17,6 +17,7 @@ from lib.remote_utils import is_dry_run, missing_packages, run
 CERTBOT_NGINX_DEPLOY_HOOK = (
     "/etc/letsencrypt/renewal-hooks/deploy/50-basaltwater-reload-nginx"
 )
+MAX_CERTIFICATE_NAMES = 100
 
 
 def _certificate_is_usable(cert_path: str, key_path: str, domains: StrList) -> bool:
@@ -51,6 +52,8 @@ def obtain_letsencrypt_certificate(domains: StrList, email: Optional[str] = None
     """
     if not domains:
         return False
+    if len(domains) > MAX_CERTIFICATE_NAMES:
+        raise ValueError(f"Let's Encrypt supports at most {MAX_CERTIFICATE_NAMES} names per certificate")
     
     if cert_name is None:
         cert_name = domains[0]
@@ -136,6 +139,23 @@ def create_domain_cert_links(domains: list[str], cert_name: str) -> None:
             print(f"  ⚠ Failed to create symlink for {domain}: {e}")
 
 
+def _verify_deployment_certificates(domains: StrList) -> None:
+    """Check the certificates Nginx will select, including aliases and trust chains."""
+    checked: set[str] = set()
+    for domain in domains:
+        cert, _ = get_ssl_cert_path(domain)
+        if cert != f"/etc/letsencrypt/live/{domain}/fullchain.pem":
+            raise RuntimeError(f"No usable Let's Encrypt certificate for {domain}")
+        resolved = os.path.realpath(cert)
+        if resolved in checked:
+            continue
+        result = run(["openssl", "verify", "-purpose", "sslserver", "-untrusted", cert, cert],
+                     check=False, capture_output=True)
+        if result.returncode != 0:
+            raise RuntimeError(f"Untrusted Let's Encrypt certificate chain for {domain}")
+        checked.add(resolved)
+
+
 def setup_certificate_renewal() -> None:
     print("  Setting up automatic certificate renewal...")
 
@@ -182,26 +202,18 @@ def setup_ssl_for_deployments(
                 if not dep.get('path') or dep.get('path') == '/':
                     domains.add(f"api.{domain}")
     
-    # grouped deployments for nginx generation
-    grouped_deployments: dict[Optional[str], Deployments] = {}
-    for dep in deployments:
-        key = dep.get('domain')
-        grouped_deployments.setdefault(key, []).append(dep)
-    
     if not domains:
         print("  No domains to configure SSL for (only local path deployments)")
         return
     
     domain_list = sorted(domains)
+    if len(domain_list) > MAX_CERTIFICATE_NAMES:
+        raise RuntimeError(f"Deployment HTTPS requires {len(domain_list)} names, exceeding the "
+                           f"single-certificate limit of {MAX_CERTIFICATE_NAMES}")
     
     print(f"  Requesting certificate for {len(domain_list)} domain(s) using Subject Alternative Names")
     
     cert_name = domain_list[0]
-    
-    if len(domain_list) > 100:
-        print(f"  ⚠ Warning: {len(domain_list)} domains exceeds Let's Encrypt limit of 100 SANs")
-        print(f"  ⚠ Only the first 100 domains will be included in the certificate")
-        domain_list = domain_list[:100]
     
     success = obtain_letsencrypt_certificate(domain_list, email, cert_name)
     
@@ -210,6 +222,7 @@ def setup_ssl_for_deployments(
     
     print(f"  Creating symbolic links for domain certificate references...")
     create_domain_cert_links(domain_list, cert_name)
+    _verify_deployment_certificates(domain_list)
     
     print("\n  Regenerating nginx configurations to use Let's Encrypt certificates...")
     

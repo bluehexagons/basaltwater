@@ -10,6 +10,10 @@ Node engines, otherwise the managed NVM default or system Node. Lookup stops
 at the nearest Git checkout boundary, so a frontend can have a different pin
 from its server. Pins and engine requirements must both match. Within a major
 or range, the highest policy-allowed matching installed stable release is selected.
+Selection probes the chosen NVM executable before returning it. Repair that
+installation if its version probe fails or reports a version different from
+the directory label. A compatible `node` on PATH is considered when the NVM
+inventory has no matching entry.
 
 Stable major/minor/exact pins, npm comparators, caret/tilde ranges, wildcards,
 hyphen ranges, and `||` alternatives are supported. NVM `node`, `stable`,

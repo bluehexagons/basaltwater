@@ -37,11 +37,11 @@ from lib.operation_state import OperationRecord, OperationStateStore
 from lib.remote_utils import detect_os, is_dry_run, set_dry_run
 from lib.security_activity import record_setup_activity
 from lib.setup_report import SetupReport, get_setup_report
+from lib.storage_routines import validate_configured_storage_specs
 from lib.validation import (
     validate_agent_repositories,
     validate_agent_git_settings,
     validate_browser_automation_settings,
-    validate_backup_specs,
     validate_web_interface_settings,
     validate_gogs_settings,
     validate_network_setup_settings,
@@ -500,7 +500,7 @@ def config_from_remote_args(
     validate_agent_repositories(config.agent_repos)
     validate_agent_git_settings(config)
     validate_browser_automation_settings(config)
-    validate_backup_specs(config.backup_specs)
+    validate_configured_storage_specs(config)
     validate_web_interface_settings(config)
     if preserve_samba_accounts:
         validate_samba_share_specs(config.samba_shares, config.share_credentials, require_passwords=False)

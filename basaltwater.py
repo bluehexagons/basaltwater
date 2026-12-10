@@ -121,6 +121,7 @@ from lib.setup_common import (
 from lib.setup_reboot import restart_after_setup, shutdown_after_setup
 from lib.ssh_utils import workspace_pinned_ssh
 from lib.state_read import StateReadError
+from lib.storage_routines import validate_configured_storage_specs
 from lib.interactive_setup import (
     prompt_for_missing_passwords,
     prompt_for_web_panel_password,
@@ -144,10 +145,8 @@ from lib.validation import (
     validate_samba_share_specs,
     validate_smb_mount_specs,
     validate_scrub_specs,
-    validate_backup_specs,
     validate_web_interface_settings,
     validate_ssl_email,
-    validate_sync_specs,
     validate_timezone_name,
     validate_workspace_dir,
 )
@@ -389,7 +388,7 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
     )
     build_recovery.add_argument(
         "--retry-build-setup", action="store_true",
-        help=("Resume a retained --build-on build or stage, or retry after a verified terminal failure or "
+        help=("Resume a retained --build-on build, download, verification, or stage, or retry after a verified terminal failure or "
               "unadmitted submission before activation"),
     )
     
@@ -1863,9 +1862,7 @@ def _prepare_runtime_config_for_cli(config: SetupConfig, *, recovering_build_set
     validate_notification_args(runtime_config.notify_specs)
     validate_ssl_email(runtime_config.ssl_email)
     validate_deploy_specs(runtime_config.deploy_specs)
-    validate_sync_specs(runtime_config.sync_specs)
-    validate_backup_specs(runtime_config.backup_specs)
-    validate_scrub_specs(runtime_config.scrub_specs)
+    validate_configured_storage_specs(runtime_config)
     validate_web_interface_settings(runtime_config)
     validate_smb_mount_specs(runtime_config.smb_mounts)
     validate_samba_settings(runtime_config)
@@ -2057,6 +2054,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
         if config.hosted_node and config.activate_network is True:
             raise ValueError("--activate-network is for patching an already saved Proxmox guest; provisioned guests boot directly on their requested address")
         if config.dry_run and automated_setup(config):
+            validate_configured_storage_specs(config)
             preflight_setup(config, workspace=getattr(args, "workspace", None))
             return print_setup_plan(config)
     except (ValueError, OSError, ResourceBusyError, ResourceLockSafetyError) as exc:

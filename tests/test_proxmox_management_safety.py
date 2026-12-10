@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import shlex
 from contextlib import redirect_stdout
 from io import StringIO
 from subprocess import CompletedProcess, TimeoutExpired
+from types import SimpleNamespace
 import traceback
 import unittest
 from unittest.mock import patch
 
+from lib.proxmox_cli import _cmd_health
 from lib.proxmox_hosts import ProxmoxHost
 from lib.proxmox_manage import (
     ProxmoxManageError, configure_guest_autostart, delete_snapshot,
@@ -75,6 +78,37 @@ class TestManagementSafety(unittest.TestCase):
                 with self.subTest(timeout=timeout), self.assertRaises(ValueError):
                     health_check(self.host, 100, timeout=timeout)
             run.assert_not_called()
+
+    def test_health_json_survives_failed_and_skipped_probes(self) -> None:
+        running = CompletedProcess([], 0, "status: running\n", "")
+        address = CompletedProcess([], 0, "net0: ip=192.0.2.50/24\n", "")
+        good = CompletedProcess([], 0, "OK\n", "")
+        failed = CompletedProcess([], 0, "FAIL\n", "")
+        unexpected = CompletedProcess([], 0, "Not OK\n", "")
+        disconnected = CompletedProcess([], 255, "", "Connection lost")
+        timeout = TimeoutExpired("ssh", 3)
+        cases = (
+            ([timeout], False, None, None, "Guest status unavailable", 1),
+            ([running, disconnected], False, None, None, "Guest configuration unavailable", 1),
+            ([running, address, disconnected, timeout], False, None, None, "SSH port probe timed out", 1),
+            ([running, address, timeout, good], False, None, True, "Ping probe timed out", 1),
+            ([running, address, good, unexpected], False, True, None, "SSH port probe result unavailable", 1),
+            ([running, address, failed, good], False, False, True, "", 1),
+            ([running, address, good], True, True, None, "probe skipped", 0),
+        )
+        for replies, no_ssh, ping, ssh, note, expected_status in cases:
+            with (self.subTest(replies=replies, no_ssh=no_ssh),
+                  patch("lib.proxmox_cli._resolve_host", return_value=self.host),
+                  patch("lib.proxmox_manage._ssh_run", side_effect=replies) as run,
+                  redirect_stdout(StringIO()) as output):
+                args = SimpleNamespace(host="pve1", vmid=100, json=True, no_ssh=no_ssh)
+                self.assertEqual(_cmd_health(args, None), expected_status)
+                record, = json.loads(output.getvalue())["resources"]
+                self.assertIs(record["healthy"], expected_status == 0)
+                self.assertIs(record["pingable"], ping)
+                self.assertIs(record["ssh_open"], ssh)
+                self.assertIn(note, "\n".join(record["notes"]))
+                self.assertEqual(run.call_count, len(replies))
 
     def test_snapshot_names_follow_native_configuration_id_rules(self) -> None:
         for operation in (snapshot_guest, rollback_guest, delete_snapshot):

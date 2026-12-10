@@ -42,6 +42,7 @@ from lib.github_runner_config import PROFILE as GITHUB_RUNNER_PROFILE
 from lib.github_runner_credentials import prepare_registration_payload
 from lib.network_transition import finish_network_transition
 from lib.proxmox_hosts import ProxmoxHost, find_proxmox_host, sync_proxmox_host
+from lib.storage_routines import validate_configured_storage_specs
 from lib.validators import validate_host, validate_username
 from lib.validation import (
     validate_apt_packages,
@@ -62,11 +63,8 @@ from lib.validation import (
     validate_samba_share_credentials,
     validate_samba_share_specs,
     validate_smb_mount_specs,
-    validate_scrub_specs,
-    validate_backup_specs,
     validate_web_interface_settings,
     validate_ssl_email,
-    validate_sync_specs,
     validate_memory_string,
     validate_filesystem_path,
     validate_timezone_name,
@@ -1368,9 +1366,7 @@ def prepare_validated_runtime_config(
     validate_notification_args(runtime_config.notify_specs)
     validate_ssl_email(runtime_config.ssl_email)
     validate_deploy_specs(runtime_config.deploy_specs)
-    validate_sync_specs(runtime_config.sync_specs)
-    validate_backup_specs(runtime_config.backup_specs)
-    validate_scrub_specs(runtime_config.scrub_specs)
+    validate_configured_storage_specs(runtime_config)
     validate_web_interface_settings(runtime_config)
     validate_smb_mount_specs(runtime_config.smb_mounts)
     validate_samba_settings(runtime_config)
@@ -1826,6 +1822,7 @@ def setup_main(system_type: str, description: str, success_msg_fn: Callable[[Set
                 setattr(config, name, value)
         validate_final_selection(config, workspace=getattr(args, "workspace", None))
         if automated_setup(config) and config.dry_run:
+            validate_configured_storage_specs(config)
             preflight_setup(config, workspace=getattr(args, "workspace", None))
             return print_setup_plan(config)
     except (ValueError, OSError) as exc:

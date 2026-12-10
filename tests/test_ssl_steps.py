@@ -12,7 +12,9 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from lib.remote_utils import CommandExecutionError
-from web.ssl_steps import install_certbot, obtain_letsencrypt_certificate, setup_certificate_renewal
+from web.ssl_steps import (
+    install_certbot, obtain_letsencrypt_certificate, setup_certificate_renewal, setup_ssl_for_deployments,
+)
 
 
 @patch("web.ssl_steps.run")
@@ -83,6 +85,33 @@ class TestCertificateRenewal(unittest.TestCase):
             self.assertIn("/usr/sbin/nginx -t", content)
             self.assertIn("systemctl reload nginx", content)
             self.assertEqual(os.stat(hook).st_mode & 0o777, 0o755)
+
+
+class TestDeploymentHTTPS(unittest.TestCase):
+    def test_generated_api_counts_before_certificate_or_routing_changes(self):
+        deployments = [{"domain": f"app-{number}.example.invalid"} for number in range(100)]
+        deployments[0].update(backend_port=3000, frontend_port=4000)
+        with (patch("web.ssl_steps.obtain_letsencrypt_certificate") as obtain,
+              patch("lib.nginx_config.create_nginx_sites_for_groups") as sites,
+              self.assertRaisesRegex(RuntimeError, "101 names.*limit of 100")):
+            setup_ssl_for_deployments(deployments)
+        obtain.assert_not_called()
+        sites.assert_not_called()
+
+    def test_missing_or_untrusted_coverage_prevents_routing_changes(self):
+        for paths, code, message in (
+            (("/etc/nginx/ssl/app.crt", "unused"), 0, "No usable"),
+            (("/etc/letsencrypt/live/app.example.invalid/fullchain.pem", "unused"), 1, "Untrusted"),
+        ):
+            with (self.subTest(message=message),
+                  patch("web.ssl_steps.obtain_letsencrypt_certificate", return_value=True),
+                  patch("web.ssl_steps.create_domain_cert_links"),
+                  patch("web.ssl_steps.get_ssl_cert_path", return_value=paths),
+                  patch("web.ssl_steps.run", return_value=SimpleNamespace(returncode=code)),
+                  patch("lib.nginx_config.create_nginx_sites_for_groups") as sites,
+                  self.assertRaisesRegex(RuntimeError, message)):
+                setup_ssl_for_deployments([{"domain": "app.example.invalid"}])
+            sites.assert_not_called()
 
 
 if __name__ == "__main__":

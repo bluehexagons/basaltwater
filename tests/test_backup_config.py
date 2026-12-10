@@ -4,15 +4,35 @@ from __future__ import annotations
 
 import argparse
 import unittest
+from unittest.mock import patch
 
-from lib.arg_parser import add_setup_arguments
+from basaltwater import _prepare_runtime_config_for_cli
+from lib.arg_parser import add_setup_arguments, create_setup_argument_parser
 from lib.config import SetupConfig
 from lib.runtime_config import RuntimeConfig
+from lib.setup_common import prepare_validated_runtime_config
 from lib.task_utils import get_all_storage_paths
 from lib.validation import validate_backup_specs
+from remote_setup import config_from_remote_args
 
 
 class BackupConfigTest(unittest.TestCase):
+    def test_controller_and_target_reject_shared_cadence_endpoints(self) -> None:
+        fields = ["--sync", "/srv/a", "/srv/b", "daily", "--backup", "/srv/a/", "/srv/b", "weekly"]
+        controller = create_setup_argument_parser("setup", for_remote=False)
+        args = controller.parse_args(["target", "agent", "--dry-run", *fields])
+        config = SetupConfig.from_args(args, "server_dev")
+        with patch("lib.setup_common.prepare_runtime_config", return_value=config), \
+                self.assertRaisesRegex(ValueError, "Duplicate sync or backup endpoints"):
+            prepare_validated_runtime_config(config, None)
+        with patch("basaltwater.prepare_runtime_config", return_value=config), \
+                self.assertRaisesRegex(ValueError, "Duplicate sync or backup endpoints"):
+            _prepare_runtime_config_for_cli(config)
+        target = create_setup_argument_parser("target setup", for_remote=True)
+        remote_args = target.parse_args(["--system-type", "server_dev", "--username", "agent", *fields])
+        with self.assertRaisesRegex(ValueError, "Duplicate sync or backup endpoints"):
+            config_from_remote_args(remote_args)
+
     def test_backup_flag_round_trips_through_setup_command(self) -> None:
         config = SetupConfig(
             host="target",

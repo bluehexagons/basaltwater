@@ -82,6 +82,12 @@ Notifications are shared with maintenance and security services. See
 
 ## Troubleshooting
 
+- If the timer reports duplicate endpoints, review the saved setup and rerun
+  it with one mirror per normalized source and destination pair across
+  `--sync` and `--backup`. Keep one scrub per normalized root and parity path.
+  The timer stops before running storage work. Keep the history file and the
+  surviving declaration's original path spelling to retain its cadence and
+  retry state.
 - If a run skips a path, verify the mount with `findmnt --target PATH` and
   inspect the `storage-ops.service` journal.
 - If parity verification reports an unrepairable file, restore it from an

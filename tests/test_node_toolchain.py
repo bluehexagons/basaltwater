@@ -35,7 +35,7 @@ class NodeToolchainTests(unittest.TestCase):
                         '24.22.1', '24.22.2', '26.12.0', '26.12.1', '27.0.0'):
             binary = self.nvm / 'versions/node' / ('v' + version) / 'bin/node'
             binary.parent.mkdir(parents=True)
-            binary.write_text('fake node')
+            binary.write_text(f'#!/bin/sh\nprintf "v{version}\\n"\n')
             binary.chmod(0o755)
             binary.with_name('npm').write_text('fake npm')
             binary.with_name('npm').chmod(0o755)
@@ -212,18 +212,18 @@ class NodeToolchainTests(unittest.TestCase):
         (self.nvm / 'nvm.sh').write_text('# managed NVM')
         old = self.nvm / 'versions/node/v24.22.1/bin/node'
         old.parent.mkdir(parents=True, exist_ok=True)
-        old.write_text('old node')
+        old.write_text('#!/bin/sh\nprintf "v24.22.1\\n"\n')
         old.chmod(0o755)
         (self.project / '.nvmrc').write_text('24')
         (self.project / 'package.json').write_text(json.dumps({'engines': {'node': '<24.22.2'}}))
         args = argparse.Namespace(node_command='install', project=str(self.project), version=None,
                                   package_manager=['pnpm@10.0.0'])
+        self.assertEqual(self.select().version, '24.22.1')
         with patch.dict(os.environ, {'NVM_DIR': str(self.nvm)}), \
                 patch('lib.node_toolchain.subprocess.run',
                       return_value=subprocess.CompletedProcess([], 0, 'v24.22.3\n')) as run, \
                 patch('lib.node_toolchain.run_probe') as probe, \
                 patch('sys.stderr', new_callable=io.StringIO) as error:
-            self.assertEqual(self.select().version, '24.22.1')
             self.assertEqual(run_node_command(args), 1)
             self.assertIn('Installed Node 24.22.3', error.getvalue())
             self.assertIn('<24.22.2', error.getvalue())
@@ -374,7 +374,7 @@ class NodeToolchainTests(unittest.TestCase):
         self.assertTrue(result['healthy'])
         self.assertEqual(result['selection']['version'], '24.22.2')
         self.assertEqual(result['npm_requirement'], '>=11.18.0')
-        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_count, 3)
         self.assertTrue(all(not Path(directory).exists() for directory in probes))
 
     def test_project_doctor_detects_wrong_binary_npm_engines_and_failed_probes(self):
@@ -382,7 +382,7 @@ class NodeToolchainTests(unittest.TestCase):
         (self.project / 'package.json').write_text(json.dumps({'engines': {'npm': '>=11.18.0'}}))
         with patch.dict(os.environ, {'NVM_DIR': str(self.nvm)}), patch(
             'lib.node_toolchain.run_probe', side_effect=[
-                ProbeResult('v24.21.0'), ProbeResult('10.9.0'),
+                ProbeResult('v24.22.2'), ProbeResult('v24.21.0'), ProbeResult('10.9.0'),
             ]
         ):
             result = inspect_project_node(str(self.project))
@@ -390,10 +390,30 @@ class NodeToolchainTests(unittest.TestCase):
         self.assertEqual(result['issues'], ['project_node_version_mismatch', 'project_node_unsupported',
                                             'project_npm_engine_mismatch'])
         with patch.dict(os.environ, {'NVM_DIR': str(self.nvm)}), patch(
-            'lib.node_toolchain.run_probe', return_value=ProbeResult(issue='probe_unavailable')
+            'lib.node_toolchain.run_probe', side_effect=[
+                ProbeResult('v24.22.2'), ProbeResult(issue='probe_unavailable'), ProbeResult(issue='probe_unavailable'),
+            ]
         ):
             result = inspect_project_node(str(self.project))
         self.assertEqual(result['issues'], ['project_node_unusable', 'project_npm_unusable'])
+
+    def test_wrong_nvm_executable_blocks_exact_and_range_selections(self):
+        binary = self.nvm / 'versions/node/v24.22.2/bin/node'
+        binary.write_text('#!/bin/sh\nprintf "v24.22.1\\n"\n')
+        for requirement in ('24.22.2', '^24.22.1'):
+            (self.project / '.nvmrc').write_text(requirement)
+            with self.subTest(requirement=requirement), patch.dict(os.environ, {'NVM_DIR': str(self.nvm)}), \
+                    patch('lib.node_toolchain.shutil.which') as fallback, \
+                    patch('lib.node_toolchain.subprocess.run') as execute:
+                report = inspect_project_node_context(str(self.project))
+                self.assertEqual(report['issues'], ['project_node_version_mismatch'])
+                self.assertIsNone(report['selection'])
+                for command in ('status', 'env', 'exec', 'doctor'):
+                    args = argparse.Namespace(node_command=command, project=str(self.project), version=None,
+                                              json=True, argv=['--', 'node', 'project-code.js'])
+                    self.assertEqual(run_node_command(args), 2)
+                fallback.assert_not_called()
+                execute.assert_not_called()
 
     def test_project_doctor_system_selection_also_probes_outside_inherited_configuration(self):
         (self.nvm / 'alias/default').unlink()
@@ -438,7 +458,9 @@ class NodeToolchainTests(unittest.TestCase):
     def test_absent_pin_is_explicit_and_diagnosis_does_not_change_shell_or_alias(self):
         (self.project / 'package.json').write_text(json.dumps({'engines': {'node': '>=26'}}))
         with patch.dict(os.environ, {'NVM_DIR': str(self.nvm), 'PATH': '/fixture/other-node'}), \
-                patch('lib.node_toolchain.run_probe', side_effect=[ProbeResult('v26.12.1'), ProbeResult('12.1.0')]):
+                patch('lib.node_toolchain.run_probe', side_effect=[
+                    ProbeResult('v26.12.1'), ProbeResult('v26.12.1'), ProbeResult('12.1.0'),
+                ]):
             before = dict(os.environ)
             result = inspect_project_node_context(str(self.project))
             self.assertEqual(dict(os.environ), before)
@@ -463,7 +485,7 @@ class NodeToolchainTests(unittest.TestCase):
                     patch('lib.node_toolchain.run_probe', return_value=ProbeResult(issue=issue)):
                 result = inspect_project_node_context(str(self.project))
             self.assertFalse(result['healthy'])
-            self.assertEqual(result['issues'], ['project_node_unusable', 'project_npm_unusable'])
+            self.assertEqual(result['issues'], ['project_node_unusable'])
             self.assertEqual(result['tools'], {'node': None, 'npm': None})
 
 

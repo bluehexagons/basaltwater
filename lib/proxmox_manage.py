@@ -98,19 +98,12 @@ class HealthReport:
     ssh_open: Optional[bool] = None
     ip: Optional[str] = None
     notes: list[str] = field(default_factory=list)
+    probe_ssh: bool = True
 
     @property
     def healthy(self) -> bool:
-        if self.status != "running":
-            return False
-        if self.ip is None:
-            return False
-        # Network probes are best-effort; only fail health if explicitly False.
-        if self.pingable is False:
-            return False
-        if self.ssh_open is False:
-            return False
-        return True
+        return (self.status == "running" and self.ip is not None and self.pingable is True
+                and (not self.probe_ssh or self.ssh_open is True))
 
 
 @dataclass
@@ -394,18 +387,15 @@ def get_container_ip(
     """Return the configured IPv4 address from guest config (no CIDR)."""
     if dry_run:
         return None
-    result, _guest_type = _run_guest_command(
-        host,
-        vmid,
-        f"pct config {int(vmid)}",
-        f"qm config {int(vmid)}",
-    )
-    if result.returncode != 0:
+    try:
+        return _configured_guest_ip(get_container_config(host, vmid))
+    except ProxmoxManageError:
         return None
-    for line in (result.stdout or "").splitlines():
-        if not (line.startswith("net0:") or line.startswith("ipconfig0:")):
-            continue
-        match = _NET0_IP_RE.search(line)
+
+
+def _configured_guest_ip(config: dict[str, str]) -> Optional[str]:
+    for field in ("net0", "ipconfig0"):
+        match = _NET0_IP_RE.search(config.get(field, ""))
         if not match:
             continue
         address = match.group(1).split("/", 1)[0].strip()
@@ -1298,6 +1288,23 @@ def _redact_url(url: str) -> str:
     return "<redacted-url>" + ("?<redacted-query>" if parsed.query else "")
 
 
+def _health_probe(host: ProxmoxHost, command: str, timeout: int, name: str,
+                  notes: list[str]) -> Optional[bool]:
+    try:
+        result = _run_on_host(host, command, timeout=timeout + 30, quiet=True)
+    except subprocess.TimeoutExpired:
+        notes.append(f"{name} probe timed out connecting to or running on the Proxmox host")
+        return None
+    except (OSError, subprocess.SubprocessError):
+        notes.append(f"{name} probe could not be executed on the Proxmox host")
+        return None
+    output = (result.stdout or "").strip()
+    if result.returncode == 0 and output in {"OK", "FAIL"}:
+        return output == "OK"
+    notes.append(f"{name} probe result unavailable on the Proxmox host (exit {result.returncode})")
+    return None
+
+
 def health_check(
     host: ProxmoxHost,
     vmid: int,
@@ -1305,22 +1312,25 @@ def health_check(
     probe_ssh: bool = True,
     timeout: int = 3,
 ) -> HealthReport:
-    """Run a best-effort health check against ``vmid`` on ``host``.
-
-    Combines guest status with a ping from the host and (optionally) a
-    TCP probe on port 22. Network probes are recorded but never raise — the
-    Proxmox host occasionally lacks ``ping`` or the guest may be on an
-    isolated bridge.
-    """
+    """Check guest status, static IPv4, ping and optionally TCP port 22."""
     timeout = validate_positive_integer(str(timeout), "health probe timeout")
-    report = HealthReport(vmid=vmid, status="unknown")
+    report = HealthReport(vmid=vmid, status="unknown", probe_ssh=probe_ssh)
+    if not probe_ssh:
+        report.notes.append("SSH port probe skipped (--no-ssh)")
     try:
         report.guest_type, report.status = _get_guest_status(host, vmid)
     except ProxmoxManageError as exc:
         report.notes.append(str(exc))
         return report
+    except (OSError, subprocess.SubprocessError):
+        report.notes.append("Guest status unavailable from Proxmox host")
+        return report
 
-    ip = get_container_ip(host, vmid)
+    try:
+        ip = _configured_guest_ip(get_container_config(host, vmid))
+    except (ProxmoxManageError, OSError, subprocess.SubprocessError):
+        report.notes.append("Guest configuration unavailable from Proxmox host")
+        return report
     report.ip = ip
     if not ip:
         report.notes.append(
@@ -1333,22 +1343,15 @@ def health_check(
         return report
 
     ping_cmd = (
-        f"ping -c 1 -W {int(timeout)} {shlex.quote(ip)} >/dev/null 2>&1 "
-        f"&& echo OK || echo FAIL"
+        f"ping -c 1 -W {timeout} {shlex.quote(ip)} >/dev/null 2>&1; "
+        'rc=$?; case "$rc" in 0) echo OK;; 1) echo FAIL;; *) exit "$rc";; esac'
     )
-    ping_result = _run_on_host(host, ping_cmd)
-    if ping_result.returncode == 0:
-        report.pingable = "OK" in (ping_result.stdout or "")
-    else:
-        report.notes.append("ping probe could not be executed")
+    report.pingable = _health_probe(host, ping_cmd, timeout, "Ping", report.notes)
 
     if probe_ssh:
         probe = shlex.quote(f"</dev/tcp/{ip}/22")
-        ssh_cmd = f"timeout {timeout} bash -c {probe} && echo OK || echo FAIL"
-        ssh_result = _run_on_host(host, ssh_cmd)
-        if ssh_result.returncode == 0:
-            report.ssh_open = "OK" in (ssh_result.stdout or "")
-        else:
-            report.notes.append("SSH probe could not be executed")
+        ssh_cmd = (f"timeout {timeout} bash -c {probe} ; "
+                   'rc=$?; case "$rc" in 0) echo OK;; 1|124) echo FAIL;; *) exit "$rc";; esac')
+        report.ssh_open = _health_probe(host, ssh_cmd, timeout, "SSH port", report.notes)
 
     return report

@@ -96,6 +96,7 @@ class WebhookSetupTests(unittest.TestCase):
              patch.object(tunnel, "NGINX_SITES_DIR", str(enabled)), \
              patch("web.ssl_steps.obtain_letsencrypt_certificate", return_value=True), \
              patch("web.ssl_steps.create_domain_cert_links"), \
+             patch("web.ssl_steps._verify_deployment_certificates"), \
              patch("web.ssl_steps.setup_certificate_renewal"), \
              patch("deploy.deploy_steps.deploy_repository", return_value=[dict(
                  domain="app.example.com", path="/", needs_proxy=True, backend_port=3000)]), \

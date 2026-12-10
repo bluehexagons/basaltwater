@@ -412,6 +412,19 @@ def select_node(project: str = ".", *, version: str | None = None,
             candidates.append((candidate, str(path)))
     if candidates:
         actual, executable = max(candidates)
+        expected = ".".join(map(str, actual))
+        with tempfile.TemporaryDirectory(prefix="basaltwater-node-selection-") as probe:
+            observed = _probe_version(executable, cwd=probe, environment=_probe_environment(probe))
+        if observed is None:
+            raise NodeSelectionUnavailable(
+                f"NVM Node at {executable} failed its version probe; repair that installation",
+                issue="project_node_unusable",
+            )
+        if observed != expected:
+            raise NodeSelectionUnavailable(
+                f"NVM Node at {executable} reports {observed}; expected {expected}. Repair that installation",
+                issue="project_node_version_mismatch",
+            )
     else:
         executable = shutil.which("node")
         actual = None

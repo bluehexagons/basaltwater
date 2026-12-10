@@ -52,13 +52,12 @@ class RoutineContractTests(unittest.TestCase):
         self.assertEqual(rows, [row("scrub", paused=True)])
         self.assertEqual(saved["scrub_specs"][0][1], ".parity")
 
-    def test_rejects_incomplete_invalid_overlapping_and_ambiguous_inventory(self):
+    def test_rejects_incomplete_invalid_overlapping_and_duplicate_inventory(self):
         bad = [
             {"sync_specs": False}, {"sync_specs": [["/a", "/b"]]},
             {"sync_specs": [["/a", "/b", "daily"]] * (MAX_ROUTINES + 1)},
             {"sync_specs": [["/a", "/b", "daily"]], "backup_specs": [["/a", "/b", "weekly"]]},
-            {"sync_specs": [["/a:/b", "/c", "daily"], ["/a", "/b:/c", "daily"]]},
-            {"scrub_specs": [["/a:b", "c", "10%", "weekly"], ["/a", "b:c", "10%", "weekly"]]},
+            {"scrub_specs": [["/a", "parity", "10%", "weekly"], ["/a", "/a/parity", "10%", "daily"]]},
             {"scrub_specs": [["/a", "/parity", "10%", "weekly"], ["/b", "/parity/sub", "10%", "weekly"]]},
             {"scrub_specs": [["/a", "/parity", "10%", "weekly"]], "backup_specs": [["/source", "/parity/sub", "daily"]]},
             {"sync_specs": [["/a/../b", "/c", "daily"]]},
@@ -67,6 +66,15 @@ class RoutineContractTests(unittest.TestCase):
         for saved in bad:
             with self.subTest(saved=saved), self.assertRaises(ValueError):
                 configured_routines(saved, set())
+
+    def test_colon_paths_keep_distinct_routine_and_history_keys(self):
+        mirrors = [["/a:/b", "/c", "daily"], ["/a", "/b:/c", "daily"]]
+        scrubs = [["/data:/root", "/parity", "10%", "weekly"], ["/data", "/root:/parity", "10%", "weekly"]]
+        rows = configured_routines({"sync_specs": mirrors, "scrub_specs": scrubs}, set())
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(len({routine_identity(row["kind"], row["spec"]) for row in rows}), 4)
+        self.assertEqual(len({storage_ops.get_sync_op_id(*spec[:2]) for spec in mirrors}), 2)
+        self.assertEqual(len({storage_ops.get_scrub_op_id(*spec[:2]) for spec in scrubs}), 2)
 
     def test_public_actions_are_exact_and_only_job_identity_reaches_argv(self):
         value = action(after=row())
@@ -336,6 +344,19 @@ class SelectedRuntimeTests(RoutineStateFixture):
         for item in patches:
             item.start()
             self.addCleanup(item.stop)
+
+    def test_saved_duplicate_mirrors_block_timer_before_effects_and_keep_history(self):
+        duplicate = ["/source", "/destination", "weekly"]
+        write_json_atomic(self.setup, self.saved | {"backup_specs": [duplicate]})
+        write_json_atomic(self.controls, {"version": 1, "paused": [routine_identity("backup", duplicate)]})
+        history = {"sync:/source:/destination": 123.0}
+        write_json_atomic(self.history, history)
+        result = storage_ops.execute_storage_operations()
+        self.assertFalse(result["success"])
+        self.assertIn("Keep one declaration", result["error"])
+        self.sync.assert_not_called()
+        self.scrub.assert_not_called()
+        self.assertEqual(read_json_file(self.history), history)
 
     def test_paused_scrubs_skip_full_and_parity_but_retain_mirror_guards(self):
         paused = [routine_identity("scrub", spec) for spec in self.saved["scrub_specs"]]

@@ -8,7 +8,7 @@ from lib.atomic_io import read_json_file
 from lib.machine_state import STATE_DIR
 from lib.privilege_policy import protected_path
 from lib.samba_accounts import HEX_REVISION
-from lib.storage_routines import MAX_ROUTINES, SPEC_FIELDS, routine_identity
+from lib.storage_routines import MAX_ROUTINES, SPEC_FIELDS, routine_identity, validate_unique_routine_endpoints
 
 CONTROLS_FILE = "/var/lib/storage-ops/controls.json"
 
@@ -47,8 +47,10 @@ def scheduled_specs(config, paused: set[str]) -> tuple[list, list]:
             return True
         return routine_identity(kind, spec) not in paused
 
+    saved = {field: getattr(config, field) for field in SPEC_FIELDS.values()}
+    validate_unique_routine_endpoints(saved)
     mirrors, scrubs = [], []
     for kind, field in SPEC_FIELDS.items():
-        selected = [spec for spec in getattr(config, field) or [] if active(kind, spec)]
+        selected = [spec for spec in saved[field] or [] if active(kind, spec)]
         (scrubs if kind == "scrub" else mirrors).extend(selected)
     return mirrors, scrubs

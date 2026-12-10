@@ -18,6 +18,11 @@ The starting revision passed `make check-ci`, which ran 11,267 tests with 28
 skips and verified documentation, package metadata, brand assets, and a
 fresh wheel installation.
 
+All eight findings below have fixes and local regression coverage. The tests
+exercise interrupted writes, service startup and SSH failures with disposable
+files and simulated transports. Live deployment qualification remains in the
+[release matrix](release-qualification.md).
+
 ## Runner update can strand an active listener
 
 The scheduled updater closes the release transaction before restarting an
@@ -27,11 +32,13 @@ version, and the next scheduled run skipped that instance because its version
 was current. A transient start failure can leave the runner offline until
 operator intervention. [Runner release replacement and updater](../web/github_runner_steps.py)
 
-Keep the release rollback data through activation. On a startup failure, stop
-the candidate before restoring files, restore the prior release and running
-state, and retain recovery evidence if any of those steps fail. Cover both a
-failed start and a listener that exits just after start. Pending registrations
-should remain stopped through an update.
+The scheduled updater now keeps the backup until an active, registered
+listener survives two systemd observations with the same PID. A failed start
+or early exit triggers a checked stop, restores the previous application and
+policy, and verifies that the previous listener starts. When restoration
+cannot be confirmed, the updater keeps the recovery evidence and job admission
+stays blocked. Pending registrations stay stopped.
+[Runner recovery](services/github-runner-operations.md#updates-deregistration-and-recovery)
 
 ## Selected-builder retry stops at artifact download
 
@@ -42,11 +49,14 @@ target reservation without an automatic retry. The retry loader recognizes
 the adjacent build-wait and staging checkpoints and excludes these two phases.
 [Delivery controller](../lib/build_delivery.py) · [Retry loader](../lib/build_setup_recovery.py)
 
-Extend recovery to these pre-activation phases with the original request,
-reservation, and artifact identity. Verify any retained bundle or unpacked
-tree before reuse. Cover a lost connection before download publication, a
-failure after publication, and a failed verification alongside already-staged
-applications. Superseded or activated reservations should still block replay.
+`setup --retry-build-setup` now resumes both checkpoints using the original
+request, reservations, and artifact digest and size. It reuses a bundle after
+hash verification or fetches the original artifact if the bundle is missing.
+When an unpacked tree already exists, it verifies the bundle into a fresh
+directory. Staged siblings are reused, and superseded or activated reservations
+block recovery. Tests cover a lost transfer, a lost publication reply, and
+interruption after unpacking.
+[Selected-builder retry](agents/contributing/build-setup.md#resume-delivery-before-activation)
 
 ## Storage setup and routine management disagree on identity
 
@@ -58,10 +68,14 @@ rejects distinct colon-containing path pairs that the timer already encodes
 with distinct keys. Both cases were confirmed with synthetic declarations.
 [Setup validation](../lib/setup_common.py) · [Routine inventory](../lib/storage_routines.py) · [Timer cadence](../sync/service_tools/storage_ops.py)
 
-Use a shared endpoint identity rule at setup, scheduling, and routine review.
-Define how existing duplicate declarations are reported and corrected before
-changing scheduling. Preserve existing cadence and retry history for valid
-routines.
+Setup, the timer, and routine review now reject duplicate normalized endpoint
+pairs, including a sync and backup with the same endpoints and a scrub with
+equivalent relative and absolute parity paths. Paths containing colons are
+accepted when the pairs are distinct. A timer encountering saved duplicates
+reports the pair before touching data or history. Correct the saved setup so
+one declaration owns the pair. Retaining the surviving declaration's original
+paths preserves its existing cadence and retry key.
+[Storage troubleshooting](storage/storage-operation-lifecycle.md#troubleshooting)
 
 ## Deployment HTTPS can report success with incomplete name coverage
 
@@ -71,10 +85,10 @@ A 101-name fixture sent 100 names to the certificate installer and all 101 to
 Nginx. A hostname omitted from the request can use a self-signed certificate
 if it has no existing usable certificate. [Certificate setup](../web/ssl_steps.py) · [Nginx certificate selection](../lib/nginx_config.py)
 
-Make certificate coverage explicit before changing routing. Reject an oversized
-request early or manage multiple certificate groups, and verify usable trusted
-coverage for each expected hostname before reporting success. Include generated
-API hostnames in the coverage check.
+Deployment SSL now rejects requests over 100 names before requesting a certificate.
+The count includes generated API hostnames. Before regenerating HTTPS routes,
+setup checks the certificate Nginx would select for each name and verifies
+its trust chain.
 
 ## Proxmox health reports differ across SSH failures
 
@@ -85,10 +99,12 @@ the health collector and prevent the JSON report. The review reproduced both
 outcomes through the provider CLI with simulated SSH results.
 [Health collector](../lib/proxmox_manage.py) · [Proxmox CLI](../lib/proxmox_cli.py)
 
-Distinguish an intentionally omitted probe from a probe whose transport failed.
-Keep the structured result for bounded failures and document the health and
-exit-status contract for an unavailable probe. Test `--no-ssh`, transport
-failure, timeout, and a confirmed unreachable guest.
+Health requires a running guest with a static IPv4 address and successful
+requested network probes. Transport errors and timeouts produce a structured
+result with null probe fields or unknown guest state, useful notes, and exit
+status 1. A confirmed probe failure reports false. `--no-ssh` explicitly skips
+only the TCP probe. The CLI tests cover each result.
+[Proxmox health reference](reference/cli-maintenance.md#proxmox-management)
 
 ## Node selection trusts the NVM directory's version label
 
@@ -99,10 +115,12 @@ selection, while `node doctor` reported the actual mismatch and unsupported
 runtime. A stale or partially repaired runtime can therefore run the project
 under an incompatible Node version. [Node selection and diagnosis](../lib/node_toolchain.py)
 
-Validate the actual executable selected for use with the existing bounded
-version probe. Specify whether a mismatched candidate should fail or allow
-selection of another compatible installation, and cover pinned versions,
-ranges, and a matching PATH fallback.
+Normal selection now probes the selected NVM executable in a clean temporary
+environment with a deadline and output limit. A failed probe or version
+mismatch stops selection and names the installation that needs repair. PATH
+fallback still applies when no NVM entry matches the request. Tests cover
+exact pins, ranges, and compatible PATH selection.
+[Node selection](agents/project-runtimes.md#select-a-project-node-version)
 
 ## Follow-up review
 
@@ -120,10 +138,12 @@ that commit with the saved channel without flagging the mismatch. The next
 `basaltw upgrade` used the saved channel and returned to the old commit.
 [Channel state and checkout](../lib/channel_manager.py)
 
-Bind source changes to a recoverable channel update. Retain the previous commit
-and intended selection, make status show incomplete updates, and have upgrades
-check the result before using the saved channel. Test errors before and after
-the metadata rename and process interruption after checkout.
+Channel changes now record the previous checkout, saved metadata, and intended
+selection before switching commits. Status surfaces interrupted updates.
+`basaltw upgrade` reconciles the journal against a clean checkout before
+following the saved channel. The tests interrupt checkout and fail receipt
+publication on both sides of the rename.
+[Channel recovery](getting-started/installation-upgrades.md#channels-and-upgrades)
 
 ### Antistatic binary replacement can outlive its release receipt
 
@@ -134,10 +154,12 @@ then failed its digest check, even though the older release could otherwise be
 downloaded. The Antistatic server and database both use this installer.
 [Binary replacement and receipt](../lib/release_management.py) · [Antistatic callers](../game/antistatic_steps.py)
 
-Retain the previous verified binary and record the pending replacement until
-the binary and receipt agree. On recovery, verify each candidate against its
-recorded digest before restoring or adopting it. Test interruption after
-replacement and reselection of the previous release.
+The installer now journals the intended release and keeps a same-filesystem
+backup of the previous binary until the live executable and receipt agree.
+On retry, it verifies the live digest before adopting a completed replacement
+or verifies the backup before restoring missing prior bytes. Conflicting
+state retains the evidence for inspection. Tests cover interrupted receipt
+publication and explicit reselection of the previous release.
 
 ### Fixed during the follow-up
 

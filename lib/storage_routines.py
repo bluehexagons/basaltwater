@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 
 from lib.samba_accounts import HEX_ID, HEX_REVISION
-from lib.validation import validate_filesystem_path, validate_scrub_specs, validate_sync_specs
+from lib.validation import validate_backup_specs, validate_filesystem_path, validate_scrub_specs, validate_sync_specs
 
 ROUTINE_HELPER = "/opt/basaltwater/sync/routine_job.py"
 ROUTINE_STATE = "/var/lib/basaltwater-privilege-broker/storage-routine.json"
@@ -19,14 +19,45 @@ MAX_ROUTINES = 256
 SPEC_FIELDS = {"sync": "sync_specs", "backup": "backup_specs", "scrub": "scrub_specs"}
 
 
+def _endpoints(kind: str, spec: list[str] | tuple[str, ...]) -> tuple[str, str]:
+    first, second = spec[:2]
+    if kind == "scrub" and not os.path.isabs(second):
+        second = os.path.join(first, second)
+    return os.path.normpath(first), os.path.normpath(second)
+
+
+def validate_unique_routine_endpoints(saved: dict) -> None:
+    """Require one declaration per cadence identity, including paused routines."""
+    seen = set()
+    for kind, field in SPEC_FIELDS.items():
+        declarations = saved.get(field)
+        if not isinstance(declarations, (list, tuple)):
+            continue
+        namespace = "scrub" if kind == "scrub" else "sync"
+        for spec in declarations:
+            if (not isinstance(spec, (list, tuple)) or len(spec) != (4 if kind == "scrub" else 3)
+                    or any(not isinstance(part, str) for part in spec)):
+                continue  # Leave malformed declaration reporting to each caller.
+            first, second = _endpoints(kind, spec)
+            identity = (namespace, first, second)
+            if identity in seen:
+                label = "scrub" if kind == "scrub" else "sync or backup"
+                raise ValueError(f"Duplicate {label} endpoints {first!r} and {second!r}. Keep one declaration for this pair.")
+            seen.add(identity)
+
+
+def validate_configured_storage_specs(config) -> None:
+    validate_sync_specs(config.sync_specs)
+    validate_backup_specs(config.backup_specs)
+    validate_scrub_specs(config.scrub_specs)
+    validate_unique_routine_endpoints({field: getattr(config, field) for field in SPEC_FIELDS.values()})
+
+
 def routine_identity(kind: str, spec: list[str]) -> str:
     """Stable lexical identity; relative scrub databases have one canonical ID."""
     if kind not in SPEC_FIELDS or len(spec) < 2 or any(not isinstance(path, str) for path in spec[:2]):
         raise ValueError("Invalid routine identity")
-    first, second = spec[:2]
-    if kind == "scrub" and not os.path.isabs(second):
-        second = os.path.join(first, second)
-    identity = [kind, os.path.normpath(first), os.path.normpath(second)]
+    identity = [kind, *_endpoints(kind, spec)]
     return hashlib.sha256(json.dumps(identity, ensure_ascii=True).encode()).hexdigest()
 
 
@@ -55,14 +86,16 @@ def validate_routine(value: object) -> dict:
 
 def configured_routines(saved: dict, paused: set[str]) -> list[dict]:
     """Return a complete supported selection; an omitted row cannot become removal."""
+    configured = [saved[field] for field in SPEC_FIELDS.values() if saved.get(field) is not None]
+    if any(not isinstance(group, list) for group in configured) or sum(map(len, configured)) > MAX_ROUTINES:
+        raise ValueError("Routine management needs a complete inventory of up to 256 routines")
+    validate_unique_routine_endpoints(saved)
     rows = []
-    identities, mirrors, scrub_keys, parity = set(), set(), set(), []
+    parity = []
     for kind, key in SPEC_FIELDS.items():
         declarations = saved.get(key)
         if declarations is None:
             continue
-        if not isinstance(declarations, list) or len(rows) + len(declarations) > MAX_ROUTINES:
-            raise ValueError("Routine management needs a complete inventory of up to 256 routines")
         for raw in declarations:
             if not isinstance(raw, list) or any(not isinstance(part, str) for part in raw):
                 raise ValueError("Invalid saved storage routine")
@@ -71,24 +104,11 @@ def configured_routines(saved: dict, paused: set[str]) -> list[dict]:
                 spec[1] = os.path.normpath(os.path.join(spec[0], spec[1]))
             identifier = routine_identity(kind, spec)
             row = validate_routine({"kind": kind, "spec": spec, "paused": identifier in paused})
-            if identifier in identities:
-                raise ValueError("Duplicate storage routine identity")
-            identities.add(identifier)
             if kind == "scrub":
-                keys = {":".join(raw[:2]), ":".join(spec[:2])}
-                if keys & scrub_keys:
-                    raise ValueError("Duplicate or ambiguous scrub endpoints")
-                scrub_keys.update(keys)
                 database = Path(spec[1])
                 if any(database.is_relative_to(previous) or previous.is_relative_to(database) for previous in parity):
                     raise ValueError("Scrub routines need separate parity directories")
                 parity.append(database)
-            else:
-                # The existing runtime cadence key is shared by sync and backup.
-                key = ":".join(spec[:2])
-                if key in mirrors:
-                    raise ValueError("Duplicate or ambiguous mirror endpoints")
-                mirrors.add(key)
             rows.append(row)
     for row in rows:
         if row["kind"] != "scrub":
