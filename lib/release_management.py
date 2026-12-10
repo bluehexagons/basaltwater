@@ -7,13 +7,15 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import tempfile
 from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
-from lib.atomic_io import read_json_file, rename_path_durable, write_json_atomic
+from lib.atomic_io import _fsync_directory, fsync_tree, read_json_file, rename_path_durable, write_json_atomic
+from lib.operation_state import OperationStateStore
 from lib.remote_utils import run
 from lib.state_read import StateReadError
 from lib.update_policy import order_preferred_github_releases
@@ -229,38 +231,92 @@ def install_binary_release(
     tag_name = validate_release_tag(tag_name)
     download_url = validate_release_download_url(download_url)
     sha256 = validate_release_sha256_digest(f"sha256:{sha256}")
+    binary_path, state_path = os.path.abspath(binary_path), os.path.abspath(state_path)
+    with OperationStateStore(state_path + ".operation.json").ownership() as operation:
+        _recover_binary_release(operation, binary_path, state_path)
+        return _install_binary_release(operation, binary_name, binary_path, state_path,
+                                       {"tag_name": tag_name, "sha256": sha256}, download_url)
+
+
+def _release_state(state_path: str) -> dict[str, Any]:
     state = load_json_state(state_path, read_error_label="release metadata",
                             invalid_state_message="Invalid release metadata")
-    receipt = {"tag_name": tag_name, "sha256": sha256}
     if state:
-        recorded_sha256 = None
         try:
-            installed_tag = validate_release_tag(state.get("tag_name"))
+            validate_release_tag(state.get("tag_name"))
             if "sha256" in state:
-                if not isinstance(state["sha256"], str):
-                    raise ValueError("Invalid stored SHA-256")
-                recorded_sha256 = validate_release_sha256_digest("sha256:" + state["sha256"])
+                validate_release_sha256_digest(f"sha256:{state['sha256']}")
         except ValueError as exc:
             raise StateReadError(state_path, "invalid installed release metadata") from exc
-        if installed_tag == tag_name:
-            if recorded_sha256 is not None and recorded_sha256 != sha256:
-                raise RuntimeError(f"Publisher SHA-256 changed for {binary_name} {tag_name}")
-            try:
-                _verify_binary(binary_path, sha256)
-            except FileNotFoundError:
-                pass  # Reinstall missing bytes after checking the recorded digest.
-            else:
-                if state != receipt:
-                    write_json_state(state_path, receipt)
-                print(f"  ✓ Verified {binary_name} ({tag_name})")
-                return tag_name
+    return state
+
+
+def _binary_digest_if_present(path: str) -> str | None:
+    try:
+        return _verify_binary(path, None)
+    except FileNotFoundError:
+        return None
+
+
+def _recover_binary_release(operation: OperationStateStore, binary_path: str, state_path: str) -> None:
+    pending = operation.load()
+    if pending is None:
+        return
+    receipt = pending.context.get("receipt")
+    old_digest = pending.context.get("previous_digest")
+    temporary = pending.context.get("workspace")
+    if (pending.operation_type != "binary_release" or pending.resource != binary_path
+            or pending.phase != "replace" or not isinstance(receipt, dict)
+            or set(receipt) != {"tag_name", "sha256"} or not isinstance(temporary, str)
+            or os.path.dirname(temporary) != os.path.dirname(binary_path)
+            or not os.path.basename(temporary).startswith(".basaltwater-release-")):
+        raise RuntimeError(f"Invalid release recovery record: {operation.path}")
+    validate_release_tag(receipt["tag_name"])
+    candidate_digest = validate_release_sha256_digest(f"sha256:{receipt['sha256']}")
+    if old_digest is not None:
+        validate_release_sha256_digest(f"sha256:{old_digest}")
+    state = _release_state(state_path)
+    previous = pending.context.get("previous_state")
+    observed = _binary_digest_if_present(binary_path)
+    if observed == candidate_digest and state in (previous, receipt):
+        write_json_state(state_path, receipt)
+        outcome = "succeeded"
+    elif state == previous and observed in (None, old_digest):
+        if observed is None and old_digest is not None:
+            backup = os.path.join(temporary, "previous")
+            _verify_binary(backup, old_digest)
+            rename_path_durable(backup, binary_path)
+        outcome = "rolled_back"
+    else:
+        raise RuntimeError(f"Binary or receipt changed during release recovery: {operation.path}")
+    operation.complete(pending.operation_id, outcome=outcome, keep_ownership=True)
+    if os.path.isdir(temporary):
+        shutil.rmtree(temporary)
+
+
+def _install_binary_release(operation: OperationStateStore, binary_name: str, binary_path: str,
+                            state_path: str, receipt: dict[str, str], download_url: str) -> str:
+    tag_name, sha256 = receipt["tag_name"], receipt["sha256"]
+    state = _release_state(state_path)
+    if state.get("tag_name") == tag_name:
+        recorded = state.get("sha256")
+        if recorded is not None and recorded.lower() != sha256:
+            raise RuntimeError(f"Publisher SHA-256 changed for {binary_name} {tag_name}")
+        try:
+            _verify_binary(binary_path, sha256)
+        except FileNotFoundError:
+            pass  # Reinstall missing bytes after checking the recorded digest.
+        else:
+            if state != receipt:
+                write_json_state(state_path, receipt)
+            print(f"  ✓ Verified {binary_name} ({tag_name})")
+            return tag_name
 
     print(f"  Downloading {binary_name} ({tag_name})...")
     # Staging on the destination filesystem permits atomic replacement.
-    with tempfile.TemporaryDirectory(
-        prefix=".basaltwater-release-", dir=os.path.dirname(binary_path),
-    ) as temporary_dir:
-        tmp_path = os.path.join(temporary_dir, binary_name)
+    temporary_dir = tempfile.mkdtemp(prefix=".basaltwater-release-", dir=os.path.dirname(binary_path))
+    try:
+        tmp_path = os.path.join(temporary_dir, "candidate")
         download_result = run(
             "curl -fL --proto '=https' --proto-redir '=https' "
             f"-o {shlex.quote(tmp_path)} {shlex.quote(download_url)}",
@@ -273,22 +329,38 @@ def install_binary_release(
         if download_result.returncode != 0:
             raise RuntimeError(f"Failed to download {binary_name} {tag_name}")
         _verify_binary(tmp_path, sha256, prepare_install=True)
+        old_digest = _binary_digest_if_present(binary_path)
+        if old_digest is not None:
+            backup = os.path.join(temporary_dir, "previous")
+            os.link(binary_path, backup, follow_symlinks=False)
+            _verify_binary(backup, old_digest)
+        fsync_tree(temporary_dir)
+        _fsync_directory(os.path.dirname(temporary_dir))
+        pending = operation.begin("binary_release", binary_path, "replace", context={
+            "workspace": temporary_dir, "previous_digest": old_digest, "previous_state": state, "receipt": receipt,
+        })
         rename_path_durable(tmp_path, binary_path)
-    write_json_state(state_path, receipt)
+        write_json_state(state_path, receipt)
+        operation.complete(pending.operation_id, keep_ownership=True)
+    finally:
+        if not os.path.lexists(operation.path):
+            shutil.rmtree(temporary_dir)
     print(f"  ✓ Installed {binary_path} ({tag_name})")
     return tag_name
 
 
-def _verify_binary(path: str, sha256: str, *, prepare_install: bool = False) -> None:
+def _verify_binary(path: str, sha256: str | None, *, prepare_install: bool = False) -> str:
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise RuntimeError("Release binary must be a regular file")
         with os.fdopen(fd, "rb", closefd=False) as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != sha256:
-                raise RuntimeError(f"SHA-256 mismatch for {os.path.basename(path)}")
+            observed = hashlib.file_digest(stream, "sha256").hexdigest()
+        if sha256 is not None and observed != sha256:
+            raise RuntimeError(f"SHA-256 mismatch for {os.path.basename(path)}")
         if prepare_install:
             os.fchmod(fd, 0o755)
             os.fsync(fd)
+        return observed
     finally:
         os.close(fd)

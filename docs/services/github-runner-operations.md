@@ -194,15 +194,22 @@ Multiple repositories share one release download during each run.
 Inspect scheduled checks with `journalctl -u auto-update-github-runner.service`.
 Rerun setup to request an upgrade during a planned maintenance window.
 
-Drain jobs before this rerun, as with allowlist changes. Failed publication or
-cancellation restores the previous release and policy and leaves the listener
-stopped for a setup retry. Process death or failed restoration retains a
-root-only `.basaltwater-release-recovery-*` backup under the affected application
-and a `release-recovery.json` journal in its hook directory. Setup refuses to
-overwrite that evidence, and the job gate refuses startup. Inspect the recorded
-backup and restore its `application/` entries and `policy.json` while the service
-is stopped before removing the journal, or use the full quarantine procedure below. These backups contain
-private policy data and must remain root-only.
+Drain jobs before rerunning setup. If publication fails during setup, rollback
+restores the prior release and policy and leaves the listener stopped for a
+setup retry. On a scheduled update, an active registered listener must stay
+running through two systemd checks with the same PID. A failed start or early
+exit triggers a checked stop and restores the previous release, policy, and
+running listener.
+
+Process death or failed restoration retains a root-only
+`.basaltwater-release-recovery-*` backup under the affected application and a
+`release-recovery.json` or `release-activation.json` journal in its hook directory.
+Both journals block jobs and setup changes. The activation journal allows the
+listener's startup check once the application and policy agree. Stop the
+affected service before inspecting the journal and backup. Match the live and
+backed-up application entries to the recorded prior entries and restore the
+prior policy before clearing the journal, or use the quarantine procedure below.
+Keep recovery evidence root-only.
 
 Setup handles ordinary scope/group/label replacement automatically. Use this
 manual procedure for lost registration, damaged installations or inspection. With

@@ -22,6 +22,8 @@ from unittest.mock import patch
 
 from lib import build_setup_recovery as recovery
 from lib.build_admission import DeploymentAdmissionStore
+from lib.build_artifacts import unpack_artifact
+from lib.build_client import ArtifactPublicationUncertain
 from lib.build_delivery import DeliveryRecoveryRequired
 from lib.build_setup import RENEW_STAGE_RESERVATIONS
 from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
@@ -222,6 +224,67 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
         self.assertEqual(self.builder.download_artifact.call_count, 2)
         self.assertEqual(self.target.reserve.call_count, 2)
         self.target.cancel.assert_not_called()
+
+    def assert_artifact_checkpoint_resumes(self, interruption: str) -> None:
+        self.start_delivery()
+        request_id = self.plans[1].request["request_id"]
+        retained = self.workspace / f"verified-{request_id}"
+
+        def download(request, path, digest, size):
+            if request == request_id and interruption == "before download":
+                raise OSError("connection lost before publication")
+            result = self.download(request, path, digest, size)
+            if request == request_id and interruption == "after download":
+                raise ArtifactPublicationUncertain(path, digest, size)
+            return result
+
+        def unpack(bundle, request, destination, **options):
+            descriptor = unpack_artifact(bundle, request, destination, **options)
+            if request["request_id"] == request_id and interruption == "after unpack":
+                raise KeyboardInterrupt()
+            return descriptor
+
+        self.builder.download_artifact.side_effect = download
+        with patch("lib.build_delivery.unpack_artifact", side_effect=unpack), \
+                self.assertRaises(DeliveryRecoveryRequired) as error:
+            self.controller.deliver(self.plans)
+        self.assertTrue(error.exception.staging_retryable)
+        self.target.activate.assert_not_called()
+        self.transition("recovery_required", status="recovery_required")
+        self.assertEqual(recovery.retained_delivery_retry_reason(str(self.journal)), "staging_interrupted")
+        entries = self.inspect()["applications"]
+        self.assertEqual(entries[0]["local_status"], "staged")
+        self.assertEqual(entries[1]["local_status"], "verifying" if interruption == "after unpack" else "downloading")
+        with OperationStateStore(str(self.journal)).ownership() as store:
+            plans, marker = recovery.load_delivery_attempt(
+                str(self.journal), store.load(), builder="builder.example", profile_sha256=self.context["profile_sha256"],
+            )
+        self.builder.download_artifact.side_effect = self.download
+        self.builder.download_artifact.reset_mock()
+        if interruption == "after unpack":
+            (retained / "server").write_bytes(b"untrusted retained tree")
+        with patch("lib.build_delivery.unpack_artifact", wraps=unpack_artifact) as verify:
+            receipt = self.controller.deliver(plans, resume=marker)
+        verify.assert_called_once()
+        if interruption == "after unpack":
+            self.assertNotEqual(Path(verify.call_args.args[2]), retained)
+            self.assertEqual((retained / "server").read_bytes(), b"untrusted retained tree")
+        self.assertEqual(self.builder.download_artifact.call_count, int(interruption == "before download"))
+        self.assertEqual(self.builder.submit.call_count, 2)
+        self.assertEqual(self.target.reserve.call_count, 2)
+        self.assertEqual(self.target.stage.call_count, 2)
+        self.assertEqual([app.operation_id for app in receipt.applications], [entry["operation_id"] for entry in entries])
+        self.assertEqual([app.artifact_sha256 for app in receipt.applications],
+                         [entry["artifact_sha256"] for entry in entries])
+
+    def test_retry_downloads_original_artifact_when_no_bundle_was_published(self) -> None:
+        self.assert_artifact_checkpoint_resumes("before download")
+
+    def test_retry_verifies_a_bundle_published_before_the_lost_reply(self) -> None:
+        self.assert_artifact_checkpoint_resumes("after download")
+
+    def test_retry_unpacks_again_and_preserves_an_already_staged_sibling(self) -> None:
+        self.assert_artifact_checkpoint_resumes("after unpack")
 
     def test_queued_build_resume_reuses_the_acknowledged_request_and_staged_siblings(self) -> None:
         self.start_delivery()

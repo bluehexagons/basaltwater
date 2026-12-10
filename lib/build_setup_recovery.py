@@ -434,10 +434,11 @@ def _staging_checkpoint(report: dict[str, Any], operation: OperationRecord) -> b
         return False
     delivery = report["delivery"]
     phases = [item["local_status"] for item in report["applications"]]
+    checkpoints = {"downloading", "verifying", "staging", "staged"}
     return (delivery["unfinished_guard"] and not delivery["completed_receipt"]
-            and delivery["phase"] in {"staging", "staged", "recovery_required"}
-            and set(phases) <= {"staged", "staging", "reserved"}
-            and any(phase in {"staged", "staging"} for phase in phases))
+            and delivery["phase"] in checkpoints | {"recovery_required"}
+            and set(phases) <= checkpoints | {"reserved"}
+            and not checkpoints.isdisjoint(phases))
 
 
 def _checkpoint_build_state(report: dict[str, Any], operation: OperationRecord) -> str | None:

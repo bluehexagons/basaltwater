@@ -15,6 +15,10 @@ from lib.validation import validate_github_runner_repository
 from lib.validators import validate_github_login
 
 
+RELEASE_RECOVERY = "release-recovery.json"
+RELEASE_ACTIVATION = "release-activation.json"
+
+
 def _login(value: object) -> str:
     if not isinstance(value, str) or not validate_github_login(value):
         raise ValueError("missing-identity")
@@ -81,7 +85,8 @@ def evaluate_job(policy: dict, event: object, environment: dict[str, str]) -> tu
         return False, "malformed-identity-or-event", ""
 
 
-def check_installation(*, require_registration: bool = True, instance: str = "", allow_outdated: bool = False) -> dict:
+def check_installation(*, require_registration: bool = True, instance: str = "",
+                       allow_outdated: bool = False, starting_listener: bool = False) -> dict:
     """Require root-controlled policy, hook, interpreter inputs and app files."""
     paths = runner_paths(instance, app=APP, data=DATA, policy=POLICY, hook_dir=HOOK_DIR, hook=HOOK)
     application, hook, policy_path = paths.app, paths.hook, paths.policy
@@ -98,7 +103,8 @@ def check_installation(*, require_registration: bool = True, instance: str = "",
     credentials = tuple(application + "/" + name for name in CREDENTIAL_FILES)
     if policy["registration"] == "pending" and any(os.path.lexists(path) for path in credentials):
         raise ValueError("Partial runner registration requires recovery; see runner guide")
-    if os.path.lexists(os.path.join(paths.hook_dir, "release-recovery.json")):
+    if (os.path.lexists(os.path.join(paths.hook_dir, RELEASE_RECOVERY))
+            or not starting_listener and os.path.lexists(os.path.join(paths.hook_dir, RELEASE_ACTIVATION))):
         raise ValueError("Runner release recovery is required; see runner guide")
     for path in (policy_path, hook, GATE, application, application + "/.env", application + "/.path",
                  *(credentials if policy["registration"] == "registered" else ()),
@@ -144,7 +150,8 @@ def record_outcome(allowed: bool, reason: str, identity: str, environment: dict[
 
 def main(*, check: bool = False, instance: str = "", worker: int | None = None) -> int:
     try:
-        policy = check_installation(**({"instance": instance} if instance else {}))
+        policy = check_installation(**({"instance": instance} if instance else {}),
+                                    **({"starting_listener": True} if check else {}))
         if check:
             return 0
         environment = dict(os.environ)

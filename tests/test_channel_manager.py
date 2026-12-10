@@ -187,6 +187,34 @@ class TestChannelManager(unittest.TestCase):
         self.assertNotEqual(result["commit"], previous)
         self.assertEqual(result["commit"], _git(self.repo, "rev-parse", "origin/main"))
 
+    def test_interrupted_switch_reconciles_checkout_before_upgrade(self) -> None:
+        previous = switch_channel(self.repo, "dev")["commit"]
+        save = channel_manager._save_state
+        for failure in ("before-checkout", "before-save", "after-save"):
+            with self.subTest(failure=failure):
+                switch_channel(self.repo, "dev")
+
+                def interrupted_save(repo, target):
+                    if failure == "after-save":
+                        save(repo, target)
+                    raise OSError(errno.ENOSPC, "fixture state write failed")
+
+                if failure == "before-checkout":
+                    interruption = patch.object(channel_manager, "_checkout", side_effect=KeyboardInterrupt)
+                    error = KeyboardInterrupt
+                else:
+                    interruption = patch.object(channel_manager, "_save_state", side_effect=interrupted_save)
+                    error = OSError
+                with interruption, self.assertRaises(error):
+                    switch_channel(self.repo, "branch-feature/example")
+                with self.assertRaisesRegex(ChannelError, "Channel update is incomplete"):
+                    get_channel_info(self.repo)
+                result = upgrade_channel(self.repo)
+                committed = failure != "before-checkout"
+                self.assertEqual(result["channel"], "branch-feature/example" if committed else "dev")
+                self.assertEqual(result["commit"], self.feature_commit if committed else previous)
+                self.assertEqual(get_channel_info(self.repo)["channel"], result["channel"])
+
     def test_system_channel_refuses_an_alternate_origin(self) -> None:
         previous = _git(self.repo, "rev-parse", "HEAD")
         with patch.object(channel_manager, "_system_source", return_value=True), \

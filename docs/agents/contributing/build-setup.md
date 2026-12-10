@@ -194,11 +194,16 @@ operation ID and records the resumed bootstrap in its phase history. Delivery
 uses the retained plans and keys. A journal which reached delivery or profile
 application cannot resume bootstrap.
 
+## Resume delivery before activation
+
 `setup --retry-build-setup` can resume delivery that stopped while waiting for
-an acknowledged build or during pre-activation staging. It matches the profile,
-builder and prepared plan digests and reopens the same delivery checkpoint
-under ownership. It checks the original build receipt or hashes the retained
-bundle, depending on the checkpoint.
+an acknowledged build, downloading or verifying an artifact, or staging it.
+It matches the profile, builder and prepared plan digests and reopens the same
+delivery checkpoint under ownership. For a download or verification checkpoint,
+it confirms that the original build still reports the recorded artifact digest
+and size. It hashes a retained bundle or downloads the exact artifact if the
+bundle is absent. If an unpacked tree exists, it verifies the bundle in a clean
+temporary directory and keeps the original tree for inspection.
 The existing target enrollment, conversion and serving policy must match.
 The controller checks every original reservation before continuing. When a
 reservation has expired, the pinned root path checks the entire cohort again

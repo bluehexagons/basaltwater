@@ -17,7 +17,7 @@ class BuildSetupRecoveryRequired(ValueError):
         if phase == "delivering" and (failure == "staging_interrupted"
                                       or failure is not None and failure.startswith("target_stage_")):
             super().__init__(
-                f"Remote-build setup stopped during staging (failure={failure}). "
+                f"Remote-build setup stopped before activation (failure={failure}). "
                 "Rerun the original setup command with --retry-build-setup to verify and reuse the "
                 f"original reservations and artifacts. Preserve the recorded setup at {journal_path}."
             )

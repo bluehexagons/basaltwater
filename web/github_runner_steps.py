@@ -20,7 +20,8 @@ import time
 import urllib.request
 
 from lib.atomic_io import (
-    fsync_tree, read_json_file, remove_file_durable, rename_path_durable, write_bytes_atomic, write_json_atomic, write_text_atomic,
+    _fsync_directory, fsync_tree, read_json_file, remove_file_durable, rename_path_durable,
+    write_bytes_atomic, write_json_atomic, write_text_atomic,
 )
 from lib.config import SetupConfig
 from lib.github_runner_config import (
@@ -28,6 +29,7 @@ from lib.github_runner_config import (
     runner_target, runner_version_tuple, validate_policy,
     RunnerPaths, installed_instances, repository_instance, runner_paths, runner_repositories,
 )
+from lib.github_runner_gate import RELEASE_ACTIVATION, RELEASE_RECOVERY
 from lib.machine_state import can_manage_system_services
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
 from lib.maintenance_systemd import configure_maintenance_timer
@@ -384,12 +386,12 @@ def _installed_policy(path: str) -> dict | None:
 
 
 @contextmanager
-def _replace_runner_release(application: Path, previous: dict, paths: RunnerPaths):
+def _replace_runner_release(application: Path, previous: dict, paths: RunnerPaths, *, restart: bool = False):
     """Replace release entries while preserving registration and nested instances.
 
-    Keep a private journal until application and policy publication complete.
-    Ordinary failures and cancellation restore the prior files; process death
-    or failed restoration retains an explicit recovery boundary.
+    Keep a private journal through publication and any required listener start.
+    Ordinary failures restore the prior release and running state. Process
+    death or failed restoration retains the journal and backup.
     """
     entries = sorted(path.name for path in application.iterdir())
     reserved = {*CREDENTIAL_FILES, ".env", ".path", "_diag", "instances"}
@@ -401,10 +403,13 @@ def _replace_runner_release(application: Path, previous: dict, paths: RunnerPath
     backup = Path(tempfile.mkdtemp(prefix=".basaltwater-release-recovery-", dir=paths.app))
     saved_application = backup / "application"
     saved_application.mkdir(mode=0o700)
-    marker = os.path.join(paths.hook_dir, "release-recovery.json")
+    marker = os.path.join(paths.hook_dir, RELEASE_RECOVERY)
+    activation = os.path.join(paths.hook_dir, RELEASE_ACTIVATION)
     changed: list[tuple[str, bool]] = []
+    starting = False
     write_json_atomic(str(backup / "policy.json"), previous, mode=0o600)
-    write_json_atomic(marker, {"backup_dir": str(backup), "entries": entries,
+    _fsync_directory(paths.app)
+    write_json_atomic(marker, {"backup_dir": str(backup), "entries": entries, "was_active": restart,
                               "previous_entries": [name for name in entries if os.path.lexists(Path(paths.app, name))]}, mode=0o600)
     try:
         run(["systemctl", "stop", paths.service], timeout=120)
@@ -416,8 +421,19 @@ def _replace_runner_release(application: Path, previous: dict, paths: RunnerPath
                 rename_path_durable(str(destination), str(saved_application / name))
             rename_path_durable(str(application / name), str(destination))
         yield
+        if restart:
+            starting = True
+            rename_path_durable(marker, activation)
+            _start_verified_runner(paths.service)
     except BaseException:
         try:
+            if starting:
+                if os.path.lexists(activation):
+                    rename_path_durable(activation, marker)
+                run(["systemctl", "stop", paths.service], timeout=120)
+                stopped = _legacy_runner_state(paths.service)
+                if stopped["ActiveState"] not in _STOPPED or stopped.get("MainPID") != "0":
+                    raise RuntimeError(f"Could not confirm {paths.service} stopped for release rollback")
             for name, existed in reversed(changed):
                 destination = Path(paths.app, name)
                 saved = saved_application / name
@@ -430,13 +446,17 @@ def _replace_runner_release(application: Path, previous: dict, paths: RunnerPath
                 elif existed and not os.path.lexists(destination):
                     raise RuntimeError("Previous runner release entry is unavailable")
             write_json_atomic(paths.policy, previous, mode=0o644)
-            remove_file_durable(marker)
+            if restart:
+                rename_path_durable(marker, activation)
+                _start_verified_runner(paths.service)
+            remove_file_durable(activation if restart else marker)
         except BaseException as exc:
-            raise RuntimeError(f"Runner release recovery required; inspect {marker} and {backup}") from exc
+            retained = activation if os.path.lexists(activation) else marker
+            raise RuntimeError(f"Runner release recovery required; inspect {retained} and {backup}") from exc
         shutil.rmtree(backup)
         raise
     else:
-        remove_file_durable(marker)
+        remove_file_durable(activation if restart else marker)
         shutil.rmtree(backup)
 
 
@@ -447,9 +467,10 @@ def _setup_runner(policy: dict, token: bytes | None, paths: RunnerPaths | None =
     HOOK_DIR, HOOK, POLICY, SERVICE = resolved.hook_dir, resolved.hook, resolved.policy, resolved.service
     for path in (APP, DATA, HOOK_DIR, os.path.dirname(POLICY)):
         check_directory_path(path)
-    recovery = os.path.join(HOOK_DIR, "release-recovery.json")
-    if os.path.lexists(recovery):
-        raise RuntimeError(f"Runner release recovery required; inspect {recovery} before retrying setup")
+    for name in (RELEASE_RECOVERY, RELEASE_ACTIVATION):
+        recovery = os.path.join(HOOK_DIR, name)
+        if os.path.lexists(recovery):
+            raise RuntimeError(f"Runner release recovery required; inspect {recovery} before retrying setup")
     previous = _installed_policy(POLICY)
     replacement = bool(previous and (runner_target(previous).lower() != runner_target(policy).lower()
                      or bool(previous.get("organization")) != bool(policy.get("organization"))
@@ -626,6 +647,18 @@ def _legacy_runner_state(service: str) -> dict[str, str]:
     return state
 
 
+def _start_verified_runner(service: str) -> None:
+    run(["systemctl", "start", service], timeout=120)
+    initial = _legacy_runner_state(service)
+    time.sleep(1)
+    current = _legacy_runner_state(service)
+    pid = initial.get("MainPID", "")
+    if (not pid.isascii() or not pid.isdecimal() or int(pid) <= 1 or current.get("MainPID") != pid
+            or any(state["ActiveState"] != "active" or state.get("SubState") != "running"
+                   for state in (initial, current))):
+        raise RuntimeError(f"GitHub runner {service} did not stay running after start")
+
+
 def _legacy_runner_idle(paths: RunnerPaths, state: dict[str, str]) -> bool:
     group = "/system.slice/" + paths.service
     pid = state.get("MainPID", "")
@@ -746,6 +779,11 @@ def update_github_runners() -> None:
             paths = _paths(instance)
             policy = _installed_policy(paths.policy)
             if policy and policy.get("enabled", True):
+                recovery = next((os.path.join(paths.hook_dir, name) for name in (RELEASE_RECOVERY, RELEASE_ACTIVATION)
+                                 if os.path.lexists(os.path.join(paths.hook_dir, name))), None)
+                if recovery:
+                    print(f"GitHub runner {paths.service} requires release recovery; inspect {recovery}")
+                    continue
                 installed.append((paths, policy))
         if not installed:
             return
@@ -772,16 +810,9 @@ def update_github_runners() -> None:
                             if status["ActiveState"] not in _STOPPED and not _legacy_runner_idle(paths, status):
                                 print(f"GitHub runner {paths.service} is busy; retrying on its next update check")
                                 continue
-                            try:
-                                with _replace_runner_release(application, policy, paths):
-                                    write_json_atomic(paths.policy, policy | {"runner_version": version}, mode=0o644)
-                            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-                                recovery = Path(paths.hook_dir, "release-recovery.json")
-                                if status["ActiveState"] == "active" and not recovery.exists():
-                                    run(["systemctl", "start", paths.service], check=False, timeout=120)
-                                raise
-                        if status["ActiveState"] == "active":
-                            run(["systemctl", "start", paths.service], timeout=120)
+                            restart = policy["registration"] == "registered" and status["ActiveState"] == "active"
+                            with _replace_runner_release(application, policy, paths, restart=restart):
+                                write_json_atomic(paths.policy, policy | {"runner_version": version}, mode=0o644)
                         print(f"Updated GitHub runner {paths.service} to {version}")
             except CoordinatorBusy:
                 print("GitHub runner update deferred while build capacity is busy or drained")

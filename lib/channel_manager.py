@@ -13,6 +13,7 @@ from typing import Any
 
 from lib.atomic_io import write_json_atomic
 from lib.installation_info import installation_version, read_installation_metadata
+from lib.operation_state import OperationStateStore
 from lib.remote_utils import CommandTimeoutError, run
 from lib.runtime_source import (
     OFFICIAL_SOURCE_URL, SOURCE_RESERVED_NAMES, SYSTEM_INSTALL_MARKER,
@@ -28,6 +29,7 @@ _VERSION_TAG_PATTERN = re.compile(
     r"^v(?P<major>0|[1-9][0-9]*)\.(?P<minor>0|[1-9][0-9]*)\."
     r"(?P<patch>0|[1-9][0-9]*)(?P<suffix>[-+][0-9A-Za-z.-]+)?$"
 )
+_COMMIT_ID = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})\Z")
 
 
 class ChannelError(RuntimeError):
@@ -83,8 +85,11 @@ def get_channel_info(repo_path: str) -> JSONDict:
         }
 
     repo_path = _validate_repository(repo_path)
+    operation = _channel_operation(repo_path)
+    _require_channel_settled(operation)
     commit = _current_commit(repo_path)
     state = _load_state(repo_path)
+    _require_channel_settled(operation)
     if state is None:
         branch = _current_branch(repo_path)
         return {
@@ -94,6 +99,7 @@ def get_channel_info(repo_path: str) -> JSONDict:
             "managed": False,
         }
 
+    _require_matching_commit(state, commit)
     state["commit"] = commit
     state["branch"] = _current_branch(repo_path)
     state["version"] = installation_version(repo_path)
@@ -112,12 +118,13 @@ def switch_channel(repo_path: str, channel: str, *, fresh_clone: bool = False) -
             "controller source you want to deploy."
         )
     repo_path = _validate_repository(repo_path)
-    if not fresh_clone:
-        _require_clean_worktree(repo_path)
-    _fetch_origin(repo_path)
-    target = _resolve_channel(repo_path, channel)
-    _checkout(repo_path, target.commit)
-    state = _save_state(repo_path, target)
+    with _channel_operation(repo_path).ownership() as operation:
+        _recover_channel(repo_path, operation)
+        if not fresh_clone:
+            _require_clean_worktree(repo_path)
+        _fetch_origin(repo_path)
+        target = _resolve_channel(repo_path, channel)
+        state = _activate_channel(repo_path, operation, target, _current_commit(repo_path))
     state.update(branch=None, managed=True)
     return state
 
@@ -131,28 +138,97 @@ def upgrade_channel(repo_path: str) -> JSONDict:
             "Setup snapshots are upgraded by rerunning setup from the controller."
         )
     repo_path = _validate_repository(repo_path)
-    state = _load_state(repo_path)
-    if state is None:
-        raise ChannelError(
-            "This checkout has no managed channel. Install it with install.sh "
-            "or select a channel first."
-        )
-
-    channel = str(state["channel"])
-    validate_channel(channel)
-    _require_clean_worktree(repo_path)
-    _fetch_origin(repo_path)
-    target = _resolve_channel(repo_path, channel)
-    current_commit = _current_commit(repo_path)
-    if current_commit != target.commit:
-        _checkout(repo_path, target.commit)
-        branch = None
-    else:
-        branch = _current_branch(repo_path)
-    saved_state = _save_state(repo_path, target)
+    with _channel_operation(repo_path).ownership() as operation:
+        _recover_channel(repo_path, operation)
+        state = _load_state(repo_path)
+        if state is None:
+            raise ChannelError(
+                "This checkout has no managed channel. Install it with install.sh "
+                "or select a channel first."
+            )
+        _require_clean_worktree(repo_path)
+        current_commit = _current_commit(repo_path)
+        _require_matching_commit(state, current_commit)
+        _fetch_origin(repo_path)
+        target = _resolve_channel(repo_path, str(state["channel"]))
+        if current_commit != target.commit:
+            saved_state = _activate_channel(repo_path, operation, target, current_commit)
+            branch = None
+        else:
+            branch = _current_branch(repo_path)
+            saved_state = _save_state(repo_path, target)
     saved_state["updated"] = current_commit != target.commit
     saved_state.update(branch=branch, managed=True)
     return saved_state
+
+
+def _channel_operation(repo_path: str) -> OperationStateStore:
+    result = _run_git(repo_path, ["rev-parse", "--absolute-git-dir"])
+    if result.returncode != 0:
+        raise _git_failure("locate worktree state", result)
+    git_dir = result.stdout.strip()
+    validate_filesystem_path(git_dir, must_exist=True)
+    return OperationStateStore(os.path.join(git_dir, "basaltwater-channel-operation.json"))
+
+
+def _require_channel_settled(operation: OperationStateStore) -> None:
+    try:
+        os.lstat(operation.path)
+    except FileNotFoundError:
+        return
+    raise ChannelError(f"Channel update is incomplete ({operation.path}). Run basaltw upgrade to reconcile it.")
+
+
+def _require_matching_commit(state: JSONDict, commit: str) -> None:
+    recorded = state.get("commit")
+    if isinstance(recorded, str) and _COMMIT_ID.fullmatch(recorded) and recorded != commit:
+        raise ChannelError("Checkout HEAD differs from the saved channel commit. Select a channel explicitly with basaltw channel CHANNEL.")
+
+
+def _recover_channel(repo_path: str, operation: OperationStateStore) -> None:
+    pending = operation.load()
+    if pending is None:
+        return
+    previous = pending.context.get("previous_commit")
+    commit = pending.context.get("target_commit")
+    channel = pending.context.get("target_channel")
+    if (pending.operation_type != "channel_update" or pending.resource != repo_path
+            or pending.phase != "checkout" or not isinstance(channel, str)
+            or not isinstance(previous, str) or not _COMMIT_ID.fullmatch(previous)
+            or not isinstance(commit, str) or not _COMMIT_ID.fullmatch(commit)):
+        raise ChannelError(f"Invalid channel recovery record: {operation.path}")
+    validate_channel(channel)
+    _require_clean_worktree(repo_path)
+    observed = _current_commit(repo_path)
+    state = _load_state(repo_path)
+    previous_state = pending.context.get("previous_state")
+    if observed == commit:
+        already_published = state is not None and state.get("commit") == commit and state.get("channel") == channel
+        if not already_published:
+            if state != previous_state:
+                raise ChannelError(f"Channel metadata changed during recovery: {operation.path}")
+            _save_state(repo_path, ChannelTarget(channel, commit))
+        outcome = "succeeded"
+    elif observed == previous:
+        if state != previous_state:
+            raise ChannelError(f"Channel metadata changed during recovery: {operation.path}")
+        outcome = "rolled_back"
+    else:
+        raise ChannelError(f"Checkout HEAD changed during channel recovery: {operation.path}")
+    operation.complete(pending.operation_id, outcome=outcome, keep_ownership=True)
+
+
+def _activate_channel(repo_path: str, operation: OperationStateStore,
+                      target: ChannelTarget, previous: str) -> JSONDict:
+    _validate_checkout(repo_path, target.commit)
+    pending = operation.begin("channel_update", repo_path, "checkout", context={
+        "previous_commit": previous, "previous_state": _load_state(repo_path),
+        "target_commit": target.commit, "target_channel": target.channel,
+    })
+    _checkout(repo_path, target.commit)
+    state = _save_state(repo_path, target)
+    operation.complete(pending.operation_id, keep_ownership=True)
+    return state
 
 
 def _validate_repository(repo_path: str) -> str:
@@ -268,7 +344,7 @@ def _commit_exists(repo_path: str, commit: str) -> bool:
     return result.returncode == 0
 
 
-def _checkout(repo_path: str, ref: str) -> None:
+def _validate_checkout(repo_path: str, ref: str) -> None:
     entry = _run_git(repo_path, ["cat-file", "-e", f"{ref}:basaltwater.py"])
     if entry.returncode != 0:
         raise ChannelError("Selected source predates Basaltwater; historical releases are unsupported")
@@ -285,6 +361,9 @@ def _checkout(repo_path: str, ref: str) -> None:
                 or (top == ".basaltwater" and path != ".basaltwater/cleanup.json")
             ):
                 raise ChannelError(f"Unsafe or reserved source entry: {path!r}")
+
+
+def _checkout(repo_path: str, ref: str) -> None:
     result = _run_git(repo_path, ["checkout", "--detach", ref])
     if result.returncode != 0:
         raise _git_failure("checkout", result)

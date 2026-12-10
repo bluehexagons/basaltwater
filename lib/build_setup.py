@@ -736,8 +736,9 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                            else "interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit))
                            else build_failure.reason if build_failure is not None
                            else "build_wait_interrupted" if build_wait_interrupted
+                           else stage_failure if stage_failure is not None
                            else "ssh_connection_failed" if ssh_failed
-                           else stage_failure or "operation_failed")
+                           else "operation_failed")
                 try:
                     write_json_atomic(os.path.join(attempt, "failure.json"),
                                       {"schema": 1, "phase": phase, "failure": failure}, mode=0o600)

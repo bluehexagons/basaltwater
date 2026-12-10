@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import errno
 import json
 import os
 import shlex
@@ -12,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from lib import release_management as releases
 from lib.release_management import (
     fetch_latest_verified_github_release_asset,
     install_binary_release,
@@ -96,7 +98,43 @@ class TestReleaseValidation(unittest.TestCase):
                                                tag_name='v2', download_url='https://example.test/v2', sha256='a' * 64)
                 self.assertEqual(binary.read_bytes(), b'old')
                 self.assertEqual(state.read_text(), previous)
-                self.assertEqual(set(Path(root).iterdir()), {state, binary})
+                self.assertEqual(set(Path(root).iterdir()), {state, binary, Path(str(state) + '.operation.json.lock')})
+
+    def test_interrupted_receipt_publication_reconciles_and_allows_previous_release(self):
+        old, candidate = b"previous build", b"candidate build"
+        old_hash, candidate_hash = (hashlib.sha256(blob).hexdigest() for blob in (old, candidate))
+        for after_write in (False, True):
+            with self.subTest(after_write=after_write), tempfile.TemporaryDirectory() as root:
+                binary, state = Path(root, "example"), Path(root, "release.json")
+                binary.write_bytes(old)
+                releases.write_json_state(str(state), {"tag_name": "v1", "sha256": old_hash})
+                write = releases.write_json_state
+
+                def download(command, **kwargs):
+                    argv = shlex.split(command)
+                    Path(argv[argv.index("-o") + 1]).write_bytes(old if argv[-1].endswith("/v1") else candidate)
+                    return SimpleNamespace(returncode=0)
+
+                def fail(path, receipt):
+                    if after_write:
+                        write(path, receipt)
+                    raise OSError(errno.ENOSPC, "fixture receipt failed")
+
+                args = {"binary_name": "example", "binary_path": str(binary), "state_path": str(state)}
+                with patch.object(releases, "run", side_effect=download), \
+                        patch.object(releases, "write_json_state", side_effect=fail), self.assertRaises(OSError):
+                    install_binary_release(**args, tag_name="v2", download_url="https://example.test/v2", sha256=candidate_hash)
+                self.assertEqual(binary.read_bytes(), candidate)
+                backup, = Path(root).glob(".basaltwater-release-*/previous")
+                self.assertEqual(backup.read_bytes(), old)
+
+                with patch.object(releases, "run", side_effect=download):
+                    self.assertEqual(install_binary_release(**args, tag_name="v1", download_url="https://example.test/v1",
+                                                           sha256=old_hash), "v1")
+                self.assertEqual(binary.read_bytes(), old)
+                self.assertEqual(json.loads(state.read_bytes()), {"tag_name": "v1", "sha256": old_hash})
+                self.assertFalse(Path(str(state) + ".operation.json").exists())
+                self.assertEqual(list(Path(root).glob(".basaltwater-release-*")), [])
 
     def test_same_tag_rejects_changed_local_or_publisher_bytes(self):
         with tempfile.TemporaryDirectory() as root, patch('lib.release_management.run') as download:

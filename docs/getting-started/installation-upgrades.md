@@ -57,10 +57,14 @@ system launcher. A user-owned controller checkout can preview local setup
 without elevation or drive setup on another host over root SSH.
 
 Channel Git commands have a five-minute deadline and disable terminal credential
-prompts. A timeout terminates the local command group and leaves saved channel
-state unchanged; inspect `git status` and `HEAD` before retrying an interrupted
-checkout. Configure a credential helper or SSH agent before accessing private
-remotes.
+prompts. Configure a credential helper or SSH agent before accessing private
+remotes. If `basaltw channel` reports an incomplete update, run `basaltw upgrade`
+before refreshing the machine. Upgrade checks the clean checkout against the
+recorded previous and intended commits and finishes the matching channel
+selection before fetching updates. If it reports a conflicting checkout or
+receipt, preserve the journal and inspect `git status` and `HEAD`. For a
+preexisting mismatch without a journal, choose the intended channel explicitly
+with `basaltw channel CHANNEL`.
 
 `--install-dir` must name a dedicated application directory. The installer
 refuses symlinks, mount points, home directories, broad system paths, and

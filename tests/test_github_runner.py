@@ -441,9 +441,19 @@ class ConfigurationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, patch.object(gate, "HOOK_DIR", temporary), \
                 patch.object(gate, "read_json_file", return_value=policy()):
             Path(temporary, "release-recovery.json").write_text("{}")
-            for options in ({}, {"require_registration": False, "allow_outdated": True}):
+            for options in ({}, {"starting_listener": True}, {"require_registration": False, "allow_outdated": True}):
                 with self.subTest(options=options), self.assertRaisesRegex(ValueError, "release recovery"):
                     gate.check_installation(**options)
+
+    def test_release_activation_allows_only_the_listener_to_check_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, patch.object(gate, "HOOK_DIR", temporary), \
+                patch.object(gate, "read_json_file", return_value=policy()):
+            Path(temporary, gate.RELEASE_ACTIVATION).write_text("{}")
+            with self.assertRaisesRegex(ValueError, "release recovery"):
+                gate.check_installation()
+            with patch.object(gate.os, "lstat", side_effect=OSError("reached protected path checks")), \
+                    self.assertRaisesRegex(OSError, "protected path checks"):
+                gate.check_installation(starting_listener=True)
 
     def test_gh_registration_is_controller_only_mutually_exclusive_and_not_replayed(self) -> None:
         parser = create_setup_argument_parser("Controller test")
@@ -1213,13 +1223,49 @@ class InstallationTests(unittest.TestCase):
             steps.update_github_runners()
         self.assertEqual(Path(steps.APP, "bin/Runner.Listener").read_bytes(), b"old listener")
         with patch("lib.build_coordinator.host_slot", return_value=nullcontext()), \
-                patch.object(steps, "_legacy_runner_state", return_value={"ActiveState": "active"}), \
+                patch.object(steps, "_legacy_runner_state",
+                             return_value={"ActiveState": "active", "SubState": "running", "MainPID": "321"}), \
+                patch.object(steps.time, "sleep"), \
                 patch.object(steps, "_legacy_runner_idle", return_value=True):
             steps.update_github_runners()
         self.assertEqual(json.loads(Path(steps.POLICY).read_text())["runner_version"], VERSION)
         self.assertEqual(Path(steps.APP, ".credentials").read_text(), "generated configuration")
         self.assertEqual(self.run.call_args.args[0], ["systemctl", "start", SERVICE])
         self.assertEqual(list(self.runtime.iterdir()), [])
+
+    def test_scheduled_update_restores_the_running_release_after_candidate_start_fails(self) -> None:
+        steps.setup_github_runner(config(ci_registration_payload=True))
+        previous = self.make_outdated()
+        listener = Path(steps.APP, "bin/Runner.Listener")
+        marker = Path(steps.HOOK_DIR, gate.RELEASE_ACTIVATION)
+        run = self.run.side_effect
+
+        for failure in ("start", "listener exits"):
+            running = {"ActiveState": "active", "SubState": "running", "MainPID": "321"}
+            stopped = {"ActiveState": "inactive", "SubState": "dead", "MainPID": "0"}
+            statuses = [running] + ([running, stopped] if failure == "listener exits" else []) + [stopped, running, running]
+            starts = []
+
+            def systemctl(command, **options):
+                if command == ["systemctl", "start", SERVICE]:
+                    self.assertTrue(marker.exists())
+                    starts.append(listener.read_bytes())
+                    if starts[-1] == b"code" and failure == "start":
+                        raise RuntimeError("systemctl start failed")
+                return run(command, **options)
+
+            with (self.subTest(failure=failure), self.assertRaisesRegex(RuntimeError, "start"),
+                  patch("lib.build_coordinator.host_slot", return_value=nullcontext()),
+                  patch.object(steps, "_legacy_runner_state", side_effect=statuses),
+                  patch.object(steps, "_legacy_runner_idle", return_value=True),
+                  patch.object(steps.time, "sleep"), patch.object(steps, "run", side_effect=systemctl)):
+                steps.update_github_runners()
+            self.assertEqual(starts, [b"code", b"old listener"])
+            self.assertEqual(json.loads(Path(steps.POLICY).read_text()), previous)
+            self.assertEqual(listener.read_bytes(), b"old listener")
+            self.assertFalse(marker.exists())
+            self.assertFalse(marker.with_name(gate.RELEASE_RECOVERY).exists())
+            self.assertEqual(list(Path(steps.APP).glob(".basaltwater-release-recovery-*")), [])
 
     def test_download_failure_and_unsafe_old_install_do_not_change_the_runner(self) -> None:
         steps.setup_github_runner(config(ci_registration_payload=True))

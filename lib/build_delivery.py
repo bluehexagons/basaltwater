@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 import hashlib
 import math
 import os
 import stat
+import tempfile
 import time
 from typing import Any
 
@@ -44,6 +46,7 @@ MIN_WORKSPACE_HEADROOM_BYTES = 256 * 1024**2
 PROGRESS_INTERVAL = 15
 _STAGE_STORAGE_ERRORS = {"artifact_byte_limit", "artifact_record_limit", "storage_exhausted"}
 _DELIVERABLE_BUILD_STATES = {"queued", "running", "succeeded"}
+_ARTIFACT_RETRY_PHASES = {"downloading", "verifying", "staging"}
 
 
 @dataclass(frozen=True)
@@ -341,7 +344,7 @@ class BuildDeliveryController:
                         raise ValueError("Applications, request IDs and keys must each be unique")
                 capacity_plans = selected if resume is None else [
                     plan for plan, entry in zip(selected, resume.context["applications"], strict=True)
-                    if entry["status"] in {"reserved", "building"}
+                    if entry["status"] in {"reserved", "building", "downloading", "verifying"}
                 ]
                 _check_workspace_capacity(root, capacity_plans)
                 receipt_name = "receipt-" + selected[0].idempotency_key + ".json"
@@ -371,12 +374,14 @@ class BuildDeliveryController:
                     statuses = [entry["status"] for entry in entries]
                     staged = statuses.count("staged")
                     active = statuses[staged:staged + 1]
-                    checkpoint = active if active in (["building"], ["staging"]) else []
+                    checkpoint = active if active and active[0] in _ARTIFACT_RETRY_PHASES | {"building"} else []
                     retained = ["staged"] * staged + checkpoint
-                    if (resume.phase not in {"building", "staging", "staged", "recovery_required"}
+                    if (resume.phase not in _ARTIFACT_RETRY_PHASES | {"building", "staged", "recovery_required"}
                             or not retained or statuses != retained + ["reserved"] * (len(entries) - len(retained))
                             or (checkpoint == ["building"]
                                 and entries[staged].get("build_state") not in _DELIVERABLE_BUILD_STATES)
+                            or (checkpoint and checkpoint[0] in _ARTIFACT_RETRY_PHASES
+                                and entries[staged].get("build_state") != "succeeded")
                             or any(any(saved.get(key) != value for key, value in prepared.items() if key != "status")
                                    for saved, prepared in zip(entries, context["applications"], strict=True))):
                         raise DeliveryRecoveryRequired(self.journal_path)
@@ -466,7 +471,8 @@ class BuildDeliveryController:
                             report(f"{label} · Resuming the original artifact stage")
                             stage(plan, entry, path, resuming=True)
                             continue
-                        resuming_build = entry["status"] == "building"
+                        resuming_artifact = entry["status"] in {"downloading", "verifying"}
+                        resuming_build = entry["status"] == "building" or resuming_artifact
                         if resuming_build:
                             report(f"{label} · Checking the original builder request")
                         else:
@@ -484,6 +490,8 @@ class BuildDeliveryController:
                             job = invoke(self.builder, "submit", plan.request, plan.source_path)
                         while True:
                             job = _validate_job_record(job, entry["request_id"], dict(plan.request))
+                            if resuming_artifact and (job["state"] != "succeeded" or job["cancel_requested"]):
+                                raise StagingRecoveryConflict("The original builder request no longer has a deliverable artifact")
                             if entry.get("build_state") != job["state"]:
                                 entry["build_state"] = job["state"]
                                 save(entry, "building")
@@ -519,11 +527,16 @@ class BuildDeliveryController:
                         artifact = job["artifact"]
                         if artifact["request_sha256"] != entry["request_sha256"]:
                             raise ValueError("Artifact belongs to different build inputs")
+                        if resuming_artifact and (entry["artifact_sha256"], entry["artifact_size"]) != (
+                            artifact["sha256"], artifact["size"],
+                        ):
+                            raise StagingRecoveryConflict("The builder artifact differs from the original download checkpoint")
                         entry.update(artifact_sha256=artifact["sha256"], artifact_size=artifact["size"])
-                        save(entry, "downloading")
-                        report(f"{label} · Downloading artifact ({artifact['size'] / 1024**2:.1f} MiB)")
-                        invoke(self.builder, "download_artifact", entry["request_id"], path,
-                               artifact["sha256"], artifact["size"])
+                        if not resuming_artifact or not os.path.lexists(path):
+                            save(entry, "downloading")
+                            report(f"{label} · Downloading artifact ({artifact['size'] / 1024**2:.1f} MiB)")
+                            invoke(self.builder, "download_artifact", entry["request_id"], path,
+                                   artifact["sha256"], artifact["size"])
                         tick()
                         digest, size = _hash_private(path, plan.request["limits"]["artifact_bytes"]
                                                      + MAX_DESCRIPTOR_BYTES + 1024, tick)
@@ -531,10 +544,15 @@ class BuildDeliveryController:
                             raise ValueError("Downloaded artifact identity differs")
                         save(entry, "verifying")
                         report(f"{label} · Verifying and unpacking artifact")
-                        descriptor = unpack_artifact(
-                            path, plan.request, os.path.join(self.workspace, "verified-" + entry["request_id"]),
-                            expected_sha256=artifact["sha256"],
-                        )
+                        verified = os.path.join(self.workspace, "verified-" + entry["request_id"])
+                        fresh_directory = (tempfile.TemporaryDirectory(prefix=".verify-retry-", dir=self.workspace)
+                                           if resuming_artifact and os.path.lexists(verified) else nullcontext())
+                        with fresh_directory as temporary:
+                            # A previous unpack may have published before returning. Preserve it as
+                            # evidence and verify the original bundle into a fresh tree.
+                            destination = os.path.join(temporary, "verified") if temporary else verified
+                            descriptor = unpack_artifact(path, plan.request, destination,
+                                                         expected_sha256=artifact["sha256"])
                         descriptor_digest = hashlib.sha256(
                             encode_document(descriptor, maximum=MAX_DESCRIPTOR_BYTES),
                         ).hexdigest()
@@ -590,8 +608,8 @@ class BuildDeliveryController:
                     )) else None
                     statuses = {entry["status"] for entry in context["applications"]}
                     build_retryable = "building" in statuses and statuses <= {"reserved", "staged", "building"}
-                    staging_retryable = (statuses <= {"reserved", "staged", "staging"}
-                                         and not statuses.isdisjoint({"staged", "staging"}))
+                    staging_retryable = (statuses <= _ARTIFACT_RETRY_PHASES | {"reserved", "staged"}
+                                         and not statuses.isdisjoint(_ARTIFACT_RETRY_PHASES | {"staged"}))
                     raise DeliveryRecoveryRequired(self.journal_path, build_failure=build_failure,
                                                    build_retryable=build_retryable,
                                                    staging_retryable=staging_retryable) from cause

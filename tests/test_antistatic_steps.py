@@ -612,7 +612,9 @@ class TestAntistaticReleaseDownloads(unittest.TestCase):
                     self.assertIn("--proto-redir", argv)
                     self.assertEqual(argv[-1], releases[0]["assets"][0]["browser_download_url"])
                     staged = Path(argv[argv.index("-o") + 1])
-                    self.assertEqual((staged.parent.parent, staged.name), (Path(root), asset))
+                    self.assertEqual(staged.parent.parent, binary.parent)
+                    self.assertTrue(staged.parent.name.startswith(".basaltwater-release-"))
+                    self.assertNotEqual(staged, binary)
                     staged.write_bytes(content)
                     return SimpleNamespace(returncode=0)
                 with (patch.object(antistatic_steps, binary_constant, str(binary)),
