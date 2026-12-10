@@ -182,17 +182,6 @@ See [CachyOS setup](../workstations/cachyos-install-options.md#antigravity-setup
 [native Windows tool selection](../workstations/windows-tool-selection.md)
 for the corresponding standalone setup and version checks.
 
-## Claude Code and Antigravity on macOS
-
-Use [Anthropic's macOS installer or Homebrew instructions](https://code.claude.com/docs/en/setup)
-for Claude Code and [Google's macOS CLI installer](https://antigravity.google/download/#antigravity-cli)
-for Antigravity. Run `claude --version` and `agy --version` from a fresh
-terminal, then `claude auth login` or `agy` to sign in as your macOS account.
-For T3-only use, follow [T3 provider setup](t3-providers.md#provider-sign-in).
-If a Finder-launched T3 cannot see a standalone CLI, use the path from
-`command -v claude` or `command -v agy` in the provider's binary setting.
-Basaltwater provides macOS setup guidance for these upstream installation paths.
-
 ## Supported files
 
 | Tool | Target path |
@@ -337,7 +326,7 @@ replacing a credential.
 | --- | --- |
 | `gh` | A `hosts.yml` with an embedded token is portable. A keyring-only file is not; use authenticated `gh` on the source controller or a protected token file. |
 | Codex | `auth.json` is file-backed, but ChatGPT OAuth state is renewable per machine. Do not use copies concurrently. Prefer independent login or a dedicated automation credential. |
-| Claude Code | Sign in natively on each target for Claude.ai subscriptions. The file importer remains available for files authorized for transfer under the applicable terms. macOS may store sessions in Keychain. [Anthropic credential rules](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) |
+| Claude Code | Sign in natively on each target for Claude.ai subscriptions. The file importer remains available for files authorized for transfer under the applicable terms. [Anthropic credential rules](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) |
 | OpenCode | The JSON file can be copied, but use separate provider identities when independent revocation and audit are required. |
 
 Sharing a static token means every VM has the token's full scope, provider

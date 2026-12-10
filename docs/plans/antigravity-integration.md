@@ -9,8 +9,7 @@ Enterprise and separately billed API access have their own paths.
 [Google's migration announcement](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/) · [Antigravity plans](https://antigravity.google/docs/plans)
 
 Basaltwater supports opt-in [standalone CLI setup and version checks](../agents/agent-authentication.md#antigravity-cli)
-on Debian agent profiles, CachyOS, Ubuntu WSL, and native Windows. macOS
-uses [vendor installation guidance](../agents/agent-authentication.md#claude-code-and-antigravity-on-macos).
+on Debian agent profiles, CachyOS, Ubuntu WSL, and native Windows.
 Use [T3 setup and sign-in](../agents/t3-providers.md#provider-sign-in) for
 Antigravity in T3 threads.
 
@@ -56,7 +55,7 @@ model and quota controls for each session. [CLI command reference](https://antig
   CachyOS KDE, Ubuntu WSL2, and native Windows 11 x64. Verify fish and the KDE
   desktop or user service on CachyOS. Verify the distro user and T3 backend
   after a WSL restart. Verify a fresh PowerShell and T3 desktop session on
-  native Windows. Check macOS terminal and T3 discovery on Apple Silicon.
+  native Windows.
 - In an attended disposable single-user Debian VM, install as the target user,
   sign in over SSH with an eligible account, run a Gemini turn in a synthetic
   repository, and confirm the chosen plan and quota in the native UI. Check
