@@ -48,7 +48,7 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command.add_argument("--github-asset", default="", help="ZIP or tar.gz filename with optional {tag} or {version}")
     command.add_argument("--github-depot-asset", action="append", metavar="DEPOT_ID=FILENAME",
                          help="GitHub ZIP or tar.gz filename for a Steam depot; repeat for each depot or pass an empty string to clear")
-    command.add_argument("--github-private", action="store_true", help="Use the VM account's GitHub CLI credentials")
+    command.add_argument("--github-private", action="store_true", help="Require the VM's GitHub login (public releases can otherwise use anonymous access)")
     command.add_argument("--github-prerelease", action="store_true", help="Track published GitHub prereleases")
     command.add_argument("--github-unwrap", action="store_true", help="Remove the single outer archive directory")
     command.add_argument("--github-storage", metavar="MOUNT",

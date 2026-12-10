@@ -18,6 +18,7 @@ import sys
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
+from common.service_tools.web_panel_credentials import render_credentials, render_github_login
 from common.service_tools.web_panel_features import PanelFeatures
 from common.service_tools.web_panel_publishing import render_build_jobs, render_publishing, render_publishing_account_status
 from common.service_tools import web_panel_publishing_import as importer
@@ -39,12 +40,24 @@ with TemporaryDirectory() as directory:
     state = SimpleNamespace(publishing=publisher, csrf_token="fixture",
         publishing_build_status=SimpleNamespace(readings=lambda: {}, request=lambda sources: None),
         credential_transport_available=lambda: True, navigation=lambda _: [],
-        features=lambda: PanelFeatures(tools=frozenset({"butler", "steamcmd"})))
+        features=lambda: PanelFeatures(tools=frozenset({"butler", "steamcmd", "git", "gh"})))
     providers = [{"provider": service, "installed": True,
                   "local_session": "present-unverified" if mode == "done" else "absent"}
                  for service in ("steamcmd", "butler")]
     with patch.object(publisher, "_tools", return_value=providers):
-        if mode == "import":
+        if mode.startswith("github-login-"):
+            phase = mode.removeprefix("github-login-")
+            state.manifest = {"username": "publisher", "host": "publisher.example.test"}
+            state.git_settings = SimpleNamespace(
+                github_login=SimpleNamespace(snapshot=lambda: (phase, "ABCD-1234" if phase == "authorize" else "")),
+                github_snapshot=lambda: {"github_user": "fixture-user"},
+                snapshot=lambda: {"available": True, "name": "", "email": "", "git_error": "",
+                                  "github_error": "", "github_present": False})
+            if phase in {"idle", "waiting"}:
+                print(render_credentials(state, _PAGE_STYLE, {}, github_sign_in=True))
+            else:
+                print(render_github_login(state))
+        elif mode == "import":
             posted = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
             posted.pop("csrf", None)
             publisher.save_project("snake", "", "butler", "owner/snake:linux", github_repository="owner/snake")
@@ -678,6 +691,13 @@ test('publishing project import supports keyboard entry and review on a narrow s
     });
   }
   await page.setViewportSize({width: 390, height: 900});
+  let repoRequests = 0;
+  await page.route(origin + '/publishing/github-repositories', route => {
+    repoRequests++;
+    return repoRequests === 1 ? route.fulfill({status: 422, json: {error: 'Fixture lookup failed'}}) :
+      route.fulfill({json: {repositories: [{name: 'owner/another-game', private: false},
+                                           {name: 'owner/snake', private: true}]}});
+  });
   await page.goto(origin + '/publishing/import');
   const catalog = page.getByRole('button', {name: 'Find my itch.io projects'});
   await catalog.focus();
@@ -687,7 +707,15 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await expect(page.getByRole('heading', {name: 'Configure A Simple Snake Game'})).toBeVisible();
   await expect(page.getByText('Current · 1.0 · #21 · completed')).toBeVisible();
   await page.getByLabel('Existing itch.io channel').selectOption('web');
-  await page.getByLabel('GitHub repository', {exact: false}).fill('https://github.com/owner/snake');
+  await page.getByText('Browse GitHub repositories', {exact: true}).click();
+  await expect(page.getByText('Could not list repositories.', {exact: false})).toBeVisible();
+  await page.getByRole('button', {name: 'Reload repositories'}).click();
+  await page.getByRole('searchbox', {name: 'Search repositories'}).fill('SNAKE');
+  await expect(page.getByRole('option', {name: 'owner/snake · Private'})).toBeVisible();
+  await expect(page.getByRole('option', {name: 'owner/another-game'})).toHaveCount(0);
+  await page.getByRole('button', {name: 'Use selected repository'}).click();
+  await expect(page.getByLabel('GitHub repository', {exact: false})).toHaveValue('owner/snake');
+  await expect(page.getByLabel('Existing itch.io channel')).toHaveValue('web');
   const advanced = page.getByText('Advanced destination settings', {exact: true});
   await expect(page.getByLabel('GitHub Actions workflow')).toBeHidden();
   await advanced.click();
@@ -714,6 +742,56 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await page.getByRole('button', {name: 'Review destination'}).click();
   await expect(page.getByRole('link', {name: 'Open the saved destination'})).toHaveAttribute('href', '/publishing#project-snake');
   await expect(page.getByRole('button', {name: 'Save destination'})).toHaveCount(0);
+});
+
+test('Steam destination uses the same GitHub repository picker', async ({page}) => {
+  await page.route(origin + '/publishing', async route => {
+    const response = await page.request.get(origin + '/');
+    await route.fulfill({headers: response.headers(), body: publishingFragment('release-picker-multi-start')});
+  });
+  await page.route(origin + '/publishing/github-repositories', route =>
+    route.fulfill({json: {repositories: [{name: 'owner/steam-game', private: false}]}}));
+  await page.goto(origin + '/publishing');
+  const destination = page.locator('#new-destination');
+  const advanced = destination.getByText('Set up a destination manually', {exact: true});
+  if (await advanced.locator('..').getAttribute('open') === null) await advanced.click();
+  const steam = destination.getByText(/Add Steam.* destination/);
+  await steam.click();
+  const form = steam.locator('..');
+  await form.getByText('Browse GitHub repositories', {exact: true}).click();
+  await form.getByRole('searchbox', {name: 'Search repositories'}).fill('steam');
+  await form.getByRole('button', {name: 'Use selected repository'}).click();
+  await expect(form.getByLabel('GitHub repository', {exact: false})).toHaveValue('owner/steam-game');
+});
+
+test('GitHub sign-in shows the device code and completes without a page refresh', async ({page}) => {
+  let phase = 'idle';
+  let posted;
+  await page.route(origin + '/credentials', async route => {
+    const response = await page.request.get(origin + '/');
+    await route.fulfill({headers: response.headers(), body: publishingFragment('github-login-' + phase)});
+  });
+  await page.route(origin + '/actions/credentials/github-login', async route => {
+    posted = new URLSearchParams(route.request().postData());
+    phase = 'waiting';
+    const response = await page.request.get(origin + '/');
+    await route.fulfill({headers: response.headers(), body: publishingFragment('github-login-waiting')});
+  });
+  await page.route(origin + '/credentials/github-status', route => {
+    if (phase === 'waiting') phase = 'authorize';
+    return route.fulfill({contentType: 'text/html', body: publishingFragment('github-login-' + phase)});
+  });
+  await page.goto(origin + '/credentials#github-token');
+  await page.getByRole('button', {name: 'Sign in to GitHub'}).click();
+  expect(posted.get('csrf')).toBe('fixture');
+  await expect(page.getByText('ABCD-1234', {exact: true})).toBeVisible();
+  const authorize = page.getByRole('link', {name: 'Open GitHub to authorize'});
+  await expect(authorize).toHaveAttribute('href', 'https://github.com/login/device');
+  await expect(authorize).toHaveAttribute('target', '_blank');
+  phase = 'complete';
+  await expect(page.getByText('GitHub sign-in complete.', {exact: false})).toBeVisible();
+  await expect(page.getByText('Saved account · fixture-user', {exact: true})).toBeVisible();
+  await expect(page.getByText('ABCD-1234', {exact: true})).toHaveCount(0);
 });
 
 test.describe('status agent review', () => {

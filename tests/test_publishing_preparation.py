@@ -45,7 +45,7 @@ class PreparationTests(unittest.TestCase):
         calls = []
 
         @contextmanager
-        def response(path, accept, token, *, download=False):
+        def response(path, accept, token, *, download=False, timeout=30):
             calls.append((path, accept, token))
             yield BytesIO(payload if download else json.dumps(release).encode())
 
@@ -101,13 +101,14 @@ class PreparationTests(unittest.TestCase):
         with zipfile.ZipFile(payload, "w") as archive:
             archive.writestr("index.html", "Packaged game")
         calls, response = self.mock_release(payload.getvalue())
-        with response, patch("lib.publishing_github._github_token") as credentials:
+        with response, patch("lib.publishing_github._github_token", return_value="vm-login-token") as credentials:
             request = queue_preparation(self.publisher, "remote", latest=True)
             self.assertEqual(queue_preparation(self.publisher, "remote", latest=True), request)
             work(self.publisher, queue="preparation")
-        credentials.assert_not_called()
+        credentials.assert_called_once_with(self.publisher.home)
         self.assertEqual([path for path, _, _ in calls], [
             "/repos/example/game/releases/latest", "/repos/example/game/releases/assets/42"])
+        self.assertTrue(all(token == "vm-login-token" for _, _, token in calls))
         status = self.publisher.status()
         artifact, = status["artifacts"]
         preparation, = status["preparations"]
@@ -116,6 +117,17 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(artifact["source"]["tag"], "v1.2.3")
         self.assertEqual(artifact["build_id"], "v1.2.3")
         self.assertEqual(status["runs"], [])
+
+    def test_github_access_without_saved_cli_login(self):
+        from lib.publishing_github import release_choices
+
+        calls, response = self.mock_release(b"fixture")
+        with response, patch("lib.publishing_github._github_token", side_effect=ReleaseImportError("Sign in to GitHub")):
+            self.assertEqual(release_choices(self.publisher.home, "example/game", private=False, prerelease=False),
+                             ("v1.2.3", ["game.zip"]))
+            with self.assertRaisesRegex(ReleaseImportError, "Sign in to GitHub"):
+                release_choices(self.publisher.home, "example/game", private=True, prerelease=False)
+        self.assertEqual([token for _, _, token in calls], [""])
 
     def test_latest_release_recovery_restores_the_exact_source_after_commit(self):
         self.setup_github(asset="game.zip")

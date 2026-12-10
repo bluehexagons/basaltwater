@@ -35,6 +35,15 @@ removal require both an HTTPS manifest URL and the HTTPS scheme supplied by
 the local Nginx proxy. Responses and redirects contain no submitted token,
 vendor output, or arbitrary exception details. No credential history is stored.
 
+GitHub CLI browser sign-in uses the CSRF-protected
+`/actions/credentials/github-login` and `/actions/credentials/github-cancel`
+actions, and `GET /credentials/github-status` for progress. Only the
+authenticated HTTPS proxy for the setup account can access these routes. The
+panel exposes the one-time device code while authorization is pending and
+GitHub CLI writes the account's saved login. The same proxy requirement applies
+to `GET /publishing/github-repositories`, which lists repository names and
+visibility using the saved GitHub CLI login.
+
 Editing requires the current UID to match the configured non-root account and
 its owned home. Paths must have no symlink components, must be regular bounded
 files (1 MiB maximum), and must not be writable by other users. Existing GitHub

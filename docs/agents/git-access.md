@@ -117,8 +117,9 @@ seeding; explicit `--git-name` and `--git-email` remain supported. If neither th
 controller nor GitHub supplies a complete identity, setup reports the missing
 configuration instead of inventing an author or failing an otherwise usable VM.
 
-The web panel's **Git & credentials** page edits the VM account's commit identity
-and saves, replaces, or removes its GitHub token. Token changes require HTTPS.
+The web panel's **Git & credentials** page edits the VM account's commit identity.
+On HTTPS panels it starts GitHub CLI browser sign-in or saves, replaces, and
+removes a manually managed GitHub token.
 Panel edits apply immediately; explicit controller overrides still apply on
 future setup reruns. See [web-panel account settings](../services/web-panel.md#git-and-credential-settings).
 

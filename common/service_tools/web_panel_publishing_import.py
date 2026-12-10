@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import subprocess
 
-from common.service_tools.web_panel_publishing import IMPORT_PATH, _STYLE, _checkbox, _disclose, _escape, _fieldset, _hidden, _input, _select
+from common.service_tools.web_panel_publishing import (
+    IMPORT_PATH, _STYLE, _checkbox, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input, _select,
+)
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import DestinationExists, target
 from lib.publishing_archive import archive_directory
@@ -109,9 +111,8 @@ def _configure(state, values: dict[str, str], *, channels: list | None = None, r
     if channels is not None:
         destination += _channels(channels)
     fields += _fieldset("Destination", destination)
-    github = (_input("github_repository", "GitHub repository", _safe_address(values.get("github_repository", "")), required=False,
-                     hint="Paste the repository URL or enter owner/repo.") +
-              _checkbox("github_private", "Use the VM’s GitHub login", checked=values.get("github_private") == "yes") +
+    github = (_github_repository_field(_safe_address(values.get("github_repository", "")), browse="gh" in state.features().tools) +
+              (_hidden("github_private", "yes") if values.get("github_private") == "yes" else "") +
               _button("Find release archives", "github") +
               (_release_picker(*release, values.get("github_asset", "")) if release else "") +
               _input("github_asset", "Release asset filename", values.get("github_asset", ""), required=False,
@@ -159,8 +160,6 @@ def _review(state, values: dict[str, str], suggested_id: str) -> str:
             rows.append(("GitHub Actions workflow", values["github_workflow"]))
         rows.append(("Release asset", values.get("github_asset") or "Choose an archive when importing a specific tag"))
         rows.append(("Archive storage", values.get("github_storage") or "Local publishing storage"))
-        if values.get("github_private"):
-            rows.append(("GitHub access", "VM’s saved GitHub login"))
         if values.get("github_unwrap"):
             rows.append(("Unpacking", "Remove the outer archive folder"))
     if values.get("hidden"):

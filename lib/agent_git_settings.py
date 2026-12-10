@@ -1,4 +1,4 @@
-"""Manage public Git identity and private GitHub tokens for one local account."""
+"""Manage Git identity and GitHub authentication for one local account."""
 
 from __future__ import annotations
 
@@ -15,12 +15,13 @@ import subprocess
 import tempfile
 import threading
 
+from lib.agent_github import ACTIVE_LOGIN, GitHubLogin, repositories
 from lib.atomic_io import write_text_atomic
 from lib.validation import (
     validate_filesystem_path, validate_git_author_email, validate_git_author_name,
     validate_github_token,
 )
-from lib.validators import validate_username
+from lib.validators import validate_github_login, validate_username
 
 
 _MAX_BYTES = 1024 * 1024
@@ -58,6 +59,7 @@ class AgentGitSettings:
         self.git_file = self.home / ".gitconfig"
         self.github_file = self.home / ".config/gh/hosts.yml"
         self._lock = threading.RLock()
+        self.github_login = GitHubLogin(self.home)
 
     def available(self) -> bool:
         try:
@@ -160,7 +162,8 @@ class AgentGitSettings:
 
     def snapshot(self) -> dict[str, object]:
         """Read local public settings; never contact a provider or return tokens."""
-        result: dict[str, object] = {"available": self.available(), "name": "", "email": "", "git_error": "", "github_error": "", "github_present": False}
+        result: dict[str, object] = {"available": self.available(), "name": "", "email": "", "git_error": "", "github_error": "",
+                                    "github_present": False, "github_user": ""}
         if not result["available"]:
             return result
         with self._lock:
@@ -177,15 +180,25 @@ class AgentGitSettings:
                             raise RuntimeError("Git configuration could not be read")
             except (OSError, RuntimeError, ValueError):
                 result["git_error"] = "Git identity could not be read. Check the account's Git config and permissions."
-            try:
-                lines, start, end = _github_range(self._read(self.github_file, private=True))
-                if start is not None:
-                    result["github_present"] = any(
-                        line.strip().startswith("oauth_token:") and line.partition(":")[2].strip() not in {"", "null", "~", "''", '\"\"'}
-                        for line in lines[start:end]
-                    )
-            except (OSError, RuntimeError, ValueError):
-                result["github_error"] = "GitHub credential storage could not be read. Check ownership, mode 0600, and symlinks."
+            result.update(self.github_snapshot())
+        return result
+
+    def github_snapshot(self) -> dict[str, object]:
+        result: dict[str, object] = {"github_error": "", "github_present": False, "github_user": ""}
+        try:
+            lines, start, end = _github_range(self._read(self.github_file, private=True))
+            if start is not None:
+                for line in lines[start:end]:
+                    match = re.fullmatch(r" {2,4}user: +([A-Za-z0-9-]+)\s*", line)
+                    if match and validate_github_login(match[1]):
+                        result["github_user"] = match[1]
+                        break
+                result["github_present"] = any(
+                    line.strip().startswith("oauth_token:") and line.partition(":")[2].strip() not in {"", "null", "~", "''", '\"\"'}
+                    for line in lines[start:end]
+                )
+        except (OSError, RuntimeError, ValueError):
+            result["github_error"] = "GitHub credential storage could not be read. Check ownership, mode 0600, and symlinks."
         return result
 
     def set_identity(self, name: str, email: str) -> None:
@@ -193,12 +206,31 @@ class AgentGitSettings:
         with self._lock:
             self._edit_git(edits)
 
+    def _check_github_config(self) -> None:
+        _github_range(self._read(self.github_file, private=True))
+        self._path(self.github_file.with_name("config.yml"))
+
+    def start_github_login(self) -> None:
+        with self._lock:
+            self._check_github_config()
+            self.github_login.start()
+
+    def github_repositories(self) -> list[dict[str, str | bool]]:
+        self._check_github_config()
+        return repositories(self.home)
+
+    def _check_github_login_idle(self) -> None:
+        state, _ = self.github_login.snapshot()
+        if state in ACTIVE_LOGIN:
+            raise RuntimeError("Finish or cancel GitHub sign-in before editing the token")
+
     def set_github_token(self, token: str) -> None:
         token = validate_github_token(token)
         gh = shutil.which("gh", path=os.pathsep.join((str(self.home / ".local/bin"), "/usr/local/bin", "/usr/bin", "/bin")))
         if not gh:
             raise RuntimeError("Install GitHub CLI before saving a GitHub token")
         with self._lock:
+            self._check_github_login_idle()
             self._path(self.github_file, create_parent=True)
             with self._file_lock(self.github_file):
                 original = self._read(self.github_file, private=True)
@@ -215,9 +247,11 @@ class AgentGitSettings:
                 if self._read(self.github_file, private=True) != original:
                     raise RuntimeError("GitHub configuration changed during the update; reload and try again")
                 write_text_atomic(str(self.github_file), merged, mode=0o600)
+                self.github_login.reset()
 
     def remove_github_token(self) -> None:
         with self._lock:
+            self._check_github_login_idle()
             self._path(self.github_file, create_parent=True)
             with self._file_lock(self.github_file):
                 original = self._read(self.github_file, private=True)
@@ -227,3 +261,4 @@ class AgentGitSettings:
                     if self._read(self.github_file, private=True) != original:
                         raise RuntimeError("GitHub configuration changed during the update; reload and try again")
                     write_text_atomic(str(self.github_file), "".join(lines[:start] + lines[end:]), mode=0o600)
+                self.github_login.reset()

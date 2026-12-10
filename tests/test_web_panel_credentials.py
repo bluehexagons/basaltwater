@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from email.message import Message
 from io import BytesIO
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -215,19 +217,23 @@ class AccountAvailabilityTests(unittest.TestCase):
 class CredentialViewTests(unittest.TestCase):
     def setUp(self):
         self.state = panel.WebPanelState({"host": "vm.example.test", "username": "operator", "system_type": "server_dev", "features": {}, "services": [], "access": [], "panel_url": "https://vm.example.test/"}, agent_home="/home/operator")
-        self.enterContext(patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"git", "gh", "codex"}))))
+        self.enterContext(patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"git", "gh", "codex", "butler"}))))
         self.snapshot = {"available": True, "name": "Fixture <Name>", "email": "fixture@example.test", "git_error": "", "github_error": "", "github_present": True}
         self.patch = patch.object(self.state.git_settings, "snapshot", return_value=self.snapshot)
         self.patch.start()
         self.addCleanup(self.patch.stop)
 
-    def handler(self, path, values=None, *, proto="https"):
+    def handler(self, path, values=None, *, proto="https", trusted=True):
         handler = object.__new__(panel.WebPanelHandler)
         handler.state = self.state
         handler.path = path
         body = urllib.parse.urlencode(values or {}, doseq=True).encode()
         handler.rfile = BytesIO(body)
-        handler.headers = {"Content-Length": str(len(body)), "X-Forwarded-Proto": proto}
+        handler.headers = Message()
+        handler.headers["Content-Length"] = str(len(body))
+        handler.headers["X-Forwarded-Proto"] = proto
+        handler.headers["X-Basaltwater-User"] = "operator"
+        handler._trusted_panel_proxy = Mock(return_value=trusted)
         handler._send = Mock()
         handler.send_response = Mock()
         handler.send_header = Mock()
@@ -251,6 +257,54 @@ class CredentialViewTests(unittest.TestCase):
         identity.assert_not_called()
         github.assert_not_called()
         self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.OK)
+
+    def test_sign_in_requires_https_proxy_and_csrf(self):
+        action = view.GITHUB_LOGIN_ACTION
+        valid = {"csrf": self.state.csrf_token}
+        with patch.object(self.state.git_settings, "start_github_login") as start:
+            for values, proto, trusted, status in (
+                ({"csrf": "wrong"}, "https", True, 403),
+                (valid, "http", True, 403),
+                (valid, "https", False, 403),
+                ({**valid, "account": "injected"}, "https", True, 400),
+            ):
+                handler = self.handler(action, values, proto=proto, trusted=trusted)
+                handler.do_POST()
+                self.assertEqual(handler._send.call_args.args[0], status)
+            start.assert_not_called()
+            handler = self.handler(action, valid)
+            handler.do_POST()
+            start.assert_called_once_with()
+            self.assertEqual(handler._send.call_args.kwargs["headers"], {"Location": "/credentials#github-token"})
+
+    def test_device_code_is_visible_only_with_the_trusted_https_proxy(self):
+        with patch.object(self.state.git_settings, "available", return_value=True), \
+             patch.object(self.state.git_settings.github_login, "snapshot", return_value=("authorize", "ABCD-1234")):
+            for path in ("/credentials", view.GITHUB_LOGIN_STATUS):
+                handler = self.handler(path)
+                handler.do_GET()
+                page = handler._send.call_args.args[1]
+                self.assertIn("ABCD-1234", page)
+                self.assertIn("https://github.com/login/device", page)
+                handler = self.handler(path, trusted=False)
+                handler.do_GET()
+                self.assertNotIn("ABCD-1234", handler._send.call_args.args[1])
+
+    def test_repository_list_returns_only_to_https_operator(self):
+        rows = [{"name": "owner/private-game", "private": True}]
+        with patch.object(self.state.git_settings, "github_repositories", return_value=rows) as repositories:
+            handler = self.handler(view.GITHUB_REPOSITORIES, trusted=False)
+            handler.do_GET()
+            self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+            handler = self.handler(view.GITHUB_REPOSITORIES + "?account=other")
+            handler.do_GET()
+            self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.BAD_REQUEST)
+            repositories.assert_not_called()
+            handler = self.handler(view.GITHUB_REPOSITORIES)
+            handler.do_GET()
+            status, body, content_type = handler._send.call_args.args
+            self.assertEqual((status, json.loads(body), content_type),
+                             (panel.HTTPStatus.OK, {"repositories": rows}, "application/json"))
 
     def test_identity_and_token_posts_redirect_without_secret(self):
         for action, values, method, result in (

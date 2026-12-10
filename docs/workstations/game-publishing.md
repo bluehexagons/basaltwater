@@ -45,12 +45,13 @@ basaltw setup server_lite 192.168.20.43/24 publisher \
   --storage root local-lvm 32G --disk-ssd root \
   --swap-file burst /swapfile 2G \
   --access-source 192.168.20.10/32 192.168.20.12/32 \
+  --gh \
   --publishing-tool butler --publishing-tool steamcmd \
   --web-panel --ssl --web-panel-password
 ```
 
-Use the SSD alone for small builds. Add `--gh` for private repositories and
-set up GitHub access as described in [Import a GitHub release](#import-a-github-release).
+Use the SSD alone for small builds. With `--gh`, sign in and browse repositories
+from the panel as described in [Import a GitHub release](#import-a-github-release).
 Keep the publishing ledger, provider logins, swap, and temporary upload files
 on the SSD. For more archive capacity, choose one of these options.
 
@@ -259,10 +260,10 @@ basaltw setup server_lite 192.168.20.45/24 publisher \
   --web-panel --ssl --web-panel-password
 ```
 
-For public GitHub releases, configure the repository and ZIP name in the
-panel after setup. For private releases, add `--gh` and save the publisher's
-GitHub token in **Git & credentials**, or [seed it during setup](game-publishing-operations.md#import-a-github-release).
-Release imports use GitHub directly and work without a checkout on this VM.
+For GitHub releases, add `--gh` and select **Sign in to GitHub** under
+**Git & credentials**. Publishing automatically uses that VM login. Public
+releases also work without signing in. Release imports use GitHub directly
+and work without a checkout on this VM.
 
 #### 3. Build VM
 
@@ -375,9 +376,12 @@ versioned ZIPs on the share for later approval and retries. See the
 
 ### Import a GitHub release
 
-1. Under **Projects**, add a destination for each itch.io channel or Steam app
-   you want to publish. In **Add from itch.io**, paste the GitHub repository URL
-   and select **Find release archives** to pick the filename from a published release.
+1. In **Git & credentials**, choose **Sign in to GitHub** if the VM needs a
+   login. Under **Projects**, add a destination for each itch.io channel or
+   Steam app you want to publish. Choose **Browse GitHub repositories**, search
+   by owner or name, and select the repository. You can also paste a GitHub URL.
+   In **Add from itch.io**, select **Find release archives** to pick the filename
+   from a published release.
    For A Simple Snake Game, use the `web` channel, the GitHub repository
    `bluehexagons/snake2d`, and the `snake-web.zip` release archive. You can
    enter the planned filename if the first release is still being built. For
@@ -404,9 +408,8 @@ versioned ZIPs on the share for later approval and retries. See the
    upload. For the first itch.io web upload, configure the uploaded file as
    playable in the browser in the itch.io project editor.
 
-For private repositories, install `--gh`, save GitHub access under **Git &
-credentials** or during setup, and enable **Use the VM’s GitHub login for this
-repository**. A fine-grained token needs Actions read access to show runs in the
+The publisher uses the VM's GitHub CLI login whenever one is available.
+A fine-grained token needs Actions read access to show runs in the
 panel and Contents read access for release imports. **Prepared builds** links
 to the release tag's commit and a matching Actions run when available.
 Destinations can also require signed artifact attestations before preparation.

@@ -108,9 +108,17 @@ on setup or patch to save an explicit per-VM override on the controller, or
 overrides are reapplied on reruns, so update them too after changing a VM's
 identity in the panel.
 
-On an HTTPS panel, paste a classic or fine-grained GitHub token into **New GitHub
-access token**, then select **Save or replace token**. The panel privately replaces
-this account's `github.com` entry and configures the GitHub CLI credential helper
+With GitHub CLI installed (`--gh`), open the HTTPS panel and select **Sign in to
+GitHub**. Open GitHub from the panel, enter the one-time code, and authorize
+GitHub CLI. The panel updates when the VM saves the login. Publishing uses this
+account for release imports and for **Browse GitHub repositories**. The
+browser sign-in saves a GitHub CLI session. To configure the Git HTTPS credential
+helper for that session as well, run `gh auth setup-git --hostname github.com` on
+the VM. See [GitHub CLI sign-in](https://cli.github.com/manual/gh_auth_login).
+
+To use a scoped token, expand **Advanced GitHub credential settings**, enter it
+in **New GitHub access token**, and select **Save or replace token**. The panel
+privately replaces this account's `github.com` entry and configures the GitHub CLI credential helper
 for Git HTTPS access. Other GitHub host entries remain intact. Tokens are never
 prefilled or shown in responses; failed submissions require re-entry. Select the
 repositories and provider-side permissions the VM needs; saving a token confirms
@@ -119,8 +127,9 @@ storage, not provider acceptance. Test the intended repository separately.
 **Remove stored GitHub access** removes the `github.com` file entry after its
 checkbox is selected. It does not revoke the provider token or remove separate
 keyring/environment credentials. Revoke the token at GitHub when appropriate.
-HTTP panels keep token controls disabled; use an HTTPS setup or the existing
-SSH credential-import command. Git identity editing remains available.
+HTTP panels keep GitHub sign-in and token changes unavailable. Use an HTTPS
+setup or the existing SSH credential-import command. Git identity editing
+remains available.
 
 The page edits only the non-root setup account running the panel, with owned
 files and safe paths. Root-profile panels show controller guidance because

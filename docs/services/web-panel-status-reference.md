@@ -14,7 +14,7 @@ setup flags alone do not expose a missing runtime.
 
 Codex exposes prompt forms, tools, and contextual review links. Other installed
 agent runtimes expose diagnostics and inboxes. Git exposes account settings;
-GitHub token controls require GitHub CLI too. Butler/SteamCMD expose publishing,
+GitHub sign-in and repository discovery require GitHub CLI. Butler/SteamCMD expose publishing,
 the installed maintenance service and policy expose supervision, and a valid
 configured approval URL exposes administration. GET and POST routes for absent
 optional features return HTTP 404 before reading or changing their state.

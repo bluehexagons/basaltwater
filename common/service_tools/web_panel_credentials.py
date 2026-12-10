@@ -8,7 +8,13 @@ import urllib.parse
 
 from common.service_tools.web_panel_diagnostics import _redact_log_message
 from common.service_tools.web_panel_templates import render_document, render_heading
+from lib.agent_github import ACTIVE_LOGIN
 
+
+GITHUB_LOGIN_ACTION = "/actions/credentials/github-login"
+GITHUB_CANCEL_ACTION = "/actions/credentials/github-cancel"
+GITHUB_LOGIN_STATUS = "/credentials/github-status"
+GITHUB_REPOSITORIES = "/publishing/github-repositories"
 
 _STYLE = """
 .account-section { padding:16px 18px; border:1px solid var(--line); border-left:3px solid var(--sea);
@@ -46,7 +52,45 @@ def parse_credentials_query(raw: str) -> dict[str, str]:
     return {"saved": query["saved"][0]}
 
 
-def render_credentials(state, page_style: str, query: dict[str, str], *, error: str = "") -> str:
+def _github_account_label(snapshot: dict) -> str:
+    if user := snapshot.get("github_user"):
+        return "Saved account · " + str(user)
+    return "Saved token" if snapshot["github_present"] else "No saved GitHub login"
+
+
+def render_github_login(state) -> str:
+    phase, code = state.git_settings.github_login.snapshot()
+    active = phase in ACTIVE_LOGIN
+    csrf = f'<input type="hidden" name="csrf" value="{html.escape(state.csrf_token, quote=True)}">'
+    messages = {
+        "waiting": "Requesting a one-time code from GitHub…",
+        "authorize": "Enter this one-time code on GitHub to connect your account to this VM.",
+        "cancelling": "Cancelling GitHub sign-in…",
+        "cancelled": "GitHub sign-in cancelled.",
+        "complete": "GitHub sign-in complete. Publishing will use this account.",
+        "expired": "The GitHub sign-in timed out. Start again for a new code.",
+        "failed": "GitHub sign-in could not finish. Check the VM’s connection and try again.",
+    }
+    message = f'<p role="status">{messages[phase]}</p>' if phase in messages else ""
+    if phase == "authorize":
+        message += (f'<p>One-time code <strong><code data-github-device-code>{html.escape(code)}</code></strong></p>'
+                    '<p><a href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">Open GitHub to authorize</a> '
+                    '<button class="account-secondary" type="button" data-github-copy-code hidden>Copy code</button> '
+                    '<span data-github-copy-status role="status"></span></p>')
+    button = ""
+    if phase != "cancelling":
+        action = GITHUB_CANCEL_ACTION if active else GITHUB_LOGIN_ACTION
+        label = "Cancel sign-in" if active else "Sign in to GitHub"
+        button = (f'<form method="post" action="{action}">{csrf}'
+                  f'<div class="account-actions"><button type="submit">{label}</button></div></form>')
+    saved = ""
+    if phase == "complete":
+        label = html.escape(_github_account_label(state.git_settings.github_snapshot()), quote=True)
+        saved = f' data-github-saved-account="{label}"'
+    return f'<div data-github-login-state="{"running" if active else "ready"}"{saved}>{message}{button}</div>'
+
+
+def render_credentials(state, page_style: str, query: dict[str, str], *, error: str = "", github_sign_in: bool = False) -> str:
     features = state.features()
     agent_tools = features.tools & {"codex", "claude", "opencode"}
     snapshot = state.git_settings.snapshot()
@@ -69,7 +113,7 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
         email = escape(_redact_log_message(str(snapshot["email"])), quote=True)
         git_error = f'<p role="status">{escape(str(snapshot["git_error"]))}</p>' if snapshot["git_error"] else ""
         github_error = f'<p role="status">{escape(str(snapshot["github_error"]))}</p>' if snapshot["github_error"] else ""
-        github_status = "Stored token present" if snapshot["github_present"] else "No stored token found"
+        github_status = escape(_github_account_label(snapshot))
         identity_status = "Ready to commit" if snapshot["name"] and snapshot["email"] and not snapshot["git_error"] else "Commit identity needs attention"
         disabled = ' disabled aria-describedby="github-transport-help"' if not state.credential_transport_available() else ""
         transport_help = (
@@ -78,7 +122,7 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
         )
         content += '<nav class="catalog-nav" aria-label="Account settings"><a href="#git-identity">Commit identity</a>'
         if "gh" in features.tools:
-            content += '<a href="#github-token">GitHub token</a>'
+            content += '<a href="#github-token">GitHub access</a>'
         if agent_tools:
             content += '<a href="#provider-sign-in">Agent sign-in</a>'
         content += '</nav>'
@@ -96,9 +140,19 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
 <p>Explicit controller overrides are saved per VM and reapplied on setup reruns. Panel edits affect this VM immediately; update an explicit controller override too if you want the edit retained on future reruns.</p></details></section>'''
         if "gh" in features.tools:
             readiness = '<a href="/agents">Agent readiness</a> provides additional diagnostics.' if features.agents else ""
+            login_controls = '<p>Open this panel over authenticated HTTPS to sign in from your browser.</p>'
+            if github_sign_in:
+                login_controls = render_github_login(state)
+                if 'data-github-login-state="running"' in login_controls:
+                    login_controls = (f'<div data-github-login="{GITHUB_LOGIN_STATUS}">{login_controls}'
+                                      '<p data-github-login-error role="status"></p>'
+                                      '<noscript><p><a href="/credentials#github-token">Refresh sign-in status</a></p></noscript></div>')
             content += f'''<section class="account-section" id="github-token" aria-labelledby="github-token-heading">
 {render_heading("GitHub access", "access", heading_id="github-token-heading")}
-<p><strong>{github_status}</strong> · github.com · provider acceptance and repository permissions have not been checked.</p>{github_error}
+<p><strong data-github-account-label>{github_status}</strong> · github.com · provider acceptance and repository permissions have not been checked.</p>{github_error}
+<p>Publishing uses this VM’s saved GitHub CLI login when available.</p>
+{login_controls}
+<details><summary>Advanced GitHub credential settings</summary>
 <p>Use a fine-grained token limited to the repositories this VM needs. Contents read permits cloning; Contents write permits pushing. Other GitHub operations may need more permissions.</p>
 <form class="account-form" method="post" action="/actions/credentials/github" autocomplete="off">{csrf}
 <label class="account-wide">New GitHub access token<input name="token" type="password" maxlength="8192" autocomplete="new-password" spellcheck="false" required{disabled}></label>
@@ -108,7 +162,7 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
 <form method="post" action="/actions/credentials/github-remove">{csrf}
 <label><input name="confirmation" type="checkbox" value="remove" required> Remove the stored github.com entry</label>
 <div class="account-actions"><button class="account-secondary" type="submit"{disabled}>Remove stored entry</button></div></form></details>
-<p>Inspect authenticated access from the VM with <code>gh auth status --hostname github.com</code>, then test the intended repository. {readiness}</p></section>'''
+<p>Inspect authenticated access from the VM with <code>gh auth status --hostname github.com</code>, then test the intended repository. {readiness}</p></details></section>'''
     login = shlex.join(["basaltw", "agent", "auth", "login", state.manifest["host"], state.manifest["username"]])
     if agent_tools:
         codex_login = f'<p>Codex subscription sessions belong to each VM. From the controller, start a device login and authorize its code in your browser:</p><pre><code>{escape(login)}</code></pre>' if "codex" in agent_tools else ""

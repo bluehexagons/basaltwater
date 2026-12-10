@@ -253,7 +253,7 @@ SCRIPT = r'''(() => {
         });
         if ([401, 403, 404].includes(response.status)) {
           stopped = true;
-          error.textContent = 'Live updates are unavailable. Reopen Publishing to resume.';
+          error.textContent = 'Live updates are unavailable. Reload this page to resume.';
           return;
         }
         if (!response.ok || !(response.headers.get('Content-Type') || '').startsWith('text/html')) {
@@ -395,6 +395,105 @@ SCRIPT = r'''(() => {
   if (publishingAccounts) watchPublishing(publishingAccounts.dataset.publishingAccounts, 2000,
     () => publishingAccounts.querySelector('[data-state="running"]'),
     fragment => applyAccountCards(publishingAccounts, fragment), document.querySelector('[data-publishing-update-error]'));
+  const githubLogin = document.querySelector('[data-github-login]');
+  if (githubLogin) {
+    function enableCodeCopy(element) {
+      const button = element.querySelector('[data-github-copy-code]');
+      if (!button || !navigator.clipboard?.writeText) return;
+      button.hidden = false;
+      button.addEventListener('click', async () => {
+        const code = element.querySelector('[data-github-device-code]');
+        const status = element.querySelector('[data-github-copy-status]');
+        try {
+          await navigator.clipboard.writeText(code.textContent);
+          status.textContent = 'Code copied.';
+        } catch {
+          status.textContent = 'Select the code to copy it.';
+        }
+      });
+    }
+    enableCodeCopy(githubLogin);
+    watchPublishing(githubLogin.dataset.githubLogin, 2000,
+      () => githubLogin.querySelector('[data-github-login-state="running"]'),
+      fragment => {
+        const next = fragment.querySelector('[data-github-login-state]');
+        const current = githubLogin.querySelector('[data-github-login-state]');
+        if (!next) throw Error('Sign-in status is unavailable');
+        enableCodeCopy(next);
+        if (current.dataset.githubLoginState === next.dataset.githubLoginState &&
+            current.firstElementChild?.textContent === next.firstElementChild?.textContent) return;
+        const focused = current.contains(document.activeElement);
+        current.replaceWith(next);
+        if (focused) next.querySelector('a, button')?.focus({preventScroll: true});
+        const label = next.dataset.githubSavedAccount;
+        if (label) document.querySelector('[data-github-account-label]').textContent = label;
+      }, githubLogin.querySelector('[data-github-login-error]'));
+  }
+
+  let repositoryRequest;
+  function githubRepositories(url) {
+    repositoryRequest ||= fetch(url, {credentials: 'same-origin', cache: 'no-store', redirect: 'error'})
+      .then(async response => {
+        if (!(response.headers.get('Content-Type') || '').startsWith('application/json')) throw Error();
+        const body = await response.json();
+        if (!response.ok || !Array.isArray(body.repositories)) throw Error();
+        return body.repositories;
+      }).catch(error => {
+        repositoryRequest = undefined;
+        throw error;
+      });
+    return repositoryRequest;
+  }
+  for (const picker of document.querySelectorAll('[data-github-repository-picker]')) {
+    const field = picker.parentElement.querySelector('[name="github_repository"]');
+    const search = picker.querySelector('[data-github-search]');
+    const results = picker.querySelector('[data-github-results]');
+    const status = picker.querySelector('[data-github-results-status]');
+    const use = picker.querySelector('[data-github-use]');
+    const retry = picker.querySelector('[data-github-retry]');
+    let repos, loading = false;
+    function renderRepos() {
+      const selected = results.value;
+      const query = search.value.trim().toLowerCase();
+      const matches = repos.filter(repo => repo.name.toLowerCase().includes(query));
+      results.replaceChildren(...matches.slice(0, 50).map(repo =>
+        new Option(repo.name + (repo.private ? ' · Private' : ''), repo.name)));
+      if (matches.slice(0, 50).some(repo => repo.name === selected)) results.value = selected;
+      if (!results.value && matches.length) results.selectedIndex = 0;
+      results.disabled = use.disabled = !matches.length;
+      status.textContent = matches.length > 50 ? `Showing the first 50 of ${matches.length} matches. Refine your search to see others.`
+        : matches.length ? `${matches.length} ${matches.length === 1 ? 'repository' : 'repositories'} found.`
+        : query ? 'No repositories match that search.' : 'This account has no repositories available.';
+    }
+    async function loadRepos() {
+      if (loading) return;
+      loading = true;
+      search.disabled = results.disabled = use.disabled = retry.disabled = true;
+      status.textContent = 'Loading repositories from the VM’s GitHub account…';
+      try {
+        repos = await githubRepositories(picker.dataset.githubRepositoryPicker);
+        search.disabled = false;
+        renderRepos();
+      } catch (_) {
+        status.textContent = 'Could not list repositories. Check GitHub sign-in on this VM, then try again.';
+      } finally {
+        loading = false;
+        retry.disabled = false;
+        retry.hidden = false;
+      }
+    }
+    picker.addEventListener('toggle', () => { if (picker.open && !repos) loadRepos(); });
+    retry.addEventListener('click', () => { repositoryRequest = undefined; loadRepos(); });
+    search.addEventListener('input', renderRepos);
+    search.addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
+    use.addEventListener('click', () => {
+      if (!results.value) return;
+      field.value = results.value;
+      picker.open = false;
+      field.focus();
+    });
+    picker.hidden = false;
+  }
   const publishingWorkflow = document.querySelector('[data-publishing-workflow]');
   function revealLinkedPublishingTarget() {
     const target = document.getElementById(location.hash.slice(1));

@@ -9,6 +9,7 @@ from pathlib import Path
 import time
 from urllib.parse import quote, urlencode
 
+from common.service_tools.web_panel_credentials import GITHUB_REPOSITORIES
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import editor_link, project_revision, steam_depots
 from lib.publishing_build_reports import ACTIVE, STALE_AFTER
@@ -67,6 +68,25 @@ def _input(name: str, label: str, value: str = "", *, kind: str = "text", requir
     help_text = '<small>' + _escape(hint) + '</small>' if hint else ""
     secret = ' autocomplete="off" spellcheck="false"' if kind == "password" else ""
     return f'<label><span>{_escape(label)}</span>{help_text}<input name="{name}" type="{kind}" value="{_escape(value)}" {"required" if required else ""}{secret}></label>'
+
+
+def _github_repository_field(value: str, *, browse: bool) -> str:
+    field = _input("github_repository", "GitHub repository", value, required=False, hint="Paste a GitHub URL or enter owner/repo.")
+    if not browse:
+        return field
+    return f'''<div class="publishing-github-repository">{field}
+<details class="publishing-disclosure" data-github-repository-picker="{GITHUB_REPOSITORIES}" hidden>
+<summary>Browse GitHub repositories</summary>
+<div class="publishing-github-picker">
+<label>Search repositories<input type="search" data-github-search autocomplete="off" disabled></label>
+<label>Matching repositories<select size="5" data-github-results disabled></select></label>
+<p data-github-results-status role="status"></p>
+<div class="publishing-actions">
+<button class="publishing-button secondary" type="button" data-github-use disabled>Use selected repository</button>
+<button class="publishing-button secondary" type="button" data-github-retry hidden>Reload repositories</button>
+</div>
+<a href="/credentials#github-token" target="_blank" rel="noopener">Manage GitHub sign-in in a new tab</a>
+</div></details></div>'''
 
 
 def _hidden(name: str, value: str) -> str:
@@ -455,7 +475,7 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
         setup_mount = snapshot.get("github_archive_default", "") if not project else ""
         storage_hint = ("Prefilled from VM setup. Clear to use local storage or enter another mount." if setup_mount
                         else "Optional. Keep compressed builds on a writable HDD or SMB mount. Leave blank for local storage.")
-        github = (_input("github_repository", "GitHub repository", project.get("github_repository", ""), required=False, hint="Use a GitHub URL or owner/repo.") +
+        github = (_github_repository_field(project.get("github_repository", ""), browse=secure and "gh" in tools) +
                   _input("github_workflow", "GitHub Actions workflow", project.get("github_workflow", ""), required=False,
                          hint="Enter a filename such as release.yml, or leave blank to show all workflows.") +
                   _input("github_asset", "Release asset filename", project.get("github_asset", ""), required=False,
@@ -464,15 +484,14 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
                   _checkbox("github_unwrap", "Remove the outer archive folder", checked=project.get("github_unwrap", False)) +
                   _checkbox("github_attest", "Require signed GitHub artifact attestations", checked=project.get("github_attest", False)) +
                   _input("github_storage", "Archive storage mount", project.get("github_storage", setup_mount), required=False,
-                         hint=storage_hint) +
-                  _checkbox("github_private", "Use the VM’s GitHub login for this repository", checked=project.get("github_private", False)))
+                         hint=storage_hint))
         if service == "steamcmd":
             saved_mappings = "\n".join(depot + "=" + filename for depot, filename in project.get("github_depot_assets", {}).items())
             github += ('<label class="publishing-wide">Steam depot archive filenames '
                        '<span class="publishing-muted">Optional. Enter one DEPOT_ID=filename per line for manual or scheduled preparation. '
                        'Example: 1234=game-windows-{tag}.zip</span><textarea name="github_depot_assets" rows="3" maxlength="1500">\n' +
                        _escape(saved_mappings) + '</textarea></label>')
-        return (_fieldset("Destination", destination) + _fieldset("Local or shared builds", exports) + _fieldset("GitHub releases", github) +
+        return (_fieldset("Destination", destination) + _fieldset("GitHub releases", github) + _fieldset("Local or shared builds", exports) +
                 _input("gogs_repository", "Gogs repository URL", project.get("gogs_repository", ""), required=False,
                        hint="Optional. Link the builder’s repository or mirror.") +
                 _input("repository", "Local project checkout", project.get("repository", ""), required=False,
@@ -1399,7 +1418,8 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
                              hidden=values.get("hidden") == "yes", build_root=values.get("build_root", ""),
                              archive_root=values.get("archive_root", ""), github_repository=github,
                              github_workflow=values.get("github_workflow", "").strip() if "github_workflow" in values else None,
-                             github_asset=values.get("github_asset", ""), github_private=values.get("github_private") == "yes",
+                             github_asset=values.get("github_asset", ""),
+                             github_private=values["github_private"] == "yes" if "github_private" in values else None,
                              github_prerelease=values.get("github_prerelease") == "yes",
                              github_storage=values.get("github_storage") if values.get("github_repository") else None,
                              github_unwrap=values.get("github_unwrap") == "yes",
@@ -1619,6 +1639,12 @@ _STYLE = '''
 }
 .publishing-form > label { flex: 1 1 210px; }
 .publishing-form > .publishing-wide, .publishing-form > .publishing-checkbox { flex: 1 1 100%; }
+.publishing-github-repository { grid-column:1/-1; min-width:0; }
+.publishing-github-repository > label { display:grid; gap:4px; }
+.publishing-github-picker { display:grid; gap:8px; margin-top:10px; }
+.publishing-github-picker label { display:grid; gap:4px; }
+.publishing-github-picker select { max-width:100%; }
+.publishing-github-picker [data-github-results-status] { margin:0; }
 .publishing-form label { min-width: 0; font-weight: 650; }
 .publishing-form small { display: block; color: var(--muted); font-weight: 400; }
 .publishing-form input:not([type="checkbox"], [type="hidden"]), .publishing-form textarea {

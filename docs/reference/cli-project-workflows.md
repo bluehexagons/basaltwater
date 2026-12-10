@@ -109,8 +109,9 @@ With `--group`, it grants that local group read access. Use
 `--github-workflow FILENAME` to filter the panel's build jobs to a workflow
 such as `release.yml` (pass an empty string to clear the filter),
 `--github-asset ARCHIVE_FILENAME` for a `.zip` or `.tar.gz` filename, and
-`--github-private` to use the VM's GitHub CLI login. A saved filename can use
-`{tag}` for the full tag or `{version}` to strip one leading `v`. Add
+`--github-private` to require the VM's GitHub CLI login. Publishing uses that login
+automatically when available and can read public releases anonymously otherwise.
+A saved filename can use `{tag}` for the full tag or `{version}` to strip one leading `v`. Add
 `--github-prerelease` to follow the prerelease track, `--github-unwrap` to strip
 a single outer folder, and `--github-storage MOUNT_POINT` to retain the
 compressed archives on a writable HDD or SMB mount. Omit `--github-storage`

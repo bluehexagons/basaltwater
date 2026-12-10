@@ -164,7 +164,7 @@ class Publishing:
     def save_project(self, project_id: str, repository: str, service: str, destination: str,
                      *, depot: str = "", username: str = "", record: str = ".basaltwater/publishing-complete.json",
                      hidden: bool = False, build_root: str = "", github_repository: str = "",
-                     github_private: bool = False, github_asset: str = "", archive_root: str = "",
+                     github_private: bool | None = None, github_asset: str = "", archive_root: str = "",
                      github_prerelease: bool = False, github_storage: str | None = None, github_unwrap: bool = False,
                      title: str | None = None, gogs_repository: str | None = None, create_only: bool = False,
                      github_workflow: str | None = None, extra_depots: str | None = None,
@@ -183,8 +183,6 @@ class Publishing:
             project["github_repository"] = validate_github_runner_repository(github_repository)
             if github_asset:
                 project["github_asset"] = release_asset_pattern(github_asset)
-            if github_private:
-                project["github_private"] = True
             if github_prerelease:
                 project["github_prerelease"] = True
             if github_unwrap:
@@ -240,12 +238,14 @@ class Publishing:
             if gogs_repository:
                 project["gogs_repository"] = normalize_repository_url(safe_text(gogs_repository, limit=512), label="Gogs repository")
             if github_repository:
-                if github_workflow is None and github_repository.lower() == previous.get("github_repository", "").lower():
+                same_repo = project["github_repository"].lower() == previous.get("github_repository", "").lower()
+                if github_private is True or (github_private is None and same_repo and previous.get("github_private")):
+                    project["github_private"] = True
+                if github_workflow is None and same_repo:
                     github_workflow = previous.get("github_workflow")
                 if github_workflow:
                     project["github_workflow"] = workflow_filename(github_workflow)
-                if github_attest is True or (github_attest is None and project["github_repository"].lower() ==
-                                             previous.get("github_repository", "").lower() and previous.get("github_attest")):
+                if github_attest is True or (github_attest is None and same_repo and previous.get("github_attest")):
                     project["github_attest"] = True
                 if github_storage is None:
                     github_storage = previous.get("github_storage", "") if row else archive_default(db)

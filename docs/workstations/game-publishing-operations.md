@@ -171,10 +171,10 @@ to the release. When a workflow is configured, Basaltwater also requires it
 as the signer. Private repository attestations require a GitHub plan that
 supports them. See [GitHub CLI attestation verification](https://cli.github.com/manual/gh_attestation_verify).
 
-Public releases work without a login. For a private repository,
-select **Use the VM’s GitHub login for this repository** and save a
-repository-scoped GitHub token with read access to Contents under **Git & credentials**.
-Install GitHub CLI with `--gh`. To seed the token during provisioning, first
+The publisher automatically uses the account saved in GitHub CLI. Sign in from
+the HTTPS panel's **Git & credentials** page, or save a repository-scoped token
+with read access to Contents there. Install GitHub CLI with `--gh`. Public
+releases also work without a login. To seed a token during provisioning, first
 save it on the controller:
 
 ```bash

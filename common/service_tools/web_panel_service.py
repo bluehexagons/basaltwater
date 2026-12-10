@@ -88,7 +88,10 @@ from lib.agent_tasks import AgentTasks
 from lib.agent_task_followups import ServiceApprovalPending, ServiceApprovalUnavailable
 from lib.agent_task_api import worker_status
 from lib.agent_git_settings import AgentGitSettings
-from common.service_tools.web_panel_credentials import parse_credentials_query, render_credentials
+from common.service_tools.web_panel_credentials import (
+    GITHUB_CANCEL_ACTION, GITHUB_LOGIN_ACTION, GITHUB_LOGIN_STATUS, GITHUB_REPOSITORIES,
+    parse_credentials_query, render_credentials, render_github_login,
+)
 from common.service_tools.web_panel_publishing import (
     ACCOUNT_STATUS_PATH as PUBLISHING_ACCOUNT_STATUS_PATH,
     BUILD_STATUS_PATH as PUBLISHING_BUILD_STATUS_PATH,
@@ -1957,6 +1960,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             "/actions/admin/cancel": "admin",
             "/actions/credentials/identity": "credentials",
             "/actions/credentials/github": "credentials", "/actions/credentials/github-remove": "credentials",
+            GITHUB_LOGIN_ACTION: "credentials", GITHUB_CANCEL_ACTION: "credentials", GITHUB_LOGIN_STATUS: "credentials",
+            GITHUB_REPOSITORIES: "publishing",
             **{"/actions/publishing/" + action: "publishing" for action in PUBLISHING_FIELDS},
         }
         page = pages.get(path)
@@ -1967,7 +1972,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return page in features.pages and "butler" in features.tools
         if path == "/actions/admin/cancel":
             return features.admin
-        if path in {"/actions/credentials/github", "/actions/credentials/github-remove"} and "gh" not in features.tools:
+        if path in {"/actions/credentials/github", "/actions/credentials/github-remove",
+                    GITHUB_LOGIN_ACTION, GITHUB_CANCEL_ACTION, GITHUB_LOGIN_STATUS, GITHUB_REPOSITORIES} and "gh" not in features.tools:
             return False
         if path == "/actions/publishing/writing-task" and not features.prompts:
             return False
@@ -2017,11 +2023,14 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         except (OSError, KeyError):
             return False
 
+    def _https_operator(self) -> bool:
+        return (self._trusted_panel_proxy()
+                and self.headers.get_all("X-Basaltwater-User") == [self.state.manifest["username"]]
+                and self.state.credential_transport_available()
+                and self.headers.get_all("X-Forwarded-Proto") == ["https"])
+
     def _require_https_operator(self) -> bool:
-        valid = (self._trusted_panel_proxy()
-                 and self.headers.get_all("X-Basaltwater-User") == [self.state.manifest["username"]]
-                 and self.state.credential_transport_available()
-                 and self.headers.get_all("X-Forwarded-Proto") == ["https"])
+        valid = self._https_operator()
         if not valid:
             self._send(HTTPStatus.FORBIDDEN, "Authenticated HTTPS panel proxy required\n", "text/plain")
         return valid
@@ -2174,7 +2183,32 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             except ValueError:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid account settings view\n", "text/plain")
                 return
-            self._send(HTTPStatus.OK, render_credentials(self.state, _PAGE_STYLE, query), "text/html")
+            page = render_credentials(self.state, _PAGE_STYLE, query, github_sign_in=self._https_operator())
+            self._send(HTTPStatus.OK, page, "text/html")
+            return
+        if path in {GITHUB_LOGIN_STATUS, GITHUB_REPOSITORIES}:
+            if not self._require_https_operator():
+                return
+            if parsed.query:
+                self._send(HTTPStatus.BAD_REQUEST, "Invalid GitHub request\n", "text/plain")
+                return
+            if path == GITHUB_LOGIN_STATUS:
+                if not self.state.git_settings.available():
+                    self._send(HTTPStatus.FORBIDDEN, "GitHub sign-in requires the VM’s setup account\n", "text/plain")
+                    return
+                self._send(HTTPStatus.OK, render_github_login(self.state), "text/html")
+                return
+            if not self.state.status.requests.acquire(blocking=False):
+                raise status_model.StatusBusy
+            try:
+                repositories = self.state.git_settings.github_repositories()
+            except (OSError, RuntimeError, ValueError):
+                body = json.dumps({"error": "Could not list repositories. Check GitHub sign-in on this VM, then try again."})
+                self._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "application/json")
+            else:
+                self._send(HTTPStatus.OK, json.dumps({"repositories": repositories}), "application/json")
+            finally:
+                self.state.status.requests.release()
             return
         run_id = ""
         if path in {"/publishing", PUBLISHING_WORKFLOW_STATUS_PATH} and parsed.query:
@@ -2312,7 +2346,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         samba_paths = {"/actions/samba/review", "/actions/samba/submit", "/actions/samba/cancel"}
         share_paths = {"/actions/shares/review", "/actions/shares/submit", "/actions/shares/cancel"}
         routine_paths = {"/actions/routines/review", "/actions/routines/submit", "/actions/routines/cancel"}
-        credential_paths = {"/actions/credentials/identity", "/actions/credentials/github", "/actions/credentials/github-remove"}
+        credential_paths = {"/actions/credentials/identity", "/actions/credentials/github", "/actions/credentials/github-remove",
+                            GITHUB_LOGIN_ACTION, GITHUB_CANCEL_ACTION}
         publishing_paths = {"/actions/publishing/" + action for action in PUBLISHING_FIELDS}
         maintenance_paths = {"/actions/maintenance-agent", "/actions/agent-inbox"}
         storage_paths = {"/actions/storage-scan", storage_cleanup.ACTION}
@@ -2692,6 +2727,24 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         self._send(HTTPStatus.OK, page, "text/html")
 
     def _handle_credential_action(self, path: str, values: dict[str, list[str]]) -> None:
+        if path in {GITHUB_LOGIN_ACTION, GITHUB_CANCEL_ACTION}:
+            if not self._require_https_operator():
+                return
+            if set(values) != {"csrf"} or len(values["csrf"]) != 1:
+                self._send(HTTPStatus.BAD_REQUEST, "Invalid GitHub sign-in action\n", "text/plain")
+                return
+            try:
+                if path == GITHUB_LOGIN_ACTION:
+                    self.state.git_settings.start_github_login()
+                elif self.state.git_settings.available():
+                    self.state.git_settings.github_login.cancel()
+            except (OSError, RuntimeError, ValueError):
+                page = render_credentials(self.state, _PAGE_STYLE, {}, github_sign_in=True,
+                                          error="Could not start GitHub sign-in. Check GitHub CLI and the VM account’s credential files.")
+                self._send(HTTPStatus.UNPROCESSABLE_ENTITY, page, "text/html")
+                return
+            self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/credentials#github-token"})
+            return
         action = path.rsplit("/", 1)[-1]
         fields = {"identity": {"csrf", "name", "email"}, "github": {"csrf", "token"}, "github-remove": {"csrf", "confirmation"}}
         if set(values) != fields[action] or any(len(entries) != 1 for entries in values.values()):
