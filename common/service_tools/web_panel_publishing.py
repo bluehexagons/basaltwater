@@ -373,7 +373,8 @@ def _account_cards(snapshot, sessions, form, tools, *, secure: bool, account_err
             status, tone = "Sign-in needed", "attention"
         else:
             status, tone = "Local session saved", "neutral"
-        content += f'<article class="publishing-card" data-publishing-card="{service}"><div class="publishing-heading"><h3>{name}</h3>' + _status(status, tone) + '</div>'
+        content += (f'<article class="publishing-card" id="account-{service}" data-publishing-card="{service}">'
+                    f'<div class="publishing-heading"><h3>{name}</h3>' + _status(status, tone) + '</div>')
         if local_session == "present-unverified":
             content += '<p class="publishing-muted">The provider checks the saved session when you upload.</p>'
         if account.get("observed_at"):
@@ -406,8 +407,8 @@ def _account_cards(snapshot, sessions, form, tools, *, secure: bool, account_err
     return content + '</div>'
 
 
-def _render_publishing_settings(snapshot, sessions, form, tools, projects, providers, *, secure, account_error, steam_key,
-                                steam_catalog):
+def _render_publishing_settings(snapshot, sessions, form, tools, projects, providers, project_progress, *,
+                                secure, account_error, steam_key, steam_catalog):
     content = '<section id="accounts" class="publishing-section"><h2>Publishing accounts</h2>'
     if account_error:
         content += '<aside class="status failed" role="alert">' + _escape(account_error) + '</aside>'
@@ -485,6 +486,7 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
                     + _status(_PROVIDERS[service]) + '</div>')
         destination = _destination(project)
         content += '<p class="publishing-destination">' + _escape(destination) + '</p>'
+        content += project_progress[project["id"]]
         project_options = ""
         if project["repository"]:
             project_options += '<p>' + (_escape("Writing languages · " + ", ".join(languages["supported"])) if languages else "Project manifest unavailable or invalid") + '</p>'
@@ -648,6 +650,69 @@ def _destination(project: dict) -> str:
         label = " / depots " if project.get("extra_depots") else " / depot "
         return project["target"] + label + ", ".join(steam_depots(project))
     return project["target"]
+
+
+def _run_href(run_id: str, run_ids: set[str]) -> str:
+    return ("/publishing?" + urlencode({"run": run_id}) if run_id not in run_ids else "") + "#run-" + run_id
+
+
+def _project_progress(snapshot: dict, projects: dict, preparing_projects: dict, unresolved_uploads: dict,
+                      run_ids: set[str]) -> dict[str, str]:
+    """Link each destination to the exact records already rendered in the workflow."""
+    current_builds = {}
+    latest_preparations = {}
+    latest_uploads = {}
+    for artifact in sorted(snapshot["artifacts"], key=lambda item: item["created"], reverse=True):
+        project = projects[artifact["project"]]
+        if artifact["project_revision"] == project.get("revision"):
+            current_builds.setdefault(project["id"], artifact)
+    for request in sorted(snapshot.get("preparations", []), key=lambda item: item["created"], reverse=True):
+        project = projects[request["project"]]
+        if not request.get("restore_archive") and request["project_revision"] == project.get("revision"):
+            latest_preparations.setdefault(project["id"], request)
+    for run in sorted(snapshot["runs"], key=lambda item: item["created"], reverse=True):
+        project = projects[run["project"]]
+        config = run["project_config"]
+        if run["operation"] == "upload" and (config["provider"], config["target"]) == (project["provider"], project["target"]):
+            latest_uploads.setdefault(project["id"], run)
+
+    progress = {}
+    artifacts = {artifact["id"]: artifact for artifact in snapshot["artifacts"]}
+    reservations = snapshot.get("artifact_uploads", {})
+    for project_id, project in projects.items():
+        build = current_builds.get(project_id)
+        preparation = latest_preparations.get(project_id)
+        if preparation and build and preparation.get("finished", preparation["created"]) < build["created"]:
+            preparation = None
+        upload = latest_uploads.get(project_id)
+        target = (project["provider"], project["target"])
+        label = href = ""
+        if active := preparing_projects.get(project_id):
+            label, href = "View preparation progress", "#preparation-" + active
+        elif unresolved := unresolved_uploads.get(target):
+            label, href = "Reconcile previous upload", _run_href(unresolved, run_ids)
+        elif upload and upload["state"] in _IN_PROGRESS:
+            label, href = "View upload progress", _run_href(upload["id"], run_ids)
+        elif preparation and preparation["state"] == "failed":
+            label, href = "Review preparation failure", "#preparation-" + preparation["id"]
+        else:
+            if preparation and preparation["state"] == "prepared":
+                prepared = artifacts.get(preparation.get("artifact"))
+                if prepared and prepared["project_revision"] == project.get("revision"):
+                    build = prepared
+            previous = reservations.get(build["id"]) if build else None
+            if previous:
+                label, href = "View upload status", _run_href(previous["id"], run_ids)
+            elif build:
+                label = ("Inspect prepared build " if build.get("invalid_snapshot") or build.get("archive_needs_restore")
+                         else "Review prepared build ") + build["build_id"]
+                href = "#build-" + build["id"]
+            elif upload:
+                label, href = "View latest upload", _run_href(upload["id"], run_ids)
+        link = f'<a href="{_escape(href)}">{_escape(label)}</a>' if href else ""
+        progress[project_id] = (f'<div class="publishing-project-progress" data-publishing-project-progress="{_escape(project_id)}"'
+                                f' aria-live="polite">{link}</div>')
+    return progress
 
 
 def _release_overview(snapshot: dict, projects: dict) -> str:
@@ -882,7 +947,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         previews = ""
         if not stale and upload_blocked:
             linked_run = unresolved or upload["id"]
-            link = ("/publishing?" + urlencode({"run": linked_run}) if linked_run not in run_ids else "") + "#run-" + linked_run
+            link = _run_href(linked_run, run_ids)
             if unresolved:
                 content += '<p><a href="' + _escape(link) + '">Reconcile the previous upload</a> before publishing to this destination.</p>'
             else:
@@ -978,6 +1043,12 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         content += _record_start(fragment, summary, opened=run["id"] == run_id) + '<h3>' + operation + '</h3>'
         if run.get("message"):
             content += '<p>' + _escape(run["message"]) + '</p>'
+        if run["operation"] == "upload" and run.get("needs_login") and secure and config["provider"] in features.tools:
+            service = config["provider"]
+            handoff = (" After signing in, reopen the prepared build and approve a new upload."
+                       if run["state"] == "preflight-failed" and run.get("artifact") in artifact_ids else "")
+            content += (f'<p><a href="#account-{service}">Check {_PROVIDERS[service]} sign-in</a>.'
+                        + handoff + '</p>')
         if run["operation"] == "upload" and run.get("artifact") in artifact_ids:
             content += '<p><a href="#build-' + _escape(run["artifact"]) + '">Return to the prepared build</a></p>'
         assigned = run.get("itch_assigned_build_id") if not run.get("receipt") else ""
@@ -1091,9 +1162,11 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         workflow += releases + '</section>'
     schedules = _render_schedules(snapshot["jobs"], projects, artifact_ids, form, secure=secure)
     overview = _release_overview(snapshot, projects)
+    progress = _project_progress(snapshot, projects, preparing_projects, unresolved_uploads, run_ids)
     if workflow_only:
-        return intro + workflow + overview + schedules
+        return intro + workflow + overview + schedules + "".join(progress.values())
     destinations, accounts = _render_publishing_settings(snapshot, sessions, form, features.tools, projects, providers,
+                                                          progress,
                                                           secure=secure, account_error=account_error, steam_key=steam_key,
                                                           steam_catalog=steam_catalog)
     watch = f' data-publishing-build-jobs="{BUILD_STATUS_PATH}"' if any(
@@ -1401,6 +1474,12 @@ _STYLE = '''
 .publishing-grid > .publishing-card { margin: 0; }
 .publishing-project-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .publishing-project-actions .publishing-form { margin: 0; }
+.publishing-project-progress:not(:empty) { margin: 10px 0; }
+.publishing-project-progress a {
+  display: inline-flex; align-items: center; min-height: 44px; max-width: 100%;
+  padding: 8px 12px; border-radius: 6px; background: var(--accent-soft);
+  font-weight: 650; overflow-wrap: anywhere;
+}
 .publishing-tools { margin-block: 30px; }
 .publishing-tools > summary { font-weight: 650; }
 .publishing-session, .publishing-approval {

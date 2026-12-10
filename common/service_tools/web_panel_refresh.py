@@ -377,6 +377,15 @@ SCRIPT = r'''(() => {
         root.dataset.watchSchedules = next.dataset.watchSchedules;
       }
     }
+    const progressUpdates = new Map(Array.from(fragment.querySelectorAll('[data-publishing-project-progress]'),
+      next => [next.dataset.publishingProjectProgress, next]));
+    for (const current of main.querySelectorAll('[data-publishing-project-progress]')) {
+      const next = progressUpdates.get(current.dataset.publishingProjectProgress);
+      if (!next || current.isEqualNode(next)) continue;
+      const focusedLink = current.contains(focused);
+      current.replaceChildren(...next.childNodes);
+      if (focusedLink) (current.querySelector('a') || current.parentElement.querySelector('button, summary'))?.focus({preventScroll: true});
+    }
     restoreFocus(main, focused);
     if (active === 'true' && root.dataset.active === 'false') {
       main.querySelector('[data-workflow-announcement]').textContent = 'Publishing activity finished. Review Prepared builds, Publish history or Steam releases for the result.';

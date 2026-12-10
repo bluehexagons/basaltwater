@@ -289,6 +289,20 @@ class PublishingRuntimeTests(unittest.TestCase):
         self.assertNotIn("PRIVATE PATH", str(failed))
         self.assertNotEqual(self.publisher.upload(artifact["id"])["id"], run["id"])
 
+    def test_missing_butler_session_leaves_the_exact_build_available_for_a_fresh_approval(self):
+        artifact = self.publisher.prepare("game")
+        run = self.publisher.upload(artifact["id"])
+        with patch("lib.publishing_worker.os.geteuid", return_value=1000), \
+                patch("lib.publishing_worker.executable", return_value="/fake/butler"), \
+                patch("lib.publishing_worker.execute") as native:
+            work(self.publisher, queue="dispatch")
+        native.assert_not_called()
+        failed, = self.publisher.status()["runs"]
+        self.assertEqual(failed["id"], run["id"])
+        self.assertEqual(failed["state"], "preflight-failed")
+        self.assertTrue(failed["needs_login"])
+        self.assertNotEqual(self.publisher.upload(artifact["id"])["id"], run["id"])
+
     def test_invalid_storefront_lock_fails_a_queued_upload_without_dispatch(self):
         artifact = self.publisher.prepare("game")
         run = self.publisher.upload(artifact["id"])

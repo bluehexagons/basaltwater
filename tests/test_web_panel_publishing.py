@@ -262,6 +262,7 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertNotIn('id="writing"', fragment)
             if expected == "true":
                 self.assertIn("Build preparations in progress", fragment)
+                self.assertIn(f'href="#preparation-{request["id"]}">View preparation progress', fragment)
                 work_preparations(self.publisher)
             else:
                 with self.publisher.store.transaction() as db:
@@ -270,6 +271,7 @@ class PublishingPanelTests(unittest.TestCase):
                 self.assertEqual(prepared["file_count"], 1)
                 self.assertNotIn("entries", prepared)
                 self.assertIn(f'href="#build-{artifact}">Review prepared build', fragment)
+                self.assertIn(f'href="#build-{artifact}">Review prepared build internal-1', fragment)
                 self.assertIn("Approve upload", fragment)
 
     def test_shared_zip_can_be_configured_prepared_and_reviewed_in_panel(self):
@@ -1112,8 +1114,24 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("Reprepare for current destination", page)
         self.assertIn('href="#project-game">Prepare the build again', page)
         self.assertIn('id="project-game"', page)
+        project_card = page.partition('id="project-game"')[2].partition('</article>')[0]
+        self.assertNotIn(f'#build-{artifact["id"]}', project_card)
         self.assertIn(artifact["digest"], page)
         self.assertNotIn('action="/actions/publishing/upload', page)
+
+    def test_sign_in_failure_links_to_the_account_and_the_exact_build_for_fresh_approval(self):
+        artifact = self.publisher.prepare("game")
+        run = self.publisher.upload(artifact["id"], principal="operator")
+        with patch("lib.publishing_worker.executable", return_value="/fake/butler"), \
+                patch("lib.publishing.shutil.which", return_value="/fake/tool"):
+            work(self.publisher, queue="dispatch")
+            page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id=run["id"])
+        self.assertIn(f'href="#build-{artifact["id"]}">Review prepared build internal-1', page)
+        self.assertIn('href="#account-butler">Check itch.io sign-in', page)
+        self.assertIn('id="account-butler"', page)
+        self.assertIn(f'href="#build-{artifact["id"]}">Return to the prepared build', page)
+        self.assertIn("approve a new upload", page)
+        self.assertIn('type="checkbox" name="confirmation" value="yes" required >', page)
 
     def test_identical_files_link_to_the_original_upload_outside_recent_history(self):
         first = self.publisher.prepare("game")
@@ -1133,6 +1151,8 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertNotIn('action="/actions/publishing/upload', page)
         link = f'/publishing?run={run["id"]}#run-{run["id"]}'
         self.assertIn(f'href="{link}">View upload status', page)
+        project_card = page.partition('id="project-game"')[2].partition('</article>')[0]
+        self.assertIn(f'href="{link}">View upload status', project_card)
         handler = self.handler(link.split("#")[0])
         handler.do_GET()
         self.assertIn(f'id="run-{run["id"]}"', handler._send.call_args.args[1])

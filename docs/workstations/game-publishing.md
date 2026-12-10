@@ -420,7 +420,10 @@ channel receipts, and Steam upload and branch BuildIDs for a tag.
    to check regularly for a GitHub release, local export, or shared ZIP. A
    GitHub schedule skips an unchanged asset; the schedule card shows the last
    check, prepared version, and any issue to resolve.
-2. In **Prepared builds**, open the build and verify the version and destination.
+2. Follow the link on the destination’s card in **Projects** to see the
+   preparation in progress, review the prepared build, or return to its upload.
+   You can open any retained build from **Prepared builds**. Verify the version
+   and destination before approving it.
    Expand **Checksums and build details** to inspect the archive and checksums.
    For itch.io, **itch.io file comparison** shows added, changed, and removed
    files after you select **Compare with current itch.io build**.
@@ -436,6 +439,9 @@ channel receipts, and Steam upload and branch BuildIDs for a tag.
 3. Approval opens the run in **Publish history** with its status and provider BuildID.
    When a build contains files already approved for the same destination, use
    **View upload status** to open the original run.
+   If Butler stops before upload because it has no saved session, follow the
+   sign-in link in the run, then return to the same prepared build for a fresh
+   approval.
    Basaltwater follows processing after a successful itch.io upload. Use
    **Check this BuildID on itch.io** to check again. If an
    upload needs reconciliation, inspect the storefront before recording the

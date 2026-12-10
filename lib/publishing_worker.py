@@ -33,6 +33,10 @@ _STEAM_BUILD_RESULT = re.compile(
 )
 
 
+class ButlerSignInRequired(RuntimeError):
+    """The upload cannot start without a saved Butler session."""
+
+
 def steam_build_result(line: str) -> tuple[str, str] | None:
     match = _STEAM_BUILD_RESULT.fullmatch(line.rstrip("\r\n"))
     if match and (match[2] is None or int(match[2]) <= 4294967295):
@@ -64,7 +68,7 @@ def upload_command(publishing: Publishing, run: dict, artifact: dict) -> list[st
     native = credential_paths(service, publishing.home)
     if service == "butler":
         if not native.is_file():
-            raise RuntimeError("Sign in to itch.io first")
+            raise ButlerSignInRequired("Sign in to itch.io before uploading")
         command = [binary, "-i", str(native), "--json", "push", artifact["snapshot"], project["target"],
                    "--userversion", artifact["build_id"]]
         if project.get("hidden"):
@@ -365,6 +369,10 @@ def _dispatch(publishing: Publishing) -> None:
                                         failure = "Could not clear temporary SteamPipe files. Check the VM storage and permissions."
                                         raise ValueError(failure)
                                     command = upload_command(publishing, run, artifact)
+                            except ButlerSignInRequired as exc:
+                                _fail_preflight(publishing, db, run, str(exc), needs_login=True)
+                                progress = True
+                                continue
                             except (OSError, RuntimeError, ValueError):
                                 _fail_preflight(publishing, db, run, failure)
                                 progress = True
@@ -408,8 +416,10 @@ def _dispatch(publishing: Publishing) -> None:
                 return
 
 
-def _fail_preflight(publishing: Publishing, db, run: dict, message: str) -> None:
+def _fail_preflight(publishing: Publishing, db, run: dict, message: str, *, needs_login: bool = False) -> None:
     run.update(state="preflight-failed", message=message, finished=now())
+    if needs_login:
+        run["needs_login"] = True
     publishing.store.put(db, "runs", run)
     if run.get("release"):
         release = publishing.store.get(db, "releases", run["release"])

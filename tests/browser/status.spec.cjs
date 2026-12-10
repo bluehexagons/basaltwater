@@ -29,6 +29,7 @@ from lib.publishing_auth import login_view
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_preparation import queue_preparation
 from lib.publishing_steam import prepare_beta, refresh_branches, set_api_key_from_panel
+from lib.publishing_worker import work
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qsl
 
@@ -142,6 +143,9 @@ with TemporaryDirectory() as directory:
                     if mode == "upload-done":
                         with publisher.store.transaction() as db:
                             publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "42"})
+                    elif mode == "upload-needs-login":
+                        with patch("lib.publishing_worker.executable", return_value="/fake/butler"):
+                            work(publisher, queue="dispatch")
             if mode == "upload-done":
                 complete_record(str(root), "export", "v3", project["record"])
                 with patch.object(publisher.store, "new_id", return_value="repeated-build"):
@@ -392,6 +396,21 @@ test.describe('publishing live updates', () => {
     await expect(page).toHaveURL(destination);
   });
 
+  test('an upload sign-in failure opens the right account and returns to unchecked approval', async ({page}) => {
+    await openPublishing(page, 'upload-needs-login', '#run-upload-fixture');
+    const run = page.locator('#run-upload-fixture');
+    await expect(run.getByText('Sign in to itch.io before uploading')).toBeVisible();
+    await run.getByRole('link', {name: 'Check itch.io sign-in'}).click();
+    await expect(page).toHaveURL(origin + '/publishing#account-butler');
+    await expect(page.locator('#account-butler').getByRole('button', {name: 'Verify and save key'})).toBeVisible();
+    await expect(page.locator('#project-web').getByRole('link', {name: 'Review prepared build v2'})).toHaveAttribute('href', '#build-build-fixture');
+    await page.goBack();
+    await run.getByRole('link', {name: 'Return to the prepared build'}).click();
+    const approval = page.getByRole('checkbox', {name: 'Approve v2 for example/game:web'});
+    await expect(approval).toBeVisible();
+    await expect(approval).not.toBeChecked();
+  });
+
   test('Butler file comparison updates while preserving the upload approval', async ({page}) => {
     let finish;
     const pending = new Promise(resolve => { finish = resolve; });
@@ -415,7 +434,8 @@ test.describe('publishing live updates', () => {
     await expect(card.getByText('game.exe', {exact: true})).toBeVisible();
   });
 
-  test('an idle publishing tab shows scheduled builds and preserves the interval edit', async ({page}) => {
+  test('scheduled builds appear on the project card while unsaved edits stay in place', async ({page}) => {
+    await page.setViewportSize({width: 420, height: 900});
     await page.clock.install();
     await page.clock.pauseAt(new Date(Date.now() + 1000));
     let mode = 'schedule-idle';
@@ -427,6 +447,11 @@ test.describe('publishing live updates', () => {
     });
     await openPublishing(page, 'schedule-start', '#jobs');
     await expect(page.locator('#publishing-activity')).toHaveAttribute('data-active', 'false');
+    const project = page.locator('#project-web');
+    await project.getByText('Destination tools and settings', {exact: true}).click();
+    await project.getByText('Edit destination and sources', {exact: true}).click();
+    const title = project.getByLabel('Project name');
+    await title.fill('Unsaved title');
     const job = page.locator('#job-job-fixture');
     await job.getByText('Edit interval', {exact: true}).click();
     const interval = job.getByLabel('Preparation interval (minutes)');
@@ -441,7 +466,11 @@ test.describe('publishing live updates', () => {
     await expect(link).toBeVisible();
     await expect(interval).toHaveValue('45');
     await expect(interval).toBeFocused();
-    await link.click();
+    await expect(title).toBeVisible();
+    await expect(title).toHaveValue('Unsaved title');
+    const review = project.getByRole('link', {name: 'Review prepared build v2'});
+    await expect(review).toHaveAttribute('href', '#build-scheduled-build');
+    await review.click();
     const build = page.locator('[data-publishing-card="build-scheduled-build"]');
     await expect(build.getByRole('checkbox', {name: 'Approve v2 for example/game:web'})).toBeVisible();
     await expect(build.getByRole('checkbox')).not.toBeChecked();
