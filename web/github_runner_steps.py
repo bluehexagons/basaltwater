@@ -810,6 +810,7 @@ def setup_github_runner(config: SetupConfig) -> None:
             service_desc="Update managed GitHub Actions runners",
             timer_desc="Check for GitHub Actions runner updates",
             script_path="/opt/basaltwater/common/service_tools/auto_update_github_runner.py",
+            isolated_python=True,
             schedule="*-*-* 04:30:00",
             check_name="GitHub Actions runner",
             purpose="auto-update",

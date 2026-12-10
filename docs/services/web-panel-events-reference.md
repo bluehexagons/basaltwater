@@ -88,7 +88,7 @@ request. `GET /github-runner` collects nothing; `?load=1` inspects the fixed uni
 with a five-second, 64 KiB command limit, bounded 16 KiB policy and 64 KiB outcome
 reads, and one concurrent collector. Unknown or duplicate query fields return
 HTTP 400. The page shows registration state, repository or organization/group,
-labels, pinned version, read-only allowlist, local service state/boot enablement
+labels, installed version, read-only allowlist, local service state/boot enablement
 and the last 100 gate outcomes. Local service health does not prove GitHub
 connectivity. Outcomes are runner-writable telemetry,
 not an audit trail. No runner credentials, full event payloads or workflow logs
