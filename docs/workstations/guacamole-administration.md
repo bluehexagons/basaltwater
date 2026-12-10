@@ -40,32 +40,28 @@ valid Unix account login.
 
 ## Installation and service isolation
 
-Setup downloads a versioned `basaltwater-guacamole` Debian package from
+Setup selects a stable Guacamole runtime from
 [the dedicated build repository](https://github.com/bluehexagons/basaltwater-guacamole).
-That repository pins Apache Guacamole 1.6.0 source archives and builds an RDP/SSH
-`guacd` with its JavaScript client in CI. It maintains build configuration rather
-than an Apache source fork. amd64 packages are built natively and
-checked in fresh Debian containers without development packages.
-Arm64 is unsupported and no longer built; older release assets are historical.
+Its CI checks Apache's signed source releases weekly and builds and tests RDP,
+SSH and the JavaScript client together for Debian 13 amd64. Historical arm64
+downloads are outside the supported platform.
 
-Review the amd64 package and its SHA-256 before updating the version and pin in
-`lib/guacamole_config.py`.
-
-The installer verifies the package SHA-256 pinned in Basaltwater's source and
-checks its name, version and architecture before asking APT to install it.
+Setup verifies the SHA-256 from GitHub's release API against the specific
+versioned asset and checks the Debian package name, version and architecture.
 APT installs the package's declared runtime libraries; Python aiohttp also comes
 from Debian APT. Compilers and development headers stay in build CI. No Java,
 Tomcat, database, Docker daemon or VNC server is installed. The gateway uses
 Debian's FreeRDP 3 packages; upstream labels FreeRDP 3 support experimental.
 
-The current binary release lives at `/opt/basaltwater-guacamole/1.6.0-bw2`.
-Unchanged reruns validate and reuse the installed package without downloading
-or rebuilding Guacamole. Unsupported distributions or architectures fail
-explicitly; there is no automatic source-build fallback. Binary release updates
-require a reviewed Basaltwater version/hash change; there is no separate
-automatic upstream release updater. Debian runtime libraries continue under
-the normal system update policy. An incomplete, unmanaged, writable or unsafe
-linked release stops setup, including on reruns.
+Each binary release lives in its own directory under `/opt/basaltwater-guacamole`.
+Setup reruns check for compatible releases, reuse a verified installed package
+when it is current and keep the configured build when the release lookup is
+unavailable. A verified new package is installed alongside the old one so
+recovery can restart the old runtime if activation fails. The gateway uses the
+JavaScript and native daemon from the same build. Updates activate during
+setup, when restarting the gateway may disconnect active sessions. Debian
+runtime libraries continue under the normal system update policy.
+An incomplete, unmanaged, writable or unsafe linked release stops setup.
 
 The gateway and RDP relay run as the configured non-root account with systemd hardening.
 `basaltwater-guacamole.service` runs `guacd` and the browser tunnel in a private
@@ -171,7 +167,7 @@ saved agent permission is preserved. A successful rerun
 reconciles services and browser ingress. Setup refuses unmanaged service files.
 It checks managed configuration before changing browser ingress during removal.
 
-Validation covers configuration round trips, pinned binary integrity and package
+Validation covers configuration round trips, verified binary integrity and package
 selection, native builds in release CI, origin/identity/CSRF checks, attachment
 replay and expiry,
 protocol framing, view-only enforcement and cooperative takeover. Browser

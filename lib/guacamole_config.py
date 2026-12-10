@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from pathlib import Path
+import re
 from typing import TYPE_CHECKING
 
 from lib.validators import validate_username
@@ -10,17 +13,13 @@ from lib.machine_state import can_manage_system_services
 if TYPE_CHECKING:
     from lib.config import SetupConfig
 
-VERSION = "1.6.0"
-BUILD_VERSION = "1.6.0-bw2"
-PACKAGE_VERSION = "1.6.0-1+bw2"
 PACKAGE_NAME = "basaltwater-guacamole"
 BUILD_REPOSITORY = "bluehexagons/basaltwater-guacamole"
-# SHA-256 of reviewed release assets; never trust a remotely supplied checksum.
-BINARY_HASHES = {
-    "amd64": "d46e3454e3eabb5166222c88e4580823e2a7ed409ace7fb58d517becd6acdda6",
-}
 RELEASE_ROOT = "/opt/basaltwater-guacamole"
-RELEASE = f"{RELEASE_ROOT}/{BUILD_VERSION}"
+# Configurations saved before runtime selection refer to this package implicitly.
+LEGACY_BUILD_VERSION = "1.6.0-bw2"
+RELEASE = f"{RELEASE_ROOT}/{LEGACY_BUILD_VERSION}"
+_BUILD_PATTERN = re.compile(r"1(?:\.(?:0|[1-9][0-9]{0,4})){2}-bw[1-9][0-9]{0,4}")
 CONFIG = "/etc/basaltwater/guacamole.json"
 HTTP_SOCKET = "/run/basaltwater-guacamole/http.sock"
 RDP_SOCKET = "/run/basaltwater-guacamole-rdp/rdp.sock"
@@ -31,6 +30,42 @@ SSH_SOCKET = f"/run/{SSH_SERVICE}/ssh.sock"
 SSH_CONFIG = "/etc/basaltwater/guacamole-sshd.conf"
 SSH_HOST_KEY = "/etc/basaltwater/guacamole-ssh/host_ed25519"
 UNIT_MARKER = "# Managed by basaltwater Guacamole"
+
+
+@dataclass(frozen=True)
+class GuacamoleBuild:
+    version: str
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.version, str) or not _BUILD_PATTERN.fullmatch(self.version)
+                or self.order < (1, 6, 0, 2)):
+            raise ValueError("Expected a supported Guacamole build version with RDP and SSH support")
+
+    @property
+    def order(self) -> tuple[int, ...]:
+        return tuple(map(int, self.version.replace("-bw", ".").split(".")))
+
+    @property
+    def upstream_version(self) -> str:
+        return self.version.split("-", 1)[0]
+
+    @property
+    def package_version(self) -> str:
+        return self.version.replace("-bw", "-1+bw")
+
+    @property
+    def package_name(self) -> str:
+        if self.version == LEGACY_BUILD_VERSION:
+            return PACKAGE_NAME
+        return f"{PACKAGE_NAME}-runtime-{self.version}"
+
+    @property
+    def filename(self) -> str:
+        return f"{self.package_name}_{self.package_version}_trixie_amd64.deb"
+
+    @property
+    def directory(self) -> Path:
+        return Path(RELEASE_ROOT) / self.version
 
 
 def validate_guacamole_settings(config: SetupConfig, *, complete: bool = True) -> None:

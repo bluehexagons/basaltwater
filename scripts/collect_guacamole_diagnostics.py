@@ -110,7 +110,7 @@ def collect() -> dict:
                            "/var/log/xrdp.log", "/var/log/xrdp-sesman.log"]),
         versions=capture(["dpkg-query", "--show",
                           "--showformat=${binary:Package}\t${Version}\n",
-                          "basaltwater-guacamole", "xrdp", "xorgxrdp",
+                          "basaltwater-guacamole*", "xrdp", "xorgxrdp",
                           "libfreerdp3-3", "python3-aiohttp", "openssh-server", "libssh2-1t64"]),
         source_commit=capture(["git", "-C", str(SOURCE_ROOT), "rev-parse", "HEAD"]),
         source_files=[source_info(SOURCE_ROOT / name) for name in (

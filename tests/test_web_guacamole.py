@@ -14,6 +14,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import quote
 
 from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
@@ -28,7 +29,7 @@ from desktop import session_runtime as desktop
 from lib.arg_parser import create_setup_argument_parser
 from lib.cache import merge_setup_configs
 from lib.config import SetupConfig
-from lib.guacamole_config import validate_guacamole_settings
+from lib.guacamole_config import LEGACY_BUILD_VERSION, GuacamoleBuild, validate_guacamole_settings
 from plugins.server import build_server_steps
 
 
@@ -97,7 +98,10 @@ class ConfigurationTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
-    def test_pinned_architectures_are_available_on_debian_trixie(self):
+    latest = GuacamoleBuild("1.12.3-bw1")
+    url = f"https://github.com/{setup.BUILD_REPOSITORY}/releases/download/v{latest.version}/{quote(latest.filename)}"
+
+    def test_supported_architecture_is_available_on_debian_trixie(self):
         for arch in ("amd64",):
             with self.subTest(arch=arch), \
                     patch.object(setup, "read_os_release", return_value=dict(ID="debian", VERSION_CODENAME="trixie")), \
@@ -118,45 +122,59 @@ class InstallerTests(unittest.TestCase):
                     setup.binary_architecture()
                 self.assertFalse(any("apt-get" in call.args[0] for call in run.call_args_list))
 
-    def test_download_verifies_reviewed_hash_not_remote_checksum(self):
+    def test_release_selects_exact_versioned_asset_from_the_build_repository(self):
+        def published(repo, *, asset_matches, missing_asset_description):
+            self.assertEqual(repo, setup.BUILD_REPOSITORY)
+            self.assertTrue(asset_matches("v" + self.latest.version, self.latest.filename))
+            self.assertFalse(asset_matches("v1.5.0-bw1", self.latest.filename))
+            self.assertFalse(asset_matches("v" + self.latest.version, self.latest.filename + ".sha256"))
+            return "v" + self.latest.version, self.url, "1" * 64
+
+        with patch.object(setup, "fetch_latest_verified_github_release_asset", side_effect=published):
+            self.assertEqual(setup.latest_release(), (self.latest, self.url, "1" * 64))
+        with patch.object(setup, "fetch_latest_verified_github_release_asset",
+                          return_value=("v" + self.latest.version, "https://example.com/package.deb", "1" * 64)):
+            with self.assertRaisesRegex(RuntimeError, "asset URL"):
+                setup.latest_release()
+
+    def test_download_verifies_published_digest(self):
         payload = b"approved binary"
+        digest = hashlib.sha256(payload).hexdigest()
         with tempfile.TemporaryDirectory() as temporary, \
-                patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(payload)) as request, \
-                patch.dict(setup.BINARY_HASHES, amd64=hashlib.sha256(payload).hexdigest()):
-            self.assertEqual(setup.download_package("amd64", Path(temporary)).read_bytes(), payload)
-            self.assertIn(f"/releases/download/v{setup.BUILD_VERSION}/", request.call_args.args[0])
-            self.assertNotIn("latest", request.call_args.args[0])
+                patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(payload)) as request:
+            self.assertEqual(setup.download_package(self.latest, self.url, digest, Path(temporary)).read_bytes(), payload)
+            request.assert_called_once_with(self.url, timeout=30)
         with tempfile.TemporaryDirectory() as temporary, \
-                patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(b"tampered")), \
-                patch.dict(setup.BINARY_HASHES, amd64=hashlib.sha256(payload).hexdigest()):
+                patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(b"tampered")):
             with self.assertRaisesRegex(RuntimeError, "checksum"):
-                setup.download_package("amd64", Path(temporary))
+                setup.download_package(self.latest, self.url, digest, Path(temporary))
 
     def test_verified_package_must_match_selected_name_version_and_architecture(self):
-        selected = [setup.PACKAGE_NAME, setup.PACKAGE_VERSION, "amd64"]
+        selected = [self.latest.package_name, self.latest.package_version, "amd64"]
         for fields in (selected, ["other", *selected[1:]],
                        [selected[0], "0.1", selected[2]], [*selected[:2], "arm64"]):
             with self.subTest(fields=fields), \
                     patch.object(setup, "run", return_value=subprocess.CompletedProcess([], 0, "\n".join(fields))):
                 if fields == selected:
-                    setup.validate_package(Path("/tmp/verified.deb"), "amd64")
+                    setup.validate_package(Path("/tmp/verified.deb"), self.latest, "amd64")
                 else:
                     with self.assertRaisesRegex(RuntimeError, "metadata"):
-                        setup.validate_package(Path("/tmp/verified.deb"), "amd64")
+                        setup.validate_package(Path("/tmp/verified.deb"), self.latest, "amd64")
 
     def test_unchanged_installed_package_reuses_release_without_download_or_apt(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            release = root / setup.BUILD_VERSION
+            release = root / self.latest.version
             release.mkdir()
-            selected = subprocess.CompletedProcess([], 0, f"installed\n{setup.PACKAGE_VERSION}\namd64\n")
-            with patch.object(setup, "RELEASE_ROOT", str(root)), patch.object(setup, "RELEASE", str(release)), \
+            selected = subprocess.CompletedProcess([], 0, f"installed\n{self.latest.package_version}\namd64\n")
+            with patch.object(setup, "RELEASE_ROOT", str(root)), patch.object(setup, "CONFIG", str(root / "config.json")), \
                     patch.object(setup, "_safe_directory"), patch.object(setup, "binary_architecture", return_value="amd64"), \
+                    patch.object(setup, "latest_release", return_value=(self.latest, self.url, "1" * 64)), \
                     patch.object(setup, "run", return_value=selected) as run, \
                     patch.object(setup, "validate_installed_release") as validate, \
                     patch.object(setup, "download_package") as download:
-                setup.install_release()
-                validate.assert_called_once_with(release, "amd64")
+                self.assertEqual(setup.install_release(), self.latest)
+                validate.assert_called_once_with(release, self.latest, "amd64")
                 download.assert_not_called()
                 self.assertEqual(run.call_count, 1)
                 self.assertEqual(run.call_args.args[0][0], "dpkg-query")
@@ -165,53 +183,78 @@ class InstallerTests(unittest.TestCase):
                     setup.install_release()
                 download.assert_not_called()
 
-    def test_new_release_installs_local_verified_package_and_runtime_dependencies(self):
+    def test_upgrading_installs_new_package_alongside_legacy_runtime(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            release = root / setup.BUILD_VERSION
-            def downloaded(arch, directory):
+            legacy = root / LEGACY_BUILD_VERSION
+            legacy.mkdir()
+            config_path = root / "config.json"
+            config_path.write_text('{"version": 2}')
+            release = root / self.latest.version
+
+            def downloaded(build, url, digest, directory):
                 package = directory / "verified.deb"
                 package.write_bytes(b"verified")
                 return package
-            with patch.object(setup, "RELEASE_ROOT", str(root)), patch.object(setup, "RELEASE", str(release)), \
+            with patch.object(setup, "RELEASE_ROOT", str(root)), patch.object(setup, "CONFIG", str(config_path)), \
                     patch.object(setup, "_safe_directory"), patch.object(setup, "binary_architecture", return_value="amd64"), \
-                    patch.object(setup, "run", return_value=subprocess.CompletedProcess([], 1, "")) as run, \
+                    patch.object(setup, "latest_release", return_value=(self.latest, self.url, "1" * 64)), \
+                    patch.object(setup, "run") as run, patch.object(setup, "_installed_package", return_value=True), \
                     patch.object(setup, "download_package", side_effect=downloaded), \
                     patch.object(setup, "validate_package") as validate, \
                     patch.object(setup, "validate_installed_release") as installed:
-                setup.install_release()
-                validate.assert_called_once()
+                self.assertEqual(setup.install_release(), self.latest)
+                self.assertTrue(legacy.is_dir())
+                self.assertEqual(config_path.read_text(), '{"version": 2}')
+                self.assertEqual(validate.call_args.args[1:], (self.latest, "amd64"))
                 command = run.call_args.args[0]
                 self.assertEqual(command[:2], ["apt-get", "install"])
                 self.assertIn("--no-install-recommends", command)
+                self.assertIn("--no-remove", command)
                 self.assertTrue(command[-1].endswith("/verified.deb"))
-                installed.assert_called_once_with(release, "amd64")
+                installed.assert_called_once_with(release, self.latest, "amd64")
                 self.assertEqual(setup.PACKAGES, ("python3-aiohttp",))
 
+    def test_existing_build_is_reused_when_release_lookup_fails_or_would_downgrade(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / self.latest.version).mkdir()
+            config_path = root / "config.json"
+            config_path.write_text('{"build_version": "1.12.3-bw1"}')
+            with patch.object(setup, "RELEASE_ROOT", str(root)), patch.object(setup, "CONFIG", str(config_path)), \
+                    patch.object(setup, "_safe_directory"), patch.object(setup, "binary_architecture", return_value="amd64"), \
+                    patch.object(setup, "latest_release", side_effect=[
+                        RuntimeError("service unavailable"), (GuacamoleBuild(LEGACY_BUILD_VERSION), self.url, "1" * 64)
+                    ]), patch.object(setup, "_installed_package", return_value=True), \
+                    patch.object(setup, "validate_installed_release"), patch.object(setup, "download_package") as download:
+                for _ in range(2):
+                    self.assertEqual(setup.install_release(), self.latest)
+                download.assert_not_called()
+
     def test_installed_build_metadata_must_match_selected_architecture_and_version(self):
-        metadata = dict(upstream_version=setup.VERSION, build_version=setup.BUILD_VERSION,
-                        package_version=setup.PACKAGE_VERSION, architecture="amd64", distribution="trixie")
+        metadata = dict(upstream_version=self.latest.upstream_version, build_version=self.latest.version,
+                        package_version=self.latest.package_version, architecture="amd64", distribution="trixie")
         with patch.object(setup, "validate_release"), patch.object(setup, "read_json_file", return_value=metadata):
-            setup.validate_installed_release(Path("/tmp/release"), "amd64")
+            setup.validate_installed_release(Path("/tmp/release"), self.latest, "amd64")
             with self.assertRaisesRegex(RuntimeError, "unmanaged"):
-                setup.validate_installed_release(Path("/tmp/release"), "arm64")
+                setup.validate_installed_release(Path("/tmp/release"), self.latest, "arm64")
 
     def test_download_failure_never_installs_or_builds_unverified_code(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            with patch.object(setup, "RELEASE_ROOT", str(root)), patch.object(setup, "RELEASE", str(root / "release")), \
+            with patch.object(setup, "RELEASE_ROOT", str(root)), patch.object(setup, "CONFIG", str(root / "config.json")), \
                     patch.object(setup, "_safe_directory"), patch.object(setup, "binary_architecture", return_value="amd64"), \
-                    patch.object(setup, "run", return_value=subprocess.CompletedProcess([], 1, "")) as run, \
+                    patch.object(setup, "latest_release", return_value=(self.latest, self.url, "1" * 64)), \
+                    patch.object(setup, "run") as run, \
                     patch.object(setup, "download_package", side_effect=RuntimeError("checksum mismatch")), \
                     patch.object(setup, "validate_package") as validate:
                 with self.assertRaisesRegex(RuntimeError, "checksum"):
                     setup.install_release()
                 validate.assert_not_called()
-                self.assertEqual(run.call_count, 1)
-                self.assertEqual(run.call_args.args[0][0], "dpkg-query")
+                run.assert_not_called()
 
     def test_namespace_and_fixed_relay_units_are_unprivileged(self):
-        units = setup.render_units("agent", 1000, 1000)
+        units = setup.render_units("agent", 1000, 1000, self.latest)
         gateway = units["basaltwater-guacamole.service"]
         self.assertIn("PrivateNetwork=true", gateway)
         self.assertIn("User=agent", gateway)
@@ -219,6 +262,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("LimitCORE=0", gateway)
         self.assertIn("KillMode=mixed", gateway)
         self.assertIn("Type=notify", gateway)
+        self.assertIn("--build-version " + self.latest.version, gateway)
         self.assertIn("NotifyAccess=main", gateway)
         relay = units["basaltwater-guacamole-rdp.service"]
         self.assertIn("RuntimeDirectoryMode=0700", relay)
@@ -239,14 +283,14 @@ class InstallerTests(unittest.TestCase):
                 patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(b"data")), \
                 patch.object(setup.time, "monotonic", side_effect=[0, 121]):
             with self.assertRaisesRegex(RuntimeError, "two minutes"):
-                setup.download_package("amd64", Path(temporary))
+                setup.download_package(self.latest, self.url, "1" * 64, Path(temporary))
         with tempfile.TemporaryDirectory() as temporary:
             source = MagicMock()
             source.__enter__.return_value = source
             source.read1.return_value.__len__.return_value = 64 * 1024 * 1024 + 1
             with patch.object(setup.urllib.request, "urlopen", return_value=source):
                 with self.assertRaisesRegex(RuntimeError, "64 MiB"):
-                    setup.download_package("amd64", Path(temporary))
+                    setup.download_package(self.latest, self.url, "1" * 64, Path(temporary))
 
     def test_configuration_preflight_happens_before_removing_public_ingress(self):
         with patch.object(panel, "_preflight_web_panel_removal", return_value=(None, False)), \
@@ -299,6 +343,10 @@ class InstallerTests(unittest.TestCase):
                 return os.stat_result(result)
             with patch.object(Path, "lstat", root_owned):
                 setup.validate_release(release)
+                linked_release = release.with_name("linked-release")
+                linked_release.symlink_to(release)
+                with self.assertRaisesRegex(RuntimeError, "Unsafe.*release directory"):
+                    setup.validate_release(linked_release)
                 (release / "share/all.js").chmod(0o666)
                 with self.assertRaisesRegex(RuntimeError, "Unsafe.*entry"):
                     setup.validate_release(release)
@@ -355,8 +403,10 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(service.asyncio, "create_subprocess_exec", new=AsyncMock(return_value=process)) as launch, \
                 patch.object(service.web, "AppRunner", return_value=runner):
             with self.assertRaisesRegex(RuntimeError, "guacd failed"):
-                await service.serve(dict(username="agent", origins=["https://fixture"]))
+                await service.serve(dict(username="agent", origins=["https://fixture"], build_version="1.12.3-bw1"))
         command = launch.call_args.args
+        self.assertEqual(command[0], "/opt/basaltwater-guacamole/1.12.3-bw1/sbin/guacd")
+        self.assertEqual(launch.call_args.kwargs["env"]["LD_LIBRARY_PATH"], "/opt/basaltwater-guacamole/1.12.3-bw1/lib")
         self.assertEqual(command[command.index("-l") + 1], "4822")
         self.assertEqual(command[command.index("-p") + 1], "/run/basaltwater-guacamole/guacd.pid")
         self.assertNotIn("-P", command)

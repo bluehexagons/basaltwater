@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import html
-from pathlib import Path
 import secrets
 import time
 
@@ -15,7 +14,6 @@ from common.service_tools.guacamole_service import (
     ASSETS, ATTACH_TIMEOUT, CSS, Gateway, IDLE_TIMEOUT, MAX_SESSION, Session,
 )
 from common.service_tools.web_panel_templates import render_document
-from lib.guacamole_config import RELEASE
 
 
 class ConsoleGateway(Gateway):
@@ -68,7 +66,7 @@ Clipboard and file transfer are disabled.</p><noscript>JavaScript is required fo
         self.authenticate(request)
         if request.query:
             raise web.HTTPBadRequest(text="Invalid asset URL")
-        paths = {"all.js": Path(RELEASE) / "share/all.js", "console.js": ASSETS / "guacamole-console.js"}
+        paths = {"all.js": self.release / "share/all.js", "console.js": ASSETS / "guacamole-console.js"}
         path = paths.get(request.match_info["name"])
         if path is None:
             raise web.HTTPNotFound()

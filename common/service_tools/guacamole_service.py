@@ -36,7 +36,7 @@ from common.service_tools.web_panel_features import discover_features
 from common.service_tools.web_panel_templates import panel_navigation, render_document
 from desktop import session_runtime as desktop
 from lib.atomic_io import read_json_file
-from lib.guacamole_config import HTTP_SOCKET, RDP_SOCKET, RELEASE, SSH_SOCKET
+from lib.guacamole_config import HTTP_SOCKET, LEGACY_BUILD_VERSION, RDP_SOCKET, RELEASE, SSH_SOCKET, GuacamoleBuild
 from lib.validation import validate_filesystem_path, validate_network_ip
 from lib.validators import validate_host, validate_username
 
@@ -65,6 +65,8 @@ def load_configuration(path: str) -> dict:
             or not isinstance(value.get("origins"), list) or not 1 <= len(value["origins"]) <= 64
             or any(not isinstance(origin, str) or not origin.startswith("https://") or len(origin) > 300 for origin in value["origins"])):
         raise ValueError("Invalid Guacamole configuration")
+    if "build_version" in value:
+        GuacamoleBuild(value["build_version"])
     return value
 
 
@@ -150,6 +152,7 @@ class Gateway:
 
     def __init__(self, config: dict):
         self.config = config
+        self.release = GuacamoleBuild(config["build_version"]).directory if "build_version" in config else Path(RELEASE)
         self.csrf = secrets.token_urlsafe(32)
         self.session: Session | None = None
         self.lock = asyncio.Lock()
@@ -282,7 +285,7 @@ Keep administrator sign-ins and privilege approvals on your own device.</p>
         self.authenticate(request)
         if request.query:
             raise web.HTTPBadRequest(text="Invalid asset URL")
-        paths = {"all.js": Path(RELEASE) / "share/all.js", "desktop.js": ASSETS / "guacamole.js"}
+        paths = {"all.js": self.release / "share/all.js", "desktop.js": ASSETS / "guacamole.js"}
         path = paths.get(request.match_info["name"])
         if path is None:
             raise web.HTTPNotFound()
@@ -774,6 +777,7 @@ async def serve(config: dict | None) -> None:
             await server.serve_forever()
         return
     app = create_app(config)
+    release = app[GATEWAY_KEY].release
     runner = web.AppRunner(app, access_log=None, shutdown_timeout=10)
     process = None
     server = None
@@ -781,12 +785,12 @@ async def serve(config: dict | None) -> None:
     try:
         server = await asyncio.start_server(lambda r, w: relay(r, w, outside=False), "127.0.0.1", 3389)
         ssh_server = await asyncio.start_server(lambda r, w: relay(r, w, outside=False, console=True), "127.0.0.1", 2222)
-        process = await asyncio.create_subprocess_exec(f"{RELEASE}/sbin/guacd", "-f", "-b", "127.0.0.1", "-l", "4822", "-L", "error",
+        process = await asyncio.create_subprocess_exec(f"{release}/sbin/guacd", "-f", "-b", "127.0.0.1", "-l", "4822", "-L", "error",
                                                      "-p", str(Path(HTTP_SOCKET).parent / "guacd.pid"),
                                                      env={**{key: value for key, value in os.environ.items() if key != "NOTIFY_SOCKET"},
-                                                          "LD_LIBRARY_PATH": f"{RELEASE}/lib"},
+                                                          "LD_LIBRARY_PATH": f"{release}/lib"},
                                                      stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        # Fail startup if the pinned native gateway does not listen promptly.
+        # Fail startup if the selected native gateway does not listen promptly.
         for _ in range(50):
             if process.returncode is not None:
                 raise RuntimeError("guacd failed to start")
@@ -826,9 +830,16 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--config")
     mode.add_argument("--rdp-relay", action="store_true")
+    parser.add_argument("--build-version", type=GuacamoleBuild, default=LEGACY_BUILD_VERSION)
     args = parser.parse_args()
     try:
-        asyncio.run(run_service(None if args.rdp_relay else load_configuration(args.config)))
+        config = None
+        if args.config:
+            config = load_configuration(args.config)
+            # Unit rollback restores this argument along with the prior service
+            # definition, even before setup restores its saved configuration.
+            config["build_version"] = args.build_version.version
+        asyncio.run(run_service(config))
     except KeyboardInterrupt:
         return 0
     except (OSError, ValueError, RuntimeError):

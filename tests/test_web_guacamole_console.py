@@ -17,7 +17,8 @@ from common.service_tools import guacamole_console as console, guacamole_service
 from common.service_tools.guacamole_protocol import Parser, filter_instruction, handshake, instruction
 from common.service_tools.web_panel_features import PanelFeatures
 from desktop import guacamole_steps as setup
-from lib.guacamole_config import SSH_SERVICE
+from lib import guacamole_config
+from lib.guacamole_config import SSH_SERVICE, GuacamoleBuild
 
 PIN = "[127.0.0.1]:2222 ssh-ed25519 " + "A" * 68
 
@@ -69,6 +70,21 @@ class ConsoleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/console/?host=evil", headers=self.headers)).status, 400)
         self.assertEqual((await self.client.get("/console/assets/unknown.js", headers=self.headers)).status, 404)
         self.assertIsNone(self.gateway.session)
+
+    async def test_desktop_and_console_serve_the_selected_clients(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for version in ("1.12.3-bw1", "1.12.3-bw2"):
+                asset = root / version / "share/all.js"
+                asset.parent.mkdir(parents=True)
+                asset.write_text(version)
+            with patch.object(guacamole_config, "RELEASE_ROOT", str(root)):
+                app = service.create_app(self.gateway.config | {"build_version": "1.12.3-bw2"})
+            async with TestClient(TestServer(app)) as client:
+                for page in ("desktop", "console"):
+                    response = await client.get(f"/{page}/assets/all.js", headers=self.headers)
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(await response.text(), "1.12.3-bw2")
 
     async def test_both_access_pages_keep_installed_navigation_and_hide_unavailable_sections(self):
         self.gateway.config["admin"] = True
@@ -201,7 +217,7 @@ class ConsoleInstallationTests(unittest.TestCase):
         for username in ("root", "agent\nAllowUsers root", "../agent"):
             with self.assertRaises(ValueError):
                 setup.ssh_configuration(username)
-        units = setup.render_units("agent", 1000, 1000)
+        units = setup.render_units("agent", 1000, 1000, GuacamoleBuild("1.12.3-bw1"))
         login = units[f"{SSH_SERVICE}@.service"]
         self.assertIn("PartOf=" + SSH_SERVICE + ".socket", login)
         self.assertIn("CollectMode=inactive-or-failed\n[Service]", login)

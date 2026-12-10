@@ -17,14 +17,15 @@ import urllib.request
 from lib.atomic_io import read_json_file, remove_file_durable, write_json_atomic, write_text_atomic
 from lib.config import SetupConfig
 from lib.guacamole_config import (
-    BINARY_HASHES, BUILD_REPOSITORY, BUILD_VERSION, CONFIG, PACKAGE_NAME, PACKAGE_VERSION,
-    RDP_SERVICE, RELEASE, RELEASE_ROOT, SERVICE, SSH_CONFIG, SSH_HOST_KEY, SSH_SERVICE,
-    SSH_SOCKET, UNIT_MARKER, VERSION, validate_guacamole_settings,
+    BUILD_REPOSITORY, CONFIG, LEGACY_BUILD_VERSION, RDP_SERVICE, RELEASE_ROOT, SERVICE,
+    SSH_CONFIG, SSH_HOST_KEY, SSH_SERVICE, SSH_SOCKET, UNIT_MARKER, GuacamoleBuild, validate_guacamole_settings,
 )
 from lib.machine_state import can_manage_system_services
+from lib.maintenance_defaults import APT_LOCK_OPTIONS
+from lib.release_management import fetch_latest_verified_github_release_asset
 from lib.remote_utils import install_package, is_dry_run, read_os_release, run
 from lib.unit_transaction import UnitOwnership, UnitRecoveryError, inspect_unit_state, remove_units, replace_units, snapshot_unit_file
-from lib.validation import validate_filesystem_path
+from lib.validation import validate_filesystem_path, validate_package_name
 from lib.validators import validate_username
 
 PACKAGES = ("python3-aiohttp",)
@@ -44,17 +45,35 @@ def binary_architecture() -> str:
     if distribution.get("ID") != "debian" or distribution.get("VERSION_CODENAME") != "trixie":
         raise RuntimeError("--guacamole binary packages require Debian 13 (Trixie)")
     arch = run(["dpkg", "--print-architecture"], capture_output=True).stdout.strip()
-    if arch not in BINARY_HASHES:
+    if arch != "amd64":
         raise RuntimeError(f"No Guacamole binary package for Debian Trixie architecture {arch!r}")
     return arch
 
 
-def download_package(architecture: str, directory: Path) -> Path:
-    """Bound and verify a release asset using the checksum reviewed in source."""
-    name = f"{PACKAGE_NAME}_{PACKAGE_VERSION}_trixie_{architecture}.deb"
-    target = directory / name
+def latest_release() -> tuple[GuacamoleBuild, str, str]:
+    def asset_matches(tag: str, name: str) -> bool:
+        if tag.startswith("v"):
+            try:
+                return name == GuacamoleBuild(tag[1:]).filename
+            except ValueError:
+                pass
+        return False
+
+    tag, url, digest = fetch_latest_verified_github_release_asset(
+        BUILD_REPOSITORY, asset_matches=asset_matches,
+        missing_asset_description="No supported stable Guacamole binary package",
+    )
+    build = GuacamoleBuild(tag[1:])
+    expected_url = f"https://github.com/{BUILD_REPOSITORY}/releases/download/{tag}/{quote(build.filename, safe='')}"
+    if url != expected_url:
+        raise RuntimeError("Unexpected Guacamole release asset URL")
+    return build, url, digest
+
+
+def download_package(build: GuacamoleBuild, url: str, sha256: str, directory: Path) -> Path:
+    """Bound and verify the selected package against GitHub's asset digest."""
+    target = directory / build.filename
     validate_filesystem_path(str(target), must_exist=False)
-    url = f"https://github.com/{BUILD_REPOSITORY}/releases/download/v{BUILD_VERSION}/{quote(name, safe='')}"
     digest = hashlib.sha256()
     with urllib.request.urlopen(url, timeout=30) as source, target.open("xb") as output:
         total = 0
@@ -67,58 +86,90 @@ def download_package(architecture: str, directory: Path) -> Path:
                 raise RuntimeError("Guacamole binary exceeds 64 MiB")
             output.write(data)
             digest.update(data)
-    if digest.hexdigest() != BINARY_HASHES[architecture]:
+    if digest.hexdigest() != sha256:
         raise RuntimeError("Guacamole binary checksum mismatch")
     return target
 
 
-def validate_package(package: Path, architecture: str) -> None:
+def validate_package(package: Path, build: GuacamoleBuild, architecture: str) -> None:
     """Confirm the verified asset is the exact package this setup selected."""
     result = run(["dpkg-deb", "--show", "--showformat=${Package}\n${Version}\n${Architecture}\n",
                   str(package)], capture_output=True)
-    if result.stdout.splitlines() != [PACKAGE_NAME, PACKAGE_VERSION, architecture]:
+    if result.stdout.splitlines() != [build.package_name, build.package_version, architecture]:
         raise RuntimeError("Guacamole binary package metadata mismatch")
 
 
-def validate_installed_release(release: Path, architecture: str) -> None:
+def validate_installed_release(release: Path, build: GuacamoleBuild, architecture: str) -> None:
     validate_release(release)
-    metadata = read_json_file(str(release / ".basaltwater-release.json"))
-    expected = dict(upstream_version=VERSION, build_version=BUILD_VERSION,
-                    package_version=PACKAGE_VERSION, architecture=architecture,
+    metadata = read_json_file(str(release / ".basaltwater-release.json"), max_bytes=16384)
+    expected = dict(upstream_version=build.upstream_version, build_version=build.version,
+                    package_version=build.package_version, architecture=architecture,
                     distribution="trixie")
     if not isinstance(metadata, dict) or any(metadata.get(key) != value for key, value in expected.items()):
         raise RuntimeError("Refusing an unmanaged Guacamole release")
 
 
-def install_release() -> None:
-    """Install a pinned binary and its runtime dependencies; reuse unchanged installs."""
-    arch = binary_architecture()
-    root, release = Path(RELEASE_ROOT), Path(RELEASE)
-    _safe_directory(root)
+def _installed_package(build: GuacamoleBuild, architecture: str) -> bool:
     installed = run(
-        ["dpkg-query", "--show", "--showformat=${db:Status-Status}\n${Version}\n${Architecture}\n", PACKAGE_NAME],
+        ["dpkg-query", "--show", "--showformat=${db:Status-Status}\n${Version}\n${Architecture}\n",
+         validate_package_name(build.package_name)],
         capture_output=True, check=False,
     )
-    selected = installed.returncode == 0 and installed.stdout.splitlines() == ["installed", PACKAGE_VERSION, arch]
+    return installed.returncode == 0 and installed.stdout.splitlines() == ["installed", build.package_version, architecture]
+
+
+def install_release() -> GuacamoleBuild:
+    """Install the selected runtime alongside any currently active package."""
+    arch = binary_architecture()
+    root = Path(RELEASE_ROOT)
+    _safe_directory(root)
+    try:
+        settings = read_json_file(CONFIG, max_bytes=16384)
+    except FileNotFoundError:
+        current = None
+    else:
+        if not isinstance(settings, dict):
+            raise ValueError("Invalid saved Guacamole configuration")
+        current = GuacamoleBuild(settings.get("build_version", LEGACY_BUILD_VERSION))
+    try:
+        build, url, digest = latest_release()
+    except RuntimeError:
+        if current is None:
+            raise
+        print("  Warning: Guacamole release check unavailable; checking the configured package")
+        build, url, digest = current, "", ""
+    if current is not None and current.order > build.order:
+        print("  Warning: Guacamole release check returned an earlier build; retaining the configured package")
+        build, url, digest = current, "", ""
+
+    release = root / build.version
     if release.exists() or release.is_symlink():
-        _safe_directory(release)
-        validate_installed_release(release, arch)
-        if not selected:
+        validate_installed_release(release, build, arch)
+        if not _installed_package(build, arch):
             raise RuntimeError("Guacamole release is not owned by the expected installed package")
-        return
+        return build
+    if not url:
+        raise RuntimeError("Configured Guacamole release is missing; unable to fetch or upgrade it")
     with tempfile.TemporaryDirectory(prefix=".guacamole-package-", dir=root) as temporary:
         directory = Path(temporary)
-        package = download_package(arch, directory)
-        validate_package(package, arch)
+        package = download_package(build, url, digest, directory)
+        validate_package(package, build, arch)
         # APT's unprivileged downloader needs access to this verified local file.
         directory.chmod(0o755)
         package.chmod(0o644)
-        run(["apt-get", "install", "-y", "--no-install-recommends", "--reinstall", str(package)], timeout=600)
-    validate_installed_release(release, arch)
+        run(["apt-get", "install", *APT_LOCK_OPTIONS, "-y", "--no-install-recommends", "--no-remove", "--reinstall", str(package)],
+            timeout=600)
+    validate_installed_release(release, build, arch)
+    if not _installed_package(build, arch):
+        raise RuntimeError("Guacamole package was not installed")
+    print(f"  ✓ Installed Guacamole runtime {build.version}")
+    return build
 
 
 def validate_release(release: Path) -> None:
     """Never reuse mutable code or libraries escaping the managed release."""
+    if release.is_symlink() or not release.is_dir():
+        raise RuntimeError(f"Unsafe or missing Guacamole release directory: {release}")
     for path in (release, *release.rglob("*")):
         info = path.lstat()
         if stat.S_ISLNK(info.st_mode):
@@ -134,7 +185,7 @@ def validate_release(release: Path) -> None:
         raise RuntimeError("Guacamole release is incomplete; inspect it before rerunning setup")
 
 
-def render_units(username: str, uid: int, gid: int) -> dict[str, str]:
+def render_units(username: str, uid: int, gid: int, build: GuacamoleBuild) -> dict[str, str]:
     """Confine guacd to fixed local endpoints; OpenSSH owns Unix logins."""
     if username == "root" or not validate_username(username) or uid <= 0 or gid < 0:
         raise ValueError("Guacamole requires a valid non-root account")
@@ -222,7 +273,7 @@ RuntimeDirectory={SERVICE}
 RuntimeDirectoryMode=0711
 ReadWritePaths=/run/user/{uid}
 Environment=HOME=/nonexistent
-ExecStart=/usr/bin/python3 {SCRIPT} --config {CONFIG}
+ExecStart=/usr/bin/python3 {SCRIPT} --config {CONFIG} --build-version {build.version}
 [Install]
 WantedBy=multi-user.target
 """,
@@ -345,7 +396,7 @@ def configure_guacamole(config: SetupConfig, identities: list[str]) -> None:
         raise RuntimeError("Guacamole requires a machine that can manage system services")
     preflight_units()
     preflight_configuration()
-    install_release()
+    build = install_release()
     for package in PACKAGES:
         if not install_package(package, package, ["apt-get", "install", "-y", "-qq", "--no-install-recommends", package]):
             raise RuntimeError(f"Failed to install Guacamole dependency: {package}")
@@ -367,10 +418,11 @@ def configure_guacamole(config: SetupConfig, identities: list[str]) -> None:
     origins = ["https://" + (f"[{host}]" if ":" in host else host) + (f":{config.web_panel_port}" if config.web_panel_port != 443 else "") for host in identities]
     validate_filesystem_path(CONFIG, must_exist=False)
     _safe_directory(Path(CONFIG).parent)
-    configure_services({"version": 2, "username": config.username, "uid": account.pw_uid,
+    configure_services({"version": 2, "build_version": build.version,
+                        "username": config.username, "uid": account.pw_uid,
                         "origins": origins, "certificate": fingerprint,
                         "ssh_host_key": prepare_ssh_host_key(),
                         "admin": config.privilege_broker_port is not None,
                         "socket_gid": pwd.getpwnam("www-data").pw_gid},
-                       render_units(config.username, account.pw_uid, account.pw_gid))
+                       render_units(config.username, account.pw_uid, account.pw_gid, build))
     print("  ✓ Guacamole browser desktop configured (HTTPS panel only)")

@@ -27,7 +27,7 @@ basaltw patch 192.168.1.50 agent --guacamole
 | Flag | Effect |
 | --- | --- |
 | `--guacamole` | Install the browser desktop, console and shared desktop prerequisites; requires `--web-panel` and `--ssl` on a new setup |
-| `--no-guacamole` | Remove browser desktop/console access and their managed units; retain the desktop, applications and pinned release |
+| `--no-guacamole` | Remove browser desktop and console access and their managed units. Retain the desktop, applications and installed runtime packages. |
 | `--no-web-panel` | Remove the panel and Guacamole access together |
 
 Without `--rdp`, XRDP remains bound to loopback and no RDP firewall ingress is
