@@ -327,6 +327,11 @@ queued requests, terminal job records, and their artifacts.
 
 ### Install an additional Node version
 
+Builder setup provisions supported Node release lines with the npm supplied by
+each new runtime. Setup's package refresh also updates npm on the default LTS
+runtime. A project with an exact `packageManager` declaration still requires
+that version in its chosen runtime.
+
 Run this on the enrolled builder during an idle maintenance window. Substitute
 the exact Node and npm versions reviewed for your project. This uses the managed
 tool inventory and holds shared capacity while changing it.

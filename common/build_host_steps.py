@@ -845,6 +845,7 @@ def _install_node_toolchain(config: SetupConfig) -> None:
         majors = tuple(baseline.split(".", 1)[0] for baseline in baselines)
         # A major pin and its engine floor may require a newer patch even
         # when the newest overall LTS belongs to another release line.
+        # Keep the npm supplied by each runtime or installed for a project.
         for version in (*baselines, *majors, "lts/*"):
             run([
                 "runuser", "-u", BUILD_ACCOUNT, "--", "env", "-i",
@@ -853,7 +854,6 @@ def _install_node_toolchain(config: SetupConfig) -> None:
                 "PATH=/usr/bin:/bin", "LANG=C.UTF-8",
                 "/usr/bin/python3", "-I", SOURCE_ROOT + "/basaltwater.py", "node", "install",
                 "--project", BUILD_NODE_HOME, "--version", version,
-                "--package-manager", "npm@11.18.0",
             ], cwd=BUILD_NODE_HOME)
     finally:
         try:

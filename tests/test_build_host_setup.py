@@ -414,7 +414,7 @@ class BuildHostSetupUnitTests(unittest.TestCase):
                     self.assertEqual(argv[argv.index("/usr/bin/python3"):][:6], [
                         "/usr/bin/python3", "-I", setup.SOURCE_ROOT + "/basaltwater.py",
                         "node", "install", "--project"])
-                    self.assertEqual(argv[-2:], ["--package-manager", "npm@11.18.0"])
+                    self.assertNotIn("--package-manager", argv)
                     if argv[argv.index("--version") + 1] == failure:
                         raise RuntimeError("install failed")
                 elif failure == "chown" and argv[2] != "root:root" and argv[0] == "chown":
