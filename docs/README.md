@@ -27,6 +27,8 @@ each section index routes to its detailed pages.
 
 ## Project records
 
+- The December 2026 review records reliability findings across setup, builds,
+  runner updates, storage, HTTPS, Proxmox, and Node. [Repository review](repository-review-2026-12.md)
 - The audit records fourteen findings, their fixes, the steps for existing
   installations and the checks completed for each change. [Security review](security-review.md)
 - [Release qualification](release-qualification.md) tracks the v2.0 preview and
