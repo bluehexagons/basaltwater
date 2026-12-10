@@ -11,6 +11,7 @@ import argparse
 import json
 import subprocess
 import sys
+from contextlib import nullcontext, redirect_stdout
 from dataclasses import replace
 from typing import Optional
 
@@ -731,7 +732,7 @@ def run_proxmox_command(args: argparse.Namespace) -> int:
         ProxmoxSummaryError,
         ValueError,
     ) as exc:
-        print(f"Error: {exc}")
+        print(f"Error: {exc}", file=sys.stderr if getattr(args, "json", False) else sys.stdout)
         return 1
 
 
@@ -895,7 +896,8 @@ def _cmd_join_cluster(args: argparse.Namespace, workspace: Optional[str]) -> int
 
 def _cmd_containers_ls(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    rows = list_containers(host)
+    with redirect_stdout(sys.stderr) if args.json else nullcontext():
+        rows = list_containers(host)
     if args.json:
         payload = envelope(
             provider=host.provider,
@@ -929,9 +931,10 @@ def _cmd_containers_ls(args: argparse.Namespace, workspace: Optional[str]) -> in
 
 def _cmd_status(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    state = get_container_status(host, args.vmid)
+    with redirect_stdout(sys.stderr) if args.json else nullcontext():
+        state = get_container_status(host, args.vmid)
+        guests = list_containers(host) if args.json else []
     if args.json:
-        guests = list_containers(host)
         guest = next((item for item in guests if item.vmid == args.vmid), None)
         resource = VMRecord(
             id=str(args.vmid),
@@ -1004,7 +1007,8 @@ def _cmd_destroy(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 def _cmd_health(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    report = health_check(host, args.vmid, probe_ssh=not args.no_ssh)
+    with redirect_stdout(sys.stderr) if args.json else nullcontext():
+        report = health_check(host, args.vmid, probe_ssh=not args.no_ssh)
     if args.json:
         payload = envelope(
             provider=host.provider,

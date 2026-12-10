@@ -245,17 +245,30 @@ class TestProxmoxCliContainerOps(_CliFixture):
         self.assertIn("web", out)
         self.assertIn("lxc", out)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox_guest.subprocess.run")
     def test_ls_json_uses_common_envelope(self, mock_run) -> None:
         mock_run.side_effect = [
             _completed("VMID Status Name\n100 running web\n"),
             _completed("VMID NAME STATUS MEM(MB) BOOTDISK(GB) PID\n"),
         ]
-        rc, out = self._run("ls", "pve1", "--json")
+        diagnostics = io.StringIO()
+        with redirect_stderr(diagnostics):
+            rc, out = self._run("ls", "pve1", "--json")
         self.assertEqual(rc, 0)
         payload = json.loads(out)
         self.assertEqual(payload["operation"], "list")
         self.assertEqual(payload["resources"][0]["id"], "100")
+        self.assertIn("pct list", diagnostics.getvalue())
+
+    @patch("lib.proxmox_guest.subprocess.run")
+    def test_ls_json_ssh_failure_reports_only_to_stderr(self, mock_run) -> None:
+        mock_run.return_value = _completed("Permission denied", returncode=255)
+        diagnostics = io.StringIO()
+        with redirect_stderr(diagnostics):
+            rc, out = self._run("ls", "pve1", "--json")
+        self.assertEqual(rc, 1)
+        self.assertEqual(out, "")
+        self.assertIn("Permission denied", diagnostics.getvalue())
 
     @patch("lib.proxmox_manage._ssh_run")
     def test_status_prints_value(self, mock_run) -> None:
@@ -264,18 +277,21 @@ class TestProxmoxCliContainerOps(_CliFixture):
         self.assertEqual(rc, 0)
         self.assertIn("running", out)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox_guest.subprocess.run")
     def test_status_json_uses_common_envelope(self, mock_run) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
             _completed("VMID Status Name\n100 running web\n"),
             _completed("VMID NAME STATUS MEM(MB) BOOTDISK(GB) PID\n"),
         ]
-        rc, out = self._run("status", "pve1", "100", "--json")
+        diagnostics = io.StringIO()
+        with redirect_stderr(diagnostics):
+            rc, out = self._run("status", "pve1", "100", "--json")
         self.assertEqual(rc, 0)
         payload = json.loads(out)
         self.assertEqual(payload["operation"], "status")
         self.assertEqual(payload["resources"][0]["state"], "running")
+        self.assertIn("pct status 100", diagnostics.getvalue())
 
     @patch("lib.proxmox_manage._ssh_run")
     def test_start_runs_pct_start(self, mock_run) -> None:
@@ -396,7 +412,7 @@ class TestProxmoxCliContainerOps(_CliFixture):
         self.assertEqual(rc, 0)
         self.assertIn("HEALTHY", out)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox_guest.subprocess.run")
     def test_health_json_uses_common_envelope(self, mock_run) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -404,10 +420,13 @@ class TestProxmoxCliContainerOps(_CliFixture):
             _completed("OK\n"),
             _completed("OK\n"),
         ]
-        rc, out = self._run("health", "pve1", "100", "--json")
+        diagnostics = io.StringIO()
+        with redirect_stderr(diagnostics):
+            rc, out = self._run("health", "pve1", "100", "--json")
         self.assertEqual(rc, 0)
         payload = json.loads(out)
         self.assertTrue(payload["resources"][0]["healthy"])
+        self.assertIn("pct config 100", diagnostics.getvalue())
 
     @patch("lib.proxmox_manage._ssh_run")
     def test_health_returns_one_when_unhealthy(self, mock_run) -> None:
