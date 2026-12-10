@@ -64,7 +64,7 @@ class ControllerTests(unittest.TestCase):
             self.assertEqual(request["key"], SECRET)
             return {"identity": dict(IDENTITY)}
         if action == "identity":
-            return {"endpoint": URL, "version": management.VERSION}
+            return {"endpoint": URL, "version": "0.29.8"}
         if action == "issue":
             self.assertEqual(management.inspect_enrollment(workspace=self.workspace)["phase"], "issuing")
             return {"id": "9", "expiry": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
@@ -130,14 +130,14 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(management.inspect_enrollment(workspace=self.workspace))
 
     def test_wrong_server_and_unprepared_target_fail_before_issuance(self):
-        for reply in ({"endpoint": "https://other.example.com", "version": management.VERSION},
-                      {"endpoint": URL, "version": "0.28.0"}):
+        for reply in ({"endpoint": "https://other.example.com", "version": "0.29.8"},
+                      {"endpoint": URL, "version": "0.29.9"}, {"endpoint": URL, "version": []}):
             self.transport.side_effect = None
             self.transport.return_value = reply
             with self.assertRaisesRegex(ValueError, "identity differs"):
                 management.enroll_machine("office", self.target, TAGS, workspace=self.workspace)
             self.assertIsNone(management.inspect_enrollment(workspace=self.workspace))
-        self.transport.side_effect = [{"endpoint": URL, "version": management.VERSION}, {"phase": "joining", "identity": None}]
+        self.transport.side_effect = [{"endpoint": URL, "version": "0.29.7"}, {"phase": "joining", "identity": None}]
         with self.assertRaisesRegex(ValueError, "not prepared"):
             management.enroll_machine("office", self.target, TAGS, workspace=self.workspace)
 

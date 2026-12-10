@@ -23,7 +23,7 @@ from lib.config import SetupConfig
 from lib.headscale_backup import snapshot_files, validate_backup
 from lib.headscale_private import read_private
 from lib.headscale_server import (
-    SHA256, VERSION, Release, ServerManifest, ServerPaths, configtest, installed_version,
+    REVIEWED_SHA256, SUPPORTED_ARCHITECTURES, Release, ServerManifest, ServerPaths, configtest, installed_version,
     manifest_for, preflight, private_directory, regular_bytes, render_config, render_nginx,
     require_capabilities, stopped, verify_package,
 )
@@ -55,8 +55,12 @@ def validate_adoption_review(config: SetupConfig, reviewed: object) -> ServerMan
             or type(reviewed["schema"]) is not int or reviewed["schema"] != 1
             or reviewed["authority"] is not True):
         raise ValueError("Explicit root-reviewed adoption authority required")
-    manifest = manifest_for(config)
-    if reviewed["binding"] != asdict(manifest):
+    binding = reviewed["binding"]
+    version = binding.get("version") if isinstance(binding, dict) else None
+    if not isinstance(version, str) or version not in REVIEWED_SHA256:
+        raise ValueError("Adoption requires a reviewed Headscale version")
+    manifest = manifest_for(config, version)
+    if binding != asdict(manifest):
         raise ValueError("Review differs from explicitly requested network binding")
     return manifest
 
@@ -97,16 +101,19 @@ def _unit_state(unit: Path) -> dict:
     return fields
 
 
-def _package_identity(package: Path) -> dict:
-    """Compare executable and unit bytes against the pinned, verified DEB."""
+def _package_identity(package: Path) -> tuple[Release, dict]:
+    """Compare executable and unit bytes against a reviewed official DEB."""
     architecture = run(["dpkg", "--print-architecture"], capture_output=True).stdout.strip()
-    if architecture not in SHA256:
+    if architecture not in SUPPORTED_ARCHITECTURES:
         raise ValueError("Unsupported native architecture")
-    release = Release(VERSION, architecture, SHA256[architecture])
     # Freeze the exact verified input before dpkg-deb reads it again.
     content = regular_bytes(package)
-    if _digest(content) != release.sha256:
-        raise ValueError("Adoption requires the exact pinned package")
+    digest = _digest(content)
+    version = next((version for version, digests in REVIEWED_SHA256.items()
+                    if digests.get(architecture) == digest), None)
+    if version is None:
+        raise ValueError("Adoption requires a reviewed official package")
+    release = Release(version, architecture, digest)
     with tempfile.TemporaryDirectory(prefix="headscale-adoption-package-") as temporary:
         root = Path(temporary)
         frozen = root / "headscale.deb"
@@ -122,19 +129,19 @@ def _package_identity(package: Path) -> dict:
             extracted_unit = root / "payload/lib/systemd/system/headscale.service"
         for actual, expected in ((binary, root / "payload/usr/bin/headscale"), (unit, extracted_unit)):
             if regular_bytes(actual) != regular_bytes(expected):
-                raise ValueError("Native binary/unit differs from pinned package")
+                raise ValueError("Native binary/unit differs from the reviewed package")
         identities = {"binary": _identity(binary, uid=0, gid=0, mode=0o755),
                       "unit": _identity(unit, uid=0, gid=0, mode=0o644)}
-    if shutil.which("headscale") != str(binary) or installed_version() != VERSION:
-        raise ValueError("Installed binary/PATH differs from pinned native binary")
+    if shutil.which("headscale") != str(binary) or installed_version() != release.version:
+        raise ValueError("Installed binary/PATH differs from the reviewed native binary")
     package_state = run(["dpkg-query", "-W", "-f=${Status}|${Version}|${Architecture}", "headscale"],
                         capture_output=True).stdout.strip()
-    if package_state != f"hold ok installed|{VERSION}|{architecture}":
+    if package_state != f"hold ok installed|{release.version}|{architecture}":
         raise ValueError("Installed package identity mismatch")
     if "headscale" not in run(["apt-mark", "showhold"], capture_output=True).stdout.splitlines():
-        raise ValueError("Hold the pinned package explicitly before adoption")
-    return dict(architecture=architecture, sha256=release.sha256, installed=package_state,
-                systemd=_unit_state(unit), **identities)
+        raise ValueError("Hold the reviewed package explicitly before adoption")
+    return release, dict(architecture=architecture, sha256=release.sha256, installed=package_state,
+                         systemd=_unit_state(unit), **identities)
 
 
 def _inspect(config: SetupConfig, package: Path, paths: ServerPaths) -> dict:
@@ -173,7 +180,7 @@ def _inspect(config: SetupConfig, package: Path, paths: ServerPaths) -> dict:
             raise ValueError("Headscale SQLite integrity check failed")
     finally:
         connection.close()
-    package_identity = _package_identity(package)
+    release, package_identity = _package_identity(package)
     run(["nginx", "-t"], capture_output=True)
     firewall = run(["ufw", "status"], capture_output=True).stdout
     if "Status: active" not in firewall:
@@ -182,7 +189,7 @@ def _inspect(config: SetupConfig, package: Path, paths: ServerPaths) -> dict:
         if not re.search(r"^" + re.escape(port) + r"\s+ALLOW\s+Anywhere\s*$", firewall, re.MULTILINE):
             raise ValueError("Explicit native ingress firewall allowances required")
     stopped()
-    return dict(schema=1, authority=False, binding=asdict(manifest_for(config)),
+    return dict(schema=1, authority=False, binding=asdict(manifest_for(config, release.version)),
                 files=identities, package=package_identity, firewall=firewall)
 
 

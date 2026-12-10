@@ -21,16 +21,25 @@ from lib.atomic_io import parse_json, read_json_file, write_bytes_atomic
 from lib.config import SetupConfig
 from lib.headscale_config import validate_headscale_settings, validate_headscale_url
 from lib.machine_state import can_manage_firewall, can_manage_system_services
+from lib.maintenance_defaults import APT_LOCK_OPTIONS
 from lib.operation_state import OperationStateStore
 from lib.remote_utils import get_os_id, run
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_host
 
-VERSION = "0.29.7"
-SHA256 = {
-    "amd64": "d230c5fc8db06cf1868f4ec0077b89e5e2ccf3b22a3259efa6d080db2d5f921c",
-    "arm64": "a68f258a2a13a87321671f8cc613500986ffc40d0d2eacfdbf0b890b8b94227e",
+INSTALL_VERSION = "0.29.8"
+SUPPORTED_ARCHITECTURES = {"amd64", "arm64"}
+# Both official releases use the reviewed configuration and management schema.
+REVIEWED_SHA256 = {
+    "0.29.7": {
+        "amd64": "d230c5fc8db06cf1868f4ec0077b89e5e2ccf3b22a3259efa6d080db2d5f921c",
+        "arm64": "a68f258a2a13a87321671f8cc613500986ffc40d0d2eacfdbf0b890b8b94227e",
+    },
+    "0.29.8": {
+        "amd64": "11033dcbf681ff0d143fa1f4f9360ac69fe87d52e09228d4bd51c5d68577be50",
+        "arm64": "9b81f14bd06486b2dc4b9eb3ef05e6df693cb6c0cbcf052fa09a1e05fd458b3d",
+    },
 }
 
 
@@ -84,7 +93,7 @@ class Release:
 
     def __post_init__(self) -> None:
         version_tuple(self.version)
-        if self.architecture not in SHA256 or not re.fullmatch(r"[0-9a-f]{64}", self.sha256):
+        if self.architecture not in SUPPORTED_ARCHITECTURES or not re.fullmatch(r"[0-9a-f]{64}", self.sha256):
             raise ValueError("Unsupported architecture or invalid release digest")
 
     @property
@@ -155,7 +164,7 @@ def load_manifest(paths: ServerPaths) -> ServerManifest | None:
     return manifest
 
 
-def manifest_for(config: SetupConfig, version: str = VERSION) -> ServerManifest:
+def manifest_for(config: SetupConfig, version: str = INSTALL_VERSION) -> ServerManifest:
     validate_headscale_settings(config, complete=True)
     version_tuple(version)
     return ServerManifest(1, version, f"https://{config.headscale_domain}", str(config.headscale_base_domain))
@@ -362,7 +371,7 @@ def install_deb(package: Path, release: Release) -> None:
     stopped()
     # Package maintainer scripts cannot expose the upstream default listeners.
     run(["systemctl", "mask", "headscale.service"])
-    run(["apt-get", "install", "-y", "--allow-downgrades", "--allow-change-held-packages",
+    run(["apt-get", "install", *APT_LOCK_OPTIONS, "-y", "--allow-downgrades", "--allow-change-held-packages",
          "-o", "Dpkg::Options::=--force-confold", "-o", "Dpkg::Options::=--force-confdef", str(package)])
     run(["apt-mark", "hold", "headscale"])
     if installed_version() != release.version:
@@ -371,12 +380,11 @@ def install_deb(package: Path, release: Release) -> None:
 
 def preflight(config: SetupConfig, paths: ServerPaths) -> ServerManifest | None:
     """Read actual listeners/files before any package, config or service changes."""
-    candidate = manifest_for(config)
     render_config(config, paths)
     for path in (paths.etc, paths.data, paths.private, paths.nginx.parent):
         check_directory_path(str(path))
     previous = load_manifest(paths)
-    if previous and previous != candidate:
+    if previous and (previous.version not in REVIEWED_SHA256 or previous != manifest_for(config, previous.version)):
         raise ValueError("Headscale endpoint/base/version change requires explicit migration or controlled upgrade")
     if previous:
         for path in (paths.config, paths.etc / "policy.hujson", paths.data / "noise_private.key",

@@ -15,13 +15,12 @@ from lib.atomic_io import parse_json, remove_file_durable, write_json_atomic
 from lib.concurrency import resource_lock
 from lib.headscale_client import native
 from lib.headscale_dns_binding import dns_binding_lease
-from lib.headscale_server import ServerPaths, load_manifest, regular_bytes
+from lib.headscale_server import REVIEWED_SHA256, ServerPaths, load_manifest, regular_bytes
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.validation import validate_network_ip
 from lib.validators import validate_username
 
 LIMIT = 1024 * 1024
-VERSION = "0.29.7"  # Must change with the reviewed native schema subset.
 SCHEMAS = {"users_list": (), "users_create": ("name",), "users_delete": ("id",),
            "nodes_list": (), "register": ("user", "auth_id"),
            "node_expire": ("id",), "node_delete": ("id",)}
@@ -98,6 +97,7 @@ class NativeAdmin:
     def __init__(self, paths: ServerPaths = ServerPaths()):
         self.paths = paths
         self.endpoint = ""
+        self.version = ""
         self.config = {}
 
     def verify(self) -> None:
@@ -105,7 +105,7 @@ class NativeAdmin:
             raise AdminError("Headscale administration requires root")
         manifest = load_manifest(self.paths)
         self.config = parse_json(regular_bytes(self.paths.config).decode())
-        if (manifest is None or manifest.version != VERSION or type(self.config) is not dict
+        if (manifest is None or manifest.version not in REVIEWED_SHA256 or type(self.config) is not dict
                 or self.config.get("server_url") != manifest.endpoint
                 or self.config.get("unix_socket") != str(self.paths.socket)
                 or self.config.get("unix_socket_permission") != "0600"
@@ -120,9 +120,9 @@ class NativeAdmin:
         binary = os.stat("/usr/bin/headscale", follow_symlinks=False)
         if not stat.S_ISREG(binary.st_mode) or binary.st_uid != 0 or binary.st_mode & 0o022:
             raise AdminError("Unsafe native server binary")
-        if not re.fullmatch(r"headscale version v?" + re.escape(VERSION),
-                            native(["/usr/bin/headscale", "version"], limit=4096).splitlines()[0].strip()):
-            raise AdminError("Native binary differs from schema pin")
+        reported = native(["/usr/bin/headscale", "version"], limit=4096).partition("\n")[0].strip()
+        if not re.fullmatch(r"headscale version v?" + re.escape(manifest.version), reported):
+            raise AdminError("Native binary version differs from the managed manifest")
         state = dict(line.split("=", 1) for line in native([
             "/usr/bin/systemctl", "show", "headscale",
             "--property=ActiveState,User,ExecStart,Environment,EnvironmentFiles,MainPID"],
@@ -138,6 +138,7 @@ class NativeAdmin:
         if (running.st_dev, running.st_ino) != (binary.st_dev, binary.st_ino):
             raise AdminError("Running server differs from pinned binary; reconcile restart")
         self.endpoint = manifest.endpoint
+        self.version = manifest.version
 
     def rpc(self, method: str, **fields):
         from lib.headscale_admin_schema import messages

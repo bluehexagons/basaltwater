@@ -1,4 +1,4 @@
-"""Wire-compatible subset of official Headscale v0.29.7 headscale.v1 protos.
+"""Wire-compatible subset of the Headscale v0.29.7 and v0.29.8 headscale.v1 protos.
 
 Field numbers/types come from proto/headscale/v1/{user,node,auth,preauthkey}.proto
 at https://github.com/juanfont/headscale/tree/v0.29.7/proto/headscale/v1.

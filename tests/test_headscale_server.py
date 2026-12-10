@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 import json
 from pathlib import Path
 import subprocess
@@ -242,6 +243,33 @@ class HeadscaleServerTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 server.load_manifest(paths)
 
+    def test_preflight_accepts_the_matching_reviewed_installed_release(self):
+        config = configuration()
+        with tempfile.TemporaryDirectory() as root:
+            paths = fixture_paths(root)
+            for directory in (paths.etc, paths.data, paths.private, paths.nginx.parent):
+                directory.mkdir(mode=0o700)
+            paths.config.write_text(server.render_config(config, paths))
+            paths.config.chmod(0o600)
+            for path in (paths.etc / "policy.hujson", paths.data / "noise_private.key",
+                         paths.data / "derp_server_private.key", paths.data / "db.sqlite", paths.nginx):
+                path.touch(mode=0o600)
+            with patch.object(server, "run", return_value=subprocess.CompletedProcess([], 0, "")), \
+                    patch.object(server.Path, "glob", return_value=[]), \
+                    patch.object(server, "installed_version") as installed_version:
+                for version in ("0.29.7", "0.29.8"):
+                    with self.subTest(version=version):
+                        manifest = server.manifest_for(config, version)
+                        write_json_atomic(str(paths.manifest), asdict(manifest))
+                        installed_version.return_value = version
+                        self.assertEqual(server.preflight(config, paths), manifest)
+                installed_version.return_value = "0.29.7"
+                with self.assertRaisesRegex(ValueError, "version differs"):
+                    server.preflight(config, paths)
+                write_json_atomic(str(paths.manifest), asdict(server.manifest_for(config, "0.29.9")))
+                with self.assertRaisesRegex(ValueError, "controlled upgrade"):
+                    server.preflight(config, paths)
+
     def test_large_or_hardlinked_native_files_are_refused(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "native"
@@ -333,7 +361,8 @@ class HeadscaleServerTests(unittest.TestCase):
                 raise RuntimeError("install failure")
         run.side_effect = execute
         with self.assertRaises(RuntimeError):
-            server.install_deb(Path("/tmp/fixture.deb"), server.Release(server.VERSION, "amd64", server.SHA256["amd64"]))
+            version = server.INSTALL_VERSION
+            server.install_deb(Path("/tmp/fixture.deb"), server.Release(version, "amd64", server.REVIEWED_SHA256[version]["amd64"]))
         self.assertEqual(run.call_args_list[0].args[0], ["systemctl", "mask", "headscale.service"])
         self.assertFalse(any("unmask" in call.args[0] for call in run.call_args_list))
 

@@ -52,7 +52,8 @@ class AdoptionTests(unittest.TestCase):
         patch.object(adoption, "ServerPaths", wraps=server.ServerPaths).start().side_effect = (
             lambda *args: server.ServerPaths(*args) if args else self.paths)
         patch.object(adoption, "_ancestors").start()
-        self.package = patch.object(adoption, "_package_identity", return_value={"pin": server.VERSION}).start()
+        release = server.Release("0.29.7", "amd64", server.REVIEWED_SHA256["0.29.7"]["amd64"])
+        self.package = patch.object(adoption, "_package_identity", return_value=(release, {"pin": release.version})).start()
         account = SimpleNamespace(pw_uid=max(os.getuid(), 1000), pw_gid=max(os.getgid(), 1000))
         patch.object(adoption.pwd, "getpwnam", return_value=account).start()
         original_stat = Path.stat
@@ -85,6 +86,7 @@ class AdoptionTests(unittest.TestCase):
 
     def test_preserves_identity_and_backup_then_setup_rerun(self):
         manifest = self.adopt()
+        self.assertEqual(manifest.version, "0.29.7")
         self.assertEqual(server.load_manifest(self.paths), manifest)
         self.assertFalse((self.paths.private / "operation.json").exists())
         for path, content in self.original.items():
@@ -240,7 +242,7 @@ class NativeIdentityTests(unittest.TestCase):
             path.write_bytes(b"foreign package")
             path.chmod(0o600)
             run.return_value = SimpleNamespace(stdout="amd64")
-            with self.assertRaisesRegex(ValueError, "pinned package"):
+            with self.assertRaisesRegex(ValueError, "reviewed official package"):
                 adoption._package_identity(path)
             self.assertEqual(run.call_count, 1)
 
@@ -259,7 +261,7 @@ class NativeIdentityTests(unittest.TestCase):
                 if command[0] == "dpkg":
                     output = "amd64"
                 elif command[0] == "dpkg-query":
-                    output = "hold ok installed|0.29.7|amd64"
+                    output = "hold ok installed|0.29.8|amd64"
                 elif command[0] == "apt-mark":
                     output = "headscale\n"
                 else:
@@ -273,17 +275,19 @@ class NativeIdentityTests(unittest.TestCase):
                 return SimpleNamespace(stdout=output)
             with patch.object(adoption, "run", side_effect=execute), \
                     patch.object(adoption, "regular_bytes", side_effect=read), \
-                    patch.dict(adoption.SHA256, {"amd64": adoption._digest(package.read_bytes())}), \
+                    patch.dict(adoption.REVIEWED_SHA256, {"0.29.8": {"amd64": adoption._digest(package.read_bytes())}}), \
                     patch.object(adoption, "verify_package"), patch.object(adoption, "_ancestors"), \
                     patch.object(adoption, "_identity", return_value={"sha256": "fixture"}), \
                     patch.object(adoption, "_unit_state", return_value={}), \
-                    patch.object(adoption, "installed_version", return_value="0.29.7"), \
+                    patch.object(adoption, "installed_version", return_value="0.29.8"), \
                     patch.object(adoption.shutil, "which", return_value="/usr/bin/headscale"):
-                self.assertEqual(adoption._package_identity(package)["architecture"], "amd64")
+                release, identity = adoption._package_identity(package)
+                self.assertEqual(release.version, "0.29.8")
+                self.assertEqual(identity["architecture"], "amd64")
                 for path in ("/usr/bin/headscale", "/usr/lib/systemd/system/headscale.service"):
                     changed.clear()
                     changed.add(path)
-                    with self.assertRaisesRegex(ValueError, "differs from pinned"):
+                    with self.assertRaisesRegex(ValueError, "differs from the reviewed package"):
                         adoption._package_identity(package)
 
     def test_foreign_schema_refused_without_live_mutation(self):

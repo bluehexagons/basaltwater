@@ -252,7 +252,7 @@ class SetupTests(unittest.TestCase):
             if service == "client":
                 return {"phase": "enrolled", "identity": identity}
             if request["action"] == "identity":
-                return {"endpoint": self.server.url, "version": management.VERSION}
+                return {"endpoint": self.server.url, "version": "0.29.7"}
             self.assertEqual("inspect", request["action"])
             return {"nodes": [node]}
 

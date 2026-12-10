@@ -208,3 +208,13 @@ separate from Playwright Firefox. Native client-identity portability, power loss
 and broader interruption boundaries retain their documented limits.
 The retained logout-intent and pre-enrollment recovery paths have mocked fault
 coverage; their lost-response scenarios have not been fault-injected natively.
+
+## Headscale 0.29.8 patch check
+
+A disposable Debian 13 amd64 container loaded the same SQLite database under
+Headscale 0.29.7 and 0.29.8. The two enrolled userspace Tailscale clients, 1.104.7
+and 1.106.4, retained their node IDs and addresses and exchanged direct pings in
+both directions after the upgrade. Basaltwater's Unix-socket gRPC adapter listed
+the nodes and completed user creation and deletion on 0.29.8. The arm64 check
+covered the published DEB digest and metadata. The controlled upgrade and
+rollback path also passed its offline tests.

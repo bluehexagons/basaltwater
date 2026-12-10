@@ -25,7 +25,7 @@ class HeadscaleBackupTests(unittest.TestCase):
         self.paths = fixture_paths(self.root)
         for directory in (self.paths.etc, self.paths.data, self.paths.private):
             directory.mkdir(mode=0o700)
-        self.manifest = server.manifest_for(configuration())
+        self.manifest = server.manifest_for(configuration(), "0.29.7")
         write_json_atomic(str(self.paths.manifest), asdict(self.manifest))
         self.paths.config.write_text(server.render_config(configuration(), self.paths))
         (self.paths.etc / "policy.hujson").write_text('{"acls": []}')

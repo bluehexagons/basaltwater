@@ -9,11 +9,12 @@ import re
 import uuid
 
 from lib.concurrency import resource_lock
-from lib.headscale_admin import VERSION, approved_tags, identifier
+from lib.headscale_admin import approved_tags, identifier
 from lib.headscale_client import _identity
 from lib.headscale_config import validate_headscale_url
 from lib.headscale_private import read_private, write_private
 from lib.headscale_registry import resolve_server
+from lib.headscale_server import REVIEWED_SHA256
 from lib.headscale_transport import SSHBinding, exchange, parse_ssh_binding
 from lib.workspace import normalize_workspace_dir
 
@@ -70,6 +71,13 @@ def _control(binding: ManagementBinding, action: str, parameters: dict) -> dict:
     return exchange(binding.ssh, "management", {"endpoint": binding.endpoint, "action": action, "parameters": parameters})
 
 
+def _matches_control_identity(binding: ManagementBinding) -> bool:
+    identity = _control(binding, "identity", {})
+    version = identity.get("version")
+    return (set(identity) == {"endpoint", "version"} and identity["endpoint"] == binding.endpoint
+            and isinstance(version, str) and version in REVIEWED_SHA256)
+
+
 def bind_management(reference: str, ssh: SSHBinding, *, workspace: str | None = None,
                     dry_run: bool = False) -> ManagementBinding:
     selected = resolve_server(reference, workspace)
@@ -83,7 +91,7 @@ def bind_management(reference: str, ssh: SSHBinding, *, workspace: str | None = 
         current = _bindings(workspace)
         if selected.id in current and current[selected.id] != candidate:
             raise ValueError("Remove the existing management binding explicitly before replacing it")
-        if _control(candidate, "identity", {}) != {"endpoint": selected.url, "version": VERSION}:
+        if not _matches_control_identity(candidate):
             raise ValueError("Observed managed server differs from explicit binding")
         # Recheck discovery after network I/O before publishing controller state.
         if resolve_server(selected.id, workspace) != selected:
@@ -180,7 +188,7 @@ def enroll_machine(reference: str, target: SSHBinding, tags: list[str], *,
             resource_lock("headscale-enrollment", normalize_workspace_dir(workspace)):
         if resolve_management(binding.server_id, workspace=workspace) != binding or _journal(workspace) != old:
             raise ValueError("Enrollment selection changed; inspect before retry")
-        if _control(binding, "identity", {}) != {"endpoint": binding.endpoint, "version": VERSION}:
+        if not _matches_control_identity(binding):
             raise ValueError("Managed server identity differs")
         observed = exchange(target, "client", {"action": "inspect", "url": binding.endpoint, "tags": tags})
         if observed.get("phase") == "enrolled":

@@ -186,7 +186,7 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(channel.unary_unary.return_value.call_args.kwargs["timeout"], 10)
 
     def test_service_binding_checks_running_binary_and_environment(self):
-        manifest = ServerManifest(1, "0.29.7", "https://vpn.example.com", "mesh.example.net")
+        manifest = ServerManifest(1, "0.29.8", "https://vpn.example.com", "mesh.example.net")
         config = {"server_url": manifest.endpoint, "unix_socket": str(self.adapter.paths.socket),
                   "unix_socket_permission": "0600", "dns": {"base_domain": manifest.base_domain},
                   "log": {"level": "warn"}}
@@ -194,16 +194,19 @@ class NativeTests(unittest.TestCase):
                    "ExecStart={ path=/usr/bin/headscale ; argv[]=/usr/bin/headscale serve ; }\n"
                    "Environment=\nEnvironmentFiles=\nMainPID=123\n")
         binary = SimpleNamespace(st_mode=stat.S_IFREG | 0o755, st_uid=0, st_dev=1, st_ino=2)
-        for response, running, accepted in [(service, binary, True),
-                (service.replace("EnvironmentFiles=\n", ""), binary, True),
-                (service.replace("Environment=", "Environment=HEADSCALE_CONFIG=/tmp/evil"), binary, False),
-                (service.replace("EnvironmentFiles=", "EnvironmentFiles=/tmp/evil"), binary, False),
-                (service, SimpleNamespace(st_dev=1, st_ino=3), False)]:
-            with patch.object(admin.os, "geteuid", return_value=0), patch.object(admin, "load_manifest", return_value=manifest), patch.object(admin, "regular_bytes", return_value=json.dumps(config).encode()), patch.object(admin, "check_directory_path"), patch.object(Path, "lstat", return_value=SimpleNamespace(st_mode=stat.S_IFSOCK | 0o600, st_uid=99)), patch.object(admin.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=99)), patch.object(admin.os, "stat", side_effect=[binary, running]), patch.object(admin, "native", side_effect=["headscale version v0.29.7\ncommit: example\nbuild time: example\nbuilt with: go1.27.3 linux/amd64\n", response]):
+        for version, response, running, accepted in [
+                ("0.29.8", service, binary, True),
+                ("0.29.8", service.replace("EnvironmentFiles=\n", ""), binary, True),
+                ("0.29.7", service, binary, False),
+                ("0.29.8", service.replace("Environment=", "Environment=HEADSCALE_CONFIG=/tmp/evil"), binary, False),
+                ("0.29.8", service.replace("EnvironmentFiles=", "EnvironmentFiles=/tmp/evil"), binary, False),
+                ("0.29.8", service, SimpleNamespace(st_dev=1, st_ino=3), False)]:
+            with patch.object(admin.os, "geteuid", return_value=0), patch.object(admin, "load_manifest", return_value=manifest), patch.object(admin, "regular_bytes", return_value=json.dumps(config).encode()), patch.object(admin, "check_directory_path"), patch.object(Path, "lstat", return_value=SimpleNamespace(st_mode=stat.S_IFSOCK | 0o600, st_uid=99)), patch.object(admin.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=99)), patch.object(admin.os, "stat", side_effect=[binary, running]), patch.object(admin, "native", side_effect=[f"headscale version v{version}\ncommit: example\n", response]):
                 adapter = admin.NativeAdmin()
                 if accepted:
                     adapter.verify()
                     self.assertEqual(adapter.endpoint, manifest.endpoint)
+                    self.assertEqual(adapter.version, manifest.version)
                 else:
                     with self.assertRaises(admin.AdminError):
                         adapter.verify()

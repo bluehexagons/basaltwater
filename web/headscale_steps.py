@@ -12,7 +12,7 @@ from lib.atomic_io import write_bytes_atomic, write_json_atomic
 from lib.config import SetupConfig
 from lib.headscale_config import validate_headscale_settings
 from lib.headscale_server import (
-    SHA256, VERSION, Release, ServerPaths, configtest, health, install_deb,
+    INSTALL_VERSION, REVIEWED_SHA256, Release, ServerPaths, configtest, health, install_deb,
     load_manifest, manifest_for, preflight, private_directory, publish_config,
     regular_bytes, render_config, render_nginx, require_capabilities,
     runtime_operation, stopped,
@@ -78,9 +78,10 @@ def configure_headscale(config: SetupConfig) -> None:
                 health(paths)
                 return
             architecture = run(["dpkg", "--print-architecture"], capture_output=True).stdout.strip()
-            if architecture not in SHA256:
+            packages = REVIEWED_SHA256[INSTALL_VERSION]
+            if architecture not in packages:
                 raise ValueError("Headscale official native packages support amd64 and arm64")
-            release = Release(VERSION, architecture, SHA256[architecture])
+            release = Release(INSTALL_VERSION, architecture, packages[architecture])
             with tempfile.TemporaryDirectory(prefix="headscale-package-") as temporary:
                 package = Path(temporary) / "headscale.deb"
                 run(["curl", "--fail", "--location", "--proto", "=https", "--tlsv1.2",
@@ -116,7 +117,7 @@ def configure_headscale(config: SetupConfig) -> None:
                 setup_certificate_renewal()
                 _nginx_publish(render_nginx(str(config.headscale_domain)), paths)
                 publish_config(content, paths, gid=account.pw_gid)
-                write_json_atomic(str(paths.manifest), asdict(manifest_for(config)))
+                write_json_atomic(str(paths.manifest), asdict(manifest_for(config, release.version)))
             except BaseException:
                 # Activation can succeed before manifest publication fails.
                 # Keep this fresh installation inert across reboot/recovery.

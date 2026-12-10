@@ -12,17 +12,14 @@ qualify deployment or client platforms.
 
 The step requires Debian, root, APT, persistent systemd services, active Nginx,
 Certbot and an active project-managed UFW firewall. The parent setup plan must
-provision those prerequisites first. Official native packages support amd64 and
-arm64; this implementation pins 0.29.7 and verifies SHA256 and DEB metadata.
+provision those prerequisites first. Fresh setup installs the official
+[Headscale 0.29.8 release](https://github.com/juanfont/headscale/releases/tag/v0.29.8)
+on amd64 or arm64 after verifying SHA-256 and DEB metadata. The patch fixes
+connectivity between Tailscale 1.106 and older peers. The
+[reviewed package digests](../../lib/headscale_server.py) cover both 0.29.7 and
+0.29.8 for setup reconciliation and administration.
 
-| Architecture | SHA256 |
-| --- | --- |
-| amd64 | `d230c5fc8db06cf1868f4ec0077b89e5e2ccf3b22a3259efa6d080db2d5f921c` |
-| arm64 | `a68f258a2a13a87321671f8cc613500986ffc40d0d2eacfdbf0b890b8b94227e` |
-
-Artifacts use the official release URL pattern
-`https://github.com/juanfont/headscale/releases/download/v0.29.7/headscale_0.29.7_linux_ARCH.deb`.
-The [tagged config example](https://github.com/juanfont/headscale/blob/v0.29.7/config-example.yaml)
+The [tagged config example](https://github.com/juanfont/headscale/blob/v0.29.8/config-example.yaml)
 is the configuration reference; the package supplies its native service account
 and hardened systemd unit. Installation persistently masks the service before
 APT runs and holds the package against unattended upgrades. The mask remains
@@ -79,10 +76,11 @@ valid IPv6 addresses whose components happen to match reserved port numbers.
 ## Reruns, adoption and interrupted operations
 
 Managed reruns retain native config (including later verified DNS), policy,
-database and keys. A changed endpoint, base domain, version or inconsistent
-manifest is refused. Ordinary setup does not upgrade an existing database.
-The currently pinned setup renderer must be updated/requalified before ordinary
-setup can reconcile a server upgraded beyond that pin.
+database and keys. Setup verifies the installed version against the managed
+manifest and recognizes both reviewed patches. Endpoint and base domain changes
+require explicit migration. Use the [controlled upgrade](#controlled-upgrades)
+for an existing database and update the Basaltwater controller and server tools
+before moving an existing server to 0.29.8.
 
 Existing unmanaged directories, binaries, systemd units, occupied listeners or
 conflicting ingress fail closed. Automatic adoption is intentionally unavailable.
@@ -99,12 +97,12 @@ backup, *, dry_run=False) -> ServerManifest` consumes its reviewed private JSON.
 Neither API discovers authority, installs packages, changes native ownership,
 rewrites config/policy/DNS, rotates keys, checkpoints data, or starts the daemon.
 The only production writes are private journal, backup and ownership metadata.
-The package input must be the pinned official DEB above, retained privately for
-recovery; extraction is confined to temporary scratch storage.
+Supply a reviewed official DEB and retain it privately for recovery. Extraction
+uses temporary scratch storage.
 
 Supported adoption requires all of these existing conditions:
 
-- Debian root/service/firewall capabilities; pinned 0.29.7 amd64/arm64 package,
+- Debian root/service/firewall capabilities and a reviewed amd64 or arm64 package,
   installed package metadata and package hold. `/usr/bin/headscale` and
   `/usr/lib/systemd/system/headscale.service` must match the verified DEB bytes.
   The loaded unit must use that fragment (the Debian `/lib` alias is accepted),
@@ -252,9 +250,9 @@ Follow the [upstream upgrade requirements](https://headscale.net/stable/setup/up
 review release notes, use latest patches and advance sequentially through minor
 versions. `validate_upgrade` checks an explicitly supplied reviewed release
 inventory; it does not discover releases or claim a caller's inventory is fresh.
-The integration must obtain and review current upstream release metadata and
-checksums before presenting an upgrade. Only the installation baseline above is
-currently pinned/verified by this implementation.
+Obtain and review current upstream release metadata and checksums before an
+upgrade. Both reviewed patches share the same configuration and admin protocol
+schema.
 
 `upgrade_headscale` requires verified target and matching recovery DEBs, stopped
 service, reviewed release inventory and a new private backup destination. It

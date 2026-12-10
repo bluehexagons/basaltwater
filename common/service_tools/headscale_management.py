@@ -53,7 +53,7 @@ def take_key(adapter, key_id: str) -> dict:
         if info.st_uid != 0 or info.st_mode & 0o077:
             raise ValueError("Unsafe private key delivery")
         material = admin.regular_bytes(key_path).decode()
-        # v0.29.7 returns the secret once at creation. Subsequent lists return
+        # Headscale returns the secret once at creation. Subsequent lists return
         # only hskey-auth-{12-character-prefix}-***, never the full secret.
         parsed = re.fullmatch(r"hskey-auth-([A-Za-z0-9_-]{12})-[A-Za-z0-9_-]{64}", material)
         if parsed is None or keys[0].key != "hskey-auth-" + parsed.group(1) + "-***":
@@ -105,7 +105,7 @@ def execute_request(payload: bytes) -> dict:
             raise ValueError("Explicit management endpoint mismatch")
         action, parameters = request["action"], request["parameters"]
         if action == "identity" and not parameters:
-            result = {"endpoint": adapter.endpoint, "version": admin.VERSION}
+            result = {"endpoint": adapter.endpoint, "version": adapter.version}
         elif action == "inspect" and not parameters:
             result = admin.inspect_machine_keys()
             intent = read_private(str(adapter.paths.private / "key-intent.json"))
