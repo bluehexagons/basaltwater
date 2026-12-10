@@ -520,8 +520,13 @@ class SetupTests(unittest.TestCase):
             steps.install_client("trixie")
         self.assertEqual(calls[0], [steps.DROPIN, steps.PRIVACY])
         self.assertEqual(calls[1], ["systemctl", "daemon-reload"])
+        update = next(c for c in calls if c[0] == "apt-get" and "update" in c)
         install = next(c for c in calls if c[0] == "apt-get" and "install" in c)
+        self.assertIn("APT::Update::Error-Mode=any", update)
+        self.assertLess(calls.index(update), calls.index(install))
         self.assertIn("APT::Get::AllowUnauthenticated=false", install)
+        self.assertIn("DPkg::Lock::Timeout=300", install)
+        self.assertIn("tailscale=1.104.7", install)
         self.assertNotIn("hold", str(calls))
 
 

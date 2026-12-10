@@ -15,6 +15,7 @@ from lib.apt_sources import get_debian_codename
 from lib.atomic_io import write_bytes_atomic, write_text_atomic
 from lib.headscale_config import validate_headscale_settings, validate_headscale_url
 from lib.machine_state import can_manage_firewall, can_manage_system_services
+from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
 from lib.remote_utils import is_dry_run, missing_packages, run
 from lib.setup_directories import check_directory_path, directory_fd
 
@@ -92,7 +93,7 @@ def install_client(codename: str) -> None:
     # defaults were weakened. Subsequent ordinary APT security updates remain on.
     options = ["-o", f"Dir::Etc::sourcelist={SOURCE}", "-o", "Dir::Etc::sourceparts=-",
                "-o", "APT::Get::AllowUnauthenticated=false", "-o", "Acquire::AllowInsecureRepositories=false"]
-    run(["apt-get", *options, "update"], timeout=180)
+    run(["apt-get", *options, *APT_UPDATE_OPTIONS, "update"], timeout=180)
     policy = client.native(["apt-cache", *options, "policy", "tailscale"])
     candidates = [line.strip().removeprefix("Candidate: ") for line in policy.splitlines()
                   if line.strip().startswith("Candidate: ")]
@@ -100,7 +101,7 @@ def install_client(codename: str) -> None:
         raise client.ClientError("Cannot establish authenticated client package candidate")
     candidate = candidates[0]
     client.version(candidate)
-    run(["apt-get", *options, "install", "-y", "tailscale=" + candidate], timeout=300)
+    run(["apt-get", *options, *APT_LOCK_OPTIONS, "install", "-y", "tailscale=" + candidate], timeout=600)
     if missing_packages(["tailscale"]):
         raise client.ClientError("Native client package installation not verified")
     installed = client._object(["tailscale", "version", "--json"])

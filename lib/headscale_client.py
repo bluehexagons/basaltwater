@@ -28,7 +28,6 @@ NATIVE_STATE = "/var/lib/tailscale/tailscaled.state"
 NATIVE_SOCKET = "/run/tailscale/tailscaled.sock"
 CONTROL_CONFIG = "/etc/headscale/config.yaml"
 SECURITY_FLOOR = (1, 104, 4)
-VERIFIED_VERSION = "1.104.7"
 PRIVACY_DROPIN = "/etc/systemd/system/tailscaled.service.d/10-basaltwater-privacy.conf"
 PRIVACY_CONTENT = '[Service]\nEnvironment="TS_NO_LOGS_NO_SUPPORT=true"\n'
 
