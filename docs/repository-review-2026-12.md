@@ -86,9 +86,9 @@ Nginx. A hostname omitted from the request can use a self-signed certificate
 if it has no existing usable certificate. [Certificate setup](../web/ssl_steps.py) · [Nginx certificate selection](../lib/nginx_config.py)
 
 Deployment SSL now rejects requests over 100 names before requesting a certificate.
-The count includes generated API hostnames. Before regenerating HTTPS routes,
-setup checks the certificate Nginx would select for each name and verifies
-its trust chain.
+The count comes from the rendered route groups, including API hostnames that
+have their own routes. Before regenerating HTTPS routes, setup checks the
+certificate Nginx would select for each name and verifies its trust chain.
 
 ## Proxmox health reports differ across SSH failures
 
@@ -172,3 +172,44 @@ publication and explicit reselection of the previous release.
   setup marker would stop the real refresh. The preview now checks that marker
   and reports the blocker. A matching recovery record can still be previewed.
   [Debian refresh](../lib/refresh.py)
+
+## Verification of the fixes
+
+The next pass started at `dc4c8660` and traced certificate reuse and deployment
+routing, both Proxmox health commands, multi-instance runner updates, and
+adjacent retry and recovery paths. Temporary state and simulated failures
+covered the following fixes.
+
+- The shared Let's Encrypt installer could reuse a certificate whose leaf and
+  key matched even when its chain was untrusted. Deployment setup would then
+  fail its Nginx certificate check on every retry. The installer now checks
+  trust before reusing a certificate and after issuance. An untrusted cached
+  certificate triggers a replacement.
+  [Certificate installer](../web/ssl_steps.py)
+- Deployment SSL inferred an `api.` hostname from frontend and backend fields
+  even when the renderer had no corresponding route. That could add a name
+  the deployment could not validate. Certificate requests now use the hostnames
+  in the same route groups that Nginx renders.
+  [Deployment SSL](../web/ssl_steps.py)
+- When hostname groups changed, existing aliases could keep pointing to the
+  old certificate. An alias chosen as the primary name could also occupy the
+  directory Certbot needs for a new lineage. Setup now obtains and verifies a
+  certificate under a separate lineage name when needed, then atomically moves
+  the affected hostname links. These link updates preserve independent lineages
+  and the certificates served through unrelated aliases.
+  [Alias publication](../web/ssl_steps.py) · [Certbot lineage storage](https://github.com/certbot/certbot/blob/master/certbot/src/certbot/_internal/storage.py)
+- OpenSSL 3.0 can exit successfully when its `x509` command reports a hostname
+  or IP mismatch. A Debian 12 OpenSSL fixture reproduced false acceptance in
+  both deployment and internal HTTPS certificate checks. Both now require the
+  tool to confirm the requested identity explicitly.
+  [Shared identity check](../lib/nginx_config.py) · [OpenSSL 3.0 command source](https://github.com/openssl/openssl/blob/openssl-3.0.19/apps/x509.c#L1042-L1046)
+- `vm health HOST ID --json` could time out during full guest inventory and
+  exit without the health record. It now checks the explicit guest directly
+  and reports transport failure as structured unknown health. The saved-name
+  form retains its identity checks and reports a normal CLI error on timeout.
+  [VM health reference](reference/cli-maintenance.md#proxmox-management)
+- A runner that repeatedly failed to start could block updates to later
+  instances even after its old listener restarted successfully. The updater
+  now continues after successful rollback and still reports the failed check
+  to systemd. A newly retained recovery journal stops that pass.
+  [Runner recovery](services/github-runner-operations.md#updates-deregistration-and-recovery)

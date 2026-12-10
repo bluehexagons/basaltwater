@@ -272,6 +272,24 @@ def _self_signed_cert_path(name: str) -> PathPair:
     return (f"/etc/nginx/ssl/{name}.crt", f"/etc/nginx/ssl/{name}.key")
 
 
+def certificate_matches_identity(cert_path: str, identity: str) -> bool:
+    """Check that OpenSSL confirms the requested DNS name or IP address."""
+    try:
+        ipaddress.ip_address(identity)
+    except ValueError:
+        option, identity_type = "-checkhost", "Hostname"
+    else:
+        option, identity_type = "-checkip", "IP"
+    result = run(
+        f"openssl x509 -noout {option} {shlex.quote(identity)} -in {shlex.quote(cert_path)}",
+        check=False,
+        capture_output=True,
+    )
+    # OpenSSL 3.0 can return success when the name check prints a mismatch.
+    return (result.returncode == 0
+            and (result.stdout or "").strip() == f"{identity_type} {identity} does match certificate")
+
+
 def certificate_is_usable(
     cert_path: str,
     key_path: str,
@@ -287,23 +305,8 @@ def certificate_is_usable(
         check=False,
         capture_output=True,
     )
-    if current.returncode != 0:
+    if current.returncode != 0 or not all(certificate_matches_identity(cert_path, name) for name in identities):
         return False
-    for identity in identities:
-        try:
-            ipaddress.ip_address(identity)
-        except ValueError:
-            check_option = "-checkhost"
-        else:
-            check_option = "-checkip"
-        identity_result = run(
-            f"openssl x509 -noout {check_option} {shlex.quote(identity)} "
-            f"-in {quoted_cert}",
-            check=False,
-            capture_output=True,
-        )
-        if identity_result.returncode != 0:
-            return False
     cert_digest = run(
         f"openssl x509 -in {quoted_cert} -pubkey -noout | "
         "openssl pkey -pubin -outform DER | openssl sha256",

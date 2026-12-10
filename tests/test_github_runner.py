@@ -1121,10 +1121,11 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(json.loads(Path(steps.POLICY).read_text()), policy())
         self.units.assert_not_called()
 
-    def make_outdated(self) -> dict:
-        saved = json.loads(Path(steps.POLICY).read_text()) | {"runner_version": "2.338.0"}
-        Path(steps.POLICY).write_text(json.dumps(saved))
-        Path(steps.APP, "bin/Runner.Listener").write_bytes(b"old listener")
+    def make_outdated(self, paths: steps.RunnerPaths | None = None, *, version: str = "2.338.0") -> dict:
+        paths = paths or steps._paths()
+        saved = json.loads(Path(paths.policy).read_text()) | {"runner_version": version}
+        Path(paths.policy).write_text(json.dumps(saved))
+        Path(paths.app, "bin/Runner.Listener").write_bytes(b"old listener")
         return saved
 
     def test_release_upgrade_preserves_registration_state_and_workspaces_without_a_token(self) -> None:
@@ -1235,7 +1236,7 @@ class InstallationTests(unittest.TestCase):
 
     def test_scheduled_update_restores_the_running_release_after_candidate_start_fails(self) -> None:
         steps.setup_github_runner(config(ci_registration_payload=True))
-        previous = self.make_outdated()
+        previous = self.make_outdated(version=steps.MINIMUM_RUNNER_VERSION)
         listener = Path(steps.APP, "bin/Runner.Listener")
         marker = Path(steps.HOOK_DIR, gate.RELEASE_ACTIVATION)
         run = self.run.side_effect
@@ -1266,6 +1267,37 @@ class InstallationTests(unittest.TestCase):
             self.assertFalse(marker.exists())
             self.assertFalse(marker.with_name(gate.RELEASE_RECOVERY).exists())
             self.assertEqual(list(Path(steps.APP).glob(".basaltwater-release-recovery-*")), [])
+
+    def test_scheduled_update_continues_to_other_instances_after_rollback(self) -> None:
+        steps.setup_github_runner(config(ci_registration_payload=True))
+        with patch.object(self.units, "side_effect", None):
+            steps.setup_github_runner(config(ci_repository="", ci_repositories=["owner/repo", "owner/second"]))
+        other = steps._paths(steps.repository_instance("owner/second"))
+        previous = self.make_outdated(version=steps.MINIMUM_RUNNER_VERSION)
+        other_previous = self.make_outdated(other, version=steps.MINIMUM_RUNNER_VERSION)
+        self.assertEqual(other_previous["registration"], "pending")
+        listener = Path(steps.APP, "bin/Runner.Listener")
+        running = {"ActiveState": "active", "SubState": "running", "MainPID": "321"}
+        stopped = {"ActiveState": "inactive", "SubState": "dead", "MainPID": "0"}
+        statuses = iter([running, stopped, running, running])
+        run = self.run.side_effect
+
+        def systemctl(command, **options):
+            if command == ["systemctl", "start", SERVICE] and listener.read_bytes() == b"code":
+                raise RuntimeError("fixture start failed")
+            return run(command, **options)
+
+        with (self.assertRaisesRegex(RuntimeError, "fixture start failed"),
+              patch("lib.build_coordinator.host_slot", return_value=nullcontext()),
+              patch.object(steps, "_legacy_runner_state", side_effect=lambda service: next(statuses) if service == SERVICE else stopped),
+              patch.object(steps, "_legacy_runner_idle", return_value=True),
+              patch.object(steps.time, "sleep"), patch.object(steps, "run", side_effect=systemctl) as commands):
+            steps.update_github_runners()
+        self.assertEqual(json.loads(Path(steps.POLICY).read_text()), previous)
+        self.assertEqual(listener.read_bytes(), b"old listener")
+        self.assertEqual(json.loads(Path(other.policy).read_text()), other_previous | {"runner_version": VERSION})
+        self.assertEqual(Path(other.app, "bin/Runner.Listener").read_bytes(), b"code")
+        self.assertNotIn(["systemctl", "start", other.service], [call.args[0] for call in commands.call_args_list])
 
     def test_download_failure_and_unsafe_old_install_do_not_change_the_runner(self) -> None:
         steps.setup_github_runner(config(ci_registration_payload=True))

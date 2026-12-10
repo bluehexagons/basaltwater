@@ -199,7 +199,10 @@ restores the prior release and policy and leaves the listener stopped for a
 setup retry. On a scheduled update, an active registered listener must stay
 running through two systemd checks with the same PID. A failed start or early
 exit triggers a checked stop and restores the previous release, policy, and
-running listener.
+running listener, subject to the minimum supported runner version. After a
+successful rollback, the updater checks the remaining instances and reports
+the failure to systemd. If the rollback leaves a recovery journal, that update
+pass stops and preserves the journal for inspection.
 
 Process death or failed restoration retains a root-only
 `.basaltwater-release-recovery-*` backup under the affected application and a

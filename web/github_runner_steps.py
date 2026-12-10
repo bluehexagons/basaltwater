@@ -385,6 +385,14 @@ def _installed_policy(path: str) -> dict | None:
         return None
 
 
+def _release_marker(paths: RunnerPaths) -> Path | None:
+    for name in (RELEASE_RECOVERY, RELEASE_ACTIVATION):
+        marker = Path(paths.hook_dir, name)
+        if os.path.lexists(marker):
+            return marker
+    return None
+
+
 @contextmanager
 def _replace_runner_release(application: Path, previous: dict, paths: RunnerPaths, *, restart: bool = False):
     """Replace release entries while preserving registration and nested instances.
@@ -467,10 +475,8 @@ def _setup_runner(policy: dict, token: bytes | None, paths: RunnerPaths | None =
     HOOK_DIR, HOOK, POLICY, SERVICE = resolved.hook_dir, resolved.hook, resolved.policy, resolved.service
     for path in (APP, DATA, HOOK_DIR, os.path.dirname(POLICY)):
         check_directory_path(path)
-    for name in (RELEASE_RECOVERY, RELEASE_ACTIVATION):
-        recovery = os.path.join(HOOK_DIR, name)
-        if os.path.lexists(recovery):
-            raise RuntimeError(f"Runner release recovery required; inspect {recovery} before retrying setup")
+    if recovery := _release_marker(resolved):
+        raise RuntimeError(f"Runner release recovery required; inspect {recovery} before retrying setup")
     previous = _installed_policy(POLICY)
     replacement = bool(previous and (runner_target(previous).lower() != runner_target(policy).lower()
                      or bool(previous.get("organization")) != bool(policy.get("organization"))
@@ -779,9 +785,7 @@ def update_github_runners() -> None:
             paths = _paths(instance)
             policy = _installed_policy(paths.policy)
             if policy and policy.get("enabled", True):
-                recovery = next((os.path.join(paths.hook_dir, name) for name in (RELEASE_RECOVERY, RELEASE_ACTIVATION)
-                                 if os.path.lexists(os.path.join(paths.hook_dir, name))), None)
-                if recovery:
+                if recovery := _release_marker(paths):
                     print(f"GitHub runner {paths.service} requires release recovery; inspect {recovery}")
                     continue
                 installed.append((paths, policy))
@@ -796,6 +800,7 @@ def update_github_runners() -> None:
         with tempfile.TemporaryDirectory(prefix=".github-runner-release-", dir="/opt") as temporary:
             archive = Path(temporary) / "runner.tar.gz"
             _download_release(archive, url, digest)
+            first_failed_update: Exception | None = None
             try:
                 with host_slot(mark_work=False):
                     for paths, policy in upgrades:
@@ -811,11 +816,21 @@ def update_github_runners() -> None:
                                 print(f"GitHub runner {paths.service} is busy; retrying on its next update check")
                                 continue
                             restart = policy["registration"] == "registered" and status["ActiveState"] == "active"
-                            with _replace_runner_release(application, policy, paths, restart=restart):
-                                write_json_atomic(paths.policy, policy | {"runner_version": version}, mode=0o644)
+                            try:
+                                with _replace_runner_release(application, policy, paths, restart=restart):
+                                    write_json_atomic(paths.policy, policy | {"runner_version": version}, mode=0o644)
+                            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                                if _release_marker(paths):
+                                    raise
+                                print(f"GitHub runner {paths.service} update failed: {error}")
+                                if first_failed_update is None:
+                                    first_failed_update = error
+                                continue
                         print(f"Updated GitHub runner {paths.service} to {version}")
             except CoordinatorBusy:
                 print("GitHub runner update deferred while build capacity is busy or drained")
+            if first_failed_update is not None:
+                raise first_failed_update
 
 
 def setup_github_runner(config: SetupConfig) -> None:

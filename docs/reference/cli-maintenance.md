@@ -272,7 +272,9 @@ IPv4 address, responds to ping from its node, and accepts TCP connections on
 port 22. `--no-ssh` omits the port check. A failed or unavailable required
 check returns 1 with a health result. In JSON, a confirmed probe failure is
 `false`, while an unavailable or skipped probe is `null`. The notes identify
-skipped and unavailable probes.
+skipped and unavailable probes. `vm health HOST ID` checks that guest directly
+and can return an unknown health result when the provider connection fails.
+The saved-name form requires a successful identity check before reporting health.
 
 Use `start`, `pause`/`suspend`, `resume`, `shutdown`, `stop`, and
 `reboot`/`restart` for power-state lifecycle. `shutdown` requests a clean guest

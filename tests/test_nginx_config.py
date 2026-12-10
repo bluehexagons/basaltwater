@@ -120,7 +120,7 @@ class TestCertificateIsUsable(unittest.TestCase):
     def test_ip_identity_uses_openssl_checkip(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout=""),
-            MagicMock(returncode=0, stdout=""),
+            MagicMock(returncode=0, stdout="IP 10.23.0.40 does match certificate\n"),
             MagicMock(returncode=0, stdout="digest\n"),
             MagicMock(returncode=0, stdout="digest\n"),
         ]
@@ -129,6 +129,18 @@ class TestCertificateIsUsable(unittest.TestCase):
             certificate_is_usable("cert.pem", "key.pem", ["10.23.0.40"])
         )
         self.assertIn("-checkip 10.23.0.40", mock_run.call_args_list[1].args[0])
+
+    @patch("lib.nginx_config.run")
+    def test_identity_mismatch_fails_even_if_openssl_exits_successfully(self, mock_run):
+        for identity, label in (("app.example.invalid", "Hostname"), ("192.0.2.1", "IP")):
+            with self.subTest(identity=identity):
+                mock_run.reset_mock()
+                mock_run.side_effect = [
+                    MagicMock(returncode=0, stdout=""),
+                    MagicMock(returncode=0, stdout=f"{label} {identity} does NOT match certificate\n"),
+                ]
+                self.assertFalse(certificate_is_usable("cert.pem", "key.pem", [identity]))
+                self.assertEqual(mock_run.call_count, 2)
 
 
 class TestMakeCacheMaps(unittest.TestCase):

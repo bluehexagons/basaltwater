@@ -831,9 +831,17 @@ def _health_model(report: HealthReport) -> VMHealth:
 
 
 def _cmd_health(args: argparse.Namespace, workspace: Optional[str]) -> int:
-    resolved = _resolve_vm(args.target, args.vmid, workspace)
-    host = resolved.host
-    report = health_check(host, resolved.guest.vmid, probe_ssh=not args.no_ssh)
+    if args.vmid is None:
+        try:
+            resolved = _resolve_local_vm(args.target, workspace)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ProxmoxManageError(
+                f"Could not resolve saved VM '{args.target}' through its provider. Use an explicit HOST ID to check health."
+            ) from exc
+        host, vmid = resolved.host, resolved.guest.vmid
+    else:
+        host, vmid = _resolve_host(args.target, workspace), args.vmid
+    report = health_check(host, vmid, probe_ssh=not args.no_ssh)
     health = _health_model(report)
     payload = envelope(
         provider=host.provider,
@@ -844,7 +852,7 @@ def _cmd_health(args: argparse.Namespace, workspace: Optional[str]) -> int:
     _print_result(payload, json_output=args.json)
     if not args.json:
         print(
-            f"{host.name}/{resolved.guest.vmid}: "
+            f"{host.name}/{vmid}: "
             f"{'healthy' if health.healthy else 'unhealthy'}"
         )
         for note in health.notes:

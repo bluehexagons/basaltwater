@@ -170,13 +170,7 @@ class VMCLITest(unittest.TestCase):
         self.assertEqual(payload["resources"][0]["config"], {"cores": "2"})
 
     @patch("lib.vm_cli.health_check")
-    @patch("lib.vm_cli.list_containers")
-    def test_unhealthy_health_check_returns_failure(
-        self, mock_list, mock_health
-    ) -> None:
-        mock_list.return_value = [
-            ContainerInfo(vmid=100, status="stopped", name="web", guest_type="vm")
-        ]
+    def test_unhealthy_health_check_returns_failure(self, mock_health) -> None:
         mock_health.return_value = HealthReport(
             vmid=100,
             status="stopped",
@@ -186,6 +180,33 @@ class VMCLITest(unittest.TestCase):
         result, output = self._run("health", "pve1", "100", "--json")
         self.assertEqual(result, 1)
         self.assertFalse(json.loads(output)["resources"][0]["healthy"])
+
+    @patch("lib.vm_cli.list_containers")
+    @patch("lib.proxmox_manage._ssh_run", side_effect=subprocess.TimeoutExpired("ssh", 30))
+    def test_explicit_health_returns_json_when_provider_ssh_times_out(self, run, inventory) -> None:
+        result, output = self._run("health", "pve1", "100", "--json", "--no-ssh")
+        self.assertEqual(result, 1)
+        resource, = json.loads(output)["resources"]
+        self.assertEqual(resource["id"], "100")
+        self.assertEqual(resource["state"], "unknown")
+        self.assertFalse(resource["healthy"])
+        self.assertIsNone(resource["pingable"])
+        self.assertIsNone(resource["ssh_open"])
+        self.assertIn("Guest status unavailable", "\n".join(resource["notes"]))
+        self.assertEqual(run.call_args.args[3], "pct status 100")
+        inventory.assert_not_called()
+
+    @patch("lib.vm_cli.health_check")
+    @patch("lib.vm_cli.list_containers", side_effect=subprocess.TimeoutExpired("ssh", 30))
+    @patch("lib.vm_cli.load_all_setup_commands")
+    def test_saved_name_needs_provider_identity_before_health(self, setups, _inventory, health) -> None:
+        setups.return_value = [self.saved_vm]
+        diagnostics = io.StringIO()
+        with redirect_stderr(diagnostics):
+            result, output = self._run("health", "agent-dev-01", "--json")
+        self.assertEqual((result, output), (1, ""))
+        self.assertIn("Use an explicit HOST ID", diagnostics.getvalue())
+        health.assert_not_called()
 
     @patch("lib.vm_cli.list_snapshots")
     @patch("lib.vm_cli.list_containers")

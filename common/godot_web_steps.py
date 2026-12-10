@@ -18,6 +18,7 @@ from collections.abc import Mapping, Sequence
 from common.agent_steps import BASE_AGENT_SKILL_NAMES, install_managed_agent_skills
 from lib.atomic_io import write_text_atomic
 from lib.config import GODOT_WEB_HTTPS_PORT
+from lib.nginx_config import certificate_matches_identity
 from lib.remote_utils import install_package, is_package_installed, is_service_active, run
 from lib.static_publication import GODOT_PROFILE_FILE
 from lib.validation import (
@@ -137,22 +138,6 @@ def discover_local_web_identities() -> list[str]:
     return identities
 
 
-def _certificate_name_check(cert_path: str, identity: str) -> bool:
-    try:
-        ipaddress.ip_address(identity)
-    except ValueError:
-        option = "-checkhost"
-    else:
-        option = "-checkip"
-    result = run(
-        "openssl x509 -noout "
-        f"{option} {shlex.quote(identity)} -in {shlex.quote(cert_path)}",
-        check=False,
-        capture_output=True,
-    )
-    return result.returncode == 0
-
-
 def _certificate_key_matches(cert_path: str, key_path: str) -> bool:
     cert_digest = run(
         f"openssl x509 -in {shlex.quote(cert_path)} -pubkey -noout | "
@@ -191,7 +176,7 @@ def _certificate_is_usable(
     return (
         current.returncode == 0
         and _certificate_key_matches(cert_path, key_path)
-        and all(_certificate_name_check(cert_path, identity) for identity in identities)
+        and all(certificate_matches_identity(cert_path, identity) for identity in identities)
     )
 
 
