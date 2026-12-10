@@ -199,7 +199,7 @@ def render_config(config: SetupConfig, paths: ServerPaths = ServerPaths()) -> st
         dns={"magic_dns": True, "base_domain": config.headscale_base_domain,
              "override_local_dns": False, "nameservers": {"global": [], "split": {}},
              "search_domains": [], "extra_records": []},
-        disable_check_updates=True, logtail={"enabled": False}, auto_update={"enabled": False},
+        logtail={"enabled": False},
         log={"level": "warn", "format": "text"},
     )
     return json.dumps(content, indent=2) + "\n"

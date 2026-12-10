@@ -43,14 +43,10 @@ Required host timers are verified during setup. Failure to reload, enable,
 start, or confirm the security-monitor, APT-update, cleanup, user-cache,
 restart, uv-update, or Gogs-update timer stops setup. Missing uv or Gogs
 prerequisites and dry runs still skip unit installation successfully.
-When the replacement APT timer cannot be verified,
-Debian's existing APT timers and legacy unattended-upgrades policy remain
-unchanged. After replacement verification, setup inspects all competing units,
-then stops and disables the distro timers before the unattended-upgrades service.
-Failed inspection, retirement, or final inactive/disabled verification stops
-setup and retains the legacy policy files. Earlier successful stops are not
-rolled back, and the verified replacement remains available. Inspect and repair
-the named unit, then rerun setup; only a verified handoff removes legacy policy.
+Setup preserves the distribution's APT units and unattended-upgrades policy.
+The Basaltwater job uses APT's transaction locks alongside them. Previously
+disabled distro timers retain their saved systemd state because that state may
+reflect an operator decision.
 `basaltw agent doctor --capability host` also reports installed Node,
 Godot, and Codex authentication timers, while omitting those optional jobs on
 VMs where their tools were not selected.
@@ -115,8 +111,8 @@ rollback before reopening ingress. HomeBox retains the newest four automatic
 pre-update archives without touching manual backups. Keep a complete backup
 off-host for recovery from host loss or a failed rollback.
 
-APT uses the Basaltwater updater instead of competing distro unattended-upgrade
-timers. On Debian outside Proxmox, it first refreshes the installed release's
+The Basaltwater APT updater runs alongside any enabled distro upgrade timers.
+On Debian outside Proxmox, it first refreshes the installed release's
 official security suite in a temporary APT index directory using the Debian
 archive keyring. It installs security updates and any required dependencies
 available in that suite without removing packages. Updates requiring packages
@@ -128,8 +124,7 @@ The regular pass repairs CD-ROM-only entries and stale official Debian suites
 before refreshing all configured sources and running `dist-upgrade --no-remove`.
 Each pass requires a successful index refresh before upgrading and preserves
 existing local dpkg configuration files. The job reports a failure in either
-pass even if the other succeeds. It does not run `autoremove`. Debian's timers
-are disabled only after the replacement timer is enabled, started, and verified.
+pass even if the other succeeds. It does not run `autoremove`.
 On Proxmox hosts the job validates supported stable repositories without rewriting them,
 and checks local node health before and after upgrading. Proxmox VE 9.x on
 Debian trixie accepts stable point updates, including new kernel dependencies;

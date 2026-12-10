@@ -42,11 +42,6 @@ from lib.validation import (
 )
 from lib.validators import validate_ip_address, validate_username
 
-_LEGACY_UNATTENDED_ORIGINS_FILE = "/etc/apt/apt.conf.d/52basaltwater-unattended-upgrades"
-_LEGACY_MANAGED_ORIGINS_FILE = "/etc/basaltwater/unattended_upgrades_origins.list"
-_DISTRO_APT_UPDATE_UNITS = (
-    "apt-daily.timer", "apt-daily-upgrade.timer", "unattended-upgrades.service",
-)
 _JOURNAL_CONF_DIR = "/etc/systemd/journald.conf.d"
 _JOURNAL_CONF_FILE = f"{_JOURNAL_CONF_DIR}/basaltwater.conf"
 _SSHD_DROPIN_DIR = "/etc/ssh/sshd_config.d"
@@ -1696,41 +1691,6 @@ def configure_security_monitor(config: SetupConfig) -> None:
         raise RuntimeError("Security event monitor timer failed verification")
 
 
-def _cleanup_legacy_unattended_upgrades() -> None:
-    """Remove legacy unattended-upgrades config files created by older versions."""
-    for path in (_LEGACY_UNATTENDED_ORIGINS_FILE, _LEGACY_MANAGED_ORIGINS_FILE):
-        if os.path.exists(path):
-            os.remove(path)
-
-
-def _apt_update_unit_state(unit: str) -> dict[str, str]:
-    result = run(
-        ["systemctl", "show", unit, "--property=LoadState,ActiveState,UnitFileState"],
-        check=False, capture_output=True,
-    )
-    state = dict(line.split("=", 1) for line in (result.stdout or "").splitlines() if "=" in line)
-    if (result.returncode != 0 or not {"LoadState", "ActiveState", "UnitFileState"} <= state.keys()
-            or state["LoadState"] not in {"loaded", "not-found", "masked"}
-            or state["ActiveState"] not in {"active", "inactive", "failed", "activating", "deactivating", "reloading"}):
-        raise RuntimeError(f"Could not inspect competing APT unit {unit}; repair systemd state and retry")
-    return state
-
-
-def _retire_distro_apt_updates() -> None:
-    """Stop competing activators, preserving legacy policy until verified."""
-    states = {unit: _apt_update_unit_state(unit) for unit in _DISTRO_APT_UPDATE_UNITS}
-    for unit, state in states.items():
-        if state == {"LoadState": "not-found", "ActiveState": "inactive", "UnitFileState": ""}:
-            continue
-        flags = ["--runtime"] if state["UnitFileState"] == "enabled-runtime" else []
-        run(["systemctl", "disable", "--now", *flags, unit])
-    for unit in _DISTRO_APT_UPDATE_UNITS:
-        state = _apt_update_unit_state(unit)
-        if (state["ActiveState"] not in {"inactive", "failed"}
-                or state["UnitFileState"] not in {"", "disabled", "static", "indirect", "masked", "masked-runtime"}):
-            raise RuntimeError(f"Competing APT unit {unit} is still active or enabled; repair it and retry setup")
-
-
 def configure_auto_updates(config: SetupConfig) -> None:
     """Schedule independent Debian security and guarded distribution updates."""
     if config.dry_run or is_dry_run():
@@ -1750,14 +1710,7 @@ def configure_auto_updates(config: SetupConfig) -> None:
         purpose="auto-update",
     )
     if not configured:
-        print("  ⚠ Replacement APT update timer was not verified; retaining distro APT timers")
         raise RuntimeError("APT update timer failed verification")
-
-    # The distro timers can invoke unattended-upgrades even when its service is
-    # disabled. Retire those competing activators only after the replacement is
-    # active so a failed setup cannot leave the host without automatic updates.
-    _retire_distro_apt_updates()
-    _cleanup_legacy_unattended_upgrades()
 
 
 def configure_firewall_web(config: SetupConfig) -> None:

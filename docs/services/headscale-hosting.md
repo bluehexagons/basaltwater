@@ -57,8 +57,9 @@ service group; data and keys are private to the service account. The manifest
 and operation state under `/var/lib/basaltwater/headscale` are root-only.
 
 Embedded DERP verifies clients, advertises explicit relay addresses and uses
-direct STUN UDP 3478. Remote maps, local external maps and map auto-updates are
-disabled. Logtail and update checks are disabled. Fresh networks receive an
+direct STUN UDP 3478. The relay map uses only the embedded relay. Logtail is
+disabled, and fresh configurations use Headscale's default release checks and
+client update settings. Fresh networks receive an
 explicit all-to-all ACL policy: approving enrollment grants access to the shared
 network subject to host firewalls and service authentication. MagicDNS starts
 with no global resolver override. Verified DNS adoption belongs to a later step.

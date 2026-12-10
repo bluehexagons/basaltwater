@@ -176,8 +176,8 @@ The default setup installs these recurring host-maintenance timers:
 - `security-monitor.timer` checks fail2ban and SSH events every 15 minutes and
   sends findings when notification targets are configured.
 - `auto-update-apt.timer` applies non-removing distribution upgrades daily at
-  06:00; Debian's competing APT timers are retired only after this replacement
-  is verified active. The job checks the supported release and repositories,
+  06:00. Distribution APT settings are preserved. The Basaltwater job checks
+  the supported release and repositories,
   package consistency and holds, core services, quorum, active tasks, guest
   locks, storage availability, and root/boot disk and inode headroom before
   upgrading. It repeats health checks after refreshing indexes and after

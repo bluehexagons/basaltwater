@@ -177,6 +177,8 @@ class HeadscaleServerTests(unittest.TestCase):
         self.assertEqual(rendered["derp"]["urls"], [])
         self.assertEqual(rendered["derp"]["paths"], [])
         self.assertFalse(rendered["derp"]["auto_update_enabled"])
+        self.assertNotIn("disable_check_updates", rendered)
+        self.assertNotIn("auto_update", rendered)
         self.assertEqual(rendered["dns"]["nameservers"]["global"], [])
         self.assertFalse(rendered["dns"]["override_local_dns"])
         self.assertNotIn("100.64.0.9", json.dumps(rendered))
