@@ -295,9 +295,11 @@ try {
         $setupDirectory = Join-Path $env:LOCALAPPDATA 'Basaltwater'
         New-Item -ItemType Directory -Path $setupDirectory -Force | Out-Null
         $qualificationState = [pscustomobject]@{
+            Version = 1; Profile = 'server_wsl'; Revision = 'a' * 40; Source = $repo
             OwnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
             Phase = 'complete'; Distro = 'Ubuntu-26.04'; LinuxUser = 'agent'
             Node = $true; Python = $true; Go = $true; AgentTool = @('gh', 'codex')
+            BuildServer = $false; T3CodeDesktop = $false
         }
         $qualificationState | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $setupDirectory 'wsl-setup.json') -Encoding UTF8
         $wslTests = Join-Path $PSScriptRoot 'Run-WslTests.ps1'
