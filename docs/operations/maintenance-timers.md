@@ -48,6 +48,20 @@ Setup preserves the distribution's APT units and unattended-upgrades policy.
 The Basaltwater job uses APT's transaction locks alongside them. Previously
 disabled distro timers retain their saved systemd state because that state may
 reflect an operator decision.
+
+On Debian VMs where an older Basaltwater setup disabled the native APT jobs,
+check the current scheduling policy with `apt-config dump` and confirm that
+`unattended-upgrades` is installed and the three units show an enabled vendor
+preset. If the VM should use Debian's native updates, restore those units:
+
+```bash
+sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service
+systemctl list-timers --all apt-daily.timer apt-daily-upgrade.timer auto-update-apt.timer
+```
+
+Persistent timers can run a missed job after activation. This restores the
+unit schedule and keeps the existing APT origins and upgrade policy.
+
 `basaltw agent doctor --capability host` also reports installed Node,
 Godot, and Codex authentication timers, while omitting those optional jobs on
 VMs where their tools were not selected.
