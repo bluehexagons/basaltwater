@@ -200,9 +200,19 @@ def _check_candidate_runner(application: Path, version: str) -> None:
     worker = application / "bin/Runner.Worker"
     if not listener.is_file() or not worker.is_file():
         raise ValueError("Staged GitHub runner is missing its listener or worker")
-    result = run(["/usr/sbin/runuser", "-u", ACCOUNT, "--", str(listener), "--version"],
-                 cwd=str(application), env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"},
-                 capture_output=True, timeout=30)
+    account = pwd.getpwnam(ACCOUNT)
+    # Even --version opens a log. Keep the staged application root-owned and
+    # discard the probe's diagnostics before publishing the release.
+    with tempfile.TemporaryDirectory(prefix="basaltwater-runner-diag-", dir="/run") as diagnostics:
+        os.chown(diagnostics, account.pw_uid, account.pw_gid)
+        link = application / "_diag"
+        link.symlink_to(diagnostics)
+        try:
+            result = run(["/usr/sbin/runuser", "-u", ACCOUNT, "--", str(listener), "--version"],
+                         cwd=str(application), env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"},
+                         capture_output=True, timeout=30)
+        finally:
+            link.unlink()
     if result.stdout.strip() != version:
         raise ValueError(f"Staged GitHub runner did not report the expected version {version}")
 

@@ -913,6 +913,8 @@ class InstallationTests(unittest.TestCase):
         self.root = Path(self.enterContext(temporary_directory()))
         self.opt = self.root / "opt"
         self.opt.mkdir()
+        self.runtime = self.root / "run"
+        self.runtime.mkdir()
         paths = {"APP": self.opt / "runner", "DATA": self.root / "data",
                  "HOME": self.root / "data/home", "HOOK_DIR": self.root / "etc/hook",
                  "HOOK": self.root / "etc/hook/job-started.sh", "POLICY": self.root / "etc/policy.json",
@@ -925,14 +927,16 @@ class InstallationTests(unittest.TestCase):
         self.enterContext(patch.object(steps, "check_runner_platform"))
         self.latest = self.enterContext(patch.object(steps, "_latest_runner_release", return_value=RELEASE))
         self.enterContext(patch.object(steps, "configure_maintenance_timer", return_value=True))
-        self.enterContext(patch.object(steps, "_check_candidate_runner"))
         self.enterContext(patch("lib.build_coordinator.ensure_coordinator"))
         self.enterContext(patch("lib.build_coordinator.maintenance", side_effect=nullcontext))
         self.enterContext(patch.object(steps, "reject_active_legacy_runner"))
         self.enterContext(patch.object(steps, "runner_lock", side_effect=nullcontext))
         self.enterContext(patch.object(gate, "check_installation"))
         self.enterContext(patch.object(steps, "is_dry_run", return_value=False))
-        self.enterContext(patch.object(steps, "_account", return_value=SimpleNamespace(pw_uid=123, pw_gid=123)))
+        account = SimpleNamespace(pw_uid=123, pw_gid=123)
+        self.enterContext(patch.object(steps, "_account", return_value=account))
+        self.enterContext(patch.object(steps.pwd, "getpwnam", return_value=account))
+        chown = self.enterContext(patch.object(steps.os, "chown"))
         self.enterContext(patch.object(steps, "_prepare_queue"))
 
         def directory(path, **kwargs):
@@ -942,6 +946,8 @@ class InstallationTests(unittest.TestCase):
         def staging(**kwargs):
             if kwargs["dir"] == "/opt":
                 kwargs = kwargs | {"dir": str(self.opt)}
+            elif kwargs["dir"] == "/run":
+                kwargs = kwargs | {"dir": str(self.runtime)}
             else:
                 self.assertTrue(Path(kwargs["dir"]).is_relative_to(Path(steps.APP)))
             return temporary_directory(**kwargs)
@@ -959,11 +965,28 @@ class InstallationTests(unittest.TestCase):
             for name in (".runner", ".credentials", ".credentials_rsaparams"):
                 (application / name).write_text("generated configuration")
 
+        self.probe = unittest.mock.Mock(return_value=VERSION + "\n")
+
+        def run(command, **kwargs):
+            if command[0] != "/usr/sbin/runuser":
+                return subprocess.CompletedProcess(command, 0)
+            application = Path(kwargs["cwd"])
+            diagnostics = application / "_diag"
+            self.assertEqual(command, ["/usr/sbin/runuser", "-u", ACCOUNT, "--",
+                                       str(application / "bin/Runner.Listener"), "--version"])
+            self.assertEqual(application.stat().st_mode & 0o777, 0o755)
+            self.assertTrue(diagnostics.is_symlink())
+            self.assertEqual(diagnostics.resolve().parent, self.runtime)
+            self.assertEqual(diagnostics.stat().st_mode & 0o777, 0o700)
+            chown.assert_called_with(str(diagnostics.resolve()), account.pw_uid, account.pw_gid)
+            (diagnostics / "Listener.log").write_text("version probe")
+            return subprocess.CompletedProcess(command, 0, self.probe())
+
         self.enterContext(patch.object(steps, "_directory", side_effect=directory))
         self.enterContext(patch.object(steps.tempfile, "TemporaryDirectory", side_effect=staging))
         self.enterContext(patch.object(steps, "_download_release", side_effect=download))
         self.register = self.enterContext(patch.object(steps, "_register", side_effect=register))
-        self.run = self.enterContext(patch.object(steps, "run"))
+        self.run = self.enterContext(patch.object(steps, "run", side_effect=run))
 
         def activate(_units, **_kwargs):
             current = json.loads(Path(steps.POLICY).read_text())
@@ -987,6 +1010,7 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(json.loads(Path(steps.POLICY).read_text()), policy())
         self.assertFalse(self.token.exists())
         self.assertEqual(list(self.opt.iterdir()), [Path(steps.APP)])
+        self.assertEqual(list(self.runtime.iterdir()), [])
         self.assertEqual(self.units.call_args_list, [unittest.mock.call({SERVICE: steps.render_unit()}, activate=()),
                                                    unittest.mock.call({SERVICE: steps.render_unit()}, activate=(SERVICE,))])
         self.assertTrue(all("docker" not in shlex.join(call.args[0]) for call in self.run.call_args_list))
@@ -1161,6 +1185,25 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(json.loads(Path(steps.POLICY).read_text())["runner_version"], VERSION)
         self.register.assert_called_once()
 
+    def test_candidate_version_failure_discards_diagnostics_and_preserves_live_runner(self) -> None:
+        steps.setup_github_runner(config(ci_registration_payload=True))
+        previous = self.make_outdated()
+        diagnostic = Path(steps.DATA, "diag/Listener.log")
+        diagnostic.write_text("live diagnostics")
+        self.probe.return_value = previous["runner_version"]
+        for failure, expected_error in ((None, ValueError),
+                                        (subprocess.TimeoutExpired("Runner.Listener", 30), subprocess.TimeoutExpired)):
+            with self.subTest(error=expected_error):
+                self.probe.side_effect = failure
+                self.run.reset_mock()
+                with self.assertRaises(expected_error):
+                    steps.setup_github_runner(config())
+                self.assertFalse(any(call.args[0][0] == "systemctl" for call in self.run.call_args_list))
+                self.assertEqual(json.loads(Path(steps.POLICY).read_text()), previous)
+                self.assertEqual(Path(steps.APP, "bin/Runner.Listener").read_bytes(), b"old listener")
+                self.assertEqual(diagnostic.read_text(), "live diagnostics")
+                self.assertEqual(list(self.runtime.iterdir()), [])
+
     def test_scheduled_update_skips_busy_capacity_and_preserves_credentials_on_retry(self) -> None:
         from lib.build_coordinator import CoordinatorBusy
 
@@ -1176,6 +1219,7 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(json.loads(Path(steps.POLICY).read_text())["runner_version"], VERSION)
         self.assertEqual(Path(steps.APP, ".credentials").read_text(), "generated configuration")
         self.assertEqual(self.run.call_args.args[0], ["systemctl", "start", SERVICE])
+        self.assertEqual(list(self.runtime.iterdir()), [])
 
     def test_download_failure_and_unsafe_old_install_do_not_change_the_runner(self) -> None:
         steps.setup_github_runner(config(ci_registration_payload=True))

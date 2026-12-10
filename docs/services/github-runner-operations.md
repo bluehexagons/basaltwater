@@ -185,10 +185,11 @@ and uses [official runner releases](https://github.com/actions/runner/releases).
 
 Setup and the timer validate the saved policy and protected installation, verify
 the download checksum and check the staged listener's version before replacing
-application files. Registration credentials, workspaces, diagnostics and other
-repository instances stay in place. A registered runner needs no new token,
-and a pending runner stays pending. Multiple repositories share one release
-download during each run.
+application files. The version check runs as the runner account and discards its
+temporary diagnostics from `/run` before publication. Registration credentials,
+workspaces, diagnostics and other repository instances stay in place. A
+registered runner needs no new token, and a pending runner stays pending.
+Multiple repositories share one release download during each run.
 
 Inspect scheduled checks with `journalctl -u auto-update-github-runner.service`.
 Rerun setup to request an upgrade during a planned maintenance window.
