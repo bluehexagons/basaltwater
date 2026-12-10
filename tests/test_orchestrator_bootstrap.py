@@ -62,11 +62,24 @@ class TestInstallSystemPackages(unittest.TestCase):
         self.assertIn("openssh-client", install_args)
         self.assertIn("rsync", install_args)
         self.assertIn("tar", install_args)
+        self.assertIn("DPkg::Lock::Timeout=300", install_args)
         update_args = mock_run_apt.call_args_list[0].args[0]
+        self.assertIn("DPkg::Lock::Timeout=300", update_args)
+        self.assertIn("APT::Update::Error-Mode=any", update_args)
         self.assertIn("Dpkg::Use-Pty=0", update_args)
         self.assertIn("-q", update_args)
         self.assertNotIn("-qq", update_args)
         self.assertEqual(mock_run_apt.call_args_list[0].args[2], "APT package-list update")
+
+    @patch("lib.orchestrator_bootstrap.ensure_debian_package_sources")
+    @patch("lib.orchestrator_bootstrap._run_apt_command", return_value=100)
+    @patch("lib.orchestrator_bootstrap.os.geteuid", return_value=0)
+    def test_stops_before_installing_when_package_index_refresh_fails(
+        self, _mock_geteuid, mock_run_apt, _mock_sources
+    ):
+        self.assertEqual(orchestrator_bootstrap.install_system_packages("bash"), 1)
+        mock_run_apt.assert_called_once()
+        self.assertIn("APT::Update::Error-Mode=any", mock_run_apt.call_args.args[0])
 
     @patch("lib.orchestrator_bootstrap.subprocess.run")
     @patch("lib.orchestrator_bootstrap.ensure_debian_package_sources")

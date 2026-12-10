@@ -797,12 +797,13 @@ if [ "$HOST_OS_SUPPORTED" -eq 1 ] && [ "$missing_prerequisite" -eq 1 ]; then
     ensure_debian_bootstrap_sources
     printf '%s\n' "Refreshing package lists (APT may wait for another package operation)..."
     run_with_progress run_privileged env DEBIAN_FRONTEND=noninteractive apt-get \
-        -o DPkg::Lock::Timeout=120 \
+        -o DPkg::Lock::Timeout=300 \
+        -o APT::Update::Error-Mode=any \
         -o Dpkg::Use-Pty=0 \
-        update -q
+        update -q || fail "failed to update package lists; see the APT output above"
     printf '%s\n' "Installing bootstrap prerequisites..."
     run_with_progress run_privileged env DEBIAN_FRONTEND=noninteractive apt-get \
-        -o DPkg::Lock::Timeout=120 \
+        -o DPkg::Lock::Timeout=300 \
         -o Dpkg::Use-Pty=0 \
         install -y -q \
         ca-certificates curl git openssh-client python3 rsync

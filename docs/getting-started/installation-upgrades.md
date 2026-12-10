@@ -170,7 +170,9 @@ stanza, it keeps the current Debian suites and any third-party URI and suite
 combinations, along with their source options. Setup also prunes old official
 suites from source-package entries and recognized Debian mirror lists.
 
-The installer and setup print APT progress directly. Setup package operations
+The installer and setup print APT progress directly. Bootstrap and setup stop
+if any package index fails to refresh, since APT can otherwise reuse stale
+metadata and continue. Both paths configure package installation to
 wait up to five minutes while another package operation releases the APT lock,
 including an automatic update that starts during setup. During that bounded
 wait, setup should continue after the other operation finishes instead of

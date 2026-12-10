@@ -12,6 +12,7 @@ import tempfile
 from typing import Optional
 
 from lib.apt_sources import ensure_debian_package_sources
+from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
 from lib.runtime_source import require_runtime_source
 from lib.system_utils import get_current_username
 from lib.validation import validate_filesystem_path
@@ -208,8 +209,8 @@ def install_system_packages(
     apt_environment["DEBIAN_FRONTEND"] = "noninteractive"
     update_command = [
         "apt-get",
-        "-o",
-        "DPkg::Lock::Timeout=120",
+        *APT_LOCK_OPTIONS,
+        *APT_UPDATE_OPTIONS,
         "-o",
         "Dpkg::Use-Pty=0",
         "update",
@@ -227,8 +228,7 @@ def install_system_packages(
     print("Installing orchestration host packages...", flush=True)
     install_command = [
         "apt-get",
-        "-o",
-        "DPkg::Lock::Timeout=120",
+        *APT_LOCK_OPTIONS,
         "-o",
         "Dpkg::Use-Pty=0",
         "install",
