@@ -39,7 +39,8 @@ including their preparation, repository changes, checks, and reboot steps.
 The panel does not automate major release transitions.
 
 Select coding providers with `--codex`, `--claude`, or `--opencode`.
-Debian agent profiles also support `--antigravity` for the standalone `agy` CLI.
+Debian agent, CachyOS, and Ubuntu WSL profiles also support `--antigravity`
+for the standalone `agy` CLI.
 The general `--agent-tool` selector also accepts repeatable or comma-separated
 values. The agent profiles default to `gh` only; coding providers are explicit;
 supplied tools add to that set, while `--no-agent-tool` removes selected

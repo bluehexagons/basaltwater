@@ -29,7 +29,8 @@ PLUGIN = PluginDefinition(
 
 def build_wsl_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
     from common.agent_steps import (
-        install_agent_cli_launcher, install_claude, install_codex, install_github_cli, install_opencode,
+        install_agent_cli_launcher, install_antigravity, install_claude, install_codex,
+        install_github_cli, install_opencode,
         update_managed_agent_tools,
     )
     from lib.agent_skill_bundles import SKILL_AGENT_TOOLS
@@ -51,13 +52,17 @@ def build_wsl_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
         (config.install_codex, "Installing Codex CLI", install_codex),
         (config.install_claude, "Installing Claude Code", install_claude),
         (config.install_opencode, "Installing OpenCode", install_opencode),
+        (config.install_antigravity, "Installing Google Antigravity CLI", install_antigravity),
     ):
         if selected:
             steps.append((title, function))
-    if SKILL_AGENT_TOOLS.intersection(config.selected_agent_tools()):
+    managed_skills = bool(SKILL_AGENT_TOOLS.intersection(config.selected_agent_tools()))
+    if managed_skills:
+        steps.append(("Configuring agent context budgets", configure_agent_context_defaults))
+    if managed_skills or config.install_antigravity:
+        steps.append(("Installing WSL agent management command", install_agent_cli_launcher))
+    if managed_skills:
         steps.extend((
-            ("Configuring agent context budgets", configure_agent_context_defaults),
-            ("Installing WSL agent management command", install_agent_cli_launcher),
             ("Installing managed WSL agent skills", install_wsl_agent_skills),
             ("Updating managed agent tools", update_managed_agent_tools),
         ))

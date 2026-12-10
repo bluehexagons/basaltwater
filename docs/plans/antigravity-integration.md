@@ -9,16 +9,24 @@ Enterprise and separately billed API access have their own paths.
 [Google's migration announcement](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/) · [Antigravity plans](https://antigravity.google/docs/plans)
 
 Basaltwater supports opt-in [standalone CLI setup and version checks](../agents/agent-authentication.md#antigravity-cli)
-on Debian agent profiles. Use [T3 setup and sign-in](../agents/t3-providers.md#provider-sign-in)
-for Antigravity in T3 threads. Live account qualification is pending for both
-paths.
+on Debian agent profiles, CachyOS, Ubuntu WSL, and native Windows. macOS
+uses [vendor installation guidance](../agents/agent-authentication.md#claude-code-and-antigravity-on-macos).
+Use [T3 setup and sign-in](../agents/t3-providers.md#provider-sign-in) for
+Antigravity in T3 threads.
+
+In an Ubuntu 24.04 x64 container, the WSL profile's target-user installer
+installed `agy` 1.5.28. Saved selection replay reused the executable, and
+the installed `basaltw agent doctor` reported its version. This verifies
+Ubuntu userspace. Native WSL2, KDE, Windows 11, and signed-in sessions
+remain separate acceptance checks.
 
 ## Initial scope
 
 Setup preserves a working `agy` on the target user's PATH and runs Google's
 installer as that user when the command is missing. Setup verifies the
 resolved executable with `agy --version`. The opt-in survives saved replay,
-and Antigravity alone satisfies Debian agent and T3 provider selection.
+and Antigravity alone satisfies agent and T3 provider selection on the
+profiles that install it.
 The installer uses Google's standard path, which T3 can also discover. T3
 manages its own fallback runtime. Standalone updates and account state stay
 with `agy`, with T3's sign-in and supported updates handled in T3.
@@ -44,6 +52,11 @@ model and quota controls for each session. [CLI command reference](https://antig
 
 - Offline checks cover opt-in profile selection, dry runs, remote and saved
   replay, install-as-user and existing-executable cases, and version detection.
+- Qualify signed-out install, saved refresh, and executable discovery on
+  CachyOS KDE, Ubuntu WSL2, and native Windows 11 x64. Verify fish and the KDE
+  desktop or user service on CachyOS. Verify the distro user and T3 backend
+  after a WSL restart. Verify a fresh PowerShell and T3 desktop session on
+  native Windows. Check macOS terminal and T3 discovery on Apple Silicon.
 - In an attended disposable single-user Debian VM, install as the target user,
   sign in over SSH with an eligible account, run a Gemini turn in a synthetic
   repository, and confirm the chosen plan and quota in the native UI. Check

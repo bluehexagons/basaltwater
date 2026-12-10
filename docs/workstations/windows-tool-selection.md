@@ -23,13 +23,27 @@ invoking project's version files/configuration and temporarily clears
 `UV_PYTHON` for host selection, restoring that process value even on failure.
 It does not replace another installation. Select project Python pins separately.
 `-Go` selects Go. No coding provider is installed by default; new setup requires
-`-AgentTool codex`, `-AgentTool claude`, or `-AgentTool opencode` (comma-separated
-combinations are supported). GitHub CLI remains a utility default.
+`-AgentTool codex`, `-AgentTool claude`, `-AgentTool opencode`, or
+`-AgentTool antigravity`. Combine selections in a comma-separated list.
+GitHub CLI remains a utility default.
 npm installations use the current account's `%APPDATA%\npm` prefix and
 invoke `npm.cmd`, avoiding PowerShell's script-policy restriction on `npm.ps1`.
 Tool discovery follows PATH order for `.exe` and `.cmd` commands, so an updated
 npm shim can take precedence over an older desktop-bundled executable later
 on PATH.
+
+Claude Code reuses an existing executable or installs through WinGet
+(`Anthropic.ClaudeCode`). Run `claude auth login` in the account where it
+will run. Claude Code's OS sandbox on Windows requires WSL2.
+[Anthropic setup guide](https://code.claude.com/docs/en/setup#set-up-on-windows)
+
+Antigravity reuses `agy.exe` or runs Google's PowerShell installer for the
+current account. The vendor manages native updates. Run `agy` from a fresh
+PowerShell window to sign in, or use the Windows environment's separate
+sign-in in T3. `basaltw doctor` reports the executable and version.
+[Google CLI installers](https://antigravity.google/download/#antigravity-cli)
+· [T3 provider sign-in](../agents/t3-providers.md#provider-sign-in)
+
 When calling a script directly inside PowerShell, `-T3CodeDesktop:$false`
 disables the desktop selection. Windows PowerShell 5.1 cannot pass that switch
 value through `powershell.exe -File`; use its `-Command` form for this opt-out.

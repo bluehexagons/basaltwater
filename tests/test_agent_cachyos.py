@@ -548,6 +548,31 @@ class CachyOSSetupTests(unittest.TestCase):
             environment={"HOME": "/home/human"},
         )
 
+    def test_antigravity_uses_vendor_install_once_and_probes_without_updating(self):
+        config = self.config("--antigravity", "--no-agent-tool", "codex", "--t3code-desktop")
+        self.assertEqual(config.selected_agent_tools(), ["gh", "antigravity"])
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            executable = str(home / ".local/bin/agy")
+            with patch.object(steps, "_home", return_value=home), \
+                    patch.object(steps.shutil, "which", side_effect=[None, executable, executable]) as which, \
+                    patch.object(steps, "install_vendor_tool", return_value=0) as install, \
+                    patch("lib.agent_cli.agent_install_environment", return_value={"HOME": directory}), \
+                    patch("lib.agent_cli.update_agent_tools") as update:
+                steps.install_cachyos_agents(config)
+                steps.install_cachyos_agents(config)
+            install.assert_called_once_with(
+                "antigravity", accept_vendor_channel=True, non_interactive=True, environment={"HOME": directory},
+            )
+            update.assert_not_called()
+            self.assertEqual([call.args[0] for call in which.call_args_list], ["agy"] * 3)
+            with patch.object(steps, "_user_run", return_value=subprocess.CompletedProcess(
+                [], 0, "agy 1.5.27\n", "vendor warning\n",
+            )) as probe:
+                self.assertTrue(steps._verify_command_version("agy", executable, home))
+                self.assertEqual(probe.call_args.args[0], [executable, "--version"])
+                self.assertEqual(probe.call_args.kwargs["env"]["AGY_CLI_DISABLE_AUTO_UPDATE"], "true")
+
     def test_setup_reconciles_user_cache(self):
         config = self.config()
         with tempfile.TemporaryDirectory() as home, \

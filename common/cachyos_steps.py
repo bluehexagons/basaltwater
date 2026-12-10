@@ -16,6 +16,7 @@ from typing import Any
 from common.agent_steps import (
     BASE_AGENT_SKILL_NAMES, BROWSER_AGENT_SKILL_NAMES, install_managed_agent_skills,
 )
+from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigravity_version
 from lib.atomic_io import write_text_atomic
 from lib.agent_storage import codex_update_supported
 from lib.config import SetupConfig
@@ -371,8 +372,12 @@ def install_cachyos_agents(config: SetupConfig) -> None:
     for tool in config.selected_agent_tools():
         if tool == "gh":
             continue
-        executable = shutil.which(tool, path=_tool_path(home))
+        command = "agy" if tool == "antigravity" else tool
+        executable = shutil.which(command, path=_tool_path(home))
         if executable:
+            if tool == "antigravity":
+                print(f"  Keeping existing Antigravity CLI ({executable})")
+                continue
             try:
                 managed = os.path.commonpath(
                     (os.path.realpath(executable), os.path.realpath(home))
@@ -391,6 +396,8 @@ def install_cachyos_agents(config: SetupConfig) -> None:
                     f"{tool} update failed; inspect its private agent update record"
                 )
             continue
+        if tool == "antigravity" and os.path.lexists(home / ".local/bin/agy"):
+            raise RuntimeError("Antigravity CLI cannot run from ~/.local/bin/agy; inspect the existing entry")
         if install_vendor_tool(
             tool,
             accept_vendor_channel=True,
@@ -398,7 +405,7 @@ def install_cachyos_agents(config: SetupConfig) -> None:
             environment=agent_install_environment(str(home)),
         ) != 0:
             raise RuntimeError(f"{tool} installer failed")
-        if not shutil.which(tool, path=_tool_path(home)):
+        if not shutil.which(command, path=_tool_path(home)):
             raise RuntimeError(f"{tool} installer finished without an executable on the user PATH")
 
 
@@ -471,14 +478,21 @@ def install_cachyos_t3_desktop(config: SetupConfig) -> None:
 
 def _verify_command_version(command: str, executable: str, home: Path) -> bool:
     argv = [executable, "version" if command == "go" else "--version"]
+    environment = {**os.environ, DISABLE_AUTO_UPDATE: "true"} if command == "agy" else None
     try:
-        result = _user_run(argv, home, cwd="/", capture_output=True, check=False, timeout=30)
+        result = _user_run(argv, home, cwd="/", capture_output=True, check=False, timeout=30, env=environment)
     except TimeoutExpired:
         detail = "timed out after 30 seconds"
     except OSError as exc:
         detail = f"could not start, OS error {exc.errno}"
     else:
         if result.returncode == 0:
+            if command == "agy":
+                version = parse_antigravity_version(result.stdout, result.stderr)
+                if version is None:
+                    raise RuntimeError(f"Antigravity CLI reported no recognizable version at {executable}")
+                print(f"  Antigravity CLI available at {executable} ({version}); sign in with agy")
+                return True
             print(f"  {command}: executable verified")
             return True
         detail = f"exit status {result.returncode}"
@@ -490,6 +504,8 @@ def _verify_command_version(command: str, executable: str, home: Path) -> bool:
         )
         if missing_library:
             detail += f", missing shared library {missing_library[1]}"
+    if command == "agy":
+        raise RuntimeError(f"Antigravity CLI version check failed at {executable} ({detail})")
     print(f"  WARNING: {command} failed its version check ({detail}). "
           f"Run `{shlex.join(argv)}` locally for details.")
     return False
@@ -506,7 +522,10 @@ def report_cachyos_readiness(config: SetupConfig) -> None:
         report_game_dev_readiness(config)
     if config.install_node_versions:
         verify_node_versions(home)
-    commands = [*CACHYOS_BASELINE_COMMANDS, *config.selected_agent_tools()]
+    commands = [
+        *CACHYOS_BASELINE_COMMANDS,
+        *("agy" if tool == "antigravity" else tool for tool in config.selected_agent_tools()),
+    ]
     for enabled, selected_commands in (
         (config.install_node, ("node", "npm", "pnpm")),
         (config.install_python, ("python", "uv")),

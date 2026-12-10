@@ -537,6 +537,27 @@ class DoctorTests(unittest.TestCase):
         for item in records.values():
             doctor.CapabilityResult.from_dict(item)
 
+    def test_antigravity_version_check_uses_agy_without_reporting_sign_in(self):
+        from lib.config import SetupConfig
+
+        config = SetupConfig(host="localhost", username="alice", system_type="agent_cachyos",
+                             agent_tools=["antigravity"])
+        executable = "/fixture/agy"
+        version_command = ["/usr/bin/env", "AGY_CLI_DISABLE_AUTO_UPDATE=true", executable, "--version"]
+        for output, expected in (("private banner\nagy 1.5.28\n", "1.5.28"), ("private error", None)):
+            with self.subTest(output=output), patch.object(
+                doctor.shutil, "which", side_effect=lambda name, **kw: executable if name == "agy" else None,
+            ):
+                self.probe.side_effect = lambda command, uid: (
+                    ("ok", output) if command == version_command else self.healthy_probe(command, uid)
+                )
+                report = doctor.collect_cachyos_doctor(config=config)
+            result = next(item for item in report["capabilities"] if item["name"] == "tool.antigravity")
+            self.assertEqual(result["state"], "available" if expected else "failed")
+            self.assertEqual(result["version"], expected)
+            self.assertNotIn("private", json.dumps(result))
+            self.assertIn(version_command, [call.args[0] for call in self.probe.call_args_list])
+
     def test_selected_nvm_reports_missing_and_loadable_installations(self):
         from lib.config import SetupConfig
 

@@ -210,6 +210,7 @@ class CachyOSRefreshTests(unittest.TestCase):
             ((), ["gh", "codex"]),
             (("--no-agent-tool", "gh,codex"), []),
             (("--agent-tool", "claude", "--no-agent-tool", "codex"), ["gh", "claude"]),
+            (("--antigravity", "--no-agent-tool", "codex"), ["gh", "antigravity"]),
         ):
             with self.subTest(options=options):
                 refresh.save_successful_setup(self.config(*options))

@@ -222,7 +222,7 @@ def install_desktop(config: SetupConfig) -> None:
     print("  Setup completion starts or gracefully reloads the selected desktop when a graphical session is available")
     for tool in config.selected_agent_tools():
         if tool != "gh":
-            binary = shutil.which(tool, path=_tool_path(home))
+            binary = shutil.which("agy" if tool == "antigravity" else tool, path=_tool_path(home))
             if binary:
                 print(f"  {tool} provider binary: {binary} (use in T3 provider settings if discovery fails)")
 

@@ -12,7 +12,7 @@ and update options.
 | Codex | `https://chatgpt.com/codex/install.sh` | Vendor rolling |
 | Claude | `https://claude.ai/install.sh` | Vendor rolling |
 | OpenCode | `https://opencode.ai/install` | Vendor rolling |
-| Google Antigravity CLI | `https://antigravity.google/cli/install.sh` | Vendor rolling |
+| Google Antigravity CLI | `https://antigravity.google/cli/install.sh` (Linux), `https://antigravity.google/cli/install.ps1` (Windows) | Vendor rolling |
 | uv | `https://astral.sh/uv/install.sh` | Vendor rolling |
 | nvm / Node.js | `https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.8/install.sh` | Tagged nvm installer; vendor rolling Node LTS |
 
@@ -51,3 +51,9 @@ checks live separately in `~/.local/state/basaltwater/agent-tools.json`.
 Downloaded scripts are temporary and removed on normal completion or failure.
 Native updater provenance records the command and version outcome; it cannot
 attest to the vendor updater's internal downloads.
+
+Native Windows Antigravity setup downloads Google's PowerShell script over
+HTTPS with the same first-stage size and download-time limits. Before execution
+it records the observed hash, source, size, and time in the current user's
+`%LOCALAPPDATA%\Basaltwater\installer-provenance\antigravity.json`. The script
+runs in a separate PowerShell process under the account's execution policy.

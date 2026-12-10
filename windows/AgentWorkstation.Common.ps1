@@ -3,6 +3,7 @@
 . (Join-Path $PSScriptRoot 'ShellIntegration.Common.ps1')
 . (Join-Path $PSScriptRoot 'SkillInventory.Common.ps1')
 . (Join-Path $PSScriptRoot 'SetupOutput.Common.ps1')
+. (Join-Path $PSScriptRoot 'WorkstationHealth.Common.ps1')
 function Merge-NativePath([string[]]$paths) {
     $seen = @{}
     $entries = @(foreach ($path in $paths) {
@@ -102,6 +103,81 @@ function Ensure-NativeTool([string]$name, [string]$packageId, [switch]$Plan) {
         & $command $versionArgument
         if ($LASTEXITCODE -ne 0) { throw "$name version check failed (exit code $LASTEXITCODE)" }
     }
+}
+
+function Ensure-NativeClaude([switch]$Plan) {
+    if ($Plan) {
+        Write-Host '      Claude Code: reuse the existing executable or install Anthropic.ClaudeCode via WinGet.'
+        return
+    }
+    $command = Get-NativeCommand claude
+    $needsPath = -not $command
+    if ($needsPath) {
+        $native = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
+        if (Test-Path -LiteralPath $native -PathType Leaf) { $command = $native }
+    }
+    if (-not $command) {
+        Ensure-NativeTool claude Anthropic.ClaudeCode
+        return
+    }
+    & $command --version
+    if ($LASTEXITCODE -ne 0) { throw "claude version check failed (exit code $LASTEXITCODE)" }
+    if ($needsPath) { Add-NativeUserPath (Split-Path -Parent $command) }
+}
+
+function Get-NativeAntigravity {
+    $command = Get-NativeCommand agy.exe
+    if ($command) { return $command }
+    $native = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
+    if (Test-Path -LiteralPath $native -PathType Leaf) { return $native }
+}
+
+function Invoke-NativeAntigravityInstaller {
+    $url = 'https://antigravity.google/cli/install.ps1'
+    $directory = Join-Path $env:LOCALAPPDATA 'Basaltwater\installer-provenance'
+    New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    $script = Join-Path $directory ('agy-' + [guid]::NewGuid().ToString('N') + '.ps1')
+    $receipt = $script + '.json'
+    try {
+        $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+        & $curl --disable --proto '=https' --silent --show-error --fail --connect-timeout 15 `
+            --max-time 120 --max-filesize 4194304 --output $script $url
+        if ($LASTEXITCODE -ne 0) { throw 'Could not download the official Antigravity installer.' }
+        $size = (Get-Item -LiteralPath $script).Length
+        if ($size -lt 1 -or $size -gt 4194304) { throw 'Antigravity installer is empty or exceeds 4 MiB.' }
+        $digest = (Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash.ToLowerInvariant()
+        [ordered]@{ schema_version = 1; source = $url; policy = 'vendor-rolling';
+            observed_sha256 = $digest; bytes = $size; recorded_at = [DateTime]::UtcNow.ToString('o')
+        } | ConvertTo-Json | Set-Content -LiteralPath $receipt -Encoding UTF8 -ErrorAction Stop
+        Move-Item -LiteralPath $receipt -Destination (Join-Path $directory 'antigravity.json') -Force -ErrorAction Stop
+        Write-Host "  Installing Antigravity via Google's vendor channel (installer SHA-256 $digest)"
+        $shellName = if ($PSVersionTable.PSVersion.Major -ge 7) { 'pwsh.exe' } else { 'powershell.exe' }
+        & (Join-Path $PSHOME $shellName) -NoLogo -NoProfile -NonInteractive -File $script
+        if ($LASTEXITCODE -ne 0) { throw "Google's Antigravity installer failed (exit code $LASTEXITCODE)." }
+    } finally {
+        Remove-Item -LiteralPath $script, $receipt -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Ensure-NativeAntigravity([switch]$Plan) {
+    if ($Plan) {
+        Write-Host "      Antigravity CLI: reuse agy.exe or run Google's installer as the current Windows user."
+        return
+    }
+    $command = Get-NativeAntigravity
+    if (-not $command) {
+        $destination = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
+        if (Get-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue) {
+            throw "Antigravity cannot run from $destination; inspect the existing entry."
+        }
+        Invoke-NativeAntigravityInstaller
+        Update-NativePath
+        $command = Get-NativeAntigravity
+    }
+    $probe = Invoke-NativeHealthProbe $command -Antigravity
+    if ($probe.State -ne 'ok') { throw "Antigravity CLI version check failed: $($probe.Detail)" }
+    if (-not (Get-NativeCommand agy.exe)) { Add-NativeUserPath (Split-Path -Parent $command) }
+    Write-Host "  Antigravity CLI available at $command. $($probe.Detail)"
 }
 
 function Ensure-NativeGitSettings([switch]$Plan) {
@@ -240,13 +316,13 @@ function Invoke-NativeAgentSetup {
     $selected = @('gh')
     foreach ($selection in $AgentTool) {
         foreach ($tool in $selection.Split(',') | ForEach-Object { $_.Trim().ToLowerInvariant() }) {
-            if ($tool -notin @('gh', 'codex', 'claude', 'opencode')) { throw "Unsupported native agent tool: $tool" }
+            if ($tool -notin @('gh', 'codex', 'claude', 'opencode', 'antigravity')) { throw "Unsupported native agent tool: $tool" }
             $selected += $tool
         }
     }
     $AgentTool = @($selected | Select-Object -Unique)
-    if (-not @($AgentTool | Where-Object { $_ -in @('codex', 'claude', 'opencode') }).Count) {
-        throw 'Agent setup requires -AgentTool codex, claude, or opencode; no provider is selected by default.'
+    if (-not @($AgentTool | Where-Object { $_ -in @('codex', 'claude', 'opencode', 'antigravity') }).Count) {
+        throw 'Agent setup requires -AgentTool codex, claude, opencode, or antigravity; no provider is selected by default.'
     }
     $Source = [IO.Path]::GetFullPath($Source)
     $skillNames = @(Get-NativeAgentSkillNames $Source)
@@ -303,7 +379,8 @@ function Invoke-NativeAgentSetup {
             & $command --version
             if ($LASTEXITCODE -ne 0) { throw "$tool version check failed (exit code $LASTEXITCODE)" }
         }
-        if ('claude' -in $AgentTool) { Ensure-NativeTool claude Anthropic.ClaudeCode -Plan:$Plan }
+        if ('claude' -in $AgentTool) { Ensure-NativeClaude -Plan:$Plan }
+        if ('antigravity' -in $AgentTool) { Ensure-NativeAntigravity -Plan:$Plan }
     }
     if ($Python) {
         $steps['Installing host Python and uv'] = {

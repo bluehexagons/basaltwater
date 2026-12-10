@@ -33,7 +33,7 @@ function Invoke-NativeHealthProbe {
     param([string]$Command,
           [ValidateSet('--version', '-version', 'version', 'i', '--headless --version')][string]$Arguments = '--version',
           [ValidateRange(1, 300)][int]$TimeoutSeconds = 30,
-          [switch]$RequireOutput)
+          [switch]$RequireOutput, [switch]$Antigravity)
     if (-not $Command) {
         return [pscustomobject]@{ State = 'missing'; Command = $null; Detail = 'Not found; open a fresh terminal or reconcile setup.' }
     }
@@ -62,6 +62,7 @@ function Invoke-NativeHealthProbe {
     $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand ' +
         [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
     $info.EnvironmentVariables.Remove('PSModulePath')
+    if ($Antigravity) { $info.EnvironmentVariables['AGY_CLI_DISABLE_AUTO_UPDATE'] = 'true' }
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
@@ -87,7 +88,14 @@ function Invoke-NativeHealthProbe {
                 $result.Detail = "Version probe exited with code $($process.ExitCode)."
             } else {
                 $version = $output.GetAwaiter().GetResult()
-                if ($RequireOutput -and -not $version) {
+                if ($Antigravity) {
+                    if ($version -match '\A(?:(?:agy|antigravity(?: cli)?)\s+)?v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\z') {
+                        $result.State = 'ok'
+                        $result.Detail = "Version $($Matches[1]); sign-in unverified."
+                    } else {
+                        $result.Detail = 'agy did not report a recognizable version.'
+                    }
+                } elseif ($RequireOutput -and -not $version) {
                     $result.Detail = 'Version probe produced no output.'
                 } else {
                     $result.State = 'ok'
@@ -148,7 +156,7 @@ function Get-NativeWorkstationHealth {
     $tools = @('winget', 'git', 'git-bash', 'gh', 'pwsh')
     if ($Saved.PSObject.Properties['AgentTool']) {
         foreach ($tool in $Saved.AgentTool) {
-            if ($tool -notin @('gh', 'codex', 'claude', 'opencode')) { throw 'Unsupported provider in saved Windows setup' }
+            if ($tool -notin @('gh', 'codex', 'claude', 'opencode', 'antigravity')) { throw 'Unsupported provider in saved Windows setup' }
             $tools += $tool
         }
     }
@@ -182,7 +190,11 @@ function Get-NativeWorkstationHealth {
         }
     }
     foreach ($name in $tools | Select-Object -Unique) {
-        $command = Get-NativeCommand $(if ($name -eq 'winget') { 'winget.exe' } else { $name })
+        $command = switch ($name) {
+            'winget' { Get-NativeCommand winget.exe }
+            'antigravity' { Get-NativeAntigravity }
+            default { Get-NativeCommand $name }
+        }
         if ($name -eq 'git-bash') { $command = Get-NativeGitBash }
         if ($name -eq 'pwsh') { $command = Get-NativePowerShell7 }
         if ($name -eq 'godot' -and (-not $command -or
@@ -192,7 +204,8 @@ function Get-NativeWorkstationHealth {
             $command = Get-NativeGameCommand $name @(Get-NativeGameDirectories $name)
         }
         $arguments = switch ($name) { 'go' { 'version' }; '7z' { 'i' }; 'godot' { '--headless --version' }; default { '--version' } }
-        $check = Invoke-NativeHealthProbe $command -Arguments $arguments -TimeoutSeconds $TimeoutSeconds -RequireOutput:($name -eq 'winget')
+        $check = Invoke-NativeHealthProbe $command -Arguments $arguments -TimeoutSeconds $TimeoutSeconds `
+            -RequireOutput:($name -eq 'winget') -Antigravity:($name -eq 'antigravity')
         if ($name -eq 'winget' -and $check.State -ne 'ok') {
             $check.Detail += ' Check the App Installer execution alias and run winget --version in a fresh terminal before refreshing.'
         }

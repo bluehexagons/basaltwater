@@ -137,7 +137,7 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 | `--harden-agent` / `--no-harden-agent` | Apply or remove administrator/root-equivalent supplementary-group restrictions and the stricter agent policy |
 | `--harden-user` / `--no-harden-user` | Apply or remove the password lock, private home, sensitive system-data/device-group restrictions, SSH forwarding/user-rc restrictions, and disabled lingering; enabling implies agent hardening and is incompatible with RDP |
 | `--codex`, `--claude`, `--opencode` | Select coding providers; combine flags to install more than one; agent setups require at least one |
-| `--antigravity` | Use an existing `agy` or run Google's official installer as the target user on `agent_vm`, `agent_vm_lite`, `agent_workstation`, or `agent_code_vm`. [Install and sign in](../agents/agent-authentication.md#antigravity-cli). |
+| `--antigravity` | Use an existing `agy` or run Google's official installer as the target user on `agent_vm`, `agent_vm_lite`, `agent_workstation`, `agent_code_vm`, `agent_cachyos`, or `server_wsl`. Windows PowerShell setup uses `-AgentTool antigravity`. [Install and sign in](../agents/agent-authentication.md#antigravity-cli). |
 | `--agent-tool TOOL[,TOOL...]` | General tool selector (`gh`, `codex`, `claude`, `opencode`, `antigravity`). The `gh` value remains equivalent to `--gh`. |
 | `--no-agent-tool TOOL[,TOOL...]` | Disable one or more default or saved agent tools |
 | `--web-interface INTERFACE` | Install an explicit headless web interface; currently `t3code`; CachyOS uses its local user service |

@@ -6,11 +6,11 @@
 
 Append options to `--local-setup agent_cachyos` in the installer command, or to
 `basaltw setup agent_cachyos localhost` after the launcher is installed. Select
-providers explicitly with `--codex`, `--claude`, or `--opencode`.
+providers explicitly with `--codex`, `--claude`, `--opencode`, or `--antigravity`.
 
 | Need | Options |
 | --- | --- |
-| Coding providers | `--codex`, `--claude`, `--opencode`; repeatable. Select at least one; no provider is selected by default. GitHub CLI is included unless omitted with `--no-agent-tool gh`. |
+| Coding providers | `--codex`, `--claude`, `--opencode`, `--antigravity`; select one or more. GitHub CLI is included unless omitted with `--no-agent-tool gh`. |
 | Node, Python, Go, or Git LFS | `--node`, `--python`, `--go`, `--git-lfs` |
 | Native game and Animator development | `--game-dev`, `--node-versions` ([Antistatic workflow](cachyos-game-development.md)) |
 | Godot, media, or graphics diagnostics | `--godot`, `--av-tools`, `--gl-tools` (drivers are never installed) |
@@ -61,13 +61,14 @@ verify capture or hardware encoding. See the
 [Sunshine checks](cachyos-streaming.md#sunshine-service-and-encoder-checks) before pairing.
 
 The T3 web service selects Node automatically; both T3 modes require Codex,
-Claude, or OpenCode. Python
+Claude, OpenCode, or Antigravity. Python
 is also installed when needed for native Node module builds. Existing
 version-manager runtimes are retained when their commands are on PATH.
 Readiness runs version checks for all selected language commands: Node, npm,
 and pnpm for `--node`, and Python and uv for `--python`. A missing command
 stops the readiness check. A failed version check for an installed command
 appears in the setup warnings.
+Setup requires a recognizable Antigravity version when `--antigravity` is selected.
 On CachyOS, `--av-tools` includes FFmpeg, ImageMagick, and ExifTool;
 `--gl-tools` includes Mesa/Vulkan diagnostics and apitrace.
 
@@ -116,7 +117,7 @@ For an existing setup, see [notification maintenance](cachyos-refresh.md#webhook
 ## Codex-only agent setup
 
 No coding provider is installed by default. Select one or more with
-`--codex --claude --opencode`. GitHub CLI (`gh`) remains selected for
+`--codex --claude --opencode --antigravity`. GitHub CLI (`gh`) remains selected for
 GitHub operations; `--no-agent-tool gh` omits it.
 For Codex with T3 desktop, use:
 
@@ -151,3 +152,13 @@ See [Codex authentication](https://learn.chatgpt.com/docs/auth).
 Verify a real Codex task after login; local login status does not test provider
 access or T3's GUI environment. Standalone update and rollback behavior is
 documented in [maintenance](cachyos-refresh.md#codex-updates).
+
+## Antigravity setup
+
+Run `basaltw setup agent_cachyos localhost --antigravity` or add
+`--antigravity` to `basaltw refresh` on an existing setup. Setup reuses
+`agy` or installs it through Google's vendor channel as your desktop
+user. Use `agy` for terminal sign-in and `basaltw local cachyos-doctor` to
+inspect the saved provider's version. If KDE-launched T3 cannot discover
+the executable, use the path printed by setup in T3's provider settings.
+[Provider sign-in](../agents/t3-providers.md#provider-sign-in)

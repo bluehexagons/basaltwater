@@ -15,6 +15,7 @@ import stat
 import subprocess
 import shutil
 
+from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigravity_version
 from lib.cachyos import is_cachyos
 from lib.streamed_process import run_streamed
 from lib.validation import validate_arch_package_name
@@ -222,7 +223,7 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             from common.cachyos_steps import (
                 CACHYOS_AUTOMATION_PACKAGES, CACHYOS_DESKTOP_PACKAGES,
                 CACHYOS_SYSADMIN_PACKAGES, CACHYOS_AV_COMMANDS, CACHYOS_GL_COMMANDS,
-                CACHYOS_REMMINA_PACKAGES, desktop_automation_requested,
+                CACHYOS_REMMINA_PACKAGES, _tool_path, desktop_automation_requested,
                 CACHYOS_AUDIO_PACKAGES, CACHYOS_AUDIO_COMMANDS, CACHYOS_BASELINE_COMMANDS,
             )
             from common.cachyos_software import selected_software
@@ -341,6 +342,22 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             if config.install_godot:
                 commands.append("godot")
             for command in commands:
+                if command == "antigravity":
+                    executable = shutil.which("agy", path=_tool_path(home))
+                    version = None
+                    if executable:
+                        status, output = _probe(
+                            ["/usr/bin/env", f"{DISABLE_AUTO_UPDATE}=true", executable, "--version"], uid,
+                        )
+                        if status == "ok":
+                            candidate = parse_antigravity_version(output)
+                            if candidate and _VERSION.fullmatch(candidate):
+                                version = candidate
+                    record("tool.antigravity", "available" if version else "failed",
+                           "agy passed its version check; sign-in unverified." if version
+                           else "agy is missing or its version check failed; inspect the existing install.",
+                           selected=True, version=version)
+                    continue
                 executable = shutil.which(command)
                 status, output = _probe([executable, "version" if command == "go" else "--version"], uid) if executable else ("missing", "")
                 version = _observed_version(status, output)

@@ -89,8 +89,10 @@ PRs created through `gh` and each layer of a stack.
 - **Antigravity.** In **Settings → Providers** on web or desktop, select the
   project environment and enable Antigravity. T3 0.1.15 prefers a compatible
   `agy` on the server's `PATH` and falls back to its managed runtime. Use
-  T3's setup flow if you need Antigravity only in T3. Debian setup with
-  `--antigravity` can make a new `agy` visible on the service's `PATH`.
+  T3's setup flow if you need Antigravity only in T3. For a standalone
+  installation, select `--antigravity` on supported Linux profiles or
+  `-AgentTool antigravity` on Windows. Select the same environment and account
+  in T3 that owns the executable.
   Check the selected executable in provider settings. T3 can update a
   supported standalone or managed install. Use the original installer for
   package-managed and custom-path installations.

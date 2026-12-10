@@ -466,7 +466,7 @@ try {
     $agentTools = @()
     foreach ($selection in $AgentTool) {
         foreach ($tool in $selection.Split(',') | ForEach-Object { $_.Trim().ToLowerInvariant() }) {
-            if ($tool -notin @('gh', 'codex', 'claude', 'opencode')) {
+            if ($tool -notin @('gh', 'codex', 'claude', 'opencode', 'antigravity')) {
                 throw "Unsupported agent tool: $tool"
             }
             $agentTools += $tool
@@ -474,8 +474,8 @@ try {
     }
     if ($Profile -eq 'agent_windows') {
         $agentTools = @(@('gh') + $agentTools | Select-Object -Unique)
-        if (-not $Resume -and -not @($agentTools | Where-Object { $_ -in @('codex', 'claude', 'opencode') }).Count) {
-            throw 'Agent setup requires -AgentTool codex, claude, or opencode; no provider is selected by default.'
+        if (-not $Resume -and -not @($agentTools | Where-Object { $_ -in @('codex', 'claude', 'opencode', 'antigravity') }).Count) {
+            throw 'Agent setup requires -AgentTool codex, claude, opencode, or antigravity; no provider is selected by default.'
         }
     }
     if ($Plan) {
@@ -537,7 +537,9 @@ try {
             $Node = $preview.Node
             $Python = $preview.Python
             $Go = $preview.Go
-            $agentTools = @($preview.AgentTool)
+            if ($PSBoundParameters.ContainsKey('AgentTool')) {
+                $agentTools = @(@($preview.AgentTool) + $agentTools | Select-Object -Unique)
+            } else { $agentTools = @($preview.AgentTool) }
             $BuildServer = $preview.BuildServer
             $T3CodeDesktop = $preview.T3CodeDesktop
             if ($preview.PSObject.Properties['GitHubRunner'] -and $preview.GitHubRunner) { $hasRunner = $true }
@@ -639,10 +641,10 @@ try {
         foreach ($option in @('Node', 'Python', 'Go', 'T3CodeDesktop', 'NodeVersions', 'GameDev', 'ShaderTools', 'Godot', 'Sunshine', 'AvTools')) {
             if ($PSBoundParameters.ContainsKey($option)) { $state.$option = [bool](Get-Variable -Name $option -ValueOnly) }
         }
-        if ($PSBoundParameters.ContainsKey('AgentTool')) {
-            $state.AgentTool = @(@($state.AgentTool) + $agentTools | Select-Object -Unique)
-        }
         if ($storageSelected) { $state.StorageRoot = $StorageRoot }
+    }
+    if ($PSBoundParameters.ContainsKey('AgentTool')) {
+        $state.AgentTool = @(@($state.AgentTool) + $agentTools | Select-Object -Unique)
     }
     $resolved = @{ Revision = $state.Revision; Source = $state.Source }
     if ($updateSourceSelected) {

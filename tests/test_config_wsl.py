@@ -104,6 +104,16 @@ class WslStepTests(unittest.TestCase):
             wsl_steps.install_wsl_agent_skills(self._config())
         install.assert_not_called()
 
+    def test_antigravity_only_replays_to_the_distro_with_readiness_command(self):
+        config = SetupConfig(host="localhost", username="agent", system_type="server_wsl",
+                             machine_type="wsl", agent_tools=["antigravity"])
+        saved = SetupConfig.from_dict(config.host, config.system_type, config.to_dict())
+        self.assertEqual(saved.selected_agent_tools(), ["antigravity"])
+        self.assertEqual([function.__name__ for _, function in build_wsl_steps(saved)], [
+            "preflight_wsl", "install_wsl_base", "install_antigravity",
+            "install_agent_cli_launcher", "report_wsl_readiness",
+        ])
+
 
 class WslPrepareTests(unittest.TestCase):
     def test_account_hierarchy_and_marker_are_synced_before_useradd(self):

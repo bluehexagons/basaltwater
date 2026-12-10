@@ -82,7 +82,7 @@ Setup syncs the state directory hierarchy and pending marker before creating
 an account; a directory sync failure stops preparation before account changes.
 Both `-Channel main` and `-Channel dev` currently resolve `main` to a pinned
 commit. `-Version REF` overrides the channel. `-Go`, `-Node`,
-`-Python`, and `-AgentTool gh,codex,claude,opencode` select Ubuntu tools.
+`-Python`, and `-AgentTool gh,codex,claude,opencode,antigravity` select Ubuntu tools.
 `-T3CodeDesktop` installs the native Windows app with WinGet and does not create
 a Basaltwater-managed T3 service in WSL. `-BuildServer` installs Git for
 Windows and starts a WSL keepalive task at login.
@@ -139,6 +139,13 @@ active agent's skill list. The manifest's non-CachyOS profile label is generic;
 it does not establish WSL service readiness. Rerun installation from updated
 pinned source to refresh skills; `Manage-Wsl.ps1 refresh` retains the existing
 source revision. See [skill access](../agents/agent-skills.md#access-from-different-sessions).
+
+With `-AgentTool antigravity`, Ubuntu reuses or installs the Linux `agy`
+for the saved distro user. In that user's Ubuntu shell, run
+`basaltw agent doctor --tool antigravity` to check the executable and run
+`agy` to sign in. In T3, select that Ubuntu environment and use its provider
+setup and sign-in. The native Windows provider resolves its own executable
+and account state. [Provider sign-in](../agents/t3-providers.md#provider-sign-in)
 
 The [shared T3 integration baseline](../agents/t3-qualification.md#stable-feature-baseline)
 and [client workflows](../../common/agent_skills/basaltwater-project-development/references/t3-workflows.md)
@@ -256,6 +263,8 @@ app's own updater. See
 To advance the source deliberately, run a freshly downloaded installer
 with `-Resume -UpdateSource` and optional `-Version REF`; it stages the new
 revision for both Windows and Ubuntu before reapplying setup.
+Append `-AgentTool antigravity` to that invocation to add Antigravity to
+the saved Ubuntu selection.
 Fresh setup and resume take the same account-level lock as native workstation
 setup before staging source or saving selections. Wait for an active setup to
 exit before retrying. A source update is marked `staged` until setup applies it

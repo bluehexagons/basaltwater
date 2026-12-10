@@ -117,8 +117,8 @@ class TestAgentProfiles(unittest.TestCase):
         }.isdisjoint(function.__name__ for function in functions))
 
     def test_antigravity_rejects_other_profiles_and_credential_import(self) -> None:
-        for profile in ("agent_cachyos", "server_wsl", "server_dev"):
-            with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, "Debian agent profile"):
+        for profile in ("workstation_dev", "server_dev"):
+            with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, "requires a Debian agent"):
                 SetupConfig.from_args(_setup_args(agent_tools=["antigravity"]), profile)
 
         config = SetupConfig.from_args(_setup_args(

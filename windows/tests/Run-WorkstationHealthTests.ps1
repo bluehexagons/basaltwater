@@ -27,6 +27,11 @@ public class HealthProbeFixture {
         string mode = Environment.GetEnvironmentVariable("BASALTWATER_HEALTH_FIXTURE_MODE");
         if (mode == "fail") { Console.Error.WriteLine("private vendor diagnostic"); return 23; }
         if (mode == "blank") return 0;
+        if (mode == "agy" || mode == "agy-invalid") {
+            if (Environment.GetEnvironmentVariable("AGY_CLI_DISABLE_AUTO_UPDATE") != "true") return 24;
+            Console.WriteLine(mode == "agy" ? "agy 1.5.27" : "private vendor output");
+            return 0;
+        }
         if (mode == "flood") {
             string chunk = new string('x', 8192);
             for (int i = 0; i < 2048; i++) { Console.Out.Write(chunk); Console.Error.Write(chunk); }
@@ -57,6 +62,14 @@ public class HealthProbeFixture {
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = ''
     $result = Invoke-NativeHealthProbe $fixture -Arguments '--headless --version'
     Assert-True ($result.State -eq 'ok' -and $result.Detail -eq '--headless --version') 'Version arguments changed across the native boundary'
+    $savedAutoUpdate = $env:AGY_CLI_DISABLE_AUTO_UPDATE
+    $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'agy'
+    $result = Invoke-NativeHealthProbe $fixture -Antigravity
+    Assert-True ($result.State -eq 'ok' -and $result.Detail -eq 'Version 1.5.27; sign-in unverified.' -and
+        $env:AGY_CLI_DISABLE_AUTO_UPDATE -eq $savedAutoUpdate) 'Antigravity version check changed the parent environment or lost the version'
+    $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'agy-invalid'
+    $result = Invoke-NativeHealthProbe $fixture -Antigravity
+    Assert-True ($result.State -eq 'failed' -and $result.Detail -notmatch 'private') 'Antigravity doctor published unrecognized version output'
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'blank'
     $result = Invoke-NativeHealthProbe $fixture -RequireOutput
     Assert-True ($result.State -eq 'failed' -and $result.Detail -match 'no output') 'Required version output was treated as optional'
@@ -112,6 +125,7 @@ public class HealthGuiFixture {
             if ($Name -eq 'go' -and $script:MissingGo) { return $null }
             if ($Name -eq 'python' -and $script:StorePython) { return 'C:\Users\fixture\AppData\Local\Microsoft\WindowsApps\python.exe' }
             if ($Name -eq 'godot') { return Join-Path $env:LOCALAPPDATA 'Basaltwater\bin\godot.cmd' }
+            if ($Name -eq 'agy.exe') { return 'C:\fixture\agy.exe' }
             return 'C:\fixture\' + $Name + '.exe'
         }
         function Get-NativeGameDirectories($Name) { return @('C:\vendor') }
@@ -147,8 +161,10 @@ public class HealthGuiFixture {
         function Assert-NativeDevelopmentStorage($StorageRoot) {
             if ($script:BadStorage) { throw 'unavailable volume' }
         }
-        function Invoke-NativeHealthProbe($Command, $Arguments, $TimeoutSeconds, [switch]$RequireOutput) {
-            $script:Probes += [pscustomobject]@{ Command = $Command; Arguments = $Arguments; RequireOutput = [bool]$RequireOutput }
+        function Get-NativeAntigravity { return (Get-NativeCommand agy.exe) }
+        function Invoke-NativeHealthProbe($Command, $Arguments, $TimeoutSeconds, [switch]$RequireOutput, [switch]$Antigravity) {
+            $script:Probes += [pscustomobject]@{ Command = $Command; Arguments = $Arguments;
+                RequireOutput = [bool]$RequireOutput; Antigravity = [bool]$Antigravity }
             $state = if (-not $Command) { 'missing' } elseif (($Command -like '*codex*' -and $script:BrokenCodex) -or
                 ($Command -like '*\winget.exe' -and $script:BrokenWinget) -or
                 ($Command -like '*WindowsApps*' -and $script:BrokenPython)) { 'failed' } else { 'ok' }
@@ -254,6 +270,11 @@ public class HealthGuiFixture {
         $script:Probes = @()
         $report = Get-NativeWorkstationHealth $minimal
         Assert-True ($report.Healthy -and @($report.Checks | Where-Object { $_.Name -in @('codex', 'node', 'npm') }).Count -eq 0) 'Claude-only health required Codex or npm'
+        $minimal.AgentTool = @('antigravity')
+        $script:Probes = @()
+        $report = Get-NativeWorkstationHealth $minimal
+        Assert-True ($report.Healthy -and @($report.Checks | Where-Object { $_.Name -in @('claude', 'node', 'npm') }).Count -eq 0 -and
+            @($script:Probes | Where-Object { $_.Antigravity -and $_.Command -like '*\agy.exe' }).Count -eq 1) 'Antigravity-only health used the wrong executable or selected extra tools'
         $minimal.AgentTool = @('gh', 'codex')
         $script:MissingNpm = $true
         $report = Get-NativeWorkstationHealth $minimal

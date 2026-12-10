@@ -47,7 +47,7 @@ _OPTIONS = {
 _CONTROLLER_OPTIONS = {"restart_if_needed", "wait_for_restart"}
 _CONFIG_OPTIONS = (_OPTIONS - {"no_agent_tools"}) | {
     "agent_tools_removed", "install_gh", "install_codex", "install_claude",
-    "install_opencode",
+    "install_opencode", "install_antigravity",
     "clear_lan_access",
     # Shared config metadata from older snapshots; this profile never applies it.
     "timezone",

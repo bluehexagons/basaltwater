@@ -13,7 +13,7 @@ LTS and Python/uv to the [default tool set](windows.md).
 ```
 
 To add providers on the first run, replace `-AgentTool codex` with one list,
-such as `-AgentTool codex,claude,opencode`.
+such as `-AgentTool claude,antigravity`.
 
 Append optional flags to the same command:
 

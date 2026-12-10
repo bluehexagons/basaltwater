@@ -804,6 +804,8 @@ function Invoke-NativeAgentSetup {
     Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -Plan } 'requires -AgentTool'
     Invoke-NativeAgentSetup -Source $setupSource -AgentTool claude -Plan
     Assert-True ($script:NpmCalls.Count -eq 0) 'Claude-only plan selected npm providers'
+    $agyPlan = Invoke-NativeAgentSetup -Source $setupSource -AgentTool antigravity -Plan 6>&1 | Out-String
+    Assert-True ($agyPlan -match 'reuse agy.exe' -and $agyPlan -notmatch 'Node.js LTS') 'Antigravity-only plan selected the wrong tools'
     Invoke-NativeAgentSetup -Source $setupSource -AgentTool 'gh,codex,claude,opencode' -Node -Python -Go -NodeVersions -T3CodeDesktop -Sunshine -Plan
     Assert-True ($script:EnsureCalls -eq 0 -and $script:UpgradeCalls -eq 0 -and $script:Packages.Count -eq 0) 'Plan invoked a package manager'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.claude'))) 'Plan changed the fake home'
@@ -813,9 +815,11 @@ function Invoke-NativeAgentSetup {
         $transcript -match '\[OK\] Step completed in \d+\.\d+s' -and $transcript -match 'test version') 'Native setup lost progress, timings or tool output'
     Assert-True ($script:Packages.Count -eq 8) 'Fresh setup missed a selected native package'
     Assert-True ($script:NpmCalls.Count -eq 2) 'Fresh setup missed npm providers'
+    $script:Packages = @()
     Invoke-NativeAgentSetup -Source $setupSource -AgentTool claude
     Assert-True ($script:UpgradeCalls -eq 2) 'Setup rerun skipped the bulk upgrade'
     Assert-True ($script:NpmCalls.Count -eq 2) 'Claude-only setup installed Codex or OpenCode'
+    Assert-True ($script:Packages -notcontains 'Anthropic.ClaudeCode') 'Claude-only setup replaced an existing executable'
     Assert-True ($script:NpmCalls[0] -contains '--prefix') 'npm install was not scoped to the user prefix'
     Assert-True (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.claude\skills\basaltwater-subagents\references\t3-orchestration.md')) 'Claude supporting resources were not copied'
     Assert-True (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.agents\skills\basaltwater-windows-workspace\SKILL.md')) 'Windows workspace guidance was not installed'
@@ -840,6 +844,24 @@ function Invoke-NativeAgentSetup {
     Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex -T3CodeDesktop
     Assert-True ($script:Packages.Count -eq 4 -and $script:NpmCalls.Count -eq 1 -and
         $script:Packages -contains 'T3Tools.T3Code') 'Rerun skipped selected package/provider updates'
+    $script:AgyInstalls = 0
+    $script:AgyHealthy = $true
+    function Invoke-NativeAntigravityInstaller {
+        $script:AgyInstalls++
+        $script:Tools['agy.exe'] = 'C:\fixture\agy.exe'
+    }
+    function Invoke-NativeHealthProbe($Command, [switch]$Antigravity) {
+        Assert-True ($Command -eq 'C:\fixture\agy.exe' -and $Antigravity) 'Setup probed the wrong Antigravity executable'
+        return [pscustomobject]@{ State = $(if ($script:AgyHealthy) { 'ok' } else { 'failed' }); Detail = 'fixture version' }
+    }
+    $script:Packages = @(); $script:NpmCalls = @()
+    Invoke-NativeAgentSetup -Source $setupSource -AgentTool antigravity
+    Invoke-NativeAgentSetup -Source $setupSource -AgentTool antigravity
+    Assert-True ($script:AgyInstalls -eq 1 -and $script:NpmCalls.Count -eq 0 -and
+        $script:Packages -notcontains 'OpenJS.NodeJS.LTS') 'Antigravity setup reinstalled an existing executable or pulled in Node'
+    $script:AgyHealthy = $false
+    Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool antigravity } 'Antigravity CLI version check failed'
+    Assert-True ($script:AgyInstalls -eq 1) 'Antigravity setup replaced a broken existing executable'
     $script:VersionExit = 9
     Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex } 'version check failed'
     $script:VersionExit = 0

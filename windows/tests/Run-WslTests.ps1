@@ -39,8 +39,9 @@ if ((Get-UbuntuInitProcess $Distribution) -ne 'systemd') {
 }
 
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
-& (Join-Path $repo 'install.ps1') -Profile server_wsl -Plan
+$plan = & (Join-Path $repo 'install.ps1') -Profile server_wsl -Resume -AgentTool antigravity -Plan 6>&1 | Out-String
 if (-not $?) { throw 'Installer plan failed' }
+if ($plan -notmatch 'Agent tools:[^\r\n]*\bantigravity\b') { throw 'WSL resume plan lost the new provider selection' }
 $linuxRepo = & wsl.exe --distribution $Distribution --exec wslpath -u $repo | Select-Object -Last 1
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($linuxRepo)) { throw 'Could not translate checkout path into WSL' }
 $linuxRepo = $linuxRepo.Trim()
@@ -62,6 +63,9 @@ $checks = foreach ($tool in $tools) {
     "echo Checking $tool && /usr/bin/timeout --kill-after=5s 30s $tool $versionArg"
 }
 $versionChecks = 'cd && ' + ($checks -join ' && ')
+if ('antigravity' -in $state.AgentTool) {
+    $versionChecks += ' && echo Checking agy && AGY_CLI_DISABLE_AUTO_UPDATE=true /usr/bin/timeout --kill-after=5s 30s agy --version'
+}
 & wsl.exe --distribution $Distribution --user $state.LinuxUser --exec /bin/bash -lc $versionChecks
 if ($LASTEXITCODE -ne 0) { throw 'Installed Ubuntu WSL tool version check failed' }
 

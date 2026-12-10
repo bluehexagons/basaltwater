@@ -37,7 +37,9 @@ CLI_SYSTEMS = [
 
 AGENT_AUTH_FILE_TOOLS = ("gh", "codex", "claude", "opencode")
 AGENT_TOOLS = (*AGENT_AUTH_FILE_TOOLS, "antigravity")
-_ANTIGRAVITY_PROFILES = {"agent_vm", "agent_vm_lite", "agent_workstation", "agent_code_vm"}
+_ANTIGRAVITY_PROFILES = {
+    "agent_vm", "agent_vm_lite", "agent_workstation", "agent_code_vm", "agent_cachyos", "server_wsl",
+}
 WEB_INTERFACES = ("t3code",)
 DEVICE_PAIRING_PROVIDERS = ("t3code",)
 BROWSER_AUTOMATION_PROVIDERS = ("playwright",)
@@ -1093,7 +1095,7 @@ class SetupConfig:
             "antigravity" in selected or self.install_antigravity
         )
         if self.install_antigravity and self.system_type not in _ANTIGRAVITY_PROFILES:
-            raise ValueError("--antigravity requires a Debian agent profile")
+            raise ValueError("--antigravity requires a Debian agent, CachyOS, or Ubuntu WSL profile")
         web_interfaces = list(dict.fromkeys(self.web_interfaces or []))
         for interface in web_interfaces:
             if interface not in WEB_INTERFACES:
@@ -1174,7 +1176,7 @@ class SetupConfig:
             if not self._has_coding_provider():
                 raise ValueError(
                     "T3 Code requires at least one provider CLI: "
-                    "--codex, --claude, --opencode, or --antigravity on a Debian agent profile"
+                    "--codex, --claude, --opencode, or --antigravity"
                 )
         if self.web_interfaces:
             if self.web_interface_host is None:
@@ -1292,7 +1294,7 @@ class SetupConfig:
         if (self.system_type.startswith("agent_") or self.t3code_ready) and not self._has_coding_provider():
             raise ValueError(
                 "Agent setup requires at least one provider: "
-                "--codex, --claude, --opencode, or --antigravity on a Debian agent profile"
+                "--codex, --claude, --opencode, or --antigravity"
             )
 
     def has_agent_features(self) -> bool:

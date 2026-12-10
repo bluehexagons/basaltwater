@@ -989,7 +989,7 @@ def add_setup_arguments(
     parser.add_argument("--opencode", dest="agent_tools", action="append_const", const="opencode",
                         help="Install OpenCode")
     parser.add_argument("--antigravity", dest="agent_tools", action="append_const", const="antigravity",
-                        help="Install Google Antigravity CLI (Debian agent profiles)")
+                        help="Install Google Antigravity CLI (Debian agents, CachyOS, or Ubuntu WSL)")
     parser.add_argument(
         "--agent-tool",
         dest="agent_tools",
