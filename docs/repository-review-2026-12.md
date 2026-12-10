@@ -3,7 +3,7 @@
 The 10 December review covered `0d8ef561` and followed representative paths
 through the installer, controller and target setup, selected-builder delivery,
 runner updates, deployment HTTPS, storage routines, Proxmox guest operations,
-and workstation runtime selection. The six open findings below were reproduced
+and workstation runtime selection. The first six findings were reproduced
 locally with disposable files and simulated service or SSH failures. The pass
 used Debian 13 and Python 3.13. Live host and exact-candidate qualification are
 tracked in the [release matrix](release-qualification.md).
@@ -103,3 +103,50 @@ Validate the actual executable selected for use with the existing bounded
 version probe. Specify whether a mismatched candidate should fail or allow
 selection of another compatible installation, and cover pinned versions,
 ranges, and a matching PATH fallback.
+
+## Follow-up review
+
+The follow-up started at `dc7eb23a` and traced managed Git channels, saved
+Debian and CachyOS refresh, GitHub-backed release installation, Steam publishing,
+and maintenance notifications. Disposable Git repositories and temporary local
+state reproduced the failures. No remote service or test guest was required.
+
+### Failed channel state writes leave checkout and metadata out of sync
+
+`basaltw channel CHANNEL` checks out the new commit before publishing the
+channel selection. When the metadata write returned `ENOSPC`, the command
+failed and the checkout stayed on the new commit. `basaltw channel` paired
+that commit with the saved channel without flagging the mismatch. The next
+`basaltw upgrade` used the saved channel and returned to the old commit.
+[Channel state and checkout](../lib/channel_manager.py)
+
+Bind source changes to a recoverable channel update. Retain the previous commit
+and intended selection, make status show incomplete updates, and have upgrades
+check the result before using the saved channel. Test errors before and after
+the metadata rename and process interruption after checkout.
+
+### Antistatic binary replacement can outlive its release receipt
+
+The shared installer replaces the verified binary before saving its release tag
+and digest. An injected `ENOSPC` on the receipt write left the new executable in
+place with the old receipt. Selecting the release recorded in that receipt
+then failed its digest check, even though the older release could otherwise be
+downloaded. The Antistatic server and database both use this installer.
+[Binary replacement and receipt](../lib/release_management.py) · [Antistatic callers](../game/antistatic_steps.py)
+
+Retain the previous verified binary and record the pending replacement until
+the binary and receipt agree. On recovery, verify each candidate against its
+recorded digest before restoring or adopting it. Test interruption after
+replacement and reselection of the previous release.
+
+### Fixed during the follow-up
+
+- Cleanup could emit a storage recovery notification and clear the previous alert
+  when `findmnt` fell back to a partial inventory or a filesystem usage probe
+  failed. Recovery now requires complete discovery and measurement. The job
+  still reports pressure it observes during a partial scan.
+  [Cleanup maintenance](../common/service_tools/cleanup_maintenance.py)
+- Debian `refresh --dry-run` could print a successful plan while an unfinished
+  setup marker would stop the real refresh. The preview now checks that marker
+  and reports the blocker. A matching recovery record can still be previewed.
+  [Debian refresh](../lib/refresh.py)
