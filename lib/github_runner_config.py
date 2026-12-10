@@ -23,9 +23,7 @@ GATE = "/opt/basaltwater/common/service_tools/github_runner_gate.py"
 OUTCOMES = DATA + "/telemetry/outcomes.json"
 PAYLOAD_NAME = "github_runner_payload"
 TOKEN_FILE = "/opt/basaltwater/" + PAYLOAD_NAME + "/token"
-# Official linux-x64 release asset and its published SHA-256, 2026-10-22.
-VERSION = "2.338.1"
-SHA256 = "08e9ccb3604d2462c24b5e33604dc30810296ca15cc65f23cffd4317eb144c37"
+MINIMUM_RUNNER_VERSION = "2.338.1"
 EVENTS = ("push", "workflow_dispatch", "pull_request")
 MAX_OUTCOMES = 100
 CREDENTIAL_FILES = (".runner", ".credentials", ".credentials_rsaparams")
@@ -107,6 +105,16 @@ def installed_instances(hook_dir: str = HOOK_DIR) -> list[str]:
     return sorted(instances)
 
 
+def runner_version_tuple(version: object, *, allow_outdated: bool = False) -> tuple[int, ...]:
+    """Accept stable runner releases within the reviewed major series."""
+    if not isinstance(version, str) or not re.fullmatch(r"2(?:\.(?:0|[1-9][0-9]{0,4})){2}", version):
+        raise ValueError("Invalid or unsupported GitHub runner version")
+    parts = tuple(map(int, version.split(".")))
+    if not allow_outdated and parts < tuple(map(int, MINIMUM_RUNNER_VERSION.split("."))):
+        raise ValueError(f"GitHub runner version {version} predates the supported minimum {MINIMUM_RUNNER_VERSION}")
+    return parts
+
+
 def validate_policy(value: object, *, allow_outdated: bool = False) -> dict:
     """Validate the sole nonsecret policy shared by setup, hook and panel."""
     from lib.validation import validate_github_runner_repository, validate_github_runner_labels, validate_github_runner_group
@@ -130,13 +138,7 @@ def validate_policy(value: object, *, allow_outdated: bool = False) -> dict:
             or any(not isinstance(user, str) or not validate_github_login(user) for user in users)):
         raise ValueError("GitHub runner requires 1–100 valid allowed users")
     validate_github_runner_labels(value.get("labels"))
-    version = value.get("runner_version")
-    if not isinstance(version, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}", version):
-        raise ValueError("Invalid GitHub runner version")
-    if version != VERSION and not (
-        allow_outdated and tuple(map(int, version.split("."))) < tuple(map(int, VERSION.split(".")))
-    ):
-        raise ValueError(f"GitHub runner version {version} differs from managed release {VERSION}; rerun updated setup")
+    runner_version_tuple(value.get("runner_version"), allow_outdated=allow_outdated)
     # Policies installed before deferred registration were always registered.
     registration = value.get("registration", "registered")
     if not isinstance(registration, str) or registration not in {"pending", "registered"}:

@@ -13,6 +13,7 @@
 | `auto-update-uv.timer` | Sunday at 05:00 | Setups with Python and uv |
 | `auto-update-gogs.timer` | Sunday at 05:30 | Setups with Gogs |
 | `auto-update-homebox.timer` | Sunday at 06:00 | Enabled HomeBox services |
+| `auto-update-github-runner.timer` | Daily at 04:30 with randomized delay | Enabled Debian GitHub runners; defers while the runner or shared build capacity is busy |
 | `auto-update-godot.timer` | Sunday at 06:30 | Setups with Godot; also reconciles selected Godot bundles |
 | `codex-auth-maintenance.timer` | Daily and 15 minutes after boot | Setups with Codex; refreshes file-backed ChatGPT auth only when its cached token is approaching expiry or refresh metadata is overdue |
 | `cleanup-maintenance.timer` | Sunday at 03:30 | Security-enabled setups |

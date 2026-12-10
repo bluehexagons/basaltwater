@@ -24,12 +24,15 @@ from lib.atomic_io import (
 )
 from lib.config import SetupConfig
 from lib.github_runner_config import (
-    ACCOUNT, APP, CREDENTIAL_FILES, DATA, GATE, HOME, HOOK, HOOK_DIR, POLICY, SERVICE, SHA256, TOKEN_FILE, VERSION,
-    runner_target, validate_policy,
+    ACCOUNT, APP, CREDENTIAL_FILES, DATA, GATE, HOME, HOOK, HOOK_DIR, MINIMUM_RUNNER_VERSION, POLICY, SERVICE, TOKEN_FILE,
+    runner_target, runner_version_tuple, validate_policy,
     RunnerPaths, installed_instances, repository_instance, runner_paths, runner_repositories,
 )
 from lib.machine_state import can_manage_system_services
+from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
+from lib.maintenance_systemd import configure_maintenance_timer
 from lib.github_runner_registration import RunnerRegistrationError, registration_error_message
+from lib.release_management import fetch_latest_verified_github_release_asset
 from lib.remote_utils import is_dry_run, read_os_release, run
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.unit_transaction import replace_units, snapshot_unit_file
@@ -159,8 +162,26 @@ def _prepare_queue() -> None:
     ensure_coordinator()
 
 
-def _download_release(destination: Path) -> None:
-    url = f"https://github.com/actions/runner/releases/download/v{VERSION}/actions-runner-linux-x64-{VERSION}.tar.gz"
+def _latest_runner_release() -> tuple[str, str, str]:
+    def asset_matches(tag: str, name: str) -> bool:
+        if not tag.startswith("v"):
+            return False
+        try:
+            runner_version_tuple(tag[1:])
+        except ValueError:
+            return False
+        return name == f"actions-runner-linux-x64-{tag[1:]}.tar.gz"
+
+    tag, url, digest = fetch_latest_verified_github_release_asset(
+        "actions/runner", asset_matches=asset_matches, missing_asset_description="No supported stable Linux runner release",
+    )
+    version = tag[1:]
+    if url != f"https://github.com/actions/runner/releases/download/{tag}/actions-runner-linux-x64-{version}.tar.gz":
+        raise ValueError("Unexpected official GitHub runner asset URL")
+    return version, url, digest
+
+
+def _download_release(destination: Path, url: str, expected_digest: str) -> None:
     digest = hashlib.sha256()
     total = 0
     with urllib.request.urlopen(url, timeout=60) as response, destination.open("xb") as stream:
@@ -170,8 +191,20 @@ def _download_release(destination: Path) -> None:
                 raise ValueError("Runner release exceeds 512 MiB")
             digest.update(chunk)
             stream.write(chunk)
-    if digest.hexdigest() != SHA256:
+    if digest.hexdigest() != expected_digest:
         raise ValueError("Official GitHub runner release checksum mismatch")
+
+
+def _check_candidate_runner(application: Path, version: str) -> None:
+    listener = application / "bin/Runner.Listener"
+    worker = application / "bin/Runner.Worker"
+    if not listener.is_file() or not worker.is_file():
+        raise ValueError("Staged GitHub runner is missing its listener or worker")
+    result = run(["/usr/sbin/runuser", "-u", ACCOUNT, "--", str(listener), "--version"],
+                 cwd=str(application), env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"},
+                 capture_output=True, timeout=30)
+    if result.stdout.strip() != version:
+        raise ValueError(f"Staged GitHub runner did not report the expected version {version}")
 
 
 def _extract_release(archive: Path, destination: Path) -> None:
@@ -229,7 +262,7 @@ def _register(application: Path, policy: dict, token: bytes, account: pwd.struct
             for name in (*directories, *files):
                 os.chown(Path(current) / name, account.pw_uid, account.pw_gid, follow_symlinks=False)
         os.chown(registration, account.pw_uid, account.pw_gid)
-        # CommandSettings in the pinned runner consumes and clears this input:
+        # Runner CommandSettings consumes and clears this input:
         # actions/runner v2.338.0 src/Runner.Listener/CommandSettings.cs.
         environment = {"PATH": "/usr/bin:/bin", "HOME": HOME, "ACTIONS_RUNNER_INPUT_TOKEN": token.decode("ascii")}
         # Token travels only in this short-lived process's environment, never
@@ -444,22 +477,22 @@ def _setup_runner(policy: dict, token: bytes | None, paths: RunnerPaths | None =
     _directory(HOOK_DIR)
     _prepare_queue()
     if dependencies:
-        run(["apt-get", "update"])
-        run(["apt-get", "install", "-y", "--no-install-recommends", "ca-certificates", "libicu76",
+        run(["apt-get", *APT_LOCK_OPTIONS, *APT_UPDATE_OPTIONS, "update"])
+        run(["apt-get", *APT_LOCK_OPTIONS, "install", "-y", "--no-install-recommends", "ca-certificates", "libicu76",
              "libssl3t64", "libkrb5-3", "zlib1g", "liblttng-ust1t64", "libcurl4t64", "libunwind8"])
     with ExitStack() as publication:
-        if previous is None or previous["runner_version"] != VERSION:
+        if previous is None or previous["runner_version"] != policy["runner_version"]:
             temporary = publication.enter_context(tempfile.TemporaryDirectory(
                 prefix=".github-runner-", dir=APP if previous else "/opt",
             ))
             staging = Path(temporary)
             staging.chmod(0o755)
-            archive = release or staging / "runner.tar.gz"
             if release is None:
-                _download_release(archive)
+                raise ValueError("The selected GitHub runner release was not staged")
             application = staging / "app"
             application.mkdir(mode=0o755)
-            _extract_release(archive, application)
+            _extract_release(release, application)
+            _check_candidate_runner(application, policy["runner_version"])
             if previous is None:
                 os.symlink(DATA + "/diag", application / "_diag")
                 write_text_atomic(str(application / ".env"), "", mode=0o644)
@@ -491,10 +524,10 @@ def _setup_github_runner(config: SetupConfig) -> None:
     policies = [validate_policy(dict(schema=1, repository=repository, organization=config.ci_organization,
                                   runner_group=config.ci_runner_group,
                                   allowed_users=list(dict.fromkeys(user.lower() for user in config.ci_allowed_users or [])),
-                                  labels=list(dict.fromkeys(config.ci_labels or [])), runner_version=VERSION))
+                                  labels=list(dict.fromkeys(config.ci_labels or [])), runner_version=MINIMUM_RUNNER_VERSION))
                 for repository in runner_repositories(config) or [""]]
     if is_dry_run():
-        print(f"  [DRY-RUN] Official runner {VERSION} for {', '.join(map(runner_target, policies))}; one job at a time")
+        print(f"  [DRY-RUN] Latest supported stable GitHub runner for {', '.join(map(runner_target, policies))}; one job at a time")
         return
     tokens = {}
     if config.ci_registration_payload:
@@ -513,16 +546,20 @@ def _setup_github_runner(config: SetupConfig) -> None:
         finally:
             Path(payload).unlink(missing_ok=True)
     with runner_lock(), ExitStack() as lease:
+        version, url, digest = _latest_runner_release()
         release = None
         dependencies = True
 
         def install(policy: dict, paths: RunnerPaths | None = None) -> None:
             nonlocal release, dependencies
             previous = primary if paths is None else _installed_policy(paths.policy)
-            if (previous is None or previous["runner_version"] != VERSION) and release is None:
+            if previous and runner_version_tuple(previous["runner_version"], allow_outdated=True) > runner_version_tuple(version):
+                raise ValueError("Refusing to downgrade the installed GitHub runner")
+            if (previous is None or previous["runner_version"] != version) and release is None:
                 staging = lease.enter_context(tempfile.TemporaryDirectory(prefix=".github-runner-release-", dir="/opt"))
                 release = Path(staging) / "runner.tar.gz"
-                _download_release(release)
+                _download_release(release, url, digest)
+            policy["runner_version"] = version
             _setup_runner(policy, tokens.get(runner_target(policy).lower()), paths,
                           release=release, dependencies=dependencies)
             dependencies = False
@@ -688,6 +725,58 @@ def reject_active_legacy_runner(*, stop_idle: bool = False, unit_dir: Path = Pat
                            + ", ".join(busy) + f". {_LEGACY_GUIDE}")
 
 
+def update_github_runners() -> None:
+    """Refresh enabled runners when shared capacity is idle."""
+    from lib.build_coordinator import CoordinatorBusy, host_slot
+    from lib.github_runner_gate import check_installation
+
+    with runner_lock():
+        installed = []
+        for instance in ("", *installed_instances(HOOK_DIR)):
+            paths = _paths(instance)
+            policy = _installed_policy(paths.policy)
+            if policy and policy.get("enabled", True):
+                installed.append((paths, policy))
+        if not installed:
+            return
+        version, url, digest = _latest_runner_release()
+        target_version = runner_version_tuple(version)
+        upgrades = [(paths, policy) for paths, policy in installed
+                    if runner_version_tuple(policy["runner_version"], allow_outdated=True) < target_version]
+        if not upgrades:
+            return
+        with tempfile.TemporaryDirectory(prefix=".github-runner-release-", dir="/opt") as temporary:
+            archive = Path(temporary) / "runner.tar.gz"
+            _download_release(archive, url, digest)
+            try:
+                with host_slot(mark_work=False):
+                    for paths, policy in upgrades:
+                        check_installation(require_registration=False, allow_outdated=True, instance=paths.instance)
+                        with tempfile.TemporaryDirectory(prefix=".github-runner-", dir=paths.app) as staging:
+                            application = Path(staging)
+                            application.chmod(0o755)
+                            _extract_release(archive, application)
+                            _check_candidate_runner(application, version)
+                            fsync_tree(str(application))
+                            status = _legacy_runner_state(paths.service)
+                            if status["ActiveState"] not in _STOPPED and not _legacy_runner_idle(paths, status):
+                                print(f"GitHub runner {paths.service} is busy; retrying on its next update check")
+                                continue
+                            try:
+                                with _replace_runner_release(application, policy, paths):
+                                    write_json_atomic(paths.policy, policy | {"runner_version": version}, mode=0o644)
+                            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                                recovery = Path(paths.hook_dir, "release-recovery.json")
+                                if status["ActiveState"] == "active" and not recovery.exists():
+                                    run(["systemctl", "start", paths.service], check=False, timeout=120)
+                                raise
+                        if status["ActiveState"] == "active":
+                            run(["systemctl", "start", paths.service], timeout=120)
+                        print(f"Updated GitHub runner {paths.service} to {version}")
+            except CoordinatorBusy:
+                print("GitHub runner update deferred while build capacity is busy or drained")
+
+
 def setup_github_runner(config: SetupConfig) -> None:
     """Drain shared capacity before changing any runner installation."""
     from lib.build_coordinator import ensure_coordinator, maintenance
@@ -716,3 +805,13 @@ def setup_github_runner(config: SetupConfig) -> None:
     ensure_coordinator()
     with maintenance():
         _setup_github_runner(config)
+        if not configure_maintenance_timer(
+            service_name="auto-update-github-runner",
+            service_desc="Update managed GitHub Actions runners",
+            timer_desc="Check for GitHub Actions runner updates",
+            script_path="/opt/basaltwater/common/service_tools/auto_update_github_runner.py",
+            schedule="*-*-* 04:30:00",
+            check_name="GitHub Actions runner",
+            purpose="auto-update",
+        ):
+            raise RuntimeError("GitHub runner update timer failed verification")

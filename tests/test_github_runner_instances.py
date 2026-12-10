@@ -107,7 +107,8 @@ class MultipleInstallationTests(unittest.TestCase):
         with patch.object(steps, "_download_release", wraps=steps._download_release) as download:
             steps.setup_github_runner(multiple(ci_registration_payload=True))
         download.assert_called_once()
-        self.assertEqual(sum(call.args[0] == ["apt-get", "update"] for call in self.run.call_args_list), 1)
+        self.assertEqual(sum(call.args[0] == ["apt-get", *steps.APT_LOCK_OPTIONS, *steps.APT_UPDATE_OPTIONS, "update"]
+                             for call in self.run.call_args_list), 1)
         self.assertFalse(bundle.exists())
         secondary = self.paths("owner/second")
         self.assertEqual(json.loads(Path(secondary.policy).read_text())["registration"], "registered")
@@ -166,7 +167,7 @@ class MultipleInstallationTests(unittest.TestCase):
         download.assert_called_once()
         self.assertEqual(self.register.call_count, 2)
         for paths, repository in ((steps._paths(), "owner/first"), (secondary, "owner/second")):
-            self.assertEqual(json.loads(Path(paths.policy).read_text())["runner_version"], steps.VERSION)
+            self.assertEqual(json.loads(Path(paths.policy).read_text())["runner_version"], fixtures.VERSION)
             self.assertEqual(Path(paths.app, ".credentials").read_text(), "generated:" + repository)
             self.assertEqual(Path(paths.app, "bin/Runner.Listener").read_bytes(), b"code")
 

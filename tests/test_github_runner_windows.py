@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from lib.github_runner_config import VERSION
+from lib.github_runner_config import MINIMUM_RUNNER_VERSION
 from windows import runner_gate
 
 
@@ -19,7 +19,7 @@ class WindowsRunnerGateTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.policy = dict(schema=1, repository="owner/project", organization="", runner_group="",
-                           allowed_users=["owner"], labels=["windows-ci"], runner_version=VERSION,
+                           allowed_users=["owner"], labels=["windows-ci"], runner_version=MINIMUM_RUNNER_VERSION,
                            registration="registered", enabled=True)
         self.context = dict(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REPOSITORY="owner/project",
                             GITHUB_SERVER_URL="https://github.com", GITHUB_RUN_ATTEMPT="1", GITHUB_ACTOR="owner")

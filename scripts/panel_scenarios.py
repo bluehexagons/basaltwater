@@ -32,7 +32,7 @@ from lib import agent_tasks
 from lib import agent_task_followups
 from lib.agent_inbox import AgentInbox
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.github_runner_config import VERSION as RUNNER_VERSION, validate_policy as validate_runner_policy
+from lib.github_runner_config import MINIMUM_RUNNER_VERSION, validate_policy as validate_runner_policy
 from lib.maintenance_agent_config import DEFAULTS, validate_policy
 from lib.proxmox_panel import sanitize_cluster
 from lib.validation import validate_git_author_email, validate_git_author_name, validate_github_token, validate_runner_registration_token
@@ -278,7 +278,7 @@ class Scenario:
                 "schema": 1, "registration": "registered" if registered else "pending",
                 "repository": "" if self.name == "empty" else "example/private-project",
                 **({"organization": "example-org", "runner_group": "Private CI"} if self.name == "empty" else {}),
-                "runner_version": RUNNER_VERSION, "allowed_users": ["operator", "maintainer"], "labels": ["debian-ci"],
+                "runner_version": MINIMUM_RUNNER_VERSION, "allowed_users": ["operator", "maintainer"], "labels": ["debian-ci"],
             })
             result = github_runner.RunnerSnapshot(
                 policy=policy,

@@ -69,7 +69,7 @@ def validate_runner_registration_token(value: object) -> bytes:
 
 def validate_github_runner_settings(config: Any) -> None:
     """Validate runner inputs before staging credentials or changing a target."""
-    from lib.github_runner_config import ACCOUNT, PROFILE, VERSION, runner_repositories, validate_policy
+    from lib.github_runner_config import ACCOUNT, MINIMUM_RUNNER_VERSION, PROFILE, runner_repositories, validate_policy
 
     repositories = runner_repositories(config)
     organization = getattr(config, "ci_organization", "")
@@ -93,7 +93,7 @@ def validate_github_runner_settings(config: Any) -> None:
         raise ValueError("GitHub runner phase 1 requires a native Debian VM or hardware")
     for repository in repositories or [""]:
         validate_policy(dict(schema=1, repository=repository, organization=organization, runner_group=runner_group,
-                             allowed_users=users, labels=labels or [], runner_version=VERSION))
+                             allowed_users=users, labels=labels or [], runner_version=MINIMUM_RUNNER_VERSION))
     if type(payload) is not bool:
         raise ValueError("ci_registration_payload must be boolean")
     if sum((use_gh, token is not None, inline_token is not None)) > 1:

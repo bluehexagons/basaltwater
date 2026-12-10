@@ -11,8 +11,9 @@ groups in the account database, no sudo and no Docker access. The systemd job
 service explicitly grants `SupplementaryGroups=basaltwater-builds` to access the
 shared coordinator lock; its job processes inherit that group. Docker is not
 installed. Optional managed builds and webhook intake can
-share host capacity on server_lite/server_web. The runner is pinned to official `actions/runner` **2.338.1**, Linux
-x64, with SHA-256 verification before extraction. Native runtime libraries and
+share host capacity on server_lite/server_web. Setup selects the latest
+supported stable Linux x64 `actions/runner` release and checks GitHub's
+published SHA-256 before extraction. Native runtime libraries and
 CA certificates are installed from Debian packages. Provide outbound HTTPS
 access to GitHub and its runner/action download endpoints.
 
@@ -134,7 +135,7 @@ same account and are for mutually trusted repositories.
 
 The Debian panel's **GitHub runner** page appears when the fixed policy and
 unit are installed. **Load runner status** reads repository, labels, allowlist,
-pinned version, local service state, boot enablement and up to 100 recent gate
+installed version, local service state, boot enablement and up to 100 recent gate
 decisions. It never reads runner credentials or webhook payloads. The outcome
 file is runner-writable operational telemetry, not an independent audit trail.
 Collection errors remain visible; opening the page collects nothing until you
@@ -175,21 +176,22 @@ an interrupted registration. Panel policy editing and lifecycle controls remain 
 
 ## Updates, deregistration and recovery
 
-GitHub requires timely runner updates. Basaltwater deliberately uses
-`--disableupdate`; monitor GitHub's runner notices and the official
-[runner releases](https://github.com/actions/runner/releases). Use a Basaltwater
-revision with a reviewed version/checksum pin and qualified gate behavior.
-Do not make the application writable to enable automatic updates.
+The Debian runner follows the stable supported `2.x` release series. Rerun setup
+to enroll an existing host in `auto-update-github-runner.timer`, which checks
+daily and defers while shared build capacity or the runner is busy.
+GitHub's in-process updater is disabled on Debian because it runs as the workflow
+account. The separate Basaltwater update service keeps the application root-owned
+and uses [official runner releases](https://github.com/actions/runner/releases).
 
-Rerunning setup upgrades an older managed runner to that revision's pinned
-release. Setup validates the saved policy and protected installation, verifies
-the download checksum, stages the release, and stops the affected listener
-before replacing application files. Registration credentials, workspaces,
-diagnostics and other repository instances stay in place. A registered runner
-needs no new token; a pending runner stays pending. Multiple selected
-repositories share one release download. Newer installed versions and malformed
-policies are refused rather than downgraded. The job gate still requires the
-current managed release; older-policy inspection is limited to setup.
+Setup and the timer validate the saved policy and protected installation, verify
+the download checksum and check the staged listener's version before replacing
+application files. Registration credentials, workspaces, diagnostics and other
+repository instances stay in place. A registered runner needs no new token,
+and a pending runner stays pending. Multiple repositories share one release
+download during each run.
+
+Inspect scheduled checks with `journalctl -u auto-update-github-runner.service`.
+Rerun setup to request an upgrade during a planned maintenance window.
 
 Drain jobs before this rerun, as with allowlist changes. Failed publication or
 cancellation restores the previous release and policy and leaves the listener

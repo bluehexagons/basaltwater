@@ -25,11 +25,15 @@ from lib import github_runner_credentials as credentials
 from lib import setup_common
 from lib.arg_parser import create_setup_argument_parser
 from lib.config import SetupConfig
-from lib.github_runner_config import ACCOUNT, PROFILE, SERVICE, VERSION, PAYLOAD_NAME, validate_policy
+from lib.github_runner_config import ACCOUNT, PROFILE, SERVICE, PAYLOAD_NAME, validate_policy
 from lib.setup_payloads import PAYLOAD_NAMES, receive_payloads
 from lib.system_types import get_steps_for_system_type
 from plugins.post_setup import build_post_setup_steps
 from web import github_runner_steps as steps
+
+
+VERSION = "2.339.5"
+RELEASE = (VERSION, f"https://github.com/actions/runner/releases/download/v{VERSION}/actions-runner-linux-x64-{VERSION}.tar.gz", "a" * 64)
 
 
 def policy() -> dict:
@@ -401,6 +405,7 @@ class ConfigurationTests(unittest.TestCase):
              patch.object(steps, "check_runner_platform"), \
              patch("lib.build_coordinator.ensure_coordinator", side_effect=lambda: events.append("ensure")), \
              patch("lib.build_coordinator.maintenance", side_effect=maintenance), \
+             patch.object(steps, "configure_maintenance_timer", return_value=True), \
              patch.object(steps, "_setup_github_runner", side_effect=lambda _: events.append("publish")):
             steps.setup_github_runner(config())
         self.assertEqual(events, ["ensure", "drained", "publish", "released"])
@@ -408,7 +413,7 @@ class ConfigurationTests(unittest.TestCase):
     def test_only_setup_may_inspect_an_older_policy_and_never_downgrade(self) -> None:
         old = policy() | {"runner_version": "2.338.0"}
         self.assertEqual(validate_policy(old, allow_outdated=True), old)
-        with self.assertRaisesRegex(ValueError, "differs from managed release"):
+        with self.assertRaisesRegex(ValueError, "predates the supported minimum"):
             validate_policy(old)
         for version in (None, 42, "", "2.338", "2.338.0-rc.1", "2.338.0\n", "02.338.0", "99999.0.0"):
             with self.subTest(version=version), self.assertRaises(ValueError):
@@ -699,6 +704,8 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_allowlist_reconfigure_stops_listener_and_needs_no_token(self) -> None:
         with (patch.object(steps, "check_runner_platform"), patch.object(steps, "is_dry_run", return_value=False),
+              patch.object(steps, "_latest_runner_release", return_value=RELEASE),
+              patch.object(steps, "configure_maintenance_timer", return_value=True),
               patch.object(steps, "runner_lock", side_effect=nullcontext), patch.object(gate, "check_installation"),
               patch.object(steps, "check_directory_path"), patch.object(steps, "read_json_file", return_value=policy()),
               patch.object(steps, "_account", return_value=SimpleNamespace(pw_uid=123, pw_gid=123)),
@@ -916,6 +923,9 @@ class InstallationTests(unittest.TestCase):
         self.token.write_bytes(b"A" * 40)
         self.token.chmod(0o600)
         self.enterContext(patch.object(steps, "check_runner_platform"))
+        self.latest = self.enterContext(patch.object(steps, "_latest_runner_release", return_value=RELEASE))
+        self.enterContext(patch.object(steps, "configure_maintenance_timer", return_value=True))
+        self.enterContext(patch.object(steps, "_check_candidate_runner"))
         self.enterContext(patch("lib.build_coordinator.ensure_coordinator"))
         self.enterContext(patch("lib.build_coordinator.maintenance", side_effect=nullcontext))
         self.enterContext(patch.object(steps, "reject_active_legacy_runner"))
@@ -936,7 +946,8 @@ class InstallationTests(unittest.TestCase):
                 self.assertTrue(Path(kwargs["dir"]).is_relative_to(Path(steps.APP)))
             return temporary_directory(**kwargs)
 
-        def download(destination):
+        def download(destination, url, digest):
+            self.assertEqual((url, digest), self.latest.return_value[1:])
             with tarfile.open(destination, "w:gz") as archive:
                 for name in ("bin/Runner.Listener", "bin/Runner.Worker", "config.sh"):
                     member = tarfile.TarInfo(name)
@@ -1149,6 +1160,22 @@ class InstallationTests(unittest.TestCase):
         steps.setup_github_runner(config())
         self.assertEqual(json.loads(Path(steps.POLICY).read_text())["runner_version"], VERSION)
         self.register.assert_called_once()
+
+    def test_scheduled_update_skips_busy_capacity_and_preserves_credentials_on_retry(self) -> None:
+        from lib.build_coordinator import CoordinatorBusy
+
+        steps.setup_github_runner(config(ci_registration_payload=True))
+        self.make_outdated()
+        with patch("lib.build_coordinator.host_slot", side_effect=CoordinatorBusy("busy")):
+            steps.update_github_runners()
+        self.assertEqual(Path(steps.APP, "bin/Runner.Listener").read_bytes(), b"old listener")
+        with patch("lib.build_coordinator.host_slot", return_value=nullcontext()), \
+                patch.object(steps, "_legacy_runner_state", return_value={"ActiveState": "active"}), \
+                patch.object(steps, "_legacy_runner_idle", return_value=True):
+            steps.update_github_runners()
+        self.assertEqual(json.loads(Path(steps.POLICY).read_text())["runner_version"], VERSION)
+        self.assertEqual(Path(steps.APP, ".credentials").read_text(), "generated configuration")
+        self.assertEqual(self.run.call_args.args[0], ["systemctl", "start", SERVICE])
 
     def test_download_failure_and_unsafe_old_install_do_not_change_the_runner(self) -> None:
         steps.setup_github_runner(config(ci_registration_payload=True))
