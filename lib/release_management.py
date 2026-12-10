@@ -101,10 +101,11 @@ def fetch_preferred_verified_github_release_asset(
     asset_matches: Callable[[str, str], bool],
     missing_asset_description: str,
     per_page: int = 20,
+    release_version: Callable[[str], tuple[int, ...]] | None = None,
 ) -> tuple[str, str, str]:
     """Fetch a preferred release asset with its publisher-provided SHA-256."""
     releases = order_preferred_github_releases(
-        fetch_github_releases(repo, per_page=per_page)
+        _rank_releases(fetch_github_releases(repo, per_page=per_page), release_version)
     )
     for release in releases:
         tag_name = release.get("tag_name")
@@ -143,9 +144,10 @@ def fetch_latest_verified_github_release_asset(
     asset_matches: Callable[[str, str], bool],
     missing_asset_description: str,
     per_page: int = 20,
+    release_version: Callable[[str], tuple[int, ...]] | None = None,
 ) -> tuple[str, str, str]:
     """Fetch the newest stable release asset and its publisher SHA-256."""
-    releases = fetch_github_releases(repo, per_page=per_page)
+    releases = _rank_releases(fetch_github_releases(repo, per_page=per_page), release_version)
     for release in releases:
         if bool(release.get("draft")) or bool(release.get("prerelease")):
             continue
@@ -170,6 +172,16 @@ def fetch_latest_verified_github_release_asset(
     raise RuntimeError(
         f"{missing_asset_description}; a publisher-provided SHA-256 is required"
     )
+
+
+def _rank_releases(
+    releases: list[Mapping[str, Any]],
+    release_version: Callable[[str], tuple[int, ...]] | None,
+) -> list[Mapping[str, Any]]:
+    """Prefer version order for projects that publish parallel release lines."""
+    if release_version is None:
+        return releases
+    return sorted(releases, key=lambda release: release_version(str(release.get("tag_name"))), reverse=True)
 
 
 def load_json_state(

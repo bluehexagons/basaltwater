@@ -226,10 +226,17 @@ def fetch_preferred_gogs_release(arch: str) -> tuple[str, str, str]:
     return fetch_preferred_verified_github_release_asset(
         GOGS_GITHUB_REPO,
         asset_matches=lambda tag_name, asset_name: (
-            asset_name.startswith(f"gogs_{tag_name}") and asset_name.endswith(binary_name_suffix)
+            bool(_gogs_version(tag_name)) and asset_name == f"gogs_{tag_name}{binary_name_suffix}"
         ),
         missing_asset_description=f"No Gogs Linux release asset found for architecture '{arch}'",
+        release_version=_gogs_version,
     )
+
+
+def _gogs_version(tag_name: str) -> tuple[int, ...]:
+    if re.fullmatch(r"v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", tag_name):
+        return tuple(map(int, tag_name[1:].split(".")))
+    return ()
 
 
 def _publish_gogs_release(release_dir: str) -> None:
@@ -299,6 +306,13 @@ def install_or_update_gogs_release() -> tuple[str, bool, str]:
     current_binary = f"{GOGS_CURRENT_DIR}/gogs"
     current_release = os.path.realpath(GOGS_CURRENT_DIR)
     expected_release = os.path.realpath(release_dir)
+    if isinstance(installed_tag, str) and _gogs_version(installed_tag) > _gogs_version(tag_name):
+        if (not isinstance(installed_digest, str) or not os.path.exists(current_binary)
+                or current_release != os.path.realpath(_gogs_release_dir(installed_tag, installed_digest))):
+            raise RuntimeError("The newer Gogs release disagrees with saved state; reconcile before updating")
+        print(f"  ✓ Keeping installed Gogs {installed_tag}; update check selected older {tag_name}")
+        return installed_tag, False, installed_digest
+
     if (
         installed_tag == tag_name
         and installed_digest == expected_sha256

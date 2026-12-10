@@ -232,6 +232,33 @@ class TestFetchPreferredGogsRelease(unittest.TestCase):
 
 
 class TestInstallGogsRelease(unittest.TestCase):
+    def test_update_keeps_newer_installed_release_when_older_is_preferred(self):
+        with tempfile.TemporaryDirectory() as directory:
+            releases = Path(directory) / "releases"
+            current = Path(directory) / "current"
+            installed = releases / f"v0.14.10-{'b' * 12}"
+            installed.mkdir(parents=True)
+            (installed / "gogs").touch()
+            current.symlink_to(installed)
+            with (
+                patch.object(gogs_steps, "GOGS_RELEASES_DIR", str(releases)),
+                patch.object(gogs_steps, "GOGS_CURRENT_DIR", str(current)),
+                patch.object(gogs_steps, "detect_release_arch", return_value="amd64"),
+                patch.object(gogs_steps, "fetch_preferred_gogs_release", return_value=(
+                    "v0.14.9", "https://example.test/gogs.tar.gz", "a" * 64,
+                )),
+                patch.object(gogs_steps, "_load_gogs_state", return_value={
+                    "tag_name": "v0.14.10", "archive_sha256": "b" * 64,
+                }),
+                patch.object(gogs_steps, "run") as run,
+            ):
+                self.assertEqual(gogs_steps.install_or_update_gogs_release(),
+                                 ("v0.14.10", False, "b" * 64))
+                (installed / "gogs").unlink()
+                with self.assertRaisesRegex(RuntimeError, "newer Gogs release disagrees"):
+                    gogs_steps.install_or_update_gogs_release()
+            run.assert_not_called()
+
     def test_interrupted_publication_restores_links_and_preserves_cancellation(self):
         for interruption_type in (KeyboardInterrupt, SystemExit):
             for existing in (False, True):

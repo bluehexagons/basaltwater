@@ -69,7 +69,9 @@ Cloudflare edge, or credentials work. Defaults require at least 1 GiB and
 10,000 inodes free; override them with `--min-free-bytes` and
 `--min-free-inodes`. The check is read-only and never prunes LFS objects.
 
-`auto-update-gogs.timer` checks weekly (Sunday at 05:30). It validates the
+`auto-update-gogs.timer` checks weekly (Sunday at 05:30). Setup and the timer
+keep the installed release when the freshness policy or asset availability
+selects an older version. For an upgrade the timer validates the
 downloaded binary from a private, randomly named temporary workspace, refreshes
 authorized keys and hooks, restarts Gogs, and updates the saved state only after
 the existing bounded HTTP readiness probe succeeds on the backend port read

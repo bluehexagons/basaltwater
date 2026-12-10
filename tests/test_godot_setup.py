@@ -212,6 +212,47 @@ class TestGodotSetup(unittest.TestCase):
             )
         )
 
+    @patch("lib.release_management.fetch_github_releases")
+    def test_arm64_release_prefers_newest_godot_4_over_recent_backports(self, mock_fetch):
+        tags = ("3.6.3-stable", "4.6.10-stable", "4.8-rc1", "4.7-stable", "4.7.2-stable")
+        mock_fetch.return_value = [
+            {"tag_name": tag, "assets": [{
+                "name": f"Godot_v{tag}_linux.arm64.zip",
+                "browser_download_url": f"https://example.test/{tag}.zip",
+                "digest": f"sha256:{'a' * 64}",
+            }]}
+            for tag in tags
+        ]
+
+        self.assertEqual(godot_steps.fetch_latest_godot_release("arm64")[0], "4.7.2-stable")
+
+    def test_engine_update_keeps_newer_installed_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            releases = Path(directory) / "releases"
+            current = Path(directory) / "current"
+            installed = releases / f"4.8-stable-{'a' * 12}"
+            installed.mkdir(parents=True)
+            (installed / "godot").touch()
+            current.symlink_to(installed)
+            with (
+                patch.object(godot_steps, "GODOT_RELEASES_DIR", str(releases)),
+                patch.object(godot_steps, "GODOT_CURRENT_DIR", str(current)),
+                patch.object(godot_steps, "detect_release_arch", return_value="arm64"),
+                patch.object(godot_steps, "fetch_latest_godot_release", return_value=(
+                    "4.7.2-stable", "https://example.test/godot.zip", "b" * 64,
+                )),
+                patch.object(godot_steps, "read_godot_state", return_value={
+                    "tag_name": "4.8-stable", "archive_sha256": "a" * 64,
+                }),
+                patch.object(godot_steps, "run") as run,
+            ):
+                self.assertEqual(godot_steps.install_or_update_godot_release(),
+                                 ("4.8-stable", False, "a" * 64))
+                (installed / "godot").unlink()
+                with self.assertRaisesRegex(RuntimeError, "newer Godot release disagrees"):
+                    godot_steps.install_or_update_godot_release()
+            run.assert_not_called()
+
     @patch("common.godot_steps.fetch_latest_verified_github_release_asset")
     def test_web_template_selector_matches_exact_engine_release(self, mock_fetch):
         mock_fetch.return_value = (

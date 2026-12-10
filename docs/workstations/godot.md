@@ -404,10 +404,12 @@ headless version command before activation.
 
 ## Automatic updates
 
-`--godot` installs `auto-update-godot.timer`. It checks the official stable
-release channel each Sunday at 06:30, with the standard randomized delay, and
-activates a newer verified release. The same run installs matching web
-templates for every registered bundle user, updates Butler from its verified
+`--godot` installs `auto-update-godot.timer`. It checks official Godot 4 stable
+releases each Sunday at 06:30, with the standard randomized delay, and
+activates a newer verified release for the machine's architecture. Setup and
+the timer keep an installed Godot 4 release when the available asset is older.
+The same run installs matching web templates for every registered bundle user,
+updates Butler from its verified
 stable release channel, and invokes SteamCMD's self-update for publishing
 users. This check deliberately uses newest stable releases rather than the
 general dependency freshness delay.

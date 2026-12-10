@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -117,17 +118,23 @@ def _godot_release_dir(tag_name: str, archive_sha256: str) -> str:
 
 
 def fetch_latest_godot_release(asset_arch: str) -> tuple[str, str, str]:
-    """Return the latest stable Godot tag, asset URL, and publisher digest."""
+    """Return the newest stable Godot 4 release for the selected architecture."""
     asset_suffix = f"_linux.{asset_arch}.zip"
     return fetch_latest_verified_github_release_asset(
         GODOT_GITHUB_REPO,
         asset_matches=lambda tag_name, asset_name: (
-            asset_name == f"Godot_v{tag_name}{asset_suffix}"
+            bool(_godot_version(tag_name)) and asset_name == f"Godot_v{tag_name}{asset_suffix}"
         ),
         missing_asset_description=(
-            f"No verified stable Godot Linux asset found for architecture '{asset_arch}'"
+            f"No verified stable Godot 4 Linux asset found for architecture '{asset_arch}'"
         ),
+        release_version=_godot_version,
     )
+
+
+def _godot_version(tag_name: str) -> tuple[int, ...]:
+    match = re.fullmatch(r"4\.([0-9]{1,6})(?:\.([0-9]{1,6}))?-stable", tag_name)
+    return (4, int(match[1]), int(match[2] or "0")) if match else ()
 
 
 def read_godot_state() -> Mapping[str, Any]:
@@ -1092,6 +1099,14 @@ def install_or_update_godot_release() -> tuple[str, bool, str]:
     current_release = _managed_current_release()
     expected_release = os.path.realpath(release_dir)
     current_binary = os.path.join(GODOT_CURRENT_DIR, "godot")
+
+    if isinstance(installed_tag, str) and _godot_version(installed_tag) > _godot_version(tag_name):
+        if not isinstance(installed_digest, str) or current_release != os.path.realpath(
+            _godot_release_dir(installed_tag, installed_digest)
+        ):
+            raise RuntimeError("The newer Godot release disagrees with saved state; reconcile before updating")
+        print(f"  ✓ Keeping installed Godot {installed_tag}; update check selected older {tag_name}")
+        return installed_tag, False, installed_digest
 
     if (
         installed_tag == tag_name
