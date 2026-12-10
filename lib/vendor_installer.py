@@ -33,7 +33,7 @@ POLICIES = {
     "opencode": ("https://opencode.ai/install", "bash", "vendor-rolling"),
     "antigravity": ("https://antigravity.google/cli/install.sh", "bash", "vendor-rolling"),
     "uv": ("https://astral.sh/uv/install.sh", "sh", "vendor-rolling"),
-    "nvm": ("https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.8/install.sh", "bash", "vendor-tagged-installer-rolling-node-lts"),
+    "nvm": ("https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh", "bash", "vendor-tagged-installer-rolling-node-lts"),
 }
 MAX_INSTALLER_BYTES = 4 * 1024 * 1024
 _CODEX_INSTALLER_FALLBACK_URL = "https://raw.githubusercontent.com/openai/codex/main/scripts/install/install.sh"

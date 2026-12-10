@@ -18,15 +18,15 @@ from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
 
 
-SERVICE_NODE_VERSION = "24.22.3"
+SERVICE_NODE_VERSION = "24.24.0"
 SERVICE_NODE_PARENT = "/opt/basaltwater-node"
 SERVICE_NODE_ROOT = f"{SERVICE_NODE_PARENT}/v{SERVICE_NODE_VERSION}"
 SERVICE_NODE = f"{SERVICE_NODE_ROOT}/bin/node"
 SERVICE_NPM_CLI = f"{SERVICE_NODE_ROOT}/lib/node_modules/npm/bin/npm-cli.js"
-# Official https://nodejs.org/dist/v24.22.3/SHASUMS256.txt.
+# Official https://nodejs.org/dist/v24.24.0/SHASUMS256.txt.
 NODE_ARCHIVES = {
-    "x86_64": ("x64", "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb"),
-    "aarch64": ("arm64", "6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c"),
+    "x86_64": ("x64", "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17"),
+    "aarch64": ("arm64", "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"),
 }
 MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
 
