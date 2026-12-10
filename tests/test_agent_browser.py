@@ -45,6 +45,28 @@ class TestAgentBrowser(unittest.TestCase):
         (module / "cli.js").write_text("existing CLI")
         return module
 
+    def managed_package(self, *, stable: bool) -> Path:
+        prefix = self.managed if stable else self.mcp
+        version = "1.2.3" if stable else "1.2.4-alpha"
+        package_version = version if stable else "0.1.2"
+        release = prefix / "releases" / package_version
+        tool = "@playwright/test" if stable else "@playwright/mcp"
+        runtime = self.package(release, version)
+        self.package(release, version, "playwright-core")
+        installer = self.package(release, package_version, tool)
+        dependencies = {"playwright": version}
+        if not stable:
+            dependencies["playwright-core"] = version
+        (installer / "package.json").write_text(json.dumps({
+            "name": tool, "version": package_version, "dependencies": dependencies,
+        }))
+        (release / "package-lock.json").write_text(json.dumps({"packages": {
+            f"node_modules/{name}": {"version": value, "integrity": "sha512-" + "A" * 86 + "=="}
+            for name, value in ((tool, package_version), ("playwright", version), ("playwright-core", version))
+        }}))
+        (prefix / "current").symlink_to(release.relative_to(prefix))
+        return runtime
+
     def smoke(self, engine: str = "firefox") -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess([], 0, json.dumps({"healthy": True, "engine": engine, "browser_version": "140.0"}), "")
 
@@ -168,12 +190,12 @@ class TestAgentBrowser(unittest.TestCase):
             with self.subTest(install=install):
                 result = agent_browser.check_browser("firefox", "managed", None, install=install)
                 self.assertEqual(result["issue"], "runtime_version_mismatch")
-                self.assertEqual(result["expected_playwright_version"], agent_browser.PLAYWRIGHT_VERSION)
+                self.assertEqual(result["playwright_version"], "1.60.0")
                 self.assertIsNone(result["launchable"])
         self.execute.assert_not_called()
 
     def test_unknown_registration_is_preserved_in_inventory_and_doctor(self) -> None:
-        self.package(self.mcp, agent_browser.PLAYWRIGHT_MCP_PLAYWRIGHT_VERSION)
+        self.managed_package(stable=False)
         self.execute.return_value = self.smoke()
         with patch.object(agent_browser, "browser_registrations", return_value={"codex": None, "opencode": False}):
             inventory = agent_browser.browser_context_inventory(str(self.project))
@@ -183,8 +205,8 @@ class TestAgentBrowser(unittest.TestCase):
         self.assertTrue(all(item["mcp_registered"] is None for item in inventory if item["context"] == "managed-mcp"))
 
     def test_stable_and_mcp_checks_use_distinct_modules_and_versions(self) -> None:
-        stable = self.package(self.managed, agent_browser.PLAYWRIGHT_VERSION)
-        mcp = self.package(self.mcp, agent_browser.PLAYWRIGHT_MCP_PLAYWRIGHT_VERSION)
+        stable = self.managed_package(stable=True)
+        mcp = self.managed_package(stable=False)
         self.execute.return_value = self.smoke()
         for context, module, prerelease in (("managed", stable, False), ("managed-mcp", mcp, True)):
             with self.subTest(context=context):
@@ -192,11 +214,11 @@ class TestAgentBrowser(unittest.TestCase):
                 self.assertTrue(result["healthy"])
                 self.assertEqual(result["prerelease_dependency"], prerelease)
                 self.assertEqual(self.execute.call_args.args[0][-2], str(module))
-        (stable / "package.json").write_text(json.dumps({"name": "playwright", "version": agent_browser.PLAYWRIGHT_MCP_PLAYWRIGHT_VERSION}))
+        (stable / "package.json").write_text(json.dumps({"name": "playwright", "version": "1.2.4-alpha"}))
         self.assertEqual(agent_browser.check_browser("firefox", "managed", None)["issue"], "runtime_version_mismatch")
 
     def test_unusable_node_prevents_payload_install_and_launch(self) -> None:
-        self.package(self.managed, agent_browser.PLAYWRIGHT_VERSION)
+        self.managed_package(stable=True)
         with patch.object(agent_browser, "verify_service_node", side_effect=RuntimeError("untrusted Node")):
             result = agent_browser.check_browser("firefox", "managed", None, install=True)
         self.assertEqual(result["issue"], "node_unavailable")

@@ -6,12 +6,13 @@ import argparse
 from contextlib import redirect_stdout
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import sys
 
 from common.browser_automation_steps import (
-    PLAYWRIGHT_ROOT, PLAYWRIGHT_STABLE_ROOT, PLAYWRIGHT_VERSION, PLAYWRIGHT_MCP_PLAYWRIGHT_VERSION,
+    PLAYWRIGHT_ROOT, PLAYWRIGHT_STABLE_ROOT, managed_playwright_root, verify_playwright_release,
 )
 from desktop.browser_session import BROWSER_APPLICATIONS, FLATPAK_BROWSER_IDS, supervised_browser_argv
 from lib.atomic_io import read_json_file
@@ -57,7 +58,11 @@ def _runtime(context: str, project: str | None) -> dict[str, str] | None:
     if context in ("managed", "managed-mcp"):
         if project is not None:
             raise ValueError("--project requires --context project")
-        root = PLAYWRIGHT_STABLE_ROOT if context == "managed" else PLAYWRIGHT_ROOT
+        prefix = PLAYWRIGHT_STABLE_ROOT if context == "managed" else PLAYWRIGHT_ROOT
+        try:
+            root = str(managed_playwright_root(prefix))
+        except (OSError, RuntimeError):
+            return None
     else:
         if not project:
             raise ValueError("--context project requires --project DIRECTORY")
@@ -65,7 +70,7 @@ def _runtime(context: str, project: str | None) -> dict[str, str] | None:
         validate_filesystem_path(root, must_exist=True)
         if not os.path.isdir(root):
             raise ValueError("Browser project must be a directory")
-    for name in _PACKAGES:
+    for name in (_PACKAGES if context == "project" else ("playwright",)):
         # pnpm and monorepos may link packages; deliberately resolve the installed
         # package rather than searching global modules or downloading a fallback.
         module = os.path.realpath(os.path.join(root, "node_modules", name))
@@ -104,9 +109,11 @@ def browser_context_inventory(project: str) -> list[dict[str, object]]:
                                       ("project", local, ("chromium", "firefox"))):
         for engine in engines:
             readiness = "unverified" if runtime else "runtime-missing"
-            expected = PLAYWRIGHT_MCP_PLAYWRIGHT_VERSION if context == "managed-mcp" else PLAYWRIGHT_VERSION
-            if context != "project" and runtime and runtime["version"] != expected:
-                readiness = "runtime-version-mismatch"
+            if context != "project" and runtime:
+                try:
+                    verify_playwright_release(Path(runtime["root"]), stable=context == "managed")
+                except (OSError, ValueError, RuntimeError):
+                    readiness = "runtime-version-mismatch"
             command = ["basaltw", "agent", "browser", "doctor", "--context", context, "--engine", engine]
             if context == "project":
                 command.extend(("--project", project))
@@ -115,7 +122,7 @@ def browser_context_inventory(project: str) -> list[dict[str, object]]:
                              "network_origin": "host", "readiness": readiness,
                              "discovered": runtime is not None, "launchable": None,
                              "mcp_registered": registration_status(browser_registrations(engine)) if context == "managed-mcp" else False,
-                             "prerelease_dependency": context == "managed-mcp",
+                             "prerelease_dependency": bool(context == "managed-mcp" and runtime and "-" in runtime["version"]),
                              "application_tested": False, "browser_version": None,
                              "playwright_version": runtime["version"] if runtime else None,
                              "verification_argv": command})
@@ -189,16 +196,18 @@ def check_browser(engine: str, context: str, project: str | None, *, install: bo
               "healthy": False, "ok": False, "playwright_version": runtime["version"] if runtime else None,
               "discovered": runtime is not None, "launchable": None,
               "registrations": browser_registrations(engine) if context == "managed-mcp" else {},
-              "prerelease_dependency": context == "managed-mcp",
+              "prerelease_dependency": bool(context == "managed-mcp" and runtime and "-" in runtime["version"]),
               "application_tested": False,
               "rendering_verified": False, "application_verified": False}
     result["mcp_registered"] = registration_status(result["registrations"]) if context == "managed-mcp" else False
     if runtime is None:
         return {**result, "issue": "runtime_missing", "remediation": "rerun_setup_with_browser_automation" if context != "project" else "install_project_dependencies_from_its_lockfile"}
-    expected = PLAYWRIGHT_MCP_PLAYWRIGHT_VERSION if context == "managed-mcp" else PLAYWRIGHT_VERSION
-    if context != "project" and runtime["version"] != expected:
-        return {**result, "issue": "runtime_version_mismatch", "expected_playwright_version": expected,
-                "remediation": "rerun_setup_with_browser_automation"}
+    if context != "project":
+        try:
+            verify_playwright_release(Path(runtime["root"]), stable=context == "managed")
+        except (OSError, ValueError, RuntimeError) as exc:
+            return {**result, "issue": "runtime_version_mismatch", "error": str(exc),
+                    "remediation": "rerun_setup_with_browser_automation"}
     try:
         node = browser_node(context, project)
         if not os.path.isfile(node) or not os.access(node, os.X_OK):

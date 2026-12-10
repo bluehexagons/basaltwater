@@ -34,11 +34,9 @@ the VM also need the user-managed Node.js development environment.
 The interactive setup flow offers the same choice after agent selection. A
 saved setup command retains the provider choice, so a later full setup restores
 the browser capability without retaining any browser or website credentials.
-An agent setup that omits the option also refreshes Node and the launchers for a
-complete managed browser installation with current Playwright packages. An
-explicit `--no-browser-automation` suppresses that reconciliation. If setup
-reports that the Playwright packages need migration, rerun the saved setup with
-`--browser-automation playwright` to provision both packages and Node.
+An agent setup that omits the option also refreshes Node, Playwright and the
+launchers for a complete managed browser installation. An explicit
+`--no-browser-automation` suppresses that reconciliation.
 For an explicit `--steps` setup, include `install_browser_automation` after
 installing the selected compatible agent; it is available as a registered
 custom step as well.
@@ -51,27 +49,31 @@ see [Managed agent workflow skills](agent-skills.md).
 
 ## Installed components and agent configuration
 
-Setup installs two independently verified packages:
+Setup resolves the current stable npm release of two independently managed packages:
 
-- Stable `@playwright/test` 1.64.1 under `/opt/basaltwater-playwright-stable`
+- `@playwright/test` under `/opt/basaltwater-playwright-stable`
   for engine doctors and Basaltwater's application suite (`--context managed`).
-- `@playwright/mcp` 0.0.83 under `/opt/basaltwater-playwright` for MCP clients
-  (`--context managed-mcp`). Its exact Playwright dependency is
-  `1.64.0-alpha-1790635538000`, an explicit upstream prerelease exception.
+- `@playwright/mcp` under `/opt/basaltwater-playwright` for MCP clients
+  (`--context managed-mcp`). It uses the Playwright dependency declared
+  by that MCP release, which may be a prerelease.
 
 Setup verifies package versions and registry integrity metadata, installs native
 browser dependencies, and downloads each runtime's matching Chromium build into
-the target user's Playwright cache. Browser garbage collection is disabled to
-preserve the other runtime's payloads. npm lifecycle scripts are disabled during
-the root-owned package installs, which use isolated npm configuration.
-Both use Node 24 LTS from a versioned path under `/opt/basaltwater-node`.
-The [service runtime definition](../../lib/service_node.py) records the exact
-release and official SHA-256 checksums for Linux x86_64 and aarch64.
+the target user's Playwright cache. Setup tests browser startup, interaction,
+and rendering before activating a new release. If the prior release has Firefox
+installed, setup downloads and checks the new Firefox payload as well.
+Each runtime keeps its previous
+release directories and uses a `current` link for new launches. Browser garbage
+collection is disabled to preserve matching payloads. The root-owned package
+installs use isolated npm configuration with lifecycle scripts disabled.
+Both use the latest supported Node LTS from `/opt/basaltwater-node/current`.
+The [service runtime installer](../../lib/service_node.py) verifies each Linux
+x86_64 or aarch64 archive against the selected release's official SHA-256 manifest.
 Setup installs the Debian runtime libraries before executing that interpreter.
 Setup verifies root ownership, permissions and the interpreter version before
 installing or reusing browser packages. The distro interpreter is left to the
 distribution; writable user NVM installations never run these privileged tasks.
-The setup marker is written only after the resolved pinned Chromium executable is
+The setup marker is written only after the matching Chromium executable is
 present and executable, so a stale marker cannot suppress a required browser
 download.
 
@@ -93,8 +95,8 @@ Unterminated block comments and comments splitting a JSON token are treated as
 malformed; registration leaves that file unchanged instead of repairing it
 into a potentially different configuration.
 
-The MCP launcher resolves the Chromium executable from the same pinned
-Playwright package used to provision the user browser cache and passes that
+The MCP launcher resolves the Chromium executable from the activated
+Playwright package and passes that
 path explicitly to MCP. It does not rely on MCP's default Chrome channel. The
 launcher always starts Chromium in headless, isolated mode and enables
 Playwright's bounded vision capability. Each MCP

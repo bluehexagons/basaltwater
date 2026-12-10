@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
+import re
 import shlex
 import stat
 import tempfile
 from typing import cast
+from urllib.parse import quote
 
-from lib.atomic_io import write_json_atomic, write_text_atomic
+from lib.agent_probe import run_probe
+from lib.atomic_io import read_json_file, rename_path_durable, write_json_atomic, write_text_atomic
 from lib.config import SetupConfig
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.remote_utils import is_dry_run, run
-from lib.service_node import SERVICE_NODE, SERVICE_NPM_CLI, install_service_node, node_environment, verify_service_node
+from lib.service_node import (
+    SERVICE_NODE, SERVICE_NPM_CLI, _root_owned_path, install_service_node, node_environment, verify_service_node,
+)
 from lib.types import JSONDict
 
 from .agent_steps import (
@@ -27,52 +33,17 @@ from .agent_steps import (
 from .common_steps import _run_as_login_user
 
 
-PLAYWRIGHT_MCP_VERSION = "0.0.83"
 PLAYWRIGHT_MCP_SERVER_NAME = "basaltwater-playwright"
-PLAYWRIGHT_MCP_INTEGRITY = (
-    "sha512-oNcl+Ae2/IAjhfPeP46BfIkSakfmprY+aOtkv5MjrQ4lPav4/yNtPhL0iq8SlIM90o"
-    "ApWgBDUxaNKvktazUKOg=="
-)
-PLAYWRIGHT_MCP_PLAYWRIGHT_VERSION = "1.64.0-alpha-1790635538000"
-PLAYWRIGHT_MCP_PLAYWRIGHT_INTEGRITY = (
-    "sha512-/5XDUMxpOd/9AojJtWDFIRV3EJZNQ0AwvK69wgt3CPzy8wTgiBG9pX45VfxtqtvIR"
-    "GwfWzMhrvawNKreG69Snw=="
-)
-PLAYWRIGHT_MCP_CORE_INTEGRITY = (
-    "sha512-pNwaXirhXMRLaRQs4NQ18EpTdtDoFwyPH9FOaaDC7YXG4hpwE2xmwCic/1srbuEx"
-    "VQC7zT9LJSJpDBAru+Vo9A=="
-)
-PLAYWRIGHT_VERSION = "1.64.1"
-PLAYWRIGHT_INTEGRITY = (
-    "sha512-HCrVhHr5QQuwYoswEUGTb7gGp522yflbv/ST8nF4sFWGuLjQCt17Q/EubpGGSNKYn"
-    "1tsTCPZxqHhHCfVURu7UA=="
-)
-PLAYWRIGHT_CORE_INTEGRITY = (
-    "sha512-BC4s8y6SEVA6Q1rSxZTto8hI1KUI3xXlHGZgvGqP4IqPdI/a6FX9H29IDNz7vKo9"
-    "l21b6LfYosScPL6M3xxyDQ=="
-)
-PLAYWRIGHT_TEST_INTEGRITY = (
-    "sha512-IaYGml/nSOiZWROfPtuIL7neuu9qDOZ3TNvNljUIrhDMxiGTgPjzj/g9p9RxpS2t"
-    "SepPDRY+UwAaEeiKtUvIAg=="
-)
+STABLE_PLAYWRIGHT_VERSION = re.compile(r"[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}")
+_MCP_DEPENDENCY_VERSION = re.compile(STABLE_PLAYWRIGHT_VERSION.pattern + r"(?:-[0-9A-Za-z.-]{1,75})?")
+_NPM_INTEGRITY = re.compile(r"sha512-[A-Za-z0-9+/]{86}==")
+_NPM_REGISTRY = "--registry=https://registry.npmjs.org"
 
 PLAYWRIGHT_ROOT = "/opt/basaltwater-playwright"
 PLAYWRIGHT_STABLE_ROOT = "/opt/basaltwater-playwright-stable"
-PLAYWRIGHT_MCP_CLI = os.path.join(
-    PLAYWRIGHT_ROOT,
-    "node_modules",
-    "@playwright",
-    "mcp",
-    "cli.js",
-)
-PLAYWRIGHT_CLI = os.path.join(
-    PLAYWRIGHT_ROOT,
-    "node_modules",
-    "playwright",
-    "cli.js",
-)
 PLAYWRIGHT_MODULE = os.path.join(
     PLAYWRIGHT_ROOT,
+    "current",
     "node_modules",
     "playwright",
 )
@@ -88,15 +59,8 @@ PLAYWRIGHT_MCP_OUTPUT_MAX_BYTES = 256 * 1024 * 1024
 PLAYWRIGHT_MCP_SETTLE_TIMEOUT_MS = 1_000
 
 _BROWSER_EXECUTABLE_SCRIPT = (
-    f'const {{ chromium }} = require("{PLAYWRIGHT_MODULE}"); '
-    "process.stdout.write(chromium.executablePath());"
-)
-_BROWSER_EXECUTABLE_COMMAND = (
-    f"{SYSTEM_NODE} -e {shlex.quote(_BROWSER_EXECUTABLE_SCRIPT)}"
-)
-_FIREFOX_EXECUTABLE_COMMAND = (
-    f"{SYSTEM_NODE} -e "
-    + shlex.quote(f'const {{ firefox }} = require("{PLAYWRIGHT_MODULE}"); process.stdout.write(firefox.executablePath());')
+    "const engine = require(process.argv[1])[process.argv[2]]; "
+    "process.stdout.write(engine.executablePath());"
 )
 _BROWSER_TMPDIR_EXPORT = f'export TMPDIR="${{TMPDIR:-{DEFAULT_SETUP_TMPDIR}}}"'
 
@@ -115,26 +79,27 @@ _MCP_WRAPPER_CONTENT = (
     '  [ "$#" -ge 2 ] || exit 2\n'
     '  shift 2\n'
     'fi\n'
+    f'release="$(/usr/bin/readlink -f {PLAYWRIGHT_ROOT}/current)"\n'
     'case "$engine" in\n'
     'chromium)\n'
-    f'browser_path="$({_BROWSER_EXECUTABLE_COMMAND})"\n'
     f'config_path="{PLAYWRIGHT_MCP_CONFIG}"\n'
     'output_dir="$HOME/.local/state/basaltwater/playwright-mcp"\n'
     ';;\n'
     'firefox)\n'
-    f'browser_path="$({_FIREFOX_EXECUTABLE_COMMAND})"\n'
     f'config_path="{PLAYWRIGHT_ROOT}/mcp-firefox-config.json"\n'
     'output_dir="$HOME/.local/state/basaltwater/playwright-mcp/firefox"\n'
     ';;\n'
     '*) echo "Unsupported managed browser engine: $engine" >&2; exit 2;;\n'
     'esac\n'
+    f'browser_path="$({SYSTEM_NODE} -e {shlex.quote(_BROWSER_EXECUTABLE_SCRIPT)} '
+    '"$release/node_modules/playwright" "$engine")"\n'
     'if [ ! -f "$browser_path" ] || [ ! -x "$browser_path" ]; then\n'
     '  echo "Managed Playwright $engine is not executable: $browser_path" >&2\n'
     "  exit 1\n"
     "fi\n"
     'mkdir -p "$output_dir"\n'
     'chmod 0700 "$output_dir"\n'
-    f"exec {SYSTEM_NODE} {PLAYWRIGHT_MCP_CLI} --headless --isolated \\\n"
+    f'exec {SYSTEM_NODE} "$release/node_modules/@playwright/mcp/cli.js" --headless --isolated \\\n'
     '  --browser "$engine" --config "$config_path" \\\n'
     '  --executable-path "$browser_path" \\\n'
     "  --caps vision \\\n"
@@ -156,14 +121,15 @@ _DOCTOR_WRAPPER_CONTENT = (
 
 _SMOKE_SCRIPT_CONTENT = f"""'use strict';
 
-const {{ chromium }} = require('{PLAYWRIGHT_ROOT}/node_modules/playwright');
+const engine = process.argv.includes('firefox') ? 'firefox' : 'chromium';
+const browserType = require('{PLAYWRIGHT_MODULE}')[engine];
 
 (async () => {{
-  const executablePath = chromium.executablePath();
-  const browser = await chromium.launch({{
+  const executablePath = browserType.executablePath();
+  const browser = await browserType.launch({{
     executablePath,
     headless: true,
-    args: ['--disable-features=NativeNotifications'],
+    args: engine === 'chromium' ? ['--disable-features=NativeNotifications'] : [],
     timeout: {PLAYWRIGHT_SMOKE_ACTION_TIMEOUT_MS},
   }});
   try {{
@@ -313,90 +279,144 @@ def _ensure_safe_root_path(path: str) -> None:
             raise RuntimeError(f"Refusing symlinked browser automation path: {current}")
 
 
-def _install_runtime_package(*, refresh: bool = False, stable: bool = False) -> bool:
-    """Keep the stable test runner separate from MCP's required alpha runtime."""
-    root = PLAYWRIGHT_STABLE_ROOT if stable else PLAYWRIGHT_ROOT
-    _ensure_safe_root_path(root)
-    verify_service_node()
-    run(f"install -d -m 0755 -o root -g root {shlex.quote(root)}")
-
-    package_path = os.path.join(
-        root,
-        "node_modules",
-        "@playwright",
-        "test" if stable else "mcp",
-        "package.json",
-    )
-    lock_path = os.path.join(root, "package-lock.json")
-    try:
-        _verify_runtime_package(package_path, lock_path, stable=stable)
-    except RuntimeError:
-        pass
-    else:
-        if not refresh:
-            print(f"  ✓ Playwright {'stable' if stable else 'MCP'} runtime already verified; skipping npm install")
-            return False
-    if refresh:
-        print(f"  Refreshing the pinned Playwright {'stable' if stable else 'MCP'} runtime")
-    if not refresh:
-        print(f"  Repairing the missing or invalid Playwright {'stable' if stable else 'MCP'} runtime")
-
-    package = f"@playwright/test@{PLAYWRIGHT_VERSION}" if stable else f"@playwright/mcp@{PLAYWRIGHT_MCP_VERSION}"
-    with tempfile.TemporaryDirectory(prefix="basaltwater-browser-npm-") as temporary:
-        environment = node_environment()
-        for kind in ("user", "global"):
-            config_path = os.path.join(temporary, kind + ".npmrc")
-            write_text_atomic(config_path, "", mode=0o600)
-            environment[f"NPM_CONFIG_{kind.upper()}CONFIG"] = config_path
-        run([SYSTEM_NODE, SERVICE_NPM_CLI, "install", "--ignore-scripts", "--no-audit", "--no-fund",
-             "--save-exact", "--prefix", root, "--registry=https://registry.npmjs.org", package],
-            env=environment, cwd=temporary)
-
-    _verify_runtime_package(package_path, lock_path, stable=stable)
-
-    run(f"chown -R root:root {shlex.quote(root)}")
-    run(f"chmod -R go-w {shlex.quote(root)}")
-    return True
+def _npm_metadata(name: str, selector: str) -> dict:
+    url = f"https://registry.npmjs.org/{quote(name, safe='')}/{selector}"
+    result = run_probe(["/usr/bin/curl", "-q", "-fsS", "--proto", "=https", url],
+                       timeout=30, max_bytes=128 * 1024, env=node_environment())
+    if result.issue:
+        raise RuntimeError(f"Could not resolve Playwright package {name}@{selector}: {result.issue}")
+    value = json.loads(result.output)
+    if not isinstance(value, dict) or value.get("name") != name:
+        raise RuntimeError(f"Unexpected npm release metadata for {name}")
+    return value
 
 
-def _verify_runtime_package(package_path: str, lock_path: str, *, stable: bool = False) -> None:
-    """Verify every npm package whose code is executed during provisioning."""
-    version = PLAYWRIGHT_VERSION if stable else PLAYWRIGHT_MCP_PLAYWRIGHT_VERSION
-    expected_package_version = PLAYWRIGHT_VERSION if stable else PLAYWRIGHT_MCP_VERSION
-    expected_lock_entries = {
-        "node_modules/@playwright/" + ("test" if stable else "mcp"): (
-            expected_package_version, PLAYWRIGHT_TEST_INTEGRITY if stable else PLAYWRIGHT_MCP_INTEGRITY,
-        ),
-        "node_modules/playwright": (version, PLAYWRIGHT_INTEGRITY if stable else PLAYWRIGHT_MCP_PLAYWRIGHT_INTEGRITY),
-        "node_modules/playwright-core": (
-            version,
-            PLAYWRIGHT_CORE_INTEGRITY if stable else PLAYWRIGHT_MCP_CORE_INTEGRITY,
-        ),
-    }
-    try:
-        with open(package_path, encoding="utf-8") as file_obj:
-            package = json.load(file_obj)
-        with open(lock_path, encoding="utf-8") as file_obj:
-            package_lock = json.load(file_obj)
-    except (OSError, json.JSONDecodeError) as exc:
-        raise RuntimeError("Could not verify the installed Playwright MCP package") from exc
+def _package_versions(package: dict, *, stable: bool) -> tuple[str, str]:
+    version = package.get("version")
+    dependencies = package.get("dependencies")
+    dependency = dependencies.get("playwright") if isinstance(dependencies, dict) else None
+    expected = {"playwright": version} if stable else {"playwright": dependency, "playwright-core": dependency}
+    if (not isinstance(version, str) or not STABLE_PLAYWRIGHT_VERSION.fullmatch(version)
+            or not isinstance(dependency, str) or not _MCP_DEPENDENCY_VERSION.fullmatch(dependency)
+            or dependencies != expected):
+        raise RuntimeError("Playwright release must declare the expected exact runtime dependencies")
+    return version, dependency
 
-    if not isinstance(package, dict) or package.get("version") != expected_package_version:
-        raise RuntimeError("Installed Playwright MCP package failed version verification")
-    lock_packages = package_lock.get("packages") if isinstance(package_lock, dict) else None
-    if not isinstance(lock_packages, dict):
+
+def _resolve_playwright_release(*, stable: bool) -> dict[str, tuple[str, str]]:
+    name = "@playwright/test" if stable else "@playwright/mcp"
+    package = _npm_metadata(name, "latest")
+    package_version, dependency = _package_versions(package, stable=stable)
+    packages = ((name, package_version, package),
+                ("playwright", dependency, _npm_metadata("playwright", dependency)),
+                ("playwright-core", dependency, _npm_metadata("playwright-core", dependency)))
+    expected = {}
+    for name, version, metadata in packages:
+        dist = metadata.get("dist")
+        integrity = dist.get("integrity") if isinstance(dist, dict) else None
+        if (metadata.get("version") != version or not isinstance(integrity, str)
+                or not _NPM_INTEGRITY.fullmatch(integrity)):
+            raise RuntimeError(f"Missing publisher integrity for {name}@{version}")
+        expected[name] = (version, integrity)
+    return expected
+
+
+def managed_playwright_root(root: str) -> Path:
+    """Resolve the activated release, including the earlier flat layout."""
+    prefix = Path(root)
+    current = prefix / "current"
+    if not current.is_symlink():
+        if current.exists():
+            raise RuntimeError(f"Invalid managed Playwright release link: {current}")
+        return prefix
+    target = Path(os.readlink(current))
+    if (len(target.parts) != 2 or target.parts[0] != "releases"
+            or not STABLE_PLAYWRIGHT_VERSION.fullmatch(target.name)):
+        raise RuntimeError(f"Invalid managed Playwright release link: {current}")
+    release = prefix / target
+    _ensure_safe_root_path(str(release))
+    return release
+
+
+def verify_playwright_release(root: Path, *, stable: bool,
+                              expected: dict[str, tuple[str, str]] | None = None) -> str:
+    """Verify installed versions and package-lock integrity before executing code."""
+    name = "@playwright/test" if stable else "@playwright/mcp"
+    modules = root / "node_modules"
+    package = read_json_file(str(modules / name / "package.json"), max_bytes=64 * 1024)
+    if not isinstance(package, dict) or package.get("name") != name:
+        raise RuntimeError(f"Missing managed Playwright package {name}")
+    package_version, dependency = _package_versions(package, stable=stable)
+    lock = read_json_file(str(root / "package-lock.json"), max_bytes=256 * 1024)
+    entries = lock.get("packages") if isinstance(lock, dict) else None
+    if not isinstance(entries, dict):
         raise RuntimeError("Installed Playwright package lock has no package inventory")
+    for name, version in ((name, package_version), ("playwright", dependency), ("playwright-core", dependency)):
+        entry = entries.get(f"node_modules/{name}")
+        metadata = read_json_file(str(modules / name / "package.json"), max_bytes=64 * 1024)
+        integrity = entry.get("integrity") if isinstance(entry, dict) else None
+        if (not isinstance(metadata, dict) or metadata.get("name") != name or metadata.get("version") != version
+                or not isinstance(integrity, str) or not _NPM_INTEGRITY.fullmatch(integrity)
+                or entry.get("version") != version or (expected is not None and expected[name] != (version, integrity))):
+            raise RuntimeError(f"Installed Playwright package failed integrity verification: {name}")
+    return dependency
 
-    for package_name, (expected_version, expected_integrity) in expected_lock_entries.items():
-        lock_entry = lock_packages.get(package_name)
-        if (
-            not isinstance(lock_entry, dict)
-            or lock_entry.get("version") != expected_version
-            or lock_entry.get("integrity") != expected_integrity
-        ):
-            raise RuntimeError(
-                f"Installed Playwright package failed integrity verification: {package_name}"
-            )
+
+def _install_runtime_package(config: SetupConfig, *, stable: bool = False) -> None:
+    """Stage matched npm packages and browser payloads before changing the live release."""
+    root = Path(PLAYWRIGHT_STABLE_ROOT if stable else PLAYWRIGHT_ROOT)
+    _ensure_safe_root_path(str(root / "releases"))
+    verify_service_node()
+    run(["install", "-d", "-m", "0755", "-o", "root", "-g", "root", str(root / "releases")])
+    _root_owned_path(root / "releases", directory=True)
+    current = managed_playwright_root(str(root))
+    expected = _resolve_playwright_release(stable=stable)
+    package_name = "@playwright/test" if stable else "@playwright/mcp"
+    version = expected[package_name][0]
+    destination = root / "releases" / version
+    if current != root and tuple(map(int, current.name.split("."))) > tuple(map(int, version.split("."))):
+        raise RuntimeError(f"Refusing to downgrade installed {package_name} to {version}")
+    with tempfile.TemporaryDirectory(prefix=".playwright-stage-", dir=root) as temporary:
+        work = Path(temporary)
+        target = destination
+        if not destination.exists():
+            target = work / "package"
+            target.mkdir(mode=0o755)
+            environment = node_environment()
+            for kind in ("user", "global"):
+                config_path = work / f"{kind}.npmrc"
+                write_text_atomic(str(config_path), "", mode=0o600)
+                environment[f"NPM_CONFIG_{kind.upper()}CONFIG"] = str(config_path)
+            run([SYSTEM_NODE, SERVICE_NPM_CLI, "install", "--ignore-scripts", "--no-audit", "--no-fund",
+                 "--save-exact", "--prefix", str(target), _NPM_REGISTRY, f"{package_name}@{version}"],
+                env=environment, cwd=temporary)
+            run(["chmod", "-R", "u=rwX,go=rX", str(target)])
+        else:
+            _root_owned_path(destination, directory=True)
+        dependency = verify_playwright_release(target, stable=stable, expected=expected)
+        if target != destination:
+            # Let the configured account verify/install its own Chromium while
+            # npm's temporary settings remain private files.
+            work.chmod(0o755)
+            target.chmod(0o755)
+            if not stable:
+                cli = target / "node_modules/@playwright/mcp/cli.js"
+                run([SYSTEM_NODE, str(cli), "--headless", "--isolated", "--caps", "vision",
+                     "--timeout-settle", str(PLAYWRIGHT_MCP_SETTLE_TIMEOUT_MS),
+                     "--output-max-size", str(PLAYWRIGHT_MCP_OUTPUT_MAX_BYTES), "--version"],
+                    env=node_environment(), timeout=30, capture_output=True)
+        _install_browser(config, root=target, version=dependency)
+        if current != destination:
+            _run_smoke_test(config, candidate=target)
+            if _existing_firefox_payload(config, current):
+                _install_browser(config, root=target, version=dependency, engine="firefox")
+                _run_smoke_test(config, candidate=target, engine="firefox")
+        if target != destination:
+            rename_path_durable(str(target), str(destination))
+        if current != destination:
+            link = work / "current"
+            link.symlink_to(destination.relative_to(root))
+            rename_path_durable(str(link), str(root / "current"))
 
 
 def _write_launchers() -> None:
@@ -422,62 +442,66 @@ def _write_launchers() -> None:
 
 
 def reconcile_existing_browser_automation(config: SetupConfig) -> None:
-    """Refresh the interpreter and launchers for existing managed browsers."""
+    """Refresh an existing managed installation without changing agent registrations."""
     if config.browser_automation or config.disable_browser_automation:
         return
     if is_dry_run():
         print(
-            "  [DRY-RUN] Would reconcile service Node and managed Playwright launchers "
+            "  [DRY-RUN] Would refresh service Node and managed Playwright releases "
             "when installed"
         )
         return
 
-    required_paths = (
-        PLAYWRIGHT_MCP_CLI,
-        PLAYWRIGHT_CLI,
-        PLAYWRIGHT_MCP_WRAPPER,
-        PLAYWRIGHT_DOCTOR_WRAPPER,
-        PLAYWRIGHT_SMOKE_SCRIPT,
-    )
+    mcp = managed_playwright_root(PLAYWRIGHT_ROOT)
+    required_paths = (mcp / "node_modules/@playwright/mcp/cli.js",
+                      PLAYWRIGHT_MCP_WRAPPER, PLAYWRIGHT_DOCTOR_WRAPPER, PLAYWRIGHT_SMOKE_SCRIPT)
     if not all(os.path.isfile(path) for path in required_paths):
         print("  ✓ No complete existing Playwright browser installation to reconcile")
         return
 
-    try:
-        _verify_runtime_package(os.path.join(PLAYWRIGHT_ROOT, "node_modules/@playwright/mcp/package.json"),
-                                os.path.join(PLAYWRIGHT_ROOT, "package-lock.json"))
-        _verify_runtime_package(os.path.join(PLAYWRIGHT_STABLE_ROOT, "node_modules/@playwright/test/package.json"),
-                                os.path.join(PLAYWRIGHT_STABLE_ROOT, "package-lock.json"), stable=True)
-    except (OSError, RuntimeError, ValueError):
-        print("  Browser runtime migration required; rerun saved setup with --browser-automation playwright")
-        return
-    if install_service_node():
-        print("  ✓ Installed updated service Node for Playwright")
+    install_service_node()
+    _install_runtime_package(config)
+    _install_runtime_package(config, stable=True)
     _write_launchers()
-    print("  ✓ Existing Playwright browser launchers reconciled")
+    print("  ✓ Existing Playwright browser installation refreshed")
 
 
-def _install_browser(config: SetupConfig, *, stable: bool = False) -> bool:
-    """Install OS dependencies and a user-owned Chromium browser payload."""
+def _browser_executable_command(root: Path, engine: str) -> str:
+    module = shlex.quote(str(root / "node_modules/playwright"))
+    return f"{SYSTEM_NODE} -e {shlex.quote(_BROWSER_EXECUTABLE_SCRIPT)} {module} {engine}"
+
+
+def _existing_firefox_payload(config: SetupConfig, root: Path) -> bool:
+    if not (root / "node_modules/playwright/package.json").is_file():
+        return False
+    executable = _browser_executable_command(root, "firefox")
+    result = _run_as_login_user(
+        config.username, _user_home(config),
+        'export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" && unset NODE_OPTIONS NODE_PATH && '
+        f'browser_path="$({executable})" && test -f "$browser_path" && test -x "$browser_path"',
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def _install_browser(config: SetupConfig, *, root: Path, version: str, engine: str = "chromium") -> bool:
+    """Install the user-owned payload and the standard Chromium dependencies."""
     user_home = _user_home(config)
-    version = PLAYWRIGHT_VERSION if stable else PLAYWRIGHT_MCP_PLAYWRIGHT_VERSION
-    root = PLAYWRIGHT_STABLE_ROOT if stable else PLAYWRIGHT_ROOT
     cli = os.path.join(root, "node_modules/playwright/cli.js")
-    script = f'const {{ chromium }} = require("{root}/node_modules/playwright"); process.stdout.write(chromium.executablePath());'
-    executable_command = f"{SYSTEM_NODE} -e {shlex.quote(script)}"
+    executable_command = _browser_executable_command(root, engine)
     deps_marker = f"/var/lib/basaltwater/state/playwright-deps-{version}"
-    deps_changed = config.refresh_packages or not os.path.exists(deps_marker)
+    deps_changed = engine == "chromium" and (config.refresh_packages or not os.path.exists(deps_marker))
     if deps_changed:
         run(f"{SYSTEM_NODE} {shlex.quote(cli)} install-deps chromium", env=node_environment())
         os.makedirs(os.path.dirname(deps_marker), mode=0o755, exist_ok=True)
         with open(deps_marker, "w", encoding="utf-8") as marker:
             marker.write("basaltwater Playwright OS dependencies installed\n")
         os.chmod(deps_marker, 0o644)
-    else:
+    elif engine == "chromium":
         print("  ✓ Playwright OS dependencies already installed; skipping apt transaction")
 
     browser_marker = (
-        f"$HOME/.cache/ms-playwright/.basaltwater-chromium-"
+        f"$HOME/.cache/ms-playwright/.basaltwater-{engine}-"
         f"{version}.installed"
     )
     browser_ready = not config.refresh_packages and _run_as_login_user(
@@ -491,7 +515,7 @@ def _install_browser(config: SetupConfig, *, stable: bool = False) -> bool:
         check=False,
     ).returncode == 0
     if browser_ready:
-        print("  ✓ Playwright Chromium already installed; skipping browser download")
+        print(f"  ✓ Playwright {engine} already installed; skipping browser download")
         return deps_changed
 
     _run_as_login_user(
@@ -500,7 +524,7 @@ def _install_browser(config: SetupConfig, *, stable: bool = False) -> bool:
         f"{_BROWSER_TMPDIR_EXPORT} && "
         'export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" && '
         'export PLAYWRIGHT_SKIP_BROWSER_GC=1 && unset NODE_OPTIONS NODE_PATH && '
-        f"{SYSTEM_NODE} {shlex.quote(cli)} install chromium && "
+        f"{SYSTEM_NODE} {shlex.quote(cli)} install {engine} && "
         f'test -f "$({executable_command})" && '
         f'test -x "$({executable_command})" && '
         f"mkdir -p \"$HOME/.cache/ms-playwright\" && "
@@ -570,12 +594,19 @@ def _configure_opencode(config: SetupConfig) -> None:
     _chown_path(config, config_dir)
 
 
-def _run_smoke_test(config: SetupConfig) -> None:
+def _run_smoke_test(config: SetupConfig, *, candidate: Path | None = None, engine: str = "chromium") -> None:
     """Verify browser startup, DOM interaction, rendering, and clean shutdown."""
+    command = PLAYWRIGHT_DOCTOR_WRAPPER
+    if candidate is not None:
+        script = _SMOKE_SCRIPT_CONTENT.replace(PLAYWRIGHT_MODULE, str(candidate / "node_modules/playwright"))
+        command = (f'{_BROWSER_TMPDIR_EXPORT} && export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" && '
+                   'unset NODE_OPTIONS NODE_PATH && '
+                   f'{SYSTEM_TIMEOUT} --signal=TERM --kill-after=10s {PLAYWRIGHT_SMOKE_PROCESS_TIMEOUT_SECONDS}s '
+                   f'{SYSTEM_NODE} -e {shlex.quote(script)} {engine}')
     result = _run_as_login_user(
         config.username,
         _user_home(config),
-        PLAYWRIGHT_DOCTOR_WRAPPER,
+        command,
         check=False,
         capture_output=True,
     )
@@ -604,11 +635,9 @@ def install_browser_automation(config: SetupConfig) -> None:
 
     run("apt-get -o DPkg::Lock::Timeout=60 install -y -qq ca-certificates libstdc++6 libatomic1")
     install_service_node()
-    _install_runtime_package(refresh=config.refresh_packages)
-    _install_runtime_package(refresh=config.refresh_packages, stable=True)
+    _install_runtime_package(config)
+    _install_runtime_package(config, stable=True)
     _write_launchers()
-    _install_browser(config)
-    _install_browser(config, stable=True)
     reconcile_agent_workflow_skills(config)
 
     selected_tools = set(config.selected_agent_tools())

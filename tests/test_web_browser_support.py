@@ -22,6 +22,9 @@ from scripts import run_browser_tests
 from tests.browser import fixtures
 
 
+PLAYWRIGHT_VERSION = "1.2.3"
+
+
 class BrowserHarnessSafeguards(unittest.TestCase):
     def test_ci_refuses_browser_work_before_any_runtime_probe(self) -> None:
         with patch.dict(os.environ, {"CI": "true"}), patch.object(run_browser_tests, "_runtime") as runtime, redirect_stderr(StringIO()):
@@ -31,7 +34,7 @@ class BrowserHarnessSafeguards(unittest.TestCase):
         runtime.assert_not_called()
 
     def test_mismatched_runtime_never_downloads_or_launches(self) -> None:
-        with patch.dict(os.environ, {"CI": ""}), patch.object(run_browser_tests, "_runtime", return_value={"version": "1.0.0"}), \
+        with patch.dict(os.environ, {"CI": ""}), patch.object(run_browser_tests, "_runtime", return_value={"version": "1.2.3-alpha"}), \
                 patch.object(run_browser_tests.subprocess, "Popen") as process, redirect_stderr(StringIO()):
             self.assertEqual(run_browser_tests.main([]), 1)
         process.assert_not_called()
@@ -42,17 +45,17 @@ class BrowserHarnessSafeguards(unittest.TestCase):
             asset.write_text("unreviewed code")
             (Path(directory) / "package.json").write_text('{"name":"playwright"}')
             with patch.dict(os.environ, {"CI": ""}), \
-                    patch.object(run_browser_tests, "_runtime", return_value={"version": run_browser_tests.PLAYWRIGHT_VERSION, "module": directory}), \
+                    patch.object(run_browser_tests, "_runtime", return_value={"version": PLAYWRIGHT_VERSION, "module": directory}), \
                     patch.object(run_browser_tests, "browser_node", return_value="/tools/node"), \
                     patch.object(run_browser_tests.shutil, "which", return_value="/tools/existing"), \
                     patch.object(run_browser_tests.subprocess, "Popen") as process, redirect_stderr(StringIO()):
-                self.assertEqual(run_browser_tests.main(["--guacamole-assets", str(asset)]), 1)
+                self.assertEqual(run_browser_tests.main(["--context", "project", "--guacamole-assets", str(asset)]), 1)
             process.assert_not_called()
 
     def test_fixture_starts_with_empty_private_directory_and_separate_scratch(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root / "package.json").write_text('{"name":"playwright"}')
-        runtime = {"version": run_browser_tests.PLAYWRIGHT_VERSION, "module": str(root)}
+        runtime = {"version": PLAYWRIGHT_VERSION, "module": str(root)}
 
         def inspect_launch(command, *, env, **_kwargs):
             fixture = Path(command[-1])
@@ -76,7 +79,7 @@ class BrowserHarnessSafeguards(unittest.TestCase):
             redirect_stderr(StringIO()) as errors,
             redirect_stdout(StringIO()),
         ):
-            self.assertEqual(run_browser_tests.main([]), 1)
+            self.assertEqual(run_browser_tests.main(["--context", "project"]), 1)
         process.assert_called_once()
         self.assertIn("fixture launch stopped by test", errors.getvalue())
 
@@ -92,7 +95,7 @@ class BrowserQualificationReports(unittest.TestCase):
             for engine in ("chromium", "firefox"):
                 status = guacamole_status if title.startswith("Guacamole") else firefox_status if engine == "firefox" else "passed"
                 details = {"engine": engine, "browser_version": "153.0" if engine == "firefox" else "152.0",
-                           "playwright_version": run_browser_tests.PLAYWRIGHT_VERSION}
+                           "playwright_version": PLAYWRIGHT_VERSION}
                 attachments = [{"name": "browser-context", "body": base64.b64encode(json.dumps(details).encode()).decode()}] if versions else []
                 tests.append({"projectName": engine, "expectedStatus": "passed", "status": "expected" if status == "passed" else status,
                               "results": [{"status": status, "attachments": attachments}]})
@@ -101,7 +104,7 @@ class BrowserQualificationReports(unittest.TestCase):
 
     def summarize(self, *, guacamole_available: bool = True, returncode: int = 0) -> dict:
         return run_browser_tests.summarize_results(self.directory, engines=["chromium", "firefox"],
-            playwright_version=run_browser_tests.PLAYWRIGHT_VERSION, context="managed",
+            playwright_version=PLAYWRIGHT_VERSION, context="managed",
             returncode=returncode, guacamole_available=guacamole_available)
 
     def test_completed_report_preserves_versions_and_each_engine_outcome(self) -> None:
@@ -160,7 +163,7 @@ class BrowserQualificationReports(unittest.TestCase):
     def test_focused_results_never_claim_full_application_qualification(self) -> None:
         self.report()
         summary = run_browser_tests.summarize_results(self.directory, engines=["chromium", "firefox"],
-            playwright_version=run_browser_tests.PLAYWRIGHT_VERSION, context="managed",
+            playwright_version=PLAYWRIGHT_VERSION, context="managed",
             returncode=0, guacamole_available=True, selection="panel")
         self.assertEqual(summary["exit_code"], 0)
         self.assertEqual(summary["scope"], "focused")
@@ -170,7 +173,7 @@ class BrowserQualificationReports(unittest.TestCase):
     def test_focused_first_party_skips_are_failures_even_without_guacamole(self) -> None:
         self.report(firefox_status="skipped", guacamole_status="skipped")
         summary = run_browser_tests.summarize_results(self.directory, engines=["chromium", "firefox"],
-            playwright_version=run_browser_tests.PLAYWRIGHT_VERSION, context="managed",
+            playwright_version=PLAYWRIGHT_VERSION, context="managed",
             returncode=0, guacamole_available=False, selection="panel")
         self.assertEqual(summary["exit_code"], 1)
 

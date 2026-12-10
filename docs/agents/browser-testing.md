@@ -1,7 +1,7 @@
 # Browser compatibility checks
 
 The local application suite qualifies Basaltwater's panel, device pairing, and
-privilege approval handlers in pinned Playwright Chromium and Firefox. Chromium
+privilege approval handlers in Playwright Chromium and Firefox. Chromium
 remains the primary automation baseline. A separate integration case exercises
 the Guacamole client/session boundary with its reviewed JavaScript and a
 disposable protocol service. Native Debian Firefox ESR has a separate release
@@ -149,7 +149,7 @@ Use a development machine with the Python development extra installed, Node.js
 24.22.1+ (24 LTS) or 26.12.1+ (26 LTS), OpenSSL, NSS `certutil`
 (Debian's `libnss3-tools`), and the selected browsers'
 existing OS dependencies. The command never installs packages or downloads
-browser payloads. On a managed development VM with the pinned runtime:
+browser payloads. On a managed development VM with Playwright installed:
 
 ```bash
 source .venv/bin/activate
@@ -158,9 +158,8 @@ basaltw agent browser doctor --engine firefox --context managed --json
 make browser-test
 ```
 
-`managed` uses stable Playwright 1.64.1 under
-`/opt/basaltwater-playwright-stable`. MCP's separate alpha dependency is never
-used by this application suite. Both managed contexts use the checksum-pinned,
+`managed` uses the stable Playwright release installed by setup under
+`/opt/basaltwater-playwright-stable`. Both managed contexts use the checksum-verified,
 root-owned [service Node interpreter](browser-automation.md#installed-components-and-agent-configuration)
 under `/opt/basaltwater-node`.
 
@@ -168,11 +167,10 @@ If Firefox's matching payload is absent, explicitly provision it first with
 `basaltw agent browser install --engine firefox --context managed --json`.
 Use the host's explicit dependency setup for missing native libraries.
 
-For a developer without the managed runtime, create a dedicated local runtime
-directory and install the exact `PLAYWRIGHT_VERSION` from
-[`common/browser_automation_steps.py`](../../common/browser_automation_steps.py)
-with npm's `--save-exact --ignore-scripts` options. Keep its generated package
-and lockfile together; use `npm ci --ignore-scripts` for subsequent installs.
+For a developer using a standalone runtime, create a dedicated local runtime
+directory and run `npm install --save-exact --ignore-scripts @playwright/test@latest`.
+Keep its generated package and lockfile together and use
+`npm ci --ignore-scripts` to reproduce that installation.
 Download the matching Chromium and Firefox payloads explicitly with that
 directory's Playwright CLI. Then select that installed runtime:
 
@@ -197,11 +195,10 @@ the command. Run without `--grep` for the full suite. The development-server
 case exercises real forms, the core scenarios, source reload, preservation of
 saved and unsaved edits, reset, and cleanup on shutdown.
 
-The standalone runtime must include `playwright` or `@playwright/test` at the
-repository's exact pin. `playwright-core` alone lacks the test runner. Selecting
-a project never upgrades it or changes its dependencies or lockfile. Projects
-with their own browser policy should run their own tests instead of adopting
-Basaltwater's runtime pin.
+The standalone runtime requires a stable release of `playwright` or
+`@playwright/test` for the test runner. Selecting a project uses its installed
+dependencies and lockfile. Projects with their own browser policy run their own
+tests.
 
 The suite uses one browser worker, even on hosts with many CPUs. This bounds
 concurrent browser memory and preserves ownership of the single disposable

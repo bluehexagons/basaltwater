@@ -1,4 +1,4 @@
-"""Checksum-pinned, root-owned Node for service launchers and provisioning."""
+"""Root-owned Node LTS verified against the publisher's release checksums."""
 
 from __future__ import annotations
 
@@ -7,27 +7,25 @@ import os
 from pathlib import Path
 import platform
 import posixpath
+import re
 import stat
 import tarfile
 import tempfile
-import urllib.request
 
-from lib.node_toolchain import is_supported_node
+from lib.atomic_io import rename_path_durable
+from lib.concurrency import resource_lock
+from lib.node_toolchain import is_supported_node, resolve_node_release
 from lib.remote_utils import run
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
 
 
-SERVICE_NODE_VERSION = "24.24.0"
 SERVICE_NODE_PARENT = "/opt/basaltwater-node"
-SERVICE_NODE_ROOT = f"{SERVICE_NODE_PARENT}/v{SERVICE_NODE_VERSION}"
+SERVICE_NODE_ROOT = f"{SERVICE_NODE_PARENT}/current"
 SERVICE_NODE = f"{SERVICE_NODE_ROOT}/bin/node"
 SERVICE_NPM_CLI = f"{SERVICE_NODE_ROOT}/lib/node_modules/npm/bin/npm-cli.js"
-# Official https://nodejs.org/dist/v24.24.0/SHASUMS256.txt.
-NODE_ARCHIVES = {
-    "x86_64": ("x64", "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17"),
-    "aarch64": ("arm64", "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"),
-}
+NODE_ARCHITECTURES = {"x86_64": "x64", "aarch64": "arm64"}
+_RELEASE_DIRECTORY = re.compile(r"v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}")
 MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
 
 
@@ -49,14 +47,27 @@ def _root_owned_path(path: Path, *, directory: bool = False) -> None:
             raise RuntimeError(f"Service Node path must be root-owned and not writable by others: {current}")
 
 
-def verify_service_node() -> None:
-    """Never execute a service interpreter from an untrusted or obsolete path."""
-    for path in (SERVICE_NODE, SERVICE_NPM_CLI):
-        _root_owned_path(Path(path))
-    result = run([SERVICE_NODE, "--version"], capture_output=True, env=node_environment())
-    version = result.stdout.strip().removeprefix("v")
-    if version != SERVICE_NODE_VERSION or not is_supported_node(version):
-        raise RuntimeError(f"Service Node requires {SERVICE_NODE_VERSION}; found {version!r}")
+def _verify_runtime(root: Path, version: str) -> None:
+    if not _RELEASE_DIRECTORY.fullmatch(version) or not is_supported_node(version):
+        raise RuntimeError(f"Unsupported service Node release: {version!r}")
+    executable = root / "bin/node"
+    _root_owned_path(executable)
+    _root_owned_path(root / "lib/node_modules/npm/bin/npm-cli.js")
+    result = run([str(executable), "--version"], capture_output=True, env=node_environment(), timeout=10)
+    if result.stdout.strip() != version:
+        raise RuntimeError(f"Service Node requires {version}; found {result.stdout.strip()!r}")
+
+
+def verify_service_node() -> str:
+    """Verify the installed release offline before running managed tools."""
+    link = Path(SERVICE_NODE_ROOT)
+    _root_owned_path(link.parent, directory=True)
+    metadata = link.lstat()
+    if not stat.S_ISLNK(metadata.st_mode) or metadata.st_uid != 0:
+        raise RuntimeError(f"Service Node requires a root-owned release link: {link}")
+    version = os.readlink(link)
+    _verify_runtime(link.parent / version, version)
+    return version
 
 
 def _extract_node_archive(archive_path: Path, destination: Path, *, digest: str, member_root: str) -> Path:
@@ -89,42 +100,57 @@ def _extract_node_archive(archive_path: Path, destination: Path, *, digest: str,
     return root
 
 
+def _download(url: str, path: Path, *, maximum: int) -> None:
+    run(["/usr/bin/curl", "-q", "--fail", "--silent", "--show-error", "--proto", "=https",
+         "--connect-timeout", "15", "--max-time", "180", "--max-filesize", str(maximum),
+         "--output", str(path), url], env=node_environment(), timeout=185)
+
+
+def _release_checksum(manifest: Path, filename: str) -> str:
+    matches = [parts[0] for line in manifest.read_text(encoding="ascii").splitlines()
+               if len(parts := line.split()) == 2 and parts[1] == filename]
+    if len(matches) != 1 or not re.fullmatch(r"[0-9a-f]{64}", matches[0]):
+        raise RuntimeError(f"Official Node checksum manifest has no unique SHA-256 for {filename}")
+    return matches[0]
+
+
 def install_service_node() -> bool:
-    """Publish an immutable official runtime without replacing distro Node."""
+    """Verify and activate the latest supported LTS release beside distro Node."""
     if os.geteuid() != 0:
         raise RuntimeError("Service Node provisioning requires root-owned setup")
     try:
-        architecture, digest = NODE_ARCHIVES[platform.machine()]
+        architecture = NODE_ARCHITECTURES[platform.machine()]
     except KeyError as exc:
         raise RuntimeError("Service Node supports Linux x86_64 and aarch64") from exc
     if platform.system() != "Linux":
         raise RuntimeError("Service Node provisioning requires Linux")
     parent = Path(SERVICE_NODE_PARENT)
-    with directory_fd(str(parent), create=True):
+    with directory_fd(str(parent), create=True, exact_create_mode=True):
         _root_owned_path(parent, directory=True)
-    if os.path.lexists(SERVICE_NODE_ROOT):
-        verify_service_node()
-        return False
-    archive_root = f"node-v{SERVICE_NODE_VERSION}-linux-{architecture}"
-    url = f"https://nodejs.org/dist/v{SERVICE_NODE_VERSION}/{archive_root}.tar.xz"
-    with tempfile.TemporaryDirectory(prefix=".node-stage-", dir=parent) as temporary:
-        stage = Path(temporary)
-        archive_path = stage / "node.tar.xz"
-        with urllib.request.urlopen(url, timeout=60) as response, archive_path.open("wb") as output:
-            received = 0
-            while chunk := response.read(1024 * 1024):
-                received += len(chunk)
-                if received > MAX_ARCHIVE_BYTES:
-                    raise RuntimeError("Service Node archive exceeds its download limit")
-                output.write(chunk)
-        extracted = _extract_node_archive(archive_path, stage, digest=digest, member_root=archive_root)
-        result = run([str(extracted / "bin/node"), "--version"], capture_output=True,
-                     env=node_environment())
-        if result.stdout.strip() != "v" + SERVICE_NODE_VERSION:
-            raise RuntimeError("Downloaded service Node failed version verification")
-        extracted.chmod(0o755)
-        # An existing destination is never deleted to force a repair. A corrupt
-        # installed runtime fails verification and requires explicit inspection.
-        extracted.rename(SERVICE_NODE_ROOT)
-    verify_service_node()
-    return True
+    with resource_lock("service-node", str(parent)):
+        current = verify_service_node() if os.path.lexists(SERVICE_NODE_ROOT) else None
+        version = resolve_node_release("lts/*")
+        if current and tuple(map(int, current[1:].split("."))) >= tuple(map(int, version[1:].split("."))):
+            return False
+        destination = parent / version
+        with tempfile.TemporaryDirectory(prefix=".node-stage-", dir=parent) as temporary:
+            stage = Path(temporary)
+            if os.path.lexists(destination):
+                _verify_runtime(destination, version)
+            else:
+                archive_root = f"node-{version}-linux-{architecture}"
+                filename = f"{archive_root}.tar.xz"
+                base = f"https://nodejs.org/dist/{version}"
+                manifest = stage / "SHASUMS256.txt"
+                archive = stage / filename
+                _download(f"{base}/{manifest.name}", manifest, maximum=64 * 1024)
+                digest = _release_checksum(manifest, filename)
+                _download(f"{base}/{filename}", archive, maximum=MAX_ARCHIVE_BYTES)
+                extracted = _extract_node_archive(archive, stage, digest=digest, member_root=archive_root)
+                extracted.chmod(0o755)
+                _verify_runtime(extracted, version)
+                rename_path_durable(str(extracted), str(destination))
+            link = stage / "current"
+            link.symlink_to(version)
+            rename_path_durable(str(link), SERVICE_NODE_ROOT)
+        return True

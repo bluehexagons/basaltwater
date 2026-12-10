@@ -77,11 +77,11 @@ build identity, including nested frontend pins and `.node-version` precedence.
 Host readiness rejects an observed unsupported active/default runtime even when
 another supported version is installed.
 
-Privileged browser provisioning uses checksum-pinned, root-owned Node 24 LTS
-under `/opt/basaltwater-node`; it never borrows a user-writable NVM runtime.
-Stable browser testing uses Playwright 1.64.1 independently of MCP 0.0.83's exact
-alpha Playwright dependency. That prerelease remains an explicit exception only
-in `managed-mcp`. See [browser contexts](browser-automation.md#installed-components-and-agent-configuration).
+Privileged browser provisioning uses the current supported Node LTS from
+`/opt/basaltwater-node/current`. Setup verifies the archive checksum and keeps
+the interpreter root-owned. Browser testing follows stable Playwright, while
+the separate MCP runtime uses the dependency declared by its current release.
+See [browser contexts](browser-automation.md#installed-components-and-agent-configuration).
 Debian CI receives an explicitly selected, verified Node from its read-only
 tool cache; it does not install distro Node 20.
 

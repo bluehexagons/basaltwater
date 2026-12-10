@@ -83,7 +83,11 @@ _UPDATE_TIMEOUT_SECONDS = 600
 _BROWSER_MCP_WRAPPER = "/usr/local/bin/basaltwater-playwright-mcp"
 _BROWSER_DOCTOR_WRAPPER = "/usr/local/bin/basaltwater-playwright-doctor"
 _BROWSER_MCP_CLI = (
-    "/opt/basaltwater-playwright/node_modules/@playwright/mcp/cli.js"
+    "/opt/basaltwater-playwright/current/node_modules/@playwright/mcp/cli.js"
+)
+_LEGACY_BROWSER_MCP_CLI = "/opt/basaltwater-playwright/node_modules/@playwright/mcp/cli.js"
+_VERSIONED_BROWSER_MCP_CLI = re.compile(
+    r"/opt/basaltwater-playwright/releases/[0-9]+\.[0-9]+\.[0-9]+/node_modules/@playwright/mcp/cli\.js"
 )
 _BROWSER_SMOKE_SCRIPT = "/opt/basaltwater-playwright/browser-smoke.js"
 _BROWSER_OUTPUT_MAX_BYTES = 256 * BYTES_PER_MB
@@ -1069,13 +1073,15 @@ def _browser_launcher_features(path: Optional[str] = None) -> JSONDict:
     content = read_launcher(path or _BROWSER_MCP_WRAPPER)
     doctor = read_launcher(_BROWSER_DOCTOR_WRAPPER)
     return {
-        "service_node": f"exec {SERVICE_NODE} {_BROWSER_MCP_CLI}" in content
+        "service_node": any(f"exec {SERVICE_NODE} {cli}" in content for cli in (
+            _BROWSER_MCP_CLI, '"$release/node_modules/@playwright/mcp/cli.js"',
+        ))
         and "unset NODE_OPTIONS NODE_PATH" in content
         and f"{SERVICE_NODE} {_BROWSER_SMOKE_SCRIPT}" in doctor
         and "unset NODE_OPTIONS NODE_PATH" in doctor,
         "browser_selection": (
             'browser_path="$(' in content
-            and "chromium.executablePath()" in content
+            and any(f"{name}.executablePath()" in content for name in ("chromium", "engine"))
             and '--executable-path "$browser_path"' in content
         ),
         "private_evidence": (
@@ -1229,7 +1235,9 @@ def _browser_running_processes(
             for value in payload.split(b"\0")
             if value
         ]
-        if _BROWSER_MCP_CLI not in arguments or "--isolated" not in arguments:
+        if (not any(arg in (_BROWSER_MCP_CLI, _LEGACY_BROWSER_MCP_CLI)
+                    or _VERSIONED_BROWSER_MCP_CLI.fullmatch(arg) for arg in arguments)
+                or "--isolated" not in arguments):
             continue
         total += 1
         if not _browser_process_has_managed_defaults(arguments, home):

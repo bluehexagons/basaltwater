@@ -123,13 +123,13 @@ Optional downloads disable browser garbage collection so other projects'
 payloads remain available. Missing project dependencies require the project's
 normal lockfile installation first.
 
-On a Debian VM with managed Playwright, `--context managed` uses the pinned
-stable package and its fixed user cache instead. `--context managed-mcp` checks
-MCP's separate alpha package and matching payload. Optional Firefox provisioning
+On a Debian VM with managed Playwright, `--context managed` uses the installed
+stable package and its fixed user cache. `--context managed-mcp` checks
+the separate MCP dependency and matching payload. Optional Firefox provisioning
 leaves the default MCP registration on Chromium. Project context also works on
 CachyOS and Ubuntu WSL without assuming a Debian managed browser stack.
-An unexpected managed package version reports `runtime_version_mismatch`
-before installing or launching a payload; rerun setup to restore the pin.
+An inconsistent managed installation reports `runtime_version_mismatch`
+before installing or launching a payload. Rerun setup to reconcile it.
 The platform must already provide the selected engine's OS dependencies;
 a failed download or smoke test returns a nonzero status with `issue` and
 `remediation`. Use the host's authorized dependency setup when needed.
@@ -155,7 +155,7 @@ basaltw agent browser register --engine firefox --agent-tool codex --json
 basaltw agent browser doctor --engine firefox --context managed-mcp --json
 ```
 
-Installation downloads only the pinned Firefox payload. It never installs OS
+Installation downloads only the matching Firefox payload. It never installs OS
 dependencies; missing libraries require the host's explicit dependency setup.
 Registration first verifies startup and rendering and checks the managed
 launchers, then adds the separate `basaltwater-playwright-firefox` server. It
@@ -163,7 +163,7 @@ preserves `basaltwater-playwright` as Chromium and unrelated settings. Start a
 new agent session to discover the Firefox tools; registration alone does not
 expose tools to a running session.
 
-Both MCP servers use the same pinned alpha Playwright package, headless isolated profiles,
+Both MCP servers use the same installed Playwright dependency, headless isolated profiles,
 explicit matching executables, certificate verification, and bounded private
 evidence. Firefox evidence lives under `playwright-mcp/firefox`; its separate
 configuration omits Chromium launch flags. Engine doctors report runtime
@@ -261,7 +261,6 @@ or irreversible actions.
 The managed server uses local stdio rather than an exposed network listener.
 Chromium retains its browser sandbox; VM targets are recommended. Browser
 namespaces and sandboxes may not work in every container policy, so use a VM
-when browser automation must be reproducible. Rerunning setup reconciles the
-managed registration and package version. Version changes are delivered through
-a Basaltwater update and should be reviewed like other executable dependency
-updates.
+when browser automation must be reproducible. Rerunning setup resolves and
+verifies current upstream releases and carries forward an installed Firefox
+payload. Run the engine doctor to check a specific context.

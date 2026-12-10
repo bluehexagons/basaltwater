@@ -81,6 +81,32 @@ class TestVendorInstaller(unittest.TestCase):
         self.assertEqual(record["observed_sha256"], hashlib.sha256(self.payload).hexdigest())
         self.assertEqual(json.loads(Path(state_path).read_text()), record)
 
+    def test_nvm_installs_the_resolved_stable_tag_with_official_sources(self):
+        source = installer.POLICIES["nvm"][0]
+        effective = "https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.1/install.sh"
+        attempts = []
+
+        def execute(command, **kwargs):
+            if "curl" not in command:
+                environment = kwargs["env"]
+                self.assertEqual(environment["NVM_INSTALL_VERSION"], "v0.42.1")
+                self.assertNotIn("NVM_SOURCE", environment)
+                self.assertNotIn("NODE_VERSION", environment)
+                return subprocess.CompletedProcess(command, 0)
+            attempts.append(command[-1])
+            output = Path(command[command.index("--output") + 1])
+            output.write_bytes(json.dumps({"tag_name": "v0.42.1", "draft": False, "prerelease": False}).encode()
+                               if command[-1] == source else self.payload)
+            return subprocess.CompletedProcess(command, 0, command[-1], "")
+
+        with patch.object(installer, "run", side_effect=execute):
+            self.assertEqual(installer.install("nvm", accept_vendor_channel=True,
+                                              environment={"NVM_SOURCE": "invalid", "NODE_VERSION": "node"}), 0)
+        self.assertEqual(attempts, [source, effective])
+        record = json.loads((self.state / "nvm.json").read_text())
+        self.assertEqual(record["source"], source)
+        self.assertEqual(record["effective_url"], effective)
+
     def test_codex_http_failure_uses_official_fallback_and_records_its_payload(self):
         fallback = "https://raw.githubusercontent.com/openai/codex/main/scripts/install/install.sh"
         attempts = []

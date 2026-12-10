@@ -136,30 +136,28 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
             self.assertIn('--config "$config_path"', (root / "mcp").read_text())
             self.assertEqual(json.loads((root / "mcp-firefox-config.json").read_text()), {"browser": {"browserName": "firefox"}})
 
-    def test_existing_install_reconciles_launchers_without_full_reinstall(self) -> None:
+    def test_existing_install_refreshes_both_runtimes_and_reconciles_launchers(self) -> None:
         config = _config("codex", browser_automation=None)
         with (
             patch.object(browser_automation_steps, "is_dry_run", return_value=False),
             patch.object(browser_automation_steps.os.path, "isfile", return_value=True),
             patch.object(browser_automation_steps, "install_service_node", return_value=True) as node,
-            patch.object(browser_automation_steps, "_verify_runtime_package"),
             patch.object(browser_automation_steps, "_write_launchers") as write_launchers,
             patch.object(browser_automation_steps, "_install_runtime_package") as runtime,
-            patch.object(browser_automation_steps, "_install_browser") as browser,
         ):
             browser_automation_steps.reconcile_existing_browser_automation(config)
 
         node.assert_called_once_with()
         write_launchers.assert_called_once_with()
-        runtime.assert_not_called()
-        browser.assert_not_called()
+        self.assertEqual(runtime.call_args_list, [
+            unittest.mock.call(config), unittest.mock.call(config, stable=True),
+        ])
 
     def test_service_node_upgrade_failure_keeps_existing_launchers(self) -> None:
         config = _config("codex", browser_automation=None)
         with (
             patch.object(browser_automation_steps, "is_dry_run", return_value=False),
             patch.object(browser_automation_steps.os.path, "isfile", return_value=True),
-            patch.object(browser_automation_steps, "_verify_runtime_package"),
             patch.object(browser_automation_steps, "install_service_node", side_effect=RuntimeError("Node verification failed")),
             patch.object(browser_automation_steps, "_write_launchers") as write_launchers,
         ):
@@ -180,44 +178,28 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
         write_launchers.assert_not_called()
 
     def test_runtime_verification_covers_mcp_and_executed_dependencies(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            package_path = root / "package.json"
-            lock_path = root / "package-lock.json"
-            package_path.write_text(
-                json.dumps({"version": browser_automation_steps.PLAYWRIGHT_MCP_VERSION}),
-                encoding="utf-8",
-            )
-            lock_value = {
-                "packages": {
-                    "node_modules/@playwright/mcp": {
-                        "version": browser_automation_steps.PLAYWRIGHT_MCP_VERSION,
-                        "integrity": browser_automation_steps.PLAYWRIGHT_MCP_INTEGRITY,
-                    },
-                    "node_modules/playwright": {
-                        "version": browser_automation_steps.PLAYWRIGHT_MCP_PLAYWRIGHT_VERSION,
-                        "integrity": browser_automation_steps.PLAYWRIGHT_MCP_PLAYWRIGHT_INTEGRITY,
-                    },
-                    "node_modules/playwright-core": {
-                        "version": browser_automation_steps.PLAYWRIGHT_MCP_PLAYWRIGHT_VERSION,
-                        "integrity": browser_automation_steps.PLAYWRIGHT_MCP_CORE_INTEGRITY,
-                    },
-                }
-            }
-            lock_path.write_text(json.dumps(lock_value), encoding="utf-8")
-
-            browser_automation_steps._verify_runtime_package(
-                str(package_path),
-                str(lock_path),
-            )
-            lock_value["packages"]["node_modules/playwright-core"]["integrity"] = "wrong"
-            lock_path.write_text(json.dumps(lock_value), encoding="utf-8")
-
+        b = browser_automation_steps
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            versions = {"@playwright/mcp": "0.1.2", "playwright": "1.2.3-alpha", "playwright-core": "1.2.3-alpha"}
+            integrity = "sha512-" + "A" * 86 + "=="
+            expected = {name: (version, integrity) for name, version in versions.items()}
+            inventory = {}
+            for name, version in versions.items():
+                module = root / "node_modules" / name
+                module.mkdir(parents=True)
+                data = {"name": name, "version": version}
+                if name == "@playwright/mcp":
+                    data["dependencies"] = {key: versions[key] for key in ("playwright", "playwright-core")}
+                (module / "package.json").write_text(json.dumps(data))
+                inventory[f"node_modules/{name}"] = {"version": version, "integrity": integrity}
+            lock = root / "package-lock.json"
+            lock.write_text(json.dumps({"packages": inventory}))
+            self.assertEqual(b.verify_playwright_release(root, stable=False, expected=expected), "1.2.3-alpha")
+            inventory["node_modules/playwright-core"]["integrity"] = "sha512-" + "B" * 86 + "=="
+            lock.write_text(json.dumps({"packages": inventory}))
             with self.assertRaisesRegex(RuntimeError, "playwright-core"):
-                browser_automation_steps._verify_runtime_package(
-                    str(package_path),
-                    str(lock_path),
-                )
+                b.verify_playwright_release(root, stable=False, expected=expected)
 
     def test_runtime_rejects_unsupported_node_before_installing_or_reusing_packages(self) -> None:
         for issue in ("unsupported Node", "untrusted path", "invalid version"):
@@ -225,40 +207,53 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
                     patch.object(browser_automation_steps, "PLAYWRIGHT_ROOT", directory), \
                     patch.object(browser_automation_steps, "verify_service_node", side_effect=RuntimeError(issue)), \
                     patch.object(browser_automation_steps, "run") as run, \
-                    patch.object(browser_automation_steps, "_verify_runtime_package") as verify:
+                    patch.object(browser_automation_steps, "_resolve_playwright_release") as resolve:
                 with self.assertRaisesRegex(RuntimeError, issue):
-                    browser_automation_steps._install_runtime_package()
-                verify.assert_not_called()
-                self.assertFalse(any("npm install" in call.args[0] for call in run.call_args_list))
+                    browser_automation_steps._install_runtime_package(_config("codex"))
+                resolve.assert_not_called()
+                run.assert_not_called()
 
-    def test_stable_integrity_inventory_rejects_mcp_alpha_substitution(self) -> None:
+    def test_stable_channel_cannot_select_a_prerelease(self) -> None:
+        b = browser_automation_steps
+        with patch.object(b, "_npm_metadata", return_value={
+            "name": "@playwright/test", "version": "1.2.3-alpha",
+            "dependencies": {"playwright": "1.2.3-alpha"},
+        }) as metadata:
+            with self.assertRaisesRegex(RuntimeError, "exact runtime dependencies"):
+                b._resolve_playwright_release(stable=True)
+        metadata.assert_called_once_with("@playwright/test", "latest")
+
+    def test_failed_candidate_smoke_keeps_current_release_until_retry_succeeds(self) -> None:
         b = browser_automation_steps
         with tempfile.TemporaryDirectory() as directory:
-            package = Path(directory) / 'package.json'
-            lock = Path(directory) / 'package-lock.json'
-            package.write_text(json.dumps({'version': b.PLAYWRIGHT_VERSION}))
-            inventory = {'packages': {
-                'node_modules/@playwright/test': {'version': b.PLAYWRIGHT_VERSION, 'integrity': b.PLAYWRIGHT_TEST_INTEGRITY},
-                'node_modules/playwright': {'version': b.PLAYWRIGHT_VERSION, 'integrity': b.PLAYWRIGHT_INTEGRITY},
-                'node_modules/playwright-core': {'version': b.PLAYWRIGHT_VERSION, 'integrity': b.PLAYWRIGHT_CORE_INTEGRITY},
-            }}
-            lock.write_text(json.dumps(inventory))
-            b._verify_runtime_package(str(package), str(lock), stable=True)
-            inventory['packages']['node_modules/playwright'].update(
-                version=b.PLAYWRIGHT_MCP_PLAYWRIGHT_VERSION, integrity=b.PLAYWRIGHT_MCP_PLAYWRIGHT_INTEGRITY)
-            lock.write_text(json.dumps(inventory))
-            with self.assertRaisesRegex(RuntimeError, 'node_modules/playwright'):
-                b._verify_runtime_package(str(package), str(lock), stable=True)
-
-    def test_verified_runtime_can_be_reused_with_supported_node(self) -> None:
-        with tempfile.TemporaryDirectory() as directory, \
-                patch.object(browser_automation_steps, "PLAYWRIGHT_ROOT", directory), \
-                patch.object(browser_automation_steps, "verify_service_node"), \
-                patch.object(browser_automation_steps, "run") as run, \
-                patch.object(browser_automation_steps, "_verify_runtime_package") as verify:
-            self.assertFalse(browser_automation_steps._install_runtime_package())
-        verify.assert_called_once()
-        self.assertFalse(any("npm install" in call.args[0] for call in run.call_args_list))
+            root = Path(directory)
+            (root / "releases/0.1.1").mkdir(parents=True)
+            (root / "current").symlink_to("releases/0.1.1")
+            with (
+                patch.object(b, "PLAYWRIGHT_ROOT", directory),
+                patch.object(b, "verify_service_node"),
+                patch.object(b, "_root_owned_path"),
+                patch.object(b, "run") as run,
+                patch.object(b, "_resolve_playwright_release", return_value={"@playwright/mcp": ("0.1.2", "integrity")}),
+                patch.object(b, "verify_playwright_release", return_value="1.2.3"),
+                patch.object(b, "_existing_firefox_payload", return_value=True),
+                patch.object(b, "_install_browser") as browser,
+                patch.object(b, "_run_smoke_test", side_effect=[None, RuntimeError("smoke failed"), None, None]) as smoke,
+            ):
+                config = _config("codex")
+                with self.assertRaisesRegex(RuntimeError, "smoke failed"):
+                    b._install_runtime_package(config)
+                self.assertEqual((root / "current").readlink(), Path("releases/0.1.1"))
+                self.assertFalse((root / "releases/0.1.2").exists())
+                b._install_runtime_package(config)
+                self.assertEqual((root / "current").readlink(), Path("releases/0.1.2"))
+                self.assertEqual([call.kwargs.get("engine", "chromium") for call in browser.call_args_list],
+                                 ["chromium", "firefox", "chromium", "firefox"])
+                run.reset_mock()
+                smoke.reset_mock()
+                b._install_runtime_package(config)
+                self.assertFalse(any("install" in call.args[0][2:] for call in run.call_args_list))
+                smoke.assert_not_called()
 
     def test_install_registers_only_selected_compatible_agents(self) -> None:
         config = _config("codex")
@@ -287,9 +282,9 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
             browser_automation_steps.install_browser_automation(config)
 
         node.assert_called_once_with()
-        self.assertEqual(runtime.call_args_list, [unittest.mock.call(refresh=False), unittest.mock.call(refresh=False, stable=True)])
+        self.assertEqual(runtime.call_args_list, [unittest.mock.call(config), unittest.mock.call(config, stable=True)])
         launchers.assert_called_once_with()
-        self.assertEqual(browser.call_args_list, [unittest.mock.call(config), unittest.mock.call(config, stable=True)])
+        browser.assert_not_called()
         skills.assert_called_once_with(config)
         codex.assert_called_once_with(config)
         opencode.assert_not_called()
@@ -307,7 +302,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
                 return_value=completed,
             ) as run_as_user,
         ):
-            changed = browser_automation_steps._install_browser(config)
+            changed = browser_automation_steps._install_browser(config, root=Path("/fixture"), version="1.2.3")
 
         self.assertFalse(changed)
         run_as_user.assert_called_once()
@@ -329,7 +324,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
                 side_effect=[missing_executable, installed],
             ) as run_as_user,
         ):
-            changed = browser_automation_steps._install_browser(config)
+            changed = browser_automation_steps._install_browser(config, root=Path("/fixture"), version="1.2.3")
 
         self.assertTrue(changed)
         self.assertEqual(run_as_user.call_count, 2)
@@ -530,7 +525,8 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
 
         self.assertIn("--headless", content)
         self.assertIn("--isolated", content)
-        self.assertIn("chromium.executablePath()", content)
+        self.assertIn("engine.executablePath()", content)
+        self.assertIn('"$release/node_modules/playwright" "$engine"', content)
         self.assertIn(
             'if [ ! -f "$browser_path" ] || [ ! -x "$browser_path" ]; then',
             content,

@@ -18,7 +18,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from common.browser_automation_steps import PLAYWRIGHT_VERSION
+from common.browser_automation_steps import STABLE_PLAYWRIGHT_VERSION, verify_playwright_release
 from lib.agent_browser import _environment, _runtime, browser_node
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.guacamole_config import RELEASE
@@ -132,8 +132,10 @@ def main(argv: list[str] | None = None) -> int:
     stage = "validate"
     try:
         runtime = _runtime(args.context, args.project)
-        if not runtime or runtime["version"] != PLAYWRIGHT_VERSION:
-            raise ValueError(f"Install the repository-pinned Playwright {PLAYWRIGHT_VERSION} explicitly; no packages are installed by this command")
+        if not runtime or not STABLE_PLAYWRIGHT_VERSION.fullmatch(runtime["version"]):
+            raise ValueError("Install a stable Playwright test runner explicitly; this command uses your installed release")
+        if args.context == "managed":
+            verify_playwright_release(Path(runtime["root"]), stable=True)
         package = read_json_file(str(Path(runtime["module"]) / "package.json"), max_bytes=64 * 1024)
         if package.get("name") not in {"playwright", "@playwright/test"}:
             raise ValueError("The selected package must include the Playwright test runner")

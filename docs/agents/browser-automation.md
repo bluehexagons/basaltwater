@@ -2,7 +2,7 @@
 
 Basaltwater can provision a browser that Codex and OpenCode use directly from
 their agent sessions. This is separate from the workstation browser selected
-with `--browser`: agent automation uses a pinned Playwright MCP package and its
+with `--browser`: agent automation uses an upstream stable Playwright MCP release and its
 matching Chromium build, while `--browser` installs an interactive desktop or
 terminal browser with a separate profile and interaction workflow.
 

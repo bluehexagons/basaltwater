@@ -14,12 +14,14 @@ and update options.
 | OpenCode | `https://opencode.ai/install` | Vendor rolling |
 | Google Antigravity CLI | `https://antigravity.google/cli/install.sh` (Linux), `https://antigravity.google/cli/install.ps1` (Windows) | Vendor rolling |
 | uv | `https://astral.sh/uv/install.sh` | Vendor rolling |
-| nvm / Node.js | `https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh` | Tagged nvm installer; vendor rolling Node LTS |
+| nvm / Node.js | `https://api.github.com/repos/nvm-sh/nvm/releases/latest` | Vendor stable NVM release; vendor rolling Node LTS |
 
 The policy applies to Debian and CachyOS agent setup, Python/Node setup, and
 explicit agent updates. The shared installer entry point requires
 `--accept-vendor-channel`; selecting these setup steps supplies that acceptance.
 Claude and OpenCode updates use their native vendor update commands.
+For a new NVM installation, Basaltwater resolves the latest stable tag and
+downloads that tag's installer. Provenance records the actual installer URL.
 
 If the Codex first-stage URL returns an HTTP error, Basaltwater retries once
 using the standalone installer in OpenAI's repository at

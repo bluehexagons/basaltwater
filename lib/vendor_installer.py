@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import pwd
+import re
 import shlex
 import signal
 import stat
@@ -33,10 +35,12 @@ POLICIES = {
     "opencode": ("https://opencode.ai/install", "bash", "vendor-rolling"),
     "antigravity": ("https://antigravity.google/cli/install.sh", "bash", "vendor-rolling"),
     "uv": ("https://astral.sh/uv/install.sh", "sh", "vendor-rolling"),
-    "nvm": ("https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh", "bash", "vendor-tagged-installer-rolling-node-lts"),
+    "nvm": ("https://api.github.com/repos/nvm-sh/nvm/releases/latest", "bash", "vendor-stable-rolling-node-lts"),
 }
 MAX_INSTALLER_BYTES = 4 * 1024 * 1024
 _CODEX_INSTALLER_FALLBACK_URL = "https://raw.githubusercontent.com/openai/codex/main/scripts/install/install.sh"
+_NVM_INSTALLER_ROOT = "https://raw.githubusercontent.com/nvm-sh/nvm"
+_NVM_TAG = re.compile(r"v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}")
 
 
 def _policy(tool: str) -> tuple[str, str, str]:
@@ -98,7 +102,7 @@ def download_installer(tool: str, directory: str) -> tuple[str, str, dict]:
     os.close(fd)
     try:
         curl = [
-            "curl", "--fail", "--silent", "--show-error", "--location",
+            "curl", "-q", "--fail", "--silent", "--show-error", "--location",
             "--proto", "=https", "--proto-redir", "=https",
             "--connect-timeout", "15", "--max-time", "120", "--max-filesize", str(MAX_INSTALLER_BYTES),
             "--output", path, "--write-out", "%{url_effective}", source,
@@ -119,6 +123,20 @@ def download_installer(tool: str, directory: str) -> tuple[str, str, dict]:
                 capture_output=True,
                 timeout=130,
             )
+        if tool == "nvm":
+            release = json.loads(Path(path).read_bytes())
+            tag = release.get("tag_name") if isinstance(release, dict) else None
+            if (not isinstance(tag, str) or not _NVM_TAG.fullmatch(tag)
+                    or release.get("draft") is not False or release.get("prerelease") is not False):
+                raise ValueError("NVM did not publish a valid stable release")
+            curl[-1] = f"{_NVM_INSTALLER_ROOT}/{tag}/install.sh"
+            downloaded = run(
+                ["/usr/bin/prlimit", f"--fsize={MAX_INSTALLER_BYTES}", "--", *curl],
+                capture_output=True,
+                timeout=130,
+            )
+            if downloaded.stdout.strip() != curl[-1]:
+                raise ValueError("NVM installer did not come from the selected official tag")
         state_path, record = record_installer(tool, path, effective_url=downloaded.stdout.strip())
         return path, state_path, record
     except BaseException:
@@ -141,6 +159,10 @@ def install(
         path, state_path, record = download_installer(tool, directory)
         environment = dict(os.environ if environment is None else environment)
         environment["CODEX_NON_INTERACTIVE"] = "1"
+        if tool == "nvm":
+            for override in ("NVM_SOURCE", "NVM_INSTALL_GITHUB_REPO", "NODE_VERSION"):
+                environment.pop(override, None)
+            environment["NVM_INSTALL_VERSION"] = record["effective_url"].split("/")[-2]
         if non_interactive:
             environment.update({
                 "CI": "1",
