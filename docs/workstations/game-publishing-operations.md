@@ -200,6 +200,13 @@ that issue. Choose **Import a specific tag** for any published tag, including
 an older release or a different track. You can override the filename for that
 tag or supply it when the destination has no saved filename.
 
+In **Browse GitHub releases**, **Reuse this selection for future releases**
+saves the selected filename or depot mapping while queuing that release's exact
+archive identities. Choose version patterns when the filenames contain the release
+version, and verify the suggested patterns in the archive list. If the saved
+settings change, review builds again under the new destination revision and
+resume any preparation schedule.
+
 The worker checks GitHub's asset size and SHA-256 before extracting the archive.
 The resolved tag becomes the build version and the asset identity is retained
 in history. Import supports single-volume ZIPs with stored or deflated files and
@@ -588,9 +595,11 @@ that contains the AppID and has General API permissions. Save it under
 **Accounts → Steamworks API**. The key stays in a private VM file. SteamCMD uses
 its own sign-in for uploads. See the [Steamworks publisher key setup](https://partner.steamgames.com/doc/webapi_overview/auth).
 
-**Load Steam beta branches** under an uploaded run lists the beta branch names
-and live BuildIDs from Steamworks. The picker labels branches Steam reports as
-password-protected. Check access in Steamworks before approving a test release.
+The upload receipt shows beta branch names and their last observed BuildIDs if
+the panel checked the app's branches recently. Use **Load Steam beta branches**
+for the first lookup or **Refresh Steam beta branches** to check again. The picker
+labels branches Steam reports as password-protected. Check access in Steamworks
+before approving a test release.
 **Review beta promotion** rechecks app build history and the selected branch,
 records the previous BuildID, and creates a review that expires after five minutes.
 **Promote to Steam beta** rechecks those observations, then validates current

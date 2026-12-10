@@ -380,7 +380,9 @@ versioned ZIPs on the share for later approval and retries. See the
    and select **Find release archives** to pick the filename from a published release.
    For A Simple Snake Game, use the `web` channel, the GitHub repository
    `bluehexagons/snake2d`, and the `snake-web.zip` release archive. You can
-   enter the planned filename if the first release is still being built.
+   enter the planned filename if the first release is still being built. For
+   versioned archives like `game-v1.2.3-linux.zip`, choose the suggested
+   `game-{tag}-linux.zip` pattern if future releases use the same naming scheme.
 2. Create the tag or start the release workflow in GitHub as usual. **More
    publishing tools → Build jobs**
    shows recent runs and links to their GitHub logs. To follow a specific
@@ -390,10 +392,12 @@ versioned ZIPs on the share for later approval and retries. See the
    attached the ZIP or tarball to the published release. Use
    **Import latest GitHub release** for the stable track, or enable **Track
    prereleases** to follow that track. **Browse GitHub releases** lists recent
-   stable releases and prereleases with their downloadable archives, including
-   the filename that matches the destination. For a multi-depot Steam app,
-   choose the archive for each depot from one release, or save a filename
-   for each depot to prepare from a tag or on a schedule. Single-archive
+   stable releases and prereleases with their downloadable archives, starting
+   with your configured track. Expand **Reuse this selection for future releases**
+   if you want to save the selected filenames or version patterns while preparing
+   the exact archives you chose. For a multi-depot Steam app, choose one archive
+   per depot from the same release. With filenames saved, later imports and
+   schedules can select all the depot archives together. Single-archive
    destinations can also use **Destination tools and settings → Import a specific
    tag** for older releases.
 3. Review the version and archive under **Prepared builds**, then approve the
@@ -447,11 +451,12 @@ channel receipts, and Steam upload and branch BuildIDs for a tag.
    upload needs reconciliation, inspect the storefront before recording the
    outcome or approving another upload.
 4. For Steam, save a publisher API key under **Accounts → Steamworks API**.
-   Open the upload in **Publish history**, expand **Prepare a Steam beta
-   promotion**, and select **Load Steam beta branches**. Choose a branch to
-   review its current and proposed BuildIDs under **Steam releases**, then
-   approve the exact change. If the review expires, select **Check branch again**
-   on its release card and review the refreshed BuildIDs. If a promotion needs
+   The upload receipt in **Publish history** shows the beta branch picker if the
+   panel checked the app's branches recently. Otherwise, select **Load Steam beta
+   branches**. Choose a branch and select **Review beta promotion** to check the
+   live and proposed BuildIDs, then approve the exact change under **Steam releases**.
+   If the review expires or the branch changes before promotion, select **Check
+   branch again** on the release card and review the refreshed BuildIDs. If a promotion needs
    reconciliation, select **Check live BuildID on Steam** in its release. For
    default branch releases and rollbacks, use **Steamworks Builds & Betas** and
    record the live BuildID in the panel.

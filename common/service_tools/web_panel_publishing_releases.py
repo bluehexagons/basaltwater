@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import http.client
 import subprocess
 from urllib.parse import quote
 
-from common.service_tools.web_panel_publishing import _STYLE, _escape, _fact, _hidden, _publishing_form, _select, _time
+from common.service_tools.web_panel_publishing import _STYLE, _disclose, _escape, _fact, _hidden, _publishing_form, _select, _time
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import project_revision, steam_depots
-from lib.publishing_github import expand_asset_pattern, release_archive_choices
+from lib.publishing_github import expand_asset_pattern, release_archive_choices, suggest_asset_pattern
 from lib.publishing_itch import list_channels
 from lib.publishing_store import identifier, now
 
@@ -40,21 +41,23 @@ def render_releases(state, page_style: str, project_id: str) -> str:
     try:
         releases = release_archive_choices(publishing.home, repository, private=project.get("github_private", False),
                                            preferred=project.get("github_asset", ""), depot_patterns=tuple(mappings.values()))
-    except (OSError, RuntimeError, ValueError):
+    except (OSError, RuntimeError, ValueError, http.client.HTTPException):
         content += ('<p class="status failed" role="alert">Could not list GitHub releases. Check the repository URL, '
                     'the VM’s connection, and saved GitHub access for private repositories.</p>' + refresh)
     else:
         releases = [release for release in releases if len(release["archives"]) >= len(depots)]
+        releases.sort(key=lambda release: release["prerelease"] != bool(project.get("github_prerelease")))
         if not releases:
             message = ('No recent release has enough eligible archives for these depots.' if depots else
                        'No recent published releases contain a supported ZIP or tar.gz with a SHA-256 digest.')
-            content += '<p>' + message + '</p>' + refresh
+            content += '<p>' + message + '</p>'
         for release in releases:
             tag = release["tag"]
             url = "https://github.com/" + repository + "/releases/tag/" + quote(tag, safe="")
             track = 'Prerelease' if release["prerelease"] else 'Stable release'
             options = [("", "Choose an archive")]
             archive_ids = {}
+            versioned = False
             for archive in release["archives"]:
                 source = archive["source"]
                 name = source["asset"]
@@ -62,6 +65,9 @@ def render_releases(state, page_style: str, project_id: str) -> str:
                 label = name + ' · ' + (f'{size / (1024 * 1024):,.1f} MiB' if size >= 1024 * 1024 else f'{size:,} bytes')
                 if archive["preferred"]:
                     label += ' · Matches destination'
+                if pattern := suggest_asset_pattern(name, tag):
+                    label += ' · Pattern ' + pattern
+                    versioned = True
                 archive_ids[name] = archive["pin"] + "|" + name
                 options.append((archive_ids[name], label))
             fields = _hidden("project", project_id) + _hidden("tag", tag) + _hidden("revision", revision)
@@ -75,6 +81,14 @@ def render_releases(state, page_style: str, project_id: str) -> str:
                 if not pattern and len(archive_ids) == 1 and not release["more_archives"]:
                     selected = next(iter(archive_ids.values()))
                 fields += _select("archive", "Archive for " + tag, options, selected=selected)
+            remember_options = [("exact", "Remember the exact filename" + ("s" if depots else ""))]
+            if versioned:
+                remember_options.append(("versioned", "Remember version patterns where available"))
+            fields += _disclose(
+                "Reuse this selection for future releases",
+                _select("remember", "Future releases", remember_options, optional=True, empty_label="Use this selection once")
+                + '<p class="publishing-muted">Saving a new filename or pattern requires fresh reviews for this destination. '
+                  'Resume any preparation schedule to use the new settings.</p>')
             content += ('<section class="publishing-card"><h2><a href="' + _escape(url) + '">' +
                         _escape(tag) + '</a></h2><p>' + track + '</p>' +
                         form("prepare-depots" if depots else "prepare", fields,
@@ -83,6 +97,7 @@ def render_releases(state, page_style: str, project_id: str) -> str:
             if release["more_archives"] and not depots:
                 content += '<p>Use the specific-tag form in Projects to enter an archive further down the list.</p>'
             content += '</section>'
+        content += refresh
     return render_document(title="Browse GitHub releases", style=page_style + _STYLE,
                            navigation=state.navigation("publishing"),
                            header='<header class="dashboard-header"><h1>Browse GitHub releases</h1>'

@@ -83,6 +83,28 @@ def expand_asset_pattern(pattern: str, tag: str) -> str:
     return pattern.replace("{tag}", tag).replace("{version}", tag.removeprefix("v"))
 
 
+def suggest_asset_pattern(name: str, tag: str) -> str:
+    """Suggest a placeholder for one unambiguous version in an archive name."""
+    if not re.fullmatch(r"v?[0-9]+(?:\.[0-9]+)*(?:[-+][A-Za-z0-9][A-Za-z0-9.+-]*)?", tag):
+        return ""
+    version = tag.removeprefix("v")
+    if version == tag and not re.match(r"[0-9]+\.[0-9]", version):
+        return ""
+    stem = name[:-7] if name.lower().endswith(".tar.gz") else name[:-4]
+    tag_match = re.escape(tag)
+    candidates = tag_match if version == tag or "." not in version else tag_match + "|" + re.escape(version)
+    matches = list(re.finditer(r"(?<![A-Za-z0-9])(?<![0-9]\.)(?:" + candidates + r")(?![A-Za-z0-9]|\.[0-9])", stem))
+    if len(matches) != 1:
+        return ""
+    match, = matches
+    placeholder = "{tag}" if match[0] == tag else "{version}"
+    pattern = name[:match.start()] + placeholder + name[match.end():]
+    try:
+        return release_asset_pattern(pattern) if expand_asset_pattern(pattern, tag) == name else ""
+    except ValueError:
+        return ""
+
+
 def _github_token(home: Path) -> str:
     from lib.publishing_auth import environment
 

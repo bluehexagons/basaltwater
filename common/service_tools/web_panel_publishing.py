@@ -10,7 +10,7 @@ import time
 from urllib.parse import quote, urlencode
 
 from common.service_tools.web_panel_templates import render_document
-from lib.publishing import editor_link, steam_depots
+from lib.publishing import editor_link, project_revision, steam_depots
 from lib.publishing_build_reports import ACTIVE, STALE_AFTER
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import allow_retry_from_panel, failed_check, queue_check, queue_preview, status_build_id
@@ -24,6 +24,7 @@ from lib.publishing_store import digest
 _RECONCILE = {"unknown", "uploaded-unverified"}
 _IN_PROGRESS = {"queued", "running"}
 _PROVIDERS = {"butler": "itch.io", "steamcmd": "Steam"}
+_STEAM_BRANCH_CACHE_SECONDS = 86400
 ACCOUNT_STATUS_PATH = "/publishing/account-status"
 WORKFLOW_STATUS_PATH = "/publishing/workflow-status"
 BUILD_STATUS_PATH = "/publishing/build-status"
@@ -76,8 +77,9 @@ def _checkbox(name: str, label: str, *, required: bool = False, checked: bool = 
     return f'<label class="publishing-checkbox"><input type="checkbox" name="{name}" value="yes" {"required" if required else ""} {"checked" if checked else ""}><span>{_escape(label)}</span></label>'
 
 
-def _select(name: str, label: str, items: list[tuple[str, str]], *, optional: bool = False, selected: str = "") -> str:
-    options = '<option value="">None</option>' if optional else ""
+def _select(name: str, label: str, items: list[tuple[str, str]], *, optional: bool = False, selected: str = "",
+            empty_label: str = "None") -> str:
+    options = '<option value="">' + _escape(empty_label) + '</option>' if optional else ""
     options += "".join(f'<option value="{_escape(value)}"{" selected" if selected and value == selected else ""}>{_escape(text)}</option>'
                        for value, text in items)
     return f'<label>{_escape(label)}<select name="{name}" {"" if optional else "required"}>{options}</select></label>'
@@ -420,9 +422,9 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
     content += _account_cards(snapshot, sessions, form, tools, secure=secure, account_error=account_error)
     if "steamcmd" in tools and secure:
         content += _disclose("Steamworks API · " + ("Key saved" if steam_key else "Setup available"),
-                             '<p>A publisher API key lets this VM look up branches and promote approved beta builds. SteamCMD sign-in handles uploads.</p>'
+                             '<div id="steamworks-api"><p>A publisher API key lets this VM look up branches and promote approved beta builds. SteamCMD sign-in handles uploads.</p>'
                              '<p><a href="https://partner.steamgames.com/doc/webapi_overview/auth">Steamworks publisher key setup</a></p>' +
-                             form("steam-api", _input("key", "Steam publisher API key", kind="password"), "Save API key", fragment="accounts"),
+                             form("steam-api", _input("key", "Steam publisher API key", kind="password"), "Save API key", fragment="accounts") + '</div>',
                              opened=bool(account_error))
     accounts_section = content + '</section>'
     content = '<section id="projects" class="publishing-section"><h2>Projects and destinations</h2>'
@@ -526,16 +528,16 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
                                  fragment="build-preparations", style="primary")
             if project.get("extra_depots"):
                 if mappings:
-                    mapped_fields = _hidden("project", project["id"]) + _hidden("revision", project["revision"])
+                    mapped_fields = _hidden("project", project["id"]) + _hidden("revision", project.get("revision", ""))
                     actions = form("prepare", mapped_fields + _hidden("latest", "yes"),
-                                    "Prepare latest GitHub prerelease" if project.get("github_prerelease") else "Prepare latest GitHub release",
+                                    "Import latest GitHub prerelease" if project.get("github_prerelease") else "Import latest GitHub release",
                                     fragment="build-preparations", style="primary") + browse
                     manual_sources = _disclose("Prepare a specific tag", form("prepare", mapped_fields +
                                                _input("tag", "Release tag"), "Prepare mapped depots", fragment="build-preparations"))
                 else:
                     actions = browse
             else:
-                latest = form("prepare", _hidden("project", project["id"]) + _hidden("latest", "yes"),
+                latest = form("prepare", _hidden("project", project["id"]) + _hidden("revision", project.get("revision", "")) + _hidden("latest", "yes"),
                                 "Import latest GitHub prerelease" if project.get("github_prerelease") else "Import latest GitHub release",
                                 fragment="build-preparations", style="primary") if asset else ""
                 actions = latest + browse
@@ -622,18 +624,17 @@ def _render_schedules(jobs: list[dict], projects: dict, artifact_ids: set[str], 
     return content + '</section>'
 
 
-def _steam_beta_controls(run: dict, form, *, steam_key: bool) -> str:
+def _steam_beta_controls(run: dict, form, *, steam_key: bool, saved: dict | None) -> str:
     if not steam_key:
-        return '<p><a href="#accounts">Save a Steam publisher API key</a> to choose a beta branch here.</p>'
+        return '<p><a href="#steamworks-api">Save a Steam publisher API key</a> to choose a beta branch here.</p>'
     fields = _hidden("run", run["id"])
-    saved = run.get("steam_branches")
     if not saved:
-        return form("steam-branches", fields, "Load Steam beta branches", fragment="run-" + run["id"])
+        return form("steam-branches", fields, "Load Steam beta branches", fragment="run-" + run["id"], style="primary")
     branches = saved["branches"]
     options = [(name, name + (" · BuildID " + entry["build_id"] if entry["build_id"] != "0" else " · No live build")
                 + (" · Password required" if entry["password_required"] else ""))
                for name, entry in sorted(branches.items()) if not entry["default"]]
-    content = '<p class="publishing-muted">Branches checked ' + _time(saved["checked_at"]) + '.</p>'
+    content = '<p class="publishing-muted">Branches last checked ' + _time(saved["checked_at"]) + '.</p>'
     default_build = branches["public"]["build_id"]
     if default_build != "0":
         content += '<p>Default branch · BuildID <code>' + _escape(default_build) + '</code></p>'
@@ -884,6 +885,9 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                                         fragment="build-preparations")
                 else:
                     content += '<a href="#project-' + _escape(project["id"]) + '">Return to destination</a>'
+                if (secure and not request.get("restore_archive") and project.get("github_repository")
+                        and request["source"]["kind"] in {"github", "github-depots"}):
+                    content += form("browse-releases", _hidden("project", project["id"]), "Browse GitHub releases again")
             if request.get("artifact") in artifact_ids:
                 content += '<a href="#build-' + _escape(request["artifact"]) + '">Review prepared build</a>'
             content += '</li>'
@@ -934,7 +938,10 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         fragment = "build-" + artifact["id"]
         source = artifact.get("source") or {}
         content += _record_start(fragment, summary) + '<dl class="publishing-facts">'
-        content += _fact("Source", _source_fact(source)) + _fact("Files", str(artifact["file_count"])) + '</dl>'
+        content += _fact("Source", _source_fact(source)) + _fact("Files", str(artifact["file_count"]))
+        if source.get("kind") == "github-depots":
+            content += "".join(_fact("Depot " + depot, _escape(archive["asset"])) for depot, archive in source["depots"].items())
+        content += '</dl>'
         details = '<dl class="publishing-facts">'
         if source.get("kind") == "archive":
             details += _fact("ZIP SHA-256", '<code>' + _escape(source["sha256"]) + '</code>')
@@ -1024,6 +1031,24 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     active_ids = set(active)
     history = sorted(snapshot["runs"], key=lambda row: (row["id"] != run_id,
         0 if row["id"] in attention_ids else 1 if row["id"] in active_ids else 2, -row["created"]))
+    steam_reviews = {}
+    seen_betas = set()
+    branch_lists = {}
+    rendered_at = time.time()
+    for release in sorted(snapshot["releases"], key=lambda row: row["created"], reverse=True):
+        key = (release["run"], release["branch"])
+        if not release.get("observed_at") or key in seen_betas:
+            continue
+        seen_betas.add(key)
+        if (release["state"] in {"prepared-beta", "promotion-queued", "unknown"}
+                and release["project_revision"] == projects[release["project"]].get("revision")):
+            steam_reviews.setdefault(release["run"], release)
+    for run in history:
+        if saved := run.get("steam_branches"):
+            app = run["project_config"]["target"]
+            if (saved["checked_at"] >= rendered_at - _STEAM_BRANCH_CACHE_SECONDS
+                    and saved["checked_at"] > branch_lists.get(app, {}).get("checked_at", 0)):
+                branch_lists[app] = saved
     visible_runs = max(10, len(attention_ids | active_ids | ({run_id} if run_id else set())))
     for index, run in enumerate(history):
         if index == visible_runs:
@@ -1051,6 +1076,8 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                         + handoff + '</p>')
         if run["operation"] == "upload" and run.get("artifact") in artifact_ids:
             content += '<p><a href="#build-' + _escape(run["artifact"]) + '">Return to the prepared build</a></p>'
+        if run["operation"] == "promote-beta" and run.get("release"):
+            content += '<p><a href="#release-' + _escape(run["release"]) + '">View the Steam release</a></p>'
         assigned = run.get("itch_assigned_build_id") if not run.get("receipt") else ""
         build_label = "BuildID assigned by Butler" if assigned else "Provider BuildID"
         content += '<dl class="publishing-facts">' + _fact(build_label, '<code>' + _escape(assigned or run.get("receipt") or "Unavailable") + '</code>')
@@ -1097,11 +1124,25 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                 "Record reconciliation", fragment=fragment, style="primary") + '</div>'
         if (steam and secure and config["provider"] == "steamcmd" and run["operation"] == "upload"
                 and run["state"] in {"uploaded", "operator-confirmed"} and run.get("receipt")):
-            content += _disclose("Prepare a Steam beta promotion", _steam_beta_controls(run, form, steam_key=steam_key),
-                                 opened=bool(steam_key and run.get("steam_branches")))
-            content += _disclose("Manual Steamworks handoff", form("release", _hidden("run", run["id"]) +
-                                 _input("branch", "Branch in Steamworks", "default"), "Create Steamworks handoff",
-                                 fragment="releases"))
+            project = projects[run["project"]]
+            content += '<div class="publishing-block"><h4>Steam beta promotion</h4>'
+            if not project.get("revision") or project_revision(config, languages=project["languages"]) != project["revision"]:
+                content += '<p>The destination settings changed after upload. Use Steamworks to manage this BuildID.</p>'
+            else:
+                controls = _steam_beta_controls(run, form, steam_key=steam_key, saved=branch_lists.get(config["target"]))
+                review = steam_reviews.get(run["id"])
+                if review:
+                    labels = {"prepared-beta": "Open beta review", "promotion-queued": "View beta promotion status",
+                              "unknown": "Reconcile beta promotion"}
+                    content += ('<p><a href="#release-' + _escape(review["id"]) + '">' + labels[review["state"]]
+                                + ' · ' + _escape(review["branch"]) + '</a></p>'
+                                + _disclose("Check another beta branch", controls))
+                else:
+                    content += controls
+                content += _disclose("Manual Steamworks handoff", form("release", _hidden("run", run["id"]) +
+                                     _input("branch", "Branch in Steamworks", "default"), "Create Steamworks handoff",
+                                     fragment="releases"))
+            content += '</div>'
         content += '</div></details>'
     if len(history) > visible_runs:
         content += '</details>'
@@ -1109,7 +1150,6 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     releases = '<section id="releases" class="publishing-section"><h2>Steam releases</h2><p>Approve beta promotions here. Use Steamworks for default branch releases and rollbacks, then record the live BuildID here.</p>'
     if not snapshot["releases"]:
         releases += '<p class="empty">No Steam releases prepared. Start from a Steam upload in <a href="#history">Publish history</a>.</p>'
-    rendered_at = time.time()
     for release in snapshot["releases"]:
         fragment = "release-" + release["id"]
         status = release["state"]
@@ -1134,15 +1174,14 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
             if stale_beta:
                 releases += '<p><a href="#project-' + _escape(project["id"]) + '">Prepare a build with the current destination settings</a> to start a new review.</p>'
             elif steam and secure and not steam_key:
-                releases += '<p><a href="#accounts">Save a Steam publisher API key</a> to continue.</p>'
+                releases += '<p><a href="#steamworks-api">Save a Steam publisher API key</a> to continue.</p>'
             elif steam_key and expired_beta:
                 releases += '<p>Check the same beta branch again to review its current BuildID.</p>'
                 releases += form("beta-prepare", _hidden("run", release["run"]) + _hidden("branch", release["branch"]),
                                  "Check branch again", fragment="releases", style="primary")
             elif steam_key:
                 releases += '<div class="publishing-approval"><h3>Approve beta promotion</h3><p>The branch check is valid for five minutes after preparation.</p>'
-                if release["run"] in run_ids:
-                    releases += '<p><a href="#run-' + _escape(release["run"]) + '">Return to the upload</a> to prepare a fresh check.</p>'
+                releases += '<p><a href="' + _escape(_run_href(release["run"], run_ids)) + '">Return to the upload</a> to see its source and receipt.</p>'
                 releases += form("beta-promote", _hidden("release", release["id"]) +
                                  _checkbox("confirmation", f'Approve BuildID {release["build_id"]} for {release["branch"]}', required=True),
                                  "Promote to Steam beta", fragment=fragment, style="primary") + '</div>'
@@ -1151,6 +1190,11 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
             seen = ("Live BuildID " + _escape(build) if build and build != "0" else
                     "Steam reports no live build" if build == "0" else "Steam did not report an eligible beta branch")
             releases += '<p>' + seen + ' · checked ' + _time(check["at"]) + '.</p>'
+        if (status == "preflight-failed" and release.get("observed_at") and steam_key
+                and release["project_revision"] == project.get("revision")):
+            releases += '<p>Check the branch again to prepare a fresh approval for this BuildID.</p>'
+            releases += form("beta-prepare", _hidden("run", release["run"]) + _hidden("branch", release["branch"]),
+                             "Check branch again", fragment="releases", style="primary")
         if release["state"] in {"awaiting-steamworks", "unknown"}:
             if release["state"] == "unknown" and steam_key:
                 releases += form("steam-beta-check", _hidden("release", release["id"]), "Check live BuildID on Steam", fragment=fragment)
@@ -1267,8 +1311,8 @@ FIELDS = {
     "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "archive_root",
                 "github_repository", "github_workflow", "github_asset", "github_private", "github_prerelease", "github_storage", "github_unwrap",
                 "title", "gogs_repository", "extra_depots", "github_attest", "github_depot_assets", "create"},
-    "prepare": {"project", "tag", "asset", "latest", "archive", "revision"},
-    "prepare-depots": {"project", "tag", "revision"},
+    "prepare": {"project", "tag", "asset", "latest", "archive", "revision", "remember"},
+    "prepare-depots": {"project", "tag", "revision", "remember"},
     "prepare-retry": {"preparation"},
     "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"},
     "artifact-draft": {"artifact", "path"}, "artifact-restore": {"artifact"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
@@ -1349,14 +1393,15 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
                 raise ValueError("Choose a GitHub release archive")
         request = queue_preparation(manager, values["project"], tag=values.get("tag", ""), asset=asset,
                                     latest=values.get("latest") == "yes", archive_pin=pin,
-                                    expected_revision=values.get("revision", ""))
+                                    expected_revision=values.get("revision", ""), remember=values.get("remember", ""))
         manager.start_worker(queue="preparation")
         return {"fragment": "preparation-" + request["id"]}
     elif action == "prepare-depots":
         from lib.publishing_preparation import queue_preparation
 
         request = queue_preparation(manager, values["project"], tag=values["tag"], expected_revision=values["revision"],
-                                    depots={key.removeprefix("depot_"): value for key, value in values.items() if key.startswith("depot_")})
+                                    depots={key.removeprefix("depot_"): value for key, value in values.items() if key.startswith("depot_")},
+                                    remember=values.get("remember", ""))
         manager.start_worker(queue="preparation")
         return {"fragment": "preparation-" + request["id"]}
     elif action == "prepare-retry":

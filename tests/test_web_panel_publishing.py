@@ -115,8 +115,19 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertNotIn('value="primary"', picker)
         self.assertNotIn("a" * 32, page)
 
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", {**upload, "id": "next-upload", "state": "uploaded", "receipt": "457"})
+        with patch("lib.publishing_steam.request", side_effect=AssertionError("GET network")):
+            page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id="next-upload")
+        next_upload = page.partition('id="run-next-upload"')[2].partition('Manual Steamworks handoff')[0]
+        self.assertIn('name="run" value="next-upload"', next_upload)
+        self.assertIn('<option value="qa">qa · BuildID 200 · Password required</option>', next_upload)
+        self.assertNotIn('value="public"', next_upload)
+
         with patch("lib.publishing_steam.request", side_effect=[{"builds": [{"buildid": 456}]}, beta]):
             release_id = post("beta-prepare", run=upload["id"], branch="qa").removeprefix("/publishing#release-")
+        page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id=upload["id"])
+        self.assertIn(f'href="#release-{release_id}">Open beta review · qa', page)
         missing_approval = self.handler("/actions/publishing/beta-promote", {"csrf": self.state.csrf_token, "release": release_id})
         missing_approval.do_POST()
         self.assertEqual(missing_approval._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
@@ -177,6 +188,14 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual(len(snapshot["runs"]), 1)
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
         self.assertIn("Approve BuildID 456 for qa", page)
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "releases", {**updated, "state": "preflight-failed"})
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        release_card = page.partition(f'id="release-{updated["id"]}"')[2].partition('</details>')[0]
+        self.assertIn("Check branch again", release_card)
+        self.assertIn(f'name="run" value="{upload["id"]}"', release_card)
+        self.assertIn('name="branch" value="qa"', release_card)
+        self.assertNotIn("Promote to Steam beta", release_card)
 
     def test_build_status_is_proxy_only_and_renders_independent_observations(self):
         project = self.publisher.save_project("ci", "", "butler", "owner/game:web",
@@ -747,6 +766,13 @@ class PublishingPanelTests(unittest.TestCase):
         handler.send_header.assert_any_call("Location", "/publishing#preparation-" + request["id"])
         self.assertIn(f'id="preparation-{request["id"]}"', view.render_publishing(self.state, panel._PAGE_STYLE))
         self.assertEqual(status["runs"], [])
+        submit["remember"] = "exact"
+        with patch.object(self.state.publishing, "start_worker") as start:
+            handler = self.handler("/actions/publishing/prepare", submit)
+            handler.do_POST()
+            start.assert_not_called()
+        self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertEqual(self.publisher.status()["projects"][0]["github_asset"], "windows-{tag}.zip")
         self.publisher.save_project("steam", "", "steamcmd", "555", depot="556", username="publisher", github_repository="example/game")
         handler = self.handler("/actions/publishing/prepare", submit)
         handler.do_POST()
@@ -917,6 +943,50 @@ class PublishingPanelTests(unittest.TestCase):
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
         self.assertIn("example/game / Latest release / web.zip", page)
         self.assertEqual(self.publisher.status()["runs"], [])
+
+    def test_itch_release_picker_remembers_a_pattern_and_prepares_the_next_release(self):
+        project = self.publisher.save_project("web", "", "butler", "owner/game:web", github_repository="example/game")
+        first, second = archive_bytes("First build"), archive_bytes("Second build")
+        metadata = release(first, tag="v1.2.0", asset="game-1.2.0-web.zip")
+        fields = {"csrf": self.state.csrf_token, "project": project["id"]}
+        with patch("lib.publishing_github._metadata", return_value=[metadata]):
+            picker = self.handler("/actions/publishing/browse-releases", fields)
+            picker.do_POST()
+        page = picker._send.call_args.args[1]
+        self.assertIn("game-{version}-web.zip", page)
+        exact_choice = html.unescape(re.search(r'<option value="([a-f0-9]+\|[^"]+)"', page).group(1))
+        selection = {**fields, "tag": "v1.2.0", "archive": exact_choice, "remember": "versioned",
+                     "revision": project_revision(project)}
+
+        with patch.object(self.publisher, "start_worker"), \
+                patch("lib.publishing_github._metadata", return_value=metadata), \
+                patch("lib.publishing_preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(first)):
+            handler = self.handler("/actions/publishing/prepare", selection)
+            handler.do_POST()
+            handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+            work_preparations(self.publisher)
+        snapshot = self.publisher.status()
+        saved = next(item for item in snapshot["projects"] if item["id"] == "web")
+        self.assertEqual(saved["github_asset"], "game-{version}-web.zip")
+        first_build, = snapshot["artifacts"]
+        self.assertEqual(first_build["source"]["asset"], "game-1.2.0-web.zip")
+        self.assertEqual(first_build["project_revision"], saved["revision"])
+        self.assertEqual(snapshot["runs"], [])
+
+        metadata = release(second, tag="v1.3.0", asset="game-1.3.0-web.zip", asset_id=43)
+        with patch.object(self.publisher, "start_worker"), \
+                patch("lib.publishing_github._metadata", return_value=metadata), \
+                patch("lib.publishing_preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(second)):
+            handler = self.handler("/actions/publishing/prepare", {**fields, "latest": "yes", "revision": saved["revision"]})
+            handler.do_POST()
+            handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+            work_preparations(self.publisher)
+
+        builds = self.publisher.status()["artifacts"]
+        self.assertEqual([item["source"]["asset"] for item in builds], ["game-1.3.0-web.zip", "game-1.2.0-web.zip"])
+        self.assertEqual(self.publisher.status()["runs"], [])
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Approve v1.3.0 for owner/game:web", page)
 
     def test_publishing_only_panel_saves_github_schedule_and_archive_options(self):
         csrf = self.state.csrf_token

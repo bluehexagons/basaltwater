@@ -53,7 +53,7 @@ with TemporaryDirectory() as directory:
                  patch.object(importer, "list_channels", return_value=[
                      {"name": "web", "head": {"id": 21, "version": "1.0", "state": "completed"}},
                      {"name": "linux"}]), \
-                 patch.object(importer, "release_choices", return_value=("v1.2.3", ["snake-web.zip", "snake-linux.tar.gz"])):
+                 patch.object(importer, "release_choices", return_value=("v1.2.3", ["snake-v1.2.3-web.zip", "snake-linux.tar.gz"])):
                 content, _ = importer.import_action(state, posted) if posted else (None, "")
             print(importer.render_import(state, _PAGE_STYLE, content))
         elif mode.startswith("release-picker"):
@@ -543,7 +543,8 @@ test('Steam beta branch lookup returns to the upload and promotion requires appr
   const response = await page.request.get(origin + '/');
   const headers = {...response.headers(), 'content-type': 'text/html; charset=utf-8'};
   delete headers['content-length'];
-  await page.route(url, route => route.fulfill({headers, body: publishingFragment('steam-beta-start')}));
+  let mode = 'steam-beta-start';
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment(mode)}));
   await page.route(origin + '/actions/publishing/steam-branches', async route => {
     expect(new URLSearchParams(route.request().postData()).get('run')).toBe('steam-upload');
     await route.fulfill({headers, body: publishingFragment('steam-beta-branches')});
@@ -555,7 +556,6 @@ test('Steam beta branch lookup returns to the upload and promotion requires appr
   await page.goto(url + '#history');
   const run = page.locator('[data-publishing-card="run-steam-upload"]');
   await run.locator('summary').first().click();
-  await run.getByText('Prepare a Steam beta promotion', {exact: true}).click();
   await run.getByRole('button', {name: 'Load Steam beta branches'}).click();
   await expect(page).toHaveURL(origin + '/actions/publishing/steam-branches#run-steam-upload');
   const picker = run.getByRole('combobox', {name: 'Beta branch', exact: true});
@@ -563,13 +563,18 @@ test('Steam beta branch lookup returns to the upload and promotion requires appr
   await expect(picker.locator('option')).toHaveText(['Choose a branch', 'qa · BuildID 200 · Password required']);
   await picker.selectOption('qa');
   await run.getByRole('button', {name: 'Review beta promotion'}).click();
-  await page.locator('[data-publishing-card="release-steam-promotion"] > summary').click();
+  await expect(page).toHaveURL(origin + '/actions/publishing/beta-prepare#releases');
+  mode = 'steam-beta-review';
+  await page.goto(url + '#release-steam-promotion');
   const release = page.locator('[data-publishing-card="release-steam-promotion"]');
   const approval = release.getByRole('checkbox', {name: 'Approve BuildID 456 for qa'});
   await expect(approval).toBeVisible();
   await expect(approval).not.toBeChecked();
   expect(await release.locator('form').evaluate(form => form.checkValidity())).toBe(false);
   expect(await release.evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
+  await release.getByRole('link', {name: 'Return to the upload'}).click();
+  await run.getByRole('link', {name: 'Open beta review · qa'}).click();
+  await expect(approval).not.toBeChecked();
 });
 
 test('Steam beta review can refresh the same branch after expiry', async ({page}) => {
@@ -612,6 +617,7 @@ test('GitHub release picker recovers from a lookup error and submits the selecte
     expect(form.get('archive')).toMatch(/^[a-f0-9]{64}\|game-v2-rc1\.zip$/);
     expect(form.get('tag')).toBe('v2-rc1');
     expect(form.get('confirmation')).toBeNull();
+    expect(form.get('remember')).toBe('');
     return route.fulfill({contentType: 'text/plain', body: 'Fixture preparation queued'});
   });
   await page.goto(origin + '/publishing#project-web');
@@ -641,12 +647,15 @@ test('Steam depot picker submits the archives together without approving an uplo
     expect(form.get('depot_124')).toMatch(/^[a-f0-9]{64}\|game-v2-rc1\.zip$/);
     expect(form.get('depot_125')).toMatch(/^[a-f0-9]{64}\|game-linux\.tar\.gz$/);
     expect(form.get('confirmation')).toBeNull();
+    expect(form.get('remember')).toBe('versioned');
     return route.fulfill({contentType: 'text/plain', body: 'Fixture Steam preparation queued'});
   });
   await page.goto(origin + '/publishing#project-web');
   await page.getByRole('button', {name: 'Browse GitHub releases'}).click();
   await expect(page.getByRole('combobox', {name: 'Archive for depot 124'})).toHaveValue(/\|game-v2-rc1\.zip$/);
   await expect(page.getByRole('combobox', {name: 'Archive for depot 125'})).toHaveValue(/\|game-linux\.tar\.gz$/);
+  await page.getByText('Reuse this selection for future releases', {exact: true}).click();
+  await page.getByLabel('Future releases').selectOption('versioned');
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.getByRole('button', {name: 'Prepare all selected depots'}).click();
   await expect(page.getByText('Fixture Steam preparation queued')).toBeVisible();
@@ -676,19 +685,19 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await page.getByLabel('GitHub Actions workflow').fill('release.yml');
   await page.getByRole('button', {name: 'Find release archives'}).click();
   await expect(page.getByLabel('itch.io channel name', {exact: false})).toHaveValue('web');
-  await page.getByLabel('Archives in this release').selectOption('snake-web.zip');
+  await page.getByLabel('Archives in this release').selectOption('snake-{tag}-web.zip');
   await page.getByRole('button', {name: 'Review destination'}).click();
   await expect(page.getByRole('heading', {name: 'Review A Simple Snake Game'})).toBeVisible();
   await expect(page.getByText('owner/snake:web', {exact: true})).toBeVisible();
   await expect(page.getByText('snake-web', {exact: true})).toBeVisible();
-  await expect(page.getByText('snake-web.zip', {exact: true})).toBeVisible();
+  await expect(page.getByText('snake-{tag}-web.zip', {exact: true})).toBeVisible();
   await expect(page.getByText('release.yml', {exact: true})).toBeVisible();
   for (const colorScheme of ['light', 'dark']) {
     await page.emulateMedia({colorScheme});
     expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   }
   await page.getByRole('button', {name: 'Edit settings'}).click();
-  await expect(page.getByLabel('Release asset filename', {exact: false})).toHaveValue('snake-web.zip');
+  await expect(page.getByLabel('Release asset filename', {exact: false})).toHaveValue('snake-{tag}-web.zip');
   await advanced.click();
   await expect(page.getByLabel('GitHub Actions workflow')).toHaveValue('release.yml');
   await expect(page.getByLabel('Destination ID')).toHaveValue('');

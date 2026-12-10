@@ -2594,7 +2594,10 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if steam_lookup and not self.state.status.requests.acquire(blocking=False):
             self._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try this request again.\n", "text/plain")
             return
+        submitted_run = ""
         try:
+            if steam_lookup and "run" in values:
+                submitted_run = identifier(values["run"][0])
             result = publishing_action(self.state, action, {key: entries[0] for key, entries in values.items() if key != "csrf"})
         except (KeyError, OSError, RuntimeError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
             if action == "itch-key":
@@ -2604,9 +2607,13 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             elif action == "login-input":
                 feedback = {"account_error": "Could not submit the sign-in response. Check the active prompt and try again."}
             elif steam_lookup:
-                feedback = {"error": "Could not check Steamworks. Verify the publisher key has access to this AppID, check the destination and wait for any active Steam operation to finish. Steamworks Builds & Betas is available from Publish history."}
+                feedback = {"error": "Could not check Steamworks. Verify the publisher key has access to this AppID, check the destination and wait for any active Steam operation to finish. Steamworks Builds & Betas is available from Publish history.",
+                            "run_id": submitted_run}
             elif picked_release:
                 feedback = {"error": "Could not queue the selected GitHub archive. Check whether a preparation is already in progress or the destination changed, then browse releases again."}
+                if values.get("remember", [""])[0]:
+                    feedback["error"] = ("Could not save the archive selection and queue preparation. Check for an active preparation, "
+                                         "then browse releases again. Use a distinct filename per depot or prepare the selection once.")
             elif action == "prepare-retry":
                 feedback = {"error": "Could not retry the selected archive. Wait for any active preparation to finish. If the destination changed, browse its releases again."}
             elif isinstance(exc, BetaReviewExpired):

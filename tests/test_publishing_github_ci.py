@@ -18,7 +18,7 @@ import zipfile
 
 from lib.publishing import Publishing
 from lib.publishing_auth import PublishingAuth, credential_paths
-from lib.publishing_github import ReleaseImportError, extract_release_archive, release_archive_choices
+from lib.publishing_github import ReleaseImportError, extract_release_archive, release_archive_choices, suggest_asset_pattern
 from lib.publishing_itch import queue_preview
 from lib.publishing_preparation import queue_archive_restore, queue_preparation, retry_preparation, work_preparations
 from lib.publishing_provenance import release_provenance, verify_archive
@@ -103,6 +103,20 @@ class GitHubCITests(unittest.TestCase):
             work_preparations(self.publisher)
         artifact, = self.publisher.status()["artifacts"]
         self.assertEqual(artifact["source"], selected["source"])
+
+    def test_archive_pattern_suggestions_match_only_an_unambiguous_version(self):
+        for name, tag, expected in (
+            ("game-v1.2.3-rc.1-windows.zip", "v1.2.3-rc.1", "game-{tag}-windows.zip"),
+            ("game_1.2.3_linux.tar.gz", "v1.2.3", "game_{version}_linux.tar.gz"),
+            ("game-x64.zip", "v64", ""),
+            ("game-21.2.3.zip", "v2.3", ""),
+            ("game-1.2.3.zip", "v2.3", ""),
+            ("game-v1.2.30.zip", "v1.2.3", ""),
+            ("game-v1.2.3-v1.2.3.zip", "v1.2.3", ""),
+            ("game-nightly.zip", "nightly", ""),
+        ):
+            with self.subTest(name=name, tag=tag):
+                self.assertEqual(suggest_asset_pattern(name, tag), expected)
 
     def test_retrying_mapped_depots_rejects_a_replaced_archive_before_any_download(self):
         first, second = archive_bytes("Linux"), archive_bytes("Windows")
@@ -231,9 +245,24 @@ class GitHubCITests(unittest.TestCase):
         mapping = "124=linux-{tag}.zip\n125=win-{version}.zip"
         with self.assertRaisesRegex(ValueError, "each configured Steam depot"):
             self.publisher.save_project("multi", "", "steamcmd", "123", github_depot_assets=mapping.partition("\n")[0], **project_args)
-        self.publisher.save_project("multi", "", "steamcmd", "123", github_depot_assets=mapping, **project_args)
-        job = self.publisher.schedule("multi", 60)
         linux = release(payload, asset="linux-v1.2.3.zip")
+        both = {**linux, "assets": linux["assets"] + release(payload, asset="win-1.2.3.zip", asset_id=43)["assets"]}
+        with self.response([both], payload):
+            choice, = release_archive_choices(self.home, "example/game", private=False)
+        revision = self.publisher.status()["projects"][0]["revision"]
+        selected = {depot: item["pin"] + "|" + item["source"]["asset"]
+                    for depot, item in zip(("124", "125"), choice["archives"])}
+        request = queue_preparation(self.publisher, "multi", tag=choice["tag"], expected_revision=revision,
+                                    depots=selected, remember="versioned")
+        status = self.publisher.status()
+        self.assertEqual(status["projects"][0]["github_depot_assets"], {"124": "linux-{tag}.zip", "125": "win-{version}.zip"})
+        self.assertEqual(status["projects"][0]["revision"], request["project_revision"])
+        self.assertEqual(status["runs"], [])
+        with self.response(both, payload):
+            work_preparations(self.publisher)
+        self.assertEqual(self.publisher.status()["artifacts"][0]["source"]["depots"]["124"]["asset"], "linux-v1.2.3.zip")
+        self.publisher.remove_artifact(self.publisher.status()["artifacts"][0]["id"])
+        job = self.publisher.schedule("multi", 60)
         with self.response(linux, payload) as fetch:
             for _ in range(3):
                 self.poll(job)

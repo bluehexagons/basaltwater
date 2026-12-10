@@ -16,7 +16,7 @@ from lib.publishing_archive import clear_workspace, retained_archives, unpack_re
 from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, scan
 from lib.publishing_github import (
     ArchiveSelectionChanged, GitHubRetry, ReleaseImportError, ReleasePending, download_release, extract_release_archive,
-    redownload_release, release_asset_name, resolve_depot_archives, resolve_release,
+    redownload_release, release_asset_name, release_asset_pattern, resolve_depot_archives, resolve_release, suggest_asset_pattern,
 )
 from lib.publishing_itch import work_check, work_preview
 from lib.publishing_provenance import release_provenance, verify_archive
@@ -35,7 +35,7 @@ def _mapped_depot_source(project: dict, tag: str = "") -> dict:
 
 def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "", asset: str = "",
                       latest: bool = False, archive_pin: str = "", expected_revision: str = "",
-                      depots: dict[str, str] | None = None) -> dict:
+                      depots: dict[str, str] | None = None, remember: str = "") -> dict:
     with publishing.store.transaction() as db:
         project = publishing.store.get(db, "projects", project_id)
         revision = project_revision(project)
@@ -44,6 +44,8 @@ def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "",
             raise ValueError("Select a GitHub release archive again")
         if expected_revision and expected_revision != revision:
             raise ValueError("Destination changed; browse releases again")
+        if remember and (remember not in {"exact", "versioned"} or not (archive_pin or depots)):
+            raise ValueError("Select exact GitHub release archives to remember their filenames")
         source = {"kind": "directory"}
         if (depots is None and project.get("github_depot_assets") and (latest or tag)
                 and not (asset or archive_pin or latest and tag)):
@@ -86,7 +88,27 @@ def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "",
             source = {"kind": "archive"}
         elif not (project.get("build_root") or project["repository"]):
             raise ValueError("Configure a completed export or shared ZIP directory first")
+        if remember:
+            updated = _remember_archive_selection(project, source, remember)
+            if updated != project:
+                publishing.store.put(db, "projects", updated)
+                revision = project_revision(updated)
         return _queue_preparation(publishing, db, project_id, revision, source)
+
+
+def _remember_archive_selection(project: dict, source: dict, remember: str) -> dict:
+    def filename(name: str) -> str:
+        pattern = suggest_asset_pattern(name, source["tag"]) if remember == "versioned" else ""
+        if not pattern and "{" in name:
+            raise ReleaseImportError("This archive filename cannot be saved as a pattern. Prepare it for this build only.")
+        return release_asset_pattern(pattern or name)
+
+    if source["kind"] == "github":
+        return {**project, "github_asset": filename(source["asset"])}
+    mappings = {depot: filename(selected["asset"]) for depot, selected in source["depots"].items()}
+    if len(set(mappings.values())) != len(mappings):
+        raise ReleaseImportError("Save a distinct filename or version pattern for each Steam depot.")
+    return {**project, "github_depot_assets": mappings}
 
 
 def _queue_preparation(publishing: Publishing, db, project_id: str, revision: str, source: dict) -> dict:

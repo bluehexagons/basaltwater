@@ -9,7 +9,9 @@ from common.service_tools.web_panel_templates import render_document
 from lib.publishing import DestinationExists, target
 from lib.publishing_archive import archive_directory
 from lib.publishing_artifacts import checked_directory
-from lib.publishing_github import ReleaseImportError, ReleasePending, release_asset_pattern, release_choices, workflow_filename
+from lib.publishing_github import (
+    ReleaseImportError, ReleasePending, release_asset_pattern, release_choices, suggest_asset_pattern, workflow_filename,
+)
 from lib.publishing_itch import list_channels
 from lib.publishing_project_import import (
     DiscoveryError, github_repository, gogs_default_branch, gogs_repository, itch_game, list_itch_games,
@@ -70,6 +72,17 @@ def _picker(name: str, label: str, choices: list[str]) -> str:
     return _select(name, label, [(value, value) for value in choices], optional=True) if choices else ""
 
 
+def _release_picker(tag: str, names: list[str], saved: str) -> str:
+    choices = []
+    for name in names:
+        if pattern := suggest_asset_pattern(name, tag):
+            choices.append((pattern, name + " · Follow " + pattern))
+        choices.append((name, name + " · Exact filename"))
+    if not names or names == [saved] and len(choices) == 1:
+        return ""
+    return _select("asset_choice", "Archives in this release", choices, optional=True, empty_label="Use the filename below")
+
+
 def _channels(channels: list[dict]) -> str:
     if not channels:
         return _notice("Butler found no usable channels. Enter the name for the first upload.")
@@ -100,9 +113,9 @@ def _configure(state, values: dict[str, str], *, channels: list | None = None, r
                      hint="Paste the repository URL or enter owner/repo.") +
               _checkbox("github_private", "Use the VM’s GitHub login", checked=values.get("github_private") == "yes") +
               _button("Find release archives", "github") +
-              _picker("asset_choice", "Archives in this release", release[1] if release and len(release[1]) > 1 else []) +
+              (_release_picker(*release, values.get("github_asset", "")) if release else "") +
               _input("github_asset", "Release asset filename", values.get("github_asset", ""), required=False,
-                     hint="Use a ZIP or tar.gz filename, or choose an archive each time you prepare a build."))
+                     hint="Use a ZIP or tar.gz filename. A {tag} or {version} placeholder follows future release names."))
     if release:
         tag, names = release
         label = f"Found {len(names)} usable {'archive' if len(names) == 1 else 'archives'} in {tag}."
