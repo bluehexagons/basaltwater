@@ -233,7 +233,7 @@ def recent_workflow_runs(home: Path, repository: str, *, private: bool, workflow
     return runs
 
 
-def _published_release(repository: str, tag: str, prerelease: bool, metadata: Callable[[str], object]) -> tuple[str, list]:
+def _published_release(repository: str, tag: str, prerelease: bool, metadata: Callable[[str], object]) -> tuple[str, bool, list]:
     base = "/repos/" + repository
     if prerelease and not tag:
         releases = metadata(base + PUBLISHED_RELEASES)
@@ -262,6 +262,7 @@ def _published_release(repository: str, tag: str, prerelease: bool, metadata: Ca
             metadata(base + "/releases?per_page=1")
             raise
     if (not isinstance(release, dict) or release.get("draft") is not False
+            or type(release.get("prerelease")) is not bool
             or (release.get("tag_name") != tag if tag else release.get("prerelease") is not prerelease)
             or not isinstance(release.get("assets"), list)):
         raise ReleaseImportError("Choose an asset from a published GitHub release.")
@@ -269,7 +270,7 @@ def _published_release(repository: str, tag: str, prerelease: bool, metadata: Ca
         published_tag = validate_release_tag(release.get("tag_name"))
     except ValueError:
         raise ReleaseImportError("The GitHub release tag is unsupported. Select another release.") from None
-    return published_tag, release["assets"]
+    return published_tag, release["prerelease"], release["assets"]
 
 
 def _asset_metadata(asset: dict) -> tuple[int, int, str]:
@@ -297,11 +298,20 @@ def _unique_uploaded_assets(assets: list) -> Iterator[dict]:
 
 
 def release_archive_choices(home: Path, repository: str, *, private: bool, preferred: str = "",
-                            depot_patterns: tuple[str, ...] = ()) -> list[dict]:
-    """List a bounded set of published archives as exact preparation sources."""
+                            depot_patterns: tuple[str, ...] = (), tag: str = "") -> list[dict]:
+    """List recent or exact-tag archives as pinned preparation sources."""
     repository = validate_github_runner_repository(repository)
+    if tag:
+        try:
+            tag = validate_release_tag(tag)
+        except ValueError:
+            raise ReleaseImportError("Enter the GitHub release tag, for example v1.2.3.") from None
     token = _github_token(home) if private else ""
-    releases = _metadata(f"/repos/{repository}/releases?per_page={BROWSE_RELEASE_LIMIT}", token, timeout=7)
+    if tag:
+        _, prerelease, assets = _published_release(repository, tag, False, partial(_metadata, token=token, timeout=7))
+        releases = [{"tag_name": tag, "draft": False, "prerelease": prerelease, "assets": assets}]
+    else:
+        releases = _metadata(f"/repos/{repository}/releases?per_page={BROWSE_RELEASE_LIMIT}", token, timeout=7)
     if not isinstance(releases, list):
         raise ReleaseImportError("GitHub returned invalid release metadata.")
     choices = []
@@ -310,7 +320,7 @@ def release_archive_choices(home: Path, repository: str, *, private: bool, prefe
                 or type(release.get("prerelease")) is not bool or not isinstance(release.get("assets"), list)):
             continue
         try:
-            tag = validate_release_tag(release.get("tag_name"))
+            release_tag = validate_release_tag(release.get("tag_name"))
         except ValueError:
             continue
         assets = {}
@@ -318,17 +328,17 @@ def release_archive_choices(home: Path, repository: str, *, private: bool, prefe
             try:
                 name = release_asset_name(asset["name"])
                 name.encode("utf-8")
-                assets[name] = _archive_source(repository, tag, name, asset)
+                assets[name] = _archive_source(repository, release_tag, name, asset)
             except ValueError:
                 continue
-        expected = expand_asset_pattern(preferred, tag)
-        first = {expected, *(expand_asset_pattern(pattern, tag) for pattern in depot_patterns)}
+        first = {expand_asset_pattern(preferred, release_tag),
+                 *(expand_asset_pattern(pattern, release_tag) for pattern in depot_patterns)}
         names = sorted(assets, key=lambda name: (name not in first, name.casefold(), name))
-        archives = [{"source": assets[name], "pin": digest(assets[name]), "preferred": name == expected}
-                    for name in names[:BROWSE_ASSETS_PER_RELEASE]]
+        shown = names if tag else names[:BROWSE_ASSETS_PER_RELEASE]
+        archives = [{"source": assets[name], "pin": digest(assets[name]), "preferred": name in first} for name in shown]
         if archives:
-            choices.append({"tag": tag, "prerelease": release["prerelease"], "archives": archives,
-                            "more_archives": len(names) > BROWSE_ASSETS_PER_RELEASE})
+            choices.append({"tag": release_tag, "prerelease": release["prerelease"], "archives": archives,
+                            "more_archives": len(names) > len(shown)})
     return choices
 
 
@@ -336,7 +346,7 @@ def release_choices(home: Path, repository: str, *, private: bool, prerelease: b
     """Return selectable archives from the same track used by preparation."""
     repository = validate_github_runner_repository(repository)
     token = _github_token(home) if private else ""
-    tag, assets = _published_release(repository, "", prerelease, partial(_metadata, token=token, timeout=7))
+    tag, _, assets = _published_release(repository, "", prerelease, partial(_metadata, token=token, timeout=7))
     choices = []
     for asset in _unique_uploaded_assets(assets):
         try:
@@ -357,7 +367,7 @@ def resolve_release(home: Path, repository: str, tag: str, name: str, *, private
                     archive_pin: str = "") -> tuple[dict, str]:
     repository = validate_github_runner_repository(repository)
     token = _github_token(home) if private else ""
-    published_tag, assets = _published_release(repository, tag, prerelease, partial(_metadata, token=token))
+    published_tag, _, assets = _published_release(repository, tag, prerelease, partial(_metadata, token=token))
     if pattern:
         name = expand_asset_pattern(name, published_tag)
     name = release_asset_name(name)
@@ -378,7 +388,7 @@ def resolve_depot_archives(home: Path, repository: str, tag: str, selection: dic
                            patterns: bool = False, prerelease: bool = False) -> tuple[dict, str]:
     repository = validate_github_runner_repository(repository)
     token = _github_token(home) if private else ""
-    tag, assets = _published_release(repository, tag, prerelease, partial(_metadata, token=token))
+    tag, _, assets = _published_release(repository, tag, prerelease, partial(_metadata, token=token))
     selections = {}
     for depot, choice in selection.items():
         name = choice["asset"]

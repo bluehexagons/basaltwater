@@ -196,9 +196,10 @@ Select **Import latest GitHub release** to use GitHub's designated latest stable
 release. **Track prereleases** follows the most recently published prerelease
 among the first 30 releases returned by GitHub. Drafts are excluded from both
 tracks. If the selected release lacks the configured archive, preparation reports
-that issue. Choose **Import a specific tag** for any published tag, including
-an older release or a different track. You can override the filename for that
-tag or supply it when the destination has no saved filename.
+that issue. Under **Browse GitHub releases**, choose **Find a specific release** to
+select archives by tag, including older releases and either track. **Show all
+archives** on a truncated release opens the complete picker for that tag. For a
+single-archive destination, **Import a specific tag** also accepts an exact filename.
 
 In **Browse GitHub releases**, **Reuse this selection for future releases**
 saves the selected filename or depot mapping while queuing that release's exact
@@ -610,9 +611,11 @@ is lost. Repeated submissions of the same review return the saved operation.
 
 An unresolved promotion blocks later promotions to that app and branch. In
 **Steam releases**, select **Check live BuildID on Steam** to verify the exact
-approved BuildID or see what the branch reports. If the review still needs
-reconciliation, open **Steamworks Builds & Betas**, verify the outcome, and
-record it in the release or its publish history run.
+approved BuildID or see what the branch reports. For manual reconciliation,
+verify the outcome in **Steamworks Builds & Betas**, then select **Record the
+outcome manually** to record it on the promotion run. If you confirmed the
+promotion was never applied, the release card offers **Check branch again**
+to prepare a fresh review.
 
 `public`, `default`, implicit targets, unknown schemas and default aliases fail
 closed. CLI equivalents are `beta-prepare RUN_ID BRANCH` and `beta-promote

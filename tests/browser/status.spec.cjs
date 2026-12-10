@@ -75,8 +75,9 @@ with TemporaryDirectory() as directory:
                 print(render_publishing(state, _PAGE_STYLE))
             else:
                 outcome = OSError() if mode == "release-picker-failed" else None
-                with patch("lib.publishing_github._metadata", return_value=listed, side_effect=outcome):
-                    print(render_releases(state, _PAGE_STYLE, "web"))
+                specific = mode.endswith("-specific")
+                with patch("lib.publishing_github._metadata", return_value=listed[0] if specific else listed, side_effect=outcome):
+                    print(render_releases(state, _PAGE_STYLE, "web", tag="v2-rc1" if specific else ""))
         elif mode.startswith(("itch-preview", "steam-preview")):
             steam = mode.startswith("steam-preview")
             root = Path(directory) / "project"
@@ -640,7 +641,11 @@ test('Steam depot picker submits the archives together without approving an uplo
   const headers = {...response.headers(), 'content-type': 'text/html; charset=utf-8'};
   delete headers['content-length'];
   await page.route(origin + '/publishing', route => route.fulfill({headers, body: publishingFragment('release-picker-multi-start')}));
-  await page.route(origin + '/actions/publishing/browse-releases', route => route.fulfill({headers, body: publishingFragment('release-picker-multi-list')}));
+  await page.route(origin + '/actions/publishing/browse-releases', route => {
+    const tag = new URLSearchParams(route.request().postData()).get('tag');
+    if (tag) expect(tag).toBe('v2-rc1');
+    return route.fulfill({headers, body: publishingFragment(tag ? 'release-picker-multi-specific' : 'release-picker-multi-list')});
+  });
   await page.route(origin + '/actions/publishing/prepare-depots', route => {
     const form = new URLSearchParams(route.request().postData());
     expect(form.get('tag')).toBe('v2-rc1');
@@ -652,6 +657,10 @@ test('Steam depot picker submits the archives together without approving an uplo
   });
   await page.goto(origin + '/publishing#project-web');
   await page.getByRole('button', {name: 'Browse GitHub releases'}).click();
+  await page.getByText('Find a specific release', {exact: true}).click();
+  await page.getByLabel('Release tag', {exact: false}).fill('v2-rc1');
+  await page.getByRole('button', {name: 'Find release by tag'}).click();
+  await expect(page.getByRole('button', {name: 'Show recent releases'})).toBeVisible();
   await expect(page.getByRole('combobox', {name: 'Archive for depot 124'})).toHaveValue(/\|game-v2-rc1\.zip$/);
   await expect(page.getByRole('combobox', {name: 'Archive for depot 125'})).toHaveValue(/\|game-linux\.tar\.gz$/);
   await page.getByText('Reuse this selection for future releases', {exact: true}).click();

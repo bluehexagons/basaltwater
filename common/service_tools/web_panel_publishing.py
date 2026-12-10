@@ -782,7 +782,8 @@ def _release_overview(snapshot: dict, projects: dict) -> str:
 
 
 def render_publishing(state, page_style: str, *, error: str = "", account_error: str = "", beta_review_error: str = "",
-                      workflow_only: bool = False, read_only: bool = False, steam_catalog=(), run_id: str = "") -> str:
+                      workflow_only: bool = False, read_only: bool = False, steam_catalog=(), run_id: str = "",
+                      open_release_id: str = "") -> str:
     """Render saved observations and exact text only; GET never runs a tool."""
     secure = not read_only and state.credential_transport_available() and os.geteuid() != 0
     sessions = state.publishing_auth.views() if secure and not workflow_only else []
@@ -1031,16 +1032,26 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     active_ids = set(active)
     history = sorted(snapshot["runs"], key=lambda row: (row["id"] != run_id,
         0 if row["id"] in attention_ids else 1 if row["id"] in active_ids else 2, -row["created"]))
+    promotions = {run["release"]: run for run in reversed(history) if run["operation"] == "promote-beta"}
+    unresolved_betas = {(run["project_config"]["target"], run["branch"].lower()): run
+                        for run in promotions.values() if run["state"] in _RECONCILE}
     steam_reviews = {}
     seen_betas = set()
     branch_lists = {}
     rendered_at = time.time()
-    for release in sorted(snapshot["releases"], key=lambda row: row["created"], reverse=True):
-        key = (release["run"], release["branch"])
+    by_recency = sorted(snapshot["releases"], key=lambda row: row["created"], reverse=True)
+    visible_release_ids = {release["id"] for release in by_recency}
+    for release in by_recency:
+        if release.get("observed_at") and release["state"] in {"unknown", "promotion-queued"}:
+            current = steam_reviews.get(release["run"])
+            if not current or (release["state"] == "unknown" and current["state"] != "unknown"):
+                steam_reviews[release["run"]] = release
+    for release in by_recency:
+        key = (release["run"], release["branch"].lower())
         if not release.get("observed_at") or key in seen_betas:
             continue
         seen_betas.add(key)
-        if (release["state"] in {"prepared-beta", "promotion-queued", "unknown"}
+        if (release["state"] == "prepared-beta"
                 and release["project_revision"] == projects[release["project"]].get("revision")):
             steam_reviews.setdefault(release["run"], release)
     for run in history:
@@ -1126,19 +1137,17 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                 and run["state"] in {"uploaded", "operator-confirmed"} and run.get("receipt")):
             project = projects[run["project"]]
             content += '<div class="publishing-block"><h4>Steam beta promotion</h4>'
+            review = steam_reviews.get(run["id"])
+            if review:
+                labels = {"prepared-beta": "Open beta review", "promotion-queued": "View beta promotion status",
+                          "unknown": "Reconcile beta promotion"}
+                content += ('<p><a href="#release-' + _escape(review["id"]) + '">' + labels[review["state"]]
+                            + ' · ' + _escape(review["branch"]) + '</a></p>')
             if not project.get("revision") or project_revision(config, languages=project["languages"]) != project["revision"]:
                 content += '<p>The destination settings changed after upload. Use Steamworks to manage this BuildID.</p>'
             else:
                 controls = _steam_beta_controls(run, form, steam_key=steam_key, saved=branch_lists.get(config["target"]))
-                review = steam_reviews.get(run["id"])
-                if review:
-                    labels = {"prepared-beta": "Open beta review", "promotion-queued": "View beta promotion status",
-                              "unknown": "Reconcile beta promotion"}
-                    content += ('<p><a href="#release-' + _escape(review["id"]) + '">' + labels[review["state"]]
-                                + ' · ' + _escape(review["branch"]) + '</a></p>'
-                                + _disclose("Check another beta branch", controls))
-                else:
-                    content += controls
+                content += _disclose("Check another beta branch", controls) if review else controls
                 content += _disclose("Manual Steamworks handoff", form("release", _hidden("run", run["id"]) +
                                      _input("branch", "Branch in Steamworks", "default"), "Create Steamworks handoff",
                                      fragment="releases"))
@@ -1154,6 +1163,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         fragment = "release-" + release["id"]
         status = release["state"]
         project = projects[release["project"]]
+        promotion = promotions.get(release["id"])
         prepared_beta = status == "prepared-beta"
         stale_beta = prepared_beta and release["project_revision"] != project.get("revision")
         missed_beta_review = release["id"] == beta_review_error
@@ -1162,7 +1172,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         label = ("Destination changed" if stale_beta else "Branch check expired" if expired_beta
                  else _RELEASE_STATES.get(status, _RUN_STATES.get(status, status)))
         summary = _record("BuildID " + release["build_id"], project.get("title", project["id"]) + " · " + release["branch"], label, tone)
-        releases += _record_start(fragment, summary, opened=missed_beta_review)
+        releases += _record_start(fragment, summary, opened=missed_beta_review or release["id"] == open_release_id)
         if missed_beta_review:
             releases += '<p role="alert">The Steam beta review expired. Check the branch again and approve the new review.</p>'
         releases += '<p><a href="' + _escape(release["link"]) + '">Steamworks Builds &amp; Betas</a></p>'
@@ -1171,8 +1181,14 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
             releases += '<dl class="publishing-facts">' + _fact("Previous BuildID", _escape(previous))
             access = "Password required" if release.get("audience") == "password-required" else "Check in Steamworks"
             releases += _fact("Branch checked", _time(release["observed_at"])) + _fact("Branch access", access) + '</dl>'
+            blocking_beta = unresolved_betas.get((project["target"], release["branch"].lower()))
             if stale_beta:
-                releases += '<p><a href="#project-' + _escape(project["id"]) + '">Prepare a build with the current destination settings</a> to start a new review.</p>'
+                releases += '<p>The destination settings changed. Use Steamworks to manage this BuildID.</p>'
+            elif blocking_beta:
+                blocking_url = ("#release-" + blocking_beta["release"] if blocking_beta["release"] in visible_release_ids
+                                else _run_href(blocking_beta["id"], run_ids))
+                releases += ('<p><a href="' + _escape(blocking_url) + '">Reconcile the previous Steam promotion</a>'
+                             ' for this branch before approving another.</p>')
             elif steam and secure and not steam_key:
                 releases += '<p><a href="#steamworks-api">Save a Steam publisher API key</a> to continue.</p>'
             elif steam_key and expired_beta:
@@ -1190,17 +1206,25 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
             seen = ("Live BuildID " + _escape(build) if build and build != "0" else
                     "Steam reports no live build" if build == "0" else "Steam did not report an eligible beta branch")
             releases += '<p>' + seen + ' · checked ' + _time(check["at"]) + '.</p>'
-        if (status == "preflight-failed" and release.get("observed_at") and steam_key
+        if (status in {"preflight-failed", "not-submitted", "cancelled"} and release.get("observed_at") and steam_key
                 and release["project_revision"] == project.get("revision")):
             releases += '<p>Check the branch again to prepare a fresh approval for this BuildID.</p>'
             releases += form("beta-prepare", _hidden("run", release["run"]) + _hidden("branch", release["branch"]),
                              "Check branch again", fragment="releases", style="primary")
-        if release["state"] in {"awaiting-steamworks", "unknown"}:
-            if release["state"] == "unknown" and steam_key:
+        if status == "promotion-queued" and promotion:
+            releases += '<p><a href="' + _escape(_run_href(promotion["id"], run_ids)) + '">View promotion progress</a></p>'
+        elif status == "unknown":
+            if steam_key:
                 releases += form("steam-beta-check", _hidden("release", release["id"]), "Check live BuildID on Steam", fragment=fragment)
+            if promotion:
+                releases += ('<p><a href="' + _escape(_run_href(promotion["id"], run_ids)) + '">Record the outcome manually</a>'
+                             ' after checking Steamworks.</p>')
+        elif status == "awaiting-steamworks" and release.get("project_revision") == project.get("revision"):
             releases += '<p>Confirm the live BuildID after checking Steamworks. Linked posts stay held until confirmation.</p>'
             releases += form("release-confirm", _hidden("release", release["id"]) + _input("build_id", "BuildID now live on this branch"),
                              "Record Steamworks release", fragment=fragment, style="primary")
+        elif status == "awaiting-steamworks":
+            releases += '<p>The destination settings changed. Use Steamworks to verify this release.</p>'
         releases += '</div></details>'
     if show_steam_releases:
         workflow += releases + '</section>'

@@ -133,11 +133,52 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual(missing_approval._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
         with patch.object(self.state.publishing, "start_worker"):
             post("beta-promote", release=release_id, confirmation="yes")
+        page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id=upload["id"])
+        self.assertIn(f'href="#release-{release_id}">View beta promotion status · qa', page)
+        self.assertIn('>View promotion progress</a>', page)
+        with patch("lib.publishing_steam.request", side_effect=[{"builds": [{"buildid": 456}]}, beta]):
+            followup_id = post("beta-prepare", run=upload["id"], branch="qa").removeprefix("/publishing#release-")
         with self.publisher.store.transaction() as db:
             promote = next(item for item in self.publisher.store.records(db, "runs") if item["operation"] == "promote-beta")
             self.publisher.store.put(db, "runs", {**promote, "state": "unknown"})
             release = self.publisher.store.get(db, "releases", release_id)
             self.publisher.store.put(db, "releases", {**release, "state": "unknown"})
+        page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id=upload["id"])
+        self.assertIn(f'href="#release-{release_id}">Reconcile beta promotion · qa', page)
+        followup = page.partition(f'id="release-{followup_id}"')[2].partition('</details>')[0]
+        self.assertIn(f'href="#release-{release_id}">Reconcile the previous Steam promotion', followup)
+        self.assertNotIn("Promote to Steam beta", followup)
+        unresolved = page.partition(f'id="release-{release_id}"')[2].partition('</details>')[0]
+        self.assertIn("Check live BuildID on Steam", unresolved)
+        self.assertIn(f'href="#run-{promote["id"]}">Record the outcome manually', unresolved)
+
+        post("reconcile", run=promote["id"], outcome="not-submitted", receipt="Verified in Steamworks")
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        not_applied = page.partition(f'id="release-{release_id}"')[2].partition('</details>')[0]
+        self.assertIn("Check branch again", not_applied)
+        self.assertNotIn("Promote to Steam beta", not_applied)
+        with patch.object(self.state.publishing, "start_worker"):
+            post("beta-promote", release=followup_id, confirmation="yes")
+        with self.publisher.store.transaction() as db:
+            promote = next(item for item in self.publisher.store.records(db, "runs") if item.get("release") == followup_id)
+            self.publisher.store.put(db, "runs", {**promote, "state": "unknown"})
+            followup = self.publisher.store.get(db, "releases", followup_id)
+            self.publisher.store.put(db, "releases", {**followup, "state": "unknown"})
+
+        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher",
+                                    github_repository="example/game", github_asset="windows.zip")
+        release_id = followup_id
+        page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id=upload["id"])
+        self.assertIn(f'href="#release-{release_id}">Reconcile beta promotion · qa', page)
+        unresolved = page.partition(f'id="release-{release_id}"')[2].partition('</details>')[0]
+        self.assertIn(f'href="#run-{promote["id"]}">Record the outcome manually', unresolved)
+
+        with patch("lib.publishing_steam.request", side_effect=TimeoutError):
+            failed = self.handler("/actions/publishing/steam-beta-check", {"csrf": self.state.csrf_token, "release": release_id})
+            failed.do_POST()
+        status, page = failed._send.call_args.args[:2]
+        self.assertEqual(status, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertIn(f'data-publishing-card="release-{release_id}" open', page)
 
         beta["betas"]["qa"]["buildid"] = 456
         with patch("lib.publishing_steam.request", return_value=beta) as request:
@@ -777,6 +818,57 @@ class PublishingPanelTests(unittest.TestCase):
         handler = self.handler("/actions/publishing/prepare", submit)
         handler.do_POST()
         self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+
+    def test_exact_release_lookup_offers_all_depot_archives_and_preserves_the_tag_on_error(self):
+        self.publisher.save_project("steam", "", "steamcmd", "123", depot="124", username="publisher",
+                                    extra_depots="125", github_repository="example/game")
+        values = {"csrf": self.state.csrf_token, "project": "steam"}
+        path = "/actions/publishing/browse-releases"
+        payload = archive_bytes("Fixture build")
+        assets = [f"extra-{index:02d}.zip" for index in range(20)] + ["windows.zip", "linux.tar.gz"]
+        metadata = release(payload, tag="v1.0-rc1", prerelease=True)
+        metadata["assets"] = [release(payload, asset=name, asset_id=index)["assets"][0] for index, name in enumerate(assets, 1)]
+
+        with patch("lib.publishing_github._metadata", return_value=[metadata]):
+            handler = self.handler(path, values)
+            handler.do_POST()
+        recent = handler._send.call_args.args[1]
+        self.assertIn("Show all archives for v1.0-rc1", recent)
+        self.assertNotIn("windows.zip", recent)
+
+        lookup = {**values, "tag": "v1.0-rc1"}
+        with patch("lib.publishing_github._metadata", return_value=metadata) as fetch:
+            denied = self.handler(path, lookup, proto="http")
+            denied.do_POST()
+            self.assertEqual(denied._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+            fetch.assert_not_called()
+            handler = self.handler(path, lookup)
+            handler.do_POST()
+            fetch.assert_called_once_with("/repos/example/game/releases/tags/v1.0-rc1", token="", timeout=7)
+        self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.OK)
+        exact = handler._send.call_args.args[1]
+        self.assertIn(">Prerelease<", exact)
+        self.assertIn("Show recent releases", exact)
+        revision = re.search(r'name="revision" value="([a-f0-9]+)"', exact).group(1)
+        selection = {f"depot_{depot}": re.search(r'value="([a-f0-9]+\|' + re.escape(name) + ')"', exact).group(1)
+                     for depot, name in (("124", "windows.zip"), ("125", "linux.tar.gz"))}
+        with patch.object(self.publisher, "start_worker"):
+            handler = self.handler("/actions/publishing/prepare-depots", {**lookup, **selection, "revision": revision})
+            handler.do_POST()
+        handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+        snapshot = self.publisher.status()
+        source = snapshot["preparations"][0]["source"]
+        self.assertEqual({depot: archive["asset"] for depot, archive in source["depots"].items()},
+                         {"124": "windows.zip", "125": "linux.tar.gz"})
+        self.assertEqual(snapshot["runs"], [])
+
+        with patch("lib.publishing_github._metadata", return_value={**metadata, "draft": True}):
+            handler = self.handler(path, lookup)
+            handler.do_POST()
+        draft = handler._send.call_args.args[1]
+        self.assertIn('name="tag" type="text" value="v1.0-rc1"', draft)
+        self.assertIn("Choose an asset from a published GitHub release.", draft)
+        self.assertNotIn("Prepare all selected depots", draft)
 
     def test_steam_catalog_populates_destination_form_without_saving_a_project(self):
         set_api_key_from_panel(self.publisher, "a" * 32)

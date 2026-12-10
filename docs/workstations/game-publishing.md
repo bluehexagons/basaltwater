@@ -397,9 +397,9 @@ versioned ZIPs on the share for later approval and retries. See the
    if you want to save the selected filenames or version patterns while preparing
    the exact archives you chose. For a multi-depot Steam app, choose one archive
    per depot from the same release. With filenames saved, later imports and
-   schedules can select all the depot archives together. Single-archive
-   destinations can also use **Destination tools and settings → Import a specific
-   tag** for older releases.
+   schedules can select all the depot archives together. Use **Find a specific
+   release** to browse an older tag, or **Show all archives** when the recent list
+   shows only part of a release's archives.
 3. Review the version and archive under **Prepared builds**, then approve the
    upload. For the first itch.io web upload, configure the uploaded file as
    playable in the browser in the itch.io project editor.
@@ -456,10 +456,10 @@ channel receipts, and Steam upload and branch BuildIDs for a tag.
    branches**. Choose a branch and select **Review beta promotion** to check the
    live and proposed BuildIDs, then approve the exact change under **Steam releases**.
    If the review expires or the branch changes before promotion, select **Check
-   branch again** on the release card and review the refreshed BuildIDs. If a promotion needs
-   reconciliation, select **Check live BuildID on Steam** in its release. For
-   default branch releases and rollbacks, use **Steamworks Builds & Betas** and
-   record the live BuildID in the panel.
+   branch again** on the release card and review the refreshed BuildIDs. If a
+   promotion needs reconciliation, follow the link from the upload receipt and
+   select **Check live BuildID on Steam**. Use **Steamworks Builds & Betas** for
+   default branch releases and rollbacks, then record the live BuildID in the panel.
 
 Preparation, previews, upload, beta promotion, and requested itch.io checks update
 automatically while the panel is open.

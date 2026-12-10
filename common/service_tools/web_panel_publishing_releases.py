@@ -6,10 +6,10 @@ import http.client
 import subprocess
 from urllib.parse import quote
 
-from common.service_tools.web_panel_publishing import _STYLE, _disclose, _escape, _fact, _hidden, _publishing_form, _select, _time
+from common.service_tools.web_panel_publishing import _STYLE, _disclose, _escape, _fact, _hidden, _input, _publishing_form, _select, _time
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import project_revision, steam_depots
-from lib.publishing_github import expand_asset_pattern, release_archive_choices, suggest_asset_pattern
+from lib.publishing_github import ReleaseImportError, expand_asset_pattern, release_archive_choices, suggest_asset_pattern
 from lib.publishing_itch import list_channels
 from lib.publishing_store import identifier, now
 
@@ -17,7 +17,7 @@ ACTION = "/actions/publishing/browse-releases"
 ITCH_CHANNELS_ACTION = "/actions/publishing/itch-channels"
 
 
-def render_releases(state, page_style: str, project_id: str) -> str:
+def render_releases(state, page_style: str, project_id: str, *, tag: str = "") -> str:
     project_id = identifier(project_id)
     publishing = state.publishing
     with publishing.store.transaction() as db:
@@ -33,24 +33,31 @@ def render_releases(state, page_style: str, project_id: str) -> str:
     if project["provider"] == "steamcmd":
         context = "Steam AppID " + context + " · " + ("Depots " + ", ".join(depots) if depots else "Depot " + project["depot"])
     form = _publishing_form(state, True)
-    refresh = form("browse-releases", _hidden("project", project_id), "Reload releases")
+    project_field = _hidden("project", project_id)
+    tag = tag.strip()
+    refresh = form("browse-releases", project_field, "Show recent releases" if tag else "Reload releases")
+    find_tag = form("browse-releases", project_field + _input("tag", "Release tag", tag[:128], hint="For example, v1.2.3."),
+                    "Find release by tag")
     content = ('<p><strong>' + _escape(title) + '</strong> · ' + _escape(context) + '</p>'
                '<p>' + ('Choose a different archive for each depot from one release in ' if depots else 'Choose an archive from ') +
                '<a href="https://github.com/' + _escape(repository) + '/releases">' + _escape(repository) +
-               '</a>. Preparation queues the build for review.</p>')
+               '</a>. Preparation queues the build for review.</p>' +
+               _disclose("Find a specific release", find_tag, opened=bool(tag)))
     try:
         releases = release_archive_choices(publishing.home, repository, private=project.get("github_private", False),
-                                           preferred=project.get("github_asset", ""), depot_patterns=tuple(mappings.values()))
+                                           preferred=project.get("github_asset", ""), depot_patterns=tuple(mappings.values()), tag=tag)
+    except ReleaseImportError as exc:
+        content += '<p class="status failed" role="alert">' + _escape(str(exc)) + '</p>'
     except (OSError, RuntimeError, ValueError, http.client.HTTPException):
         content += ('<p class="status failed" role="alert">Could not list GitHub releases. Check the repository URL, '
-                    'the VM’s connection, and saved GitHub access for private repositories.</p>' + refresh)
+                    'the VM’s connection, and saved GitHub access for private repositories.</p>')
     else:
         releases = [release for release in releases if len(release["archives"]) >= len(depots)]
         releases.sort(key=lambda release: release["prerelease"] != bool(project.get("github_prerelease")))
         if not releases:
-            message = ('No recent release has enough eligible archives for these depots.' if depots else
-                       'No recent published releases contain a supported ZIP or tar.gz with a SHA-256 digest.')
-            content += '<p>' + message + '</p>'
+            missing = "This release does not contain " if tag else "None of the recent releases contain "
+            need = "enough eligible archives for these depots" if depots else "a supported ZIP or tar.gz with a SHA-256 digest"
+            content += '<p>' + missing + need + '.</p>'
         for release in releases:
             tag = release["tag"]
             url = "https://github.com/" + repository + "/releases/tag/" + quote(tag, safe="")
@@ -94,10 +101,10 @@ def render_releases(state, page_style: str, project_id: str) -> str:
                         form("prepare-depots" if depots else "prepare", fields,
                              "Prepare all selected depots" if depots else "Prepare selected archive",
                              fragment="build-preparations", style="primary"))
-            if release["more_archives"] and not depots:
-                content += '<p>Use the specific-tag form in Projects to enter an archive further down the list.</p>'
+            if release["more_archives"]:
+                content += form("browse-releases", project_field + _hidden("tag", tag), "Show all archives for " + tag)
             content += '</section>'
-        content += refresh
+    content += refresh
     return render_document(title="Browse GitHub releases", style=page_style + _STYLE,
                            navigation=state.navigation("publishing"),
                            header='<header class="dashboard-header"><h1>Browse GitHub releases</h1>'
