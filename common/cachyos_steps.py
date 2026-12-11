@@ -20,7 +20,7 @@ from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigrav
 from lib.atomic_io import write_text_atomic
 from lib.agent_storage import codex_update_supported
 from lib.config import SetupConfig
-from lib.remote_utils import run
+from lib.remote_utils import is_dry_run, run
 from lib.validation import validate_arch_package_name, validate_filesystem_path
 from lib.vendor_installer import install as install_vendor_tool
 
@@ -194,23 +194,33 @@ def configure_cachyos_shell(home: str, shell: str) -> None:
             handle.write(f"\n{_MARKER}\n{source}\n")
 
 
+def _installed_package_names() -> set[str]:
+    # A targeted pacman -Q returns 1 both for a missing name and for database
+    # failures. Query the local inventory once so query failure stays distinct.
+    result = run(["pacman", "-Qq"], check=False, capture_output=True, timeout=30)
+    if result.returncode or result.stderr or not result.stdout:
+        raise RuntimeError("Could not read the installed pacman package list. Inspect pacman -Qq and rerun setup.")
+    return set(result.stdout.splitlines())
+
+
 def install_missing_packages(packages: list[str]) -> None:
-    """Use the current pacman database; never translate apt update to pacman -Sy."""
+    """Install missing packages from the current sync database and verify them."""
     packages = list(dict.fromkeys(validate_arch_package_name(name) for name in packages))
-    missing = []
-    for package in packages:
-        result = run(["pacman", "-Q", "--", package], check=False, capture_output=True)
-        if result.returncode == 1:
-            missing.append(package)
-        elif result.returncode:
-            raise RuntimeError(f"Could not query pacman for {package}")
+    if is_dry_run():
+        print("  [DRY-RUN] Would check and install missing pacman packages")
+        return
+    if not packages:
+        return
+    installed = _installed_package_names()
+    missing = [package for package in packages if package not in installed]
     if not missing:
         print("  Requested system packages already installed")
         return
     command = ["pacman", "-S", "--needed", "--noconfirm", "--", *missing]
-    if os.geteuid() != 0:
+    needs_sudo = os.geteuid() != 0
+    if needs_sudo:
         command.insert(0, "sudo")
-    result = run(command, check=False, interactive=os.geteuid() != 0)
+    result = run(command, check=False, interactive=needs_sudo)
     if result.returncode:
         raise RuntimeError(
             "Package installation failed. If pacman reported 'Could not resolve host', "
@@ -218,6 +228,13 @@ def install_missing_packages(packages: list[str]) -> None:
             "`getent hosts archlinux.cachyos.org`). Resolve the pacman error, "
             "update CachyOS through its normal full-system update workflow if needed, "
             "then rerun setup. Basaltwater uses the configured DNS and mirrors."
+        )
+    installed = _installed_package_names()
+    missing = [package for package in packages if package not in installed]
+    if missing:
+        raise RuntimeError(
+            f"Pacman finished, but requested packages are missing: {', '.join(missing)}. "
+            "Review the pacman output and package exclusions before rerunning setup."
         )
 
 
@@ -289,8 +306,6 @@ def report_cachyos_host_health(config: SetupConfig) -> None:
 
 
 def upgrade_cachyos_packages(config: SetupConfig) -> None:
-    from lib.remote_utils import is_dry_run
-
     if config.dry_run or is_dry_run():
         return
     result = run(["sudo", "pacman", "-Syu", "--noconfirm"], interactive=True, check=False)
@@ -321,8 +336,6 @@ def install_cachyos_packages(config: SetupConfig) -> None:
 
 def configure_cachyos_desktop_control(config: SetupConfig) -> None:
     """Make human state controls reachable even when the portal helper is off."""
-    from lib.remote_utils import is_dry_run
-
     if config.dry_run or is_dry_run():
         print("  [DRY-RUN] Would add Agent Desktop Control to the KDE application menu")
         return
@@ -616,8 +629,6 @@ def reconcile_cachyos_user_cache(config: SetupConfig) -> None:
     from common.setup_maintenance import run_user_cache_maintenance
     from lib.agent_storage import cleanup_t3_rotated_logs
     from lib.maintenance_defaults import T3_ROTATED_LOG_MAX_BYTES, T3_ROTATED_LOG_MAX_AGE_DAYS
-    from lib.remote_utils import is_dry_run
-
     if config.dry_run or is_dry_run():
         print("  [DRY-RUN] Would reconcile developer caches and rotated T3 logs")
         return

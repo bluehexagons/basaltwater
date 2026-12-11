@@ -319,21 +319,40 @@ class CachyOSSetupTests(unittest.TestCase):
             steps.upgrade_cachyos_packages(self.config())
 
     def test_package_install_retains_installed_packages_and_never_syncs(self):
-        def command(argv, **kwargs):
-            missing = argv[:2] == ["pacman", "-Q"] and argv[-1] == "github-cli"
-            return subprocess.CompletedProcess(argv, int(missing), "", "")
-        with patch.object(steps, "run", side_effect=command) as run, \
+        with patch.object(steps, "run", side_effect=[
+            subprocess.CompletedProcess([], 0, "git\n", ""),
+            subprocess.CompletedProcess([], 0),
+            subprocess.CompletedProcess([], 0, "git\ngithub-cli\n", ""),
+        ]) as run, \
              patch.object(steps.os, "geteuid", return_value=1000):
             steps.install_missing_packages(["git", "github-cli", "git"])
-        self.assertEqual(run.call_args_list[-1].args[0],
-                         ["sudo", "pacman", "-S", "--needed", "--noconfirm", "--", "github-cli"])
-        self.assertTrue(run.call_args_list[-1].kwargs["interactive"])
-        self.assertEqual(run.call_count, 3)
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            ["pacman", "-Qq"],
+            ["sudo", "pacman", "-S", "--needed", "--noconfirm", "--", "github-cli"],
+            ["pacman", "-Qq"],
+        ])
+        self.assertTrue(run.call_args_list[1].kwargs["interactive"])
 
     def test_package_failure_stops_with_recovery_instructions(self):
-        with patch.object(steps, "run", return_value=subprocess.CompletedProcess([], 1)), \
+        with patch.object(steps, "run", side_effect=[
+            subprocess.CompletedProcess([], 0, "git\n", ""),
+            subprocess.CompletedProcess([], 1),
+        ]), \
              self.assertRaisesRegex(RuntimeError, "Could not resolve host.*update CachyOS"):
+            steps.install_missing_packages(["github-cli"])
+
+    def test_pacman_query_failure_does_not_trigger_installation(self):
+        result = subprocess.CompletedProcess([], 1, "", "could not open database")
+        with patch.object(steps, "run", return_value=result) as run, \
+             self.assertRaisesRegex(RuntimeError, "Could not read the installed pacman package list"):
             steps.install_missing_packages(["git"])
+        run.assert_called_once()
+
+    def test_pacman_success_with_skipped_package_stops_setup(self):
+        inventory = subprocess.CompletedProcess([], 0, "git\n", "")
+        with patch.object(steps, "run", side_effect=[inventory, subprocess.CompletedProcess([], 0), inventory]), \
+             self.assertRaisesRegex(RuntimeError, "requested packages are missing: github-cli"):
+            steps.install_missing_packages(["git", "github-cli"])
 
     def test_package_input_validated_before_commands(self):
         with patch.object(steps, "run") as run, self.assertRaises(ValueError):
