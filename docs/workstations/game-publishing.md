@@ -342,10 +342,54 @@ the same GitHub release. See
 [multi-depot considerations](game-publishing-operations.md#configure-a-project-and-completed-builds)
 if your releases require several depots in one build.
 
-For a new itch.io web channel, after the first upload set the game type to
-**HTML** and mark the uploaded channel as playable in the browser on itch.io's
-**Edit game** page. Reuse that channel for future web builds. See the
-[Butler manual](https://itch.io/docs/butler/pushing.html#html-playable-in-browser-games).
+### Set up browser play and downloads on itch.io
+
+Choose a separate destination and build archive for each delivery format.
+For example, one GitHub release could contain the following archives.
+
+| What players get | itch.io channel | GitHub release asset |
+| --- | --- | --- |
+| Play in the browser | `owner/game:web` | `game-web.zip` |
+| Windows download | `owner/game:windows` | `game-windows.zip` |
+| Linux download | `owner/game:linux` | `game-linux.zip` |
+| macOS download | `owner/game:mac` | `game-mac.zip` |
+
+**Browser play.** Package the web export with a lowercase `index.html` at the
+archive root, alongside its JavaScript, CSS, and assets. Use relative paths
+with matching filename case. If GitHub packages everything inside one wrapper
+directory, enable **Remove the outer archive folder** so `index.html` ends up
+at the root of the prepared build. Basaltwater unpacks the archive and Butler
+uploads its contents. [itch.io’s HTML5 guide](https://itch.io/docs/creators/html5)
+
+After the first approved upload, open **Edit game** on itch.io. Set **Kind of
+project** to **HTML**, mark the web upload **This file will be played in the
+browser**, choose an embed size or fullscreen launch, and save. Open the game
+page and run the embed to check that it loads and that controls and assets
+work. Continue publishing updates to the same `web` channel.
+[Butler’s browser setup](https://itch.io/docs/butler/pushing.html#html-playable-in-browser-games)
+
+**Downloads.** Package each platform’s runnable build and all the files it
+needs. For Electron, use the packaged desktop output for the target OS. To
+offer browser play as well, build a separate web export that runs without
+Electron. Use **Downloadable** for a download-only page. If the page also
+embeds a web build, use **HTML** and leave the desktop uploads available as
+downloads. Verify each upload’s platform tag in **Edit game**, then download
+and launch a copy as a player on the target OS.
+[Butler channel names](https://itch.io/docs/butler/pushing.html#channel-names)
+
+**Testing.** To keep a browser playtest available alongside the public embed,
+use a separate **Restricted** itch.io project, for example
+`owner/game-playtest:web`, and link that destination to your **Testing**
+track. An itch.io page has one active browser embed. For desktop builds on
+the same page, a separate channel such as `windows-test` gives the build its
+own download slot. Use a Restricted project when only approved testers should
+have access. A channel name sets the upload slot. **Create a new channel as
+hidden** hides the first upload from players until you unhide it in **Edit
+game**. Clear **Create a new channel as hidden** in the panel before updating
+that same channel. Manage continuing visibility on itch.io.
+[Browser build separation](https://itch.io/t/974405/does-itch-support-experimental-branches-for-the-playable-web-version-cause-i-cant-seem-find-it)
+[itch.io access controls](https://itch.io/docs/creators/access-control)
+[Butler hidden channels](https://itch.io/docs/butler/pushing.html#appendix-f-pushing-to-a-hidden-channel)
 
 ### Import a completed local or builder export
 
@@ -378,8 +422,10 @@ versioned ZIPs on the share for later approval and retries. See the
 
 Use a rollout when Steam and itch.io should receive the same version. Configure
 each storefront destination once, with its own saved archive filename or depot
-mapping. A single Steam destination can serve multiple branches. Create separate
-itch.io channel destinations for testing and default releases.
+mapping. A single Steam destination can serve multiple branches. Give testing
+and default builds separate itch.io destinations. Use a dedicated itch.io
+project for a second browser embed, as described in
+[the browser and download setup](#set-up-browser-play-and-downloads-on-itchio).
 
 1. Under **Projects**, choose **Create a publishing project**. Add a **Testing**
    track, select the Steam destination and its beta branch, then choose the
@@ -429,8 +475,9 @@ actions, described below.
    release** to browse an older tag, or **Show all archives** when the recent list
    shows only part of a release's archives.
 3. Review the version and archive under **Prepared builds**, then approve the
-   upload. For the first itch.io web upload, configure the uploaded file as
-   playable in the browser in the itch.io project editor.
+   upload. After the first itch.io upload, follow
+   [the browser and download setup](#set-up-browser-play-and-downloads-on-itchio)
+   to configure how players get the build.
 
 The publisher uses the VM's GitHub CLI login whenever one is available.
 A fine-grained token needs Actions read access to show runs in the

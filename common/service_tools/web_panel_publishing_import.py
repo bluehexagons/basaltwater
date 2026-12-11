@@ -5,7 +5,8 @@ from __future__ import annotations
 import subprocess
 
 from common.service_tools.web_panel_publishing import (
-    IMPORT_PATH, _STYLE, _checkbox, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input, _select,
+    IMPORT_PATH, _STYLE, _checkbox, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input,
+    _itch_channel_help, _select,
 )
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import DestinationExists, target
@@ -107,7 +108,9 @@ def _configure(state, values: dict[str, str], *, channels: list | None = None, r
     choices = _picker("channel_choice", "Existing itch.io channel", channel_names) if len(channel_names) > 1 else ""
     destination = (_input("title", "Project name", values.get("title", ""), required=False) + choices +
                    _input("channel", "itch.io channel name", values.get("channel", ""), required=not choices,
-                          hint="Use a name such as web." if not choices else "Used when no existing channel is selected."))
+                          hint="For example, web for browser play or windows for a download." if not choices
+                          else "Used when no existing channel is selected.") +
+                   _itch_channel_help())
     if channels is not None:
         destination += _channels(channels)
     fields += _fieldset("Destination", destination)

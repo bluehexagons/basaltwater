@@ -113,6 +113,18 @@ def _disclose(label: str, content: str, *, opened: bool = False) -> str:
     return f'<details class="publishing-disclosure"{" open" if opened else ""}><summary>{_escape(label)}</summary>{content}</details>' if content else ""
 
 
+def _itch_channel_help() -> str:
+    return '<div class="publishing-field-help">' + _disclose("Browser play or download?", (
+        '<p><strong>Browser play.</strong> Use a channel such as <code>web</code> and a web export with '
+        '<code>index.html</code> at its root. After the first upload, set the project to HTML in itch.io’s '
+        'Edit game page and mark that upload as playable in the browser. '
+        '<a href="https://itch.io/docs/creators/html5" target="_blank" rel="noopener">itch.io HTML5 guide (new tab)</a></p>'
+        '<p><strong>Downloads.</strong> Use channels such as <code>windows</code>, <code>linux</code>, or <code>mac</code> '
+        'with a packaged build for each platform. Verify the platform tags in Edit game. An HTML project can also offer downloads. '
+        '<a href="https://itch.io/docs/butler/pushing.html#channel-names" target="_blank" rel="noopener">Butler channel guide (new tab)</a></p>'
+    )) + '</div>'
+
+
 def _time(value: float) -> str:
     instant = datetime.fromtimestamp(value, timezone.utc)
     return f'<time datetime="{instant.isoformat()}">{instant:%Y-%m-%d %H:%M} UTC</time>'
@@ -460,7 +472,8 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
         destination = identity + _hidden("provider", service) + _input(
             "title", "Destination name", project.get("title", ""), required=False)
         if service == "butler":
-            destination += _input("target", "itch.io channel", project.get("target", ""), hint="Use owner/game:channel.")
+            destination += (_input("target", "itch.io channel", project.get("target", ""), hint="Use owner/game:channel.") +
+                            _itch_channel_help())
             destination += _checkbox("hidden", "Create a new channel as hidden", checked=project.get("hidden", False))
         else:
             if steam_catalog and not project:
@@ -1145,7 +1158,9 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
             if status_build_id(run):
                 if butler and run.get("itch_check", {}).get("state") not in _IN_PROGRESS:
                     content += form("itch-status", _hidden("run", run["id"]), "Check this BuildID on itch.io", fragment=fragment)
-                content += '<p class="publishing-muted">Check download access separately on itch.io.</p>'
+                content += ('<p class="publishing-muted">After the first upload, configure browser play or platform tags in '
+                            '<a href="https://itch.io/dashboard" target="_blank" rel="noopener">the itch.io dashboard (new tab)</a>. '
+                            'Open the game page to test browser play or download access.</p>')
             failure = failed_check(run)
             if failure:
                 content += form("itch-allow-retry", _hidden("run", run["id"]) + _hidden("observed_at", str(failure["at"])),
@@ -1715,6 +1730,7 @@ _STYLE = '''
   border: 1px solid var(--line); border-radius: 8px;
 }
 .publishing-fields legend { padding: 0 4px; font-weight: 650; }
+.publishing-fields > .publishing-field-help { grid-column: 1 / -1; }
 .publishing-checkbox { display: flex; align-items: center; min-height: 44px; gap: 9px; }
 .publishing-checkbox input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
 .publishing-button { min-height: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; border: 1px solid var(--accent); }

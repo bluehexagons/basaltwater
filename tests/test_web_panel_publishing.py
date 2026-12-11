@@ -1320,7 +1320,8 @@ class PublishingPanelTests(unittest.TestCase):
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
         self.assertIn("Processed at last itch.io check", page)
         self.assertIn("This is the current processed build on the channel", page)
-        self.assertIn("Check download access separately on itch.io", page)
+        self.assertIn('href="https://itch.io/dashboard" target="_blank"', page)
+        self.assertIn("Open the game page to test browser play or download access.", page)
 
         with self.publisher.store.transaction() as db:
             run["itch_check"]["automatic_ended"] = True

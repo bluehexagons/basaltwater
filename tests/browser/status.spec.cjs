@@ -749,6 +749,11 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await page.getByRole('button', {name: 'Continue with this project'}).click();
   await expect(page.getByRole('heading', {name: 'Configure A Simple Snake Game'})).toBeVisible();
   await expect(page.getByText('Current · 1.0 · #21 · completed')).toBeVisible();
+  const channelHelp = page.getByText('Browser play or download?', {exact: true});
+  await channelHelp.click();
+  await expect(page.getByText(/web export with index.html at its root/)).toBeVisible();
+  await expect(page.getByRole('link', {name: 'Butler channel guide (new tab)'})).toHaveAttribute('target', '_blank');
+  await channelHelp.click();
   await page.getByLabel('Existing itch.io channel').selectOption('web');
   await page.getByText('Browse GitHub repositories', {exact: true}).click();
   await expect(page.getByText('Could not list repositories.', {exact: false})).toBeVisible();
