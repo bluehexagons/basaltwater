@@ -17,6 +17,7 @@ import threading
 
 from lib.agent_github import ACTIVE_LOGIN, GitHubLogin, repositories
 from lib.atomic_io import write_text_atomic
+from lib.setup_directories import directory_fd
 from lib.validation import (
     validate_filesystem_path, validate_git_author_email, validate_git_author_name,
     validate_github_token,
@@ -27,6 +28,10 @@ from lib.validators import validate_github_login, validate_username
 _MAX_BYTES = 1024 * 1024
 _HOST_KEY = re.compile(r'''^(?:github\.com|'github\.com'|"github\.com"):''')
 _HOST_HEADER = re.compile(r'''^(?:github\.com|'github\.com'|"github\.com"):[ \t]*(?:#.*)?$''')
+
+
+class GitSettingsError(RuntimeError):
+    """A fixed diagnostic that can be displayed without exposing file contents."""
 
 
 def _github_range(text: str) -> tuple[list[str], int | None, int]:
@@ -77,42 +82,61 @@ class AgentGitSettings:
 
     def _path(self, path: Path, *, create_parent: bool = False) -> None:
         if not self.available():
-            raise RuntimeError("Account settings require the panel's non-root setup user")
+            raise GitSettingsError("Account settings require the panel’s non-root setup user.")
         validate_filesystem_path(str(path))
         current = Path(path.anchor)
         for part in path.parts[1:]:
             current /= part
-            if current.is_symlink():
-                raise RuntimeError("Account settings contain a symlinked path")
-            if not current.exists():
+            label = self._path_label(current)
+            try:
+                info = current.lstat()
+            except FileNotFoundError:
                 if create_parent and current != path:
                     current.mkdir(mode=0o700)
-                else:
-                    continue
-            info = current.stat()
+                continue
+            except OSError:
+                raise GitSettingsError(f"Could not inspect {label}. Check the setup account’s access.") from None
+            if stat.S_ISLNK(info.st_mode):
+                raise GitSettingsError(f"{label} is a symlink. Use a regular account config path.")
             if current == self.home or self.home in current.parents:
-                if info.st_uid != os.geteuid() or info.st_mode & 0o022:
-                    raise RuntimeError("Account settings must be owned by the user and not writable by others")
+                if info.st_uid != os.geteuid():
+                    raise GitSettingsError(f"{label} must be owned by the setup account.")
+                if info.st_mode & 0o022:
+                    raise GitSettingsError(f"{label} is group- or world-writable. Remove group and other write access, then retry.")
             if current == path:
                 if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_BYTES:
-                    raise RuntimeError("Account settings must be a bounded regular file")
+                    raise GitSettingsError(f"{label} must be a regular file no larger than 1 MiB.")
             elif not stat.S_ISDIR(info.st_mode):
-                raise RuntimeError("Account settings have an invalid parent directory")
+                raise GitSettingsError(f"{label} must be a directory.")
+
+    def _path_label(self, path: Path) -> str:
+        if path == self.home:
+            return "The setup account’s home"
+        if self.home in path.parents:
+            return f"~/{path.relative_to(self.home)}"
+        return "An ancestor of the setup account’s home"
 
     def _read(self, path: Path, *, private: bool = False) -> str:
         self._path(path)
+        label = self._path_label(path)
         try:
-            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                    raise GitSettingsError(f"{label} must be an owned regular file with no group or other write access.")
+                if private and info.st_mode & 0o077:
+                    raise GitSettingsError(f"{label} must be private. Set its mode to 0600, then retry.")
+                content = stream.read(_MAX_BYTES + 1)
         except FileNotFoundError:
             return ""
-        with os.fdopen(descriptor, "rb") as stream:
-            info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & (0o077 if private else 0o022):
-                raise RuntimeError("Account settings have unsafe ownership or permissions")
-            content = stream.read(_MAX_BYTES + 1)
+        except OSError:
+            raise GitSettingsError(f"Could not read {label}. Check the setup account’s access.") from None
         if len(content) > _MAX_BYTES:
-            raise RuntimeError("Account settings exceed the size limit")
-        return content.decode("utf-8")
+            raise GitSettingsError(f"{label} exceeds the 1 MiB size limit.")
+        try:
+            return content.decode("utf-8")
+        except UnicodeDecodeError:
+            raise GitSettingsError(f"{label} must contain UTF-8 text.") from None
 
     def _environment(self) -> dict[str, str]:
         environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
@@ -167,9 +191,9 @@ class AgentGitSettings:
         if not result["available"]:
             return result
         with self._lock:
-            try:
-                # Explicit files exclude repository-local and conditional includes.
-                for path in (self.home / ".config/git/config", self.git_file):
+            # Explicit files exclude repository-local and conditional includes.
+            for path in (self.home / ".config/git/config", self.git_file):
+                try:
                     if not self._read(path):
                         continue
                     for field, key, validator in (("name", "user.name", validate_git_author_name), ("email", "user.email", validate_git_author_email)):
@@ -178,8 +202,10 @@ class AgentGitSettings:
                             result[field] = validator(value.stdout.rstrip("\r\n"))
                         elif value.returncode != 1:
                             raise RuntimeError("Git configuration could not be read")
-            except (OSError, RuntimeError, ValueError):
-                result["git_error"] = "Git identity could not be read. Check the account's Git config and permissions."
+                except GitSettingsError as exc:
+                    result["git_error"] = str(exc)
+                except (OSError, RuntimeError, ValueError):
+                    result["git_error"] = f"Could not read the Git author fields in {self._path_label(path)}."
             result.update(self.github_snapshot())
         return result
 
@@ -197,8 +223,10 @@ class AgentGitSettings:
                     line.strip().startswith("oauth_token:") and line.partition(":")[2].strip() not in {"", "null", "~", "''", '\"\"'}
                     for line in lines[start:end]
                 )
-        except (OSError, RuntimeError, ValueError):
-            result["github_error"] = "GitHub credential storage could not be read. Check ownership, mode 0600, and symlinks."
+        except GitSettingsError as exc:
+            result["github_error"] = str(exc)
+        except ValueError:
+            result["github_error"] = "~/.config/gh/hosts.yml uses a format this panel cannot read. Check it with GitHub CLI."
         return result
 
     def set_identity(self, name: str, email: str) -> None:
@@ -207,11 +235,37 @@ class AgentGitSettings:
             self._edit_git(edits)
 
     def _check_github_config(self) -> None:
-        _github_range(self._read(self.github_file, private=True))
-        self._path(self.github_file.with_name("config.yml"))
+        # GitHub CLI parses both files. The panel's host-entry parser is for
+        # offline status and manual token changes.
+        self._read(self.github_file, private=True)
+        self._read(self.github_file.with_name("config.yml"))
+
+    def _repair_config_directory(self) -> None:
+        """Recover the old Butler-created parent in a private setup home."""
+        try:
+            with directory_fd(str(self.home)) as home_fd:
+                home = os.fstat(home_fd)
+                if home.st_uid != os.geteuid() or home.st_mode & 0o077:
+                    return
+                flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+                config_fd = os.open(".config", flags, dir_fd=home_fd)
+                try:
+                    config = os.fstat(config_fd)
+                    if config.st_uid != home.st_uid or stat.S_IMODE(config.st_mode) != 0o770:
+                        return
+                    itch = os.stat("itch", dir_fd=config_fd, follow_symlinks=False)
+                    if itch.st_uid == home.st_uid and stat.S_ISDIR(itch.st_mode) and stat.S_IMODE(itch.st_mode) == 0o700:
+                        os.fchmod(config_fd, 0o750)
+                finally:
+                    os.close(config_fd)
+        except (OSError, ValueError):
+            # The normal check will identify any unavailable or unsafe path.
+            pass
 
     def start_github_login(self) -> None:
         with self._lock:
+            if self.available():
+                self._repair_config_directory()
             self._check_github_config()
             self.github_login.start()
 

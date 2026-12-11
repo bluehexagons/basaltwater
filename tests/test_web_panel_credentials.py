@@ -19,6 +19,7 @@ from common.service_tools import web_panel_credentials as view
 from common.service_tools import web_panel_service as panel
 from common.service_tools.web_panel_features import PanelFeatures
 from lib import agent_git_settings as settings
+from lib.publishing_auth import credential_paths
 
 
 class GitSettingsTests(unittest.TestCase):
@@ -181,6 +182,71 @@ class GitSettingsTests(unittest.TestCase):
         self.assertEqual(self.manager.github_file.read_text(), original)
         self.run.assert_not_called()
 
+    def test_itch_sign_in_creates_a_parent_github_sign_in_accepts(self):
+        old_umask = os.umask(0o007)
+        try:
+            credential = credential_paths("butler", self.home)
+        finally:
+            os.umask(old_umask)
+        self.assertEqual(credential.parent.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.manager.snapshot()["git_error"], "")
+        with patch.object(self.manager.github_login, "start") as start:
+            self.manager.start_github_login()
+        start.assert_called_once_with()
+
+    def test_github_sign_in_repairs_old_itch_config_parent_and_preserves_credentials(self):
+        self.credential()
+        config = self.home / ".config"
+        itch = config / "itch"
+        itch.mkdir(mode=0o700)
+        identity = itch / "butler_creds"
+        identity.write_text("fixture-itch-credential")
+        config.chmod(0o770)
+        self.manager.git_file.write_text("# legacy global\n")
+        snapshot = self.manager.snapshot()
+        self.assertEqual(snapshot["name"], "Fixture Name")
+        for key in ("git_error", "github_error"):
+            self.assertIn("~/.config is group- or world-writable", snapshot[key])
+        with patch.object(self.manager.github_login, "start") as start:
+            self.manager.start_github_login()
+        start.assert_called_once_with()
+        self.assertEqual(config.stat().st_mode & 0o777, 0o750)
+        self.assertEqual(identity.read_text(), "fixture-itch-credential")
+        self.assertEqual(self.manager.github_file.read_text(), "github.com:\n    oauth_token: old-private-token\n")
+        snapshot = self.manager.snapshot()
+        self.assertEqual((snapshot["git_error"], snapshot["github_error"]), ("", ""))
+
+    def test_github_sign_in_retains_shared_or_linked_config_parents(self):
+        config = self.home / ".config"
+        config.mkdir()
+        config.chmod(0o770)
+        with patch.object(self.manager.github_login, "start") as start:
+            with self.assertRaisesRegex(settings.GitSettingsError, r"~/\.config is group- or world-writable"):
+                self.manager.start_github_login()
+            (config / "itch").mkdir(mode=0o700)
+            self.home.chmod(0o750)
+            with self.assertRaisesRegex(settings.GitSettingsError, r"~/\.config is group- or world-writable"):
+                self.manager.start_github_login()
+            self.assertEqual(config.stat().st_mode & 0o777, 0o770)
+            self.home.chmod(0o700)
+            destination = self.home / "linked"
+            config.rename(destination)
+            config.symlink_to(destination)
+            with self.assertRaisesRegex(settings.GitSettingsError, r"~/\.config is a symlink"):
+                self.manager.start_github_login()
+            self.assertEqual(destination.stat().st_mode & 0o777, 0o770)
+            start.assert_not_called()
+
+    def test_cli_sign_in_can_read_a_private_inline_host_entry(self):
+        self.credential("github.com: {oauth_token: fixture-private-token}\n")
+        with patch.object(self.manager.github_login, "start") as start:
+            self.manager.start_github_login()
+            start.assert_called_once_with()
+            self.manager.github_file.chmod(0o644)
+            with self.assertRaisesRegex(settings.GitSettingsError, r"hosts\.yml must be private"):
+                self.manager.start_github_login()
+            start.assert_called_once_with()
+
     def test_commented_header_is_replaced_and_inline_host_mapping_is_rejected(self):
         self.credential('"github.com": # account\n    oauth_token: old-private-token\n')
         self.manager.set_github_token("new-secret")
@@ -276,6 +342,29 @@ class CredentialViewTests(unittest.TestCase):
             handler.do_POST()
             start.assert_called_once_with()
             self.assertEqual(handler._send.call_args.kwargs["headers"], {"Location": "/credentials#github-token"})
+
+    def test_sign_in_failure_has_action_specific_title_and_safe_detail(self):
+        for exc, detail in (
+            (settings.GitSettingsError("~/.config is group- or world-writable."), "~/.config is group- or world-writable."),
+            (OSError("private provider output"), "Check that GitHub CLI (gh) is installed"),
+        ):
+            with self.subTest(exc=exc), patch.object(self.state.git_settings, "start_github_login", side_effect=exc):
+                handler = self.handler(view.GITHUB_LOGIN_ACTION, {"csrf": self.state.csrf_token})
+                handler.do_POST()
+                status, page, _ = handler._send.call_args.args
+                self.assertEqual(status, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+                self.assertIn("Could not start GitHub sign-in", page)
+                self.assertIn(detail, page)
+                self.assertNotIn("Settings could not be saved", page)
+                self.assertNotIn("private provider output", page)
+
+    def test_missing_author_and_unreadable_login_have_distinct_labels(self):
+        self.snapshot.update(name="", email="", github_present=False, github_error="~/.config/gh is a symlink.")
+        page = view.render_credentials(self.state, panel._PAGE_STYLE, {})
+        self.assertIn("Commit identity is optional for publishing", page)
+        self.assertIn("Saved GitHub login could not be checked", page)
+        self.assertIn("~/.config/gh is a symlink.", page)
+        self.assertNotIn("No saved GitHub login", page)
 
     def test_device_code_is_visible_only_with_the_trusted_https_proxy(self):
         with patch.object(self.state.git_settings, "available", return_value=True), \

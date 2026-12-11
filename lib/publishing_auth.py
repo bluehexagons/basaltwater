@@ -102,6 +102,13 @@ def native_session_present(service: str, home: Path) -> bool:
 
 def credential_paths(service: str, home: Path) -> Path:
     if service == "butler":
+        # The panel's umask permits group writes. Create the shared config
+        # parent explicitly because mkdir(parents=True) only sets the leaf mode.
+        with directory_fd(str(home)) as directory:
+            try:
+                os.mkdir(".config", mode=0o700, dir_fd=directory)
+            except FileExistsError:
+                pass
         path = private_directory(home / ".config/itch") / "butler_creds"
         private_file(path)
         return path

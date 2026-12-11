@@ -116,6 +116,15 @@ browser sign-in saves a GitHub CLI session. To configure the Git HTTPS credentia
 helper for that session as well, run `gh auth setup-git --hostname github.com` on
 the VM. See [GitHub CLI sign-in](https://cli.github.com/manual/gh_auth_login).
 
+Commit identity is optional for publishing. If an older panel created a
+group-writable `~/.config` during itch.io sign-in, **Sign in to GitHub**
+removes group write access when it recognizes the old directory permissions
+in the setup account’s private home. If the panel still flags `~/.config`,
+inspect it as the setup account on the VM. If the account owns the directory,
+the path contains no symlinks, and shared write access is unnecessary, run
+`chmod go-w -- "$HOME/.config"` and retry sign-in. This preserves the files
+inside the directory.
+
 To use a scoped token, expand **Advanced GitHub credential settings**, enter it
 in **New GitHub access token**, and select **Save or replace token**. The panel
 privately replaces this account's `github.com` entry and configures the GitHub CLI credential helper

@@ -53,6 +53,8 @@ def parse_credentials_query(raw: str) -> dict[str, str]:
 
 
 def _github_account_label(snapshot: dict) -> str:
+    if snapshot.get("github_error"):
+        return "Saved GitHub login could not be checked"
     if user := snapshot.get("github_user"):
         return "Saved account · " + str(user)
     return "Saved token" if snapshot["github_present"] else "No saved GitHub login"
@@ -90,7 +92,8 @@ def render_github_login(state) -> str:
     return f'<div data-github-login-state="{"running" if active else "ready"}"{saved}>{message}{button}</div>'
 
 
-def render_credentials(state, page_style: str, query: dict[str, str], *, error: str = "", github_sign_in: bool = False) -> str:
+def render_credentials(state, page_style: str, query: dict[str, str], *, error: str = "",
+                       error_heading: str = "Settings could not be saved", github_sign_in: bool = False) -> str:
     features = state.features()
     agent_tools = features.tools & {"codex", "claude", "opencode"}
     snapshot = state.git_settings.snapshot()
@@ -100,7 +103,7 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
     host = escape(state.manifest["host"])
     status = ""
     if error:
-        status = f'<aside class="status failed" role="alert"><strong>Settings could not be saved</strong><p>{escape(error)}</p></aside>'
+        status = f'<aside class="status failed" role="alert"><strong>{escape(error_heading)}</strong><p>{escape(error)}</p></aside>'
     elif query.get("saved") in _MESSAGES:
         status = f'<aside class="status complete" role="status"><p>{_MESSAGES[query["saved"]]}</p></aside>'
     header = f'''<header><p class="eyebrow">Basaltwater web panel</p><h1>Git &amp; credentials</h1>
@@ -114,7 +117,8 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
         git_error = f'<p role="status">{escape(str(snapshot["git_error"]))}</p>' if snapshot["git_error"] else ""
         github_error = f'<p role="status">{escape(str(snapshot["github_error"]))}</p>' if snapshot["github_error"] else ""
         github_status = escape(_github_account_label(snapshot))
-        identity_status = "Ready to commit" if snapshot["name"] and snapshot["email"] and not snapshot["git_error"] else "Commit identity needs attention"
+        identity_status = "Commit identity could not be checked" if git_error else (
+            "Ready to commit" if snapshot["name"] and snapshot["email"] else "Commit identity is optional for publishing")
         disabled = ' disabled aria-describedby="github-transport-help"' if not state.credential_transport_available() else ""
         transport_help = (
             '<p id="github-transport-help">Token changes require this panel over HTTPS. Add <code>--ssl</code> through setup, or configure the account’s GitHub CLI over SSH.</p>'
@@ -129,7 +133,7 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
         content += f'''
 <section class="account-section" id="git-identity" aria-labelledby="git-identity-heading">
 {render_heading("Commit identity", "agents", heading_id="git-identity-heading")}
-<p><strong>{identity_status}</strong> · public author fields in your global Git configuration.</p>{git_error}
+<p><strong>{identity_status}</strong> · used when creating commits on this VM.</p>{git_error}
 <form class="account-form" method="post" action="/actions/credentials/identity">{csrf}
 <label>Author name<input name="name" value="{name}" maxlength="256" autocomplete="name" required></label>
 <label>Author email<input name="email" type="email" value="{email}" maxlength="320" autocomplete="email" required></label>

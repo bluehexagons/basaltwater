@@ -87,7 +87,7 @@ from common.service_tools.web_panel_agent_tools import FORM_FIELDS, parse_tools_
 from lib.agent_tasks import AgentTasks
 from lib.agent_task_followups import ServiceApprovalPending, ServiceApprovalUnavailable
 from lib.agent_task_api import worker_status
-from lib.agent_git_settings import AgentGitSettings
+from lib.agent_git_settings import AgentGitSettings, GitSettingsError
 from common.service_tools.web_panel_credentials import (
     GITHUB_CANCEL_ACTION, GITHUB_LOGIN_ACTION, GITHUB_LOGIN_STATUS, GITHUB_REPOSITORIES,
     parse_credentials_query, render_credentials, render_github_login,
@@ -2795,12 +2795,16 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                     self.state.git_settings.start_github_login()
                 elif self.state.git_settings.available():
                     self.state.git_settings.github_login.cancel()
+            except GitSettingsError as exc:
+                error = str(exc)
             except (OSError, RuntimeError, ValueError):
-                page = render_credentials(self.state, _PAGE_STYLE, {}, github_sign_in=True,
-                                          error="Could not start GitHub sign-in. Check GitHub CLI and the VM account’s credential files.")
-                self._send(HTTPStatus.UNPROCESSABLE_ENTITY, page, "text/html")
+                error = "Check that GitHub CLI (gh) is installed and runnable by the setup account."
+            else:
+                self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/credentials#github-token"})
                 return
-            self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/credentials#github-token"})
+            heading = "Could not start GitHub sign-in" if path == GITHUB_LOGIN_ACTION else "Could not cancel GitHub sign-in"
+            page = render_credentials(self.state, _PAGE_STYLE, {}, github_sign_in=True, error=error, error_heading=heading)
+            self._send(HTTPStatus.UNPROCESSABLE_ENTITY, page, "text/html")
             return
         action = path.rsplit("/", 1)[-1]
         fields = {"identity": {"csrf", "name", "email"}, "github": {"csrf", "token"}, "github-remove": {"csrf", "confirmation"}}
