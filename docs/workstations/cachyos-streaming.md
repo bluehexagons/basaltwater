@@ -64,6 +64,12 @@ VA-API initialization fails. Other settings, explicit encoder selections, and
 active services are retained. Unknown/mixed GPU layouts retain automatic
 selection; setup does not install or modify graphics drivers.
 
+Setup checks the systemd user manager's `CONFIGURATION_DIRECTORY` and
+`XDG_CONFIG_HOME` before falling back to `~/.config/sunshine/sunshine.conf`.
+If `SUNSHINE_MIGRATE_CONFIG=1` calls for migrating an existing configuration on
+startup, setup leaves the destination available for Sunshine's migration.
+See [Sunshine's Linux configuration lookup](https://github.com/SunshineStream/Sunshine/blob/master/src/platform/linux/misc.cpp).
+
 If logs stop at `Trying encoder [vulkan]` or `Creating encoder [h264_vulkan]`
 and the crash stack points into the Intel Mesa Vulkan driver, try the documented
 `encoder = vaapi` setting in your existing Sunshine configuration, after

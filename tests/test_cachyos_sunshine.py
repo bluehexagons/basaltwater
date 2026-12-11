@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -33,6 +34,7 @@ class SunshineSetupTests(unittest.TestCase):
         ]))
         self.path = self.home / ".config/sunshine/sunshine.conf"
         self.state = "inactive"
+        self.manager_env = {}
         stack.enter_context(patch.object(sunshine, "_home", return_value=self.home))
         stack.enter_context(patch.object(sunshine, "can_manage_system_services", return_value=True))
         stack.enter_context(patch.object(sunshine, "is_dry_run", return_value=False))
@@ -50,6 +52,8 @@ class SunshineSetupTests(unittest.TestCase):
                     f"Restart=on-failure\nActiveState={self.state}\n")
         elif command[0] == "pacman":
             text = "sunshine\n"
+        elif command[0] == "busctl":
+            text = json.dumps({"type": "as", "data": [f"{key}={value}" for key, value in self.manager_env.items()]})
         elif "is-active" in command:
             text = "active\n"
         elif "is-enabled" in command:
@@ -218,6 +222,37 @@ class SunshineSetupTests(unittest.TestCase):
         self.encoder.assert_not_called()
         self.assertFalse(self.path.parent.exists())
 
+    def test_encoder_uses_the_user_managers_configuration_root(self):
+        xdg_root = self.home / "desktop config"
+        config_directory = self.home / "systemd config"
+        self.manager_env["XDG_CONFIG_HOME"] = xdg_root
+        with patch.dict(sunshine.os.environ, {"XDG_CONFIG_HOME": str(self.home / "terminal config")}):
+            sunshine.configure(self.config)
+            self.encoder.assert_called_once_with(xdg_root / "sunshine/sunshine.conf")
+            self.encoder.reset_mock()
+            self.manager_env["CONFIGURATION_DIRECTORY"] = config_directory
+            sunshine.configure(self.config)
+            self.encoder.assert_called_once_with(config_directory / "sunshine/sunshine.conf")
+
+    def test_sunshine_can_migrate_an_existing_config_on_startup(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text("encoder = vulkan\n")
+        root = self.home / "new config"
+        self.manager_env.update(XDG_CONFIG_HOME=root, SUNSHINE_MIGRATE_CONFIG="1")
+        sunshine.configure(self.config)
+        self.encoder.assert_not_called()
+        self.assertFalse(root.exists())
+        self.assertEqual(self.path.read_text(), "encoder = vulkan\n")
+        self.command.assert_any_call(["systemctl", "--user", "enable", "--now", sunshine.SERVICE],
+                                     check=False, capture_output=True, timeout=30)
+
+    def test_invalid_manager_config_root_stops_before_changes(self):
+        self.manager_env["XDG_CONFIG_HOME"] = "relative/config"
+        with self.assertRaisesRegex(ValueError, "configuration root must be an absolute path"):
+            sunshine.configure(self.config)
+        self.encoder.assert_not_called()
+        self.assertFalse(any("enable" in call.args[0] for call in self.command.call_args_list))
+
     def test_verified_intel_defaults_to_vaapi_and_preserves_other_settings(self):
         self.path.parent.mkdir(parents=True)
         self.path.write_text("# personal comment\nfps = 60\n")
@@ -256,7 +291,8 @@ class SunshineSetupTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sunshine.configure(self.config)
         self.assertEqual(outside.read_text(), "keep\n")
-        self.command.assert_not_called()
+        self.encoder.assert_not_called()
+        self.assertFalse(any("enable" in call.args[0] for call in self.command.call_args_list))
 
 
 if __name__ == "__main__":

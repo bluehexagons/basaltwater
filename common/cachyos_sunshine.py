@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import re
@@ -20,14 +21,41 @@ SERVICE = "app-dev.lizardbyte.app.Sunshine.service"
 UNIT = "/usr/lib/systemd/user/" + SERVICE
 
 
-def _config_path(home: Path) -> Path:
-    path = home / ".config/sunshine/sunshine.conf"
+def _config_path(home: Path) -> Path | None:
+    """Resolve the package service's config root from its user manager."""
+    result = run([
+        "busctl", "--user", "--json=short", "get-property", "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "Environment",
+    ], check=False, capture_output=True, timeout=15)
+    try:
+        payload = json.loads(result.stdout) if result.returncode == 0 else {}
+        values = payload.get("data") if isinstance(payload, dict) and payload.get("type") == "as" else None
+        if not isinstance(values, list) or not all(isinstance(item, str) and "=" in item for item in values):
+            raise ValueError
+        environment = dict(item.split("=", 1) for item in values)
+    except (TypeError, ValueError):
+        raise RuntimeError("Could not read the user manager's Sunshine configuration environment") from None
+    default = home / ".config"
+    root = Path(environment.get("CONFIGURATION_DIRECTORY") or environment.get("XDG_CONFIG_HOME") or default)
+    if not root.is_absolute() or ".." in root.parts:
+        raise ValueError("Sunshine configuration root must be an absolute path without parent traversal")
+    path = root / "sunshine/sunshine.conf"
     validate_filesystem_path(str(path))
-    for parent in (path.parent, *path.parent.parents):
-        if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+    for parent in reversed(path.parents):
+        try:
+            info = parent.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISDIR(info.st_mode):
             raise ValueError("Unsafe Sunshine configuration directory")
-        if parent.is_relative_to(home) and parent.exists() and parent.stat().st_uid != os.getuid():
+        if (parent.is_relative_to(home) or parent in (root, path.parent)) and info.st_uid != os.getuid():
             raise ValueError("Sunshine configuration directories must belong to the desktop user")
+    # Creating the destination would prevent Sunshine from migrating the legacy
+    # directory (which may contain the owner's existing credentials and apps).
+    legacy = default / "sunshine"
+    if (root != default and environment.get("SUNSHINE_MIGRATE_CONFIG") == "1"
+            and not path.parent.exists() and legacy.exists()):
+        return None
     if path.exists() or path.is_symlink():
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > 65536:
@@ -35,14 +63,14 @@ def _config_path(home: Path) -> Path:
     return path
 
 
-def preflight(config: SetupConfig) -> None:
+def preflight(config: SetupConfig) -> Path | None:
     if not can_manage_system_services(config.machine_type):
         raise ValueError("This machine cannot manage Sunshine's user service")
-    _config_path(_home(config))
     result = run(["systemctl", "--user", "is-active", "graphical-session.target"],
                  check=False, capture_output=True, timeout=15)
     if result.returncode or result.stdout.strip() != "active":
         raise ValueError("Sunshine setup requires an active KDE graphical session")
+    return _config_path(_home(config))
 
 
 def _default_intel_encoder(path: Path) -> None:
@@ -99,8 +127,7 @@ def configure(config: SetupConfig) -> None:
     if config.dry_run or is_dry_run():
         print("  Would enable Sunshine at KDE login and start its user service; normal quit stays stopped")
         return
-    preflight(config)
-    path = _config_path(_home(config))
+    path = preflight(config)
     result = run(["systemctl", "--user", "show", SERVICE, "--property=LoadState",
                   "--property=FragmentPath", "--property=DropInPaths", "--property=Restart",
                   "--property=ActiveState"], capture_output=True, timeout=15)
@@ -114,7 +141,10 @@ def configure(config: SetupConfig) -> None:
         if owner.stdout.strip() != "sunshine":
             raise RuntimeError("Sunshine unit and executable must belong to the native sunshine package")
     if values["ActiveState"] != "active":
-        _default_intel_encoder(path)
+        if path is None:
+            print("  Sunshine configuration migration requested; leaving encoder settings to Sunshine")
+        else:
+            _default_intel_encoder(path)
     since = int(time.time())
     run(["systemctl", "--user", "reset-failed", SERVICE], timeout=15)
     try:
