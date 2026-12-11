@@ -64,14 +64,16 @@ def capture(fd: int, node: int, output_fd: int, next_frame: int = 0, crop: list 
             raise RuntimeError("Cannot read the selected frame")
         try:
             stride, offset = info.stride[0], info.offset[0]
-            if stride < width * 4 or len(mapped.data) < offset + stride * (height - 1) + width * 4:
+            # PyGObject copies the mapped buffer when reading the data property.
+            frame = mapped.data
+            if stride < width * 4 or len(frame) < offset + stride * (height - 1) + width * 4:
                 raise ValueError("Invalid RGBA frame layout")
             compressor = zlib.compressobj()
             digest = hashlib.sha256()
             chunks = []
             for row in range(y, y + image_height):
                 start = offset + row * stride + x * 4
-                pixels = mapped.data[start:start + image_width * 4]
+                pixels = frame[start:start + image_width * 4]
                 digest.update(pixels)
                 chunks.append(compressor.compress(b"\0" + pixels))
             chunks.append(compressor.flush())

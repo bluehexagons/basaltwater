@@ -16,7 +16,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, PropertyMock, call, patch
 import zlib
 
 from desktop import client, control_state, native_session as native, portal_capture
@@ -540,7 +540,10 @@ class NativeCanvasTests(unittest.TestCase):
     def test_crop_helper_decodes_padded_rows_with_explicit_origin(self) -> None:
         buffer = Mock(pts=123)
         buffer.get_size.return_value = 28
-        buffer.map.return_value = True, SimpleNamespace(data=b"HEADabcdWXYZPAD!efghIJKLPAD!")
+        mapped = Mock()
+        data = PropertyMock(return_value=b"HEADabcdWXYZPAD!efghIJKLPAD!")
+        type(mapped).data = data
+        buffer.map.return_value = True, mapped
         sample, pipeline, sink = Mock(), Mock(), Mock()
         sample.get_buffer.return_value = buffer
         sink.emit.return_value = sample
@@ -552,6 +555,8 @@ class NativeCanvasTests(unittest.TestCase):
         path = self.home / "crop.png"
         with patch.dict("sys.modules", {"gi": Mock(), "gi.repository": SimpleNamespace(Gst=gst, GstVideo=video)}), path.open("w+b") as stream:
             result = portal_capture.capture(42, 17, stream.fileno(), crop=[1, 0, 1, 2])
+        data.assert_called_once_with()
+        buffer.unmap.assert_called_once_with(mapped)
         self.assertEqual(result["geometry"], [2,2])
         self.assertEqual(result["image_geometry"], [1,2])
         self.assertEqual(result["image_origin"], [1,0])
