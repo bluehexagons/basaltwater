@@ -75,11 +75,14 @@ def steam_depots(project: dict) -> list[str]:
     return [project["depot"], *project.get("extra_depots", [])]
 
 
-def upload_identity(project: dict, artifact_digest: str) -> str:
+def upload_identity(project: dict, artifact_digest: str, *, version: str = "") -> str:
     fields = {"provider": project["provider"], "destination": project["target"],
               "depot": project.get("depot", ""), "digest": artifact_digest}
     if project.get("extra_depots"):
         fields.update(depot="", depots=sorted(steam_depots(project), key=int))
+    if version and project["provider"] == "butler":
+        # Butler sends the version to itch.io even for identical files.
+        fields["version"] = version
     return digest(fields)
 
 
@@ -738,15 +741,16 @@ class Publishing:
 
     def queue_upload(self, db, artifact: dict, project: dict, principal: str) -> dict:
         """Reserve a validated artifact within the caller's approval transaction."""
-        identity = upload_identity(project, artifact["digest"])
-        previous = db.execute("SELECT run FROM dispatches WHERE identity=?", (identity,)).fetchone()
+        reservations = self.store.upload_reservations(db, [artifact], {project["id"]: project}, include_scheduled=True)
+        previous = reservations.get(artifact["id"])
         if previous:
-            run = self.store.get(db, "runs", previous[0])
+            run = self.store.get(db, "runs", previous["id"])
             if not (run["state"] == "queued" and run.get("job")):
                 return run
             self._cancel_queued(db, run)
         if self.has_unresolved_upload(db, project):
             raise ValueError("Reconcile the destination's previous upload before publishing another build")
+        identity = upload_identity(project, artifact["digest"], version=artifact["build_id"])
         record = {"id": self.store.new_id(), "project": project["id"], "artifact": artifact["id"], "project_config": project,
                   "identity": identity, "state": "queued", "created": now(), "job": "", "operation": "upload",
                   "build_id": artifact["build_id"], "artifact_digest": artifact["digest"], "source": artifact.get("source")}

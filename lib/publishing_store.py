@@ -196,7 +196,9 @@ class PublishingStore:
             projects -= {project["id"] for project in result["projects"]}
             result["projects"].extend(self.get(db, "projects", project) for project in sorted(projects))
             if include_uploads:
-                result["artifact_uploads"] = self._artifact_uploads(db, result["artifacts"], result["projects"])
+                result["artifact_uploads"] = self.upload_reservations(
+                    db, result["artifacts"], {project["id"]: project for project in result["projects"]},
+                )
             reviews = {}
             for draft in result["drafts"]:
                 row = db.execute("SELECT hash,principal,reviewed FROM reviews WHERE revision=?", (draft["id"],)).fetchone()
@@ -222,26 +224,40 @@ class PublishingStore:
         return result
 
     @staticmethod
-    def _artifact_uploads(db, artifacts: list[dict], projects: list[dict]) -> dict:
+    def upload_reservations(db, artifacts: list[dict], projects: dict[str, dict], *,
+                            include_scheduled: bool = False) -> dict[str, dict]:
         """Read the reservations an approval would encounter, even outside recent history."""
         from lib.publishing import upload_identity
 
-        projects_by_id = {project["id"]: project for project in projects}
-        identities = {artifact["id"]: upload_identity(projects_by_id[artifact["project"]], artifact["digest"])
-                      for artifact in artifacts}
-        if not identities:
+        keys = {}
+        for artifact in artifacts:
+            project = projects[artifact["project"]]
+            version = artifact["build_id"]
+            keys[artifact["id"]] = (upload_identity(project, artifact["digest"], version=version),
+                                    upload_identity(project, artifact["digest"]), version)
+        if not keys:
             return {}
-        unique = set(identities.values())
+        unique = {key for current, legacy, _ in keys.values() for key in (current, legacy)}
         placeholders = ",".join("?" for _ in unique)
         rows = db.execute(f"""
-            SELECT dispatches.identity, records.id, json_extract(document, '$.state'),
-                   json_extract(document, '$.build_id')
-            FROM dispatches JOIN records ON records.kind='runs' AND records.id=dispatches.run
+            SELECT dispatches.identity, run.id, json_extract(run.document, '$.state'),
+                   coalesce(nullif(json_extract(run.document, '$.build_id'), ''), json_extract(artifact.document, '$.build_id'))
+            FROM dispatches JOIN records AS run ON run.kind='runs' AND run.id=dispatches.run
+            LEFT JOIN records AS artifact ON artifact.kind='artifacts'
+                AND nullif(json_extract(run.document, '$.build_id'), '') IS NULL
+                AND artifact.id=json_extract(run.document, '$.artifact')
             WHERE dispatches.identity IN ({placeholders})
-              AND (json_extract(document, '$.state') != 'queued' OR coalesce(json_extract(document, '$.job'), '') = '')
-            """, tuple(unique))
+              AND (? OR json_extract(run.document, '$.state') != 'queued' OR coalesce(json_extract(run.document, '$.job'), '') = '')
+            """, (*unique, include_scheduled))
         runs = {identity: {"id": run, "state": state, "build_id": build_id} for identity, run, state, build_id in rows}
-        return {artifact: runs[identity] for artifact, identity in identities.items() if identity in runs}
+        reservations = {}
+        for artifact, (current, legacy, version) in keys.items():
+            if current in runs:
+                reservations[artifact] = runs[current]
+            elif legacy in runs and runs[legacy]["build_id"] == version:
+                # Older Butler runs keyed on content alone. Reuse only the same version.
+                reservations[artifact] = runs[legacy]
+        return reservations
 
     @staticmethod
     def new_id() -> str:

@@ -23,7 +23,7 @@ from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_publishing as view
 from common.service_tools import web_panel_publishing_github as github_projects
 from common.service_tools.web_panel_features import PanelFeatures
-from lib.publishing import project_revision
+from lib.publishing import project_revision, upload_identity
 from lib.publishing_archive import complete_archive
 from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import PublishingAuth, credential_paths
@@ -826,7 +826,6 @@ class PublishingPanelTests(unittest.TestCase):
         previous = self.publisher.upload(self.publisher.prepare("game")["id"], principal="operator")
         with self.publisher.store.transaction() as db:
             self.publisher.store.put(db, "runs", {**previous, "state": "unknown"})
-        (self.output / "game.bin").write_bytes(b"next release")
         complete_record(str(self.repo), "build", "v2", self.project["record"])
         group = save_group(self.publisher, "Example game")
         track = save_track(self.publisher, group["id"], "Default", "", "", ["game"])
@@ -2209,29 +2208,53 @@ class PublishingPanelTests(unittest.TestCase):
         build = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=artifact["id"])
         self.assertIn('type="checkbox" name="confirmation" value="yes" required >', build)
 
-    def test_identical_files_link_to_the_original_upload_outside_recent_history(self):
+    def test_itch_upload_matches_legacy_history_by_version_even_after_artifact_cleanup(self):
         first = self.publisher.prepare("game")
         run = self.publisher.upload(first["id"], principal="operator")
         with self.publisher.store.transaction() as db:
-            self.publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "42"})
+            identity = upload_identity(self.project, first["digest"])
+            db.execute("UPDATE dispatches SET identity=? WHERE run=?", (identity, run["id"]))
+            legacy = {**run, "identity": identity, "state": "uploaded", "receipt": "42"}
+            legacy.pop("build_id")
+            legacy.pop("artifact_digest")
+            self.publisher.store.put(db, "runs", legacy)
             for index in range(200):
                 self.publisher.store.put(db, "runs", {**run, "id": f"prior-{index}", "state": "preflight-failed"})
-        self.publisher.remove_artifact(first["id"])
-        complete_record(str(self.repo), "build", "internal-2", self.project["record"])
-        repeated = self.publisher.prepare("game")
-        self.assertEqual(repeated["digest"], first["digest"])
-        self.assertEqual(self.publisher.upload(repeated["id"])["id"], run["id"])
-
-        page = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=repeated["id"])
-        self.assertIn("The same files were approved as <strong>internal-1</strong>.", page)
-        self.assertNotIn('action="/actions/publishing/upload', page)
         link = f'/publishing?run={run["id"]}#run-{run["id"]}'
-        self.assertIn(f'href="{link}">View upload status', page)
+        for retained in (True, False):
+            with self.subTest(retained=retained):
+                if not retained:
+                    self.publisher.remove_artifact(first["id"])
+                repeated = self.publisher.prepare("game")
+                self.assertEqual(self.publisher.upload(repeated["id"])["id"], run["id"])
+                page = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=repeated["id"])
+                self.assertIn(f'href="{link}">View upload status', page)
+                self.assertNotIn('action="/actions/publishing/upload', page)
         destination = view.render_publishing(self.state, panel._PAGE_STYLE, view="destination", destination_id="game")
         self.assertIn(f'href="{link}">View upload status', destination)
         handler = self.handler(link.split("#")[0])
         handler.do_GET()
         self.assertIn(f'id="run-{run["id"]}"', handler._send.call_args.args[1])
+
+        complete_record(str(self.repo), "build", "internal-2", self.project["record"])
+        next_build = self.publisher.prepare("game")
+        self.assertEqual(next_build["digest"], first["digest"])
+        page = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=next_build["id"])
+        self.assertIn("Approve internal-2 for owner/game:linux", page)
+        self.assertNotIn(f'href="{link}">View upload status', page)
+        with patch.object(self.state.publishing, "start_worker") as start:
+            fields = {"csrf": self.state.csrf_token, "artifact": next_build["id"]}
+            self.handler("/actions/publishing/upload", fields).do_POST()
+            start.assert_not_called()
+            for _ in range(2):
+                handler = self.handler("/actions/publishing/upload", {**fields, "confirmation": "yes"})
+                handler.do_POST()
+                handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+            updated = self.publisher.status()["runs"][0]
+            self.assertNotEqual(updated["id"], run["id"])
+            self.assertEqual(updated["build_id"], "internal-2")
+            handler.send_header.assert_any_call("Location", f'/publishing?run={updated["id"]}#run-{updated["id"]}')
+        self.assertEqual(self.publisher.upload(next_build["id"])["id"], updated["id"])
 
         self.publisher.save_project("new-channel", str(self.repo), "butler", "owner/game:web")
         channel_build = self.publisher.prepare("new-channel")

@@ -568,7 +568,9 @@ project for a second browser embed, as described in
    GitHub** on the destination card and wait for the rollout to update. Review
    and approve the remaining uploads once the archive is restored.
 3. Follow each upload from the rollout page. itch.io processes its channel builds
-   after upload. If checks end while itch.io still shows a pending build or a
+   after upload. When a platform’s files are unchanged, approval still sends
+   the new version to that itch.io channel so platforms stay in sync.
+   If checks end while itch.io still shows a pending build or a
    different current build, use **Check itch.io again** on the rollout. If the
    check confirms a processing failure, choose **Record failed processing and
    allow retry**, then approve the remaining uploads. When the Steamworks
@@ -660,8 +662,9 @@ channel receipts, and Steam upload and branch BuildIDs for a tag.
    **Retry this archive selection** in **Recent preparations** when available.
    The retry checks the original archive identity and checksum again.
 3. Approval opens the run in **Publish history** with its status and provider BuildID.
-   When a build contains files already approved for the same destination, use
-   **View upload status** to open the original run.
+   Use **View upload status** when the same files and version already have an
+   upload for the itch.io channel. A different version requires fresh approval.
+   Steam can reuse an upload of identical files across versions.
    If Butler stops before upload because it has no saved session, follow the
    sign-in link in the run, then return to the same prepared build for a fresh
    approval.

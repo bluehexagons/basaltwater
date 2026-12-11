@@ -6,7 +6,7 @@ from contextlib import nullcontext
 import json
 import re
 
-from lib.publishing import Publishing, project_revision, provider, steam_depots, target, upload_identity
+from lib.publishing import Publishing, project_revision, provider, steam_depots, target
 from lib.publishing_archive import retained_archives
 from lib.publishing_github import ReleaseImportError, published_release_archives, release_asset_name
 from lib.publishing_itch import allow_retry_from_panel, queue_check, rollout_channel_status, status_build_id
@@ -514,12 +514,9 @@ def _member_state(manager, db, member: dict, version: str) -> dict:
     same_build = bool(artifact and artifact["build_id"] == version and artifact["project_revision"] == member["revision"])
     run = _find(db, "runs", member["run"]) if member.get("run") else None
     if same_build and not revised and (not run or run["state"] not in ACTIVE | SUCCESS | UNCERTAIN):
-        identity = upload_identity(project, artifact["digest"])
-        reservation = db.execute("SELECT run FROM dispatches WHERE identity=?", (identity,)).fetchone()
+        reservation = manager.store.upload_reservations(db, [artifact], {project["id"]: project}).get(artifact_id)
         if reservation:
-            candidate = manager.store.get(db, "runs", reservation[0])
-            if not (candidate["state"] == "queued" and candidate.get("job")):
-                run = candidate
+            run = {**manager.store.get(db, "runs", reservation["id"]), "build_id": reservation["build_id"] or ""}
     return {"member": member, "project": project, "request": request, "artifact": artifact, "run": run,
             "revised": revised, "same_build": same_build, "web_entry": row[1] if row else None}
 
@@ -548,8 +545,8 @@ def _details(manager, db, rollout_id: str) -> dict:
             if restore:
                 item["restore"] = {"state": restore[0], "message": restore[1]}
         if run and run["state"] in ACTIVE | SUCCESS:
-            if run["build_id"] != rollout["version"] and (project["provider"] != "steamcmd" or run["state"] not in SUCCESS):
-                item["block"] = "These files already have an upload under a different version."
+            if project["provider"] == "steamcmd" and run["state"] in ACTIVE and run.get("build_id") != rollout["version"]:
+                item["block"] = _BUSY_UPLOAD
             elif project["provider"] == "butler" and run["project_config"].get("hidden", False) != project.get("hidden", False):
                 item["block"] = "The existing upload used different channel visibility settings. Check this channel on itch.io."
         elif unresolved := manager.unresolved_upload_id(db, project):

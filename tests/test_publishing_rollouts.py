@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from lib.publishing import Publishing
 from lib.publishing_artifacts import complete_record
+from lib.publishing_auth import credential_paths
 from lib.publishing_preparation import queue_preparation, work_preparations
 from lib.publishing_rollouts import (
     RolloutError, approve_rollout, confirm_steam, import_github_group, link_github_destination, project_organization,
@@ -16,6 +17,7 @@ from lib.publishing_rollouts import (
     review_token, rollout_details, save_group, save_track, start_rollout, steam_ready,
 )
 from lib.publishing_store import digest
+from lib.publishing_worker import work
 
 
 class RolloutTests(unittest.TestCase):
@@ -185,6 +187,43 @@ class RolloutTests(unittest.TestCase):
         with self.assertRaisesRegex(RolloutError, "current|different preparation"):
             self.start()
         self.assertEqual([row["id"] for row in self.manager.status(include_tools=False)["preparations"]], [first["id"]])
+
+    def test_unchanged_itch_build_gets_the_new_rollout_version_and_steam_reuses_its_upload(self):
+        for key in ("steam", "test", "linux"):
+            self.prepare(key, "v1")
+        first = self.start()
+        work_preparations(self.manager)
+        approved = approve_rollout(self.manager, first["id"], review_token(self.read(first)), "operator", self.tools)
+        first_runs = {item["project"]: item["run"] for item in approved["members"]}
+
+        (self.home / "linux/export/game.bin").write_bytes(b"new Linux build")
+        for key in first_runs:
+            self.prepare(key, "v2")
+        second = self.start(version="v2")
+        work_preparations(self.manager)
+        self.assertFalse(ready_to_approve(self.read(second)))
+        self.finish_uploads(first)
+        details = self.read(second)
+        self.assertTrue(ready_to_approve(details))
+        self.assertEqual({run["build_id"] for run in self.manager.status(include_tools=False)["runs"]}, {"v1"})
+        approved = approve_rollout(self.manager, second["id"], review_token(details), "operator", self.tools)
+        second_runs = {item["project"]: item["run"] for item in approved["members"]}
+        self.assertEqual(second_runs["steam"], first_runs["steam"])
+        self.assertNotEqual(second_runs["test"], first_runs["test"])
+        self.assertNotEqual(second_runs["linux"], first_runs["linux"])
+        self.assertFalse(steam_ready(self.read(second)))
+
+        identity = credential_paths("butler", self.home)
+        identity.write_text("disposable test credential")
+        identity.chmod(0o600)
+        with patch("lib.publishing_worker.executable", return_value="/fixture/butler"), patch(
+            "lib.publishing_worker.execute", return_value={"state": "uploaded", "receipt": "44"}
+        ) as execute:
+            work(self.manager, queue="dispatch")
+        self.assertEqual(execute.call_count, 2)
+        self.assertEqual({call.args[2][-3] for call in execute.call_args_list}, {"studio/game:test", "studio/game:linux"})
+        self.assertTrue(all(call.args[2][-2:] == ["--userversion", "v2"] for call in execute.call_args_list))
+        self.assertTrue(all("--if-changed" not in call.args[2] for call in execute.call_args_list))
 
     def test_pending_and_failed_itch_processing_hold_the_steam_switch(self):
         for key in ("steam", "test", "linux"):
