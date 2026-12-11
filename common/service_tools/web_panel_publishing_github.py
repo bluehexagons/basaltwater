@@ -12,6 +12,7 @@ from common.service_tools.web_panel_publishing_import import _button, _notice, _
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing_github import ReleaseImportError, ReleasePending, release_choices
 from lib.publishing_project_import import DiscoveryError, github_repository, itch_game, list_itch_games
+from lib.publishing_release_storage import archive_default, release_mount
 from lib.publishing_rollouts import (
     MAX_ITCH_CHANNELS, RolloutError, destination_matches_repository, github_group, import_github_group, link_github_destination,
 )
@@ -28,11 +29,13 @@ _STYLE_SETUP = """
 .publishing-setup .publishing-form > .publishing-disclosure > label { display:grid; gap:4px; margin:8px 0; }
 .publishing-setup .publishing-form > [role=status] { flex-basis:100%; }
 .publishing-setup .publishing-form > .publishing-github-repository { flex:1 1 100%; }
+.publishing-setup [data-publishing-setup-picker] { flex:1 1 210px; min-width:0; }
+.publishing-setup [data-publishing-setup-picker] select { display:block; width:100%; margin-top:6px; }
 """
 FIELDS = {
     "step", "group", "github_repository", "provider", "existing", "track", "branch", "game", "game_choice",
     "channel", "target", "app_choice", "depot", "username", "asset", "asset_choice", "prerelease",
-    "extra_depots", "depot_assets", "hidden", "unwrap", "track_id", "revision",
+    "extra_depots", "depot_assets", "hidden", "unwrap", "github_storage", "track_id", "revision",
 }
 
 
@@ -65,6 +68,10 @@ def parse_query(raw: str) -> tuple[str, str, str]:
 def _form(state, content: str, *, group: str = "", service: str = "") -> str:
     context = (_hidden("group", group) if group else "") + (_hidden("provider", service) if service else "")
     return f'<form class="publishing-form" method="post" action="{ACTION}">' + _hidden("csrf", state.csrf_token) + context + content + "</form>"
+
+
+def _picker(field: str, choices: str) -> str:
+    return f'<div data-publishing-setup-picker="{field}">{choices}</div>' if choices else ""
 
 
 def render_import(state, page_style: str, *, group: str = "", repository: str = "", error: str = "") -> str:
@@ -102,10 +109,15 @@ def render_destination(state, page_style: str, group: dict, service: str, values
     with state.publishing.store.transaction() as db:
         tracks = state.publishing.store.records(db, "publishing_tracks")
         destinations = {item["id"]: item for item in state.publishing.store.records(db, "projects")}
+        default_mount = archive_default(db)
     own_tracks = [item for item in tracks if item["group"] == group_id]
     fixed = next((item for item in own_tracks if item["id"] == track_id), None)
     if track_id and not fixed:
-        raise RolloutError("This release track is no longer available in the project.")
+        if not values:
+            raise RolloutError("This release track is no longer available in the project.")
+        error = "The release track is no longer available. Choose an existing track or enter a new name before saving."
+        values = {**values, "track": ""}
+        track_id = ""
     names = sorted((item["name"] for item in own_tracks), key=str.casefold)
     track_name = values.get("track", next((name for name in names if name.casefold() == "default"), names[0] if names else "Default"))
     suggestions = list(dict.fromkeys([*names, "Default", "Testing"]))
@@ -160,8 +172,8 @@ def render_destination(state, page_style: str, group: dict, service: str, values
                                  "channel", "itch.io channel name", values.get("channel", ""), hint="For example, web or windows-testing.")
         if game_labels:
             choices = sorted(game_labels.items(), key=lambda row: row[1].casefold())
-            destination = _select("game_choice", "Projects you can edit" if catalog else "Already linked itch.io games", choices, optional=True,
-                                  empty_label="Use the game address below") + destination
+            destination = _picker("game", _select("game_choice", "Projects you can edit" if catalog else "Already linked itch.io games",
+                                  choices, optional=True, empty_label="Use the game address below")) + destination
         destination += _button("Find my itch.io projects", "catalog") + _itch_channel_help()
         advanced = _checkbox("hidden", "Create a new channel as hidden", checked=values.get("hidden") == "yes")
     else:
@@ -171,7 +183,8 @@ def render_destination(state, page_style: str, group: dict, service: str, values
                        + _input("depot", "Steam DepotID", values.get("depot", ""))
                        + _input("username", "Steam account name", values.get("username", saved_account)))
         if catalog:
-            destination = _select("app_choice", "Steam apps", catalog, optional=True, empty_label="Use the AppID below") + destination
+            destination = _picker("target", _select("app_choice", "Steam apps", catalog, optional=True,
+                                                   empty_label="Use the AppID below")) + destination
         if api_key_saved(state.publishing):
             destination += _button("Find Steam apps", "catalog")
         destination += branch
@@ -184,12 +197,18 @@ def render_destination(state, page_style: str, group: dict, service: str, values
                      hint="Use {tag} to follow versioned filenames, or leave blank to choose an archive later.")
     if release:
         tag, archives = release
-        archive = _notice(f"Archives in {tag}" if archives else f"{tag} has no supported build archives.") + _release_picker(
-            tag, archives, values.get("asset", "")) + archive
-    advanced += _checkbox("unwrap", "Remove the outer archive folder", checked=values.get("unwrap") == "yes")
-    fields = (track + destination + archive + _checkbox("prerelease", "Track GitHub prereleases", checked=prerelease) +
-              _button("Find release archives", "releases") + _disclose("Advanced destination settings", advanced,
-                  opened=any(values.get(key) for key in ("extra_depots", "depot_assets", "hidden", "unwrap"))) +
+        archive = (_notice(f"Archives in {tag}" if archives else f"{tag} has no supported build archives.") +
+                   _picker("asset", _release_picker(tag, archives, values.get("asset", ""))) + archive)
+    storage = values.get("github_storage", default_mount)
+    advanced += (_checkbox("unwrap", "Remove the outer archive folder", checked=values.get("unwrap") == "yes") +
+                 _input("github_storage", "Archive storage mount", storage, required=False,
+                        hint="Enter a writable HDD or SMB mount for compressed builds. Leave blank for local storage."))
+    advanced_open = storage != default_mount or any(values.get(key) for key in ("extra_depots", "depot_assets", "hidden", "unwrap"))
+    # Give implicit keyboard submission the same action and validation as the visible Save button.
+    default_submit = '<button type="submit" name="step" value="create" hidden></button>'
+    fields = (default_submit + track + destination + archive +
+              _checkbox("prerelease", "Track GitHub prereleases", checked=prerelease) +
+              _button("Find release archives", "releases") + _disclose("Advanced destination settings", advanced, opened=advanced_open) +
               _button("Save and link destination", "create", primary=True))
     content += _form(state, fields, group=group_id, service=service) + '</section>'
     return _document(state, page_style, title, content, project_href(group_id, track=track_id))
@@ -223,7 +242,8 @@ def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
     if step not in {"catalog", "releases", "link", "create"} or service not in _STOREFRONTS or service not in state.features().tools:
         raise ValueError("Invalid destination action")
     group = github_group(state.publishing, group_id)
-    if any(len(value) > (1500 if key == "depot_assets" else 512) for key, value in values.items()):
+    lengths = {"depot_assets": 1500, "github_storage": 4096}
+    if any(len(value) > lengths.get(key, 512) for key, value in values.items()):
         raise ValueError("Invalid destination field length")
     # Normalize picker selections before any rerender so the draft survives
     # subsequent lookups and validation failures.
@@ -253,6 +273,12 @@ def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
         else:
             destination = (itch_game(values.get("game", "")) + ":" + values.get("channel", "").strip()
                            if service == "butler" else values.get("target", "").strip())
+            storage = values.get("github_storage")
+            if storage:
+                try:
+                    storage = release_mount(storage)
+                except ValueError:
+                    raise RolloutError("Enter the absolute HDD or SMB mount point, or clear Archive storage mount to use local storage.") from None
             link_github_destination(state.publishing, group_id, service, values.get("track", ""), values.get("branch", ""),
                                     storefront_target=destination, depot=values.get("depot", "").strip(),
                                     username=values.get("username", "").strip(), asset=values.get("asset", "").strip(),
@@ -260,7 +286,7 @@ def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
                                     extra_depots=values.get("extra_depots", "") if service == "steamcmd" else "",
                                     depot_assets=values.get("depot_assets", "") if service == "steamcmd" else "",
                                     hidden=service == "butler" and values.get("hidden") == "yes",
-                                    unwrap=values.get("unwrap") == "yes", **track_options)
+                                    unwrap=values.get("unwrap") == "yes", github_storage=storage, **track_options)
         return "", project_href(group_id, track=track_id)
     except ReleasePending:
         error = "GitHub has no published release on the selected track. You can enter the planned archive filename."

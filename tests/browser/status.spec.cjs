@@ -897,7 +897,8 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
       expect(values.get('github_repository')).toBe('owner/snake-game');
       project = 'saved';
     } else {
-      expect(values.get('asset_choice')).toBe('snake-web-{tag}.zip');
+      expect(values.get('asset_choice')).toBe('');
+      expect(values.get('asset')).toBe('snake-web-{version}.zip');
       expect(values.get('track')).toBe('Default');
       expect(values.get('channel')).toBe('web');
       project = 'linked';
@@ -911,16 +912,24 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
   await page.getByRole('button', {name: 'Import project'}).click();
   await page.getByRole('link', {name: 'Add itch.io destination'}).click();
   await expect(page.getByLabel('Release track')).toHaveValue('Default');
-  await page.getByLabel('itch.io game', {exact: false}).fill('owner/snake');
+  await page.getByRole('textbox', {name: 'itch.io game', exact: false}).fill('owner/snake');
   await page.getByLabel('itch.io channel name', {exact: false}).fill('web');
   await page.getByRole('button', {name: 'Find release archives'}).click();
   await expect(page.getByLabel('itch.io channel name', {exact: false})).toHaveValue('web');
   await page.getByLabel('Archives in this release').selectOption('snake-web-{tag}.zip');
-  await page.getByRole('button', {name: 'Save and link destination'}).click();
+  const archive = page.getByLabel('Release archive filename or pattern');
+  await expect(archive).toHaveValue('snake-web-{tag}.zip');
+  await archive.fill('snake-web-{version}.zip');
+  await archive.press('Enter');
   await expect(page.getByRole('link', {name: 'itch.io · owner/snake:web'})).toBeVisible();
   await page.getByRole('link', {name: 'Add itch.io channel', exact: true}).click();
   await expect(page.getByLabel('Already linked itch.io games')).toHaveValue('');
   await expect(page.getByRole('option', {name: 'owner/snake', exact: true})).toHaveCount(1);
+  await page.getByLabel('Already linked itch.io games').selectOption('owner/snake');
+  const game = page.getByRole('textbox', {name: 'itch.io game', exact: false});
+  await expect(game).toHaveValue('owner/snake');
+  await game.fill('owner/snake-playtest');
+  await expect(page.getByLabel('Already linked itch.io games')).toHaveValue('');
   await page.getByRole('link', {name: 'Back to publishing'}).click();
   await page.getByRole('link', {name: 'Add Steam to this track'}).click();
   await expect(page.getByLabel('Steam branch', {exact: false})).toHaveValue('default');

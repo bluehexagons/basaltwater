@@ -65,11 +65,12 @@ def _escape(value: object) -> str:
 
 
 def _input(name: str, label: str, value: str = "", *, kind: str = "text", required: bool = True, hint: str = "",
-           suggestions: str = "") -> str:
+           suggestions: str = "", readonly: bool = False) -> str:
     help_text = '<small>' + _escape(hint) + '</small>' if hint else ""
     secret = ' autocomplete="off" spellcheck="false"' if kind == "password" else ""
     choices = f' list="{_escape(suggestions)}"' if suggestions else ""
-    return f'<label><span>{_escape(label)}</span>{help_text}<input name="{name}" type="{kind}" value="{_escape(value)}" {"required" if required else ""}{secret}{choices}></label>'
+    attributes = "readonly" if readonly else "required" if required else ""
+    return f'<label><span>{_escape(label)}</span>{help_text}<input name="{name}" type="{kind}" value="{_escape(value)}" {attributes}{secret}{choices}></label>'
 
 
 def _github_repository_field(value: str, *, browse: bool, required: bool = False, opened: bool = False) -> str:
@@ -464,21 +465,25 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
                              opened=bool(account_error))
     accounts_section = content + '</section>'
     destination_cards = {}
+    linked = {key for track in organization[1] for key in track["destinations"]}
 
     def project_fields(service: str, project: dict) -> str:
         identity = _hidden("id", project["id"]) if project else _input(
             "id", "Destination ID", hint="Start with a letter or number. Hyphens and underscores are allowed.")
         destination = identity + _hidden("provider", service) + _input(
             "title", "Destination name", project.get("title", ""), required=False)
+        target_locked = project.get("id") in linked
+        target_hint = "Unlink this destination from its release tracks to change the target." if target_locked else ""
         if service == "butler":
-            destination += (_input("target", "itch.io channel", project.get("target", ""), hint="Use owner/game:channel.") +
+            destination += (_input("target", "itch.io channel", project.get("target", ""),
+                                   hint=target_hint or "Use owner/game:channel.", readonly=target_locked) +
                             _itch_channel_help())
             destination += _checkbox("hidden", "Create a new channel as hidden", checked=project.get("hidden", False))
         else:
             if steam_catalog and not project:
                 destination += _select("target", "Steam app", [("", "Choose a Steam app"), *steam_catalog])
             else:
-                destination += _input("target", "Steam AppID", project.get("target", ""))
+                destination += _input("target", "Steam AppID", project.get("target", ""), hint=target_hint, readonly=target_locked)
             destination += _input("depot", "Steam DepotID", project.get("depot", ""))
             destination += _input("extra_depots", "Additional Steam depot IDs", ", ".join(project.get("extra_depots", [])),
                                   required=False, hint="Optional, comma-separated. Choose one GitHub release archive per depot.")
@@ -603,7 +608,6 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
     organized = render_projects(organization, projects, destination_cards, form, tools, secure=secure)
     content = ('<section id="projects" class="publishing-section" data-publishing-project-organization>'
                '<h2>Projects and destinations</h2>' + organized)
-    linked = {key for track in organization[1] for key in track["destinations"]}
     unlinked = "".join(card for key, card in destination_cards.items() if key not in linked)
     if unlinked:
         content += _disclose("Standalone destinations", unlinked, opened=not organization[0])
@@ -838,7 +842,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     from common.service_tools.web_panel_publishing_rollouts import _STYLE_ROLLOUTS
     from lib.publishing_rollouts import project_organization
 
-    organization = ([], [], [])
+    organization = ([], [], [], {})
     try:
         snapshot = state.publishing.status(include_tools=not workflow_only, include_uploads=True,
                                            run_id=run_id, artifact_id=artifact_id)

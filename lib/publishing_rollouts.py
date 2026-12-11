@@ -88,6 +88,22 @@ def destination_matches_repository(destination: dict, repository: str) -> bool:
     return not (repository and source) or source.lower() == repository.lower()
 
 
+def validate_linked_destination_edit(db, previous: dict, updated: dict) -> None:
+    """Keep storefront targets and repository ownership consistent with current tracks."""
+    changed_target = (updated["provider"], updated["target"]) != (previous["provider"], previous["target"])
+    rows = db.execute("""
+        SELECT DISTINCT json_extract(records.document, '$.group')
+        FROM records, json_each(records.document, '$.destinations') AS member
+        WHERE records.kind='publishing_tracks' AND member.value=?
+        """, (previous["id"],))
+    for (group_id,) in rows:
+        if changed_target:
+            raise RolloutError("Unlink this destination from its release tracks before changing its storefront target.")
+        group = _require(db, "publishing_groups", group_id, "project")
+        if not destination_matches_repository(updated, group.get("github_repository", "")):
+            raise RolloutError("Use the publishing project’s GitHub repository or a completed build source for this destination.")
+
+
 def remove_group(manager: Publishing, group_id: str) -> None:
     with manager.store.transaction() as db:
         _require(db, "publishing_groups", group_id, "project")
@@ -155,7 +171,7 @@ def link_github_destination(manager: Publishing, group_id: str, service: str, tr
                             existing: str = "", storefront_target: str = "", depot: str = "", username: str = "",
                             asset: str = "", prerelease: bool = False, extra_depots: str = "",
                             depot_assets: str = "", hidden: bool = False, unwrap: bool = False,
-                            track_id: str = "", expected: str = "") -> dict:
+                            github_storage: str | None = None, track_id: str = "", expected: str = "") -> dict:
     service = provider(service)
     with manager.store.transaction() as db:
         group = _require(db, "publishing_groups", group_id, "project")
@@ -187,7 +203,7 @@ def link_github_destination(manager: Publishing, group_id: str, service: str, tr
             destination = manager.save_project(manager.store.new_id(), "", service, storefront_target, depot=depot,
                                                username=username, github_repository=repository, github_asset=asset,
                                                github_private=group["github_private"], github_prerelease=prerelease,
-                                               github_unwrap=unwrap,
+                                               github_unwrap=unwrap, github_storage=github_storage,
                                                extra_depots=extra_depots, github_depot_assets=depot_assets, hidden=hidden,
                                                title=f"{group['title']} · {label[:55]}", create_only=True, db=db)
         key = destination["id"]
@@ -478,15 +494,33 @@ def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal
         return release
 
 
-def project_organization(manager: Publishing) -> tuple[list, list, list]:
+def project_organization(manager: Publishing) -> tuple[list, list, list, dict]:
     with manager.store.transaction() as db:
         groups = manager.store.records(db, "publishing_groups")
         tracks = manager.store.records(db, "publishing_tracks")
-        rows = db.execute("""
+        columns = """
             SELECT id, json_extract(document, '$.track.id'), json_extract(document, '$.version'),
                    json_extract(document, '$.group_title'), json_extract(document, '$.track.name')
-            FROM records WHERE kind='rollouts' ORDER BY rowid DESC LIMIT 30
-            """)
-        recent = [{"id": key, "track": track, "version": version, "project": title, "name": name}
-                  for key, track, version, title, name in rows]
-        return groups, tracks, recent
+            FROM records WHERE kind='rollouts'
+        """
+
+        def summaries(rows):
+            return [{"id": key, "track": track, "version": version, "project": title, "name": name}
+                    for key, track, version, title, name in rows]
+
+        order = " ORDER BY json_extract(document, '$.created') DESC, rowid DESC"
+        recent = summaries(db.execute(columns + order + " LIMIT 30"))
+        # Keep a link for quieter tracks whose last rollout fell out of the global history.
+        latest = summaries(db.execute(columns + """
+            AND rowid IN (
+                SELECT rowid FROM (
+                    SELECT rollout.rowid, row_number() OVER (
+                        PARTITION BY track.id ORDER BY json_extract(rollout.document, '$.created') DESC, rollout.rowid DESC
+                    ) AS rank FROM records AS rollout
+                    JOIN records AS track ON track.kind='publishing_tracks'
+                        AND track.id=json_extract(rollout.document, '$.track.id')
+                    WHERE rollout.kind='rollouts'
+                ) WHERE rank=1
+            )
+            """))
+        return groups, tracks, recent, {item["track"]: item for item in latest}

@@ -495,6 +495,12 @@ SCRIPT = r'''(() => {
     picker.hidden = false;
     if (picker.open) loadRepos();
   }
+  for (const picker of document.querySelectorAll('[data-publishing-setup-picker]')) {
+    const select = picker.querySelector('select');
+    const field = select.form.elements.namedItem(picker.dataset.publishingSetupPicker);
+    select.addEventListener('change', () => { if (select.value) field.value = select.value; });
+    field.addEventListener('input', () => { select.value = ''; });
+  }
   const publishingWorkflow = document.querySelector('[data-publishing-workflow]');
   const projectSearch = document.querySelector('[data-publishing-project-search]');
   const projectFilter = projectSearch?.querySelector('input');

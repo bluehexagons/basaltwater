@@ -81,11 +81,11 @@ def _track_fields(group: dict, track: dict, projects: dict, owners: dict[str, st
     return fields
 
 
-def render_projects(organization: tuple[list, list, list], projects: dict, destination_cards: dict[str, str],
+def render_projects(organization: tuple[list, list, list, dict], projects: dict, destination_cards: dict[str, str],
                     form, tools, *, secure: bool) -> str:
     from common.service_tools.web_panel_publishing_github import PATH as GITHUB_IMPORT, project_href
 
-    groups, tracks, recent = organization
+    groups, tracks, recent, latest_by_track = organization
     owners = {key: track["group"] for track in tracks for key in track["destinations"]}
     used_itch = {key for key in owners if key in projects and projects[key]["provider"] == "butler"}
     content = ""
@@ -152,7 +152,7 @@ def render_projects(organization: tuple[list, list, list], projects: dict, desti
                                    hint="Use the same version for all destinations in this track.")
                     content += form("rollout-start", _hidden("track", track["id"]) + _hidden("revision", digest(track)) + field,
                                     "Prepare rollout", style="primary")
-            if latest := next((item for item in recent if item["track"] == track["id"]), None):
+            if latest := latest_by_track.get(track_id):
                 content += f'<p><a href="{rollout_href(latest["id"])}">Open recent rollout · {_escape(latest["version"])}</a></p>'
             if secure:
                 if group_repository:

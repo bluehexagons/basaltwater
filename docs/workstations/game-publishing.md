@@ -340,7 +340,9 @@ for terminal sign-in and session removal.
    **Find release archives** shows build files from the latest release on the
    selected GitHub release track. Select a filename or version pattern for each
    destination. For multiple Steam depots, map one archive per depot under
-   **Advanced destination settings**.
+   **Advanced destination settings**. Set **Archive storage mount** there to
+   keep compressed builds on a mounted HDD or Samba share. The field is
+   prefilled when VM setup configured a publishing data disk.
 3. Open an existing track and choose **Add itch.io channel** or **Add Steam to
    this track** to roll out to both storefronts together. When adding another
    itch.io channel, you can pick a game already linked to the project. To set up
@@ -355,6 +357,9 @@ Use **Search projects** to find a project by name, repository, track, or
 destination. Open **Destination settings and tools** on the project to change
 archive settings or prepare a build for one storefront. A track also links
 directly to its destinations and flags any build source that needs configuring.
+To change a saved storefront target, unlink it from its tracks first or add
+the new target as a separate destination. Use **Open recent rollout** on a
+track to return to its latest review or upload.
 
 ### Start with a storefront or completed build
 

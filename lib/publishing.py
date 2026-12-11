@@ -204,6 +204,10 @@ class Publishing:
             if row and create_only:
                 raise DestinationExists("This destination ID is already in use. Choose a different ID.")
             previous = json.loads(row[0]) if row else {}
+            if previous:
+                from lib.publishing_rollouts import validate_linked_destination_edit
+
+                validate_linked_destination_edit(db, previous, project)
             if service == "steamcmd":
                 depots = (extra_depots.replace(",", " ").split() if extra_depots is not None
                           else previous.get("extra_depots", []))

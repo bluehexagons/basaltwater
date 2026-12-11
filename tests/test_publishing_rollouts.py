@@ -11,7 +11,8 @@ from lib.publishing import Publishing
 from lib.publishing_artifacts import complete_record
 from lib.publishing_preparation import queue_preparation, work_preparations
 from lib.publishing_rollouts import (
-    RolloutError, approve_rollout, confirm_steam, import_github_group, link_github_destination, ready_to_approve, retry_rollout_preparation,
+    RolloutError, approve_rollout, confirm_steam, import_github_group, link_github_destination, project_organization,
+    ready_to_approve, retry_rollout_preparation,
     review_token, rollout_details, save_group, save_track, start_rollout, steam_ready,
 )
 from lib.publishing_store import digest
@@ -109,10 +110,36 @@ class RolloutTests(unittest.TestCase):
             save_track(self.manager, group["id"], "Testing", "", "", ["different"])
         with self.assertRaisesRegex(RolloutError, "project’s GitHub repository"):
             link_github_destination(self.manager, group["id"], "butler", "Default", "", existing="different")
-        self.manager.save_project(track["steam"], "", "steamcmd", "456", github_repository="Team/Other",
-                                  github_asset="win.zip", depot="457", username="operator")
+        settings = {"github_repository": "Team/Snake-Game", "github_asset": "game-win.zip", "depot": "457", "username": "operator"}
+        with self.assertRaisesRegex(RolloutError, "before changing its storefront target"):
+            self.manager.save_project(track["steam"], "", "steamcmd", "987", **settings)
+        with self.assertRaisesRegex(RolloutError, "project’s GitHub repository"):
+            self.manager.save_project(track["steam"], "", "steamcmd", "456", **{**settings, "github_repository": "Team/Other"})
+        with self.manager.store.transaction() as db:
+            original = self.manager.store.get(db, "projects", track["steam"])
+        self.assertEqual((original["target"], original["github_repository"], original["github_asset"]), ("456", "Team/Snake-Game", "win.zip"))
+        saved = self.manager.save_project(track["steam"], "", "steamcmd", "456", **settings)
+        self.assertEqual(saved["github_asset"], "game-win.zip")
+        self.assertEqual(self.start(track)["members"][0]["target"], "456")
+        with self.manager.store.transaction() as db:
+            self.manager.store.put(db, "projects", {**saved, "github_repository": "Team/Other"})
         with self.assertRaisesRegex(RolloutError, "different GitHub repository"):
             self.start(track)
+
+    def test_project_organization_keeps_the_latest_rollout_for_each_track(self):
+        other = save_track(self.manager, self.group["id"], "Default", "", "", ["web"])
+        with self.manager.store.transaction() as db:
+            for number in range(34):
+                track = self.track if number < 2 else other
+                self.manager.store.put(db, "rollouts", {"id": f"release-{number}", "version": f"v{number}",
+                                                         "track": track, "group_title": self.group["title"], "created": number})
+            older = self.manager.store.get(db, "rollouts", "release-0")
+            self.manager.store.put(db, "rollouts", {**older, "approved_by": "operator"})
+        _, _, recent, latest = project_organization(self.manager)
+        self.assertEqual(len(recent), 30)
+        self.assertTrue(all(item["track"] == other["id"] for item in recent))
+        self.assertEqual(latest[self.track["id"]]["version"], "v1")
+        self.assertEqual(latest[other["id"]]["version"], "v33")
 
     def test_rollout_waits_for_matching_builds_then_reuses_steam_upload_for_default(self):
         for key in ("steam", "test", "linux", "web"):

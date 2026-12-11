@@ -30,7 +30,7 @@ from lib.publishing_auth import PublishingAuth, credential_paths
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
-from lib.publishing_rollouts import save_group, save_track
+from lib.publishing_rollouts import remove_track, save_group, save_track
 from lib.publishing_steam import set_api_key_from_panel
 from lib.publishing_store import digest, file_lock
 from lib.publishing_worker import work
@@ -99,6 +99,8 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("Studio/Snake (new tab)</a> · Private", body)
         self.assertIn(f"?group={group}&amp;provider=butler", body)
         self.assertIn(f"?group={group}&amp;provider=steamcmd", body)
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "settings", {"id": "github-archive-default", "mount": "/mnt/publishing"})
 
         with patch.object(github_projects, "release_choices", return_value=("v1.2", ["snake-web-v1.2.zip"])) as archives:
             catalog = post(step="releases", group=group, provider="butler", game="https://studio.itch.io/snake",
@@ -106,8 +108,13 @@ class PublishingPanelTests(unittest.TestCase):
         archives.assert_called_once_with(self.home, "Studio/Snake", private=True, prerelease=True)
         self.assertIn("snake-web-{tag}.zip", catalog.args[1])
         self.assertIn('value="https://studio.itch.io/snake"', catalog.args[1])
-        itch = post(step="create", group=group, provider="butler", game="studio/snake", channel="web",
-                    track="Default", asset_choice="snake-web-{tag}.zip")
+        self.assertIn('name="github_storage" type="text" value="/mnt/publishing"', catalog.args[1])
+        itch_fields = dict(step="create", group=group, provider="butler", game="studio/snake", channel="web",
+                           track="Default", asset_choice="snake-web-{tag}.zip")
+        invalid_storage = post(**itch_fields, github_storage="relative/path")
+        self.assertIn("Enter the absolute HDD or SMB mount point", invalid_storage.args[1])
+        self.assertIn('name="github_storage" type="text" value="relative/path"', invalid_storage.args[1])
+        itch = post(**itch_fields, github_storage="/mnt/itch-archives")
         self.assertEqual(itch.kwargs["headers"]["Location"], location)
         with self.publisher.store.transaction() as db:
             track, = self.publisher.store.records(db, "publishing_tracks")
@@ -122,7 +129,7 @@ class PublishingPanelTests(unittest.TestCase):
         renamed = save_track(self.publisher, group, "Live", "", "", track["destinations"],
                              track_id=track["id"], expected=digest(track))
         draft = dict(step="create", group=group, provider="steamcmd", track_id=track["id"], branch="default",
-                     target="1234", depot="1235", username="operator", asset="snake-win.zip", unwrap="yes")
+                     target="1234", depot="1235", username="operator", asset="snake-win.zip", unwrap="yes", github_storage="")
         stale = post(**draft, revision=digest(track))
         self.assertIn("The release track changed", stale.args[1])
         self.assertIn('value="snake-win.zip"', stale.args[1])
@@ -132,7 +139,11 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual(steam.kwargs["headers"]["Location"], track_location)
         with self.publisher.store.transaction() as db:
             current, = self.publisher.store.records(db, "publishing_tracks")
-            self.assertTrue(self.publisher.store.get(db, "projects", current["steam"])["github_unwrap"])
+            steam_destination = self.publisher.store.get(db, "projects", current["steam"])
+            itch_destination = self.publisher.store.get(db, "projects", track["destinations"][0])
+        self.assertTrue(steam_destination["github_unwrap"])
+        self.assertNotIn("github_storage", steam_destination)
+        self.assertEqual(itch_destination["github_storage"], "/mnt/itch-archives")
         other = save_group(self.publisher, "Another game")
         wrong_group = self.handler(github_projects.project_href(other["id"], "steamcmd", track["id"]))
         wrong_group.do_GET()
@@ -141,7 +152,22 @@ class PublishingPanelTests(unittest.TestCase):
         body = page._send.call_args.args[1]
         self.assertIn("itch.io · studio/snake:web", body)
         self.assertIn("Steam · default branch · App 1234", body)
+        self.assertIn('name="target" type="text" value="1234" readonly', body)
+        self.assertIn('name="target" type="text" value="studio/snake:web" readonly', body)
         self.assertIn("Prepare rollout", body)
+        remove_track(self.publisher, current["id"], digest(current))
+        removed = post(**{**draft, "target": "2345"}, revision=digest(current))
+        self.assertIn("release track is no longer available", removed.args[1])
+        self.assertIn('name="track" type="text" value=""', removed.args[1])
+        self.assertIn('name="target" type="text" value="2345"', removed.args[1])
+        self.assertNotIn("2345", {item["target"] for item in self.publisher.status(include_tools=False)["projects"]})
+        draft.pop("track_id")
+        retried = post(**{**draft, "target": "2345"}, track="Recovered")
+        self.assertEqual(retried.kwargs["headers"]["Location"], location)
+        with self.publisher.store.transaction() as db:
+            recovered, = self.publisher.store.records(db, "publishing_tracks")
+            self.assertEqual(recovered["name"], "Recovered")
+            self.assertEqual(self.publisher.store.get(db, "projects", recovered["steam"])["target"], "2345")
 
     def test_github_import_requires_proxy_csrf_and_single_value_fields(self):
         self.enterContext(patch.object(self.state, "features", return_value=PanelFeatures(
