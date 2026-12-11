@@ -28,6 +28,7 @@ from lib.publishing_archive import complete_archive
 from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import PublishingAuth, credential_paths
 from lib.publishing_build_status import project_build_sources
+from lib.publishing_github import ReleaseImportError
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
 from lib.publishing_rollouts import approve_rollout, confirm_steam, remove_track, review_token, rollout_details, save_group, save_track, start_rollout
@@ -44,6 +45,7 @@ class PublishingPanelTests(unittest.TestCase):
 
     def setUp(self):
         fixtures.PublishingTests.setUp(self)
+        self.enterContext(patch("lib.publishing_github._github_token", side_effect=ReleaseImportError("Fixture is signed out")))
         self.enterContext(patch("lib.publishing_preparation.release_provenance", return_value={}))
         self.state = panel.WebPanelState({"host": "vm.example.test", "username": "operator", "system_type": "agent_vm",
             "features": {}, "services": [], "access": [], "panel_url": "https://vm.example.test/"}, agent_home=str(self.home))
