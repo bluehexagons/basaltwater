@@ -12,10 +12,11 @@ from common.service_tools.web_panel_publishing import (
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing_github import ReleaseImportError, expand_asset_pattern, published_release_archives
 from lib.publishing_rollouts import (
-    ACTIVE, MAX_ITCH_CHANNELS, SUCCESS, RolloutError, can_reprepare, destination_matches_repository, ready_to_approve,
-    review_token, rollout_source, rollout_sources, steam_ready, track_release_context,
+    ACTIVE, MAX_ITCH_CHANNELS, SUCCESS, RolloutError, can_reprepare, destination_matches_repository, find_track_rollouts,
+    next_release_tracks, ready_to_approve, review_token, rollout_source, rollout_sources, steam_ready, track_release_context,
 )
 from lib.publishing_store import digest
+from lib.release_management import validate_release_tag
 
 
 PATH = "/publishing/rollout"
@@ -73,6 +74,13 @@ _STYLE_ROLLOUTS = """
 .publishing-track-releases .publishing-heading p { margin:0; }
 .publishing-track-releases .publishing-card .publishing-form { margin-bottom:0; }
 .publishing-track-releases .publishing-facts dd { min-width:0; }
+.publishing-next-track { margin-top:16px; }
+.publishing-next-track h2 { margin-top:0; }
+.publishing-next-track-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.publishing-next-track-actions .publishing-form { margin:0; }
+.publishing-next-track-actions > a { display:inline-flex; align-items:center; padding:10px 14px;
+  border-radius:9px; font-weight:750; text-decoration:none; }
+.publishing-next-track-actions > a:hover { text-decoration:underline; }
 """
 
 
@@ -157,6 +165,15 @@ def _release_coverage(github: list[dict], tag: str, archives: dict) -> tuple[str
 def _release_cards(manager, context: dict, repository: str, releases_url: str, tag: str, preparation: str, form) -> str:
     github = context["github"]
     private = bool(context["group"].get("github_private") or any(item.get("github_private") for item in github))
+    if tag:
+        try:
+            validate_release_tag(tag)
+        except ValueError:
+            return '<p class="status failed" role="alert">Enter the GitHub release tag, for example v1.2.3.</p>'
+        resume = find_track_rollouts(manager, context, [tag])
+        if tag in resume:
+            return ('<section class="publishing-card"><h2>' + _escape(tag) + '</h2>' +
+                    _resume_rollout(resume[tag], tag) + '</section>')
     try:
         releases = list(published_release_archives(manager.home, repository, tag=tag, private=private))
     except ReleaseImportError as exc:
@@ -166,6 +183,7 @@ def _release_cards(manager, context: dict, repository: str, releases_url: str, t
                 'the VM’s connection, and its saved GitHub sign-in.</p>')
     if not releases:
         return '<p class="empty">No published releases found. Publish a release on GitHub, then check again.</p>'
+    resume = find_track_rollouts(manager, context, [release[0] for release in releases]) if not tag else {}
     content = ""
     for release_tag, prerelease, archives in releases:
         coverage, ready = _release_coverage(github, release_tag, archives)
@@ -175,10 +193,17 @@ def _release_cards(manager, context: dict, repository: str, releases_url: str, t
         content += ('<section class="publishing-card"><div class="publishing-heading"><h2><a href="' + _escape(url) +
                     '" target="_blank" rel="noopener noreferrer">' + _escape(release_tag) + '</a></h2><p>' +
                     _escape(release_type) + ' · ' + archive_status + '</p></div>' + coverage)
-        if ready:
+        if release_tag in resume:
+            content += _resume_rollout(resume[release_tag], release_tag)
+        elif ready:
             content += form("rollout-start", preparation + _hidden("version", release_tag), "Prepare " + release_tag, style="primary")
         content += '</section>'
     return content
+
+
+def _resume_rollout(rollout_id: str, tag: str) -> str:
+    return ('<p><a class="publishing-button publishing-import-link" href="' + _escape(rollout_href(rollout_id)) +
+            '">Open rollout for ' + _escape(tag) + '</a></p>')
 
 
 def render_track_releases(state, page_style: str, track_id: str, *, tag: str = "", error: str = "",
@@ -423,6 +448,24 @@ def _rollout_stage(details: dict, *, can_approve: bool, can_switch: bool) -> str
     return "Check the destination details below for the next step."
 
 
+def _next_track_actions(state, details: dict, form) -> str:
+    version = details["rollout"]["version"]
+    tracks = next_release_tracks(state.publishing, details, state.features().tools)
+    if not tracks:
+        return ""
+    content = ('<section class="publishing-card publishing-next-track"><h2>Continue to another track</h2>'
+               '<p>Use the same GitHub tag <strong>' + _escape(version) + '</strong>.</p>'
+               '<div class="publishing-next-track-actions">')
+    for track in tracks:
+        if track["rollout"]:
+            content += ('<a class="publishing-button secondary" href="' + _escape(rollout_href(track["rollout"])) +
+                        '">Open ' + _escape(track["name"]) + ' rollout</a>')
+        else:
+            fields = _hidden("track", track["id"]) + _hidden("tag", version)
+            content += form("browse-track-releases", fields, "Check " + track["name"] + " archives")
+    return content + '</div></section>'
+
+
 def render_status(state, details: dict, *, secure: bool) -> str:
     rollout = details["rollout"]
     track = rollout["track"]
@@ -436,6 +479,8 @@ def render_status(state, details: dict, *, secure: bool) -> str:
         content += '<p class="status failed">Track or destination settings changed. Return to the project to prepare a new rollout.</p>'
     if details["commit_mismatch"]:
         content += '<p class="status failed">The GitHub tag resolved to different commits. Check the release and prepare a new tag.</p>'
+    if secure:
+        content += _next_track_actions(state, details, form)
     content += '<div class="publishing-rollout-grid">' + "".join(_member_card(item, details, form) for item in details["members"]) + '</div>'
     if rollout.get("approved_by"):
         content += '<p>Uploads approved by ' + _escape(rollout["approved_by"]) + '.</p>'

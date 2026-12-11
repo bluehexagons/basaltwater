@@ -483,6 +483,11 @@ project for a second browser embed, as described in
    channel, check its current build before switching Steam. If the same Steam
    build was already uploaded for testing, the default rollout can reuse its
    BuildID.
+4. After the testing rollout finishes, use **Continue to another track →
+   Check Default archives** to bring the same tag to the Default track. Check
+   its archives and approve that rollout separately. If the tag already has a
+   rollout with the current Default track settings, the panel offers **Open
+   Default rollout**. The release picker also links to existing rollouts.
 
 For a separate upload from a single destination, use the destination’s build
 actions, described below.

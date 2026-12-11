@@ -30,7 +30,7 @@ from lib.publishing_auth import PublishingAuth, credential_paths
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
-from lib.publishing_rollouts import remove_track, save_group, save_track
+from lib.publishing_rollouts import approve_rollout, confirm_steam, remove_track, review_token, rollout_details, save_group, save_track, start_rollout
 from lib.publishing_steam import set_api_key_from_panel
 from lib.publishing_store import digest, file_lock
 from lib.publishing_worker import work
@@ -394,6 +394,92 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("Enter the exact GitHub release tag", page)
         self.assertRegex(page, r'name="version"[^>]*value="bad/tag"')
         self.assertNotIn('name="source_revision"', page)
+
+    def test_completed_github_rollout_hands_off_the_same_tag_to_default(self):
+        group = save_group(self.publisher, "Example game")
+        source = {"github_repository": "owner/game"}
+        self.publisher.save_project("steam", "", "steamcmd", "123", depot="124", username="publisher",
+                                    github_asset="game-{tag}.zip", **source)
+        for key in ("test", "web"):
+            self.publisher.save_project(key, "", "butler", "owner/game:" + key, github_asset="game-{tag}.zip", **source)
+        testing = save_track(self.publisher, group["id"], "Testing", "steam", "testing", ["test"])
+        default = save_track(self.publisher, group["id"], "Default", "steam", "public", ["web"])
+        other_group = save_group(self.publisher, "Other project")
+        self.publisher.save_project("another", "", "butler", "owner/other:web", github_asset="game-{tag}.zip", **source)
+        save_track(self.publisher, other_group["id"], "Unrelated", "", "", ["another"])
+
+        tools = self.state.features().tools
+        rollout = start_rollout(self.publisher, testing["id"], digest(testing), "v2", tools)
+        payload = archive_bytes("fixture")
+        metadata = release(payload, asset="game-v2.zip", tag="v2")
+        details = rollout_details(self.publisher, rollout["id"])
+        self.assertNotIn("Check Default archives", panel.publishing_rollouts.render_status(self.state, details, secure=True))
+        with patch("lib.publishing_github._release_token", return_value=""), \
+                patch("lib.publishing_github._metadata", return_value=metadata), \
+                patch("lib.publishing_preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(payload)):
+            work_preparations(self.publisher)
+        details = rollout_details(self.publisher, rollout["id"])
+        approved = approve_rollout(self.publisher, rollout["id"], review_token(details), "operator", tools)
+        with self.publisher.store.transaction() as db:
+            for member in approved["members"]:
+                run = self.publisher.store.get(db, "runs", member["run"])
+                self.publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "456"})
+        details = rollout_details(self.publisher, rollout["id"])
+        self.assertNotIn("Check Default archives", panel.publishing_rollouts.render_status(self.state, details, secure=True))
+        confirm_steam(self.publisher, rollout["id"], "456", "operator")
+        handler = self.handler(panel.publishing_rollouts.rollout_href(rollout["id"]))
+        handler.do_GET()
+        page = handler._send.call_args.args[1]
+        handoff = page.partition("Continue to another track")[2]
+        self.assertIn("Check Default archives", handoff)
+        self.assertNotIn("Check Unrelated archives", handoff)
+        self.assertIn(f'name="track" value="{default["id"]}"', handoff)
+        self.assertIn('name="tag" value="v2"', handoff)
+
+        browse = panel.publishing_rollouts.RELEASES_ACTION
+        fields = {"csrf": self.state.csrf_token, "track": default["id"]}
+        with patch("lib.publishing_github._release_token", return_value=""), patch(
+            "lib.publishing_github._metadata", return_value=metadata
+        ) as lookup:
+            picker = self.handler(browse, {**fields, "tag": "v2"})
+            picker.do_POST()
+            lookup.assert_called_once_with("/repos/owner/game/releases/tags/v2", token="", timeout=7)
+        self.assertIn("Prepare v2", picker._send.call_args.args[1])
+        self.assertEqual(len(self.publisher.status()["runs"]), 2)
+        with self.publisher.store.transaction() as db:
+            self.assertEqual(len(self.publisher.store.records(db, "rollouts")), 1)
+
+        next_rollout = start_rollout(self.publisher, default["id"], digest(default), "v2", tools)
+        next_url = panel.publishing_rollouts.rollout_href(next_rollout["id"])
+        handler = self.handler(panel.publishing_rollouts.rollout_href(rollout["id"]))
+        handler.do_GET()
+        handoff = handler._send.call_args.args[1].partition("Continue to another track")[2]
+        self.assertIn(f'href="{next_url}">Open Default rollout', handoff)
+        self.assertNotIn("Check Default archives", handoff)
+        with patch("lib.publishing_github._metadata") as lookup:
+            picker = self.handler(browse, {**fields, "tag": "v2"})
+            picker.do_POST()
+            lookup.assert_not_called()
+        page = picker._send.call_args.args[1]
+        self.assertIn(f'href="{next_url}">Open rollout for v2', page)
+        self.assertNotIn("Prepare v2", page)
+        with patch("lib.publishing_github._release_token", return_value=""), patch(
+            "lib.publishing_github._metadata", return_value=[metadata]
+        ):
+            picker = self.handler(browse, fields)
+            picker.do_POST()
+        self.assertIn(f'href="{next_url}">Open rollout for v2', picker._send.call_args.args[1])
+        self.assertEqual(len(self.publisher.status()["runs"]), 2)
+
+        self.publisher.save_project("web", "", "butler", "owner/game:web", github_asset="other-{tag}.zip", **source)
+        with patch("lib.publishing_github._release_token", return_value=""), patch(
+            "lib.publishing_github._metadata", return_value=metadata
+        ) as lookup:
+            picker = self.handler(browse, {**fields, "tag": "v2"})
+            picker.do_POST()
+            lookup.assert_called_once()
+        self.assertIn("<code>other-v2.zip</code> · Archive unavailable", picker._send.call_args.args[1])
+        self.assertNotIn("Open rollout for v2", picker._send.call_args.args[1])
 
     def test_steam_branch_picker_and_live_check_keep_review_and_default_handoff(self):
         self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")

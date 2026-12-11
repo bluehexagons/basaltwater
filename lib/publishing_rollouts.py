@@ -285,8 +285,24 @@ def track_release_context(manager: Publishing, track_id: str, tools: frozenset[s
         track = _require(db, "publishing_tracks", track_id, "release track")
         group, projects, modes = _track_sources(db, track, tools)
         github = [item for item in projects if modes[item["id"]] == "github"]
+        revisions = _source_revisions(projects)
         return {"track": track, "group": group, "github": github, "completed": len(projects) - len(github),
-                "source_revision": digest(_source_revisions(projects))}
+                "revisions": revisions, "source_revision": digest(revisions)}
+
+
+def _rollout_id(track: dict, revisions: dict, version: str) -> str:
+    return digest([track, revisions, version])[:40]
+
+
+def find_track_rollouts(manager: Publishing, context: dict, tags: list[str]) -> dict[str, str]:
+    """Find the rollouts a new submission would reuse for the same settings."""
+    if not tags:
+        return {}
+    ids = {_rollout_id(context["track"], context["revisions"], tag): tag for tag in tags}
+    placeholders = ",".join("?" for _ in ids)
+    with manager.store.transaction() as db:
+        rows = db.execute(f"SELECT id FROM records WHERE kind='rollouts' AND id IN ({placeholders})", tuple(ids))
+        return {ids[key]: key for (key,) in rows}
 
 
 def _queue_member(manager, db, project: dict, revision: str, version: str, mode: str) -> dict:
@@ -316,7 +332,7 @@ def start_rollout(manager: Publishing, track_id: str, expected: str, version: st
         if source_revision is not None and source_revision != digest(revisions):
             raise RolloutError("A build source changed. Check the release archives again before preparing this rollout.")
         # Two submissions of the same track and version reuse its review.
-        rollout_id = digest([track, revisions, version])[:40]
+        rollout_id = _rollout_id(track, revisions, version)
         if previous := _find(db, "rollouts", rollout_id):
             return previous
         members = []
@@ -419,6 +435,34 @@ def rollout_details(manager: Publishing, rollout_id: str) -> dict:
         return _details(manager, db, rollout_id)
 
 
+def next_release_tracks(manager: Publishing, details: dict, tools: frozenset[str]) -> list[dict]:
+    """Find sibling tracks that can check or resume the same GitHub tag."""
+    rollout = details["rollout"]
+    track = rollout["track"]
+    if details["commit_mismatch"] or details["active"] or (track["steam"] and not details["release"]) or not _uploads_ready(details):
+        return []
+    repositories = {item["project"]["github_repository"].lower() for item in details["members"]
+                    if item["member"]["mode"] == "github"}
+    if not repositories:
+        return []
+    matches = []
+    with manager.store.transaction() as db:
+        for candidate in manager.store.records(db, "publishing_tracks"):
+            if candidate["group"] != track["group"] or candidate["id"] == track["id"]:
+                continue
+            try:
+                _, projects, modes = _track_sources(db, candidate, tools)
+                sources = {item["github_repository"].lower() for item in projects if modes[item["id"]] == "github"}
+                if sources != repositories:
+                    continue
+                rollout_id = _rollout_id(candidate, _source_revisions(projects), rollout["version"])
+            except RolloutError:
+                continue
+            existing = db.execute("SELECT 1 FROM records WHERE kind='rollouts' AND id=?", (rollout_id,)).fetchone()
+            matches.append({"id": candidate["id"], "name": candidate["name"], "rollout": rollout_id if existing else ""})
+    return sorted(matches, key=lambda item: (item["name"].casefold() != "default", item["name"].casefold()))
+
+
 def review_token(details: dict) -> str:
     return digest([(item["artifact"]["id"], item["artifact"]["digest"], (item["run"] or {}).get("id")) if item["same_build"] else None
                    for item in details["members"]])
@@ -476,7 +520,7 @@ def retry_rollout_preparation(manager: Publishing, rollout_id: str, destination:
         manager.store.put(db, "rollouts", rollout)
 
 
-def steam_ready(details: dict) -> bool:
+def _uploads_ready(details: dict) -> bool:
     if details["changed"] or not details["rollout"].get("approved_by"):
         return False
     for item in details["members"]:
@@ -492,6 +536,10 @@ def steam_ready(details: dict) -> bool:
             except ValueError:
                 return False
     return True
+
+
+def steam_ready(details: dict) -> bool:
+    return bool(details["rollout"]["track"]["steam"] and _uploads_ready(details))
 
 
 def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal: str) -> dict:

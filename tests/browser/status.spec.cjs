@@ -36,6 +36,7 @@ from lib.publishing_store import digest
 from lib.publishing_steam import prepare_beta, refresh_branches, set_api_key_from_panel
 from lib.publishing_worker import work
 from tempfile import TemporaryDirectory
+from tests.test_publishing_github_ci import archive_bytes, release
 from urllib.parse import parse_qsl
 
 mode = sys.argv[1]
@@ -98,7 +99,7 @@ with TemporaryDirectory() as directory:
                 publisher.store.new_id = lambda: "fixture-project"
                 group = import_github_group(publisher, "owner/snake-game", 42, True)
                 publisher.store.new_id = original_id
-                track_release = mode in {"github-project-track-releases", "github-project-track-preparing"}
+                track_release = mode.startswith("github-project-track-")
                 if mode in {"github-project-linked", "github-project-steamcmd-track", "github-project-butler-track",
                             "github-project-steamcmd-new-track", "github-project-managed"} or track_release:
                     publisher.store.new_id = iter(("fixture-web", "fixture-default", "fixture-revision")).__next__
@@ -114,9 +115,42 @@ with TemporaryDirectory() as directory:
                     print(render_publishing(state, _PAGE_STYLE))
                 elif track_release:
                     fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
-                    if mode == "github-project-track-releases":
-                        ready = {"tag_name": "v1.2.3", "draft": False, "prerelease": False, "assets": [
-                            {"id": 42, "name": "snake-web-v1.2.3.zip", "state": "uploaded", "size": 161, "digest": "sha256:" + "a" * 64}]}
+                    payload = archive_bytes("fixture")
+                    ready = release(payload, asset="snake-web-v1.2.3.zip")
+                    if mode in {"github-project-track-handoff", "github-project-track-handoff-existing"}:
+                        testing = link_github_destination(publisher, group["id"], "butler", "Testing", "",
+                                                          storefront_target="owner/snake:web-testing", asset="snake-web-{tag}.zip")
+                        tools = state.features().tools
+                        rollout = start_rollout(publisher, testing["id"], digest(testing), "v1.2.3", tools)
+                        with (
+                            patch("lib.publishing_github._metadata", return_value=ready),
+                            patch("lib.publishing_github._release_token", return_value=""),
+                            patch("lib.publishing_preparation.release_provenance", return_value={}),
+                            patch("lib.publishing_preparation.download_release",
+                                  side_effect=lambda source, token, output: output.write_bytes(payload)),
+                        ):
+                            work_preparations(publisher)
+                        details = rollout_details(publisher, rollout["id"])
+                        approved = approve_rollout(publisher, rollout["id"], review_token(details), "operator", tools)
+                        with publisher.store.transaction() as db:
+                            run = publisher.store.get(db, "runs", approved["members"][0]["run"])
+                            publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "456",
+                                                             "itch_observation": {"result": "current"}})
+                        if mode == "github-project-track-handoff-existing":
+                            with publisher.store.transaction() as db:
+                                default = publisher.store.get(db, "publishing_tracks", "fixture-default")
+                            start_rollout(publisher, default["id"], digest(default), "v1.2.3", tools)
+                        print(render_rollout(state, _PAGE_STYLE, rollout_details(publisher, rollout["id"]), secure=True))
+                    elif mode in {"github-project-track-resume", "github-project-track-resumed"}:
+                        with publisher.store.transaction() as db:
+                            track = publisher.store.get(db, "publishing_tracks", fields["track"])
+                        rollout = start_rollout(publisher, track["id"], digest(track), fields["tag"], state.features().tools)
+                        if mode == "github-project-track-resumed":
+                            print(render_rollout(state, _PAGE_STYLE, rollout_details(publisher, rollout["id"]), secure=True))
+                        else:
+                            with patch("lib.publishing_github._metadata", side_effect=AssertionError("Local resume should be offline")):
+                                print(render_track_releases(state, _PAGE_STYLE, track["id"], tag=fields["tag"]))
+                    elif mode == "github-project-track-releases":
                         incomplete = {"tag_name": "v2.0.0-rc.1", "draft": False, "prerelease": True, "assets": []}
                         tag = fields.get("tag", "")
                         with patch("lib.publishing_github._metadata", return_value=ready if tag else [incomplete, ready]), \
@@ -1031,6 +1065,45 @@ test('publishing track chooses a GitHub release with matching archives', async (
   await expect(page.getByRole('heading', {name: 'v2.0.0-rc.1'})).toHaveCount(0);
   await expect(tag).toHaveValue('v1.2.3');
   await page.getByRole('button', {name: 'Prepare v1.2.3'}).click();
+  await expect(page.getByText('Preparation queued')).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Approve uploads'})).toHaveCount(0);
+});
+
+test('publishing handoff from Testing carries the same tag and resumes an existing Default rollout', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 900});
+  const headers = (await page.request.get(origin + '/')).headers();
+  await page.route(origin + '/publishing/rollout?id=completed-testing', route =>
+    route.fulfill({headers, body: publishingFragment('github-project-track-handoff')}));
+  await page.route(origin + '/publishing/rollout?id=completed-testing-with-default', route =>
+    route.fulfill({headers, body: publishingFragment('github-project-track-handoff-existing')}));
+  await page.route(origin + '/actions/publishing/browse-track-releases', route => {
+    const fields = new URLSearchParams(route.request().postData());
+    expect(fields.get('track')).toBe('fixture-default');
+    expect(fields.get('tag')).toBe('v1.2.3');
+    return route.fulfill({headers, body: publishingFragment('github-project-track-resume', fields.toString())});
+  });
+  await page.goto(origin + '/publishing/rollout?id=completed-testing');
+  await expect(page.getByRole('heading', {name: 'Testing rollout · v1.2.3'})).toBeVisible();
+  const handoff = page.getByRole('button', {name: 'Check Default archives'});
+  await handoff.focus();
+  await handoff.press('Enter');
+  await expect(page.getByRole('textbox', {name: 'GitHub release tag'})).toHaveValue('v1.2.3');
+  const resume = page.getByRole('link', {name: 'Open rollout for v1.2.3'});
+  await expect(resume).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Prepare v1.2.3'})).toHaveCount(0);
+  const next = await resume.getAttribute('href');
+  expect(next).toMatch(/^\/publishing\/rollout\?id=[a-f0-9]{40}$/);
+  await page.goto(origin + '/publishing/rollout?id=completed-testing-with-default');
+  const openDefault = page.getByRole('link', {name: 'Open Default rollout'});
+  await expect(openDefault).toHaveAttribute('href', next);
+  expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.route(origin + next, route => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({headers, body: publishingFragment('github-project-track-resumed', 'track=fixture-default&tag=v1.2.3')});
+  });
+  await openDefault.click();
+  await expect(page).toHaveURL(origin + next);
+  await expect(page.getByRole('heading', {name: 'Default rollout · v1.2.3'})).toBeVisible();
   await expect(page.getByText('Preparation queued')).toBeVisible();
   await expect(page.getByRole('button', {name: 'Approve uploads'})).toHaveCount(0);
 });
