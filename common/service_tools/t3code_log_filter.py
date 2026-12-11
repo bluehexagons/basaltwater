@@ -104,8 +104,14 @@ def _filtered_lines(source: BinaryIO) -> Iterator[tuple[bytes, bytes]]:
             if not plain_line.strip():
                 yield raw_line, b""
                 continue
-        if start := _PRIVATE_KEY_START.search(plain_line):
-            in_private_key = _PRIVATE_KEY_END.search(plain_line, start.end()) is None
+        # A complete block can be followed by another opening on the same line.
+        offset = 0
+        while start := _PRIVATE_KEY_START.search(plain_line, offset):
+            end = _PRIVATE_KEY_END.search(plain_line, start.end())
+            if end is None:
+                in_private_key = True
+                break
+            offset = end.end()
         safe_line = redact_line(plain_line)
         if in_private_key and plain_line.endswith("\n") and not safe_line.endswith("\n"):
             safe_line += "\n"

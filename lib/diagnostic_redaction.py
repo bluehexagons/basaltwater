@@ -11,13 +11,19 @@ _PRIVATE_KEY = re.compile(
     re.DOTALL,
 )
 _SENSITIVE_HEADER = re.compile(
-    r"(?im)^[ \t]*(?:[<>][ \t]+)?(authorization|cookie|set-cookie)[ \t]*[:=][^\r\n]*"
+    # A timestamp, a tool name or a request trace may precede the header.
+    # Consume the whole value, including subsequent cookie or Digest fields.
+    r"(?im)(?:^[ \t]*(?:[<>][ \t]+)?|(?<![\w-]))"
+    r"((?:proxy-)?authorization|cookie|set-cookie)[ \t]*[:=][^\r\n]*"
+)
+_CREDENTIAL_NAME = (
+    r"(?:[a-z0-9_-]*[_-])?"
+    r"(?:authorization|cookie|password|passwd|(?:client[_-]?)?secret|api[_-]?key|"
+    r"credentials?|private[_-]?key|secret[_-]?access[_-]?key|access[_-]?key[_-]?id|"
+    r"(?:(?:access|auth|oauth|refresh|id|session)[_-]?)?token)"
 )
 _CREDENTIAL_FIELD = re.compile(
-    r'''(?ix)(?P<field>(?P<quote>["']?)\b(?:[a-z0-9_-]*[_-])?'''
-    r'''(?:authorization|cookie|password|passwd|(?:client[_-]?)?secret|api[_-]?key|'''
-    r'''credentials?|private[_-]?key|secret[_-]?access[_-]?key|access[_-]?key[_-]?id|'''
-    r'''(?:(?:access|auth|oauth|refresh)[_-]?)?token)(?P=quote))'''
+    rf'''(?ix)(?P<field>(?P<quote>["']?)\b{_CREDENTIAL_NAME}(?P=quote))'''
     r'''(?P<separator>[ \t]*[:=][ \t]*)(?:bearer[ \t]+|basic[ \t]+)?'''
     r'''(?P<value>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\[redacted\]|<redacted>|[^\s,;}\]]+)'''
 )
@@ -43,9 +49,16 @@ _URL = re.compile(r'''\b[a-z][a-z0-9+.-]*://[^\s<>()"']+''', re.IGNORECASE)
 _SECRET_QUERY_PARAMETERS = {
     "access_token", "api_key", "apikey", "authorization", "client_secret",
     "credential", "key", "password", "refresh_token", "secret", "sig", "signature",
-    "token", "x_amz_credential", "x_amz_security_token", "x_amz_signature",
+    "id_token", "session_token", "token", "x_amz_credential", "x_amz_security_token", "x_amz_signature",
     "x_goog_credential", "x_goog_signature",
 }
+
+
+def diagnostic_field_repr(key: str, value: object) -> str:
+    """Discard sensitive context values before rendering even nested objects."""
+    if re.fullmatch(_CREDENTIAL_NAME, key, re.IGNORECASE):
+        return "[redacted]"
+    return repr(redact_diagnostic_text(value) if isinstance(value, str) else value)
 
 
 def _shell_word_end(text: str, start: int, quote: str | None) -> int:

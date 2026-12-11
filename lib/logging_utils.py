@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Optional
 import sys
 import subprocess
-from lib.diagnostic_redaction import redact_diagnostic_text
+from lib.diagnostic_redaction import diagnostic_field_repr, redact_diagnostic_text
 from lib.types import BYTES_PER_MB
 
 # Default log configuration
@@ -313,7 +313,7 @@ def log_event(logger: Logger, message: str, level: int = INFO, **context: object
     """Log a message with stable key=value context for service diagnostics."""
 
     context_parts = [
-        f"{key}={redact_diagnostic_text(value) if isinstance(value, str) else value!r}"
+        f"{key}={diagnostic_field_repr(key, value)}"
         for key, value in sorted(context.items())
         if value is not None
     ]

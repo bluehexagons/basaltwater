@@ -22,12 +22,38 @@ from lib.diagnostic_redaction import redact_diagnostic_text
 
 
 class DiagnosticRedactionTests(unittest.TestCase):
+    def test_prefixed_headers_hide_all_values_and_keep_following_lines(self):
+        for header in (
+            "Cookie: session=fixture-first; other=fixture-second",
+            "Set-Cookie: session=fixture-first; other=fixture-second",
+            'Proxy-Authorization: Digest username="fixture-user", nonce="fixture-nonce"',
+            "Authorization: token fixture-value",
+        ):
+            with self.subTest(header=header):
+                original = f"[trace] {header}\r\nconnection closed\n"
+                safe = redact_diagnostic_text(original)
+                self.assertEqual(safe, f"[trace] {header.split(':')[0]}: [redacted]\r\nconnection closed\n")
+                self.assertEqual(redact_diagnostic_text(safe), safe)
+                self.assertNotIn("fixture", redact_line(original.splitlines()[0]))
+
+    def test_event_discards_sensitive_context_before_rendering_values(self):
+        logger = logging.getLogger(self.id())
+        with self.assertLogs(logger, level="INFO") as logs:
+            logging_utils.log_event(
+                logger, "provider failed", credentials={"value": "fixture-secret"},
+                auth_token=b"fixture-token with spaces", status="retry",
+            )
+        self.assertIn("auth_token=[redacted] credentials=[redacted] status='retry'", logs.output[0])
+        self.assertNotIn("fixture", logs.output[0])
+
     def test_bare_tokens_and_structured_credentials_are_hidden(self):
         token = "gho_" + "Z" * 36
         original = json.dumps({
             "token": "opaque token with spaces",
             "oauth_token": "quoted \"credential\"",
             "accessToken": "opaque camelCase credential",
+            "idToken": "opaque identity",
+            "sessionToken": "opaque session",
             "AWS_SECRET_ACCESS_KEY": "opaque cloud fixture",
             "message": f"API failure for {token}",
             "access_token_expired": True,
@@ -36,6 +62,7 @@ class DiagnosticRedactionTests(unittest.TestCase):
         self.assertEqual(json.loads(safe), {
             "token": "[redacted]", "oauth_token": "[redacted]",
             "accessToken": "[redacted]",
+            "idToken": "[redacted]", "sessionToken": "[redacted]",
             "AWS_SECRET_ACCESS_KEY": "[redacted]",
             "message": "API failure for [redacted]", "access_token_expired": True,
         })
@@ -162,6 +189,14 @@ class DiagnosticRedactionTests(unittest.TestCase):
             self.assertTrue(sanitize_existing_log(path))
             self.assertEqual(path.read_bytes(), expected)
             self.assertFalse(sanitize_existing_log(path))
+
+    def test_t3_tracks_a_second_key_starting_on_the_same_line(self):
+        output = BytesIO()
+        filter_stream(BytesIO(
+            b"-----BEGIN PRIVATE KEY-----fixture-----END PRIVATE KEY----- "
+            b"-----BEGIN PRIVATE KEY-----\nfixture\n-----END PRIVATE KEY-----\nready\n"
+        ), output)
+        self.assertEqual(output.getvalue(), b"[private key redacted] [private key redacted]\nready\n")
 
     def test_credential_transport_failure_never_prints_remote_payload(self):
         secret = "opaque-fixture"
