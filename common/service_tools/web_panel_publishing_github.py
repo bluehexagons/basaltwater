@@ -12,6 +12,7 @@ from common.service_tools.web_panel_publishing import (
 )
 from common.service_tools.web_panel_publishing_import import _button, _notice, _release_picker, _safe_address
 from common.service_tools.web_panel_publishing_navigation import record_href
+from common.service_tools import web_panel_publishing_quick_setup as quick_setup
 from lib.agent_git_settings import GitSettingsError
 from lib.agent_github import GitHubRepositoryLookupError
 from lib.publishing_github import PUBLISHING_PLAN_PATH, GitHubSignInRequired, ReleaseImportError, ReleasePending, release_choices
@@ -43,12 +44,16 @@ _STYLE_SETUP = """
 .publishing-setup .publishing-form > .publishing-github-repository { flex:1 1 100%; }
 .publishing-setup [data-publishing-setup-picker] { min-width:0; }
 .publishing-setup [data-publishing-setup-picker] select { display:block; width:100%; margin-top:6px; }
+.publishing-setup .publishing-form > .publishing-card { flex-basis:100%; width:100%; }
+.publishing-setup .release-setup-row { display:flex; align-items:end; flex-wrap:wrap; gap:8px 12px;
+  border-top:1px solid var(--line); padding:8px 0; }
+.publishing-setup .release-setup-row label { flex:1 1 15rem; min-width:0; }
 """
 FIELDS = {
     "step", "group", "github_repository", "provider", "existing", "track", "branch", "game", "game_choice",
     "channel", "target", "app_choice", "depot", "username", "asset", "asset_choice", "prerelease",
-    "extra_depots", "depot_assets", "hidden", "unwrap", "github_storage", "track_id", "revision", "edition", "plan_review",
-}
+    "extra_depots", "depot_assets", "hidden", "unwrap", "github_storage", "track_id", "revision", "edition", "plan_review", "tag",
+} | quick_setup.FIELDS
 
 
 def plan_href(group_id: str) -> str:
@@ -318,6 +323,17 @@ def _document(state, page_style: str, title: str, content: str, back: str) -> st
 def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
     step = values.get("step")
     group_id = identifier(values["group"]) if values.get("group") else ""
+    if step in {"quick-open", "quick-review", "quick-save", "quick-edit", "quick-itch-catalog", "quick-steam-catalog"}:
+        if (values.keys() - {"step", "group", "tag", "plan_review", *quick_setup.FIELDS}
+                or any(len(value) > 512 for value in values.values())
+                or (step == "quick-save" and not values.get("plan_review")) or
+                ("plan_review" in values and step not in {"quick-save", "quick-edit"})):
+            raise ValueError("Invalid publishing setup")
+        return quick_setup.action(
+            state, github_group(state.publishing, group_id), values, _form,
+            lambda title, content, back: _document(state, page_style, title, content, back),
+            lambda group, **options: render_plan(state, page_style, group, **options),
+        )
     if step in {"plan-review", "plan-apply"}:
         return _plan_action(state, page_style, github_group(state.publishing, group_id), values)
     if step == "import":

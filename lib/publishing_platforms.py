@@ -27,6 +27,23 @@ def itch_browser_channel(destination: str) -> bool:
     return _platforms(_tokens(destination.partition(":")[2])) == {"web"}
 
 
+def archive_role(name: str) -> str:
+    """Recognize a conventional release filename without guessing an architecture."""
+    tokens = _tokens(name)
+    platforms = _platforms(tokens)
+    if tokens & _SPECIAL_PACKAGES or len(platforms) != 1:
+        return ""
+    return ("demo-" if "demo" in tokens else "") + next(iter(platforms))
+
+
+def archive_platforms(archives: list[str]) -> dict[str, list[str]]:
+    results = {}
+    for name in archives:
+        if role := archive_role(name):
+            results.setdefault(role, []).append(name)
+    return results
+
+
 def suggest_itch_archive(destination: str, archives: list[str], *, edition: str) -> str:
     """Preselect only an unambiguous filename that agrees with channel and edition."""
     _, _, channel = destination.partition(":")
@@ -34,9 +51,6 @@ def suggest_itch_archive(destination: str, archives: list[str], *, edition: str)
     if len(platforms) != 1:
         return ""
     demo = edition == "demo" or "demo" in _tokens(channel)
-    matches = []
-    for name in archives:
-        tokens = _tokens(name)
-        if not tokens & _SPECIAL_PACKAGES and _platforms(tokens) == platforms and ("demo" in tokens) == demo:
-            matches.append(name)
+    role = ("demo-" if demo else "") + next(iter(platforms))
+    matches = archive_platforms(archives).get(role, [])
     return matches[0] if len(matches) == 1 else ""

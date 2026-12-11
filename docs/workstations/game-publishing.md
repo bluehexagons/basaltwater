@@ -333,28 +333,22 @@ for terminal sign-in and session removal.
    **Git & credentials**. Search the VM account’s repositories or paste a
    GitHub URL. **Import project** opens the saved project. To use a project you
    already organized, choose **Project settings → Link a GitHub repository**.
-2. On the project, choose **Add itch.io destination** or **Add Steam destination**.
-   Enter the game and channel names or the Steam app and depot, or link a saved
-   destination that uses the same repository or a completed build source.
-   You can browse storefront projects
-   using the saved itch.io account API key or Steamworks publisher key.
-   **Find release archives** shows build files from the latest release on the
-   selected GitHub release track. Save a filename or version pattern for each
-   destination to skip file selection on future releases. For multiple Steam
-   depots, map one archive per depot under
-   **Advanced destination settings**. Set **Archive storage mount** there to
-   keep compressed builds on a mounted HDD or Samba share. The field is
-   prefilled when VM setup configured a publishing data disk.
-3. Open **Track settings** and choose **Add itch.io channel** or **Add Steam
-   destination** to roll out to both storefronts together. When adding another
-   itch.io channel, you can pick a game already linked to the project. To set up
-   **Testing**, select **Add itch.io destination** or **Add Steam destination**
-   on the project and enter the new track name.
-   Use the live itch.io channel and Steam’s `default` branch on **Default**.
-   Link a separate itch.io channel and reuse the Steam app with its beta branch
-   on **Testing**. Use **Choose GitHub release** on the track and review both
-   uploads before approving. Set the Steam branch live from Steamworks when the
-   rollout is ready.
+2. Select **Set up publishing**. If the repository has a publishing plan,
+   review its mappings and apply them. Otherwise choose the itch.io projects
+   and Steam apps, then check the suggested archives. For Steam, enter the
+   depot for each desktop build that goes to the selected app. Add the
+   restricted itch.io playtest page and Steam beta in the same form.
+3. Choose **Open GitHub releases** on the project. By default, the release
+   includes the full game and demo where configured. Choose one edition in
+   **Include** for a demo-only or full-game-only update. Prepare the selected
+   version, then approve its testing uploads together. After playing the builds,
+   use **Prepare tested build for Live** and approve the live uploads when
+   ready. The live review carries the tested archive selections forward.
+
+Use **Project settings** and **Manage release tracks and channels** for
+existing custom channels, other release tracks, and destination-specific
+settings. The configured publishing disk is used for new destinations if
+available. Adjust archive storage in the individual destination settings.
 
 Use **Search projects** to find a project by name, repository, track, or
 destination. Each track links directly to its destinations. Open a destination
@@ -366,7 +360,40 @@ track to return to its latest review or upload.
 
 ### Keep publishing mappings in the repository
 
-Add `.basaltwater/publishing.json` to the repository’s default branch. In
+Add `.basaltwater/publishing.json` to the repository’s default branch. Version 2
+lets you declare each build archive once and use it across both audiences and
+storefronts. For example, a Windows full game and browser demo can use this
+configuration.
+
+```json
+{
+  "version": 2,
+  "builds": {
+    "windows": { "archive": "game-win-{tag}.zip" },
+    "demo-web": { "edition": "demo", "archive": "game-demo-web.zip" }
+  },
+  "itch": {
+    "game": "studio/game",
+    "testing_game": "studio/game-playtest",
+    "channels": { "windows": "windows", "demo-web": "demo-web" }
+  },
+  "steam": {
+    "full": {
+      "app": "1000000",
+      "testing_branch": "testing",
+      "depots": { "1000001": "windows" }
+    }
+  }
+}
+```
+
+Set `itch.demo_game` and `itch.demo_testing_game` to use separate pages for
+the demo. A `steam.demo` entry uses the demo’s own AppID and desktop build.
+Leave out a testing page or branch to configure only the live destination
+on that storefront. If a project uses testing, configure coverage for every
+build and Steam depot that will go live.
+
+Version 1 plans can still describe individual tracks and storefront targets. In
 Publishing, open the GitHub-linked project and choose **Project settings →
 Import repository publishing plan**. Load the plan using the VM’s GitHub
 account, review the storefront targets and archive patterns, and select
@@ -422,11 +449,11 @@ name when reviewing the plan. Keep sign-in details on the VM.
 
 ### Configure demo releases
 
-Create a separate track such as **Demo** or **Demo Testing** and choose the
-**Demo** edition in the panel or set `"edition": "demo"` in the repository
-plan. Publish demo archives in the same GitHub release as the full game or
-choose a dedicated release tag. Full-game and demo tracks have separate
-rollouts, so you can approve either without updating the other.
+Include demo archives in the same GitHub release as the full game. Name files
+with both the edition and platform, such as `game-demo-web.zip`, or declare
+their role in the repository plan. The release review can send both editions
+together. For a demo uploaded under a dedicated GitHub tag, choose **Demo**
+under **Include**.
 
 - **itch.io downloads.** Give the demo its own channels, such as `demo-windows`
   and `demo-linux`. After the first approved upload, mark each demo download

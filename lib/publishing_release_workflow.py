@@ -1,0 +1,238 @@
+"""One GitHub release review across the full game, demo and both audiences."""
+
+from __future__ import annotations
+
+from json import loads
+
+from lib.publishing import Publishing
+from lib.publishing_github import expand_asset_pattern, published_release_archives
+from lib.publishing_platforms import suggest_itch_archive
+from lib.publishing_rollouts import (
+    EDITIONS, RolloutError, _find, _require, _source_revisions, _track_sources, approve_rollout, github_group,
+    ready_to_approve, review_token, rollout_archive_fields, rollout_complete, rollout_details, start_rollout,
+)
+from lib.publishing_store import digest, now, safe_text
+
+SCOPES = {"all": "Full game + demo", **EDITIONS}
+STAGES = {"testing": "Testing", "live": "Live"}
+_TRACK_NAMES = {"testing": {"testing", "demo testing"}, "live": {"default", "live", "demo default", "demo live", "demo"}}
+
+
+def _stage(track: dict) -> str:
+    name = track["name"].casefold()
+    if track["steam"]:
+        if track["branch"] == "default":
+            return "live"
+        return "testing" if name in _TRACK_NAMES["testing"] or track["branch"].casefold() in {"test", "testing", "beta"} else ""
+    return next((stage for stage, names in _TRACK_NAMES.items() if name in names), "")
+
+
+def _track_set(manager: Publishing, db, group: dict, tools: frozenset[str], scope: str) -> dict:
+    output = {stage: [] for stage in STAGES}
+    used: set[tuple[str, str]] = set()
+    for track in manager.store.records(db, "publishing_tracks"):
+        edition = track.get("edition", "full")
+        stage = _stage(track)
+        if track["group"] != group["id"] or not stage or scope not in ("all", edition):
+            continue
+        if (stage, edition) in used:
+            raise RolloutError("More than one route is configured for this edition and audience. Review its advanced settings.")
+        _, projects, modes = _track_sources(db, track, tools, choose_archives=True)
+        if any(mode != "github" for mode in modes.values()):
+            raise RolloutError("The release workflow needs GitHub archives for all selected storefronts. Check the project’s build sources.")
+        used.add((stage, edition))
+        output[stage].append({"track": track, "projects": projects, "revisions": _source_revisions(projects), "edition": edition})
+    for tracks in output.values():
+        tracks.sort(key=lambda item: item["edition"] != "full")
+    if not used:
+        raise RolloutError("Connect a storefront for this edition before preparing a release.")
+    return output
+
+
+def release_catalog(manager: Publishing, group_id: str, tag: str = "") -> list:
+    group = github_group(manager, group_id)
+    return list(published_release_archives(manager.home, group["github_repository"], private=group["github_private"], tag=tag))
+
+
+def workspace_route_available(tracks: list[dict]) -> bool:
+    return any(_stage(track) for track in tracks)
+
+
+def release_scopes(manager: Publishing, group_id: str) -> dict[str, str]:
+    with manager.store.transaction() as db:
+        editions = {track.get("edition", "full") for track in manager.store.records(db, "publishing_tracks")
+                    if track["group"] == group_id and _stage(track)}
+    return SCOPES if len(editions) > 1 else {"all": next((label for key, label in EDITIONS.items() if key in editions), "All builds")}
+
+
+def _bindings(config: dict, tag: str, assets: dict) -> tuple[dict, list[dict]]:
+    bindings = {}
+    rows = []
+    for project in config["projects"]:
+        seen = set()
+        for field, (depot, pattern) in rollout_archive_fields(project).items():
+            label = project["target"]
+            if project["provider"] == "steamcmd":
+                label = f'Steam App {project["target"]} · {config["track"]["branch"]} · Depot {depot or project["depot"]}'
+            name = expand_asset_pattern(pattern, tag)
+            if not pattern and project["provider"] == "butler":
+                name = suggest_itch_archive(project["target"], list(assets), edition=config["edition"])
+            archive = assets.get(name)
+            error = ""
+            if archive is None:
+                error = f"Missing {name}" if name else "Choose an archive in project setup"
+            elif archive["asset_id"] in seen:
+                error = "Choose distinct archives for the Steam depots"
+            else:
+                seen.add(archive["asset_id"])
+                bindings[field] = digest({**archive, "repository": project["github_repository"]}) + "|" + name
+            rows.append({"label": label, "project": project, "depot": depot, "name": name, "error": error,
+                         "asset_id": archive["asset_id"] if archive else None})
+    return bindings, rows
+
+
+def release_preview(manager: Publishing, group_id: str, tools: frozenset[str], scope: str, release: tuple) -> dict:
+    if scope not in SCOPES:
+        raise RolloutError("Choose which editions to include.")
+    tag, prerelease, assets = release
+    with manager.store.transaction() as db:
+        group = _require(db, "publishing_groups", group_id, "project")
+        stages = _track_set(manager, db, group, tools, scope)
+    entries = {stage: [] for stage in STAGES}
+    audience = {stage: set() for stage in STAGES}
+    for stage, tracks in stages.items():
+        for config in tracks:
+            bindings, rows = _bindings(config, tag, assets)
+            track = config["track"]
+            entries[stage].append({"track": track["id"], "revision": digest(track), "sources": digest(config["revisions"]),
+                                   "edition": config["edition"], "archives": bindings, "rows": rows})
+            for row in rows:
+                project = row["project"]
+                steam_target = (project["target"], row["depot"] or project["depot"]) if project["provider"] == "steamcmd" else ()
+                audience[stage].add((config["edition"], project["provider"], steam_target, row["asset_id"],
+                                     bool(project.get("github_unwrap"))))
+    errors = [EDITIONS[entry["edition"]] + " · " + row["error"] for tracks in entries.values()
+              for entry in tracks for row in entry["rows"] if row["error"]]
+    if entries["testing"] and entries["live"] and not errors:
+        missing = audience["live"] - audience["testing"]
+        if missing:
+            errors.append("Live uses a build or Steam depot that Testing does not cover. Review the project’s archive and storefront settings.")
+    plan = {stage: [{key: value for key, value in item.items() if key != "rows"} for item in tracks]
+            for stage, tracks in entries.items()}
+    key = digest([group_id, group["github_id"], tag, scope, plan])[:40]
+    return {"id": key, "group": group, "tag": tag, "prerelease": prerelease, "scope": scope, "plan": plan,
+            "entries": entries, "blocked": bool(errors), "plan_error": errors[-1] if errors else ""}
+
+
+def _queue_stage(manager: Publishing, db, workspace: dict, stage: str, tools: frozenset[str]) -> None:
+    workspace["rollouts"][stage] = [
+        start_rollout(manager, item["track"], item["revision"], workspace["tag"], tools,
+                      source_revision=item["sources"], archives=item["archives"], workspace=workspace["id"], db=db)["id"]
+        for item in workspace["plan"][stage]
+    ]
+
+
+def start_release(manager: Publishing, preview: dict, expected: str, tools: frozenset[str]) -> dict:
+    if preview["id"] != expected or preview["blocked"]:
+        raise RolloutError("The proposed release changed or needs attention. Review the current files again.")
+    with manager.store.transaction() as db:
+        if record := _find(db, "publishing_workspaces", expected):
+            return record
+        group = _require(db, "publishing_groups", preview["group"]["id"], "project")
+        current = _track_set(manager, db, group, tools, preview["scope"])
+        revisions = {stage: [(digest(item["track"]), digest(item["revisions"])) for item in tracks]
+                     for stage, tracks in current.items()}
+        reviewed = {stage: [(item["revision"], item["sources"]) for item in tracks] for stage, tracks in preview["plan"].items()}
+        if group != preview["group"] or revisions != reviewed:
+            raise RolloutError("The project’s storefronts changed. Review the current release before preparing it.")
+        initial = "testing" if preview["plan"]["testing"] else "live"
+        if initial == "live" and preview["prerelease"]:
+            raise RolloutError("GitHub marks this as a prerelease. Set up Testing or choose a published release.")
+        record = {key: preview[key] for key in ("id", "tag", "scope", "plan")}
+        included = {entry["edition"] for entries in record["plan"].values() for entry in entries}
+        record["label"] = EDITIONS[next(iter(included))] if len(included) == 1 else SCOPES["all"]
+        record.update(group=preview["group"]["id"], rollouts={}, created=now())
+        _queue_stage(manager, db, record, initial, tools)
+        return manager.store.put(db, "publishing_workspaces", record)
+
+
+def recent_workspaces(manager: Publishing, group_id: str) -> list[dict]:
+    with manager.store.transaction() as db:
+        rows = db.execute("""
+            SELECT document FROM records WHERE kind='publishing_workspaces' AND json_extract(document, '$.group')=?
+            ORDER BY rowid DESC LIMIT 12
+            """, (group_id,))
+        return [loads(row[0]) for row in rows]
+
+
+def workspace_details(manager: Publishing, group_id: str, workspace_id: str, *, db=None) -> dict:
+    if db is None:
+        with manager.store.transaction() as connection:
+            return workspace_details(manager, group_id, workspace_id, db=connection)
+    workspace = _require(db, "publishing_workspaces", workspace_id, "release")
+    if workspace["group"] != group_id:
+        raise RolloutError("Open this release from its publishing project.")
+    group = _require(db, "publishing_groups", group_id, "project")
+    stages = {stage: [rollout_details(manager, key, db=db) for key in workspace["rollouts"].get(stage, [])]
+              for stage in STAGES}
+    stage = "live" if stages["live"] else "testing"
+    current = stages[stage]
+    commits = {item["artifact"].get("github_provenance", {}).get("commit")
+               for details in (*stages["testing"], *stages["live"]) for item in details["members"] if item["same_build"]}
+    commits.discard(None)
+    web_missing = [item["member"]["target"] for details in current for item in details["members"] if item["web_entry"] == 0]
+    blocked = any(details["changed"] or details["commit_mismatch"] for details in current) or len(commits) > 1
+    # The first approval includes the entire selected stage. Subsequent approvals
+    # can retry only the destinations that are ready.
+    eligible = [details for details in current if ready_to_approve(details)]
+    initial = not any(details["rollout"].get("approved_by") for details in current)
+    ready = eligible if not (blocked or web_missing or initial and len(eligible) != len(current)) else []
+    token = digest([(item["rollout"]["id"], review_token(item)) for item in ready]) if ready else ""
+    return {"workspace": workspace, "group": group, "stage": stage, "stages": stages, "current": current, "ready": ready,
+            "review": token, "blocked": blocked, "web_missing": web_missing,
+            "complete": bool(current) and not blocked and all(rollout_complete(details) for details in current)}
+
+
+def approve_stage(manager: Publishing, group_id: str, workspace_id: str, expected: str,
+                  principal: str, tools: frozenset[str]) -> None:
+    with manager.store.transaction() as db:
+        view = workspace_details(manager, group_id, workspace_id, db=db)
+        if not expected or expected != view["review"]:
+            raise RolloutError("The review changed. Check the current release before approving the uploads.")
+        for details in view["ready"]:
+            approve_rollout(manager, details["rollout"]["id"], review_token(details), principal, tools,
+                            workspace=workspace_id, db=db)
+
+
+def prepare_live(manager: Publishing, group_id: str, workspace_id: str, principal: str, tools: frozenset[str]) -> None:
+    view = workspace_details(manager, group_id, workspace_id)
+    if view["stage"] == "testing":
+        if not view["complete"] or not view["workspace"]["plan"]["live"]:
+            raise RolloutError("Finish the testing uploads and required storefront switches before preparing the live release.")
+        published = next(iter(release_catalog(manager, group_id, view["workspace"]["tag"])), None)
+        if not published or published[1]:
+            raise RolloutError("Mark this GitHub release as a full release before preparing it for Live.")
+        assets = published[2]
+        for details in view["current"]:
+            for item in details["members"]:
+                source = item["member"]["selected_source"]
+                archives = source.get("depots", {}).values() if source["kind"] == "github-depots" else [source]
+                for archive in archives:
+                    actual = assets.get(archive["asset"])
+                    if not actual or digest({**actual, "repository": source["repository"]}) != archive["archive_pin"]:
+                        raise RolloutError("A tested file changed on GitHub. Prepare and test the new release files before publishing.")
+    with manager.store.transaction() as db:
+        view = workspace_details(manager, group_id, workspace_id, db=db)
+        workspace = view["workspace"]
+        if view["stage"] == "live":
+            return
+        if not view["complete"] or not workspace["plan"]["live"]:
+            raise RolloutError("Finish the testing uploads and required storefront switches before preparing the live release.")
+        configured = _track_set(manager, db, view["group"], tools, workspace["scope"])
+        if {item["track"]["id"] for item in configured["live"]} != {item["track"] for item in workspace["plan"]["live"]}:
+            raise RolloutError("Live storefronts changed. Review the current release before publishing.")
+        # The tested archive pins travel with the workspace. The preparation
+        # worker verifies each pin when it resolves the release again.
+        _queue_stage(manager, db, workspace, "live", tools)
+        workspace.update(tested_by=safe_text(principal, limit=80), tested_at=now())
+        manager.store.put(db, "publishing_workspaces", workspace)

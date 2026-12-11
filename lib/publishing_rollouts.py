@@ -430,17 +430,20 @@ def _verify_remembered_archives(manager: Publishing, context: dict, version: str
 
 
 def start_rollout(manager: Publishing, track_id: str, expected: str, version: str, tools: frozenset[str], *,
-                  source_revision: str | None = None, archives: dict[str, str] | None = None, remember: bool = False) -> dict:
+                  source_revision: str | None = None, archives: dict[str, str] | None = None,
+                  remember: bool = False, workspace: str = "", db=None) -> dict:
     try:
         version = safe_text(version.strip(), limit=160)
     except ValueError:
         raise RolloutError("Enter the exact release tag or completed build version.") from None
     if remember:
+        if db is not None:
+            raise RolloutError("Review remembered archive mappings before starting a release transaction.")
         context = track_release_context(manager, track_id, tools)
         if digest(context["track"]) != expected or context["source_revision"] != source_revision:
             raise RolloutError("A build source changed. Check the release archives again before saving mappings.")
         _verify_remembered_archives(manager, context, version, archives or {})
-    with manager.store.transaction() as db:
+    with (manager.store.transaction() if db is None else nullcontext(db)) as db:
         track = _require(db, "publishing_tracks", track_id, "track")
         if digest(track) != expected:
             raise RolloutError("This track changed. Reopen the project and try again.")
@@ -473,6 +476,8 @@ def start_rollout(manager: Publishing, track_id: str, expected: str, version: st
             revisions = _source_revisions(projects)
         # Two submissions of the same track and version reuse its review.
         rollout_id = _rollout_id(track, revisions, version, selected)
+        if workspace:
+            rollout_id = digest([rollout_id, workspace])[:40]
         if previous := _find(db, "rollouts", rollout_id):
             return previous
         members = []
@@ -488,7 +493,10 @@ def start_rollout(manager: Publishing, track_id: str, expected: str, version: st
         rollout = {"id": rollout_id, "track": track, "group_title": group["title"],
                    "version": version, "members": members, "created": now()}
         if selected:
-            rollout["picker_revision"] = digest([track, revisions])
+            if not workspace:
+                rollout["picker_revision"] = digest([track, revisions])
+        if workspace:
+            rollout["workspace"] = workspace
         return manager.store.put(db, "rollouts", rollout)
 
 
@@ -580,8 +588,8 @@ def _details(manager, db, rollout_id: str) -> dict:
             "commit_mismatch": len(commits) > 1, "active": active, "release": steam_release}
 
 
-def rollout_details(manager: Publishing, rollout_id: str) -> dict:
-    with manager.store.transaction() as db:
+def rollout_details(manager: Publishing, rollout_id: str, *, db=None) -> dict:
+    with (manager.store.transaction() if db is None else nullcontext(db)) as db:
         return _details(manager, db, rollout_id)
 
 
@@ -636,10 +644,12 @@ def ready_to_approve(details: dict) -> bool:
 
 
 def approve_rollout(manager: Publishing, rollout_id: str, expected: str, principal: str,
-                    tools: frozenset[str]) -> dict:
-    with manager.store.transaction() as db:
+                    tools: frozenset[str], *, workspace: str = "", db=None) -> dict:
+    with (manager.store.transaction() if db is None else nullcontext(db)) as db:
         details = _details(manager, db, rollout_id)
         rollout = details["rollout"]
+        if rollout.get("workspace", "") != workspace:
+            raise RolloutError("Approve these uploads from the project’s shared release review.")
         _available([item["project"] for item in details["members"]], tools)
         if review_token(details) != expected or not ready_to_approve(details):
             raise RolloutError("The reviewed rollout changed or has a blocked destination. Review it again before approving.")
@@ -739,7 +749,12 @@ def steam_ready(details: dict) -> bool:
     return bool(details["rollout"]["track"]["steam"] and not details["commit_mismatch"] and _uploads_ready(details))
 
 
-def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal: str) -> dict:
+def rollout_complete(details: dict) -> bool:
+    return (not details["active"] and not details["commit_mismatch"] and _uploads_ready(details)
+            and (not details["rollout"]["track"]["steam"] or bool(details["release"])))
+
+
+def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal: str, *, checked: bool = False) -> dict:
     with manager.store.transaction() as db:
         details = _details(manager, db, rollout_id)
         rollout = details["rollout"]
@@ -756,6 +771,8 @@ def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal
             raise RolloutError("Check the live branch in Steamworks and enter the exact BuildID uploaded for this rollout.")
         release = manager.steamworks_handoff(db, run, track["branch"], project=steam["project"])
         release.update(state="operator-confirmed", confirmed_at=now(), confirmed_by=safe_text(principal, limit=80))
+        if checked:
+            release["verified_with"] = "steamworks-api"
         manager.store.put(db, "releases", release)
         rollout["release"] = release["id"]
         manager.store.put(db, "rollouts", rollout)

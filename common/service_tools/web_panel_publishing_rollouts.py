@@ -14,6 +14,7 @@ from common.service_tools.web_panel_publishing_releases import archive_size_labe
 from lib.publishing_github import BROWSE_ASSETS_PER_RELEASE, ReleaseImportError, expand_asset_pattern, published_release_archives
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
 from lib.publishing_platforms import suggest_itch_archive
+from lib.publishing_release_workflow import workspace_route_available
 from lib.publishing_rollouts import (
     ACTIVE, EDITIONS, MAX_ITCH_CHANNELS, SUCCESS, UNCERTAIN, RolloutError, can_reprepare, destination_matches_repository,
     find_track_rollouts, next_release_tracks, ready_to_approve, review_token, rollout_archive_fields, rollout_source, rollout_sources,
@@ -307,6 +308,7 @@ def render_track_releases(state, page_style: str, track_id: str, *, tag: str = "
 def render_projects(organization: tuple[list, list, list, dict], projects: dict, progress: dict[str, str],
                     form, tools, *, secure: bool, view: str, group_id: str = "", track_id: str = "") -> tuple[str, str]:
     from common.service_tools.web_panel_publishing_github import PATH as GITHUB_IMPORT, plan_href
+    from common.service_tools.web_panel_publishing_workflow import href as release_href
 
     groups, tracks, _, latest_by_track = organization
     owners = {key: track["group"] for track in tracks for key in track["destinations"]}
@@ -329,24 +331,32 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
                                            track["name"].casefold()))
     if view == "project":
         actions = []
+        primary = ""
         if secure:
             actions.append(_link("Project settings", "project-settings", group=group_id))
             if repository:
-                actions.extend(_destination_setup_links(group_id, tools))
-                if not own_tracks:
-                    actions.append(f'<a href="{_escape(plan_href(group_id))}">Import repository publishing plan</a>')
+                if workspace_route_available(own_tracks):
+                    primary = f'<a class="publishing-button primary" href="{_escape(release_href(group_id))}">Open GitHub releases</a>'
+                elif not own_tracks:
+                    primary = form("github-project", _hidden("group", group_id) + _hidden("step", "quick-open"),
+                                   "Set up publishing", style="primary")
         content = _screen_intro(
             _link("Projects", "projects"),
             f'<a href="https://github.com/{_escape(repository)}">{_escape(repository)}</a>' if repository else "",
             actions,
         )
+        if primary:
+            content += '<section class="publishing-card"><h2>Release from GitHub</h2>' + primary + '</section>'
         if not own_tracks:
-            return title, content + '<p class="empty">Connect an itch.io or Steam destination to create a release track.</p>'
+            return title, content
         cards = []
         for track in own_tracks:
             members = [projects[key] for key in track["destinations"] if key in projects]
             cards.append(_track_card(track, members, repository, progress, latest_by_track.get(track["id"]), form, tools, secure=secure))
-        return title, content + '<div class="publishing-track-grid">' + "".join(cards) + '</div>'
+        tracks_html = '<div class="publishing-track-grid">' + "".join(cards) + '</div>'
+        if repository and primary:
+            tracks_html = _disclose("Manage release tracks and channels", tracks_html, opened=bool(selected_track))
+        return title, content + tracks_html
 
     back = _screen_intro(_link(title, "project", group=group_id), "", [])
     if not secure:
@@ -366,6 +376,7 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
     if repository:
         settings += f'<p>GitHub repository <strong>{_escape(repository)}</strong></p>'
         settings += f'<p><a href="{_escape(plan_href(group_id))}">Import repository publishing plan</a></p>'
+        settings += '<p class="publishing-links">' + "".join(_destination_setup_links(group_id, tools)) + '</p>'
     elif "gh" in tools:
         settings += f'<p><a href="{_escape(GITHUB_IMPORT)}?group={group_id}">Link a GitHub repository</a></p>'
     content = back + _panel("Project details", settings)
@@ -606,11 +617,21 @@ def _next_track_actions(state, details: dict, form) -> str:
     return content + '</div></section>'
 
 
+def itch_first_upload_guidance(uploaded: list[dict], edition: str) -> str:
+    steps = []
+    if any(item.get("web_entry") for item in uploaded):
+        steps.append('set the web upload to <strong>Play in browser</strong>')
+    if edition == "demo" and any(item.get("web_entry") is None for item in uploaded):
+        steps.append("mark the demo downloads as demos")
+    return ('<p>After the first upload, ' + ' and '.join(steps) + ' in <strong>Edit game</strong> on the '
+            '<a href="https://itch.io/dashboard" target="_blank" rel="noopener noreferrer">itch.io dashboard</a>.</p>') if steps else ""
+
+
 def render_status(state, details: dict, *, secure: bool) -> str:
     rollout = details["rollout"]
     track = rollout["track"]
     form = _publishing_form(state, secure)
-    can_approve = secure and ready_to_approve(details)
+    can_approve = secure and not rollout.get("workspace") and ready_to_approve(details)
     can_switch = secure and steam_ready(details)
     watch_recovery = not details["changed"] and any(
         item.get("unresolved_upload") or (item["run"] or {}).get("state") in UNCERTAIN for item in details["members"]
@@ -623,7 +644,11 @@ def render_status(state, details: dict, *, secure: bool) -> str:
         content += '<p class="status failed">Track or destination settings changed. Return to the project to prepare a new rollout.</p>'
     if details["commit_mismatch"]:
         content += '<p class="status failed">The GitHub tag resolved to different commits. Check the release and prepare a new tag.</p>'
-    if secure:
+    if rollout.get("workspace"):
+        from common.service_tools.web_panel_publishing_workflow import href as release_href
+
+        content += '<p><a href="' + _escape(release_href(track["group"], rollout["workspace"])) + '">Open shared release review</a></p>'
+    elif secure:
         content += _next_track_actions(state, details, form)
     can_check_itch = secure and "butler" in state.features().tools
     content += ('<div class="publishing-rollout-grid">' + "".join(
@@ -633,14 +658,7 @@ def render_status(state, details: dict, *, secure: bool) -> str:
         content += '<p>Uploads approved by ' + _escape(rollout["approved_by"]) + '.</p>'
         itch_uploaded = [item for item in details["members"] if item["member"]["provider"] == "butler"
                          and (item["run"] or {}).get("state") in SUCCESS]
-        storefront_steps = []
-        if any(item.get("web_entry") for item in itch_uploaded):
-            storefront_steps.append("set the web upload to Play in browser")
-        if track.get("edition") == "demo" and any(item.get("web_entry") is None for item in itch_uploaded):
-            storefront_steps.append("mark the demo downloads as demos")
-        if storefront_steps:
-            content += ('<p>After the first upload, ' + ' and '.join(storefront_steps) + ' in Edit game on your '
-                        '<a href="https://itch.io/dashboard" target="_blank" rel="noopener noreferrer">itch.io dashboard</a>.</p>')
+        content += itch_first_upload_guidance(itch_uploaded, track.get("edition", "full"))
     if can_approve:
         handoff = " Any Steam branch change happens in Steamworks after upload." if track["steam"] else ""
         upload_message = ("Queue the remaining uploads. In-progress and completed uploads are kept."

@@ -153,6 +153,13 @@ def _app_branches(publishing: Publishing, app_id: str) -> dict[str, dict]:
     return branches(request(publishing, "GetAppBetas", {"appid": app_id}))
 
 
+def verify_live_build(publishing: Publishing, app_id: str, branch: str, build_id: str) -> bool:
+    """Observe the exact branch without changing its live build."""
+    target(build_id, "steamcmd")
+    selected = _app_branches(publishing, app_id).get("public" if branch == "default" else beta_branch(branch))
+    return bool(selected and selected["default"] == (branch == "default") and selected["build_id"] == build_id)
+
+
 def _steam_upload(db, publishing: Publishing, run_id: str) -> tuple[dict, dict]:
     run = publishing.store.get(db, "runs", run_id)
     project = publishing.store.get(db, "projects", run["project"])

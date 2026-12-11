@@ -1037,6 +1037,8 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
   await expect(page.getByRole('option', {name: 'owner/snake-game · Private'})).toBeVisible();
   await page.getByRole('button', {name: 'Use selected repository'}).click();
   await page.getByRole('button', {name: 'Import project'}).click();
+  await expect(page.getByRole('button', {name: 'Set up publishing'})).toBeVisible();
+  await page.getByRole('link', {name: 'Project settings'}).click();
   await page.getByRole('link', {name: 'Add itch.io destination'}).click();
   await expect(page.getByLabel('Release track')).toHaveValue('Default');
   await page.getByRole('textbox', {name: 'itch.io game', exact: false}).fill('owner/snake');
@@ -1048,8 +1050,9 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
   await expect(archive).toHaveValue('snake-web-{tag}.zip');
   await archive.fill('snake-web-{version}.zip');
   await archive.press('Enter');
+  await expect(page.getByRole('link', {name: 'Open GitHub releases'})).toBeVisible();
+  await page.getByText('Manage release tracks and channels', {exact: true}).click();
   await expect(page.getByRole('link', {name: 'itch.io · owner/snake:web'})).toBeVisible();
-  await expect(page.getByRole('link', {name: 'Add itch.io destination', exact: true})).toBeVisible();
   await page.getByRole('link', {name: 'Track settings'}).click();
   await page.getByRole('link', {name: 'Add itch.io channel', exact: true}).click();
   await expect(page.getByLabel('Already linked itch.io games')).toHaveValue('');
@@ -1067,6 +1070,7 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
   await expect(page.locator('input[name="track_id"]').first()).toHaveValue('fixture-default');
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.getByRole('link', {name: 'Back to publishing'}).click();
+  await page.getByRole('link', {name: 'Project settings'}).click();
   await page.getByRole('link', {name: 'Add Steam destination', exact: true}).click();
   await expect(page.getByRole('combobox', {name: /^Release track/})).toHaveValue('');
   await expect(page.getByRole('group', {name: 'New Steam destination'})).toBeVisible();
@@ -1087,6 +1091,7 @@ test('publishing projects can be searched and opened at their build settings', a
   await expect(page.getByText('1 project found')).toBeVisible();
   await expect(page.getByRole('heading', {name: 'another game'})).toBeHidden();
   await page.getByRole('link', {name: 'Open project'}).click();
+  await page.getByText('Manage release tracks and channels', {exact: true}).click();
   const live = page.getByRole('region', {name: 'Default', exact: true});
   const testing = page.getByRole('region', {name: 'Testing', exact: true});
   await expect(live.getByRole('button', {name: 'Choose GitHub release'})).toBeVisible();
@@ -1124,6 +1129,7 @@ test('publishing track chooses a GitHub release with matching archives', async (
     return route.fulfill({headers, body: publishingFragment('github-project-track-preparing', fields.toString())});
   });
   await page.goto(origin + '/publishing?group=fixture-project');
+  await page.getByText('Manage release tracks and channels', {exact: true}).click();
   const track = page.getByRole('region', {name: 'Default', exact: true});
   await expect(track.getByRole('textbox', {name: 'GitHub release tag'})).toHaveCount(0);
   await track.getByRole('button', {name: 'Choose GitHub release'}).click();
@@ -1177,6 +1183,7 @@ test('an itch.io track can ship a GitHub release without an archive pattern', as
   });
 
   await page.goto(origin + '/publishing?group=snake');
+  await page.getByText('Manage release tracks and channels', {exact: true}).click();
   const testing = page.getByRole('region', {name: 'Testing'});
   await testing.getByRole('button', {name: 'Choose GitHub release'}).click();
   await expect(page.getByText('owner/snake:web-test', {exact: true})).toBeVisible();
@@ -1222,6 +1229,7 @@ test('a private release preserves its tag while the operator checks and reconnec
       'github-project-track-rejected' : 'github-project-track-releases', body)});
   });
   await page.goto(origin + '/publishing?group=fixture-project');
+  await page.getByText('Manage release tracks and channels', {exact: true}).click();
   await page.getByRole('button', {name: 'Choose GitHub release'}).click();
   const tag = page.getByRole('textbox', {name: 'GitHub release tag'});
   await tag.fill('v1.2.3');

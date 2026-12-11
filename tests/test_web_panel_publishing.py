@@ -37,6 +37,7 @@ from lib.publishing_store import digest, file_lock
 from lib.publishing_worker import work
 from tests import test_publishing as fixtures
 from tests.test_publishing_github_ci import archive_bytes, release
+from tests.test_publishing_release_workflow import release_fixture
 
 
 class PublishingPanelTests(unittest.TestCase):
@@ -99,6 +100,10 @@ class PublishingPanelTests(unittest.TestCase):
         page.do_GET()
         body = page._send.call_args.args[1]
         self.assertIn("Studio/Snake</a>", body)
+        self.assertIn("Set up publishing", body)
+        settings = self.handler(f"/publishing?view=project-settings&group={group}")
+        settings.do_GET()
+        body = settings._send.call_args.args[1]
         self.assertIn(f"?group={group}&amp;provider=butler", body)
         self.assertIn(f"?group={group}&amp;provider=steamcmd", body)
         with self.publisher.store.transaction() as db:
@@ -185,6 +190,46 @@ class PublishingPanelTests(unittest.TestCase):
             recovered = next(item for item in self.publisher.store.records(db, "publishing_tracks") if item["name"] == "Recovered")
             self.assertEqual(self.publisher.store.get(db, "projects", recovered["steam"])["target"], "2345")
         self.assertEqual(retried.kwargs["headers"]["Location"], github_projects.project_href(group, track=recovered["id"]))
+
+    def test_github_quick_setup_and_combined_review_require_explicit_post(self):
+        self.enterContext(patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True))
+        group = import_github_group(self.publisher, "Studio/Example", 123, False)
+        catalog = [release_fixture(repository=group["github_repository"])]
+        fields = {"csrf": self.state.csrf_token, "group": group["id"]}
+        setup = {**fields, "tag": catalog[0][0], "itch_live": "studio/example", "itch_test": "studio/example-testing",
+                 "role_windows": "game-windows.zip", "role_demo-web": "game-demo-web.zip"}
+
+        with patch("common.service_tools.web_panel_publishing_quick_setup.release_catalog", return_value=catalog):
+            review = self.handler(github_projects.ACTION, {**setup, "step": "quick-review"})
+            review.do_POST()
+            html = review._send.call_args.args[1]
+            confirmation = re.search(r'name="plan_review" value="([^"]+)"', html)[1]
+            self.assertIn("Demo Testing", html)
+            self.assertIn("Save and open releases", html)
+            saved = self.handler(github_projects.ACTION, {**setup, "step": "quick-save", "plan_review": confirmation})
+            saved.do_POST()
+        location = panel.publishing_workflow.href(group["id"])
+        self.assertEqual(saved._send.call_args.kwargs["headers"]["Location"], location)
+        with patch.object(panel.publishing_workflow, "release_catalog", return_value=catalog):
+            page = self.handler(location)
+            page.do_GET()
+            html = page._send.call_args.args[1]
+            self.assertIn("Prepare for testing", html)
+            self.assertIn("game-demo-web.zip", html)
+            review_key = re.search(r'name="revision" value="([^"]+)"', html)[1]
+            with patch.object(self.state.publishing, "start_worker") as worker:
+                prepared = self.handler(panel.publishing_workflow.ACTION, {**fields, "step": "prepare", "scope": "all",
+                                        "tag": catalog[0][0], "revision": review_key})
+                prepared.do_POST()
+                worker.assert_called_once_with(queue="preparation")
+        workspace_url = prepared._send.call_args.kwargs["headers"]["Location"]
+        workspace = self.handler(workspace_url)
+        workspace.do_GET()
+        html = workspace._send.call_args.args[1]
+        self.assertIn("Full game + demo", html)
+        self.assertIn("Preparing archive", html)
+        self.assertNotIn("Send to testing", html)
+        self.assertEqual(self.publisher.status(include_tools=False)["runs"], [])
 
     def test_github_import_requires_proxy_csrf_and_single_value_fields(self):
         self.enterContext(patch.object(self.state, "features", return_value=PanelFeatures(

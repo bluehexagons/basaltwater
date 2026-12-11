@@ -7,6 +7,8 @@ import re
 from lib.atomic_io import parse_json
 from lib.publishing import MAX_STEAM_DEPOTS, Publishing, steam_depots, target
 from lib.publishing_github import release_asset_pattern, repository_publishing_plan
+from lib.publishing_platforms import itch_browser_channel
+from lib.publishing_project_import import itch_game
 from lib.publishing_release_storage import archive_default
 from lib.publishing_rollouts import EDITIONS, MAX_ITCH_CHANNELS, RolloutError, github_group, save_track
 from lib.publishing_store import digest, identifier, safe_text
@@ -45,14 +47,82 @@ def _steam(value) -> dict:
             "branch": "default" if branch.lower() in {"public", "default"} else branch}
 
 
+def _project_tracks(plan: dict) -> list[dict]:
+    """Expand build roles and storefront listings into normal release tracks."""
+    plan = _object(plan, {"version", "builds"}, {"itch", "steam"}, "the publishing plan")
+    raw = plan["builds"]
+    if not isinstance(raw, dict) or not 1 <= len(raw) <= 16:
+        raise RolloutError("Declare between one and sixteen named builds.")
+    builds = {}
+    for name, value in raw.items():
+        name = identifier(name)
+        item = _object(value, {"archive"}, {"edition", "unwrap"}, f"build {name}")
+        edition = item.get("edition", "full")
+        if not isinstance(edition, str) or edition not in EDITIONS:
+            raise RolloutError("Use full or demo as each build's edition.")
+        builds[name] = (edition, release_asset_pattern(item["archive"]), item.get("unwrap"))
+    result = {(stage, edition): {"name": ("Demo " if edition == "demo" else "") + stage, "edition": edition, "itch": []}
+              for edition in EDITIONS for stage in ("Default", "Testing")}
+
+    if "itch" in plan:
+        itch = _object(plan["itch"], {"game", "channels"}, {"testing_game", "demo_game", "demo_testing_game"}, "itch.io")
+        live = itch_game(itch["game"])
+        testing = itch_game(itch["testing_game"]) if itch.get("testing_game") else ""
+        demo_live = itch_game(itch["demo_game"]) if itch.get("demo_game") else live
+        demo_testing = itch_game(itch["demo_testing_game"]) if itch.get("demo_testing_game") else testing
+        channels = itch["channels"]
+        if not isinstance(channels, dict) or not channels or channels.keys() - builds.keys():
+            raise RolloutError("Map named builds to itch.io channels.")
+        browser_games = set()
+        for role, channel in channels.items():
+            edition, archive, unwrap = builds[role]
+            pages = (demo_live, demo_testing) if edition == "demo" else (live, testing)
+            for stage, page in zip(("Default", "Testing"), pages):
+                if not page:
+                    continue
+                item = _itch({"target": f"{page}:{channel}", "archive": archive,
+                              **({"unwrap": unwrap} if unwrap is not None else {})})
+                if itch_browser_channel(item["target"]):
+                    if page in browser_games:
+                        raise RolloutError("Each itch.io page can play one browser build. Use a separate page for the other build.")
+                    browser_games.add(page)
+                result[stage, edition]["itch"].append(item)
+
+    if "steam" in plan:
+        steam = _object(plan["steam"], set(), set(EDITIONS), "Steam")
+        for edition, value in steam.items():
+            item = _object(value, {"app", "depots"}, {"testing_branch", "unwrap"}, f"Steam {EDITIONS[edition]}")
+            depots = item["depots"]
+            if not isinstance(depots, dict) or not depots or any(
+                    not isinstance(role, str) or role not in builds or builds[role][0] != edition for role in depots.values()):
+                raise RolloutError("Map each Steam depot to a build from its own edition.")
+            wrap = {builds[role][2] for role in depots.values()} - {None}
+            if len(wrap) > 1 or wrap and item.get("unwrap", next(iter(wrap))) not in wrap:
+                raise RolloutError("Use consistent archive unwrapping across an app’s Steam depots.")
+            steam_config = {"app": item["app"], "depots": {key: builds[role][1] for key, role in depots.items()}}
+            if "unwrap" in item or wrap:
+                steam_config["unwrap"] = item.get("unwrap", next(iter(wrap), False))
+            result["Default", edition]["steam"] = {**steam_config, "branch": "default"}
+            if "testing_branch" in item:
+                branch = item["testing_branch"]
+                if not isinstance(branch, str) or branch.casefold() in {"default", "public"}:
+                    raise RolloutError("Use a Steam beta branch for Testing.")
+                result["Testing", edition]["steam"] = {**steam_config, "branch": item["testing_branch"]}
+    return [track for track in result.values() if track["itch"] or track.get("steam")]
+
+
 def parse_plan(raw: bytes) -> list[dict]:
     """Validate a small, versioned document containing only publication data."""
     if len(raw) > PLAN_MAX_BYTES:
         raise RolloutError("The repository publishing plan exceeds the size limit.")
     try:
-        plan = _object(parse_json(raw), {"version", "tracks"}, set(), "the publishing plan")
-        if type(plan["version"]) is not int or plan["version"] != 1:
-            raise RolloutError("Use publishing plan version 1.")
+        plan = parse_json(raw)
+        version = plan.get("version") if isinstance(plan, dict) else None
+        if type(version) is not int or version not in (1, 2):
+            raise RolloutError("Use publishing plan version 1 or 2.")
+        if version == 2:
+            plan = {"version": 1, "tracks": _project_tracks(plan)}
+        plan = _object(plan, {"version", "tracks"}, set(), "the publishing plan")
         if not isinstance(plan["tracks"], list) or not 1 <= len(plan["tracks"]) <= MAX_TRACKS:
             raise RolloutError(f"Provide between one and {MAX_TRACKS} release tracks.")
         tracks = []

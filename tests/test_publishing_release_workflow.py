@@ -1,0 +1,147 @@
+"""Combined GitHub release setup, approval and promotion across editions."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from lib.publishing import Publishing
+from lib.publishing_plan import parse_plan, review_plan
+from lib.publishing_release_workflow import approve_stage, prepare_live, release_preview, start_release, workspace_details
+from lib.publishing_rollouts import RolloutError, approve_rollout, confirm_steam, import_github_group, review_token
+from lib.publishing_steam import verify_live_build
+from lib.publishing_store import digest
+
+
+def release_fixture(repository="Studio/Game", tag="v1.2.3"):
+    assets = {name: {"kind": "github", "repository": repository, "tag": tag, "asset": name, "asset_id": i,
+                     "sha256": str(i) * 64, "size": 42}
+              for i, name in enumerate(("game-windows.zip", "game-demo-web.zip", "game-demo-windows.zip"), 1)}
+    return tag, False, assets
+
+
+class ReleaseWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.manager = Publishing(self.enterContext(tempfile.TemporaryDirectory()))
+        self.group = import_github_group(self.manager, "Studio/Game", 42, True)
+        self.tools = frozenset({"butler", "steamcmd"})
+        self.release = release_fixture()
+        self.plan = {
+            "version": 2,
+            "builds": {"windows": {"archive": "game-windows.zip"}, "demo-web": {"edition": "demo", "archive": "game-demo-web.zip"},
+                       "demo-windows": {"edition": "demo", "archive": "game-demo-windows.zip"}},
+            "itch": {"game": "studio/game", "testing_game": "studio/game-test",
+                     "channels": {"windows": "windows", "demo-web": "demo-web"}},
+            "steam": {"full": {"app": "100", "depots": {"101": "windows"}, "testing_branch": "testing"},
+                      "demo": {"app": "200", "depots": {"201": "demo-windows"}, "testing_branch": "testing"}},
+        }
+        tracks = parse_plan(json.dumps(self.plan).encode())
+        token = review_plan(self.manager, self.group, tracks, self.tools, steam_username="operator")
+        review_plan(self.manager, self.group, tracks, self.tools, steam_username="operator", expected=token)
+
+    def preview(self, scope="all", release=None):
+        return release_preview(self.manager, self.group["id"], self.tools, scope, release or self.release)
+
+    def read(self, workspace):
+        return workspace_details(self.manager, self.group["id"], workspace["id"])
+
+    def records(self, kind):
+        with self.manager.store.transaction() as db:
+            return self.manager.store.records(db, kind)
+
+    def prepare(self, workspace, *, skip="", web=True):
+        details = self.read(workspace)
+        with self.manager.store.transaction() as db:
+            for rollout in details["current"]:
+                if rollout["rollout"]["track"].get("edition", "full") == skip:
+                    continue
+                for item in rollout["members"]:
+                    project, request = item["project"], item["request"]
+                    source = request["source"]
+                    key = self.manager.store.new_id()
+                    filename = "index.html" if project["provider"] == "butler" and "web" in project["target"] and web else "game.bin"
+                    artifact = {"id": key, "project": project["id"], "build_id": self.release[0],
+                                "project_revision": request["project_revision"], "entries": [{"path": filename}],
+                                "public_text": [], "digest": digest([source["asset"], filename]),
+                                "github_provenance": {"commit": "a" * 40}, "source": source}
+                    self.manager.store.put(db, "artifacts", artifact)
+                    self.manager.store.put(db, "preparations", {**request, "state": "ready", "artifact": key})
+
+    def approve(self, workspace):
+        approve_stage(self.manager, self.group["id"], workspace["id"], self.read(workspace)["review"], "operator", self.tools)
+
+    def finish(self, workspace):
+        with self.manager.store.transaction() as db:
+            for index, run in enumerate(reversed(self.manager.store.records(db, "runs")), 1):
+                if run["state"] == "queued":
+                    self.manager.store.put(db, "runs", {**run, "state": "uploaded", "receipt": str(index),
+                                                       "itch_observation": {"result": "current"}})
+        for rollout in self.read(workspace)["current"]:
+            steam = next(item for item in rollout["members"] if item["project"]["provider"] == "steamcmd")
+            confirm_steam(self.manager, rollout["rollout"]["id"], steam["run"]["receipt"], "operator")
+
+    def test_one_approval_per_stage_reuses_steam_builds_and_pins_the_tested_archives(self):
+        preview = self.preview()
+        self.assertFalse(preview["blocked"])
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.assertEqual(start_release(self.manager, preview, preview["id"], self.tools), workspace)
+        self.prepare(workspace, skip="demo")
+        self.assertFalse(self.read(workspace)["review"])
+        self.assertEqual(self.records("runs"), [])
+        self.prepare(workspace)
+        details = self.read(workspace)["current"][0]
+        with self.assertRaisesRegex(RolloutError, "shared release"):
+            approve_rollout(self.manager, details["rollout"]["id"], review_token(details), "operator", self.tools)
+        self.approve(workspace)
+        self.assertEqual(len(self.records("runs")), 4)
+        self.finish(workspace)
+        self.assertTrue(self.read(workspace)["complete"])
+        with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
+            prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.assertEqual(self.read(workspace)["workspace"]["tested_by"], "operator")
+        self.assertEqual(len(self.records("runs")), 6)
+        self.assertEqual(len([run for run in self.records("runs") if run["project_config"]["provider"] == "steamcmd"]), 2)
+        self.finish(workspace)
+        self.assertEqual(self.read(workspace)["stage"], "live")
+        self.assertTrue(self.read(workspace)["complete"])
+
+    def test_changed_asset_requires_testing_again_and_missing_demo_can_be_excluded(self):
+        tag, pre, assets = self.release
+        without_demo = {name: asset for name, asset in assets.items() if "demo" not in name}
+        self.assertTrue(self.preview(release=(tag, pre, without_demo))["blocked"])
+        self.assertFalse(self.preview("full", (tag, pre, without_demo))["blocked"])
+        preview = self.preview()
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(workspace, web=False)
+        self.assertFalse(self.read(workspace)["review"])
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.finish(workspace)
+        replaced = {**assets, "game-windows.zip": {**assets["game-windows.zip"], "asset_id": 999}}
+        with patch("lib.publishing_release_workflow.release_catalog", return_value=[(tag, pre, replaced)]):
+            with self.assertRaisesRegex(RolloutError, "tested file changed"):
+                prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
+        self.assertEqual(self.read(workspace)["stage"], "testing")
+
+    def test_plan_keeps_both_browser_editions_from_sharing_one_embed(self):
+        self.plan["builds"]["web"] = {"archive": "game-web.zip"}
+        self.plan["itch"]["channels"]["web"] = "web"
+        with self.assertRaisesRegex(RolloutError, "one browser build"):
+            parse_plan(json.dumps(self.plan).encode())
+        self.plan["itch"].update(demo_game="studio/demo", demo_testing_game="studio/demo-test")
+        tracks = {track["name"]: track for track in parse_plan(json.dumps(self.plan).encode())}
+        self.assertEqual(tracks["Demo Testing"]["itch"][0]["target"], "studio/demo-test:demo-web")
+
+    def test_steam_readback_checks_the_exact_application_branch_and_build(self):
+        branches = {"betas": {"public": {"buildid": "123"}, "testing": {"buildid": "456"}}}
+        with patch("lib.publishing_steam.request", return_value=branches) as request:
+            self.assertTrue(verify_live_build(self.manager, "100", "default", "123"))
+            self.assertFalse(verify_live_build(self.manager, "100", "default", "456"))
+            self.assertTrue(verify_live_build(self.manager, "100", "testing", "456"))
+            self.assertFalse(verify_live_build(self.manager, "100", "other", "456"))
+        self.assertEqual(request.call_count, 4)
+        self.assertTrue(all(call.args[1:] == ("GetAppBetas", {"appid": "100"}) for call in request.call_args_list))
