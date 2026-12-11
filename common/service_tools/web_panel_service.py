@@ -1949,6 +1949,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             "/maintenance-agent": "maintenance-agent", "/credentials": "credentials",
             "/publishing": "publishing", PUBLISHING_ACCOUNT_STATUS_PATH: "publishing", PUBLISHING_WORKFLOW_STATUS_PATH: "publishing",
             publishing_rollouts.PATH: "publishing", publishing_rollouts.STATUS_PATH: "publishing",
+            publishing_rollouts.RELEASES_ACTION: "publishing",
             publishing_github.PATH: "publishing", publishing_github.ACTION: "publishing",
             PUBLISHING_BUILD_STATUS_PATH: "publishing",
             PUBLISHING_IMPORT_PATH: "publishing", publishing_import.ACTION: "publishing", publishing_releases.ACTION: "publishing",
@@ -2405,7 +2406,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         publishing_paths = {"/actions/publishing/" + action for action in PUBLISHING_FIELDS}
         maintenance_paths = {"/actions/maintenance-agent", "/actions/agent-inbox"}
         storage_paths = {"/actions/storage-scan", storage_cleanup.ACTION}
-        publishing_read_paths = {publishing_releases.ACTION, publishing_releases.ITCH_CHANNELS_ACTION,
+        publishing_read_paths = {publishing_releases.ACTION, publishing_releases.ITCH_CHANNELS_ACTION, publishing_rollouts.RELEASES_ACTION,
                                  "/actions/publishing/steam-catalog"}
         if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths | {publishing_import.ACTION, publishing_github.ACTION, t3_panel.PAIRING_ACTION} | publishing_read_paths:
             self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
@@ -2727,6 +2728,20 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 submitted_release = identifier(values["release"][0])
             result = publishing_action(self.state, action, {key: entries[0] for key, entries in values.items() if key != "csrf"})
         except (KeyError, OSError, RuntimeError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
+            if action == "rollout-start" and "track" in values:
+                version = values.get("version", [""])[0]
+                picker = "source_revision" in values
+                message = str(exc) if isinstance(exc, RolloutError) else "Could not start preparation. Check the saved destinations and try again."
+                try:
+                    body = publishing_rollouts.render_track_releases(
+                        self.state, _PAGE_STYLE, values["track"][0], error=message,
+                        tag=version if picker else "", retry_version=None if picker else version,
+                    )
+                except (OSError, RuntimeError, ValueError):
+                    pass
+                else:
+                    self._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
+                    return
             if action.startswith("rollout-") and "rollout" in values:
                 try:
                     details = rollout_details(self.state.publishing, values["rollout"][0])
@@ -2799,10 +2814,11 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         catalog = path == "/actions/publishing/steam-catalog"
         browse = path == publishing_releases.ACTION
-        fields = {"csrf"} if catalog else {"csrf", "project"}
-        allowed = fields | {"tag"} if browse else fields
+        track_browse = path == publishing_rollouts.RELEASES_ACTION
+        fields = {"csrf"} if catalog else {"csrf", "track" if track_browse else "project"}
+        allowed = fields | {"tag"} if browse or track_browse else fields
         if not fields <= set(values) <= allowed or any(len(entries) != 1 for entries in values.values()):
-            self._send(HTTPStatus.BAD_REQUEST, "Choose a publishing destination\n", "text/plain")
+            self._send(HTTPStatus.BAD_REQUEST, "Choose a release track\n" if track_browse else "Choose a publishing destination\n", "text/plain")
             return
         if not self.state.status.requests.acquire(blocking=False):
             self._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try this request again.\n", "text/plain")
@@ -2819,10 +2835,15 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             elif browse:
                 page = publishing_releases.render_releases(self.state, _PAGE_STYLE, values["project"][0],
                                                            tag=values.get("tag", [""])[0])
+            elif track_browse:
+                page = publishing_rollouts.render_track_releases(self.state, _PAGE_STYLE, values["track"][0],
+                                                                 tag=values.get("tag", [""])[0].strip())
             else:
                 page = publishing_releases.render_itch_channels(self.state, _PAGE_STYLE, values["project"][0])
-        except (KeyError, OSError, RuntimeError, ValueError, http.client.HTTPException):
+        except (KeyError, OSError, RuntimeError, ValueError, http.client.HTTPException) as exc:
             message = ("Could not list Steam apps. Check the saved Steamworks publisher key in Accounts." if catalog
+                       else str(exc) if track_browse and isinstance(exc, RolloutError)
+                       else "Could not load the release track. Return to Projects and try again." if track_browse
                        else "Could not load the publishing destination. Return to Projects and try again.")
             self._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_publishing(self.state, _PAGE_STYLE, error=message), "text/html")
             return

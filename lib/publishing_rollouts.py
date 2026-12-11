@@ -261,6 +261,34 @@ def _available(projects: list[dict], tools: frozenset[str]) -> None:
         raise RolloutError("Install the publishing tools for every destination in this track.")
 
 
+def _track_sources(db, track: dict, tools: frozenset[str]) -> tuple[dict, list[dict], dict]:
+    group = _require(db, "publishing_groups", track["group"], "project")
+    projects = [_require(db, "projects", key, "destination") for key in track["destinations"]]
+    if any(item["provider"] != ("steamcmd" if item["id"] == track["steam"] else "butler") for item in projects):
+        raise RolloutError("A destination changed storefront. Update the track to match.")
+    if len({item["target"] for item in projects}) != len(projects):
+        raise RolloutError("Each storefront target can appear only once in a track.")
+    _available(projects, tools)
+    return group, projects, rollout_sources(projects, group.get("github_repository", ""))
+
+
+def _source_revisions(projects: list[dict]) -> dict:
+    try:
+        return {item["id"]: project_revision(item) for item in projects}
+    except (OSError, ValueError):
+        raise RolloutError("A destination’s build configuration could not be read. Check its saved source and try again.") from None
+
+
+def track_release_context(manager: Publishing, track_id: str, tools: frozenset[str]) -> dict:
+    """Snapshot the active destinations before fetching release metadata."""
+    with manager.store.transaction() as db:
+        track = _require(db, "publishing_tracks", track_id, "release track")
+        group, projects, modes = _track_sources(db, track, tools)
+        github = [item for item in projects if modes[item["id"]] == "github"]
+        return {"track": track, "group": group, "github": github, "completed": len(projects) - len(github),
+                "source_revision": digest(_source_revisions(projects))}
+
+
 def _queue_member(manager, db, project: dict, revision: str, version: str, mode: str) -> dict:
     try:
         return queue_rollout_preparation(manager, db, project, revision, version if mode == "github" else "")
@@ -268,7 +296,8 @@ def _queue_member(manager, db, project: dict, revision: str, version: str, mode:
         raise RolloutError("A destination already has a different preparation running. Wait for it to finish and try again.") from None
 
 
-def start_rollout(manager: Publishing, track_id: str, expected: str, version: str, tools: frozenset[str]) -> dict:
+def start_rollout(manager: Publishing, track_id: str, expected: str, version: str, tools: frozenset[str], *,
+                  source_revision: str | None = None) -> dict:
     try:
         version = safe_text(version.strip(), limit=160)
     except ValueError:
@@ -277,23 +306,15 @@ def start_rollout(manager: Publishing, track_id: str, expected: str, version: st
         track = _require(db, "publishing_tracks", track_id, "track")
         if digest(track) != expected:
             raise RolloutError("This track changed. Reopen the project and try again.")
-        group = _require(db, "publishing_groups", track["group"], "project")
-        projects = [manager.store.get(db, "projects", key) for key in track["destinations"]]
-        if any(item["provider"] != ("steamcmd" if item["id"] == track["steam"] else "butler") for item in projects):
-            raise RolloutError("A destination changed storefront. Update the track to match.")
-        if len({item["target"] for item in projects}) != len(projects):
-            raise RolloutError("Each storefront target can appear only once in a track.")
-        _available(projects, tools)
-        modes = rollout_sources(projects, group.get("github_repository", ""))
+        group, projects, modes = _track_sources(db, track, tools)
         if "github" in modes.values():
             try:
                 validate_release_tag(version)
             except ValueError:
                 raise RolloutError("Enter the exact GitHub release tag, such as v1.2.3.") from None
-        try:
-            revisions = {item["id"]: project_revision(item) for item in projects}
-        except (OSError, ValueError):
-            raise RolloutError("A destination’s build configuration could not be read. Check its saved source and try again.") from None
+        revisions = _source_revisions(projects)
+        if source_revision is not None and source_revision != digest(revisions):
+            raise RolloutError("A build source changed. Check the release archives again before preparing this rollout.")
         # Two submissions of the same track and version reuse its review.
         rollout_id = digest([track, revisions, version])[:40]
         if previous := _find(db, "rollouts", rollout_id):

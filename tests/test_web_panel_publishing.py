@@ -269,7 +269,7 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertIn(f'id="build-{artifact["id"]}"', page)
             self.assertIn(f'{view.WORKFLOW_STATUS_PATH}?build={artifact["id"]}', page)
 
-    def test_github_track_links_to_releases_and_explains_a_missing_archive(self):
+    def test_github_track_offers_a_release_picker_and_explains_a_missing_archive(self):
         group = save_group(self.publisher, "Example game")
         self.publisher.save_project("github", "", "butler", "owner/game:test", github_repository="owner/game")
         save_track(self.publisher, group["id"], "Testing", "", "", ["github"])
@@ -280,13 +280,120 @@ class PublishingPanelTests(unittest.TestCase):
         self.publisher.save_project("github", "", "butler", "owner/game:test", github_repository="owner/game",
                                     github_asset="game-{tag}.zip")
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
-        self.assertIn('href="https://github.com/owner/game/releases" target="_blank"', page)
+        self.assertIn('action="/actions/publishing/browse-track-releases"', page)
+        self.assertIn("Choose a GitHub release", page)
+        self.assertIn("Enter a tag manually", page)
         self.assertIn("GitHub release tag", page)
         self.assertIn("Prepare rollout", page)
         with patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"steamcmd", "gh"}))):
             page = view.render_publishing(self.state, panel._PAGE_STYLE)
         self.assertIn("Install Butler on the publishing VM to prepare this track.", page)
         self.assertNotIn("Prepare rollout", page)
+
+    def test_track_release_picker_checks_itch_and_steam_archives_before_preparation(self):
+        group = save_group(self.publisher, "Example game")
+
+        def save_itch(pattern):
+            self.publisher.save_project("github", "", "butler", "owner/game:test", github_repository="owner/game",
+                                        github_asset=pattern)
+
+        save_itch("web-{tag}.zip")
+        self.publisher.save_project("steam", "", "steamcmd", "123", depot="124", username="publisher",
+                                    extra_depots="125", github_repository="owner/game",
+                                    github_depot_assets="124=win-{tag}.zip\n125=linux-{tag}.tar.gz")
+        track = save_track(self.publisher, group["id"], "Testing", "steam", "testing", ["github"])
+        browse = panel.publishing_rollouts.RELEASES_ACTION
+        fields = {"csrf": self.state.csrf_token, "track": track["id"]}
+        payload = archive_bytes("fixture")
+        ready = release(payload, asset="web-v1.0.zip", tag="v1.0")
+        ready["assets"] += release(payload, asset="win-v1.0.zip", asset_id=43)["assets"]
+        ready["assets"] += release(payload, asset="linux-v1.0.tar.gz", asset_id=44)["assets"]
+        incomplete = release(payload, asset="web-v2.0.zip", tag="v2.0", prerelease=True)
+        pending = release(payload, asset="win-v2.0.zip", asset_id=43)["assets"][0]
+        incomplete["assets"].append({**pending, "state": "starter"})
+
+        with patch("lib.publishing_github._release_token", return_value=""), patch(
+            "lib.publishing_github._metadata", return_value=[release(payload, tag="draft", draft=True), incomplete, ready]
+        ) as metadata:
+            insecure = self.handler(browse, fields, proto="http")
+            insecure.do_POST()
+            self.assertEqual(insecure._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+            repeated = self.handler(browse, {**fields, "tag": ["v1.0", "v2.0"]})
+            repeated.do_POST()
+            self.assertEqual(repeated._send.call_args.args[0], panel.HTTPStatus.BAD_REQUEST)
+            metadata.assert_not_called()
+            response = self.handler(browse, fields)
+            response.do_POST()
+            status, page = response._send.call_args.args[:2]
+            self.assertEqual(status, panel.HTTPStatus.OK)
+            metadata.assert_called_once_with("/repos/owner/game/releases?per_page=15", "", timeout=7)
+            self.assertIn("Stable release", page)
+            self.assertIn("Prerelease", page)
+            self.assertIn("Steam beta · testing", page)
+            self.assertIn("Archives available", page)
+            self.assertNotIn("/tag/draft", page)
+            self.assertIn("itch.io · owner/game:test", page)
+            self.assertIn("Steam App 123 · depot 125", page)
+            self.assertIn("<code>win-v2.0.zip</code> · Archive unavailable", page)
+            self.assertIn("<code>linux-v2.0.tar.gz</code> · Archive unavailable", page)
+            self.assertIn("Prepare v1.0", page)
+            self.assertNotIn("Prepare v2.0", page)
+            self.assertNotIn("Approve uploads", page)
+
+            metadata.reset_mock()
+            metadata.return_value = ready
+            exact = self.handler(browse, {**fields, "tag": "v1.0"})
+            exact.do_POST()
+            self.assertIn("Prepare v1.0", exact._send.call_args.args[1])
+            metadata.assert_called_once_with("/repos/owner/game/releases/tags/v1.0", token="", timeout=7)
+            metadata.side_effect = TimeoutError
+            unavailable = self.handler(browse, {**fields, "tag": "v1.0"})
+            unavailable.do_POST()
+            error_page = unavailable._send.call_args.args[1]
+            self.assertIn("Could not read GitHub releases", error_page)
+            self.assertRegex(error_page, r'name="tag"[^>]*value="v1.0"')
+            self.assertNotIn("Prepare v1.0", error_page)
+
+        preparation = {**fields, "revision": digest(track), "version": "v1.0",
+                       "source_revision": re.search(r'name="source_revision" value="([a-f0-9]+)"', page).group(1)}
+        self.assertEqual(self.publisher.status()["preparations"], [])
+        save_itch("client-{tag}.zip")
+        with patch.object(self.state.publishing, "start_worker") as worker, patch("lib.publishing_github._metadata") as metadata:
+            stale = self.handler("/actions/publishing/rollout-start", preparation)
+            stale.do_POST()
+            status, page = stale._send.call_args.args[:2]
+            self.assertEqual(status, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+            self.assertIn("A build source changed.", page)
+            self.assertRegex(page, r'name="tag"[^>]*value="v1.0"')
+            self.assertIn("Check release archives", page)
+            self.assertNotIn('action="/actions/publishing/rollout-start"', page)
+            worker.assert_not_called()
+            metadata.assert_not_called()
+
+            save_itch("web-{tag}.zip")
+            fresh = self.handler("/actions/publishing/rollout-start", preparation)
+            fresh.do_POST()
+            fresh.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+            worker.assert_called_once_with(queue="preparation")
+            metadata.assert_not_called()
+        snapshot = self.publisher.status()
+        self.assertEqual(len(snapshot["preparations"]), 2)
+        self.assertEqual(snapshot["runs"], [])
+
+    def test_manual_track_preparation_preserves_the_entered_tag_on_error(self):
+        group = save_group(self.publisher, "Example game")
+        self.publisher.save_project("github", "", "butler", "owner/game:test",
+                                    github_repository="owner/game", github_asset="game-{tag}.zip")
+        track = save_track(self.publisher, group["id"], "Testing", "", "", ["github"])
+        handler = self.handler("/actions/publishing/rollout-start", {
+            "csrf": self.state.csrf_token, "track": track["id"], "revision": digest(track), "version": "bad/tag",
+        })
+        handler.do_POST()
+        status, page = handler._send.call_args.args[:2]
+        self.assertEqual(status, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertIn("Enter the exact GitHub release tag", page)
+        self.assertRegex(page, r'name="version"[^>]*value="bad/tag"')
+        self.assertNotIn('name="source_revision"', page)
 
     def test_steam_branch_picker_and_live_check_keep_review_and_default_handoff(self):
         self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
@@ -1246,6 +1353,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual(self.publisher.status()["runs"], [])
 
     def test_itch_release_picker_remembers_a_pattern_and_prepares_the_next_release(self):
+        self.enterContext(patch.object(self.state.publishing, "start_worker"))
         project = self.publisher.save_project("web", "", "butler", "owner/game:web", github_repository="example/game")
         first, second = archive_bytes("First build"), archive_bytes("Second build")
         metadata = release(first, tag="v1.2.0", asset="game-1.2.0-web.zip")
@@ -1259,8 +1367,7 @@ class PublishingPanelTests(unittest.TestCase):
         selection = {**fields, "tag": "v1.2.0", "archive": exact_choice, "remember": "versioned",
                      "revision": project_revision(project)}
 
-        with patch.object(self.publisher, "start_worker"), \
-                patch("lib.publishing_github._metadata", return_value=metadata), \
+        with patch("lib.publishing_github._metadata", return_value=metadata), \
                 patch("lib.publishing_preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(first)):
             handler = self.handler("/actions/publishing/prepare", selection)
             handler.do_POST()
@@ -1275,8 +1382,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual(snapshot["runs"], [])
 
         metadata = release(second, tag="v1.3.0", asset="game-1.3.0-web.zip", asset_id=43)
-        with patch.object(self.publisher, "start_worker"), \
-                patch("lib.publishing_github._metadata", return_value=metadata), \
+        with patch("lib.publishing_github._metadata", return_value=metadata), \
                 patch("lib.publishing_preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(second)):
             handler = self.handler("/actions/publishing/prepare", {**fields, "latest": "yes", "revision": saved["revision"]})
             handler.do_POST()

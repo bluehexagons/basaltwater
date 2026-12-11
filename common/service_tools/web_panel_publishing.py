@@ -1410,7 +1410,7 @@ FIELDS = {
     "review": {"draft", "hash", "decision"}, "export": {"draft"}, "handoff": {"draft"}, "post-confirm": {"draft", "url", "confirmation"},
     "group-save": {"group", "title"}, "group-remove": {"group"},
     "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch"},
-    "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version"},
+    "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version", "source_revision"},
     "rollout-retry": {"rollout", "destination"}, "rollout-approve": {"rollout", "revision", "confirmation"},
     "rollout-steam": {"rollout", "build_id"},
 }
@@ -1446,7 +1446,8 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         if action == "track-remove":
             return {"fragment": "publishing-project-" + rollouts.remove_track(manager, values["track"], values["revision"])}
         if action == "rollout-start":
-            rollout = rollouts.start_rollout(manager, values["track"], values["revision"], values["version"], tools)
+            rollout = rollouts.start_rollout(manager, values["track"], values["revision"], values["version"], tools,
+                                             source_revision=values.get("source_revision"))
             manager.start_worker(queue="preparation")
             return {"rollout": rollout["id"]}
         rollout_id = values["rollout"]

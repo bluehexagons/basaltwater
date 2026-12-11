@@ -350,7 +350,7 @@ for terminal sign-in and session removal.
    and enter the new track name.
    Use the live itch.io channel and Steam’s `default` branch on **Default**.
    Link a separate itch.io channel and reuse the Steam app with its beta branch
-   on **Testing**. Prepare an exact GitHub tag and review both
+   on **Testing**. Use **Choose a GitHub release** on the track and review both
    uploads before approving. Set the Steam branch live from Steamworks when the
    rollout is ready.
 
@@ -470,10 +470,12 @@ project for a second browser embed, as described in
    the storefront destinations to your tracks. **Testing** can use the Steam
    beta branch and itch.io testing channels. **Default** can use the same
    Steam destination, the `default` branch, and regular itch.io channels.
-2. Enter the exact GitHub release tag on the track and choose **Prepare rollout**.
-   The publisher prepares every destination from that tag using its saved
-   archive. Tracks also accept a matching version from completed local or shared
-   builds. Review the prepared builds and choose **Approve uploads** when ready.
+2. On the track, select **Choose a GitHub release**. The panel shows which
+   itch.io channel archives and Steam depot archives are available for each tag.
+   If the tag is older, use **Find a specific tag**. Select **Prepare** for the
+   release you want. Any completed local or shared builds in the track must
+   match that version. **Enter a tag manually** is also available on the track.
+   Review the prepared builds and choose **Approve uploads** when ready.
 3. Follow each upload from the rollout page. itch.io processes its channel builds
    after upload. When the Steamworks switch is ready, use the exact BuildID shown
    on the rollout to set the chosen Steam branch live in Steamworks, then record

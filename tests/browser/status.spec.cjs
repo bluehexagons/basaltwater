@@ -24,7 +24,7 @@ from common.service_tools.web_panel_publishing import render_build_jobs, render_
 from common.service_tools import web_panel_publishing_github as github_project
 from common.service_tools import web_panel_publishing_import as importer
 from common.service_tools.web_panel_publishing_releases import render_releases
-from common.service_tools.web_panel_publishing_rollouts import render_rollout, render_status
+from common.service_tools.web_panel_publishing_rollouts import render_rollout, render_status, render_track_releases
 from common.service_tools.web_panel_service import _PAGE_STYLE
 from lib.publishing import Publishing
 from lib.publishing_artifacts import complete_record
@@ -98,8 +98,9 @@ with TemporaryDirectory() as directory:
                 publisher.store.new_id = lambda: "fixture-project"
                 group = import_github_group(publisher, "owner/snake-game", 42, True)
                 publisher.store.new_id = original_id
+                track_release = mode in {"github-project-track-releases", "github-project-track-preparing"}
                 if mode in {"github-project-linked", "github-project-steamcmd-track", "github-project-butler-track",
-                            "github-project-steamcmd-new-track", "github-project-managed"}:
+                            "github-project-steamcmd-new-track", "github-project-managed"} or track_release:
                     publisher.store.new_id = iter(("fixture-web", "fixture-default", "fixture-revision")).__next__
                     archive = "" if mode == "github-project-managed" else "snake-web-{tag}.zip"
                     link_github_destination(publisher, group["id"], "butler", "Default", "",
@@ -111,6 +112,20 @@ with TemporaryDirectory() as directory:
                                             storefront_target="owner/snake:web-testing", asset="snake-test-{tag}.zip")
                 if mode in {"github-project-saved", "github-project-linked", "github-project-managed"}:
                     print(render_publishing(state, _PAGE_STYLE))
+                elif track_release:
+                    fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
+                    if mode == "github-project-track-releases":
+                        ready = {"tag_name": "v1.2.3", "draft": False, "prerelease": False, "assets": [
+                            {"id": 42, "name": "snake-web-v1.2.3.zip", "state": "uploaded", "size": 161, "digest": "sha256:" + "a" * 64}]}
+                        incomplete = {"tag_name": "v2.0.0-rc.1", "draft": False, "prerelease": True, "assets": []}
+                        tag = fields.get("tag", "")
+                        with patch("lib.publishing_github._metadata", return_value=ready if tag else [incomplete, ready]), \
+                             patch("lib.publishing_github._release_token", return_value=""):
+                            print(render_track_releases(state, _PAGE_STYLE, fields["track"], tag=tag))
+                    else:
+                        rollout = start_rollout(publisher, fields["track"], fields["revision"], fields["version"],
+                                                state.features().tools, source_revision=fields["source_revision"])
+                        print(render_rollout(state, _PAGE_STYLE, rollout_details(publisher, rollout["id"]), secure=True))
                 elif posted := dict(parse_qsl(sys.stdin.read(), keep_blank_values=True)):
                     posted.pop("csrf", None)
                     with patch.object(github_project, "release_choices", return_value=("v1.2.3", ["snake-web-v1.2.3.zip"])):
@@ -967,7 +982,7 @@ test('publishing projects can be searched and opened at their build settings', a
   const live = project.getByRole('region', {name: 'Default', exact: true});
   const testing = project.getByRole('region', {name: 'Testing', exact: true});
   await expect(live.getByRole('button', {name: 'Prepare rollout'})).toHaveCount(0);
-  await expect(testing.getByRole('button', {name: 'Prepare rollout'})).toBeVisible();
+  await expect(testing.getByRole('button', {name: 'Choose a GitHub release'})).toBeVisible();
   const mobileTracks = await Promise.all([live.boundingBox(), testing.boundingBox()]);
   expect(mobileTracks[0].y).toBeLessThan(mobileTracks[1].y);
   await page.setViewportSize({width: 1180, height: 850});
@@ -984,6 +999,40 @@ test('publishing projects can be searched and opened at their build settings', a
   await page.reload();
   await expect(edit.getByLabel('Release asset filename')).toBeVisible();
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
+test('publishing track chooses a GitHub release with matching archives', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 900});
+  const headers = (await page.request.get(origin + '/')).headers();
+  await page.route(origin + '/publishing', route => route.fulfill({headers, body: publishingFragment('github-project-linked')}));
+  await page.route(origin + '/actions/publishing/browse-track-releases', route => route.fulfill({
+    headers, body: publishingFragment('github-project-track-releases', route.request().postData()),
+  }));
+  await page.route(origin + '/actions/publishing/rollout-start', route => {
+    const fields = new URLSearchParams(route.request().postData());
+    expect(fields.get('track')).toBe('fixture-default');
+    expect(fields.get('version')).toBe('v1.2.3');
+    expect(fields.get('source_revision')).toMatch(/^[a-f0-9]{64}$/);
+    return route.fulfill({headers, body: publishingFragment('github-project-track-preparing', fields.toString())});
+  });
+  await page.goto(origin + '/publishing#projects');
+  const track = page.getByRole('region', {name: 'Default', exact: true});
+  await expect(track.getByRole('textbox', {name: 'GitHub release tag'})).toBeHidden();
+  await track.getByRole('button', {name: 'Choose a GitHub release'}).click();
+  await expect(page.getByRole('heading', {name: 'Choose a GitHub release'})).toBeVisible();
+  await expect(page.getByText('Archive unavailable')).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Prepare v2.0.0-rc.1'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Prepare v1.2.3'})).toBeVisible();
+  expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.getByText('Find a specific tag', {exact: true}).click();
+  const tag = page.getByRole('textbox', {name: 'GitHub release tag'});
+  await tag.fill('v1.2.3');
+  await tag.press('Enter');
+  await expect(page.getByRole('heading', {name: 'v2.0.0-rc.1'})).toHaveCount(0);
+  await expect(tag).toHaveValue('v1.2.3');
+  await page.getByRole('button', {name: 'Prepare v1.2.3'}).click();
+  await expect(page.getByText('Preparation queued')).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Approve uploads'})).toHaveCount(0);
 });
 
 test('publishing track links channels and reviews a coordinated rollout', async ({page}) => {

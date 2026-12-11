@@ -310,9 +310,8 @@ def _unique_uploaded_assets(assets: list) -> Iterator[dict]:
             and counts[asset["name"]] == 1 and asset.get("state") == "uploaded")
 
 
-def release_archive_choices(home: Path, repository: str, *, private: bool, preferred: str = "",
-                            depot_patterns: tuple[str, ...] = (), tag: str = "") -> list[dict]:
-    """List recent or exact-tag archives as pinned preparation sources."""
+def published_release_archives(home: Path, repository: str, *, private: bool, tag: str = "") -> Iterator[tuple[str, bool, dict]]:
+    """Read eligible archives for recent releases or one exact published tag."""
     repository = validate_github_runner_repository(repository)
     if tag:
         try:
@@ -327,7 +326,6 @@ def release_archive_choices(home: Path, repository: str, *, private: bool, prefe
         releases = _metadata(f"/repos/{repository}/releases?per_page={BROWSE_RELEASE_LIMIT}", token, timeout=7)
     if not isinstance(releases, list):
         raise ReleaseImportError("GitHub returned invalid release metadata.")
-    choices = []
     for release in releases[:BROWSE_RELEASE_LIMIT]:
         if (not isinstance(release, dict) or release.get("draft") is not False
                 or type(release.get("prerelease")) is not bool or not isinstance(release.get("assets"), list)):
@@ -344,13 +342,21 @@ def release_archive_choices(home: Path, repository: str, *, private: bool, prefe
                 assets[name] = _archive_source(repository, release_tag, name, asset)
             except ValueError:
                 continue
+        yield release_tag, release["prerelease"], assets
+
+
+def release_archive_choices(home: Path, repository: str, *, private: bool, preferred: str = "",
+                            depot_patterns: tuple[str, ...] = (), tag: str = "") -> list[dict]:
+    """List recent or exact-tag archives as pinned preparation sources."""
+    choices = []
+    for release_tag, prerelease, assets in published_release_archives(home, repository, private=private, tag=tag):
         first = {expand_asset_pattern(preferred, release_tag),
                  *(expand_asset_pattern(pattern, release_tag) for pattern in depot_patterns)}
         names = sorted(assets, key=lambda name: (name not in first, name.casefold(), name))
         shown = names if tag else names[:BROWSE_ASSETS_PER_RELEASE]
         archives = [{"source": assets[name], "pin": digest(assets[name]), "preferred": name in first} for name in shown]
         if archives:
-            choices.append({"tag": release_tag, "prerelease": release["prerelease"], "archives": archives,
+            choices.append({"tag": release_tag, "prerelease": prerelease, "archives": archives,
                             "more_archives": len(names) > len(shown)})
     return choices
 

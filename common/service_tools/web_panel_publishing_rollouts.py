@@ -2,22 +2,25 @@
 
 from __future__ import annotations
 
-from urllib.parse import urlencode
+from collections import Counter
+from urllib.parse import quote, urlencode
 
 from common.service_tools.web_panel_publishing import (
     _STYLE, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input,
-    _publishing_form, _select, _source_fact,
+    _publishing_form, _select, _source_fact, _status,
 )
 from common.service_tools.web_panel_templates import render_document
+from lib.publishing_github import ReleaseImportError, expand_asset_pattern, published_release_archives
 from lib.publishing_rollouts import (
     ACTIVE, MAX_ITCH_CHANNELS, SUCCESS, RolloutError, can_reprepare, destination_matches_repository, ready_to_approve,
-    review_token, rollout_source, rollout_sources, steam_ready,
+    review_token, rollout_source, rollout_sources, steam_ready, track_release_context,
 )
 from lib.publishing_store import digest
 
 
 PATH = "/publishing/rollout"
 STATUS_PATH = "/publishing/rollout-status"
+RELEASES_ACTION = "/actions/publishing/browse-track-releases"
 
 _STYLE_ROLLOUTS = """
 .publishing-project-toolbar { display:flex; align-items:end; flex-wrap:wrap; gap:8px 16px; margin:0 0 12px; }
@@ -64,6 +67,12 @@ _STYLE_ROLLOUTS = """
 .publishing-rollout .publishing-facts dd { overflow-wrap:anywhere; min-width:0; }
 .publishing-rollout .publishing-approval { margin-block:12px; }
 .publishing-rollout .publishing-approval > h2 { margin-top:0; }
+.publishing-track-releases { max-width:62rem; margin-inline:auto; overflow-wrap:anywhere; }
+.publishing-track-releases .publishing-heading { align-items:baseline; }
+.publishing-track-releases .publishing-heading h2 { margin:0; font-size:1.12rem; }
+.publishing-track-releases .publishing-heading p { margin:0; }
+.publishing-track-releases .publishing-card .publishing-form { margin-bottom:0; }
+.publishing-track-releases .publishing-facts dd { min-width:0; }
 """
 
 
@@ -112,15 +121,106 @@ def _track_preparation(track: dict, members: list[dict], repository: str, form, 
         sources = rollout_sources(members, repository)
     except RolloutError as exc:
         return '<p class="status">' + _escape(str(exc)) + '</p>'
-    repository = next((item["github_repository"] for item in members if sources[item["id"]] == "github"), "")
-    field = _input("version", "GitHub release tag" if repository else "Build version",
-                   hint="Same version across all destinations." if len(members) > 1 else "")
-    content = form("rollout-start", _hidden("track", track["id"]) + _hidden("revision", digest(track)) + field,
-                   "Prepare rollout", style="primary")
-    if repository:
-        content += ('<p><a href="https://github.com/' + _escape(repository) + '/releases" target="_blank"'
-                    ' rel="noopener noreferrer">Find a tag in GitHub releases (new tab)</a></p>')
+    fields = _hidden("track", track["id"])
+    preparation = fields + _hidden("revision", digest(track))
+    if "github" in sources.values():
+        content = form("browse-track-releases", fields, "Choose a GitHub release", style="primary")
+        content += _disclose("Enter a tag manually", form("rollout-start", preparation +
+                              _input("version", "GitHub release tag"), "Prepare rollout"))
+    else:
+        field = _input("version", "Build version", hint="Same version across all destinations." if len(members) > 1 else "")
+        content = form("rollout-start", preparation + field, "Prepare rollout", style="primary")
     return '<div class="publishing-track-prepare">' + content + '</div>'
+
+
+def _release_coverage(github: list[dict], tag: str, archives: dict) -> tuple[str, bool]:
+    entries = ""
+    ready = True
+    for item in github:
+        target = "Steam App " + item["target"] if item["provider"] == "steamcmd" else "itch.io · " + item["target"]
+        patterns = item.get("github_depot_assets") or {item.get("depot", ""): item["github_asset"]}
+        names = {depot: expand_asset_pattern(pattern, tag) for depot, pattern in patterns.items()}
+        asset_ids = Counter(archives[name]["asset_id"] for name in names.values() if name in archives)
+        for depot, name in names.items():
+            label = target + (" · depot " + depot if depot else "")
+            detail = '<code>' + _escape(name) + '</code>'
+            if name not in archives:
+                detail += ' · Archive unavailable'
+                ready = False
+            elif asset_ids[archives[name]["asset_id"]] > 1:
+                detail += ' · Depot archives must be distinct'
+                ready = False
+            entries += _fact(label, detail)
+    return '<dl class="publishing-facts">' + entries + '</dl>', ready
+
+
+def _release_cards(manager, context: dict, repository: str, releases_url: str, tag: str, preparation: str, form) -> str:
+    github = context["github"]
+    private = bool(context["group"].get("github_private") or any(item.get("github_private") for item in github))
+    try:
+        releases = list(published_release_archives(manager.home, repository, tag=tag, private=private))
+    except ReleaseImportError as exc:
+        return '<p class="status failed" role="alert">' + _escape(str(exc)) + '</p>'
+    except (OSError, RuntimeError, ValueError):
+        return ('<p class="status failed" role="alert">Could not read GitHub releases. Check the repository, '
+                'the VM’s connection, and its saved GitHub sign-in.</p>')
+    if not releases:
+        return '<p class="empty">No published releases found. Publish a release on GitHub, then check again.</p>'
+    content = ""
+    for release_tag, prerelease, archives in releases:
+        coverage, ready = _release_coverage(github, release_tag, archives)
+        url = releases_url + "/tag/" + quote(release_tag, safe="")
+        release_type = "Prerelease" if prerelease else "Stable release"
+        archive_status = _status("Archives available", "success") if ready else _status("Check archives", "attention")
+        content += ('<section class="publishing-card"><div class="publishing-heading"><h2><a href="' + _escape(url) +
+                    '" target="_blank" rel="noopener noreferrer">' + _escape(release_tag) + '</a></h2><p>' +
+                    _escape(release_type) + ' · ' + archive_status + '</p></div>' + coverage)
+        if ready:
+            content += form("rollout-start", preparation + _hidden("version", release_tag), "Prepare " + release_tag, style="primary")
+        content += '</section>'
+    return content
+
+
+def render_track_releases(state, page_style: str, track_id: str, *, tag: str = "", error: str = "",
+                          retry_version: str | None = None) -> str:
+    context = track_release_context(state.publishing, track_id, state.features().tools)
+    track, group, github = (context[key] for key in ("track", "group", "github"))
+    repository = github[0]["github_repository"] if github else ""
+    tracked = _hidden("track", track["id"])
+    preparation = tracked + _hidden("revision", digest(track))
+    form = _publishing_form(state, True)
+    content = ('<div class="publishing publishing-track-releases"><p><strong>' + _escape(group["title"]) + '</strong> · ' +
+               _escape(track["name"]))
+    if track["steam"]:
+        content += ' · Steam ' + _escape(_steam_label(track["branch"]))
+    content += '</p>'
+    if error:
+        content += '<p class="status failed" role="alert">' + _escape(error) + '</p>'
+    if not repository and retry_version is None:
+        content += '<p>This track uses completed builds. Go back to the track to enter its build version.</p>'
+    if repository:
+        releases_url = "https://github.com/" + repository + "/releases"
+        content += ('<p>Choose a tag from <a href="' + _escape(releases_url) + '" target="_blank" rel="noopener noreferrer">' +
+                    _escape(repository) + ' (new tab)</a>. Each required ZIP or tar.gz must be uploaded with a SHA-256 digest.</p>')
+        if context["completed"]:
+            content += '<p>Local and shared builds must match this tag. The VM checks their versions during preparation.</p>'
+        lookup = form("browse-track-releases", tracked + _input("tag", "GitHub release tag", tag[:128], hint="For example, v1.2.3."),
+                      "Check release archives")
+        content += _disclose("Find a specific tag", lookup, opened=bool(tag) or bool(error and retry_version is None))
+        if not error:
+            pinned_preparation = preparation + _hidden("source_revision", context["source_revision"])
+            content += _release_cards(state.publishing, context, repository, releases_url, tag, pinned_preparation, form)
+        content += form("browse-track-releases", tracked, "Show recent releases" if tag or error else "Refresh releases")
+    if error and retry_version is not None:
+        field = _input("version", "GitHub release tag" if repository else "Build version", retry_version[:160])
+        retry = form("rollout-start", preparation + field, "Prepare rollout", style="primary")
+        content += _disclose("Enter a tag manually", retry, opened=True) if repository else retry
+    content += '</div>'
+    title = "Choose a GitHub release" if repository else "Prepare rollout"
+    return render_document(title=title, style=page_style + _STYLE + _STYLE_ROLLOUTS, navigation=state.navigation("publishing"),
+                           header='<header class="dashboard-header"><h1>' + title + '</h1>'
+                                  '<a class="refresh-link" href="/publishing#publishing-track-' + track["id"] +
+                                  '">Back to release track</a></header>', content=content, footer="")
 
 
 def render_projects(organization: tuple[list, list, list, dict], projects: dict, destination_cards: dict[str, str],
