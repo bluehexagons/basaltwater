@@ -17,6 +17,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  dependency-advisories:
+    name: Python dependency advisories
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Check minimum and resolved versions against PyPI
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary=:all: packaging
+          python3 -m pip install --disable-pip-version-check --dry-run --ignore-installed --only-binary=:all: --report "$RUNNER_TEMP/resolution.json" '.[dev,completion,visuals]'
+          python3 scripts/check_dependency_advisories.py "$RUNNER_TEMP/resolution.json"
+
   latest-package:
     name: Latest platform packaging / Python 3.15 (Ubuntu 26.04)
     # Exercise current Linux/Python packaging natively. Ubuntu's Python builds

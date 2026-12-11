@@ -10,6 +10,26 @@ successful build/install chatter and replays failed command output. The Linux
 installed-CLI check includes offline desktop instruction paging, coordinate
 mapping and durable run continuation/refusal with private temporary files.
 
+## Dependency advisories
+
+Nightly and manually dispatched Tests runs compare every declared Python
+dependency minimum, including build and optional requirements, with
+[PyPI release advisories](https://docs.pypi.org/api/json/#get-a-release).
+The job also checks the versions and transitive dependencies selected by
+pip for Linux Python 3.13 with the development, completion and visuals extras.
+The gamepad extra requires a source build, so only its minimum is checked.
+An active advisory or incomplete lookup fails this job. Review the affected
+versions, update the requirement or resolution and rerun the check.
+
+To reproduce in the development environment, use a temporary pip report.
+
+```bash
+report=$(mktemp)
+python3 -m pip install --dry-run --ignore-installed --only-binary=:all: --report "$report" '.[dev,completion,visuals]' &&
+  python3 scripts/check_dependency_advisories.py "$report"
+rm -f "$report"
+```
+
 ## Debian and runner compatibility
 
 CI installs the same `dev` and `completion` extras from `pyproject.toml`, so new
