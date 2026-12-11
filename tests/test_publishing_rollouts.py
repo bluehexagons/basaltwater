@@ -216,9 +216,11 @@ class RolloutTests(unittest.TestCase):
         identity = credential_paths("butler", self.home)
         identity.write_text("disposable test credential")
         identity.chmod(0o600)
-        with patch("lib.publishing_worker.executable", return_value="/fixture/butler"), patch(
-            "lib.publishing_worker.execute", return_value={"state": "uploaded", "receipt": "44"}
-        ) as execute:
+        with (
+            patch("lib.publishing_worker.os.geteuid", return_value=1000),
+            patch("lib.publishing_worker.executable", return_value="/fixture/butler"),
+            patch("lib.publishing_worker.execute", return_value={"state": "uploaded", "receipt": "44"}) as execute,
+        ):
             work(self.manager, queue="dispatch")
         self.assertEqual(execute.call_count, 2)
         self.assertEqual({call.args[2][-3] for call in execute.call_args_list}, {"studio/game:test", "studio/game:linux"})
