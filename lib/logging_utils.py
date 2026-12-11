@@ -20,6 +20,7 @@ import os
 from copy import copy
 from logging import (
     Formatter,
+    Handler,
     INFO,
     LogRecord,
     Logger,
@@ -66,6 +67,13 @@ class _DiagnosticFormatter(Formatter):
         return redact_diagnostic_text(super().format(record))
 
 
+def _configure_diagnostics(handler: Handler, formatter: Formatter) -> None:
+    # Propagated records bypass parent logger filters. Sanitize the original
+    # record before emit() can report its message and arguments on failure.
+    handler.addFilter(_redact_record)
+    handler.setFormatter(formatter)
+
+
 def _test_mode_enabled() -> bool:
     """Return whether console logging should be suppressed for test runs."""
 
@@ -110,7 +118,7 @@ def _ensure_fallback_handler(logger: Logger, level: int = INFO) -> None:
 
     handler = NullHandler() if _test_mode_enabled() else StreamHandler(sys.stderr)
     handler.setLevel(level)
-    handler.setFormatter(get_standard_formatter())
+    _configure_diagnostics(handler, get_standard_formatter())
     logger.addHandler(handler)
 
 
@@ -197,7 +205,7 @@ def get_rotating_logger(
     try:
         handler = RotatingFileHandler(log_file_path, maxBytes=max_bytes, backupCount=backup_count)
         handler.setLevel(level)
-        handler.setFormatter(get_standard_formatter())
+        _configure_diagnostics(handler, get_standard_formatter())
         logger.addHandler(handler)
     except (OSError, IOError) as e:
         _report_logging_error(f"Error opening log file {log_file_path}: {e}")
@@ -274,14 +282,14 @@ def get_service_logger(
             console_handler.setLevel(level)
             # Use simpler format for console: just the message with level prefix
             console_formatter = _DiagnosticFormatter('%(message)s')
-            console_handler.setFormatter(console_formatter)
+            _configure_diagnostics(console_handler, console_formatter)
             logger.addHandler(console_handler)
     
     if use_syslog and not _test_mode_enabled() and not _journal_stream_available():
         try:
             syslog_handler = SysLogHandler(address='/dev/log')
             syslog_handler.setLevel(level)
-            syslog_handler.setFormatter(_DiagnosticFormatter(f'{service_name}: %(message)s'))
+            _configure_diagnostics(syslog_handler, _DiagnosticFormatter(f'{service_name}: %(message)s'))
             logger.addHandler(syslog_handler)
         except (OSError, IOError):
             # Syslog not available, continue without it

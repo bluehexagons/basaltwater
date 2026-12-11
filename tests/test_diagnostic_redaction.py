@@ -160,11 +160,13 @@ class DiagnosticRedactionTests(unittest.TestCase):
                     redirect_stderr(output),
                 ):
                     logger.warning("Provider returned %s", token)
+                    logger.getChild("worker").warning("Child returned %s", token)
             finally:
                 logger.removeHandler(handler)
                 handler.close()
         self.assertIn("disk is full", output.getvalue())
         self.assertIn("Provider returned [redacted]", output.getvalue())
+        self.assertIn("Child returned [redacted]", output.getvalue())
         self.assertNotIn(token, output.getvalue())
 
     def test_t3_log_filter_hides_an_unlabelled_provider_token(self):
