@@ -29,8 +29,9 @@ from lib.publishing_auth import PublishingAuth, credential_paths
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
+from lib.publishing_rollouts import save_group
 from lib.publishing_steam import set_api_key_from_panel
-from lib.publishing_store import file_lock
+from lib.publishing_store import digest, file_lock
 from lib.publishing_worker import work
 from tests import test_publishing as fixtures
 from tests.test_publishing_github_ci import archive_bytes, release
@@ -80,6 +81,67 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('href="/publishing" aria-current="page"', page)
         self.assertIn('name="key" type="password" value=""', page)
         self.state.publishing_auth.begin.assert_not_called()
+
+    def test_links_multiple_channels_and_opens_the_authenticated_rollout(self):
+        group = save_group(self.publisher, "Example game")
+        for key in ("beta-web", "beta-linux"):
+            self.publisher.save_project(key, str(self.repo), "butler", "owner/game:" + key)
+        setup = self.handler("/actions/publishing/track-save", {
+            "csrf": self.state.csrf_token, "group": group["id"], "name": "Testing",
+            "itch": ["beta-web", "beta-linux"],
+        })
+        setup.do_POST()
+        setup.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+        with self.publisher.store.transaction() as db:
+            track, = self.publisher.store.records(db, "publishing_tracks")
+        values = {"csrf": self.state.csrf_token, "track": track["id"], "revision": digest(track), "version": "v1"}
+        with patch.object(self.state.publishing, "start_worker") as worker:
+            handler = self.handler("/actions/publishing/rollout-start", values)
+            handler.do_POST()
+            worker.assert_called_once_with(queue="preparation")
+        handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+        url = next(value for header, value in (call.args for call in handler.send_header.call_args_list) if header == "Location")
+        self.assertTrue(url.startswith("/publishing/rollout?id="))
+        denied = self.handler(url, proto="http")
+        denied.do_GET()
+        self.assertEqual(denied._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+        allowed = self.handler(url)
+        allowed.do_GET()
+        status, page = allowed._send.call_args.args[:2]
+        self.assertEqual(status, panel.HTTPStatus.OK)
+        self.assertIn("Testing rollout · v1", page)
+        self.assertIn("owner/game:beta-linux", page)
+        self.assertNotIn("Approve uploads", page)
+
+    def test_prepared_build_link_works_beyond_recent_history(self):
+        artifact = self.publisher.prepare("game")
+        with self.publisher.store.transaction() as db:
+            for position in range(200):
+                self.publisher.store.put(db, "artifacts", {**artifact, "id": f"newer-{position}"})
+        self.assertNotIn(artifact["id"], {record["id"] for record in self.publisher.status()["artifacts"]})
+        for path in ("/publishing", view.WORKFLOW_STATUS_PATH):
+            handler = self.handler(path + "?build=" + artifact["id"])
+            handler.do_GET()
+            status, page = handler._send.call_args.args[:2]
+            self.assertEqual(status, panel.HTTPStatus.OK)
+            self.assertIn(f'id="build-{artifact["id"]}"', page)
+            self.assertIn(f'{view.WORKFLOW_STATUS_PATH}?build={artifact["id"]}', page)
+
+    def test_github_track_links_to_releases_and_explains_a_missing_archive(self):
+        from lib.publishing_rollouts import save_track
+
+        group = save_group(self.publisher, "Example game")
+        self.publisher.save_project("github", "", "butler", "owner/game:test", github_repository="owner/game")
+        save_track(self.publisher, group["id"], "Testing", "", "", ["github"])
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Set a release archive or completed build source", page)
+        self.assertNotIn("Prepare rollout", page)
+        self.publisher.save_project("github", "", "butler", "owner/game:test", github_repository="owner/game",
+                                    github_asset="game-{tag}.zip")
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn('href="https://github.com/owner/game/releases" target="_blank"', page)
+        self.assertIn("GitHub release tag", page)
+        self.assertIn("Prepare rollout", page)
 
     def test_steam_branch_picker_and_live_check_keep_review_and_default_handoff(self):
         self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")

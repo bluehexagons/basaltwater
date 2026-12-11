@@ -146,9 +146,10 @@ class Publishing:
             accounts = self.store.records(db, "accounts")
         return {"accounts": accounts, "tools": self._tools()}
 
-    def status(self, *, include_tools: bool = True, include_uploads: bool = False, run_id: str = "") -> dict:
+    def status(self, *, include_tools: bool = True, include_uploads: bool = False,
+               run_id: str = "", artifact_id: str = "") -> dict:
         """Local saved state only: no subprocesses or provider requests."""
-        result = self.store.snapshot(include_uploads=include_uploads, run_id=run_id)
+        result = self.store.snapshot(include_uploads=include_uploads, run_id=run_id, artifact_id=artifact_id)
         if include_tools:
             result["tools"] = self._tools()
         for project in result["projects"]:
@@ -721,28 +722,29 @@ class Publishing:
     def upload(self, artifact_id: str, *, principal: str = "") -> dict:
         with self.store.transaction() as db:
             artifact = self.store.get(db, "artifacts", artifact_id)
-            # The durable worker verifies bytes immediately before dispatch.
-            # Hand the browser a receipt without hashing a large build inside its request.
             project = self._valid_artifact(db, artifact)
-            identity = upload_identity(project, artifact["digest"])
-            previous = db.execute("SELECT run FROM dispatches WHERE identity=?", (identity,)).fetchone()
-            if previous:
-                run = self.store.get(db, "runs", previous[0])
-                if not (run["state"] == "queued" and run.get("job")):
-                    return run
-                self._cancel_queued(db, run)
-            if self.has_unresolved_upload(db, project):
-                raise ValueError("Reconcile the destination's previous upload before publishing another build")
-            record = {"id": self.store.new_id(), "project": project["id"], "artifact": artifact_id, "project_config": project,
-                      "identity": identity, "state": "queued", "created": now(), "job": "", "operation": "upload",
-                      "build_id": artifact["build_id"], "artifact_digest": artifact["digest"],
-                      "source": artifact.get("source")}
-            if "github_provenance" in artifact:
-                record["github_provenance"] = artifact["github_provenance"]
-            if principal:
-                record["approved_by"] = safe_text(principal, limit=80)
-            db.execute("INSERT INTO dispatches VALUES(?,?)", (identity, record["id"]))
-            return self.store.put(db, "runs", record)
+            return self.queue_upload(db, artifact, project, principal)
+
+    def queue_upload(self, db, artifact: dict, project: dict, principal: str) -> dict:
+        """Reserve a validated artifact within the caller's approval transaction."""
+        identity = upload_identity(project, artifact["digest"])
+        previous = db.execute("SELECT run FROM dispatches WHERE identity=?", (identity,)).fetchone()
+        if previous:
+            run = self.store.get(db, "runs", previous[0])
+            if not (run["state"] == "queued" and run.get("job")):
+                return run
+            self._cancel_queued(db, run)
+        if self.has_unresolved_upload(db, project):
+            raise ValueError("Reconcile the destination's previous upload before publishing another build")
+        record = {"id": self.store.new_id(), "project": project["id"], "artifact": artifact["id"], "project_config": project,
+                  "identity": identity, "state": "queued", "created": now(), "job": "", "operation": "upload",
+                  "build_id": artifact["build_id"], "artifact_digest": artifact["digest"], "source": artifact.get("source")}
+        if "github_provenance" in artifact:
+            record["github_provenance"] = artifact["github_provenance"]
+        if principal:
+            record["approved_by"] = safe_text(principal, limit=80)
+        db.execute("INSERT INTO dispatches VALUES(?,?)", (identity, record["id"]))
+        return self.store.put(db, "runs", record)
 
     def _cancel_queued(self, db, run: dict) -> None:
         run.update(state="cancelled", finished=now())
@@ -796,23 +798,32 @@ class Publishing:
                 self.store.put(db, "releases", release)
 
     def create_release(self, run_id: str, branch: str = "default") -> dict:
+        with self.store.transaction() as db:
+            run = self.store.get(db, "runs", run_id)
+            return self.steamworks_handoff(db, run, branch)
+
+    def steamworks_handoff(self, db, run: dict, branch: str, *, project: dict | None = None) -> dict:
         safe_text(branch, limit=64)
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", branch):
             raise ValueError("Invalid branch")
-        with self.store.transaction() as db:
-            run = self.store.get(db, "runs", run_id)
-            if run["state"] not in {"uploaded", "operator-confirmed"} or not str(run.get("receipt", "")).isdigit():
-                raise ValueError("An uploaded, identified Steam BuildID is required")
+        if run["state"] not in {"uploaded", "operator-confirmed"} or not str(run.get("receipt", "")).isdigit():
+            raise ValueError("An uploaded, identified Steam BuildID is required")
+        if project is None:
             project = self.store.get(db, "projects", run["project"])
-            if project["provider"] != "steamcmd":
-                raise ValueError("For itch.io promotion, configure a target channel and re-upload the retained artifact")
-            if run["operation"] != "upload" or project_build_config(run["project_config"]) != project_build_config(project):
-                raise ValueError("Select an upload for the current destination configuration")
-            record = {"id": self.store.new_id(), "project": project["id"], "run": run_id,
-                      "project_revision": project_revision(project),
-                      "build_id": run["receipt"], "branch": branch, "state": "awaiting-steamworks",
-                      "link": "https://partner.steamgames.com/apps/builds/" + project["target"], "created": now()}
-            return self.store.put(db, "releases", record)
+            same_build = project_build_config(run["project_config"]) == project_build_config(project)
+        else:
+            # A rollout has already checked the destination revision and
+            # reserved the exact app, depot set and file digest.
+            same_build = upload_identity(project, run["artifact_digest"]) == run["identity"]
+        if project["provider"] != "steamcmd":
+            raise ValueError("For itch.io promotion, configure a target channel and re-upload the retained artifact")
+        if run["operation"] != "upload" or not same_build:
+            raise ValueError("Select an upload for the current destination configuration")
+        record = {"id": self.store.new_id(), "project": project["id"], "run": run["id"],
+                  "project_revision": project_revision(project),
+                  "build_id": run["receipt"], "branch": branch, "state": "awaiting-steamworks",
+                  "link": "https://partner.steamgames.com/apps/builds/" + project["target"], "created": now()}
+        return self.store.put(db, "releases", record)
 
     def confirm_release_from_panel(self, release_id: str, build_id: str, principal: str) -> None:
         with ExitStack() as leases, self.store.transaction() as db:

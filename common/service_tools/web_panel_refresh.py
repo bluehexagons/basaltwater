@@ -528,6 +528,21 @@ SCRIPT = r'''(() => {
         target.focus({preventScroll: true});
       } else current.replaceWith(next);
     }, publishingBuildJobs.querySelector('[data-build-job-error]'));
+  const rollout = document.querySelector('[data-rollout-status]');
+  if (rollout) watchPublishing(rollout.dataset.rolloutStatus, 2500,
+    () => rollout.querySelector('[data-rollout-content]').dataset.active === 'true',
+    fragment => {
+      const current = rollout.querySelector('[data-rollout-content]');
+      const next = fragment.querySelector('[data-rollout-content]');
+      if (!next) throw Error('Rollout status is unavailable');
+      if (current.isEqualNode(next) || current.contains(document.activeElement)) return;
+      const confirmation = current.querySelector('[name="confirmation"]');
+      const revision = current.querySelector('[name="revision"]');
+      if (confirmation?.checked && revision?.value === next.querySelector('[name="revision"]')?.value) {
+        next.querySelector('[name="confirmation"]').checked = true;
+      }
+      current.replaceWith(next);
+    }, rollout.querySelector('[data-rollout-status-error]'));
   const logTimes = document.querySelectorAll('time[data-local-time]');
   if (logTimes.length) {
     const formatTime = new Intl.DateTimeFormat(undefined, {

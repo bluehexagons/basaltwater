@@ -107,7 +107,9 @@ from common.service_tools.web_panel_publishing import (
 )
 from common.service_tools import web_panel_publishing_import as publishing_import
 from common.service_tools import web_panel_publishing_releases as publishing_releases
+from common.service_tools import web_panel_publishing_rollouts as publishing_rollouts
 from lib.publishing import Publishing
+from lib.publishing_rollouts import MAX_ITCH_CHANNELS, RolloutError, rollout_details
 from lib.publishing_auth import PublishingAuth
 from lib.publishing_build_status import PublishingBuildStatus
 from lib.publishing_steam import BetaReviewExpired
@@ -1945,6 +1947,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             "/agents": "agents", "/agent-tools": "agent-tools", "/agent-inbox": "agent-inbox",
             "/maintenance-agent": "maintenance-agent", "/credentials": "credentials",
             "/publishing": "publishing", PUBLISHING_ACCOUNT_STATUS_PATH: "publishing", PUBLISHING_WORKFLOW_STATUS_PATH: "publishing",
+            publishing_rollouts.PATH: "publishing", publishing_rollouts.STATUS_PATH: "publishing",
             PUBLISHING_BUILD_STATUS_PATH: "publishing",
             PUBLISHING_IMPORT_PATH: "publishing", publishing_import.ACTION: "publishing", publishing_releases.ACTION: "publishing",
             publishing_releases.ITCH_CHANNELS_ACTION: "publishing", "/actions/publishing/steam-catalog": "publishing",
@@ -2210,19 +2213,49 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             finally:
                 self.state.status.requests.release()
             return
-        run_id = ""
+        selection = {}
         if path in {"/publishing", PUBLISHING_WORKFLOW_STATUS_PATH} and parsed.query:
             try:
-                selection = urllib.parse.parse_qs(parsed.query, strict_parsing=True, max_num_fields=1)
-                if set(selection) != {"run"}:
+                query = urllib.parse.parse_qs(parsed.query, strict_parsing=True, max_num_fields=1)
+                if set(query) not in ({"run"}, {"build"}):
                     raise ValueError("Unknown publishing filter")
-                run_id = identifier(selection["run"][0])
+                field, = query
+                selection["run_id" if field == "run" else "artifact_id"] = identifier(query[field][0])
             except ValueError:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing query\n", "text/plain")
                 return
         if path == "/publishing":
             https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
-            self._send(HTTPStatus.OK, render_publishing(self.state, _PAGE_STYLE, read_only=not https, run_id=run_id), "text/html")
+            self._send(HTTPStatus.OK, render_publishing(self.state, _PAGE_STYLE, read_only=not https, **selection), "text/html")
+            return
+        if path in {publishing_rollouts.PATH, publishing_rollouts.STATUS_PATH}:
+            if not self._secure_publishing_discovery():
+                return
+            try:
+                query = urllib.parse.parse_qs(parsed.query, strict_parsing=True, max_num_fields=1)
+                if set(query) != {"id"}:
+                    raise ValueError("Invalid rollout ID")
+                rollout_id = identifier(query["id"][0])
+            except ValueError:
+                self._send(HTTPStatus.BAD_REQUEST, "Invalid rollout request\n", "text/plain")
+                return
+            if not self.state.status.requests.acquire(blocking=False):
+                raise status_model.StatusBusy
+            try:
+                details = rollout_details(self.state.publishing, rollout_id)
+                if path == publishing_rollouts.PATH:
+                    body = publishing_rollouts.render_rollout(self.state, _PAGE_STYLE, details, secure=True)
+                else:
+                    body = publishing_rollouts.render_status(self.state, details, secure=True)
+            except RolloutError:
+                self._send(HTTPStatus.NOT_FOUND, "Rollout not found\n", "text/plain")
+                return
+            except (OSError, RuntimeError, ValueError):
+                self._send(HTTPStatus.SERVICE_UNAVAILABLE, "Rollout is temporarily unavailable\n", "text/plain")
+                return
+            finally:
+                self.state.status.requests.release()
+            self._send(HTTPStatus.OK, body, "text/html")
             return
         if path == PUBLISHING_IMPORT_PATH:
             if not self._secure_publishing_discovery():
@@ -2238,7 +2271,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             if (self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]
                     or account and (os.geteuid() == 0 or not self.state.credential_transport_available() or not https)):
                 self._send(HTTPStatus.FORBIDDEN, "Authenticated panel proxy required\n", "text/plain")
-            elif parsed.query and not run_id:
+            elif parsed.query and not selection:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing status query\n", "text/plain")
             else:
                 if not self.state.status.requests.acquire(blocking=False):
@@ -2249,7 +2282,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                     elif path == PUBLISHING_BUILD_STATUS_PATH:
                         body = render_build_jobs(self.state, refresh=True)
                     else:
-                        body = render_publishing(self.state, _PAGE_STYLE, workflow_only=True, read_only=not https, run_id=run_id)
+                        body = render_publishing(self.state, _PAGE_STYLE, workflow_only=True, read_only=not https, **selection)
                 except (OSError, RuntimeError, ValueError):
                     raise status_model.StatusBusy from None
                 finally:
@@ -2620,6 +2653,16 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.FORBIDDEN, "Authenticated HTTPS panel required for publishing changes\n", "text/plain")
             return
         action = path.rsplit("/", 1)[-1]
+        if action == "track-save" and "itch" in values:
+            channels = values["itch"]
+            try:
+                if len(channels) > MAX_ITCH_CHANNELS:
+                    raise ValueError("Too many channels")
+                itch = " ".join(identifier(channel) for channel in channels)
+            except ValueError:
+                self._send(HTTPStatus.BAD_REQUEST, "Choose valid itch.io channels\n", "text/plain")
+                return
+            values = {**values, "itch": [itch]}
         fields = {key for key in values if action != "prepare-depots" or not key.startswith("depot_")}
         if fields - {"csrf", *PUBLISHING_FIELDS[action]} or any(len(entries) != 1 for entries in values.values()):
             self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing action\n", "text/plain")
@@ -2637,6 +2680,16 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 submitted_release = identifier(values["release"][0])
             result = publishing_action(self.state, action, {key: entries[0] for key, entries in values.items() if key != "csrf"})
         except (KeyError, OSError, RuntimeError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
+            if action.startswith("rollout-") and "rollout" in values:
+                try:
+                    details = rollout_details(self.state.publishing, values["rollout"][0])
+                except (OSError, RuntimeError, ValueError):
+                    pass
+                else:
+                    message = str(exc) if isinstance(exc, RolloutError) else "Could not complete the rollout action. Review the destinations and try again."
+                    body = publishing_rollouts.render_rollout(self.state, _PAGE_STYLE, details, secure=True, error=message)
+                    self._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
+                    return
             if action == "itch-key":
                 feedback = {"account_error": "Could not verify and save the itch.io key. Check the key and VM connection to itch.io, and wait for any active Butler operation to finish before retrying."}
             elif action == "steam-api":
@@ -2655,6 +2708,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 feedback = {"error": "Could not retry the selected archive. Wait for any active preparation to finish. If the destination changed, browse its releases again."}
             elif isinstance(exc, BetaReviewExpired):
                 feedback = {"beta_review_error": values["release"][0]}
+            elif isinstance(exc, RolloutError):
+                feedback = {"error": str(exc)}
             elif isinstance(exc, PublishingBusy) and action in {"reconcile", "release-confirm", "itch-allow-retry"}:
                 body = render_publishing(self.state, _PAGE_STYLE,
                     error="Wait for the active storefront operation to finish. Check the storefront again before recording the outcome.",
@@ -2675,7 +2730,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, result)
             return
         self.send_response(HTTPStatus.SEE_OTHER)
-        if result is not None and "fragment" in result:
+        if result is not None and "rollout" in result:
+            location = publishing_rollouts.rollout_href(result["rollout"])
+        elif result is not None and "fragment" in result:
             location = "/publishing#" + result["fragment"]
         elif result is not None:
             run_id = result["run"]

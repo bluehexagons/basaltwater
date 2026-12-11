@@ -375,7 +375,8 @@ def render_document(
     enhancement = ""
     if any(marker in content for marker in ('data-panel-resource=', 'data-publishing-announcement',
                                              'data-workflow-announcement', 'data-publishing-build-jobs=',
-                                             'data-github-login=', 'data-github-repository-picker=')):
+                                             'data-github-login=', 'data-github-repository-picker=', 'data-rollout-status=',
+                                             'data-publishing-project-organization')):
         from common.service_tools.web_panel_refresh import SCRIPT_TAG, STYLE
         style += STYLE
         enhancement = SCRIPT_TAG

@@ -376,6 +376,30 @@ versioned ZIPs on the share for later approval and retries. See the
 
 ### Import a GitHub release
 
+Use a rollout when Steam and itch.io should receive the same version. Configure
+each storefront destination once, with its own saved archive filename or depot
+mapping. A single Steam destination can serve multiple branches. Create separate
+itch.io channel destinations for testing and default releases.
+
+1. Under **Projects**, choose **Create a publishing project**. Add a **Testing**
+   track, select the Steam destination and its beta branch, then choose the
+   itch.io testing channels. Add a **Default** track with the same Steam
+   destination, the `default` branch, and the regular itch.io channels.
+2. Enter the exact GitHub release tag on the track and choose **Prepare rollout**.
+   The publisher prepares every destination from that tag using its saved
+   archive. Tracks also accept a matching version from completed local or shared
+   builds. Review the prepared builds and choose **Approve uploads** when ready.
+3. Follow each upload from the rollout page. itch.io processes its channel builds
+   after upload. When the Steamworks switch is ready, use the exact BuildID shown
+   on the rollout to set the chosen Steam branch live in Steamworks, then record
+   the live BuildID in the panel. If the rollout asks you to verify an itch.io
+   channel, check its current build before switching Steam. If the same Steam
+   build was already uploaded for testing, the default rollout can reuse its
+   BuildID.
+
+For a separate upload from a single destination, use the destination’s build
+actions, described below.
+
 1. In **Git & credentials**, choose **Sign in to GitHub** if the VM needs a
    login. Under **Projects**, add a destination for each itch.io channel or
    Steam app you want to publish. Choose **Browse GitHub repositories**, search

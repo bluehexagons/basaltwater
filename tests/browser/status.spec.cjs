@@ -23,12 +23,15 @@ from common.service_tools.web_panel_features import PanelFeatures
 from common.service_tools.web_panel_publishing import render_build_jobs, render_publishing, render_publishing_account_status
 from common.service_tools import web_panel_publishing_import as importer
 from common.service_tools.web_panel_publishing_releases import render_releases
+from common.service_tools.web_panel_publishing_rollouts import render_rollout, render_status
 from common.service_tools.web_panel_service import _PAGE_STYLE
 from lib.publishing import Publishing
 from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import login_view
 from lib.publishing_build_status import project_build_sources
-from lib.publishing_preparation import queue_preparation
+from lib.publishing_preparation import queue_preparation, work_preparations
+from lib.publishing_rollouts import approve_rollout, confirm_steam, review_token, rollout_details, save_group, save_track, start_rollout
+from lib.publishing_store import digest
 from lib.publishing_steam import prepare_beta, refresh_branches, set_api_key_from_panel
 from lib.publishing_worker import work
 from tempfile import TemporaryDirectory
@@ -45,7 +48,47 @@ with TemporaryDirectory() as directory:
                   "local_session": "present-unverified" if mode == "done" else "absent"}
                  for service in ("steamcmd", "butler")]
     with patch.object(publisher, "_tools", return_value=providers):
-        if mode.startswith("github-login-"):
+        if mode.startswith("rollout-"):
+            state.publishing_auth = SimpleNamespace(views=lambda: [])
+            group = save_group(publisher, "Example Game", "")
+            fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
+            for key, service, target in (("steam", "steamcmd", "123"), ("qa", "butler", "owner/game:test"),
+                                         ("web", "butler", "owner/game:web")):
+                root = Path(directory) / key
+                export = root / "export"
+                export.mkdir(parents=True)
+                (export / "game.exe").write_text("fixture content")
+                fields_for_steam = {"depot": "124", "username": "operator"} if key == "steam" else {}
+                project = publisher.save_project(key, str(root), service, target, **fields_for_steam)
+                complete_record(str(root), "export", "v1", project["record"])
+            if mode == "rollout-project":
+                print(render_publishing(state, _PAGE_STYLE))
+            else:
+                track = save_track(publisher, group["id"], fields.get("name", "Testing"),
+                                   fields.get("steam", "steam"), fields.get("branch", "testing"), [fields.get("itch", "qa")])
+                if mode == "rollout-track":
+                    print(render_publishing(state, _PAGE_STYLE))
+                else:
+                    tools = state.features().tools
+                    rollout = start_rollout(publisher, track["id"], digest(track), fields.get("version", "v1"), tools)
+                    if mode != "rollout-preparing":
+                        work_preparations(publisher)
+                    if mode in {"rollout-uploading", "rollout-steam", "rollout-recorded"}:
+                        details = rollout_details(publisher, rollout["id"])
+                        approved = approve_rollout(publisher, rollout["id"], review_token(details), "operator", tools)
+                        if mode != "rollout-uploading":
+                            with publisher.store.transaction() as db:
+                                for member in approved["members"]:
+                                    run = publisher.store.get(db, "runs", member["run"])
+                                    publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "456"})
+                    if mode == "rollout-recorded":
+                        confirm_steam(publisher, rollout["id"], fields["build_id"], "operator")
+                    details = rollout_details(publisher, rollout["id"])
+                    if mode in {"rollout-ready", "rollout-steam"}:
+                        print(render_status(state, details, secure=True))
+                    else:
+                        print(render_rollout(state, _PAGE_STYLE, details, secure=True))
+        elif mode.startswith("github-login-"):
             phase = mode.removeprefix("github-login-")
             state.manifest = {"username": "publisher", "host": "publisher.example.test"}
             state.git_settings = SimpleNamespace(
@@ -464,7 +507,7 @@ test.describe('publishing live updates', () => {
     const project = page.locator('#project-web');
     await project.getByText('Destination tools and settings', {exact: true}).click();
     await project.getByText('Edit destination and sources', {exact: true}).click();
-    const title = project.getByLabel('Project name');
+    const title = project.getByLabel('Destination name');
     await title.fill('Unsaved title');
     const job = page.locator('#job-job-fixture');
     await job.getByText('Edit interval', {exact: true}).click();
@@ -792,6 +835,57 @@ test('GitHub sign-in shows the device code and completes without a page refresh'
   await expect(page.getByText('GitHub sign-in complete.', {exact: false})).toBeVisible();
   await expect(page.getByText('Saved account · fixture-user', {exact: true})).toBeVisible();
   await expect(page.getByText('ABCD-1234', {exact: true})).toHaveCount(0);
+});
+
+test('publishing track links channels and reviews a coordinated rollout', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 900});
+  const root = await page.request.get(origin + '/');
+  let statusMode = 'rollout-ready';
+  for (const [url, mode] of [
+    ['/publishing', 'rollout-project'], ['/actions/publishing/track-save', 'rollout-track'],
+    ['/actions/publishing/rollout-start', 'rollout-preparing'], ['/actions/publishing/rollout-approve', 'rollout-uploading'],
+    ['/actions/publishing/rollout-steam', 'rollout-recorded'],
+  ]) {
+    await page.route(origin + url, async route => {
+      const posted = new URLSearchParams(route.request().postData());
+      if (mode === 'rollout-uploading') {
+        expect(posted.get('confirmation')).toBe('yes');
+        statusMode = 'rollout-steam';
+      }
+      await route.fulfill({headers: root.headers(), body: publishingFragment(mode, posted.toString())});
+    });
+  }
+  await page.route(origin + '/publishing/rollout-status?*', route =>
+    route.fulfill({contentType: 'text/html', body: publishingFragment(statusMode)}));
+  await page.goto(origin + '/publishing#projects');
+  const project = page.getByRole('article', {name: 'Example Game'});
+  await project.getByRole('textbox', {name: 'Track name'}).fill('Testing');
+  await project.getByRole('combobox', {name: 'Steam destination'}).selectOption('steam');
+  await project.getByRole('textbox', {name: 'Steam branch'}).fill('testing');
+  await project.getByRole('checkbox', {name: 'owner/game:test', exact: true}).check();
+  await project.getByRole('button', {name: 'Add track'}).click();
+  await expect(project.getByRole('link', {name: 'Steam · beta · testing · App 123'})).toBeVisible();
+  await project.getByRole('link', {name: 'itch.io · owner/game:test'}).click();
+  await expect(page.locator('#project-qa')).toBeVisible();
+  await project.getByRole('textbox', {name: 'Build version'}).fill('v1');
+  await project.getByRole('button', {name: 'Prepare rollout'}).click();
+  await expect(page.getByRole('heading', {name: 'Testing rollout · v1'})).toBeVisible();
+  const approve = page.getByRole('button', {name: 'Approve uploads'});
+  await expect(approve).toBeVisible();
+  const prepared = page.getByRole('link', {name: 'Inspect prepared build (new tab)'}).first();
+  await expect(prepared).toHaveAttribute('href', /^\/publishing\?build=[a-z0-9]+#build-[a-z0-9]+$/);
+  await expect(prepared).toHaveAttribute('target', '_blank');
+  await approve.click();
+  await expect(page.getByRole('checkbox', {name: 'I reviewed this version and these storefront destinations'})).toBeFocused();
+  await page.getByRole('checkbox', {name: 'I reviewed this version and these storefront destinations'}).check();
+  await approve.click();
+  const steamworks = page.getByRole('link', {name: 'Steamworks Builds & Betas'});
+  await expect(steamworks).toHaveAttribute('href', 'https://partner.steamgames.com/apps/builds/123');
+  await expect(page.getByText('Verify the current build on any unconfirmed itch.io channels before switching Steam.')).toBeVisible();
+  await page.getByRole('textbox', {name: 'Live Steam BuildID'}).fill('456');
+  await page.getByRole('button', {name: 'Record Steam switch'}).click();
+  await expect(page.getByText('Switch recorded', {exact: true})).toBeVisible();
+  expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 });
 
 test.describe('status agent review', () => {

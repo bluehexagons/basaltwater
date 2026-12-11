@@ -127,7 +127,7 @@ class PublishingStore:
         rows = connection.execute("SELECT document FROM records WHERE kind=? ORDER BY rowid DESC LIMIT ?", (kind, limit))
         return [json.loads(row[0]) for row in rows]
 
-    def snapshot(self, *, include_uploads: bool = False, run_id: str = "") -> dict:
+    def snapshot(self, *, include_uploads: bool = False, run_id: str = "", artifact_id: str = "") -> dict:
         from lib.publishing_release_storage import archive_default
 
         with self.transaction() as db:
@@ -150,16 +150,19 @@ class PublishingStore:
                     priority = "CASE WHEN " + state + " THEN 0 ELSE 1 END,"
                 document = ("json_set(json_remove(document, '$.entries'), '$.file_count', json_array_length(document, '$.entries'))"
                             if kind == "artifacts" else "document")
-                for row in db.execute(f"SELECT {document} FROM records WHERE kind=? ORDER BY " + priority + " rowid DESC LIMIT 200", (kind, *states)):
+                selected = {"runs": run_id, "artifacts": artifact_id}.get(kind, "")
+                rows = db.execute(f"SELECT {document} FROM records WHERE kind=? ORDER BY " + priority + " rowid DESC LIMIT 200",
+                                  (kind, *states)).fetchall()
+                if selected:
+                    row = db.execute(f"SELECT {document} FROM records WHERE kind=? AND id=?", (kind, identifier(selected))).fetchone()
+                    if row and row not in rows:
+                        rows.append(row)
+                for row in rows:
                     value = json.loads(row[0])
                     if kind == "artifacts" and "bundled_text" in value:
                         value["bundled_text"] = list(value["bundled_text"])
                     records.append(value)
                 result[kind] = records
-            if run_id and not any(run["id"] == run_id for run in result["runs"]):
-                row = db.execute("SELECT document FROM records WHERE kind='runs' AND id=?", (identifier(run_id),)).fetchone()
-                if row:
-                    result["runs"].append(json.loads(row[0]))
             # Retained builds still need their attached reviews after those
             # drafts fall out of the recent history.
             linked = {draft_id for artifact in result["artifacts"] for draft_id in artifact.get("text_reviews", {}).values()}
@@ -170,6 +173,10 @@ class PublishingStore:
             sources = {draft["source"] for draft in result["drafts"] if draft["source"]} - {draft["id"] for draft in result["drafts"]}
             result["drafts"].extend(self.get(db, "drafts", source) for source in sorted(sources))
             projects = {record["project"] for kind in ("artifacts", "runs", "jobs", "drafts", "releases", "preparations") for record in result[kind]}
+            projects.update(row[0] for row in db.execute("""
+                SELECT DISTINCT destination.value FROM records, json_each(document, '$.destinations') AS destination
+                WHERE kind='publishing_tracks'
+                """))
             projects -= {project["id"] for project in result["projects"]}
             result["projects"].extend(self.get(db, "projects", project) for project in sorted(projects))
             if include_uploads:

@@ -125,6 +125,25 @@ def _queue_preparation(publishing: Publishing, db, project_id: str, revision: st
     return publishing.store.put(db, "preparations", record)
 
 
+def queue_rollout_preparation(publishing: Publishing, db, project: dict, revision: str, tag: str) -> dict:
+    """Queue the destination's saved source inside the rollout transaction."""
+    if tag and project.get("github_depot_assets"):
+        source = _mapped_depot_source(project, tag)
+    elif tag and project.get("github_asset"):
+        source = {"kind": "github", "repository": project["github_repository"], "tag": tag,
+                  "asset": project["github_asset"], "pattern": True}
+    elif not tag and not (project.get("github_attest") or project.get("extra_depots")):
+        if project.get("archive_root"):
+            source = {"kind": "archive"}
+        elif project.get("build_root") or project["repository"]:
+            source = {"kind": "directory"}
+        else:
+            raise ValueError("Each destination needs a completed build source")
+    else:
+        raise ValueError("Save the GitHub release archive for each destination")
+    return _queue_preparation(publishing, db, project["id"], revision, source)
+
+
 def retry_preparation(publishing: Publishing, failed_id: str) -> dict:
     """Queue the saved GitHub selection under the original destination revision."""
     with publishing.store.transaction() as db:

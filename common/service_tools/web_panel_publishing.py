@@ -430,7 +430,9 @@ def _account_cards(snapshot, sessions, form, tools, *, secure: bool, account_err
 
 
 def _render_publishing_settings(snapshot, sessions, form, tools, projects, providers, project_progress, *,
-                                secure, account_error, steam_key, steam_catalog):
+                                secure, account_error, steam_key, steam_catalog, organization):
+    from common.service_tools.web_panel_publishing_rollouts import render_projects
+
     content = '<section id="accounts" class="publishing-section"><h2>Publishing accounts</h2>'
     if account_error:
         content += '<aside class="status failed" role="alert">' + _escape(account_error) + '</aside>'
@@ -447,13 +449,16 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
                              form("steam-api", _input("key", "Steam publisher API key", kind="password"), "Save API key", fragment="accounts") + '</div>',
                              opened=bool(account_error))
     accounts_section = content + '</section>'
-    content = '<section id="projects" class="publishing-section"><h2>Projects and destinations</h2>'
+    organized, linked = render_projects(organization, projects, form, tools, secure=secure)
+    content = ('<section id="projects" class="publishing-section" data-publishing-project-organization>'
+               '<h2>Projects and destinations</h2>' + organized)
+    linked_cards = ""
 
     def project_fields(service: str, project: dict) -> str:
         identity = _hidden("id", project["id"]) if project else _input(
             "id", "Destination ID", hint="Start with a letter or number. Hyphens and underscores are allowed.")
         destination = identity + _hidden("provider", service) + _input(
-            "title", "Project name", project.get("title", ""), required=False)
+            "title", "Destination name", project.get("title", ""), required=False)
         if service == "butler":
             destination += _input("target", "itch.io channel", project.get("target", ""), hint="Use owner/game:channel.")
             destination += _checkbox("hidden", "Create a new channel as hidden", checked=project.get("hidden", False))
@@ -498,6 +503,7 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
                        hint="Optional. Use it for release writing or as the base directory for completed exports."))
 
     for project in projects.values():
+        start = len(content)
         languages = project.get("languages")
         service = project["provider"]
         fragment = "project-" + project["id"]
@@ -580,6 +586,11 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
             project_options += _disclose("Edit destination and sources", '<p class="publishing-muted">Prepare a fresh build and review any release text again after changing these settings.</p>' +
                                  form("project", project_fields(service, project), "Save changes", fragment=fragment, style="primary"))
         content += _disclose("Destination tools and settings", project_options, opened=not (archive or folder or repository)) + '</article>'
+        if project["id"] in linked:
+            linked_cards += content[start:]
+            content = content[:start]
+    if linked_cards:
+        content += _disclose("Manage linked destinations", linked_cards)
     if secure and providers:
         content += '<div id="new-destination" class="publishing-card"><h3>Add a destination</h3><p>Choose a storefront and configure at least one build source.</p>'
         if "butler" in providers:
@@ -802,12 +813,19 @@ def _release_overview(snapshot: dict, projects: dict) -> str:
 
 def render_publishing(state, page_style: str, *, error: str = "", account_error: str = "", beta_review_error: str = "",
                       workflow_only: bool = False, read_only: bool = False, steam_catalog=(), run_id: str = "",
-                      open_release_id: str = "") -> str:
+                      open_release_id: str = "", artifact_id: str = "") -> str:
     """Render saved observations and exact text only; GET never runs a tool."""
     secure = not read_only and state.credential_transport_available() and os.geteuid() != 0
     sessions = state.publishing_auth.views() if secure and not workflow_only else []
+    from common.service_tools.web_panel_publishing_rollouts import _STYLE_ROLLOUTS
+    from lib.publishing_rollouts import project_organization
+
+    organization = ([], [], [])
     try:
-        snapshot = state.publishing.status(include_tools=not workflow_only, include_uploads=True, run_id=run_id)
+        snapshot = state.publishing.status(include_tools=not workflow_only, include_uploads=True,
+                                           run_id=run_id, artifact_id=artifact_id)
+        if not workflow_only:
+            organization = project_organization(state.publishing)
     except (OSError, RuntimeError, ValueError):
         if workflow_only:
             raise
@@ -845,7 +863,8 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                               if artifact.get("steam_preview", {}).get("state") in _IN_PROGRESS]
     workflow_active = bool(active or pending_preparations or pending_comparisons or pending_steam_previews)
     schedules_enabled = any(job["state"] == "enabled" for job in snapshot["jobs"])
-    workflow_url = WORKFLOW_STATUS_PATH + ("?" + urlencode({"run": run_id}) if run_id else "")
+    selected = {"run": run_id} if run_id else {"build": artifact_id} if artifact_id else {}
+    workflow_url = WORKFLOW_STATUS_PATH + ("?" + urlencode(selected) if selected else "")
     intro += (f'<div id="publishing-activity" data-publishing-workflow="{_escape(workflow_url)}"'
               f' data-active="{str(workflow_active).lower()}" data-watch-schedules="{str(schedules_enabled).lower()}">')
     if attention or workflow_active:
@@ -1255,7 +1274,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     destinations, accounts = _render_publishing_settings(snapshot, sessions, form, features.tools, projects, providers,
                                                           progress,
                                                           secure=secure, account_error=account_error, steam_key=steam_key,
-                                                          steam_catalog=steam_catalog)
+                                                          steam_catalog=steam_catalog, organization=organization)
     watch = f' data-publishing-build-jobs="{BUILD_STATUS_PATH}"' if any(
         project_build_sources(item) for item in snapshot["projects"]) else ""
     build_jobs = ('<section id="build-jobs" class="publishing-section"' + watch +
@@ -1339,7 +1358,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
              '<a href="#release-overview">GitHub releases</a><a href="#jobs">Preparation schedules</a>'
              '<a href="#writing">Writing and translations</a></nav>' + build_jobs + overview + schedules + content + '</section></details>')
     refresh = '/publishing?' + urlencode({"run": run_id}) + '#run-' + _escape(run_id) if run_id else '/publishing'
-    return render_document(title="Publishing", style=page_style + _STYLE,
+    return render_document(title="Publishing", style=page_style + _STYLE + _STYLE_ROLLOUTS,
                            header='<header class="dashboard-header"><h1>Game publishing</h1><a class="refresh-link" href="' + refresh + '">Refresh status</a></header>',
                            content='<div class="publishing">' + header + intro + destinations + workflow + accounts + tools + '</div>',
                            navigation=state.navigation("publishing"),
@@ -1365,6 +1384,11 @@ FIELDS = {
     "schedule": {"project", "interval", "source"}, "job": {"job", "action"}, "job-edit": {"job", "interval"}, "writing-task": {"project", "language", "source", "instructions"},
     "draft": {"project", "language", "title", "body", "source", "replaces", "release", "publish_at", "late_minutes"},
     "review": {"draft", "hash", "decision"}, "export": {"draft"}, "handoff": {"draft"}, "post-confirm": {"draft", "url", "confirmation"},
+    "group-save": {"group", "title"}, "group-remove": {"group"},
+    "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch"},
+    "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version"},
+    "rollout-retry": {"rollout", "destination"}, "rollout-approve": {"rollout", "revision", "confirmation"},
+    "rollout-steam": {"rollout", "build_id"},
 }
 STEAM_LOOKUPS = frozenset({"steam-branches", "steam-beta-check", "beta-prepare"})
 STEAM_API_ACTIONS = STEAM_LOOKUPS | {"steam-api", "beta-promote"}
@@ -1376,9 +1400,40 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         raise ValueError("Invalid publishing action")
     manager = state.publishing
     principal = state.manifest["username"]
-    if action in {"upload", "beta-promote"} and values.get("confirmation") != "yes":
+    if action in {"upload", "beta-promote", "rollout-approve"} and values.get("confirmation") != "yes":
         raise ValueError("Approve the exact build and destination before publishing")
-    if action == "steam-api":
+    if action in {"group-save", "group-remove", "track-save", "track-remove",
+                  "rollout-start", "rollout-retry", "rollout-approve", "rollout-steam"}:
+        from lib import publishing_rollouts as rollouts
+
+        tools = state.features().tools
+        if action == "group-save":
+            group = rollouts.save_group(manager, values["title"], values.get("group", ""))
+            return {"fragment": "publishing-project-" + group["id"]}
+        if action == "group-remove":
+            rollouts.remove_group(manager, values["group"])
+            return {"fragment": "projects"}
+        if action == "track-save":
+            track = rollouts.save_track(manager, values["group"], values["name"], values.get("steam", ""), values.get("branch", ""),
+                                        values.get("itch", "").split(), track_id=values.get("track", ""), expected=values.get("revision", ""))
+            return {"fragment": "publishing-track-" + track["id"]}
+        if action == "track-remove":
+            return {"fragment": "publishing-project-" + rollouts.remove_track(manager, values["track"], values["revision"])}
+        if action == "rollout-start":
+            rollout = rollouts.start_rollout(manager, values["track"], values["revision"], values["version"], tools)
+            manager.start_worker(queue="preparation")
+            return {"rollout": rollout["id"]}
+        rollout_id = values["rollout"]
+        if action == "rollout-retry":
+            rollouts.retry_rollout_preparation(manager, rollout_id, values["destination"], tools)
+            manager.start_worker(queue="preparation")
+        elif action == "rollout-approve":
+            rollouts.approve_rollout(manager, rollout_id, values["revision"], principal, tools)
+            manager.start_worker()
+        else:
+            rollouts.confirm_steam(manager, rollout_id, values["build_id"], principal)
+        return {"rollout": rollout_id}
+    elif action == "steam-api":
         set_api_key_from_panel(manager, values["key"])
     elif action == "steam-branches":
         refresh_branches(manager, values["run"])
