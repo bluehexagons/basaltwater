@@ -6,13 +6,14 @@ from collections import Counter
 from urllib.parse import quote, urlencode
 
 from common.service_tools.web_panel_publishing import (
-    _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input, _link,
-    _panel, _publishing_form, _publishing_screen, _screen_intro, _select, _source_fact, _status,
+    _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input, _link,
+    _panel, _publishing_form, _publishing_screen, _screen_intro, _select, _source_fact, _status, _web_build_check,
 )
 from common.service_tools.web_panel_publishing_navigation import record_href
 from common.service_tools.web_panel_publishing_releases import archive_size_label, github_release_error
-from lib.publishing_github import ReleaseImportError, expand_asset_pattern, published_release_archives
+from lib.publishing_github import BROWSE_ASSETS_PER_RELEASE, ReleaseImportError, expand_asset_pattern, published_release_archives
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
+from lib.publishing_platforms import suggest_itch_archive
 from lib.publishing_rollouts import (
     ACTIVE, EDITIONS, MAX_ITCH_CHANNELS, SUCCESS, UNCERTAIN, RolloutError, can_reprepare, destination_matches_repository,
     find_track_rollouts, next_release_tracks, ready_to_approve, review_token, rollout_archive_fields, rollout_source, rollout_sources,
@@ -138,41 +139,53 @@ def _track_preparation(track: dict, members: list[dict], repository: str, form, 
     return '<div class="publishing-track-prepare">' + content + '</div>'
 
 
-def _release_coverage(github: list[dict], tag: str, archives: dict, *, exact: bool) -> tuple[str, str, bool]:
+def _release_coverage(github: list[dict], tag: str, archives: dict, *, edition: str, pick: bool,
+                      submitted: dict[str, str]) -> tuple[str, str, bool, bool]:
     entries = ""
     fields = ""
     ready = True
+    choices_needed = False
     for item in github:
-        target = "Steam App " + item["target"] if item["provider"] == "steamcmd" else "itch.io · " + item["target"]
+        steam = item["provider"] == "steamcmd"
+        target = "Steam App " + item["target"] if steam else "itch.io · " + item["target"]
         mappings = rollout_archive_fields(item)
-        if not rollout_source(item):
-            if len(archives) < len(mappings):
-                ready = False
-                entries += _fact(target, f"Needs {len(mappings)} eligible build archives. Found {len(archives)}.")
-            elif exact:
-                choices = [(digest({**archive, "repository": item["github_repository"]}) + "|" + name,
-                            name + " · " + archive_size_label(archive["size"]))
-                           for name, archive in sorted(archives.items(), key=lambda row: row[0].casefold())]
-                for field, (depot, _) in mappings.items():
-                    label = target + (" · depot " + depot if depot else "")
-                    fields += _select(field, label, [("", "Choose an archive"), *choices])
-            continue
         names = {depot: expand_asset_pattern(pattern, tag) for depot, pattern in mappings.values()}
         asset_ids = Counter(archives[name]["asset_id"] for name in names.values() if name in archives)
-        for depot, name in names.items():
+        needs_choice = any(name not in archives for name in names.values()) or any(count > 1 for count in asset_ids.values())
+        choices_needed |= needs_choice
+        if len({archive["asset_id"] for archive in archives.values()}) < len(mappings):
+            ready = False
+            entries += _fact(target, f"Needs {len(mappings)} distinct build archives.")
+        options = {name: digest({**archive, "repository": item["github_repository"]}) + "|" + name
+                   for name, archive in archives.items()} if needs_choice and pick and ready else {}
+        for field, (depot, _) in mappings.items():
             label = target + (" · depot " + depot if depot else "")
+            name = names[depot]
+            if options:
+                if field in submitted:
+                    selected = next((key for key, value in options.items() if value == submitted[field]), "")
+                elif name in archives and asset_ids[archives[name]["asset_id"]] == 1:
+                    selected = name
+                elif not steam:
+                    selected = suggest_itch_archive(item["target"], list(archives), edition=edition)
+                else:
+                    selected = ""
+                choices = [(options[key], key + " · " + archive_size_label(archives[key]["size"]))
+                           for key in sorted(options, key=str.casefold)]
+                fields += _select(field, label, [("", "Choose an archive"), *choices], selected=options.get(selected, ""))
+            if not name:
+                continue
             detail = '<code>' + _escape(name) + '</code>'
             if name not in archives:
                 detail += ' · Archive unavailable'
-                ready = False
             elif asset_ids[archives[name]["asset_id"]] > 1:
                 detail += ' · Depot archives must be distinct'
-                ready = False
             entries += _fact(label, detail)
-    return ('<dl class="publishing-facts">' + entries + '</dl>' if entries else ""), fields, ready
+    return ('<dl class="publishing-facts">' + entries + '</dl>' if entries else ""), fields, ready, choices_needed
 
 
-def _release_cards(manager, context: dict, repository: str, releases_url: str, tag: str, preparation: str, form) -> str:
+def _release_cards(manager, context: dict, repository: str, releases_url: str, tag: str, preparation: str, form, *,
+                   submitted: dict[str, str], remember: bool, recheck: bool) -> str:
     github = context["github"]
     manual = any(not rollout_source(item) for item in github)
     private = bool(context["group"].get("github_private") or any(item.get("github_private") for item in github))
@@ -183,14 +196,15 @@ def _release_cards(manager, context: dict, repository: str, releases_url: str, t
         except ValueError:
             return '<p class="status failed" role="alert">Enter the GitHub release tag, for example v1.2.3.</p>'
         resume = find_track_rollouts(manager, context, [tag])
-        if tag in resume and not manual:
+        if tag in resume and not manual and not submitted and not recheck:
             return ('<section class="publishing-card"><h2>' + _escape(tag) + '</h2>' +
                     _resume_rollout(resume[tag], tag) + '</section>')
     try:
         releases = list(published_release_archives(manager.home, repository, tag=tag, private=private))
     except ReleaseImportError as exc:
         retry = form("browse-track-releases", _hidden("track", context["track"]["id"]) +
-                     (_hidden("tag", tag) if tag else ""), "Try again", style="primary")
+                     (_hidden("tag", tag) if tag else "") + (_hidden("recheck", "yes") if recheck else ""),
+                     "Try again", style="primary")
         return (_resume_rollout(resume[tag], tag) if tag in resume else "") + github_release_error(exc, retry)
     except (OSError, RuntimeError, ValueError):
         return ('<p class="status failed" role="alert">Could not read GitHub releases. Check the repository, '
@@ -198,26 +212,35 @@ def _release_cards(manager, context: dict, repository: str, releases_url: str, t
     if not releases:
         return '<p class="empty">No published releases found. Publish a release on GitHub, then check again.</p>'
     if not tag:
+        prefer_prereleases = all(item.get("github_prerelease") for item in github)
+        releases.sort(key=lambda release: release[1] != prefer_prereleases)
         resume = find_track_rollouts(manager, context, [release[0] for release in releases])
     content = ""
+    inline = not tag
     for release_tag, prerelease, archives in releases:
-        coverage, selections, ready = _release_coverage(github, release_tag, archives, exact=bool(tag))
+        pick = bool(tag) or inline and release_tag not in resume and len(archives) <= BROWSE_ASSETS_PER_RELEASE
+        coverage, selections, ready, choices_needed = _release_coverage(
+            github, release_tag, archives, edition=context["track"].get("edition", "full"), pick=pick, submitted=submitted)
         url = releases_url + "/tag/" + quote(release_tag, safe="")
         release_type = "Prerelease" if prerelease else "Stable release"
-        archive_status = _status("Archives available", "success") if ready else _status("Check archives", "attention")
+        archive_status = (_status("Choose archives", "neutral") if choices_needed else
+                          _status("Archives available", "success")) if ready else _status("Check archives", "attention")
         content += ('<section class="publishing-card"><div class="publishing-heading"><h2><a href="' + _escape(url) +
                     '" target="_blank" rel="noopener noreferrer">' + _escape(release_tag) + '</a></h2><p>' +
                     _escape(release_type) + ' · ' + archive_status + '</p></div>' + coverage)
         if release_tag in resume:
             content += _resume_rollout(resume[release_tag], release_tag)
-        if ready and manual and not tag:
-            content += form("browse-track-releases", _hidden("track", context["track"]["id"]) + _hidden("tag", release_tag),
+        if ready and choices_needed and not selections:
+            content += form("browse-track-releases", _hidden("track", context["track"]["id"]) + _hidden("tag", release_tag) +
+                            (_hidden("recheck", "yes") if release_tag in resume else ""),
                             ("Change archive choices for " if release_tag in resume else "Choose archives for ") + release_tag,
                             style="secondary" if release_tag in resume else "primary")
-        elif ready and (manual or release_tag not in resume):
-            fields = _fieldset("Choose an archive for each destination", selections) if selections else ""
+        elif ready and (choices_needed or release_tag not in resume):
+            fields = (_fieldset("Archives for this release", selections) +
+                      _checkbox("remember", "Remember these archive mappings for future releases", checked=remember)) if selections else ""
             content += form("rollout-start", preparation + _hidden("version", release_tag) + fields,
                             "Prepare " + release_tag, style="secondary" if release_tag in resume else "primary")
+            inline = False
         content += '</section>'
     return content
 
@@ -228,7 +251,8 @@ def _resume_rollout(rollout_id: str, tag: str) -> str:
 
 
 def render_track_releases(state, page_style: str, track_id: str, *, tag: str = "", error: str = "",
-                          retry_version: str | None = None) -> str:
+                          retry_version: str | None = None, submitted: dict[str, str] | None = None, remember: bool = False,
+                          recheck: bool = False) -> str:
     context = track_release_context(state.publishing, track_id, state.features().tools)
     track, group, github = (context[key] for key in ("track", "group", "github"))
     repository = github[0]["github_repository"] if github else ""
@@ -239,6 +263,8 @@ def render_track_releases(state, page_style: str, track_id: str, *, tag: str = "
                             "", [])
     content += ('<div class="publishing-track-releases"><p><strong>' + _escape(group["title"]) + '</strong> · ' +
                _escape(track["name"]))
+    if track.get("edition") == "demo":
+        content += ' · Demo'
     if track["steam"]:
         content += ' · Steam ' + _escape(_steam_label(track["branch"]))
     content += '</p>'
@@ -253,8 +279,8 @@ def render_track_releases(state, page_style: str, track_id: str, *, tag: str = "
         if any(not rollout_source(item) for item in github):
             from common.service_tools.web_panel_publishing_github import plan_href
 
-            content += ('<p>Choose one archive per channel or depot. To reuse filenames on future releases, '
-                        'save archive mappings in each destination’s settings')
+            content += ('<p>Check the suggested archives and fill in any remaining choices. You can remember the mappings '
+                        'when you prepare a release')
             if group.get("github_repository"):
                 content += f' or <a href="{_escape(plan_href(group["id"]))}">import a repository publishing plan</a>'
             content += '.</p>'
@@ -262,9 +288,10 @@ def render_track_releases(state, page_style: str, track_id: str, *, tag: str = "
             content += '<p>Local and shared builds must match this tag. The VM checks their versions during preparation.</p>'
         lookup = form("browse-track-releases", tracked + _input("tag", "GitHub release tag", tag[:128], hint="For example, v1.2.3."),
                       "Check release archives")
-        if not error:
+        if not error or submitted is not None:
             pinned_preparation = preparation + _hidden("source_revision", context["source_revision"])
-            content += _release_cards(state.publishing, context, repository, releases_url, tag, pinned_preparation, form)
+            content += _release_cards(state.publishing, context, repository, releases_url, tag, pinned_preparation, form,
+                                      submitted=submitted or {}, remember=remember, recheck=recheck)
         content += form("browse-track-releases", tracked, "Show recent releases" if tag or error else "Refresh releases")
         content += _panel("Find a release by tag", lookup)
     if error and retry_version is not None:
@@ -511,6 +538,8 @@ def _member_card(item: dict, details: dict, form, *, can_check_itch: bool) -> st
             content += ('<p><a href="' + _escape(_run_href(unresolved)) +
                         '" target="_blank" rel="noopener">Open upload to reconcile (new tab)</a></p>')
     if artifact:
+        if item.get("web_entry") is not None and item["same_build"] and not item["revised"]:
+            content += _web_build_check(item["web_entry"], _link("destination settings", "destination-settings", destination=member["project"]))
         if restore.get("state") in ACTIVE:
             label = "Archive restore queued" if restore["state"] == "queued" else "Restoring the reviewed archive from GitHub"
             content += '<p><strong>' + label + '</strong></p>'
@@ -523,7 +552,10 @@ def _member_card(item: dict, details: dict, form, *, can_check_itch: bool) -> st
         elif restore.get("state") == "prepared":
             content += '<p><strong>Archive restored</strong></p>'
         build_url = record_href("build-" + artifact["id"])
-        content += ('<dl class="publishing-facts">' + _fact("Source", _source_fact(artifact.get("source"))) +
+        source = artifact.get("source") or {}
+        depots = "".join(_fact("Depot " + depot, '<code>' + _escape(archive["asset"]) + '</code>')
+                         for depot, archive in source["depots"].items()) if source.get("kind") == "github-depots" else ""
+        content += ('<dl class="publishing-facts">' + _fact("Source", _source_fact(source)) + depots +
                     _fact("Build checksum", '<code>' + _escape(artifact["digest"]) + '</code>') + '</dl>'
                     '<p><a href="' + _escape(build_url) + '" target="_blank" rel="noopener">Inspect prepared build (new tab)</a></p>')
     if can_reprepare(details, item):
@@ -564,12 +596,13 @@ def _next_track_actions(state, details: dict, form) -> str:
                '<p>Use the same GitHub tag <strong>' + _escape(version) + '</strong>.</p>'
                '<div class="publishing-next-track-actions">')
     for track in tracks:
+        label = track["name"] + (" · " + EDITIONS[track["edition"]] if track["other_edition"] else "")
         if track["rollout"]:
             content += ('<a class="publishing-button secondary" href="' + _escape(rollout_href(track["rollout"])) +
-                        '">Open ' + _escape(track["name"]) + ' rollout</a>')
+                        '">Open ' + _escape(label) + ' rollout</a>')
         else:
             fields = _hidden("track", track["id"]) + _hidden("tag", version)
-            content += form("browse-track-releases", fields, "Check " + track["name"] + " archives")
+            content += form("browse-track-releases", fields, "Check " + label + " archives")
     return content + '</div></section>'
 
 
@@ -598,11 +631,15 @@ def render_status(state, details: dict, *, secure: bool) -> str:
     ) + '</div>')
     if rollout.get("approved_by"):
         content += '<p>Uploads approved by ' + _escape(rollout["approved_by"]) + '.</p>'
-        if track.get("edition") == "demo" and any(
-            item["member"]["provider"] == "butler" and (item["run"] or {}).get("state") in SUCCESS
-            for item in details["members"]
-        ):
-            content += ('<p>For first-time demo downloads, mark the files as demos in Edit game on your '
+        itch_uploaded = [item for item in details["members"] if item["member"]["provider"] == "butler"
+                         and (item["run"] or {}).get("state") in SUCCESS]
+        storefront_steps = []
+        if any(item.get("web_entry") for item in itch_uploaded):
+            storefront_steps.append("set the web upload to Play in browser")
+        if track.get("edition") == "demo" and any(item.get("web_entry") is None for item in itch_uploaded):
+            storefront_steps.append("mark the demo downloads as demos")
+        if storefront_steps:
+            content += ('<p>After the first upload, ' + ' and '.join(storefront_steps) + ' in Edit game on your '
                         '<a href="https://itch.io/dashboard" target="_blank" rel="noopener noreferrer">itch.io dashboard</a>.</p>')
     if can_approve:
         handoff = " Any Steam branch change happens in Steamworks after upload." if track["steam"] else ""

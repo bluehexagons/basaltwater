@@ -158,14 +158,25 @@ class PublishingStore:
                 selected = {"runs": run_id, "artifacts": artifact_id, "preparations": preparation_id}.get(kind, "")
                 rows = db.execute(f"SELECT {document} FROM records WHERE kind=? ORDER BY " + priority + " rowid DESC LIMIT 200",
                                   (kind, *states)).fetchall()
+                web_entry = None
                 if selected:
-                    row = db.execute(f"SELECT {document} FROM records WHERE kind=? AND id=?", (kind, identifier(selected))).fetchone()
+                    if kind == "artifacts":
+                        focused = db.execute(f"""SELECT {document}, EXISTS (
+                            SELECT 1 FROM json_each(document, '$.entries') WHERE json_extract(value, '$.path')='index.html')
+                            FROM records WHERE kind=? AND id=?""", (kind, identifier(selected))).fetchone()
+                        row = focused[:1] if focused else None
+                        web_entry = focused[1] if focused else None
+                    else:
+                        row = db.execute(f"SELECT {document} FROM records WHERE kind=? AND id=?", (kind, identifier(selected))).fetchone()
                     if row and row not in rows:
                         rows.append(row)
                 for row in rows:
                     value = json.loads(row[0])
-                    if kind == "artifacts" and "bundled_text" in value:
-                        value["bundled_text"] = list(value["bundled_text"])
+                    if kind == "artifacts":
+                        if "bundled_text" in value:
+                            value["bundled_text"] = list(value["bundled_text"])
+                        if value["id"] == selected and web_entry is not None:
+                            value["web_entry"] = bool(web_entry)
                     records.append(value)
                 result[kind] = records
             # Retained builds still need their attached reviews after those

@@ -2736,7 +2736,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         steam_lookup = action in STEAM_LOOKUPS
         picked_release = action == "prepare-depots" or action == "prepare" and "archive" in values
-        if steam_lookup and not self.state.status.requests.acquire(blocking=False):
+        remember_lookup = action == "rollout-start" and values.get("remember") == ["yes"]
+        if (steam_lookup or remember_lookup) and not self.state.status.requests.acquire(blocking=False):
             self._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try this request again.\n", "text/plain")
             return
         submitted_run = submitted_release = ""
@@ -2751,16 +2752,22 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 version = values.get("version", [""])[0]
                 picker = "source_revision" in values
                 message = str(exc) if isinstance(exc, RolloutError) else "Could not start preparation. Check the saved destinations and try again."
+                archives = {key: entry[0] for key, entry in values.items() if key.startswith("archive.")}
+                retry_lookup = bool(archives) and not remember_lookup and self.state.status.requests.acquire(blocking=False)
                 try:
                     body = publishing_rollouts.render_track_releases(
                         self.state, _PAGE_STYLE, values["track"][0], error=message,
                         tag=version if picker else "", retry_version=None if picker else version,
+                        submitted=archives if remember_lookup or retry_lookup else None, remember=remember_lookup,
                     )
                 except (OSError, RuntimeError, ValueError):
                     pass
                 else:
                     self._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
                     return
+                finally:
+                    if retry_lookup:
+                        self.state.status.requests.release()
             if action.startswith("rollout-") and "rollout" in values:
                 try:
                     details = rollout_details(self.state.publishing, values["rollout"][0])
@@ -2829,7 +2836,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_publishing(self.state, _PAGE_STYLE, **feedback), "text/html")
             return
         finally:
-            if steam_lookup:
+            if steam_lookup or remember_lookup:
                 self.state.status.requests.release()
         if action in {"writing-task", "export"}:
             if action == "writing-task":
@@ -2862,8 +2869,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         browse = path == publishing_releases.ACTION
         track_browse = path == publishing_rollouts.RELEASES_ACTION
         fields = {"csrf"} if catalog else {"csrf", "track" if track_browse else "project"}
-        allowed = fields | ({"tag", "track"} if browse else {"tag"} if track_browse else set())
-        if not fields <= set(values) <= allowed or any(len(entries) != 1 for entries in values.values()):
+        allowed = fields | ({"tag", "track"} if browse else {"tag", "recheck"} if track_browse else set())
+        if (not fields <= set(values) <= allowed or any(len(entries) != 1 for entries in values.values())
+                or ("recheck" in values and (values["recheck"] != ["yes"] or not values.get("tag", [""])[0].strip()))):
             self._send(HTTPStatus.BAD_REQUEST, "Choose a release track\n" if track_browse else "Choose a publishing destination\n", "text/plain")
             return
         if not self.state.status.requests.acquire(blocking=False):
@@ -2884,7 +2892,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                                                            track_id=identifier(values["track"][0]) if "track" in values else "")
             elif track_browse:
                 page = publishing_rollouts.render_track_releases(self.state, _PAGE_STYLE, values["track"][0],
-                                                                 tag=values.get("tag", [""])[0].strip())
+                                                                 tag=values.get("tag", [""])[0].strip(), recheck="recheck" in values)
             else:
                 page = publishing_releases.render_itch_channels(self.state, _PAGE_STYLE, values["project"][0])
         except (KeyError, OSError, RuntimeError, ValueError, http.client.HTTPException) as exc:

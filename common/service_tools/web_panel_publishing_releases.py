@@ -14,6 +14,7 @@ from common.service_tools.web_panel_publishing_navigation import href
 from lib.publishing import project_revision, steam_depots
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError, expand_asset_pattern, release_archive_choices, suggest_asset_pattern
 from lib.publishing_itch import list_channels
+from lib.publishing_platforms import suggest_itch_archive
 from lib.publishing_preparation import require_single_itch_track
 from lib.publishing_store import identifier, now
 
@@ -121,8 +122,12 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "", t
             else:
                 pattern = project.get("github_asset", "")
                 selected = archive_ids.get(expand_asset_pattern(pattern, tag), "") if pattern else ""
-                if not pattern and len(archive_ids) == 1 and not release["more_archives"]:
-                    selected = next(iter(archive_ids.values()))
+                if not pattern and not release["more_archives"]:
+                    if project["provider"] == "butler":
+                        suggestion = suggest_itch_archive(project["target"], list(archive_ids), edition="full")
+                        selected = archive_ids.get(suggestion, "")
+                    if len(archive_ids) == 1:
+                        selected = next(iter(archive_ids.values()))
                 fields += _select("archive", "Archive for " + tag, options, selected=selected)
             remember_options = [("exact", "Remember the exact filename" + ("s" if depots else ""))]
             if patterns:

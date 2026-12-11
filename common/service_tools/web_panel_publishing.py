@@ -158,6 +158,13 @@ def _itch_channel_help() -> str:
     )) + '</div>'
 
 
+def _web_build_check(entry: bool, settings: str) -> str:
+    if entry:
+        return '<p>Browser build · <code>index.html</code> found at the build root.</p>'
+    return ('<p class="status">Browser play needs a lowercase <code>index.html</code> at the build root. '
+            'Check the archive or enable <strong>Remove the outer archive folder</strong> in ' + settings + '.</p>')
+
+
 def _time(value: float) -> str:
     instant = datetime.fromtimestamp(value, timezone.utc)
     return f'<time datetime="{instant.isoformat()}">{instant:%Y-%m-%d %H:%M} UTC</time>'
@@ -1072,6 +1079,11 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         if source.get("kind") == "github-depots":
             content += "".join(_fact("Depot " + depot, _escape(archive["asset"])) for depot, archive in source["depots"].items())
         content += '</dl>'
+        if service == "butler" and "web_entry" in artifact:
+            from lib.publishing_platforms import itch_browser_channel
+
+            if itch_browser_channel(project["target"]):
+                content += _web_build_check(artifact["web_entry"], _link("destination settings", "destination-settings", destination=project["id"]))
         details = '<dl class="publishing-facts">'
         if source.get("kind") == "archive":
             details += _fact("ZIP SHA-256", '<code>' + _escape(source["sha256"]) + '</code>')
@@ -1480,7 +1492,7 @@ FIELDS = {
     "review": {"draft", "hash", "decision"}, "export": {"draft"}, "handoff": {"draft"}, "post-confirm": {"draft", "url", "confirmation"},
     "group-save": {"group", "title"}, "group-remove": {"group"},
     "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch", "edition"},
-    "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version", "source_revision"},
+    "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version", "source_revision", "remember"},
     "rollout-retry": {"rollout", "destination"}, "rollout-approve": {"rollout", "revision", "confirmation"},
     "rollout-steam": {"rollout", "build_id"}, "rollout-itch-check": {"rollout", "destination"},
     "rollout-restore": {"rollout", "artifact"}, "rollout-itch-allow-retry": {"rollout", "run", "observed_at"},
@@ -1520,8 +1532,11 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         if action == "track-remove":
             return {"fragment": "publishing-project-" + rollouts.remove_track(manager, values["track"], values["revision"])}
         if action == "rollout-start":
+            if "remember" in values and values["remember"] != "yes":
+                raise ValueError("Invalid archive mapping preference")
             rollout = rollouts.start_rollout(manager, values["track"], values["revision"], values["version"], tools,
                                              source_revision=values.get("source_revision"),
+                                             remember=values.get("remember") == "yes",
                                              archives={key: value for key, value in values.items() if key.startswith("archive.")})
             manager.start_worker(queue="preparation")
             return {"rollout": rollout["id"]}

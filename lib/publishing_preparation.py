@@ -16,7 +16,7 @@ from lib.publishing_archive import clear_workspace, retained_archives, unpack_re
 from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, scan
 from lib.publishing_github import (
     ArchiveSelectionChanged, GitHubRetry, ReleaseImportError, ReleasePending, _release_request, download_release,
-    extract_release_archive, redownload_release, release_asset_name, release_asset_pattern, resolve_depot_archives,
+    expand_asset_pattern, extract_release_archive, redownload_release, release_asset_name, release_asset_pattern, resolve_depot_archives,
     resolve_release, suggest_asset_pattern,
 )
 from lib.publishing_itch import work_check, work_preview
@@ -108,14 +108,14 @@ def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "",
         elif not (project.get("build_root") or project["repository"]):
             raise ValueError("Configure a completed export or shared ZIP directory first")
         if remember:
-            updated = _remember_archive_selection(project, source, remember)
+            updated = remember_archive_selection(project, source, remember)
             if updated != project:
                 publishing.store.put(db, "projects", updated)
                 revision = project_revision(updated)
         return _queue_preparation(publishing, db, project_id, revision, source)
 
 
-def _remember_archive_selection(project: dict, source: dict, remember: str) -> dict:
+def remember_archive_selection(project: dict, source: dict, remember: str, *, keep_matching: bool = False) -> dict:
     def filename(name: str) -> str:
         pattern = suggest_asset_pattern(name, source["tag"]) if remember == "versioned" else ""
         if not pattern and "{" in name:
@@ -123,8 +123,12 @@ def _remember_archive_selection(project: dict, source: dict, remember: str) -> d
         return release_asset_pattern(pattern or name)
 
     if source["kind"] == "github":
+        if keep_matching and expand_asset_pattern(project.get("github_asset", ""), source["tag"]) == source["asset"]:
+            return project
         return {**project, "github_asset": filename(source["asset"])}
-    mappings = {depot: filename(selected["asset"]) for depot, selected in source["depots"].items()}
+    saved = project.get("github_depot_assets", {}) if keep_matching else {}
+    mappings = {depot: saved.get(depot, "") if expand_asset_pattern(saved.get(depot, ""), source["tag"]) == selected["asset"]
+                else filename(selected["asset"]) for depot, selected in source["depots"].items()}
     if len(set(mappings.values())) != len(mappings):
         raise ReleaseImportError("Save a distinct filename or version pattern for each Steam depot.")
     return {**project, "github_depot_assets": mappings}

@@ -334,7 +334,7 @@ for terminal sign-in and session removal.
    GitHub URL. **Import project** opens the saved project. To use a project you
    already organized, choose **Project settings → Link a GitHub repository**.
 2. On the project, choose **Add itch.io destination** or **Add Steam destination**.
-   Enter the game and channel or the Steam app and depot, or link a saved
+   Enter the game and channel names or the Steam app and depot, or link a saved
    destination that uses the same repository or a completed build source.
    You can browse storefront projects
    using the saved itch.io account API key or Steamworks publisher key.
@@ -548,12 +548,20 @@ project for a second browser embed, as described in
    Steam destination, the `default` branch, and regular itch.io channels.
 2. On the track, select **Choose GitHub release**. The panel shows which
    itch.io channel archives and Steam depot archives are available for each tag.
-   If some destinations still need mappings, select **Choose archives** for the
-   tag and assign one archive to each channel or depot. If the tag is older,
+   Check the preselected itch.io archives and fill in any remaining choices.
+   The panel suggests a file when its platform and edition match the channel
+   and there is only one candidate. Steam depots without saved mappings and
+   ambiguous platform matches need a choice. If a saved archive is missing,
+   select a replacement for the release. Choose **Remember these archive
+   mappings for future releases** to save the selections as filenames or
+   version patterns. Change depot mappings for an app shared by multiple tracks
+   in Destination settings or the repository publishing plan. If the tag is older,
    use **Find a release by tag**. Select **Prepare** for the release you want.
    Any completed local or shared builds in the track must
    match that version.
-   Review the prepared builds and choose **Approve uploads** when ready.
+   Review the prepared builds and choose **Approve uploads** when ready. For a
+   browser channel such as `web-testing`, the review checks for lowercase
+   `index.html` at the build root before you approve.
    If an earlier upload needs reconciliation, open it from the warning on its
    destination card. The rollout updates after you record the outcome.
    If a retained archive is missing, choose **Restore reviewed archive from
@@ -575,6 +583,9 @@ project for a second browser embed, as described in
    its archives and approve that rollout separately. If the tag already has a
    rollout with the current Default track settings, the panel offers **Open
    Default rollout**. The release picker also links to existing rollouts.
+   For a demo built from the same release, choose its track under **Continue
+   to another track** as soon as the full-game rollout opens. Each track still
+   has its own approval.
 
 ### Ship one GitHub release to itch.io
 
@@ -587,8 +598,9 @@ project for a second browser embed, as described in
    A Simple Snake Game, the repository is `bluehexagons/snake2d` and the browser
    build is `snake-web.zip`. On a picker with an archive selector, choose
    **Prepare build for review**. To ship web, Windows, and Linux builds
-   together, choose **Add an itch.io platform channel** for each additional
-   format. Keep the existing channel for its current format so the next upload
+   together, choose **Add an itch.io platform channel** and enter the additional
+   names together, for example `windows-testing, linux-testing`. Keep the
+   existing channel for its current format so the next upload
    updates the same itch.io file. Open **Choose GitHub release** on the track
    and either select each archive or use saved mappings.
 3. Wait for the review screen to show the prepared build. Confirm the version

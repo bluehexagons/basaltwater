@@ -359,6 +359,7 @@ class PublishingPanelTests(unittest.TestCase):
             metadata.assert_called_once_with("/repos/owner/game/releases?per_page=15", "", timeout=7)
             self.assertIn("Stable release", page)
             self.assertIn("Prerelease", page)
+            self.assertLess(page.index("Stable release"), page.index("Prerelease"))
             self.assertIn("Steam beta · testing", page)
             self.assertIn("Archives available", page)
             self.assertNotIn("/tag/draft", page)
@@ -450,15 +451,17 @@ class PublishingPanelTests(unittest.TestCase):
         with patch("lib.publishing_github._release_token", return_value=""), patch(
             "lib.publishing_github._metadata", side_effect=lambda path, *args, **kwargs: release_v1 if "/tags/" in path else [release_v1]
         ):
-            self.assertIn("Choose archives for v1", browse())
-            page = browse("v1")
+            page = browse()
+            self.assertNotIn("Choose archives for v1", page)
             self.assertIn("import a repository publishing plan", page)
             selections = {"archive." + platform: platform + ".zip" for platform in platforms}
             selections.update({"archive.steam.124": "windows.zip", "archive.steam.125": "linux.zip"})
             selected = {}
             for field, filename in selections.items():
                 options = re.search(rf'<select name="{re.escape(field)}" required>(.*?)</select>', page).group(1)
-                selected[field] = re.search(rf'<option value="([a-f0-9]{{64}}\|{re.escape(filename)})">', options).group(1)
+                option = re.search(rf'<option value="([a-f0-9]{{64}}\|{re.escape(filename)})"( selected)?>', options)
+                selected[field] = option.group(1)
+                self.assertEqual(bool(option.group(2)), field.startswith("archive.") and ".steam." not in field)
             self.assertNotEqual(selected["archive.linux"], selected["archive.steam.125"])
             fields = {**csrf, "version": "v1", "revision": digest(track),
                       "source_revision": re.search(r'name="source_revision" value="([a-f0-9]+)"', page).group(1)}
@@ -470,6 +473,8 @@ class PublishingPanelTests(unittest.TestCase):
                     rejected.do_POST()
                     self.assertEqual(rejected._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
                     self.assertIn(message, rejected._send.call_args.args[1])
+                    if bad:
+                        self.assertIn('value="' + selected["archive.web"] + '" selected', rejected._send.call_args.args[1])
                 worker.assert_not_called()
                 self.assertEqual(self.publisher.status()["preparations"], [])
                 urls = []
@@ -491,6 +496,137 @@ class PublishingPanelTests(unittest.TestCase):
                                                   "asset": filename, "archive_pin": pin})
         self.assertEqual({depot: item["asset"] for depot, item in requests["steam"]["depots"].items()},
                          {"124": "windows.zip", "125": "linux.zip"})
+        self.assertEqual(self.publisher.status()["runs"], [])
+
+    def test_replaces_missing_mapping_and_remembers_a_verified_version_pattern(self):
+        group = import_github_group(self.publisher, "owner/game", 42, False)
+        self.publisher.save_project("web", "", "butler", "owner/game:web-test", github_repository="owner/game", github_asset="old.zip")
+        track = save_track(self.publisher, group["id"], "Testing", "", "", ["web"])
+        tools = self.state.features().tools
+        payload = archive_bytes("fixture")
+        metadata = release(payload, asset="game-web-v1.2.zip", tag="v1.2")
+        metadata["assets"] += release(payload, asset="game-linux-v1.2.zip", asset_id=43)["assets"]
+        browse_path = panel.publishing_rollouts.RELEASES_ACTION
+        csrf = {"csrf": self.state.csrf_token, "track": track["id"]}
+        with patch("lib.publishing_github._release_token", return_value=""), patch(
+            "lib.publishing_github._metadata", side_effect=lambda path, *args, **kwargs: metadata if "/tags/" in path else [metadata]
+        ), patch.object(self.state.publishing, "start_worker") as worker:
+            browse = self.handler(browse_path, csrf)
+            browse.do_POST()
+            page = browse._send.call_args.args[1]
+            self.assertIn("<code>old.zip</code> · Archive unavailable", page)
+            selection = re.search(r'value="([a-f0-9]{64}\|game-web-v1\.2\.zip)" selected', page).group(1)
+            context = panel.publishing_rollouts.track_release_context(self.publisher, track["id"], tools)
+            values = {**csrf, "revision": digest(track), "source_revision": context["source_revision"], "version": "v1.2", "remember": "yes"}
+            stale = self.handler("/actions/publishing/rollout-start", {**values, "archive.web": "a" * 64 + "|game-web-v1.2.zip"})
+            stale.do_POST()
+            self.assertIn("A selected archive changed on GitHub", stale._send.call_args.args[1])
+            with self.publisher.store.transaction() as db:
+                self.assertEqual(self.publisher.store.get(db, "projects", "web")["github_asset"], "old.zip")
+            worker.assert_not_called()
+            accepted = self.handler("/actions/publishing/rollout-start", {**values, "archive.web": selection})
+            accepted.do_POST()
+            accepted.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+            worker.assert_called_once_with(queue="preparation")
+            exact = self.handler(browse_path, {**csrf, "tag": "v1.2"})
+            exact.do_POST()
+            self.assertIn("Open rollout for v1.2", exact._send.call_args.args[1])
+            metadata["assets"].pop(0)
+            recent = self.handler(browse_path, csrf)
+            recent.do_POST()
+            self.assertIn('name="recheck" value="yes"', recent._send.call_args.args[1])
+            recheck = self.handler(browse_path, {**csrf, "tag": "v1.2", "recheck": "yes"})
+            recheck.do_POST()
+            retry_page = recheck._send.call_args.args[1]
+            self.assertIn("Open rollout for v1.2", retry_page)
+            self.assertIn("Prepare v1.2", retry_page)
+            self.assertIn('name="archive.web"', retry_page)
+        with self.publisher.store.transaction() as db:
+            self.assertEqual(self.publisher.store.get(db, "projects", "web")["github_asset"], "game-web-{tag}.zip")
+            request, = self.publisher.store.records(db, "preparations")
+            self.assertEqual(request["source"]["asset"], "game-web-v1.2.zip")
+            self.assertEqual(request["source"]["archive_pin"], selection.partition("|")[0])
+        self.assertEqual(self.publisher.status()["runs"], [])
+
+    def test_adds_multiple_itch_channels_to_a_track_in_one_save(self):
+        group = import_github_group(self.publisher, "owner/game", 42, False)
+        self.publisher.save_project("first", "", "butler", "owner/game:testing", github_repository="owner/game")
+        self.publisher.save_project("preview", "", "butler", "owner/game-demo:web", github_repository="owner/game")
+        track = save_track(self.publisher, group["id"], "Testing", "", "", ["first"])
+        save_track(self.publisher, group["id"], "Demo", "", "", ["preview"], edition="demo")
+        fields = {"csrf": self.state.csrf_token, "group": group["id"], "track_id": track["id"], "revision": digest(track),
+                  "step": "create", "provider": "butler", "game": "owner/game"}
+        with patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True):
+            setup = self.handler(github_projects.project_href(group["id"], "butler", track["id"]))
+            setup.do_GET()
+            self.assertIn('name="game" type="text" value="owner/game"', setup._send.call_args.args[1])
+            invalid = self.handler(github_projects.ACTION, {**fields, "channel": "web-testing, testing"})
+            invalid.do_POST()
+            self.assertIn("already has a saved destination", invalid._send.call_args.args[1])
+            with self.publisher.store.transaction() as db:
+                self.assertNotIn("owner/game:web-testing", {item["target"] for item in self.publisher.store.records(db, "projects")})
+                self.assertEqual(self.publisher.store.get(db, "publishing_tracks", track["id"]), track)
+            added = self.handler(github_projects.ACTION, {**fields, "channel": "web-testing, windows-testing, linux-testing"})
+            added.do_POST()
+            self.assertEqual(added._send.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+        with self.publisher.store.transaction() as db:
+            saved = self.publisher.store.get(db, "publishing_tracks", track["id"])
+            targets = {self.publisher.store.get(db, "projects", key)["target"] for key in saved["destinations"]}
+            self.assertEqual(targets, {"owner/game:testing", "owner/game:web-testing", "owner/game:windows-testing", "owner/game:linux-testing"})
+
+    def test_browser_artifact_check_on_single_build_and_rollout_reviews(self):
+        group = save_group(self.publisher, "Example game")
+        for project, entries in (("web", "index.html"), ("demo-web", "nested/index.html")):
+            self.publisher.save_project(project, "", "butler", "owner/game:" + project,
+                                        github_repository="owner/game", github_asset=project + ".zip")
+            track = save_track(self.publisher, group["id"], project, "", "", [project], edition="demo" if project.startswith("demo") else "full")
+            rollout = start_rollout(self.publisher, track["id"], digest(track), "v1", self.state.features().tools)
+            data = BytesIO()
+            with ZipFile(data, "w") as archive:
+                archive.writestr(entries, "game output")
+                archive.writestr("readme.txt", "fixture")
+            payload = data.getvalue()
+            metadata = release(payload, tag="v1", asset=project + ".zip")
+            with patch("lib.publishing_github._release_token", return_value=""), patch(
+                "lib.publishing_github._metadata", return_value=metadata
+            ), patch("lib.publishing_preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(payload)):
+                work_preparations(self.publisher)
+            details = rollout_details(self.publisher, rollout["id"])
+            member, = details["members"]
+            self.assertTrue(member["same_build"])
+            self.assertEqual(bool(member["web_entry"]), project == "web")
+            expected = "found at the build root" if project == "web" else "Browser play needs a lowercase"
+            self.assertIn(expected, panel.publishing_rollouts.render_status(self.state, details, secure=True))
+            handler = self.handler("/publishing?build=" + member["artifact"]["id"])
+            handler.do_GET()
+            self.assertIn(expected, handler._send.call_args.args[1])
+
+    def test_demo_uses_the_same_tag_without_waiting_for_full_release_approval(self):
+        group = import_github_group(self.publisher, "owner/game", 42, False)
+        self.publisher.save_project("full", "", "butler", "owner/game:windows", github_repository="owner/game", github_asset="game-win.zip")
+        self.publisher.save_project("demo", "", "butler", "owner/game:demo-windows", github_repository="owner/game")
+        full = save_track(self.publisher, group["id"], "Default", "", "", ["full"])
+        demo = save_track(self.publisher, group["id"], "Preview", "", "", ["demo"], edition="demo")
+        tools = self.state.features().tools
+        current = start_rollout(self.publisher, full["id"], digest(full), "v1", tools)
+
+        def full_rollout():
+            return panel.publishing_rollouts.render_status(self.state, rollout_details(self.publisher, current["id"]), secure=True)
+
+        page = full_rollout()
+        self.assertIn("Check Preview · Demo archives", page)
+        self.assertIn(f'name="track" value="{demo["id"]}"', page)
+        self.assertIn('name="tag" value="v1"', page)
+        payload = archive_bytes("fixture")
+        metadata = release(payload, asset="game-win.zip", tag="v1")
+        metadata["assets"] += release(payload, asset="game-demo-win.zip", asset_id=43)["assets"]
+        with patch("lib.publishing_github._release_token", return_value=""), patch("lib.publishing_github._metadata", return_value=metadata):
+            page = panel.publishing_rollouts.render_track_releases(self.state, "", demo["id"], tag="v1")
+        choice = re.search(r'value="([a-f0-9]{64}\|game-demo-win\.zip)" selected', page).group(1)
+        context = panel.publishing_rollouts.track_release_context(self.publisher, demo["id"], tools)
+        prepared = start_rollout(self.publisher, demo["id"], digest(demo), "v1", tools,
+                                 source_revision=context["source_revision"], archives={"archive.demo": choice})
+        self.assertIn(f'href="{panel.publishing_rollouts.rollout_href(prepared["id"])}">Open Preview · Demo rollout', full_rollout())
         self.assertEqual(self.publisher.status()["runs"], [])
 
     def test_accepts_a_picker_submission_with_every_supported_channel_and_depot(self):
