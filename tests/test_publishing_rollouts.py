@@ -194,15 +194,22 @@ class RolloutTests(unittest.TestCase):
         approved = approve_rollout(self.manager, rollout["id"], review_token(self.read(rollout)), "operator", self.tools)
         self.finish_uploads(rollout)
         test_run = next(item["run"] for item in approved["members"] if item["project"] == "test")
-        for check, observation in (("queued", ""), ("observed", "failed"), ("observed", "current")):
-            with self.manager.store.transaction() as db:
-                run = self.manager.store.get(db, "runs", test_run)
-                run.update(itch_check={"state": check}, itch_observation={"result": observation})
-                self.manager.store.put(db, "runs", run)
-            if observation != "current":
-                self.assertFalse(steam_ready(self.read(rollout)))
-                with self.assertRaises(RolloutError):
-                    confirm_steam(self.manager, rollout["id"], "42", "operator")
+        for check, observation, head in (
+            ("queued", "current", "43"), ("observed", "failed", "40"),
+            ("observed", "processing", "40"), ("failed", "queued", "40"), ("observed", "reported", "43"),
+            ("observed", "not-reported", "40"), ("observed", "not-reported", ""), ("observed", "current", "43"),
+        ):
+            with self.subTest(check=check, observation=observation, head=head):
+                with self.manager.store.transaction() as db:
+                    run = self.manager.store.get(db, "runs", test_run)
+                    run.update(itch_check={"state": check, "automatic_ended": check != "queued"},
+                               itch_observation={"result": observation, "head_build_id": head})
+                    self.manager.store.put(db, "runs", run)
+                ready = check == "observed" and (observation == "current" or not head)
+                self.assertEqual(steam_ready(self.read(rollout)), ready)
+                if not ready:
+                    with self.assertRaisesRegex(RolloutError, "itch.io processing checks"):
+                        confirm_steam(self.manager, rollout["id"], "42", "operator")
         self.assertTrue(steam_ready(self.read(rollout)))
         save_track(self.manager, self.group["id"], "Testing", "steam", "preview", ["test", "linux"],
                    track_id=self.track["id"], expected=digest(self.track))

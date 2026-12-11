@@ -30,8 +30,9 @@ from lib.publishing import Publishing
 from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import login_view
 from lib.publishing_build_status import project_build_sources
+from lib.publishing_itch import work_check
 from lib.publishing_preparation import queue_preparation, work_preparations
-from lib.publishing_rollouts import approve_rollout, confirm_steam, github_group, import_github_group, link_github_destination, review_token, rollout_details, save_group, save_track, start_rollout
+from lib.publishing_rollouts import approve_rollout, check_rollout_channel, confirm_steam, github_group, import_github_group, link_github_destination, review_token, rollout_details, save_group, save_track, start_rollout
 from lib.publishing_store import digest
 from lib.publishing_steam import prepare_beta, refresh_branches, set_api_key_from_panel
 from lib.publishing_worker import work
@@ -75,18 +76,32 @@ with TemporaryDirectory() as directory:
                     rollout = start_rollout(publisher, track["id"], digest(track), fields.get("version", "v1"), tools)
                     if mode != "rollout-preparing":
                         work_preparations(publisher)
-                    if mode in {"rollout-uploading", "rollout-steam", "rollout-recorded"}:
+                    if mode == "rollout-reconcile":
+                        previous = publisher.upload(publisher.prepare("qa")["id"], principal="operator")
+                        with publisher.store.transaction() as db:
+                            publisher.store.put(db, "runs", {**previous, "state": "unknown"})
+                    if mode in {"rollout-uploading", "rollout-processing", "rollout-checking", "rollout-steam", "rollout-recorded"}:
                         details = rollout_details(publisher, rollout["id"])
                         approved = approve_rollout(publisher, rollout["id"], review_token(details), "operator", tools)
                         if mode != "rollout-uploading":
                             with publisher.store.transaction() as db:
                                 for member in approved["members"]:
                                     run = publisher.store.get(db, "runs", member["run"])
-                                    publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "456"})
+                                    run.update(state="uploaded", receipt="456")
+                                    if member["provider"] == "butler":
+                                        run.update(itch_check={"state": "observed", "automatic_ended": True},
+                                                   itch_observation={"result": "processing", "head_build_id": "455"})
+                                    publisher.store.put(db, "runs", run)
+                    if mode in {"rollout-checking", "rollout-steam", "rollout-recorded"}:
+                        check_rollout_channel(publisher, rollout["id"], fields.get("destination", "qa"), tools)
+                    if mode in {"rollout-steam", "rollout-recorded"}:
+                        with patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "current",
+                                                                                "head_build_id": "456"}):
+                            work_check(publisher)
                     if mode == "rollout-recorded":
                         confirm_steam(publisher, rollout["id"], fields["build_id"], "operator")
                     details = rollout_details(publisher, rollout["id"])
-                    if mode in {"rollout-ready", "rollout-steam"}:
+                    if mode in {"rollout-ready", "rollout-processing", "rollout-steam"}:
                         print(render_status(state, details, secure=True))
                     else:
                         print(render_rollout(state, _PAGE_STYLE, details, secure=True))
@@ -1115,12 +1130,17 @@ test('publishing track links channels and reviews a coordinated rollout', async 
   for (const [url, mode] of [
     ['/publishing', 'rollout-project'], ['/actions/publishing/track-save', 'rollout-track'],
     ['/actions/publishing/rollout-start', 'rollout-preparing'], ['/actions/publishing/rollout-approve', 'rollout-uploading'],
+    ['/actions/publishing/rollout-itch-check', 'rollout-checking'],
     ['/actions/publishing/rollout-steam', 'rollout-recorded'],
   ]) {
     await page.route(origin + url, async route => {
       const posted = new URLSearchParams(route.request().postData());
       if (mode === 'rollout-uploading') {
         expect(posted.get('confirmation')).toBe('yes');
+        statusMode = 'rollout-processing';
+      }
+      if (mode === 'rollout-checking') {
+        expect(posted.get('destination')).toBe('qa');
         statusMode = 'rollout-steam';
       }
       await route.fulfill({headers: root.headers(), body: publishingFragment(mode, posted.toString())});
@@ -1152,13 +1172,36 @@ test('publishing track links channels and reviews a coordinated rollout', async 
   await expect(page.getByRole('checkbox', {name: 'I reviewed this version and these storefront destinations'})).toBeFocused();
   await page.getByRole('checkbox', {name: 'I reviewed this version and these storefront destinations'}).check();
   await approve.click();
+  await expect(page.getByText('itch.io processing is still pending at last check')).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Record Steam switch'})).toHaveCount(0);
+  await page.getByRole('button', {name: 'Check itch.io again'}).click();
+  await expect(page.getByText('Current at last itch.io check')).toBeVisible();
   const steamworks = page.getByRole('link', {name: 'Steamworks Builds & Betas'});
   await expect(steamworks).toHaveAttribute('href', 'https://partner.steamgames.com/apps/builds/123');
-  await expect(page.getByText('Verify the current build on any unconfirmed itch.io channels before switching Steam.')).toBeVisible();
+  await expect(page.getByText('Verify the current build on any unconfirmed itch.io channels before switching Steam.')).toHaveCount(0);
   await page.getByRole('textbox', {name: 'Live Steam BuildID'}).fill('456');
   await page.getByRole('button', {name: 'Record Steam switch'}).click();
   await expect(page.getByText('Switch recorded', {exact: true})).toBeVisible();
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+});
+
+test('publishing rollout resumes review after an earlier upload is reconciled', async ({page}) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/rollout?id=fixture-recovery';
+  let reconciled = false;
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('rollout-reconcile')}));
+  await page.route(origin + '/publishing/rollout-status?*', route =>
+    route.fulfill({contentType: 'text/html', body: publishingFragment(reconciled ? 'rollout-ready' : 'rollout-reconcile')}));
+  await page.goto(url);
+  const recovery = page.getByRole('link', {name: 'Open upload to reconcile (new tab)'});
+  await expect(recovery).toHaveAttribute('href', /^\/publishing\?run=[a-f0-9]+#run-[a-f0-9]+$/);
+  await expect(page.getByRole('button', {name: 'Approve uploads'})).toHaveCount(0);
+  await recovery.focus();
+  reconciled = true;
+  await expect(page.getByRole('button', {name: 'Approve uploads'})).toBeVisible({timeout: 15000});
+  await expect(recovery).toHaveCount(0);
+  await expect(page.locator('[data-rollout-content]')).toBeFocused();
+  await expect(page).toHaveURL(url);
 });
 
 test.describe('status agent review', () => {

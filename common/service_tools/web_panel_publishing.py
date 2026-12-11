@@ -1412,7 +1412,7 @@ FIELDS = {
     "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch"},
     "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version", "source_revision"},
     "rollout-retry": {"rollout", "destination"}, "rollout-approve": {"rollout", "revision", "confirmation"},
-    "rollout-steam": {"rollout", "build_id"},
+    "rollout-steam": {"rollout", "build_id"}, "rollout-itch-check": {"rollout", "destination"},
 }
 STEAM_LOOKUPS = frozenset({"steam-branches", "steam-beta-check", "beta-prepare"})
 STEAM_API_ACTIONS = STEAM_LOOKUPS | {"steam-api", "beta-promote"}
@@ -1427,7 +1427,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
     if action in {"upload", "beta-promote", "rollout-approve"} and values.get("confirmation") != "yes":
         raise ValueError("Approve the exact build and destination before publishing")
     if action in {"group-save", "group-remove", "track-save", "track-remove",
-                  "rollout-start", "rollout-retry", "rollout-approve", "rollout-steam"}:
+                  "rollout-start", "rollout-retry", "rollout-approve", "rollout-steam", "rollout-itch-check"}:
         from lib import publishing_rollouts as rollouts
 
         tools = state.features().tools
@@ -1453,6 +1453,9 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         rollout_id = values["rollout"]
         if action == "rollout-retry":
             rollouts.retry_rollout_preparation(manager, rollout_id, values["destination"], tools)
+            manager.start_worker(queue="preparation")
+        elif action == "rollout-itch-check":
+            rollouts.check_rollout_channel(manager, rollout_id, values["destination"], tools)
             manager.start_worker(queue="preparation")
         elif action == "rollout-approve":
             rollouts.approve_rollout(manager, rollout_id, values["revision"], principal, tools)

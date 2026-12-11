@@ -713,15 +713,20 @@ class Publishing:
         return project
 
     @staticmethod
-    def has_unresolved_upload(db, project: dict) -> bool:
-        return bool(db.execute("""
-            SELECT 1 FROM records WHERE kind='runs'
+    def unresolved_upload_id(db, project: dict) -> str:
+        row = db.execute("""
+            SELECT id FROM records WHERE kind='runs'
             AND json_extract(document,'$.state') IN ('unknown', 'uploaded-unverified')
             AND json_extract(document,'$.operation')='upload'
             AND json_extract(document,'$.project_config.provider')=?
             AND json_extract(document,'$.project_config.target')=?
-            LIMIT 1
-            """, (project["provider"], project["target"])).fetchone())
+            ORDER BY rowid DESC LIMIT 1
+            """, (project["provider"], project["target"])).fetchone()
+        return row[0] if row else ""
+
+    @staticmethod
+    def has_unresolved_upload(db, project: dict) -> bool:
+        return bool(Publishing.unresolved_upload_id(db, project))
 
     def upload(self, artifact_id: str, *, principal: str = "") -> dict:
         with self.store.transaction() as db:

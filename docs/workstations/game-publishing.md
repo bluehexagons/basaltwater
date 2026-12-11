@@ -476,8 +476,12 @@ project for a second browser embed, as described in
    release you want. Any completed local or shared builds in the track must
    match that version. **Enter a tag manually** is also available on the track.
    Review the prepared builds and choose **Approve uploads** when ready.
+   If an earlier upload needs reconciliation, open it from the warning on its
+   destination card. The rollout updates after you record the outcome.
 3. Follow each upload from the rollout page. itch.io processes its channel builds
-   after upload. When the Steamworks switch is ready, use the exact BuildID shown
+   after upload. If checks end while itch.io still shows a pending build or a
+   different current build, use **Check itch.io again** on the rollout. When
+   the Steamworks switch is ready, use the exact BuildID shown
    on the rollout to set the chosen Steam branch live in Steamworks, then record
    the live BuildID in the panel. If the rollout asks you to verify an itch.io
    channel, check its current build before switching Steam. If the same Steam

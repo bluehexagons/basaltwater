@@ -7,6 +7,7 @@ import json
 import re
 
 from lib.publishing import Publishing, project_revision, provider, steam_depots, target, upload_identity
+from lib.publishing_itch import queue_check, rollout_channel_status, status_build_id
 from lib.publishing_preparation import _queue_preparation, queue_rollout_preparation
 from lib.publishing_store import digest, identifier, now, safe_text
 from lib.release_management import validate_release_tag
@@ -396,8 +397,9 @@ def _details(manager, db, rollout_id: str) -> dict:
                 item["block"] = "These files already have an upload under a different version."
             elif project["provider"] == "butler" and run["project_config"].get("hidden", False) != project.get("hidden", False):
                 item["block"] = "The existing upload used different channel visibility settings. Check this channel on itch.io."
-        elif manager.has_unresolved_upload(db, project):
+        elif unresolved := manager.unresolved_upload_id(db, project):
             item["block"] = "Reconcile the destination’s earlier upload before approving."
+            item["unresolved_upload"] = unresolved
         elif db.execute("""
             SELECT 1 FROM records WHERE kind='runs'
             AND json_extract(document,'$.operation')='upload'
@@ -520,6 +522,20 @@ def retry_rollout_preparation(manager: Publishing, rollout_id: str, destination:
         manager.store.put(db, "rollouts", rollout)
 
 
+def check_rollout_channel(manager: Publishing, rollout_id: str, destination: str, tools: frozenset[str]) -> None:
+    with manager.store.transaction() as db:
+        rollout = _require(db, "rollouts", rollout_id, "rollout")
+        member = next((item for item in rollout["members"] if item["project"] == destination), None)
+        if member is None or member["provider"] != "butler" or not member.get("run"):
+            raise RolloutError("Choose an itch.io upload from this rollout.")
+        if "butler" not in tools:
+            raise RolloutError("Install Butler to check this itch.io channel.")
+        run = _require(db, "runs", member["run"], "upload")
+        if not status_build_id(run):
+            raise RolloutError("This upload needs a recorded itch.io BuildID before it can be checked.")
+        queue_check(manager, run["id"], db=db)
+
+
 def _uploads_ready(details: dict) -> bool:
     if details["changed"] or not details["rollout"].get("approved_by"):
         return False
@@ -527,8 +543,7 @@ def _uploads_ready(details: dict) -> bool:
         run = item["run"]
         if not run or run["id"] != item["member"].get("run") or run["state"] not in SUCCESS:
             return False
-        if item["member"]["provider"] == "butler" and (
-                run.get("itch_check", {}).get("state") in ACTIVE or run.get("itch_observation", {}).get("result") == "failed"):
+        if item["member"]["provider"] == "butler" and rollout_channel_status(run) not in {"current", "unverified"}:
             return False
         if item["member"]["provider"] == "steamcmd":
             try:
@@ -539,7 +554,7 @@ def _uploads_ready(details: dict) -> bool:
 
 
 def steam_ready(details: dict) -> bool:
-    return bool(details["rollout"]["track"]["steam"] and _uploads_ready(details))
+    return bool(details["rollout"]["track"]["steam"] and not details["commit_mismatch"] and _uploads_ready(details))
 
 
 def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal: str) -> dict:
@@ -553,7 +568,9 @@ def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal
             return details["release"]
         steam = next((item for item in details["members"] if item["member"]["project"] == track["steam"]), None)
         run = steam["run"] if steam else None
-        if not steam_ready(details) or not run or run.get("receipt") != build_id:
+        if not steam_ready(details):
+            raise RolloutError("Finish the rollout’s uploads and itch.io processing checks before recording the Steam switch.")
+        if not run or run.get("receipt") != build_id:
             raise RolloutError("Check the live branch in Steamworks and enter the exact BuildID uploaded for this rollout.")
         release = manager.steamworks_handoff(db, run, track["branch"], project=steam["project"])
         release.update(state="operator-confirmed", confirmed_at=now(), confirmed_by=safe_text(principal, limit=80))

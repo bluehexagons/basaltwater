@@ -481,6 +481,80 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("<code>other-v2.zip</code> · Archive unavailable", picker._send.call_args.args[1])
         self.assertNotIn("Open rollout for v2", picker._send.call_args.args[1])
 
+    def test_rollout_checks_itch_processing_without_leaving_the_rollout(self):
+        group = save_group(self.publisher, "Example game")
+        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
+        track = save_track(self.publisher, group["id"], "Testing", "steam", "testing", ["game"])
+        tools = self.state.features().tools
+        rollout = start_rollout(self.publisher, track["id"], digest(track), "internal-1", tools)
+        work_preparations(self.publisher)
+        details = rollout_details(self.publisher, rollout["id"])
+        approved = approve_rollout(self.publisher, rollout["id"], review_token(details), "operator", tools)
+        with self.publisher.store.transaction() as db:
+            for member in approved["members"]:
+                run = self.publisher.store.get(db, "runs", member["run"])
+                run.update(state="uploaded", receipt="456")
+                if member["provider"] == "butler":
+                    run.update(itch_check={"state": "observed", "automatic_ended": True},
+                               itch_observation={"result": "processing", "head_build_id": "455"})
+                self.publisher.store.put(db, "runs", run)
+        url = panel.publishing_rollouts.rollout_href(rollout["id"])
+
+        def get_rollout():
+            handler = self.handler(url)
+            handler.do_GET()
+            self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.OK)
+            return handler._send.call_args.args[1]
+
+        page = get_rollout()
+        self.assertIn("itch.io processing is still pending at last check", page)
+        self.assertIn("Check itch.io again", page)
+        self.assertNotIn("Record Steam switch", page)
+        action = "/actions/publishing/rollout-itch-check"
+        fields = {"csrf": self.state.csrf_token, "rollout": rollout["id"]}
+        with patch.object(self.state.publishing, "start_worker") as worker:
+            invalid = self.handler(action, {**fields, "destination": "steam"})
+            invalid.do_POST()
+            self.assertEqual(invalid._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+            worker.assert_not_called()
+            valid = self.handler(action, {**fields, "destination": "game"})
+            valid.do_POST()
+            valid.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+            valid.send_header.assert_any_call("Location", url)
+            worker.assert_called_once_with(queue="preparation")
+        self.assertIn("Checking itch.io processing", get_rollout())
+        with patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "current", "head_build_id": "456"}):
+            self.assertTrue(work_check(self.publisher))
+        page = get_rollout()
+        self.assertIn("Current at last itch.io check", page)
+        self.assertIn("Record Steam switch", page)
+        self.assertNotIn("Verify the current build on any unconfirmed itch.io channels", page)
+        self.assertEqual(len(self.publisher.status()["runs"]), 2)
+
+    def test_rollout_links_the_earlier_upload_that_blocks_approval(self):
+        previous = self.publisher.upload(self.publisher.prepare("game")["id"], principal="operator")
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", {**previous, "state": "unknown"})
+        (self.output / "game.bin").write_bytes(b"next release")
+        complete_record(str(self.repo), "build", "v2", self.project["record"])
+        group = save_group(self.publisher, "Example game")
+        track = save_track(self.publisher, group["id"], "Default", "", "", ["game"])
+        tools = self.state.features().tools
+        rollout = start_rollout(self.publisher, track["id"], digest(track), "v2", tools)
+        work_preparations(self.publisher)
+        handler = self.handler(panel.publishing_rollouts.rollout_href(rollout["id"]))
+        handler.do_GET()
+        page = handler._send.call_args.args[1]
+        self.assertIn(f'href="/publishing?run={previous["id"]}#run-{previous["id"]}"', page)
+        self.assertIn("Open upload to reconcile", page)
+        self.assertIn('data-watch-recovery="true"', page)
+        self.assertNotIn("Approve uploads", page)
+        self.publisher.reconcile_from_panel(previous["id"], "not-submitted", "Checked itch.io", "operator")
+        handler.do_GET()
+        page = handler._send.call_args.args[1]
+        self.assertIn('data-watch-recovery="false"', page)
+        self.assertIn("Approve uploads", page)
+
     def test_steam_branch_picker_and_live_check_keep_review_and_default_handoff(self):
         self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
         upload = self.publisher.upload(self.publisher.prepare("steam")["id"])

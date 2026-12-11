@@ -11,8 +11,9 @@ from common.service_tools.web_panel_publishing import (
 )
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing_github import ReleaseImportError, expand_asset_pattern, published_release_archives
+from lib.publishing_itch import rollout_channel_status, status_build_id
 from lib.publishing_rollouts import (
-    ACTIVE, MAX_ITCH_CHANNELS, SUCCESS, RolloutError, can_reprepare, destination_matches_repository, find_track_rollouts,
+    ACTIVE, MAX_ITCH_CHANNELS, SUCCESS, UNCERTAIN, RolloutError, can_reprepare, destination_matches_repository, find_track_rollouts,
     next_release_tracks, ready_to_approve, review_token, rollout_source, rollout_sources, steam_ready, track_release_context,
 )
 from lib.publishing_store import digest
@@ -373,7 +374,7 @@ def _run_href(key: str) -> str:
     return "/publishing?" + urlencode({"run": key}) + "#run-" + key
 
 
-def _member_card(item: dict, details: dict, form) -> str:
+def _member_card(item: dict, details: dict, form, *, can_check_itch: bool) -> str:
     request, artifact, run = (item[key] for key in ("request", "artifact", "run"))
     member = item["member"]
     steam = member["provider"] == "steamcmd"
@@ -394,20 +395,26 @@ def _member_card(item: dict, details: dict, form) -> str:
             "processing-failed": "Processing failure recorded · ready to retry",
         }.get(run["state"], "Check upload history")
         if not steam and run["state"] in SUCCESS:
-            observation = run.get("itch_observation", {}).get("result")
-            if observation == "current":
-                label = "Current at last itch.io check"
-            elif observation == "failed":
-                label = "itch.io processing failed"
-            elif run.get("itch_check", {}).get("state") in ACTIVE:
-                label = "Checking itch.io processing"
-            else:
-                label = "Upload recorded · verify channel on itch.io"
+            label = {
+                "checking": "Checking itch.io processing",
+                "current": "Current at last itch.io check",
+                "failed": "itch.io processing failed",
+                "processing": "itch.io processing is still pending at last check",
+                "different-build": "itch.io reported a different current build",
+                "unverified": "Upload recorded · verify channel on itch.io",
+            }[rollout_channel_status(run)]
         content += f'<p><strong>{label}</strong> · <a href="{_run_href(run["id"])}">View upload</a></p>'
         if run.get("receipt"):
             content += '<p>BuildID <code>' + _escape(run["receipt"]) + '</code></p>'
             if steam and run["build_id"] != details["rollout"]["version"]:
                 content += '<p>Identical files from ' + _escape(run["build_id"]) + ' · existing Steam upload</p>'
+        if not steam and run["id"] == member.get("run") and run["state"] in SUCCESS:
+            check = run.get("itch_check", {})
+            if check.get("state") == "failed" and check.get("message"):
+                content += '<p class="status failed">' + _escape(check["message"]) + '</p>'
+            if can_check_itch and status_build_id(run) and rollout_channel_status(run) != "checking":
+                fields = _hidden("rollout", details["rollout"]["id"]) + _hidden("destination", member["project"])
+                content += form("rollout-itch-check", fields, "Check itch.io again" if check else "Check itch.io build")
     elif request and request["state"] in ACTIVE:
         content += '<p><strong>' + ("Preparing build" if request["state"] == "running" else "Preparation queued") + '</strong></p>'
     elif item["same_build"] and not item["block"]:
@@ -418,6 +425,9 @@ def _member_card(item: dict, details: dict, form) -> str:
         content += '<p class="status failed">' + _escape((request or {}).get("message") or "This destination needs a prepared build.") + '</p>'
     if item["block"]:
         content += '<p class="status failed">' + _escape(item["block"]) + '</p>'
+        if unresolved := item.get("unresolved_upload"):
+            content += ('<p><a href="' + _escape(_run_href(unresolved)) +
+                        '" target="_blank" rel="noopener">Open upload to reconcile (new tab)</a></p>')
     if artifact:
         build_url = "/publishing?" + urlencode({"build": artifact["id"]}) + "#build-" + artifact["id"]
         content += ('<dl class="publishing-facts">' + _fact("Source", _source_fact(artifact.get("source"))) +
@@ -440,8 +450,11 @@ def _rollout_stage(details: dict, *, can_approve: bool, can_switch: bool) -> str
         return "Steam is ready for the manual branch switch. Follow the Steamworks instructions below."
     if details["active"]:
         return "Work is in progress. This page updates as each destination finishes."
+    if any(item["member"]["provider"] == "butler" and (run := item["run"]) and run["state"] in SUCCESS
+           and rollout_channel_status(run) in {"processing", "different-build"} for item in details["members"]):
+        return "Check itch.io again after the intended builds are current on their channels."
     if not details["rollout"]["track"]["steam"] and all(
-        item["run"] and item["run"]["state"] in SUCCESS and item["run"].get("itch_observation", {}).get("result") != "failed"
+        item["run"] and item["run"]["state"] in SUCCESS and rollout_channel_status(item["run"]) != "failed"
         for item in details["members"]
     ):
         return "Uploads are recorded. Check itch.io channel status below."
@@ -471,8 +484,12 @@ def render_status(state, details: dict, *, secure: bool) -> str:
     track = rollout["track"]
     form = _publishing_form(state, secure)
     can_approve = secure and ready_to_approve(details)
-    can_switch = bool(track["steam"] and steam_ready(details))
-    content = f'<div data-rollout-content data-active="{str(details["active"]).lower()}">'
+    can_switch = secure and steam_ready(details)
+    watch_recovery = not details["changed"] and any(
+        item.get("unresolved_upload") or (item["run"] or {}).get("state") in UNCERTAIN for item in details["members"]
+    )
+    content = (f'<div tabindex="-1" data-rollout-content data-active="{str(details["active"]).lower()}" '
+               f'data-watch-recovery="{str(watch_recovery).lower()}">')
     if status := _rollout_stage(details, can_approve=can_approve, can_switch=can_switch):
         content += '<p class="publishing-rollout-stage">' + status + '</p>'
     if details["changed"]:
@@ -481,7 +498,10 @@ def render_status(state, details: dict, *, secure: bool) -> str:
         content += '<p class="status failed">The GitHub tag resolved to different commits. Check the release and prepare a new tag.</p>'
     if secure:
         content += _next_track_actions(state, details, form)
-    content += '<div class="publishing-rollout-grid">' + "".join(_member_card(item, details, form) for item in details["members"]) + '</div>'
+    can_check_itch = secure and "butler" in state.features().tools
+    content += ('<div class="publishing-rollout-grid">' + "".join(
+        _member_card(item, details, form, can_check_itch=can_check_itch) for item in details["members"]
+    ) + '</div>')
     if rollout.get("approved_by"):
         content += '<p>Uploads approved by ' + _escape(rollout["approved_by"]) + '.</p>'
     if can_approve:
@@ -500,12 +520,14 @@ def render_status(state, details: dict, *, secure: bool) -> str:
                         ' · BuildID <code>' + _escape(release["build_id"]) + '</code></p>')
         elif details["changed"]:
             content += '<p>Prepare a rollout with the current track settings before switching the branch.</p>'
+        elif details["commit_mismatch"]:
+            content += '<p>Prepare all destinations from the same GitHub commit before switching the branch.</p>'
         elif can_switch:
             build_id = steam["run"]["receipt"]
             branch = ("the default branch" if track["branch"] == "default" else
                       'beta branch <code>' + _escape(track["branch"]) + '</code>')
             if any(item["member"]["provider"] == "butler" and
-                   item["run"].get("itch_observation", {}).get("result") != "current" for item in details["members"]):
+                   rollout_channel_status(item["run"]) == "unverified" for item in details["members"]):
                 content += '<p class="status">Verify the current build on any unconfirmed itch.io channels before switching Steam.</p>'
             content += ('<p>In <a href="https://partner.steamgames.com/apps/builds/' + _escape(steam["member"]["target"]) +
                         '" target="_blank" rel="noopener noreferrer">Steamworks Builds &amp; Betas</a>, set BuildID <strong><code>' +

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import json
 from pathlib import Path
 import re
@@ -51,14 +51,29 @@ def assigned_build_id(line: bytes, channel: str) -> str:
     return ""
 
 
-def queue_check(publishing: Publishing, run_id: str) -> None:
-    with publishing.store.transaction() as db:
+def queue_check(publishing: Publishing, run_id: str, *, db=None) -> None:
+    with (publishing.store.transaction() if db is None else nullcontext(db)) as db:
         run = publishing.store.get(db, "runs", run_id)
         if not status_build_id(run):
             raise ValueError("Select an itch.io upload with a numeric BuildID")
         if run.get("itch_check", {}).get("state") not in {"queued", "running"}:
             run["itch_check"] = {"state": "queued", "requested": now()}
             publishing.store.put(db, "runs", run)
+
+
+def rollout_channel_status(run: dict) -> str:
+    """Distinguish a known blocked build from one that needs manual verification."""
+    if run.get("itch_check", {}).get("state") in {"queued", "running"}:
+        return "checking"
+    observation = run.get("itch_observation", {})
+    result = observation.get("result")
+    if result in {"current", "failed"}:
+        return result
+    if result in {"started", "queued", "processing", "reported"}:
+        return "processing"
+    if result == "not-reported" and observation.get("head_build_id"):
+        return "different-build"
+    return "unverified"
 
 
 def follow_uploaded_build(run: dict) -> None:
