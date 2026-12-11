@@ -192,7 +192,7 @@ class DiagnosticQueryTest(unittest.TestCase):
     def test_single_quoted_credentials_include_escaped_quotes(self) -> None:
         message = r"'password'='probe\'escaped-tail', 'client_secret': 'probe-secret'; context=kept"
         redacted = diagnostics._redact_log_message(message)
-        self.assertEqual(redacted, "'password'='[redacted]', 'client_secret':'[redacted]'; context=kept")
+        self.assertEqual(redacted, "'password'='[redacted]', 'client_secret': '[redacted]'; context=kept")
 
     def test_system_unit_and_incomplete_journal_are_visible(self) -> None:
         with patch.object(diagnostics, "_bounded_command", side_effect=[

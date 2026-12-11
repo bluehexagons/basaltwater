@@ -49,6 +49,7 @@ from tests.expensive_support import (  # noqa: E402  (after sys.path tweak)
     KNOWN_CATEGORIES,
     category_env_var,
 )
+from lib.diagnostic_redaction import redact_diagnostic_text  # noqa: E402
 from lib.validation import validate_filesystem_path  # noqa: E402
 
 
@@ -194,6 +195,7 @@ TEST_SUITE_PATTERNS: dict[str, tuple[str, ...]] = {
         "tests/test_access_filters.py",
         "tests/test_agent_security_*.py",
         "tests/test_auth_failure_bans.py",
+        "tests/test_diagnostic_redaction.py",
         "tests/test_firewall_output.py",
         "tests/test_git_samba_boundaries.py",
         "tests/test_samba*.py",
@@ -594,6 +596,11 @@ class TimedTextTestResult(unittest.TextTestResult):
         self.test_durations.append((elapsed, test.id()))
         super().stopTest(test)
 
+    def printErrorList(self, flavour, errors) -> None:
+        super().printErrorList(
+            flavour, [(test, redact_diagnostic_text(report)) for test, report in errors],
+        )
+
 
 def _print_durations(result: unittest.TestResult, count: int) -> None:
     if count <= 0:
@@ -764,7 +771,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(result_output.getvalue())
             if args.show_output and test_output.getvalue():
                 sys.stdout.write("\nCaptured test output:\n")
-                sys.stdout.write(test_output.getvalue())
+                sys.stdout.write(redact_diagnostic_text(test_output.getvalue()))
 
     _print_durations(result, args.durations)
     if timings_path is not None:

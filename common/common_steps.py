@@ -191,11 +191,12 @@ def set_user_password(username: str, password: str) -> bool:
     process = run(
         "chpasswd",
         check=False,
-        capture_output=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         input_data=f"{username}:{password}\n",
     )
     if process.returncode != 0:
-        print(f"  Warning: Failed to set password: {process.stderr}")
+        print(f"  Warning: Failed to set password (exit code {process.returncode}). Check the account and password policy.")
         return False
     return True
 

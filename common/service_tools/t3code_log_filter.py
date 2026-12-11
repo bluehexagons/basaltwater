@@ -16,19 +16,19 @@ import subprocess
 import sys
 import tempfile
 import threading
-from typing import BinaryIO
+from typing import BinaryIO, Iterator
 
 SOURCE_ROOT = str(Path(__file__).resolve().parents[2])
 if SOURCE_ROOT not in sys.path:
     sys.path.insert(0, SOURCE_ROOT)
 
+from lib.diagnostic_redaction import redact_diagnostic_text
 from lib.validation import validate_filesystem_path
 
 
 _REDACTED = "[redacted]"
 _SERVICE_RELATIVE_PATH = Path(".config/systemd/user/t3code.service")
 _LOG_RELATIVE_PATH = Path(".t3/userdata/logs/boot-service.log")
-# Bump this when redaction rules change so existing logs are rescanned once.
 _LOG_FILTER_MARKER = ".basaltwater-t3-log-filter"
 _SERVICE_LOG_ROTATION = re.compile(r"^boot-service\.log\.[1-9][0-9]*$")
 _TERMINAL_ESCAPE = re.compile(
@@ -49,7 +49,11 @@ _BEARER_TOKEN = re.compile(r"(?i)(\bbearer\s+)\S+")
 _QR_CHARACTERS = frozenset(" \t\r\n█▀▄")
 _QR_MARKERS = frozenset("█▀▄")
 _MAX_UNIT_BYTES = 256 * 1024
+# The service drop-in also hashes this file. Update it when shared rules need
+# to be applied to retained logs on the next managed service start.
 _FILTER_REVISION = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+_PRIVATE_KEY_START = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+_PRIVATE_KEY_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
 
 
 class T3ServiceError(RuntimeError):
@@ -62,7 +66,7 @@ def redact_line(line: str) -> str:
     # Color codes can split a label from its delimiter, and OSC hyperlinks can
     # contain a credential URL separate from the visible text. Persistent logs
     # need neither form of terminal formatting.
-    line = _TERMINAL_ESCAPE.sub("", line)
+    line = redact_diagnostic_text(_TERMINAL_ESCAPE.sub("", line))
     qr_characters = set(line.rstrip("\r\n"))
     if qr_characters <= _QR_CHARACTERS and qr_characters & _QR_MARKERS:
         return ""
@@ -85,14 +89,35 @@ def redact_line(line: str) -> str:
     return _BEARER_TOKEN.sub(lambda match: match[1] + _REDACTED, redacted)
 
 
-def filter_stream(source: BinaryIO, destination: BinaryIO) -> None:
-    """Copy a child stream while redacting each complete output line."""
-
+def _filtered_lines(source: BinaryIO) -> Iterator[tuple[bytes, bytes]]:
+    in_private_key = False
     for raw_line in source:
         decoded = raw_line.decode("utf-8", errors="surrogateescape")
-        safe_line = redact_line(decoded)
+        plain_line = _TERMINAL_ESCAPE.sub("", decoded)
+        if in_private_key:
+            end = _PRIVATE_KEY_END.search(plain_line)
+            if end is None:
+                yield raw_line, b""
+                continue
+            plain_line = plain_line[end.end():].lstrip(" \t")
+            in_private_key = False
+            if not plain_line.strip():
+                yield raw_line, b""
+                continue
+        if start := _PRIVATE_KEY_START.search(plain_line):
+            in_private_key = _PRIVATE_KEY_END.search(plain_line, start.end()) is None
+        safe_line = redact_line(plain_line)
+        if in_private_key and plain_line.endswith("\n") and not safe_line.endswith("\n"):
+            safe_line += "\n"
+        yield raw_line, safe_line.encode("utf-8", errors="surrogateescape")
+
+
+def filter_stream(source: BinaryIO, destination: BinaryIO) -> None:
+    """Copy a child stream while redacting credentials before writing."""
+
+    for _raw_line, safe_line in _filtered_lines(source):
         if safe_line:
-            destination.write(safe_line.encode("utf-8", errors="surrogateescape"))
+            destination.write(safe_line)
             destination.flush()
 
 
@@ -185,16 +210,10 @@ def sanitize_existing_log(path: str | os.PathLike[str]) -> bool:
                     original_info.st_ino,
                 ):
                     raise T3ServiceError("The T3 service log changed during sanitization")
-                for raw_line in source:
-                    original_line = raw_line.decode(
-                        "utf-8",
-                        errors="surrogateescape",
-                    )
-                    safe_line = redact_line(original_line)
-                    encoded = safe_line.encode("utf-8", errors="surrogateescape")
-                    if encoded != raw_line:
+                for raw_line, safe_line in _filtered_lines(source):
+                    if safe_line != raw_line:
                         changed = True
-                    destination.write(encoded)
+                    destination.write(safe_line)
             if not changed:
                 return False
             destination.flush()
@@ -326,14 +345,10 @@ def _run_filtered_command(
         if source is None:
             return
         try:
-            for raw_line in source:
-                decoded = raw_line.decode("utf-8", errors="surrogateescape")
-                safe_line = redact_line(decoded)
+            for _raw_line, safe_line in _filtered_lines(source):
                 if safe_line:
                     with output_lock:
-                        destination.write(
-                            safe_line.encode("utf-8", errors="surrogateescape")
-                        )
+                        destination.write(safe_line)
                         destination.flush()
         except OSError as exc:
             stream_errors.append(exc)

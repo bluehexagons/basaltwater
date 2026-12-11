@@ -17,9 +17,11 @@ Key Features:
 from __future__ import annotations
 
 import os
+from copy import copy
 from logging import (
     Formatter,
     INFO,
+    LogRecord,
     Logger,
     NullHandler,
     StreamHandler,
@@ -31,6 +33,7 @@ from pathlib import Path
 from typing import Optional
 import sys
 import subprocess
+from lib.diagnostic_redaction import redact_diagnostic_text
 from lib.types import BYTES_PER_MB
 
 # Default log configuration
@@ -50,6 +53,19 @@ STANDARD_LOG_FORMAT = "%(asctime)s - %(levelname)-8s - %(name)s - %(message)s"
 STANDARD_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
+def _redact_record(record: LogRecord) -> bool:
+    record.msg = redact_diagnostic_text(record.getMessage())
+    record.args = ()
+    return True
+
+
+class _DiagnosticFormatter(Formatter):
+    def format(self, record: LogRecord) -> str:
+        record = copy(record)
+        _redact_record(record)
+        return redact_diagnostic_text(super().format(record))
+
+
 def _test_mode_enabled() -> bool:
     """Return whether console logging should be suppressed for test runs."""
 
@@ -65,7 +81,7 @@ def _report_logging_error(message: str) -> None:
     """Report logger setup errors without polluting test output."""
 
     if not _test_mode_enabled():
-        print(message, file=sys.stderr)
+        print(redact_diagnostic_text(message), file=sys.stderr)
 
 
 def _suppress_test_console_handlers(logger: Logger) -> None:
@@ -94,7 +110,7 @@ def _ensure_fallback_handler(logger: Logger, level: int = INFO) -> None:
 
     handler = NullHandler() if _test_mode_enabled() else StreamHandler(sys.stderr)
     handler.setLevel(level)
-    handler.setFormatter(Formatter(STANDARD_LOG_FORMAT, STANDARD_DATE_FORMAT))
+    handler.setFormatter(get_standard_formatter())
     logger.addHandler(handler)
 
 
@@ -131,7 +147,7 @@ def get_standard_formatter() -> Formatter:
     Returns:
         Configured Formatter instance
     """
-    return Formatter(STANDARD_LOG_FORMAT, STANDARD_DATE_FORMAT)
+    return _DiagnosticFormatter(STANDARD_LOG_FORMAT, STANDARD_DATE_FORMAT)
 
 
 def get_rotating_logger(
@@ -154,6 +170,8 @@ def get_rotating_logger(
         Configured Logger instance with rotating file handler
     """
     logger = getLogger(name)
+    # Standard handlers can report the original record if a write fails.
+    logger.addFilter(_redact_record)
     _suppress_test_console_handlers(logger)
     if not logger.handlers:
         logger.setLevel(level)
@@ -255,7 +273,7 @@ def get_service_logger(
             console_handler = StreamHandler(sys.stdout)
             console_handler.setLevel(level)
             # Use simpler format for console: just the message with level prefix
-            console_formatter = Formatter('%(message)s')
+            console_formatter = _DiagnosticFormatter('%(message)s')
             console_handler.setFormatter(console_formatter)
             logger.addHandler(console_handler)
     
@@ -263,7 +281,7 @@ def get_service_logger(
         try:
             syslog_handler = SysLogHandler(address='/dev/log')
             syslog_handler.setLevel(level)
-            syslog_handler.setFormatter(Formatter(f'{service_name}: %(message)s'))
+            syslog_handler.setFormatter(_DiagnosticFormatter(f'{service_name}: %(message)s'))
             logger.addHandler(syslog_handler)
         except (OSError, IOError):
             # Syslog not available, continue without it
@@ -281,21 +299,21 @@ def log_message(logger: Logger, message: str, level: int = INFO) -> None:
         level: Log level (INFO, WARNING, ERROR, etc.)
     """
     try:
-        logger.log(level, message)
+        logger.log(level, redact_diagnostic_text(message))
     except (OSError, IOError) as e:
         log_target = "unknown log"
         for handler in logger.handlers:
             if isinstance(handler, RotatingFileHandler):
                 log_target = handler.baseFilename
                 break
-        print(f"Error writing to log {log_target}: {e}", file=sys.stderr)
+        print(redact_diagnostic_text(f"Error writing to log {log_target}: {e}"), file=sys.stderr)
 
 
 def log_event(logger: Logger, message: str, level: int = INFO, **context: object) -> None:
     """Log a message with stable key=value context for service diagnostics."""
 
     context_parts = [
-        f"{key}={value!r}"
+        f"{key}={redact_diagnostic_text(value) if isinstance(value, str) else value!r}"
         for key, value in sorted(context.items())
         if value is not None
     ]
@@ -335,13 +353,13 @@ def log_subprocess_result(
 ) -> bool:
     """Log concise command result details and return success state."""
     if result.returncode == 0:
-        logger.log(success_level, f"✓ {action}")
+        log_message(logger, f"✓ {action}", level=success_level)
         return True
 
     stderr_raw = result.stderr or ""
     if isinstance(stderr_raw, bytes):
         stderr_raw = stderr_raw.decode(errors="replace")
-    stderr = stderr_raw.strip().splitlines()
+    stderr = redact_diagnostic_text(stderr_raw).strip().splitlines()
     if stderr:
         detail_lines = stderr[:3]
         details = " | ".join(detail_lines)
@@ -349,5 +367,5 @@ def log_subprocess_result(
             details += " | ..."
     else:
         details = f"exit code {result.returncode}"
-    logger.log(failure_level, f"⚠ {action} failed: {details}")
+    log_message(logger, f"⚠ {action} failed: {details}", level=failure_level)
     return False

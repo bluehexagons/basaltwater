@@ -312,8 +312,8 @@ def set_agent_credential(
         payload,
     )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "remote credential update failed").strip()
-        print(f"Error: remote credential update failed: {detail[:500]}")
+        print(f"Error: remote credential update failed (exit code {result.returncode}). "
+              "Check SSH access and target credential file permissions.")
         return 1
     print(f"Updated {tool} credentials on {username}@{host} atomically")
     return 0
@@ -334,12 +334,12 @@ def get_agent_auth_status(
             raise ValueError(f"Unsupported agent auth tool: {tool}")
         result = _run_remote_script(host, username, ssh_key, _remote_status_script(tool, git_host))
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "remote auth status failed").strip()
-            raise RuntimeError(f"{tool}: {detail[:500]}")
+            raise RuntimeError(f"{tool}: remote auth status failed (exit code {result.returncode}). "
+                               "Check SSH access and target credential file permissions.")
         try:
             value = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(f"{tool}: invalid remote auth status") from exc
+        except json.JSONDecodeError:
+            raise RuntimeError(f"{tool}: invalid remote auth status") from None
         if not isinstance(value, dict):
             raise RuntimeError(f"{tool}: invalid remote auth status")
         results.append(value)

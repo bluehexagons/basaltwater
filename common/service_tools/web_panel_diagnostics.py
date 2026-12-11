@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 
 from common.service_tools.web_panel_templates import NavigationItem, panel_navigation, render_document, render_heading
 from common.service_tools.web_panel_agent_tools import tool_link
+from lib.diagnostic_redaction import redact_diagnostic_text as _redact_log_message
 
 SYSTEM_UNITS = {
     "nginx.service": "Web gateway",
@@ -80,33 +81,6 @@ PROPERTIES = {
 _MAX_BYTES = 64 * 1024
 _TIMEOUT = 5
 _COLLECTORS = threading.BoundedSemaphore(2)
-_PRIVATE_KEY_PATTERN = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
-    re.DOTALL,
-)
-_CREDENTIAL_VALUE_PATTERN = re.compile(
-    r'''(?ix)(?P<field>(?P<quote>["']?)\b(?:authorization|cookie|set-cookie|password|passwd|secret|api[_-]?key|'''
-    r'''access[_-]?token|refresh[_-]?token|client[_-]?secret)(?P=quote))\s*(?P<separator>[:=])\s*'''
-    r'''(?:bearer\s+|basic\s+)?(?P<value>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;]+)'''
-)
-_SENSITIVE_HEADER_PATTERN = re.compile(
-    r"(?im)^\s*(authorization|cookie|set-cookie)\s*:\s*[^\r\n]*"
-)
-_CREDENTIAL_URL_PATTERN = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s<>()]+", re.IGNORECASE)
-_KNOWN_SECRET_PARAMETERS = {
-    "access_token",
-    "api_key",
-    "apikey",
-    "authorization",
-    "credential",
-    "client_secret",
-    "key",
-    "password",
-    "secret",
-    "sig",
-    "signature",
-    "token",
-}
 
 
 @dataclass(frozen=True)
@@ -222,50 +196,6 @@ def _journal_command(query: DiagnosticQuery) -> list[str]:
     if query.search:
         command += ["--grep=" + re.escape(query.search), "--case-sensitive=no"]
     return command
-
-
-def _redact_log_message(message: str) -> str:
-    """Hide common credential encodings while retaining operational context."""
-
-    message = _PRIVATE_KEY_PATTERN.sub("[private key redacted]", message)
-    message = _SENSITIVE_HEADER_PATTERN.sub(
-        lambda match: f"{match[1]}: [redacted]", message
-    )
-    def redact_value(match: re.Match[str]) -> str:
-        value = "[redacted]"
-        if match["value"].startswith(('"', "'")):
-            quote = match["value"][0]
-            value = quote + value + quote
-        return f"{match['field']}{match['separator']}{value}"
-
-    message = _CREDENTIAL_VALUE_PATTERN.sub(redact_value, message)
-
-    def redact_url(match: re.Match[str]) -> str:
-        try:
-            parsed = urllib.parse.urlsplit(match[0])
-            if not parsed.hostname:
-                return "[invalid URL redacted]"
-            query = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
-            safe_query = urllib.parse.urlencode(
-                [
-                    (name, "[redacted]" if name.lower() in _KNOWN_SECRET_PARAMETERS else value)
-                    for name, value in query
-                ],
-                doseq=True,
-                safe="[]",
-            )
-            host = parsed.hostname
-            if ":" in host:
-                host = f"[{host}]"
-            if parsed.port is not None:
-                host += f":{parsed.port}"
-            return urllib.parse.urlunsplit(
-                (parsed.scheme, host, parsed.path, safe_query, "[redacted]" if parsed.fragment else "")
-            )
-        except ValueError:
-            return "[invalid URL redacted]"
-
-    return _CREDENTIAL_URL_PATTERN.sub(redact_url, message)
 
 
 def collect_diagnostics(query: DiagnosticQuery) -> dict[str, object]:

@@ -14,6 +14,7 @@ import subprocess
 import sys
 from typing import Callable, IO, Optional, Sequence
 
+from lib.diagnostic_redaction import redact_diagnostic_text
 from lib.validation import validate_package_name
 
 
@@ -34,83 +35,9 @@ DEFAULT_COMMAND_TIMEOUT_SECONDS = 60 * 60
 _TIMEOUT_TERMINATION_GRACE_SECONDS = 5.0
 
 
-_SECRET_ASSIGNMENT_PREFIX_RE = re.compile(
-    r"(?i)(?P<key>\b[A-Za-z_][A-Za-z0-9_-]*)(?P<separator>\s*=\s*)"
-)
-_SECRET_OPTION_PREFIX_RE = re.compile(
-    r"(?i)(?<![A-Za-z0-9_-])(--?(?:password|passwd|secret|token|api[-_]?key|private[-_]?key|"
-    r"credentials?)(?:=|\s+))"
-)
-_SECRET_KEY_MARKERS = (
-    "password",
-    "passwd",
-    "secret",
-    "token",
-    "api_key",
-    "api-key",
-    "private_key",
-    "private-key",
-    "credential",
-)
-
-
-def _shell_word_end(value: str, start: int) -> int:
-    """Return the end of one shell-style word without evaluating it."""
-
-    index = start
-    quote: Optional[str] = None
-    while index < len(value):
-        character = value[index]
-        if quote is not None:
-            if character == quote:
-                quote = None
-            elif character == "\\" and quote == '"' and index + 1 < len(value):
-                index += 1
-        elif character in {"'", '"'}:
-            quote = character
-        elif character == "\\" and index + 1 < len(value):
-            index += 1
-        elif character.isspace() or character in ";&|":
-            break
-        index += 1
-    return index
-
-
-def _secret_value_spans(value: str) -> list[tuple[int, int]]:
-    """Locate shell-style values belonging to recognized secret keys/options."""
-
-    starts: list[int] = []
-    for match in _SECRET_ASSIGNMENT_PREFIX_RE.finditer(value):
-        key = match.group("key").lower()
-        if any(marker in key for marker in _SECRET_KEY_MARKERS):
-            starts.append(match.end())
-    starts.extend(match.end() for match in _SECRET_OPTION_PREFIX_RE.finditer(value))
-
-    spans: list[tuple[int, int]] = []
-    for start in sorted(set(starts)):
-        end = _shell_word_end(value, start)
-        if end > start:
-            spans.append((start, end))
-    return spans
-
-
 def _redact_command(value: str) -> str:
     """Redact complete shell-style secret values without evaluating the text."""
-
-    spans = _secret_value_spans(value)
-    if not spans:
-        return value
-
-    parts: list[str] = []
-    previous_end = 0
-    for start, end in spans:
-        if start < previous_end:
-            continue
-        parts.append(value[previous_end:start])
-        parts.append("<redacted>")
-        previous_end = end
-    parts.append(value[previous_end:])
-    return "".join(parts)
+    return redact_diagnostic_text(value, shell_command=True)
 
 
 Command = str | Sequence[str]
@@ -336,7 +263,7 @@ def run(
             log_cmd,
             validated_timeout,
             diagnostic if isinstance(diagnostic, str) else None,
-        ) from exc
+        ) from None
     except KeyboardInterrupt:
         # Isolated groups do not receive the caller's terminal SIGINT.
         # Do not leave setup or deployment children running after cancellation.
@@ -354,16 +281,19 @@ def run(
         stderr=stderr,
     )
     if check and result.returncode != 0:
-        if getattr(result, 'stderr', None):
-            warning = _redact_command(result.stderr) if isinstance(result.stderr, str) else result.stderr
-            print(f"    Warning: {warning[:200]}", file=diagnostic_output)
-            diagnostic_output.flush()
-        raise CommandExecutionError(
+        diagnostic = result.stderr
+        if isinstance(diagnostic, bytes):
+            diagnostic = diagnostic.decode("utf-8", errors="replace")
+        error = CommandExecutionError(
             log_cmd,
             result.returncode,
-            result.stderr if isinstance(result.stderr, str) else None,
+            diagnostic,
             result=result,
         )
+        if error.stderr:
+            print(f"    Warning: {error.stderr[:200]}", file=diagnostic_output)
+            diagnostic_output.flush()
+        raise error
     return result
 
 
