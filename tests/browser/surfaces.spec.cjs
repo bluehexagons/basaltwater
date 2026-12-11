@@ -478,6 +478,8 @@ test('panel development forms, scenarios, reload, reset and cleanup', async ({ p
     await page.setViewportSize({ width: 390, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.setViewportSize({ width: 1440, height: 900 });
+    const identity = page.getByText('Git commit identity', { exact: true });
+    if (await page.getByLabel('Author name', { exact: true }).isHidden()) await identity.click();
     await page.getByLabel('Author name', { exact: true }).fill('Browser Developer');
     await page.getByLabel('Author email', { exact: true }).fill('browser@example.test');
     await page.getByRole('button', { name: 'Save commit identity' }).click();
