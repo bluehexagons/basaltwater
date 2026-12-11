@@ -54,6 +54,27 @@ def _prompt_device_pairing_credentials(args: Any) -> None:
     args.device_pairing_auth_password = password
 
 
+def prompt_for_webhook_targets(specs: list[list[str]] | None) -> None:
+    """Resolve explicit webhook prompts only on the operator's terminal."""
+    from lib.notifications import validate_notification_args
+
+    if not specs:
+        return
+    for index, spec in enumerate(specs):
+        if spec != ["webhook", "-"]:
+            continue
+        if not sys.stdin.isatty():
+            raise ValueError("Run --notify webhook - from a terminal to enter the link securely")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            try:
+                target = getpass.getpass("Webhook URL (hidden): ").strip()
+            except (getpass.GetPassWarning, EOFError, KeyboardInterrupt, OSError):
+                raise ValueError("Could not read a hidden webhook URL") from None
+        validate_notification_args([["webhook", target]])
+        specs[index] = ["webhook", target]
+
+
 def prompt_for_web_panel_password(args: Any, *, saved_port: int | None = None) -> None:
     password_option = getattr(args, "web_panel_auth_password", None)
     if password_option is not True and not isinstance(password_option, str):

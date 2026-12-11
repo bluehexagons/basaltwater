@@ -39,12 +39,13 @@ For a private CA, install its verified certificate on the sender or add
 `--notification-ca-file /etc/basaltwater/receiver-ca.pem` with the path to
 the sender's [trusted CA bundle](notifications.md). A full link containing
 `.ca-sha256=` enrolls the local CA automatically. Confirm the file hash
-through SSH or the console before using the link.
+through SSH or the console before using the link. Paste the full link at
+the hidden terminal prompt.
 
 ```bash
 basaltw setup agent_vm sender.example agent --codex \
   --notification-strict-https \
-  --notify webhook 'https://PANEL_HOST/api/v1/notifications#TOKEN'
+  --notify webhook -
 ```
 
 To disable receiving, patch with

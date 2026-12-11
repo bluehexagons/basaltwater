@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import replace
+import json
 import os
 from pathlib import Path
 import pwd
@@ -12,15 +13,20 @@ import shlex
 import stat
 import sys
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from lib.arg_parser import add_setup_arguments
-from lib.atomic_io import read_json_file, write_json_atomic
+from lib.atomic_io import parse_json, read_json_file, write_json_atomic
 from lib.cachyos import _OPTIONS, cachyos_config_from_args, is_cachyos, preflight_cachyos, validate_cachyos_config
 from lib.channel_manager import ChannelError, get_channel_info, managed_repository_path, upgrade_channel
 from lib.command_display import redacted_setup_parts
 from lib.config import AGENT_TOOLS, SetupConfig
+from lib.interactive_setup import prompt_for_webhook_targets
 from lib.remote_utils import is_dry_run
-from lib.validation import validate_filesystem_path
+from lib.validation import validate_filesystem_path, validate_positive_integer
+
+
+_MAX_REPLAY_BYTES = 65536
 
 
 class _SavedSetupParser(argparse.ArgumentParser):
@@ -56,6 +62,7 @@ def add_refresh_arguments(parser: argparse.ArgumentParser, setup_parser: argpars
 def _replay_arguments(config: SetupConfig, *, include_one_shot: bool = False) -> list[str]:
     selected = config.selected_agent_tools()
     replay = replace(config, agent_tools=selected,
+                     notification_ca_file=config.notification_ca_file or None,
                      ssh_password_window=config.ssh_password_window if include_one_shot else None,
                      agent_tools_removed=[tool for tool in AGENT_TOOLS if tool not in selected])
     arguments = shlex.split(" ".join(replay.to_setup_command()))[1:]
@@ -65,6 +72,37 @@ def _replay_arguments(config: SetupConfig, *, include_one_shot: bool = False) ->
         if (option, tool) not in existing_options:
             arguments.extend([option, tool])
     return arguments
+
+
+def _merge_webhooks(saved: list[list[str]], additions: list[list[str]]) -> list[list[str]]:
+    """Keep unrelated destinations, replacing credentials for a pinned panel."""
+    from common.web_panel_events import WEB_PANEL_NOTIFICATION_ENDPOINT
+    from lib.notification_trust import CA_SUFFIX
+    from lib.notifications import validate_notification_args
+
+    validate_notification_args(additions)
+
+    def panel(spec: list[str]) -> tuple[str, int] | None:
+        if spec[0] != "webhook":
+            return None
+        url = urlsplit(spec[1].strip())
+        if (url.scheme == "https" and url.hostname and url.path == WEB_PANEL_NOTIFICATION_ENDPOINT
+                and not url.query and url.fragment):
+            return url.hostname, url.port or 443
+        return None
+
+    result = list(saved)
+    for spec in additions:
+        origin = panel(spec)
+        if origin:
+            prior = [item for item in result if panel(item) == origin]
+            if CA_SUFFIX in spec[1].partition("#")[2]:
+                result = [item for item in result if item not in prior]
+            elif any(CA_SUFFIX in item[1].partition("#")[2] for item in prior):
+                raise ValueError("Use the full link with the panel CA hash, or run setup to remove the pin")
+        if spec not in result:
+            result.append(spec)
+    return result
 
 
 def _merge_overrides(arguments: list[str], overrides: dict[str, list[str]]) -> tuple[list[str], SetupConfig]:
@@ -82,7 +120,10 @@ def _merge_overrides(arguments: list[str], overrides: dict[str, list[str]]) -> t
         if name not in _OPTIONS - {"dry_run", "host", "username", "system_type"}:
             raise ValueError(f"Unsupported refresh override: {name}")
         value = getattr(additions, name)
-        if isinstance(value, list):
+        if name == "notify_specs":
+            prompt_for_webhook_targets(value)
+            value = _merge_webhooks(saved.notify_specs or [], value)
+        elif isinstance(value, list):
             combined = [*(getattr(saved, name) or []), *value]
             value = []
             for item in combined:
@@ -216,7 +257,7 @@ def load_saved_setup() -> tuple[list[str], SetupConfig]:
         raise ValueError("No successful CachyOS setup has been saved. Run your usual "
                          "`basaltw setup agent_cachyos localhost ...` command once first; "
                          "older runs cannot be reconstructed automatically.")
-    record = read_json_file(str(path), max_bytes=65536)
+    record = read_json_file(str(path), max_bytes=_MAX_REPLAY_BYTES)
     if (not isinstance(record, dict) or set(record) != {"schema_version", "arguments"}
             or type(record["schema_version"]) is not int or record["schema_version"] != 1):
         raise ValueError("Unsupported saved CachyOS setup format; rerun setup with your desired flags")
@@ -247,6 +288,37 @@ def inspect_successful_setup_source() -> dict[str, str | None] | None:
         return {"commit": commit, "completed_at": completed}
     except (OSError, ValueError, KeyError, UnicodeError):
         return None
+
+
+def _exec_private_setup(entry: str, arguments: list[str]) -> None:
+    """Keep webhook URLs out of the new process's command line and environment."""
+    payload = json.dumps(arguments).encode("utf-8")
+    if len(payload) > _MAX_REPLAY_BYTES:
+        raise ValueError("CachyOS refresh arguments exceed the saved setup limit")
+    with os.fdopen(os.memfd_create("basaltwater-refresh"), "w+b") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(payload)
+        stream.seek(0)
+        os.set_inheritable(stream.fileno(), True)
+        os.execv(sys.executable, [sys.executable, entry, "--cachyos-refresh-fd", str(stream.fileno())])
+
+
+def read_refresh_arguments(value: str) -> list[str]:
+    """Consume the anonymous handoff before running any setup steps."""
+    descriptor = validate_positive_integer(value, "refresh descriptor")
+    if descriptor < 3:
+        raise ValueError("Invalid refresh descriptor")
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(descriptor)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_size > _MAX_REPLAY_BYTES):
+            raise ValueError("Unsafe refresh descriptor")
+        payload = stream.read(_MAX_REPLAY_BYTES + 1)
+    if len(payload) != info.st_size:
+        raise ValueError("Incomplete refresh handoff")
+    arguments = parse_json(payload)
+    _parse_execution_arguments(arguments)
+    return arguments
 
 
 def run_refresh_command(args: argparse.Namespace) -> int:
@@ -286,7 +358,10 @@ def run_refresh_command(args: argparse.Namespace) -> int:
             try:
                 os.set_inheritable(descriptor, True)
                 os.environ[COMPLETION_LOCK_FD_ENV] = str(descriptor)
-                os.execv(sys.executable, [sys.executable, entry, *arguments])
+                if config.notify_specs:
+                    _exec_private_setup(entry, arguments)
+                else:
+                    os.execv(sys.executable, [sys.executable, entry, *arguments])
             finally:
                 # Successful exec never returns. Restore on dispatch failure
                 # (and in mocked tests), then let the context release the lock.

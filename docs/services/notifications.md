@@ -107,14 +107,18 @@ sudo cat /etc/basaltwater/web-panel/notification-ingest.token
 
 ### 2. Configure each sender
 
-Paste the complete link, including its CA hash when present. The example
-below uses a certificate already trusted by the sender.
+Use `--notify webhook -` to paste the complete link, including its CA hash
+when present, at a hidden terminal prompt. This keeps the URL out of shell
+history and process arguments. The prompt requires a terminal and also
+runs when explicitly requested during a dry run. Repeat the option for each
+link. A Debian patch that specifies any target replaces the saved list, so
+include every webhook and mailbox you want to keep. Literal URLs remain
+supported for scripted setups.
 
 ```bash
 basaltw patch sender.example agent \
   --notification-strict-https \
-  --notify webhook \
-  'https://panel.example/api/v1/notifications#TOKEN_FROM_PANEL_HOST'
+  --notify webhook -
 ```
 
 For a private panel CA, the link has the form

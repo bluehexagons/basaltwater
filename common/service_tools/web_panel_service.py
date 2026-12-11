@@ -1674,7 +1674,7 @@ def _render_notification_section(
         link_help = f'''<details class="notification-link"><summary>Reveal full sender link</summary>
 <p>This link includes the bearer token. Reveal it only on this administrator panel and treat it as a credential.</p>
 {enrollment}<pre><code>{html.escape(full_link)}</code></pre>
-<p>Paste this complete URL as the target for <code>--notify webhook</code> on a managed sender that can reach this panel.</p></details>'''
+<p>Paste this complete URL at the hidden <code>--notify webhook -</code> prompt. Keep it out of shell history.</p></details>'''
     return f'''<section aria-labelledby="notifications-heading"><div class="section-heading"><div>
 {render_heading("Notifications", "notifications", heading_id="notifications-heading")}</div>
 <span class="count">{len(alerts)} unresolved · {count} received</span></div>
@@ -1683,11 +1683,10 @@ def _render_notification_section(
 <p class="endpoint">Ingest endpoint: <code>{WEB_PANEL_NOTIFICATION_ENDPOINT}</code>. Sender names are self-reported; use the receipt address when investigating.</p>
 {link_help}
 <details class="notification-help"><summary>Configure a Basaltwater sender</summary>
-<p>From any managed system that can reach this panel over the local network or another available network, add the panel URL as a webhook target. During an initial sender setup, replace the placeholders with its profile, host, account, and a reachable panel host:</p>
-<p>Read the token on this panel host with <code>sudo cat /etc/basaltwater/web-panel/notification-ingest.token</code>.</p>
+<p>Choose a sender that can reach this panel on the local network or over HTTPS elsewhere. Adjust the profile, host and account for the sender, then paste the full sender link at the hidden prompt.</p>
 <pre><code>basaltw setup server_lite SENDER_HOST SENDER_USER \\
-  --notify webhook 'https://PANEL_HOST{WEB_PANEL_NOTIFICATION_ENDPOINT}#TOKEN_FROM_PANEL_HOST'</code></pre>
-<p>For an existing sender, use <code>basaltw patch SENDER_HOST SENDER_USER</code> with the same <code>--notify webhook</code> flag.</p>
+  --notify webhook -</code></pre>
+<p>For an existing Debian sender, use <code>basaltw patch SENDER_HOST SENDER_USER --notify webhook -</code>. Include every other notification target you want to keep. On CachyOS use <code>basaltw refresh --notify webhook -</code>.</p>
 <p>Only the token becomes a bearer header. The fragment stays out of the request path. Keep the full URL private. A token-only link requires a trusted receiver certificate.</p></details>
 {content}</section>'''
 

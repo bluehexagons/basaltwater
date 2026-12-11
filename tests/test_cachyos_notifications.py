@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, nullcontext
+import getpass
 import io
 import json
+import os
 from pathlib import Path
 import shlex
 import ssl
 import stat
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -335,10 +338,78 @@ class CachyOSNotificationTests(unittest.TestCase):
         self.assertEqual(restored.notification_level, "warning")
         self.assertTrue(restored.notification_strict_https)
 
+    def test_refresh_rotates_pinned_panel_without_retaining_stale_links(self):
+        other = "https://other.example/api/v1/notifications#" + TOKEN
+        config = self.webhook_config("--notify", "webhook", other, "--notification-ca-file", "/fixture/ca.pem")
+        for digit in ("b", "c"):
+            link = TARGET.replace(TOKEN, digit * 43).replace("panel.example", "PANEL.example:443")
+            link += ".ca-sha256=" + digit * 64
+            args = self.parser.parse_args(["refresh", "--notify", "webhook", "-", "--notification-ca-file", ""])
+            with patch("sys.stdin.isatty", return_value=True), patch("getpass.getpass", return_value=link):
+                _, config = refresh._merge_overrides(refresh._replay_arguments(config), args.setup_overrides)
+            self.assertEqual(config.notify_specs, [["webhook", other], ["webhook", link]])
+            self.assertIsNone(config.notification_ca_file)
+        args = self.parser.parse_args(["refresh", "--notify", "webhook", TARGET])
+        with self.assertRaisesRegex(ValueError, "panel CA hash"):
+            refresh._merge_overrides(refresh._replay_arguments(config), args.setup_overrides)
+        self.request.assert_not_called()
+
+    def test_prompt_resolves_setup_and_patch_before_dispatch_without_printing_links(self):
+        for command, arguments in (("setup", ["server_lite", "vm.example", "human"]),
+                                   ("patch", ["vm.example", "human"])):
+            args = self.parser.parse_args([command, *arguments, "--notify", "webhook", "-",
+                                           "--notify", "mailbox", "ops@example.com"])
+            with patch("sys.stdin.isatty", return_value=True), patch("getpass.getpass", return_value=TARGET), \
+                    patch.object(basaltwater, f"run_{command}_command", return_value=0) as dispatch, \
+                    patch("sys.stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(basaltwater._dispatch_command(args, self.parser), 0)
+            self.assertEqual(dispatch.call_args.args[0].notify_specs,
+                             [["webhook", TARGET], ["mailbox", "ops@example.com"]])
+            self.assertNotIn(TOKEN, output.getvalue())
+
+    def test_prompt_refuses_echo_fallback_and_invalid_links_before_setup(self):
+        for terminal, result in ((False, TARGET), (True, getpass.GetPassWarning()),
+                                 (True, "invalid-" + TOKEN), (True, EOFError())):
+            args = self.parser.parse_args(["setup", "agent_cachyos", "localhost", "human", "--notify", "webhook", "-"])
+            with patch("sys.stdin.isatty", return_value=terminal), patch("getpass.getpass", side_effect=[result]) as prompt, \
+                    patch.object(basaltwater, "run_setup_command") as setup, patch("sys.stderr", new_callable=io.StringIO) as errors:
+                self.assertEqual(basaltwater._dispatch_command(args, self.parser), 1)
+                setup.assert_not_called()
+                self.assertEqual(prompt.called, terminal)
+                self.assertNotIn(TOKEN, errors.getvalue())
+
+    def test_private_handoff_rejects_foreign_command_and_closes_descriptor(self):
+        with tempfile.TemporaryFile() as stream:
+            stream.write(json.dumps(["setup", "server_lite", "localhost", TOKEN]).encode())
+            stream.seek(0)
+            fd = os.dup(stream.fileno())
+            with patch.object(sys, "argv", ["basaltwater.py", "--cachyos-refresh-fd", str(fd)]), \
+                    patch("sys.stderr", new_callable=io.StringIO) as error:
+                self.assertEqual(basaltwater.main(), 1)
+            self.assertNotIn(TOKEN, error.getvalue())
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
     def test_refresh_merges_targets_and_keeps_secrets_only_in_record_and_execution(self):
         refresh.save_successful_setup(self.webhook_config("--node", "--notification-strict-https"))
         before = self.record.read_bytes()
         other = "https://other.example/private_path?secret=private_query"
+        received = []
+
+        def restart(_executable, argv):
+            self.assertEqual(argv[2], "--cachyos-refresh-fd")
+            self.assertNotIn(TOKEN, str(argv))
+            self.assertNotIn("private_query", str(argv))
+            fd = int(argv[3])
+            self.assertTrue(os.get_inheritable(fd))
+            self.assertEqual(stat.S_IMODE(os.fstat(fd).st_mode), 0o600)
+            with patch.object(sys, "argv", [argv[1], argv[2], str(os.dup(fd))]), \
+                    patch.object(basaltwater, "run_setup_command", return_value=0) as setup, \
+                    patch.object(basaltwater, "track_command", side_effect=lambda args, action: action()):
+                self.assertEqual(basaltwater.main(), 0)
+                received.append(cachyos_config_from_args(setup.call_args.args[0]))
+
+        self.execute.side_effect = restart
         for dry_run in (True, False):
             args = self.parser.parse_args(["refresh", "--notify", "webhook", TARGET,
                 "--notify", "webhook", other, "--notification-level", "error",
@@ -354,7 +425,7 @@ class CachyOSNotificationTests(unittest.TestCase):
                 self.execute.assert_not_called()
                 self.upgrade.assert_not_called()
             else:
-                merged = refresh._parse_saved_arguments(self.execute.call_args.args[1][2:])
+                merged, = received
                 self.assertEqual(merged.notify_specs, [["webhook", TARGET], ["webhook", other]])
                 self.assertEqual(merged.notification_level, "error")
                 self.assertFalse(merged.notification_strict_https)

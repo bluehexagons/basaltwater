@@ -1745,7 +1745,7 @@ def add_setup_arguments(
     
     parser.add_argument("--notify", dest="notify_specs",
                        action="append", nargs=2, metavar=("TYPE", "TARGET"),
-                       help="Configure notification target: TYPE (webhook|mailbox), TARGET (URL for webhook or email for mailbox). Sends alerts for important events (errors, warnings, successes). Can be used multiple times for multiple targets.")
+                       help="Repeat for each webhook URL or mailbox address. Use --notify webhook - to enter a URL at a hidden terminal prompt.")
     parser.add_argument(
         "--notification-level",
         choices=NOTIFICATION_LEVELS,

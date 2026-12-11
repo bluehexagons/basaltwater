@@ -78,7 +78,17 @@ the displayed command. The actual refresh retains the full URL for delivery
 and saves it privately only after setup succeeds. A failed run can notify the
 targets provided for that attempt, while retaining the previous saved selection.
 
-Repeatable `--notify` adds targets without exact duplicates. Omitted options
+For a private sender link, run `basaltw refresh --notify webhook -` and paste
+the link at the hidden terminal prompt. During upgrade, refresh passes the
+selection to the new process through a private memory file descriptor.
+Entering a literal URL on the command line can expose it in process listings
+and shell history.
+
+Repeatable `--notify` adds targets without exact duplicates. A new link
+with a verified CA hash replaces prior bearer links for the same HTTPS panel
+host, port and `/api/v1/notifications` path. Refresh rejects a token-only
+replacement of a pinned link. Run a full setup to remove a pin intentionally.
+Omitted options
 preserve saved targets, level, and HTTPS policy. Use
 `basaltw refresh --notification-level off` to pause delivery; restore `normal`
 to receive completion/failure results again. `warning` or `error` keeps only
@@ -99,8 +109,9 @@ target count, timestamp, a digest of the target selection and policy, and fixed
 failure categories when delivery fails. It contains no endpoint URLs, tokens,
 or exception text. Run `basaltw local cachyos-doctor` to inspect it without contacting
 receivers. Delivered means every configured target accepted the setup event;
-failed can include partial delivery, and suppressed means the level required
-no delivery. The doctor defers records from different selections or older
+failed can include partial delivery or failed CA enrollment. Successful
+setup at `warning` or `error` still enrolls a pinned CA without posting an
+event. The doctor defers records from different selections or older
 completed setups. Setups made before this record was introduced have no
 historical delivery evidence. The setup report marks its own notification
 pending because delivery happens after the report is saved.

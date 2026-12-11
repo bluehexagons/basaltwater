@@ -125,6 +125,7 @@ from lib.storage_routines import validate_configured_storage_specs
 from lib.interactive_setup import (
     prompt_for_missing_passwords,
     prompt_for_web_panel_password,
+    prompt_for_webhook_targets,
     run_interactive_setup,
 )
 from lib.system_utils import get_current_username
@@ -2634,14 +2635,23 @@ def _parser_command(argv: list[str]) -> str | None:
 
 def main() -> int:
     """Main entry point for basaltw."""
+    argv = sys.argv[1:]
+    if len(argv) == 2 and argv[0] == "--cachyos-refresh-fd":
+        from lib.cachyos_refresh import read_refresh_arguments
+
+        try:
+            argv = read_refresh_arguments(argv[1])
+        except (OSError, ValueError, OverflowError):
+            print("Error: Invalid private CachyOS refresh handoff", file=sys.stderr)
+            return 1
     parser, _setup_parser, _patch_parser = create_basaltwater_parser(
-        _command=_parser_command(sys.argv[1:]),
+        _command=_parser_command(argv),
     )
 
     if argcomplete:
         argcomplete.autocomplete(parser)
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.command == "migrate":
         from lib.rename_migration import migrate
 
@@ -2666,6 +2676,12 @@ def main() -> int:
 
 def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """Execute a parsed command inside the optional batch boundary."""
+    if args.command in {"setup", "patch"}:
+        try:
+            prompt_for_webhook_targets(getattr(args, "notify_specs", None))
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
     
     if args.command in {"setup", "patch", "shares"} and _is_local_host(args.host):
         from lib.cachyos import is_cachyos
