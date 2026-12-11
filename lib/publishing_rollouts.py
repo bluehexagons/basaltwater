@@ -7,9 +7,10 @@ import json
 import re
 
 from lib.publishing import Publishing, project_revision, provider, steam_depots, target, upload_identity
-from lib.publishing_itch import queue_check, rollout_channel_status, status_build_id
-from lib.publishing_preparation import _queue_preparation, queue_rollout_preparation
-from lib.publishing_store import digest, identifier, now, safe_text
+from lib.publishing_archive import retained_archives
+from lib.publishing_itch import allow_retry_from_panel, queue_check, rollout_channel_status, status_build_id
+from lib.publishing_preparation import _queue_preparation, queue_archive_restore, queue_rollout_preparation
+from lib.publishing_store import PublishingBusy, digest, identifier, now, safe_text
 from lib.release_management import validate_release_tag
 from lib.validation import validate_github_runner_repository
 
@@ -392,6 +393,14 @@ def _details(manager, db, rollout_id: str) -> dict:
         artifact = item["artifact"]
         run = item["run"]
         project = item["project"]
+        if retained_archives(artifact):
+            restore = db.execute("""
+                SELECT json_extract(document,'$.state'), json_extract(document,'$.message')
+                FROM records WHERE kind='preparations' AND json_extract(document,'$.restore_archive')=?
+                ORDER BY rowid DESC LIMIT 1
+                """, (artifact["id"],)).fetchone()
+            if restore:
+                item["restore"] = {"state": restore[0], "message": restore[1]}
         if run and run["state"] in ACTIVE | SUCCESS:
             if run["build_id"] != rollout["version"] and (project["provider"] != "steamcmd" or run["state"] not in SUCCESS):
                 item["block"] = "These files already have an upload under a different version."
@@ -421,12 +430,8 @@ def _details(manager, db, rollout_id: str) -> dict:
     active = any((item["request"] or {}).get("state") in ACTIVE or
                  (item["run"] or {}).get("state") in ACTIVE or
                  (item["run"] or {}).get("itch_check", {}).get("state") in ACTIVE or
+                 item.get("restore", {}).get("state") in ACTIVE or
                  item["block"] == _BUSY_UPLOAD for item in members)
-    active = active or any(item["artifact"] and db.execute("""
-        SELECT 1 FROM records WHERE kind='preparations'
-        AND json_extract(document,'$.restore_archive')=?
-        AND json_extract(document,'$.state') IN ('queued','running') LIMIT 1
-        """, (item["artifact"]["id"],)).fetchone() for item in members)
     steam_release = _find(db, "releases", rollout["release"]) if rollout.get("release") else None
     return {"rollout": rollout, "members": members, "changed": current != track or any(item["revised"] for item in members),
             "commit_mismatch": len(commits) > 1, "active": active, "release": steam_release}
@@ -466,8 +471,12 @@ def next_release_tracks(manager: Publishing, details: dict, tools: frozenset[str
 
 
 def review_token(details: dict) -> str:
-    return digest([(item["artifact"]["id"], item["artifact"]["digest"], (item["run"] or {}).get("id")) if item["same_build"] else None
-                   for item in details["members"]])
+    reviewed = []
+    for item in details["members"]:
+        artifact, run = item["artifact"], item["run"] or {}
+        reviewed.append((artifact["id"], artifact["digest"], run.get("id"), run.get("state") in ACTIVE | SUCCESS)
+                        if item["same_build"] else None)
+    return digest(reviewed)
 
 
 def ready_to_approve(details: dict) -> bool:
@@ -534,6 +543,30 @@ def check_rollout_channel(manager: Publishing, rollout_id: str, destination: str
         if not status_build_id(run):
             raise RolloutError("This upload needs a recorded itch.io BuildID before it can be checked.")
         queue_check(manager, run["id"], db=db)
+
+
+def restore_rollout_archive(manager: Publishing, rollout_id: str, artifact_id: str) -> None:
+    with manager.store.transaction() as db:
+        details = _details(manager, db, rollout_id)
+        artifact = next((item["artifact"] for item in details["members"] if item["same_build"]
+                         and item["artifact"]["id"] == artifact_id), None)
+        if details["changed"] or not artifact or not artifact.get("archive_needs_restore") or not retained_archives(artifact):
+            raise RolloutError("Choose a retained archive that needs restoration on the current rollout.")
+        queue_archive_restore(manager, artifact_id, db=db)
+
+
+def allow_rollout_itch_retry(manager: Publishing, rollout_id: str, run_id: str, observed_at: str, principal: str) -> None:
+    with manager.store.transaction() as db:
+        details = _details(manager, db, rollout_id)
+        if details["changed"] or not any(item["member"]["provider"] == "butler"
+                and (item["run"] or {}).get("id") == run_id == item["member"].get("run") for item in details["members"]):
+            raise RolloutError("Choose a failed itch.io upload on the current rollout.")
+        try:
+            allow_retry_from_panel(manager, run_id, observed_at, principal, db=db)
+        except PublishingBusy:
+            raise RolloutError("Wait for the current Butler operation to finish before allowing a retry.") from None
+        except ValueError as exc:
+            raise RolloutError(str(exc)) from None
 
 
 def _uploads_ready(details: dict) -> bool:

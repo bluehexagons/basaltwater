@@ -32,7 +32,7 @@ from lib.publishing_auth import login_view
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import work_check
 from lib.publishing_preparation import queue_preparation, work_preparations
-from lib.publishing_rollouts import approve_rollout, check_rollout_channel, confirm_steam, github_group, import_github_group, link_github_destination, review_token, rollout_details, save_group, save_track, start_rollout
+from lib.publishing_rollouts import allow_rollout_itch_retry, approve_rollout, check_rollout_channel, confirm_steam, github_group, import_github_group, link_github_destination, restore_rollout_archive, review_token, rollout_details, save_group, save_track, start_rollout
 from lib.publishing_store import digest
 from lib.publishing_steam import prepare_beta, refresh_branches, set_api_key_from_panel
 from lib.publishing_worker import work
@@ -80,7 +80,16 @@ with TemporaryDirectory() as directory:
                         previous = publisher.upload(publisher.prepare("qa")["id"], principal="operator")
                         with publisher.store.transaction() as db:
                             publisher.store.put(db, "runs", {**previous, "state": "unknown"})
-                    if mode in {"rollout-uploading", "rollout-processing", "rollout-checking", "rollout-steam", "rollout-recorded"}:
+                    if mode.startswith("rollout-archive-"):
+                        details = rollout_details(publisher, rollout["id"])
+                        artifact = next(item["artifact"] for item in details["members"] if item["member"]["project"] == "qa")
+                        artifact.update(archive_storage={"id": artifact["id"]}, archive_needs_restore=True)
+                        with publisher.store.transaction() as db:
+                            publisher.store.put(db, "artifacts", artifact)
+                        if mode == "rollout-archive-queued":
+                            restore_rollout_archive(publisher, rollout["id"], artifact["id"])
+                    if mode in {"rollout-uploading", "rollout-processing", "rollout-checking", "rollout-steam", "rollout-recorded",
+                                "rollout-itch-failed", "rollout-itch-retry"}:
                         details = rollout_details(publisher, rollout["id"])
                         approved = approve_rollout(publisher, rollout["id"], review_token(details), "operator", tools)
                         if mode != "rollout-uploading":
@@ -92,6 +101,15 @@ with TemporaryDirectory() as directory:
                                         run.update(itch_check={"state": "observed", "automatic_ended": True},
                                                    itch_observation={"result": "processing", "head_build_id": "455"})
                                     publisher.store.put(db, "runs", run)
+                    if mode in {"rollout-itch-failed", "rollout-itch-retry"}:
+                        check_rollout_channel(publisher, rollout["id"], "qa", tools)
+                        with patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "failed",
+                                                                                "head_build_id": "455"}):
+                            work_check(publisher)
+                        if mode == "rollout-itch-retry":
+                            itch = next(item["run"] for item in rollout_details(publisher, rollout["id"])["members"]
+                                        if item["member"]["provider"] == "butler")
+                            allow_rollout_itch_retry(publisher, rollout["id"], itch["id"], str(itch["itch_observation"]["at"]), "operator")
                     if mode in {"rollout-checking", "rollout-steam", "rollout-recorded"}:
                         check_rollout_channel(publisher, rollout["id"], fields.get("destination", "qa"), tools)
                     if mode in {"rollout-steam", "rollout-recorded"}:
@@ -1202,6 +1220,51 @@ test('publishing rollout resumes review after an earlier upload is reconciled', 
   await expect(recovery).toHaveCount(0);
   await expect(page.locator('[data-rollout-content]')).toBeFocused();
   await expect(page).toHaveURL(url);
+});
+
+test('publishing rollout restores a missing archive and offers review on the same page', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 900});
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/rollout?id=fixture-archive';
+  let mode = 'rollout-archive-missing';
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('rollout-archive-missing')}));
+  await page.route(origin + '/publishing/rollout-status?*', route => route.fulfill({
+    contentType: 'text/html', body: publishingFragment(mode),
+  }));
+  await page.route(origin + '/actions/publishing/rollout-restore', route => {
+    const posted = new URLSearchParams(route.request().postData());
+    expect(posted.get('artifact')).toMatch(/^[a-f0-9]+$/);
+    expect(posted.get('confirmation')).toBeNull();
+    return route.fulfill({headers, body: publishingFragment('rollout-archive-queued')});
+  });
+  await page.goto(url);
+  await expect(page.getByRole('button', {name: 'Approve uploads'})).toHaveCount(0);
+  await page.getByRole('button', {name: 'Restore reviewed archive from GitHub'}).click();
+  await expect(page.getByText('Archive restore queued', {exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Approve uploads'})).toHaveCount(0);
+  mode = 'rollout-ready';
+  await expect(page.getByRole('button', {name: 'Approve uploads'})).toBeVisible();
+  await expect(page.getByRole('checkbox', {name: 'I reviewed this version and these storefront destinations'})).not.toBeChecked();
+  await expect(page).toHaveURL(origin + '/actions/publishing/rollout-restore');
+});
+
+test('publishing rollout clears itch.io processing failure for a fresh approval', async ({page}) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/rollout?id=fixture-itch-retry';
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('rollout-itch-failed')}));
+  await page.route(origin + '/actions/publishing/rollout-itch-allow-retry', route => {
+    const posted = new URLSearchParams(route.request().postData());
+    expect(posted.get('run')).toMatch(/^[a-f0-9]+$/);
+    expect(Number(posted.get('observed_at'))).toBeGreaterThan(0);
+    return route.fulfill({headers, body: publishingFragment('rollout-itch-retry')});
+  });
+  await page.goto(url);
+  await expect(page.getByText('itch.io processing failed', {exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Approve uploads'})).toHaveCount(0);
+  await page.getByRole('button', {name: 'Record failed processing and allow retry'}).click();
+  await expect(page.getByText('Review and approve the remaining uploads below.')).toBeVisible();
+  await expect(page.getByRole('checkbox', {name: 'I reviewed this version and these storefront destinations'})).not.toBeChecked();
+  await expect(page.getByRole('button', {name: 'Record Steam switch'})).toHaveCount(0);
 });
 
 test.describe('status agent review', () => {

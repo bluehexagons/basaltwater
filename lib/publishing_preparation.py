@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import http.client
 import json
 import os
@@ -176,8 +176,8 @@ def _pin_retry(request: dict) -> None:
             request["retry_source"] = source
 
 
-def queue_archive_restore(publishing: Publishing, artifact_id: str) -> dict:
-    with publishing.store.transaction() as db:
+def queue_archive_restore(publishing: Publishing, artifact_id: str, *, db=None) -> dict:
+    with (publishing.store.transaction() if db is None else nullcontext(db)) as db:
         artifact = publishing.store.get(db, "artifacts", artifact_id)
         project = publishing.store.get(db, "projects", artifact["project"])
         if not retained_archives(artifact) or artifact["project_revision"] != project_revision(project):

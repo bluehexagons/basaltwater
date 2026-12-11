@@ -555,6 +555,69 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('data-watch-recovery="false"', page)
         self.assertIn("Approve uploads", page)
 
+    def test_rollout_clears_failed_itch_processing_then_approves_only_the_retry(self):
+        group = save_group(self.publisher, "Example game")
+        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
+        track = save_track(self.publisher, group["id"], "Testing", "steam", "testing", ["game"])
+        tools = self.state.features().tools
+        rollout = start_rollout(self.publisher, track["id"], digest(track), "internal-1", tools)
+        work_preparations(self.publisher)
+        details = rollout_details(self.publisher, rollout["id"])
+        approved = approve_rollout(self.publisher, rollout["id"], review_token(details), "operator", tools)
+        steam, itch = (member["run"] for member in approved["members"])
+        with self.publisher.store.transaction() as db:
+            for run_id, receipt in ((steam, "123"), (itch, "456")):
+                run = self.publisher.store.get(db, "runs", run_id)
+                self.publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": receipt})
+        queue_check(self.publisher, itch)
+        with patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "failed", "head_build_id": "455"}):
+            self.assertTrue(work_check(self.publisher))
+        with self.publisher.store.transaction() as db:
+            failed = self.publisher.store.get(db, "runs", itch)
+        url = panel.publishing_rollouts.rollout_href(rollout["id"])
+        page = self.handler(url)
+        page.do_GET()
+        self.assertIn("Record failed processing and allow retry", page._send.call_args.args[1])
+        self.assertNotIn("Approve uploads", page._send.call_args.args[1])
+        self.assertNotIn("Record Steam switch", page._send.call_args.args[1])
+        fields = {"csrf": self.state.csrf_token, "rollout": rollout["id"], "run": itch,
+                  "observed_at": str(failed["itch_observation"]["at"])}
+        path = "/actions/publishing/rollout-itch-allow-retry"
+        previous_review = review_token(rollout_details(self.publisher, rollout["id"]))
+        with patch.object(self.state.publishing, "start_worker") as worker:
+            for invalid in ({"csrf": "invalid"}, {"run": steam}, {"observed_at": "0"}):
+                handler = self.handler(path, {**fields, **invalid})
+                handler.do_POST()
+                expected = panel.HTTPStatus.FORBIDDEN if "csrf" in invalid else panel.HTTPStatus.UNPROCESSABLE_ENTITY
+                self.assertEqual(handler._send.call_args.args[0], expected)
+            with file_lock(self.publisher.store.root / "butler.lock"):
+                busy = self.handler(path, fields)
+                busy.do_POST()
+                self.assertIn("Wait for the current Butler operation", busy._send.call_args.args[1])
+            handler = self.handler(path, fields)
+            handler.do_POST()
+            handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+            handler.send_header.assert_any_call("Location", url)
+            worker.assert_not_called()
+            self.assertEqual({run["id"]: run["state"] for run in self.publisher.status()["runs"]},
+                             {steam: "uploaded", itch: "processing-failed"})
+            page.do_GET()
+            self.assertIn("Review and approve the remaining uploads", page._send.call_args.args[1])
+            path = "/actions/publishing/rollout-approve"
+            fields = {"csrf": self.state.csrf_token, "rollout": rollout["id"], "confirmation": "yes"}
+            stale = self.handler(path, {**fields, "revision": previous_review})
+            stale.do_POST()
+            self.assertEqual(stale._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+            worker.assert_not_called()
+            current = review_token(rollout_details(self.publisher, rollout["id"]))
+            handler = self.handler(path, {**fields, "revision": current})
+            handler.do_POST()
+            handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+            worker.assert_called_once_with()
+        runs = [run for run in self.publisher.status()["runs"] if run["id"] not in {steam, itch}]
+        retry, = runs
+        self.assertEqual((retry["project"], retry["state"]), ("game", "queued"))
+
     def test_steam_branch_picker_and_live_check_keep_review_and_default_handoff(self):
         self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
         upload = self.publisher.upload(self.publisher.prepare("steam")["id"])
@@ -1701,6 +1764,73 @@ class PublishingPanelTests(unittest.TestCase):
             work_preparations(self.publisher)
         self.assertEqual(archive.read_bytes(), payload)
         self.assertIn("The reviewed archive was restored.", view.render_publishing(self.state, panel._PAGE_STYLE))
+        self.assertEqual([run["state"] for run in self.publisher.status()["runs"]], ["preflight-failed"])
+
+    def test_rollout_restores_its_reviewed_archive_and_reports_restore_failures(self):
+        mount = self.home / "mount"
+        mount.mkdir()
+        self.publisher.save_project("web", "", "butler", "owner/game:web", github_repository="example/game",
+                                    github_asset="game.zip", github_storage=str(mount))
+        group = save_group(self.publisher, "Example game")
+        track = save_track(self.publisher, group["id"], "Default", "", "", ["web"])
+        tools = self.state.features().tools
+        payload = archive_bytes("Reviewed web build")
+        downloads_available = True
+
+        @contextmanager
+        def fetch(path, accept, token, *, download=False):
+            if download and not downloads_available:
+                raise OSError("Download is unavailable")
+            yield BytesIO(payload if download else json.dumps(release(payload, tag="v2.1")).encode())
+
+        def mount_id(fd):
+            return int(Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount))
+
+        with patch("lib.publishing_handoff.mount_id", side_effect=mount_id), \
+                patch("lib.publishing_github._response", side_effect=fetch), \
+                patch.object(self.state.publishing, "start_worker") as worker:
+            rollout = start_rollout(self.publisher, track["id"], digest(track), "v2.1", tools)
+            work_preparations(self.publisher)
+            details = rollout_details(self.publisher, rollout["id"])
+            artifact = details["members"][0]["artifact"]
+            approve_rollout(self.publisher, rollout["id"], review_token(details), "operator", tools)
+            archive, = (mount / ".basaltwater-github-archives").iterdir()
+            archive.unlink()
+            with patch("lib.publishing_worker.upload_command") as upload:
+                work(self.publisher, queue="dispatch")
+            upload.assert_not_called()
+            url = panel.publishing_rollouts.rollout_href(rollout["id"])
+            page = self.handler(url)
+            page.do_GET()
+            self.assertIn("Restore reviewed archive from GitHub", page._send.call_args.args[1])
+            self.assertNotIn("Approve uploads", page._send.call_args.args[1])
+            path = "/actions/publishing/rollout-restore"
+            fields = {"csrf": self.state.csrf_token, "rollout": rollout["id"], "artifact": artifact["id"]}
+            unrelated = self.handler(path, {**fields, "artifact": self.publisher.prepare("game")["id"]})
+            unrelated.do_POST()
+            self.assertEqual(unrelated._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+            worker.assert_not_called()
+            for downloads_available in (False, True):
+                handler = self.handler(path, fields)
+                handler.do_POST()
+                handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+                handler.send_header.assert_any_call("Location", url)
+                page.do_GET()
+                self.assertIn("Archive restore queued", page._send.call_args.args[1])
+                self.assertIn('data-active="true"', page._send.call_args.args[1])
+                self.assertNotIn("Approve uploads", page._send.call_args.args[1])
+                work_preparations(self.publisher)
+                page.do_GET()
+                if not downloads_available:
+                    self.assertIn("Could not prepare the build", page._send.call_args.args[1])
+                    self.assertIn("Restore reviewed archive from GitHub", page._send.call_args.args[1])
+                    self.assertNotIn("Approve uploads", page._send.call_args.args[1])
+            self.assertEqual(worker.call_count, 2)
+            self.assertTrue(all(call.kwargs == {"queue": "preparation"} for call in worker.call_args_list))
+        self.assertEqual(archive.read_bytes(), payload)
+        self.assertIn("Approve uploads", page._send.call_args.args[1])
+        details = rollout_details(self.publisher, rollout["id"])
+        self.assertEqual(details["members"][0]["artifact"]["id"], artifact["id"])
         self.assertEqual([run["state"] for run in self.publisher.status()["runs"]], ["preflight-failed"])
 
     def test_history_checks_exact_itch_receipt_and_shows_pending_and_observed_status(self):

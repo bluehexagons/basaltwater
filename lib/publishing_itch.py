@@ -92,8 +92,11 @@ def failed_check(run: dict) -> dict | None:
     return None
 
 
-def allow_retry_from_panel(publishing: Publishing, run_id: str, observed_at: str, principal: str) -> None:
-    with file_lock(publishing.store.root / "butler.lock"), publishing.store.transaction() as db:
+def allow_retry_from_panel(publishing: Publishing, run_id: str, observed_at: str, principal: str, *, db=None) -> None:
+    # The nonblocking provider lease also allows callers to hold the state transaction first.
+    with file_lock(publishing.store.root / "butler.lock"), (
+        publishing.store.transaction() if db is None else nullcontext(db)
+    ) as db:
         run = publishing.store.get(db, "runs", run_id)
         observation = failed_check(run)
         if observation is None or str(observation["at"]) != observed_at:
