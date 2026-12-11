@@ -376,7 +376,7 @@ def render_document(
     if any(marker in content for marker in ('data-panel-resource=', 'data-publishing-announcement',
                                              'data-workflow-announcement', 'data-publishing-build-jobs=',
                                              'data-github-login=', 'data-github-repository-picker=', 'data-rollout-status=',
-                                             'data-publishing-project-organization', 'data-publishing-setup-picker=')):
+                                             'data-publishing-screen', 'data-publishing-setup-picker=')):
         from common.service_tools.web_panel_refresh import SCRIPT_TAG, STYLE
         style += STYLE
         enhancement = SCRIPT_TAG

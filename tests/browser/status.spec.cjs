@@ -10,17 +10,19 @@ const fixture = JSON.parse(fs.readFileSync(process.env.BASALTW_BROWSER_FIXTURE, 
 const origin = fixture.urls.panel;
 const api = origin + '/api/panel/v1/';
 
-function publishingFragment(caseName, posted) {
+function publishingFragment(caseName, posted, query = '') {
   // Use the production renderer with the disposable TLS panel's CSP and script.
   return execFileSync(process.env.BASALTW_BROWSER_PYTHON, ['-c', `
 from pathlib import Path
+from io import BytesIO
 import sys
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
 from common.service_tools.web_panel_credentials import render_credentials, render_github_login
 from common.service_tools.web_panel_features import PanelFeatures
-from common.service_tools.web_panel_publishing import render_build_jobs, render_publishing, render_publishing_account_status
+from common.service_tools.web_panel_publishing import publishing_action, render_build_jobs, render_publishing, render_publishing_account_status
+from common.service_tools.web_panel_publishing_navigation import parse_query
 from common.service_tools import web_panel_publishing_github as github_project
 from common.service_tools import web_panel_publishing_import as importer
 from common.service_tools.web_panel_publishing_releases import render_releases
@@ -40,11 +42,14 @@ from lib.publishing_worker import work
 from tempfile import TemporaryDirectory
 from tests.test_publishing_github_ci import archive_bytes, release
 from urllib.parse import parse_qsl
+from zipfile import ZipFile, ZipInfo
 
 mode = sys.argv[1]
+selection = parse_query(sys.argv[2])
 with TemporaryDirectory() as directory:
     publisher = Publishing(directory)
     state = SimpleNamespace(publishing=publisher, csrf_token="fixture",
+        manifest={"username": "operator"}, publishing_auth=SimpleNamespace(views=lambda: []),
         publishing_build_status=SimpleNamespace(readings=lambda: {}, request=lambda sources: None),
         credential_transport_available=lambda: True, navigation=lambda _: [],
         features=lambda: PanelFeatures(tools=frozenset({"butler", "steamcmd", "git", "gh"})))
@@ -54,8 +59,9 @@ with TemporaryDirectory() as directory:
     with patch.object(publisher, "_tools", return_value=providers):
         if mode.startswith("rollout-"):
             state.publishing_auth = SimpleNamespace(views=lambda: [])
-            group = save_group(publisher, "Example Game", "")
             fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
+            with patch.object(publisher.store, "new_id", return_value="example-group"):
+                group = save_group(publisher, "Example Game", "")
             for key, service, target in (("steam", "steamcmd", "123"), ("qa", "butler", "owner/game:test"),
                                          ("web", "butler", "owner/game:web")):
                 root = Path(directory) / key
@@ -66,12 +72,12 @@ with TemporaryDirectory() as directory:
                 project = publisher.save_project(key, str(root), service, target, **fields_for_steam)
                 complete_record(str(root), "export", "v1", project["record"])
             if mode == "rollout-project":
-                print(render_publishing(state, _PAGE_STYLE))
+                print(render_publishing(state, _PAGE_STYLE, **selection))
             else:
                 track = save_track(publisher, group["id"], fields.get("name", "Testing"),
                                    fields.get("steam", "steam"), fields.get("branch", "testing"), [fields.get("itch", "qa")])
                 if mode == "rollout-track":
-                    print(render_publishing(state, _PAGE_STYLE))
+                    print(render_publishing(state, _PAGE_STYLE, view="project", group_id=group["id"]))
                 else:
                     tools = state.features().tools
                     rollout = start_rollout(publisher, track["id"], digest(track), fields.get("version", "v1"), tools)
@@ -147,7 +153,8 @@ with TemporaryDirectory() as directory:
                     link_github_destination(publisher, group["id"], "butler", "Testing", "",
                                             storefront_target="owner/snake:web-testing", asset="snake-test-{tag}.zip")
                 if mode in {"github-project-saved", "github-project-linked", "github-project-managed"}:
-                    print(render_publishing(state, _PAGE_STYLE))
+                    fields = selection or ({} if mode == "github-project-managed" else {"view": "project", "group_id": group["id"]})
+                    print(render_publishing(state, _PAGE_STYLE, **fields))
                 elif track_release:
                     fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
                     payload = archive_bytes("fixture")
@@ -233,6 +240,34 @@ with TemporaryDirectory() as directory:
                  patch.object(importer, "release_choices", return_value=("v1.2.3", ["snake-v1.2.3-web.zip", "snake-linux.tar.gz"])):
                 content, _ = importer.import_action(state, posted) if posted else (None, "")
             print(importer.render_import(state, _PAGE_STYLE, content))
+        elif mode.startswith("itch-release-flow"):
+            group = import_github_group(publisher, "owner/snake", 42, False)
+            with patch.object(publisher.store, "new_id", side_effect=["fixture-web", "fixture-testing", "fixture-revision"]):
+                track = link_github_destination(publisher, group["id"], "butler", "Testing", "", storefront_target="owner/snake:web-test")
+            archive_bytes_buffer = BytesIO()
+            with ZipFile(archive_bytes_buffer, "w") as archive:
+                archive.writestr(ZipInfo("index.html"), "Fixture snake build")
+            payload = archive_bytes_buffer.getvalue()
+            metadata = release(payload, tag="v1.2.3", asset="snake-web-v1.2.3.zip")
+            fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
+            fields.pop("csrf", None)
+            if mode.endswith("-project"):
+                print(render_publishing(state, _PAGE_STYLE, view="project", group_id=group["id"]))
+            elif mode.endswith("-picker"):
+                with patch("lib.publishing_github._metadata", return_value=[metadata]):
+                    print(render_releases(state, _PAGE_STYLE, fields["project"], track_id=fields["track"]))
+            else:
+                with patch.object(publisher.store, "new_id", return_value="fixture-preparation"), patch.object(publisher, "start_worker"):
+                    publishing_action(state, "prepare", fields)
+                if mode.endswith("-ready"):
+                    with (
+                        patch("lib.publishing_github._metadata", return_value=metadata),
+                        patch("lib.publishing_preparation.release_provenance", return_value={}),
+                        patch("lib.publishing_preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(payload)),
+                    ):
+                        work_preparations(publisher)
+                assert publisher.status()["runs"] == []
+                print(render_publishing(state, _PAGE_STYLE, preparation_id="fixture-preparation", workflow_only=mode.endswith("-ready")))
         elif mode.startswith("release-picker"):
             multi = "-multi-" in mode
             if multi:
@@ -249,7 +284,7 @@ with TemporaryDirectory() as directory:
                 listed[0]["assets"].append({"name": "game-linux.tar.gz", "state": "uploaded", "id": 43,
                                             "size": 9876, "digest": "sha256:" + "b" * 64})
             if mode.endswith("-start"):
-                print(render_publishing(state, _PAGE_STYLE))
+                print(render_publishing(state, _PAGE_STYLE, **(selection or {"view": "destination", "destination_id": "web"})))
             else:
                 outcome = OSError() if mode == "release-picker-failed" else None
                 specific = mode.endswith("-specific")
@@ -277,7 +312,7 @@ with TemporaryDirectory() as directory:
             with publisher.store.transaction() as db:
                 publisher.store.put(db, "artifacts", artifact)
             state.publishing_auth = SimpleNamespace(views=lambda: [])
-            print(render_publishing(state, _PAGE_STYLE, workflow_only=mode.endswith("-done")))
+            print(render_publishing(state, _PAGE_STYLE, artifact_id="build-fixture", workflow_only=mode.endswith("-done")))
         elif mode.startswith("build-jobs"):
             project = publisher.save_project("example", "", "butler", "example/game:web",
                                              github_repository="example/game", github_workflow="release.yml")
@@ -290,7 +325,7 @@ with TemporaryDirectory() as directory:
                         "name": "Release build", "ref": "v2", "number": 42, "updated": now,
                         "state": "in_progress" if mode == "build-jobs-running" else "success",
                         "url": "https://github.com/example/game/actions/runs/42"}]}}}
-            print(render_publishing(state, _PAGE_STYLE) if mode == "build-jobs-start" else render_build_jobs(state))
+            print(render_publishing(state, _PAGE_STYLE, **selection) if mode == "build-jobs-start" else render_build_jobs(state))
         elif mode.startswith("schedule-"):
             root = Path(directory) / "project"
             export = root / "export"
@@ -300,13 +335,13 @@ with TemporaryDirectory() as directory:
             complete_record(str(root), "export", "v2", project["record"])
             with patch.object(publisher.store, "new_id", side_effect=["job-fixture", "scheduled-build"]):
                 job = publisher.schedule(project["id"], 60)
-                if mode == "schedule-done":
+                if mode in {"schedule-done", "schedule-review"}:
                     publisher.tick()
                 elif mode == "schedule-idle":
                     with publisher.store.transaction() as db:
                         publisher.store.put(db, "jobs", {**job, "last_error": "Waiting for the next completed build."})
             state.publishing_auth = SimpleNamespace(views=lambda: [])
-            print(render_publishing(state, _PAGE_STYLE, workflow_only=mode != "schedule-start"))
+            print(render_publishing(state, _PAGE_STYLE, **selection, workflow_only=mode in {"schedule-idle", "schedule-done"}))
         elif mode.startswith("upload-"):
             root = Path(directory) / "project"
             export = root / "export"
@@ -316,21 +351,21 @@ with TemporaryDirectory() as directory:
             complete_record(str(root), "export", "v2", project["record"])
             with patch.object(publisher.store, "new_id", side_effect=["build-fixture", "upload-fixture"]):
                 build = publisher.prepare(project["id"])
-                if mode != "upload-ready":
+                if mode not in {"upload-ready", "upload-accounts"}:
                     run = publisher.upload(build["id"], principal="operator")
-                    if mode == "upload-done":
+                    if mode in {"upload-done", "upload-review"}:
                         with publisher.store.transaction() as db:
                             publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "42"})
                     elif mode == "upload-needs-login":
                         with patch("lib.publishing_worker.executable", return_value="/fake/butler"):
                             work(publisher, queue="dispatch")
-            if mode == "upload-done":
+            if mode in {"upload-done", "upload-review"}:
                 complete_record(str(root), "export", "v3", project["record"])
                 with patch.object(publisher.store, "new_id", return_value="repeated-build"):
                     publisher.prepare(project["id"])
             state.publishing_auth = SimpleNamespace(views=lambda: [])
-            print(render_publishing(state, _PAGE_STYLE, workflow_only=mode == "upload-done",
-                                    run_id="upload-fixture" if mode != "upload-ready" else ""))
+            options = selection or ({"artifact_id": "build-fixture"} if mode == "upload-ready" else {"run_id": "upload-fixture"})
+            print(render_publishing(state, _PAGE_STYLE, workflow_only=mode == "upload-done", **options))
         elif mode.startswith("workflow"):
             publisher.save_project("example", "", "butler", "example/game:web", github_repository="example/game")
             with patch.object(publisher.store, "new_id", return_value="preparation-fixture"):
@@ -350,7 +385,7 @@ with TemporaryDirectory() as directory:
             with publisher.store.transaction() as db:
                 publisher.store.put(db, "runs", run)
             state.publishing_auth = SimpleNamespace(views=lambda: [])
-            print(render_publishing(state, "", workflow_only=mode != "workflow-start"))
+            print(render_publishing(state, "", view="history", workflow_only=mode != "workflow-start"))
         elif mode.startswith("steam-beta") or mode == "github-release-overview":
             project = publisher.save_project("example", "", "steamcmd", "123", depot="124", username="publisher",
                                              github_repository="example/game")
@@ -379,7 +414,10 @@ with TemporaryDirectory() as directory:
                     review = publisher.store.get(db, "releases", "steam-promotion")
                     publisher.store.put(db, "releases", {**review, "observed_at": 1})
             state.publishing_auth = SimpleNamespace(views=lambda: [])
-            print(render_publishing(state, _PAGE_STYLE))
+            options = selection or ({"view": "release-overview"} if mode == "github-release-overview" else
+                                    {"view": "releases"} if mode in {"steam-beta-review", "steam-beta-expired"} else
+                                    {"view": "history"})
+            print(render_publishing(state, _PAGE_STYLE, **options))
         else:
             steam = {"start": "", "password": "Enter password:",
                      "guard": "Enter Steam Guard code", "done": ""}[mode]
@@ -390,8 +428,8 @@ with TemporaryDirectory() as directory:
                             {"message": "Fixture sign-in completed.", "challenge": "none"})}
                         for provider, output in (("steamcmd", steam), ("butler", butler))]
             state.publishing_auth = SimpleNamespace(views=lambda: sessions)
-            print(render_publishing(state, "") if mode == "start" else render_publishing_account_status(state))
-`, caseName], {cwd: path.join(__dirname, '../..'), encoding: 'utf8', input: posted || ''});
+            print(render_publishing(state, "", view="accounts") if mode == "start" else render_publishing_account_status(state))
+`, caseName, query], {cwd: path.join(__dirname, '../..'), encoding: 'utf8', input: posted || ''});
 }
 
 const test = base.extend({
@@ -465,14 +503,14 @@ const test = base.extend({
 });
 
 test.describe('publishing live updates', () => {
-  async function openPublishing(page, mode, hash) {
-    const url = origin + '/publishing';
+  async function openPublishing(page, mode, target) {
+    const url = origin + '/publishing' + target.split('#')[0];
     await page.route(url, async route => {
       const response = await page.request.get(origin + '/');
       expect(response.ok()).toBe(true);
-      await route.fulfill({headers: response.headers(), body: publishingFragment(mode)});
+      await route.fulfill({headers: response.headers(), body: publishingFragment(mode, '', new URL(url).search.slice(1))});
     });
-    await page.goto(url + hash);
+    await page.goto(origin + '/publishing' + target);
   }
 
   test('publishing live sign-in shows prompts and keeps a pending Butler response focused', async ({page}) => {
@@ -480,7 +518,7 @@ test.describe('publishing live updates', () => {
     let mode = 'password';
     const statuses = Object.fromEntries(['password', 'guard', 'done'].map(key => [key, publishingFragment(key)]));
     await page.route(url + '/account-status', route => route.fulfill({contentType: 'text/html', body: statuses[mode]}));
-    await openPublishing(page, 'start', '#accounts');
+    await openPublishing(page, 'start', '?view=accounts');
     await expect(page.getByRole('button', {name: 'Refresh sign-in status'})).toBeHidden();
     await expect(page.getByLabel('Steam password')).toBeVisible();
     const callback = page.getByLabel('Butler callback URL');
@@ -494,7 +532,7 @@ test.describe('publishing live updates', () => {
     mode = 'done';
     await expect(page.getByText('Local session saved', {exact: true})).toHaveCount(2);
     await expect(callback).toHaveCount(0);
-    expect(page.url()).toBe(url + '#accounts');
+    expect(page.url()).toBe(url + '?view=accounts');
   });
 
   test('publishing live workflow updates results and preserves an open reconciliation form', async ({page}) => {
@@ -506,30 +544,18 @@ test.describe('publishing live updates', () => {
       await pending;
       await route.fulfill({contentType: 'text/html', body: done});
     });
-    await openPublishing(page, 'workflow-start', '#build-preparations');
+    await openPublishing(page, 'workflow-start', '?view=history');
     const run = page.locator('[data-publishing-card="run-run-fixture"]');
     await run.locator('summary').click();
     await expect(run.getByText('itch.io check queued.')).toBeVisible();
     const evidence = run.getByLabel('BuildID or evidence from provider');
     await evidence.fill('Unsubmitted evidence');
     complete();
-    await expect(page.getByText('Example preparation result')).toBeVisible();
     await expect(page.getByText('Build preparations in progress')).toHaveCount(0);
     await expect(run.getByText('This is the current processed build on the channel.')).toBeVisible();
     await expect(evidence).toHaveValue('Unsubmitted evidence');
     await expect(evidence).toBeFocused();
-    expect(page.url()).toBe(url + '#build-preparations');
-    let submitted = false;
-    await page.route(origin + '/actions/publishing/prepare-retry', async route => {
-      const fields = new URLSearchParams(route.request().postData());
-      expect(fields.get('preparation')).toBe('preparation-fixture');
-      expect(fields.has('confirmation')).toBe(false);
-      submitted = true;
-      await route.fulfill({status: 303, headers: {location: '/publishing#preparation-fixture'}});
-    });
-    await page.getByRole('button', {name: 'Retry this archive selection'}).click();
-    await expect(page).toHaveURL(url + '#preparation-fixture');
-    expect(submitted).toBe(true);
+    expect(page.url()).toBe(url + '?view=history');
   });
 
   test('approval opens the exact upload and its receipt arrives in place', async ({page}) => {
@@ -552,7 +578,7 @@ test.describe('publishing live updates', () => {
       await completed;
       await route.fulfill({contentType: 'text/html', body: uploaded});
     });
-    await openPublishing(page, 'upload-ready', '#build-build-fixture');
+    await openPublishing(page, 'upload-ready', '?build=build-fixture');
     await page.getByRole('checkbox', {name: 'Approve v2 for example/game:web'}).check();
     await page.getByRole('button', {name: 'Publish to itch.io'}).click();
     await expect(page).toHaveURL(origin + '/actions/publishing/upload#history');
@@ -562,12 +588,15 @@ test.describe('publishing live updates', () => {
     await expect(run.getByText('Unavailable', {exact: true})).toBeVisible();
     finish();
     await expect(run.getByText('42', {exact: true})).toBeVisible();
+    await page.unroute(origin + '/publishing?build=build-fixture');
+    await page.route(origin + '/publishing?build=*', route =>
+      route.fulfill({headers: response.headers(), body: publishingFragment('upload-review', '', new URL(route.request().url()).search.slice(1))}));
     await run.getByRole('link', {name: 'Return to the prepared build'}).click();
     const build = page.locator('[data-publishing-card="build-build-fixture"]');
     await expect(build.getByRole('link', {name: 'View upload status'})).toBeVisible();
     await expect(build.getByRole('button', {name: 'Publish to itch.io'})).toHaveCount(0);
+    await page.goto(origin + '/publishing?build=repeated-build');
     const repeated = page.locator('[data-publishing-card="build-repeated-build"]');
-    await repeated.locator(':scope > summary').click();
     await expect(repeated.getByText('The same files were approved as v2.')).toBeVisible();
     await expect(repeated.getByRole('button', {name: 'Publish to itch.io'})).toHaveCount(0);
     await repeated.getByRole('link', {name: 'View upload status'}).click();
@@ -575,13 +604,17 @@ test.describe('publishing live updates', () => {
   });
 
   test('an upload sign-in failure opens the right account and returns to unchecked approval', async ({page}) => {
-    await openPublishing(page, 'upload-needs-login', '#run-upload-fixture');
+    const headers = (await page.request.get(origin + '/')).headers();
+    await page.route(origin + '/publishing?view=accounts', route =>
+      route.fulfill({headers, body: publishingFragment('upload-accounts', '', 'view=accounts')}));
+    await page.route(origin + '/publishing?build=build-fixture', route =>
+      route.fulfill({headers, body: publishingFragment('upload-ready')}));
+    await openPublishing(page, 'upload-needs-login', '?run=upload-fixture#run-upload-fixture');
     const run = page.locator('#run-upload-fixture');
     await expect(run.getByText('Sign in to itch.io before uploading')).toBeVisible();
     await run.getByRole('link', {name: 'Check itch.io sign-in'}).click();
-    await expect(page).toHaveURL(origin + '/publishing#account-butler');
+    await expect(page).toHaveURL(origin + '/publishing?view=accounts#account-butler');
     await expect(page.locator('#account-butler').getByRole('button', {name: 'Verify and save key'})).toBeVisible();
-    await expect(page.locator('#project-web').getByRole('link', {name: 'Review prepared build v2'})).toHaveAttribute('href', '#build-build-fixture');
     await page.goBack();
     await run.getByRole('link', {name: 'Return to the prepared build'}).click();
     const approval = page.getByRole('checkbox', {name: 'Approve v2 for example/game:web'});
@@ -593,13 +626,12 @@ test.describe('publishing live updates', () => {
     let finish;
     const pending = new Promise(resolve => { finish = resolve; });
     const done = publishingFragment('itch-preview-done');
-    await page.route(origin + '/publishing/workflow-status', async route => {
+    await page.route(origin + '/publishing/workflow-status?build=build-fixture', async route => {
       await pending;
       await route.fulfill({contentType: 'text/html', body: done});
     });
-    await openPublishing(page, 'itch-preview-start', '#builds');
+    await openPublishing(page, 'itch-preview-start', '?build=build-fixture');
     const card = page.locator('[data-publishing-card="build-build-fixture"]');
-    await card.locator('summary').first().click();
     await expect(card.getByText('Butler comparison queued.')).toBeVisible();
     const approval = card.getByRole('checkbox', {name: 'Approve v2 for example/game:web'});
     await expect(approval).not.toBeChecked();
@@ -612,7 +644,7 @@ test.describe('publishing live updates', () => {
     await expect(card.getByText('game.exe', {exact: true})).toBeVisible();
   });
 
-  test('scheduled builds appear on the project card while unsaved edits stay in place', async ({page}) => {
+  test('schedules link to prepared builds and preserve the unsaved interval', async ({page}) => {
     await page.setViewportSize({width: 420, height: 900});
     await page.clock.install();
     await page.clock.pauseAt(new Date(Date.now() + 1000));
@@ -623,13 +655,8 @@ test.describe('publishing live updates', () => {
       polls += 1;
       return route.fulfill({contentType: 'text/html', body: statuses[mode]});
     });
-    await openPublishing(page, 'schedule-start', '#jobs');
+    await openPublishing(page, 'schedule-start', '?view=jobs');
     await expect(page.locator('#publishing-activity')).toHaveAttribute('data-active', 'false');
-    const project = page.locator('#project-web');
-    await project.getByText('Destination tools and settings', {exact: true}).click();
-    await project.getByText('Edit destination and sources', {exact: true}).click();
-    const title = project.getByLabel('Destination name');
-    await title.fill('Unsaved title');
     const job = page.locator('#job-job-fixture');
     await job.getByText('Edit interval', {exact: true}).click();
     const interval = job.getByLabel('Preparation interval (minutes)');
@@ -644,11 +671,11 @@ test.describe('publishing live updates', () => {
     await expect(link).toBeVisible();
     await expect(interval).toHaveValue('45');
     await expect(interval).toBeFocused();
-    await expect(title).toBeVisible();
-    await expect(title).toHaveValue('Unsaved title');
-    const review = project.getByRole('link', {name: 'Review prepared build v2'});
-    await expect(review).toHaveAttribute('href', '#build-scheduled-build');
-    await review.click();
+    const headers = (await page.request.get(origin + '/')).headers();
+    await page.route(origin + '/publishing?build=scheduled-build', route =>
+      route.fulfill({headers, body: publishingFragment('schedule-review', '', 'build=scheduled-build')}));
+    await expect(link).toHaveAttribute('href', '/publishing?build=scheduled-build#build-scheduled-build');
+    await link.click();
     const build = page.locator('[data-publishing-card="build-scheduled-build"]');
     await expect(build.getByRole('checkbox', {name: 'Approve v2 for example/game:web'})).toBeVisible();
     await expect(build.getByRole('checkbox')).not.toBeChecked();
@@ -658,11 +685,11 @@ test.describe('publishing live updates', () => {
     let finish;
     const pending = new Promise(resolve => { finish = resolve; });
     const done = publishingFragment('steam-preview-done');
-    await page.route(origin + '/publishing/workflow-status', async route => {
+    await page.route(origin + '/publishing/workflow-status?build=build-fixture', async route => {
       await pending;
       await route.fulfill({contentType: 'text/html', body: done});
     });
-    await openPublishing(page, 'steam-preview-start', '#build-build-fixture');
+    await openPublishing(page, 'steam-preview-start', '?build=build-fixture');
     const card = page.locator('[data-publishing-card="build-build-fixture"]');
     await expect(card.getByText('SteamPipe preview queued.')).toBeVisible();
     const approval = card.getByRole('checkbox', {name: 'Approve v2 for 123 / depot 124'});
@@ -676,16 +703,23 @@ test.describe('publishing live updates', () => {
 
   test('GitHub release overview opens its Steam and itch.io receipts', async ({page}) => {
     await page.setViewportSize({width: 360, height: 800});
-    await openPublishing(page, 'github-release-overview', '#release-overview');
+    const headers = (await page.request.get(origin + '/')).headers();
+    for (const query of ['run=itch-upload', 'view=releases']) {
+      await page.route(origin + '/publishing?' + query, route =>
+        route.fulfill({headers, body: publishingFragment('github-release-overview', '', query)}));
+    }
+    await openPublishing(page, 'github-release-overview', '?view=release-overview');
     const overview = page.locator('#release-overview');
     await overview.locator('summary').click();
     await expect(overview.getByRole('link', {name: 'View tag on GitHub'}))
       .toHaveAttribute('href', 'https://github.com/example/game/releases/tag/v2');
     await overview.getByRole('link', {name: 'Processed at last itch.io check · BuildID 42'}).click();
     await expect(page.locator('[data-publishing-card="run-itch-upload"]')).toHaveAttribute('open', '');
+    await page.goBack();
+    if (await overview.locator('details').getAttribute('open') === null) await overview.locator('summary').click();
+    expect(await overview.evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
     await overview.getByRole('link', {name: 'Awaiting approval · BuildID 456'}).click();
     await expect(page.locator('[data-publishing-card="release-steam-promotion"]')).toHaveAttribute('open', '');
-    expect(await overview.evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
   });
 
   test('publishing build jobs refresh without reloading the narrow panel', async ({page}) => {
@@ -694,14 +728,14 @@ test.describe('publishing live updates', () => {
     let mode = 'build-jobs-running';
     const statuses = Object.fromEntries(['build-jobs-running', 'build-jobs-passed'].map(key => [key, publishingFragment(key)]));
     await page.route(url + '/build-status', route => route.fulfill({contentType: 'text/html', body: statuses[mode]}));
-    await openPublishing(page, 'build-jobs-start', '');
-    const projects = page.getByRole('heading', {name: 'Projects and destinations'});
-    await expect(projects).toBeInViewport();
-    await expect(page.getByRole('button', {name: 'Browse GitHub releases'})).toBeVisible();
+    const headers = (await page.request.get(origin + '/')).headers();
+    await page.route(url + '?view=build-jobs', route =>
+      route.fulfill({headers, body: publishingFragment('build-jobs-start', '', 'view=build-jobs')}));
+    await openPublishing(page, 'build-jobs-start', '?view=tools');
+    await expect(page.getByRole('heading', {name: 'Publishing tools', exact: true})).toBeInViewport();
     const jobs = page.locator('#build-jobs');
     await expect(jobs).toBeHidden();
-    await page.getByRole('link', {name: 'More publishing tools'}).click();
-    await page.getByRole('link', {name: 'Build jobs', exact: true}).click();
+    await page.getByRole('link', {name: 'Open build jobs', exact: true}).click();
     await expect(jobs.getByRole('heading', {name: 'GitHub Actions · example/game · release.yml'})).toBeVisible();
     await expect(jobs.getByText('Running', {exact: true})).toBeVisible();
     const run = jobs.getByRole('link', {name: /Release build/});
@@ -711,7 +745,7 @@ test.describe('publishing live updates', () => {
     mode = 'build-jobs-passed';
     await expect(jobs.getByText('Passed', {exact: true})).toBeVisible({timeout: 15000});
     await expect(run).toBeFocused();
-    expect(page.url()).toBe(url + '#build-jobs');
+    expect(page.url()).toBe(url + '?view=build-jobs');
   });
 });
 
@@ -722,7 +756,7 @@ test('Steam beta branch lookup returns to the upload and promotion requires appr
   const headers = {...response.headers(), 'content-type': 'text/html; charset=utf-8'};
   delete headers['content-length'];
   let mode = 'steam-beta-start';
-  await page.route(url, route => route.fulfill({headers, body: publishingFragment(mode)}));
+  await page.route(url + '?*', route => route.fulfill({headers, body: publishingFragment(mode, '', new URL(route.request().url()).search.slice(1))}));
   await page.route(origin + '/actions/publishing/steam-branches', async route => {
     expect(new URLSearchParams(route.request().postData()).get('run')).toBe('steam-upload');
     await route.fulfill({headers, body: publishingFragment('steam-beta-branches')});
@@ -731,7 +765,7 @@ test('Steam beta branch lookup returns to the upload and promotion requires appr
     expect(new URLSearchParams(route.request().postData()).get('branch')).toBe('qa');
     await route.fulfill({headers, body: publishingFragment('steam-beta-review')});
   });
-  await page.goto(url + '#history');
+  await page.goto(url + '?view=history');
   const run = page.locator('[data-publishing-card="run-steam-upload"]');
   await run.locator('summary').first().click();
   await run.getByRole('button', {name: 'Load Steam beta branches'}).click();
@@ -743,7 +777,7 @@ test('Steam beta branch lookup returns to the upload and promotion requires appr
   await run.getByRole('button', {name: 'Review beta promotion'}).click();
   await expect(page).toHaveURL(origin + '/actions/publishing/beta-prepare#releases');
   mode = 'steam-beta-review';
-  await page.goto(url + '#release-steam-promotion');
+  await page.goto(url + '?view=releases#release-steam-promotion');
   const release = page.locator('[data-publishing-card="release-steam-promotion"]');
   const approval = release.getByRole('checkbox', {name: 'Approve BuildID 456 for qa'});
   await expect(approval).toBeVisible();
@@ -760,7 +794,7 @@ test('Steam beta review can refresh the same branch after expiry', async ({page}
   const response = await page.request.get(origin + '/');
   const headers = {...response.headers(), 'content-type': 'text/html; charset=utf-8'};
   delete headers['content-length'];
-  await page.route(url, route => route.fulfill({headers, body: publishingFragment('steam-beta-expired')}));
+  await page.route(url + '?view=releases', route => route.fulfill({headers, body: publishingFragment('steam-beta-expired')}));
   await page.route(origin + '/actions/publishing/beta-prepare', route => {
     const fields = new URLSearchParams(route.request().postData());
     expect(fields.get('run')).toBe('steam-upload');
@@ -768,7 +802,7 @@ test('Steam beta review can refresh the same branch after expiry', async ({page}
     expect(fields.has('confirmation')).toBe(false);
     return route.fulfill({headers, body: publishingFragment('steam-beta-review')});
   });
-  await page.goto(url + '#release-steam-promotion');
+  await page.goto(url + '?view=releases#release-steam-promotion');
   const release = page.locator('[data-publishing-card="release-steam-promotion"]');
   await expect(release.getByText('Branch check expired', {exact: true})).toBeVisible();
   await expect(release.getByRole('checkbox')).toHaveCount(0);
@@ -785,7 +819,7 @@ test('GitHub release picker recovers from a lookup error and submits the selecte
   const headers = {...response.headers(), 'content-type': 'text/html; charset=utf-8'};
   delete headers['content-length'];
   let ordered = 0;
-  await page.route(origin + '/publishing', route => route.fulfill({headers, body: publishingFragment('release-picker-start')}));
+  await page.route(origin + '/publishing?destination=web', route => route.fulfill({headers, body: publishingFragment('release-picker-start')}));
   await page.route(origin + '/actions/publishing/browse-releases', route => {
     expect(new URLSearchParams(route.request().postData()).get('project')).toBe('web');
     return route.fulfill({headers, body: publishingFragment(ordered++ ? 'release-picker-list' : 'release-picker-failed')});
@@ -798,8 +832,8 @@ test('GitHub release picker recovers from a lookup error and submits the selecte
     expect(form.get('remember')).toBe('');
     return route.fulfill({contentType: 'text/plain', body: 'Fixture preparation queued'});
   });
-  await page.goto(origin + '/publishing#project-web');
-  const browse = page.getByRole('button', {name: 'Browse GitHub releases'});
+  await page.goto(origin + '/publishing?destination=web');
+  const browse = page.getByRole('button', {name: 'Choose GitHub release'});
   await browse.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('alert')).toContainText('Could not list GitHub releases');
@@ -808,7 +842,7 @@ test('GitHub release picker recovers from a lookup error and submits the selecte
   const picker = page.getByRole('combobox', {name: 'Archive for v2-rc1'});
   await expect(picker).toHaveValue(/^[a-f0-9]{64}\|game-v2-rc1\.zip$/);
   expect(await page.locator('html').evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
-  await page.getByRole('button', {name: 'Prepare selected archive'}).click();
+  await page.getByRole('button', {name: 'Prepare build for review'}).click();
   await expect(page.getByText('Fixture preparation queued')).toBeVisible();
 });
 
@@ -817,7 +851,7 @@ test('Steam depot picker submits the archives together without approving an uplo
   const response = await page.request.get(origin + '/');
   const headers = {...response.headers(), 'content-type': 'text/html; charset=utf-8'};
   delete headers['content-length'];
-  await page.route(origin + '/publishing', route => route.fulfill({headers, body: publishingFragment('release-picker-multi-start')}));
+  await page.route(origin + '/publishing?destination=web', route => route.fulfill({headers, body: publishingFragment('release-picker-multi-start')}));
   await page.route(origin + '/actions/publishing/browse-releases', route => {
     const tag = new URLSearchParams(route.request().postData()).get('tag');
     if (tag) expect(tag).toBe('v2-rc1');
@@ -832,9 +866,8 @@ test('Steam depot picker submits the archives together without approving an uplo
     expect(form.get('remember')).toBe('versioned');
     return route.fulfill({contentType: 'text/plain', body: 'Fixture Steam preparation queued'});
   });
-  await page.goto(origin + '/publishing#project-web');
-  await page.getByRole('button', {name: 'Browse GitHub releases'}).click();
-  await page.getByText('Find a specific release', {exact: true}).click();
+  await page.goto(origin + '/publishing?destination=web');
+  await page.getByRole('button', {name: 'Choose GitHub release'}).click();
   await page.getByLabel('Release tag', {exact: false}).fill('v2-rc1');
   await page.getByRole('button', {name: 'Find release by tag'}).click();
   await expect(page.getByRole('button', {name: 'Show recent releases'})).toBeVisible();
@@ -910,25 +943,23 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await expect(page.getByLabel('Destination ID')).toHaveValue('');
   await page.getByLabel('itch.io channel name', {exact: false}).fill('linux');
   await page.getByRole('button', {name: 'Review destination'}).click();
-  await expect(page.getByRole('link', {name: 'Open the saved destination'})).toHaveAttribute('href', '/publishing#project-snake');
+  await expect(page.getByRole('link', {name: 'Open the saved destination'})).toHaveAttribute('href', '/publishing?destination=snake');
   await expect(page.getByRole('button', {name: 'Save destination'})).toHaveCount(0);
 });
 
 test('Steam destination uses the same GitHub repository picker', async ({page}) => {
-  await page.route(origin + '/publishing', async route => {
+  await page.route(url => url.origin === origin && url.pathname === '/publishing', async route => {
     const response = await page.request.get(origin + '/');
-    await route.fulfill({headers: response.headers(), body: publishingFragment('release-picker-multi-start')});
+    const query = new URL(route.request().url()).search.slice(1);
+    const mode = query ? 'release-picker-multi-start' : 'build-jobs-start';
+    await route.fulfill({headers: response.headers(), body: publishingFragment(mode, '', query)});
   });
   await page.route(origin + '/publishing/github-repositories', route =>
     route.fulfill({json: {repositories: [{name: 'owner/steam-game', private: false}]}}));
   await page.goto(origin + '/publishing');
-  await page.getByText('Add a standalone destination', {exact: true}).click();
-  const destination = page.locator('#new-destination');
-  const advanced = destination.getByText('Set up a destination manually', {exact: true});
-  if (await advanced.locator('..').getAttribute('open') === null) await advanced.click();
-  const steam = destination.getByText(/Add Steam.* destination/);
-  await steam.click();
-  const form = steam.locator('..');
+  await page.getByRole('link', {name: 'Add a standalone destination', exact: true}).click();
+  await page.getByRole('link', {name: 'Configure Steam manually'}).click();
+  const form = page.locator('form[action="/actions/publishing/project"]');
   await form.getByText('Browse GitHub repositories', {exact: true}).click();
   await form.getByRole('searchbox', {name: 'Search repositories'}).fill('steam');
   await form.getByRole('button', {name: 'Use selected repository'}).click();
@@ -975,7 +1006,7 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
     route.fulfill({json: {repositories: [{name: 'owner/other', private: false}, {name: 'owner/snake-game', private: true}]}}));
   let project = 'import';
   await page.route(url => url.origin === origin && url.pathname === '/publishing', route =>
-    route.fulfill({headers, body: publishingFragment('github-project-' + project)}));
+    route.fulfill({headers, body: publishingFragment('github-project-' + project, '', new URL(route.request().url()).search.slice(1))}));
   await page.route(url + '**', route => {
     const params = new URL(route.request().url()).searchParams;
     const service = params.get('provider') || 'import';
@@ -1018,9 +1049,8 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
   await archive.fill('snake-web-{version}.zip');
   await archive.press('Enter');
   await expect(page.getByRole('link', {name: 'itch.io · owner/snake:web'})).toBeVisible();
-  const addTrack = page.getByText('Add a release track', {exact: true});
-  await expect(addTrack).toBeVisible();
-  await expect(page.locator('#publishing-project-fixture-project').getByText('Add itch.io destination', {exact: true})).toBeHidden();
+  await expect(page.getByRole('link', {name: 'Add itch.io destination', exact: true})).toBeVisible();
+  await page.getByRole('link', {name: 'Track settings'}).click();
   await page.getByRole('link', {name: 'Add itch.io channel', exact: true}).click();
   await expect(page.getByLabel('Already linked itch.io games')).toHaveValue('');
   await expect(page.getByRole('option', {name: 'owner/snake', exact: true})).toHaveCount(1);
@@ -1030,13 +1060,13 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
   await game.fill('owner/snake-playtest');
   await expect(page.getByLabel('Already linked itch.io games')).toHaveValue('');
   await page.getByRole('link', {name: 'Back to publishing'}).click();
-  await page.getByRole('link', {name: 'Add Steam to this track'}).click();
+  await page.getByRole('link', {name: 'Track settings'}).click();
+  await page.getByRole('link', {name: 'Add Steam destination', exact: true}).click();
   await expect(page.getByLabel('Steam branch', {exact: false})).toHaveValue('default');
   await expect(page.getByText('Release track Default', {exact: true})).toBeVisible();
   await expect(page.locator('input[name="track_id"]').first()).toHaveValue('fixture-default');
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.getByRole('link', {name: 'Back to publishing'}).click();
-  await addTrack.click();
   await page.getByRole('link', {name: 'Add Steam destination', exact: true}).click();
   await expect(page.getByRole('combobox', {name: /^Release track/})).toHaveValue('');
   await expect(page.getByRole('group', {name: 'New Steam destination'})).toBeVisible();
@@ -1046,19 +1076,21 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
 test('publishing projects can be searched and opened at their build settings', async ({page}) => {
   await page.setViewportSize({width: 390, height: 900});
   const headers = (await page.request.get(origin + '/')).headers();
-  await page.route(origin + '/publishing', route => route.fulfill({headers, body: publishingFragment('github-project-managed')}));
-  await page.goto(origin + '/publishing#projects');
-  const search = page.getByRole('searchbox', {name: 'Search projects'});
+  await page.route(url => url.origin === origin && url.pathname === '/publishing', route =>
+    route.fulfill({headers, body: publishingFragment('github-project-managed', '', new URL(route.request().url()).search.slice(1))}));
+  await page.goto(origin + '/publishing');
+  const search = page.locator('[data-publishing-project-search] input');
+  await expect(search).toBeVisible();
   await search.fill('not found');
   await expect(page.getByText('No projects match.')).toBeVisible();
   await search.fill('SNAKE web');
   await expect(page.getByText('1 project found')).toBeVisible();
-  await expect(page.getByRole('article', {name: 'another game'})).toBeHidden();
-  const project = page.getByRole('article', {name: 'snake game', exact: true});
-  const live = project.getByRole('region', {name: 'Default', exact: true});
-  const testing = project.getByRole('region', {name: 'Testing', exact: true});
-  await expect(live.getByRole('button', {name: 'Prepare rollout'})).toHaveCount(0);
-  await expect(testing.getByRole('button', {name: 'Choose a GitHub release'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'another game'})).toBeHidden();
+  await page.getByRole('link', {name: 'Open project'}).click();
+  const live = page.getByRole('region', {name: 'Default', exact: true});
+  const testing = page.getByRole('region', {name: 'Testing', exact: true});
+  await expect(live.getByRole('button', {name: 'Choose GitHub release'})).toBeVisible();
+  await expect(testing.getByRole('button', {name: 'Choose GitHub release'})).toBeVisible();
   const mobileTracks = await Promise.all([live.boundingBox(), testing.boundingBox()]);
   expect(mobileTracks[0].y).toBeLessThan(mobileTracks[1].y);
   await page.setViewportSize({width: 1180, height: 850});
@@ -1066,10 +1098,10 @@ test('publishing projects can be searched and opened at their build settings', a
   expect(wideTracks[0].y).toBe(wideTracks[1].y);
   expect(wideTracks[0].x).toBeLessThan(wideTracks[1].x);
   await page.setViewportSize({width: 390, height: 900});
-  const settings = project.getByText('Destination settings and tools', {exact: true});
-  await expect(settings.locator('..')).not.toHaveAttribute('open', '');
-  await project.getByRole('link', {name: 'Configure build source'}).click();
-  const edit = project.locator('#destination-settings-fixture-web');
+  await expect(page.getByRole('button', {name: 'Save track'})).toHaveCount(0);
+  await live.getByRole('link', {name: 'itch.io · owner/snake:web', exact: true}).click();
+  await page.getByRole('link', {name: 'Destination settings'}).click();
+  const edit = page.getByRole('heading', {name: 'Destination and build sources'}).locator('..');
   await expect(edit.getByLabel('Release asset filename')).toBeVisible();
   await expect(edit.getByLabel('Destination name')).toBeInViewport();
   await page.reload();
@@ -1080,7 +1112,7 @@ test('publishing projects can be searched and opened at their build settings', a
 test('publishing track chooses a GitHub release with matching archives', async ({page}) => {
   await page.setViewportSize({width: 390, height: 900});
   const headers = (await page.request.get(origin + '/')).headers();
-  await page.route(origin + '/publishing', route => route.fulfill({headers, body: publishingFragment('github-project-linked')}));
+  await page.route(origin + '/publishing?group=fixture-project', route => route.fulfill({headers, body: publishingFragment('github-project-linked')}));
   await page.route(origin + '/actions/publishing/browse-track-releases', route => route.fulfill({
     headers, body: publishingFragment('github-project-track-releases', route.request().postData()),
   }));
@@ -1091,16 +1123,15 @@ test('publishing track chooses a GitHub release with matching archives', async (
     expect(fields.get('source_revision')).toMatch(/^[a-f0-9]{64}$/);
     return route.fulfill({headers, body: publishingFragment('github-project-track-preparing', fields.toString())});
   });
-  await page.goto(origin + '/publishing#projects');
+  await page.goto(origin + '/publishing?group=fixture-project');
   const track = page.getByRole('region', {name: 'Default', exact: true});
-  await expect(track.getByRole('textbox', {name: 'GitHub release tag'})).toBeHidden();
-  await track.getByRole('button', {name: 'Choose a GitHub release'}).click();
+  await expect(track.getByRole('textbox', {name: 'GitHub release tag'})).toHaveCount(0);
+  await track.getByRole('button', {name: 'Choose GitHub release'}).click();
   await expect(page.getByRole('heading', {name: 'Choose a GitHub release'})).toBeVisible();
   await expect(page.getByText('Archive unavailable')).toBeVisible();
   await expect(page.getByRole('button', {name: 'Prepare v2.0.0-rc.1'})).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Prepare v1.2.3'})).toBeVisible();
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await page.getByText('Find a specific tag', {exact: true}).click();
   const tag = page.getByRole('textbox', {name: 'GitHub release tag'});
   await tag.fill('v1.2.3');
   await tag.press('Enter');
@@ -1109,6 +1140,63 @@ test('publishing track chooses a GitHub release with matching archives', async (
   await page.getByRole('button', {name: 'Prepare v1.2.3'}).click();
   await expect(page.getByText('Preparation queued')).toBeVisible();
   await expect(page.getByRole('button', {name: 'Approve uploads'})).toHaveCount(0);
+});
+
+test('an itch.io track can ship a GitHub release without an archive pattern', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 900});
+  const headers = (await page.request.get(origin + '/')).headers();
+  const preparation = origin + '/publishing?preparation=fixture-preparation';
+  const target = origin + '/publishing/workflow-status?preparation=fixture-preparation';
+  let pickedArchive;
+  let uploads = 0;
+  let finish;
+  const ready = new Promise(resolve => { finish = resolve; });
+  await page.route(origin + '/publishing?group=*', route =>
+    route.fulfill({headers, body: publishingFragment('itch-release-flow-project')}));
+  await page.route(origin + '/actions/publishing/browse-releases', route =>
+    route.fulfill({headers, body: publishingFragment('itch-release-flow-picker', route.request().postData())}));
+  await page.route(origin + '/actions/publishing/prepare', route => {
+    pickedArchive = route.request().postData();
+    const fields = new URLSearchParams(pickedArchive);
+    expect(fields.get('archive')).toMatch(/^[a-f0-9]{64}\|snake-web-v1\.2\.3\.zip$/);
+    expect(fields.get('confirmation')).toBeNull();
+    // Playwright follows a fulfilled redirect without running a second page route.
+    return route.fulfill({headers, body: publishingFragment('itch-release-flow-queued', pickedArchive)});
+  });
+  await page.route(preparation, route => route.fulfill({headers, body: publishingFragment('itch-release-flow-queued', pickedArchive)}));
+  await page.route(target, async route => {
+    await ready;
+    return route.fulfill({contentType: 'text/html', body: publishingFragment('itch-release-flow-ready', pickedArchive)});
+  });
+  await page.route(origin + '/actions/publishing/upload', route => {
+    uploads += 1;
+    const fields = new URLSearchParams(route.request().postData());
+    expect(fields.get('confirmation')).toBe('yes');
+    expect(fields.get('artifact')).toBeTruthy();
+    return route.fulfill({contentType: 'text/plain', body: 'Fixture itch.io upload queued'});
+  });
+
+  await page.goto(origin + '/publishing?group=snake');
+  const testing = page.getByRole('region', {name: 'Testing'});
+  await testing.getByRole('button', {name: 'Choose GitHub release'}).click();
+  await expect(page.getByText('owner/snake:web-test', {exact: true})).toBeVisible();
+  await expect(page.getByRole('combobox', {name: 'Archive for v1.2.3'})).toHaveValue(/snake-web-v1\.2\.3\.zip$/);
+  await page.getByRole('button', {name: 'Prepare build for review'}).click();
+  await page.goto(preparation);
+  await expect(page.getByText('Review and approve the upload here when preparation finishes.')).toBeVisible();
+  expect(uploads).toBe(0);
+  finish();
+  const approval = page.getByRole('checkbox', {name: 'Approve v1.2.3 for owner/snake:web-test'});
+  const publish = page.getByRole('button', {name: 'Publish to itch.io'});
+  await expect(approval).toBeVisible();
+  expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await publish.click();
+  await expect(approval).toBeFocused();
+  expect(uploads).toBe(0);
+  await approval.check();
+  await publish.click();
+  await expect(page.getByText('Fixture itch.io upload queued')).toBeVisible();
+  expect(uploads).toBe(1);
 });
 
 test('a private release preserves its tag while the operator checks and reconnects GitHub', async ({page, context}) => {
@@ -1125,7 +1213,7 @@ test('a private release preserves its tag while the operator checks and reconnec
   await context.route(origin + '/credentials/github-status', route => route.fulfill({
     contentType: 'text/html', body: publishingFragment(connected ? 'github-login-complete' : 'github-login-rejected'),
   }));
-  await page.route(origin + '/publishing', route => route.fulfill({headers, body: publishingFragment('github-project-linked')}));
+  await page.route(origin + '/publishing?group=fixture-project', route => route.fulfill({headers, body: publishingFragment('github-project-linked')}));
   await page.route(origin + '/actions/publishing/browse-track-releases', async route => {
     const body = route.request().postData();
     const tag = new URLSearchParams(body).get('tag');
@@ -1133,9 +1221,8 @@ test('a private release preserves its tag while the operator checks and reconnec
     return route.fulfill({headers, body: publishingFragment(tag && !connected ?
       'github-project-track-rejected' : 'github-project-track-releases', body)});
   });
-  await page.goto(origin + '/publishing#projects');
-  await page.getByRole('button', {name: 'Choose a GitHub release'}).click();
-  await page.getByText('Find a specific tag', {exact: true}).click();
+  await page.goto(origin + '/publishing?group=fixture-project');
+  await page.getByRole('button', {name: 'Choose GitHub release'}).click();
   const tag = page.getByRole('textbox', {name: 'GitHub release tag'});
   await tag.fill('v1.2.3');
   await tag.press('Enter');
@@ -1199,8 +1286,11 @@ test('publishing track links channels and reviews a coordinated rollout', async 
   await page.setViewportSize({width: 390, height: 900});
   const root = await page.request.get(origin + '/');
   let statusMode = 'rollout-ready';
+  await page.route(url => url.origin === origin && url.pathname === '/publishing', route => route.fulfill({
+    headers: root.headers(), body: publishingFragment('rollout-project', '', new URL(route.request().url()).search.slice(1)),
+  }));
   for (const [url, mode] of [
-    ['/publishing', 'rollout-project'], ['/actions/publishing/track-save', 'rollout-track'],
+    ['/actions/publishing/track-save', 'rollout-track'],
     ['/actions/publishing/rollout-start', 'rollout-preparing'], ['/actions/publishing/rollout-approve', 'rollout-uploading'],
     ['/actions/publishing/rollout-itch-check', 'rollout-checking'],
     ['/actions/publishing/rollout-steam', 'rollout-recorded'],
@@ -1220,20 +1310,21 @@ test('publishing track links channels and reviews a coordinated rollout', async 
   }
   await page.route(origin + '/publishing/rollout-status?*', route =>
     route.fulfill({contentType: 'text/html', body: publishingFragment(statusMode)}));
-  await page.goto(origin + '/publishing#projects');
-  const project = page.getByRole('article', {name: 'Example Game'});
+  await page.goto(origin + '/publishing');
+  await page.getByRole('link', {name: 'Open project'}).click();
+  await page.getByRole('link', {name: 'Project settings'}).click();
+  const project = page.getByRole('main');
   await project.getByRole('textbox', {name: 'Track name'}).fill('Testing');
   await project.getByRole('combobox', {name: 'Steam destination'}).selectOption('steam');
   await project.getByRole('textbox', {name: 'Steam branch'}).fill('testing');
   await project.getByRole('checkbox', {name: 'owner/game:test', exact: true}).check();
   await project.getByRole('button', {name: 'Add track'}).click();
   await expect(project.getByRole('link', {name: 'Steam · beta · testing · App 123'})).toBeVisible();
-  await project.getByRole('link', {name: 'itch.io · owner/game:test'}).click();
-  await expect(page.locator('#project-qa')).toBeVisible();
+  await expect(project.getByRole('link', {name: 'itch.io · owner/game:test'})).toHaveAttribute('href', '/publishing?destination=qa');
   await project.getByRole('textbox', {name: 'Build version'}).fill('v1');
   await project.getByRole('button', {name: 'Prepare rollout'}).click();
   await expect(page.getByRole('heading', {name: 'Testing rollout · v1'})).toBeVisible();
-  await expect(page.getByRole('link', {name: 'Back to release track'})).toHaveAttribute('href', /^\/publishing#publishing-track-/);
+  await expect(page.getByRole('link', {name: 'Back to release track'})).toHaveAttribute('href', /^\/publishing\?track=.*#publishing-track-/);
   await expect(page.getByText('The builds are ready. Review the destinations and approve their uploads below.')).toBeVisible();
   const approve = page.getByRole('button', {name: 'Approve uploads'});
   await expect(approve).toBeVisible();

@@ -344,21 +344,21 @@ for terminal sign-in and session removal.
    **Advanced destination settings**. Set **Archive storage mount** there to
    keep compressed builds on a mounted HDD or Samba share. The field is
    prefilled when VM setup configured a publishing data disk.
-3. Open an existing track and choose **Add itch.io channel** or **Add Steam to
-   this track** to roll out to both storefronts together. When adding another
+3. Open **Track settings** and choose **Add itch.io channel** or **Add Steam
+   destination** to roll out to both storefronts together. When adding another
    itch.io channel, you can pick a game already linked to the project. To set up
-   **Testing**, open **Add a release track** on the project, pick a storefront,
-   and enter the new track name.
+   **Testing**, select **Add itch.io destination** or **Add Steam destination**
+   on the project and enter the new track name.
    Use the live itch.io channel and Steam’s `default` branch on **Default**.
    Link a separate itch.io channel and reuse the Steam app with its beta branch
-   on **Testing**. Use **Choose a GitHub release** on the track and review both
+   on **Testing**. Use **Choose GitHub release** on the track and review both
    uploads before approving. Set the Steam branch live from Steamworks when the
    rollout is ready.
 
 Use **Search projects** to find a project by name, repository, track, or
-destination. Open **Destination settings and tools** on the project to change
-archive settings or prepare a build for one storefront. A track also links
-directly to its destinations and flags any build source that needs configuring.
+destination. Each track links directly to its destinations. Open a destination
+to prepare a build for one storefront or go to **Destination settings** to
+change its build source and archive options.
 To change a saved storefront target, unlink it from its tracks first or add
 the new target as a separate destination. Use **Open recent rollout** on a
 track to return to its latest review or upload.
@@ -372,7 +372,7 @@ channel name. Add a build source and use **Review destination** to verify the
 channel and source before saving. The panel creates a destination ID for you
 and links to the saved destination if you choose a channel you already configured.
 
-Open **Set up a destination manually** to enter `owner/game:channel` for itch.io,
+Choose **Configure itch.io manually** or **Configure Steam manually** to enter `owner/game:channel` for itch.io,
 or the AppID, DepotID and build account for Steam. Use a test destination for
 the first upload. With a publisher API key saved, **Find Steam apps** fills
 the AppID from Steamworks. For one app build spanning several depots,
@@ -471,11 +471,11 @@ project for a second browser embed, as described in
    the storefront destinations to your tracks. **Testing** can use the Steam
    beta branch and itch.io testing channels. **Default** can use the same
    Steam destination, the `default` branch, and regular itch.io channels.
-2. On the track, select **Choose a GitHub release**. The panel shows which
+2. On the track, select **Choose GitHub release**. The panel shows which
    itch.io channel archives and Steam depot archives are available for each tag.
-   If the tag is older, use **Find a specific tag**. Select **Prepare** for the
+   If the tag is older, use **Find a release by tag**. Select **Prepare** for the
    release you want. Any completed local or shared builds in the track must
-   match that version. **Enter a tag manually** is also available on the track.
+   match that version.
    Review the prepared builds and choose **Approve uploads** when ready.
    If an earlier upload needs reconciliation, open it from the warning on its
    destination card. The rollout updates after you record the outcome.
@@ -499,41 +499,35 @@ project for a second browser embed, as described in
    rollout with the current Default track settings, the panel offers **Open
    Default rollout**. The release picker also links to existing rollouts.
 
-For a separate upload from a single destination, use the destination’s build
-actions, described below.
+### Ship one GitHub release to itch.io
 
-1. In **Git & credentials**, choose **Sign in to GitHub** if the VM needs a
-   login. Under **Projects**, add a destination for each itch.io channel or
-   Steam app you want to publish. Choose **Browse GitHub repositories**, search
-   by owner or name, and select the repository. You can also paste a GitHub URL.
-   In **Add from itch.io**, select **Find release archives** to pick the filename
-   from a published release.
-   For A Simple Snake Game, use the `web` channel, the GitHub repository
-   `bluehexagons/snake2d`, and the `snake-web.zip` release archive. You can
-   enter the planned filename if the first release is still being built. For
-   versioned archives like `game-v1.2.3-linux.zip`, choose the suggested
-   `game-{tag}-linux.zip` pattern if future releases use the same naming scheme.
-2. Create the tag or start the release workflow in GitHub as usual. **More
-   publishing tools → Build jobs**
-   shows recent runs and links to their GitHub logs. To follow a specific
-   workflow, enter its filename from `.github/workflows` in **GitHub Actions
-   workflow** under **Advanced destination settings** when adding from itch.io,
-   or under **Destination tools and settings** when editing. Check that the workflow
-   attached the ZIP or tarball to the published release. Use
-   **Import latest GitHub release** for the stable track, or enable **Track
-   prereleases** to follow that track. **Browse GitHub releases** lists recent
-   stable releases and prereleases with their downloadable archives, starting
-   with your configured track. Expand **Reuse this selection for future releases**
-   if you want to save the selected filenames or version patterns while preparing
-   the exact archives you chose. For a multi-depot Steam app, choose one archive
-   per depot from the same release. With filenames saved, later imports and
-   schedules can select all the depot archives together. Use **Find a specific
-   release** to browse an older tag, or **Show all archives** when the recent list
-   shows only part of a release's archives.
-3. Review the version and archive under **Prepared builds**, then approve the
-   upload. After the first itch.io upload, follow
+1. Under **Publishing → Projects**, open the game and choose **Choose GitHub
+   release** on its itch.io track. You can also open a specific itch.io
+   destination from the track and choose the release there. The first time,
+   import the repository and add the destination as described in
+   [Start with GitHub](#start-with-github).
+2. Select the tag and verify the archive and the exact itch.io channel. For
+   A Simple Snake Game, the repository is `bluehexagons/snake2d` and the browser
+   build is `snake-web.zip`. On a picker with an archive selector, choose
+   **Prepare build for review**. A single itch.io channel can use that picker
+   without a saved archive filename. Coordinated tracks use saved filenames
+   to match each destination to the correct archive.
+3. Wait for the review screen to show the prepared build. Confirm the version
+   and channel, check the approval box, and select **Publish to itch.io**.
+   If the track opened a rollout because its archive filename was already
+   saved, select **Prepare** for the chosen tag and use **Approve uploads**
+   on the rollout review.
+   **Publish history** shows upload progress and itch.io processing status.
+   After the first upload, follow
    [the browser and download setup](#set-up-browser-play-and-downloads-on-itchio)
-   to configure how players get the build.
+   to configure player access.
+
+The GitHub workflow must attach the archive to a published release. **Tools →
+Build jobs** shows recent workflow runs and links to GitHub logs. To follow a
+specific workflow, enter its filename from `.github/workflows` in **Destination
+settings → GitHub Actions workflow**. Use **Find a release by tag** for older
+tags or **Show all archives** when the recent list is truncated. For a multi-depot
+Steam app, select one archive per depot from the same release.
 
 The publisher uses the VM’s GitHub CLI login. If GitHub rejects the login
 while you’re viewing a private release, open **GitHub sign-in** from the release
@@ -547,15 +541,14 @@ to the release tag's commit and a matching Actions run when available.
 Destinations can also require signed artifact attestations before preparation.
 For versioned filenames and archives with an outer directory,
 see the [GitHub import requirements](game-publishing-operations.md#import-a-github-release).
-Open **More publishing tools → GitHub releases** to find the prepared builds, itch.io
+Open **Tools → GitHub release activity** to find the prepared builds, itch.io
 channel receipts, and Steam upload and branch BuildIDs for a tag.
 
 <a id="unattended-uploads-and-promotion"></a>
 
 ## Preparation schedules and manual publishing
 
-1. In **Projects**, prepare the chosen source. Open **Destination tools and
-   settings → Schedule build preparation**
+1. In **Projects**, open the destination and choose **Schedule build preparation**
    to check regularly for a GitHub release, local export, or shared ZIP. A
    GitHub schedule skips an unchanged asset; the schedule card shows the last
    check, prepared version, and any issue to resolve.
@@ -566,7 +559,7 @@ channel receipts, and Steam upload and branch BuildIDs for a tag.
    Expand **Checksums and build details** to inspect the archive and checksums.
    For itch.io, **itch.io file comparison** shows added, changed, and removed
    files after you select **Compare with current itch.io build**.
-   Use **Destination tools and settings → View itch.io channels** to see
+   Use **View itch.io channels** on the destination screen to see
    current and pending BuildIDs for channels your Butler account can access.
    For Steam, expand **SteamPipe preview** to generate the manifests locally
    so you can check the build before uploading.

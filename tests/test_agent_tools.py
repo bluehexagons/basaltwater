@@ -1128,7 +1128,8 @@ class TestAgentCredentialRotation(unittest.TestCase):
 
     def test_active_github_auth_reads_keyring_token_through_gh(self):
         with tempfile.TemporaryDirectory() as directory:
-            source = os.path.join(directory, "hosts.yml")
+            source = os.path.join(directory, ".config", "gh", "hosts.yml")
+            os.makedirs(os.path.dirname(source))
             with open(source, "w", encoding="utf-8") as file_obj:
                 file_obj.write("github.com:\n  user: octocat\n")
             os.chmod(source, 0o600)
@@ -1139,6 +1140,7 @@ class TestAgentCredentialRotation(unittest.TestCase):
             )()
             with (
                 patch("lib.agent_auth._active_source_path", return_value=source),
+                patch("lib.setup_common.github_environment", return_value={"HOME": directory}) as environment,
                 patch("lib.setup_common.shutil.which", return_value="/usr/bin/gh"),
                 patch("lib.setup_common.subprocess.run", return_value=completed) as run,
                 patch("lib.agent_auth._run_remote_script") as remote,
@@ -1159,12 +1161,14 @@ class TestAgentCredentialRotation(unittest.TestCase):
 
             self.assertEqual(result, 0)
             self.assertIn(b"active-token", remote.call_args.args[4])
+            self.assertEqual(os.fspath(environment.call_args.args[0]), directory)
             run.assert_called_once_with(
                 ["/usr/bin/gh", "auth", "token", "--hostname", "github.com"],
                 check=False,
                 capture_output=True,
                 text=True,
                 timeout=20,
+                env={"HOME": directory},
             )
 
     def test_set_rejects_multiple_credential_sources(self):

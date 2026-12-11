@@ -7,10 +7,11 @@ from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing import (
-    _STYLE, _checkbox, _destination, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input, _itch_channel_help, _select,
+    _checkbox, _destination, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input, _itch_channel_help,
+    _publishing_screen, _screen_intro, _select,
 )
 from common.service_tools.web_panel_publishing_import import _button, _notice, _release_picker, _safe_address
-from common.service_tools.web_panel_templates import render_document
+from common.service_tools.web_panel_publishing_navigation import record_href
 from lib.agent_git_settings import GitSettingsError
 from lib.agent_github import GitHubRepositoryLookupError
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError, ReleasePending, release_choices
@@ -54,8 +55,8 @@ def project_href(group: str, provider: str = "", track: str = "") -> str:
             query["track"] = track
         return PATH + "?" + urlencode(query)
     if track:
-        return "/publishing#publishing-track-" + track
-    return "/publishing#publishing-project-" + group if group else PATH
+        return record_href("publishing-track-" + track)
+    return record_href("publishing-project-" + group) if group else PATH
 
 
 def parse_query(raw: str) -> tuple[str, str, str]:
@@ -91,7 +92,7 @@ def render_import(state, page_style: str, *, group: str = "", repository: str = 
                 '<a href="/credentials#github-token">Manage GitHub sign-in</a></p>' +
                 _form(state, _github_repository_field(_safe_address(repository), browse=True, required=True, opened=True) +
                       _button("Link repository" if group else "Import project", "import", primary=True), group=group) + "</section>")
-    return _document(state, page_style, title, content, project_href(group) if group else "/publishing#projects")
+    return _document(state, page_style, title, content, project_href(group) if group else "/publishing")
 
 
 def render_setup(state, page_style: str, group: str, service: str, track_id: str = "") -> str:
@@ -229,10 +230,10 @@ def render_destination(state, page_style: str, group: dict, service: str, values
 
 
 def _document(state, page_style: str, title: str, content: str, back: str) -> str:
-    return render_document(title=title, style=page_style + _STYLE + _STYLE_SETUP, navigation=state.navigation("publishing"),
-                           header='<header class="dashboard-header"><h1>' + title + '</h1><a class="refresh-link" href="' +
-                           back + '">Back to publishing</a></header>',
-                           content='<div class="publishing publishing-setup">' + content + '</div>', footer="")
+    intro = _screen_intro('<a href="' + _escape(back) + '">Back to publishing</a>', "", [])
+    return _publishing_screen(state, page_style + _STYLE_SETUP, title, "project",
+                              intro + '<div class="publishing-setup">' + content + '</div>',
+                              steam="steamcmd" in state.features().tools)
 
 
 def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:

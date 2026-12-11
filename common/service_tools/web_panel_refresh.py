@@ -343,7 +343,7 @@ SCRIPT = r'''(() => {
   function applyPublishingWorkflow(root, fragment) {
     const ids = ['publishing-activity', 'builds', 'history', 'releases', 'release-overview', 'jobs'];
     const sections = ids.map(id => [document.getElementById(id), fragment.getElementById(id)]);
-    if (sections.slice(0, 3).some(([current, next]) => !current || !next)) throw Error('Invalid publishing status');
+    if (sections.some(([current, next]) => current && !next)) throw Error('Invalid publishing status');
     const main = root.closest('.publishing');
     const active = root.dataset.active;
     const focused = document.activeElement;
@@ -388,7 +388,12 @@ SCRIPT = r'''(() => {
     }
     restoreFocus(main, focused);
     if (active === 'true' && root.dataset.active === 'false') {
-      main.querySelector('[data-workflow-announcement]').textContent = 'Publishing activity finished. Review Prepared builds, Publish history or Steam releases for the result.';
+      const announcement = main.querySelector('[data-workflow-announcement]');
+      if (announcement) {
+        announcement.textContent = document.querySelector('#builds .publishing-approval')
+          ? 'The build is ready. Review and approve the upload.'
+          : 'Publishing activity finished. Review the updated status.';
+      }
     }
   }
   const publishingAccounts = document.querySelector('[data-publishing-accounts]');
@@ -532,9 +537,29 @@ SCRIPT = r'''(() => {
     filterProjects();
   }
   function revealLinkedPublishingTarget() {
-    const target = document.getElementById(location.hash.slice(1));
+    const anchor = location.hash.slice(1);
+    const target = document.getElementById(anchor);
+    if (!target && anchor && location.pathname === '/publishing' && !location.search) {
+      const query = new URLSearchParams();
+      const record = /^(publishing-project|publishing-track|destination-settings|project|preparation|build|run)-([\w-]+)$/.exec(anchor);
+      const screen = {accounts: 'accounts', builds: 'builds', history: 'history', releases: 'releases', jobs: 'jobs',
+        'new-destination': 'new-destination', 'build-jobs': 'build-jobs', 'build-preparations': 'builds',
+        'release-overview': 'release-overview', 'publishing-tools': 'tools', writing: 'writing', 'steamworks-api': 'accounts'}[anchor];
+      if (screen) query.set('view', screen);
+      else if (record) {
+        const field = {'publishing-project': 'group', 'publishing-track': 'track', 'destination-settings': 'destination',
+          project: 'destination', preparation: 'preparation', build: 'build', run: 'run'}[record[1]];
+        if (record[1] === 'destination-settings') query.set('view', 'destination-settings');
+        query.set(field, record[2]);
+      } else {
+        const oldSection = /^(account|release|draft|job)-[\w-]+$/.exec(anchor);
+        if (oldSection) query.set('view', {account: 'accounts', release: 'releases', draft: 'writing', job: 'jobs'}[oldSection[1]]);
+      }
+      if (query.size) location.replace('/publishing?' + query + location.hash);
+      return;
+    }
     if (!target || !target.closest('.publishing')) return;
-    let revealed = target.classList.contains('publishing-record-content');
+    let revealed = !!target.closest('details:not([open])');
     if (projectFilter && target.closest('[data-publishing-project][hidden]')) {
       projectFilter.value = '';
       projectFilter.dispatchEvent(new Event('input'));
@@ -544,9 +569,9 @@ SCRIPT = r'''(() => {
       revealed ||= !disclosure.open;
       disclosure.open = true;
     }
-    if (revealed) (target.classList.contains('publishing-record-content') ? target.closest('details') : target).scrollIntoView();
+    if (revealed) (target.closest('.publishing-record-card') || target).scrollIntoView();
   }
-  if (publishingWorkflow) {
+  if (document.querySelector('.publishing')) {
     revealLinkedPublishingTarget();
     window.addEventListener('hashchange', revealLinkedPublishingTarget);
   }

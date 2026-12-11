@@ -110,10 +110,12 @@ from common.service_tools import web_panel_publishing_import as publishing_impor
 from common.service_tools import web_panel_publishing_releases as publishing_releases
 from common.service_tools import web_panel_publishing_rollouts as publishing_rollouts
 from common.service_tools import web_panel_publishing_github as publishing_github
+from common.service_tools import web_panel_publishing_navigation as publishing_navigation
 from lib.publishing import Publishing
 from lib.publishing_rollouts import MAX_ITCH_CHANNELS, RolloutError, rollout_details
 from lib.publishing_auth import PublishingAuth
 from lib.publishing_build_status import PublishingBuildStatus
+from lib.publishing_preparation import ReleaseTrackChanged
 from lib.publishing_steam import BetaReviewExpired
 from lib.publishing_store import PublishingBusy, identifier
 from common.service_tools.web_panel_maintenance import (
@@ -2225,11 +2227,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         selection = {}
         if path in {"/publishing", PUBLISHING_WORKFLOW_STATUS_PATH} and parsed.query:
             try:
-                query = urllib.parse.parse_qs(parsed.query, strict_parsing=True, max_num_fields=1)
-                if set(query) not in ({"run"}, {"build"}):
-                    raise ValueError("Unknown publishing filter")
-                field, = query
-                selection["run_id" if field == "run" else "artifact_id"] = identifier(query[field][0])
+                selection = publishing_navigation.parse_query(parsed.query, workflow_only=path == PUBLISHING_WORKFLOW_STATUS_PATH)
             except ValueError:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing query\n", "text/plain")
                 return
@@ -2676,7 +2674,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         finally:
             self.state.status.requests.release()
         if saved:
-            self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/publishing#project-" + saved})
+            self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": publishing_navigation.record_href("project-" + saved)})
             return
         self._send(HTTPStatus.OK, publishing_import.render_import(self.state, _PAGE_STYLE, content), "text/html")
 
@@ -2767,11 +2765,21 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             elif steam_lookup:
                 feedback = {"error": "Could not check Steamworks. Verify the publisher key has access to this AppID, check the destination and wait for any active Steam operation to finish. Steamworks Builds & Betas is available from Publish history.",
                             "run_id": submitted_run, "open_release_id": submitted_release}
+            elif isinstance(exc, ReleaseTrackChanged):
+                feedback = {"error": str(exc)}
             elif picked_release:
                 feedback = {"error": "Could not queue the selected GitHub archive. Check whether a preparation is already in progress or the destination changed, then browse releases again."}
                 if values.get("remember", [""])[0]:
                     feedback["error"] = ("Could not save the archive selection and queue preparation. Check for an active preparation, "
                                          "then browse releases again. Use a distinct filename per depot or prepare the selection once.")
+                try:
+                    body = publishing_releases.render_releases(self.state, _PAGE_STYLE, values["project"][0],
+                        tag=values.get("tag", [""])[0], track_id=values.get("track", [""])[0], error=feedback["error"])
+                except (KeyError, OSError, RuntimeError, ValueError):
+                    pass
+                else:
+                    self._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
+                    return
             elif action == "prepare-retry":
                 feedback = {"error": "Could not retry the selected archive. Wait for any active preparation to finish. If the destination changed, browse its releases again."}
             elif isinstance(exc, BetaReviewExpired):
@@ -2781,11 +2789,28 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             elif isinstance(exc, PublishingBusy) and action in {"reconcile", "release-confirm", "itch-allow-retry"}:
                 body = render_publishing(self.state, _PAGE_STYLE,
                     error="Wait for the active storefront operation to finish. Check the storefront again before recording the outcome.",
-                    run_id=values.get("run", [""])[0])
+                    run_id=values.get("run", [""])[0], view="releases" if action == "release-confirm" else "history")
                 self._send(HTTPStatus.CONFLICT, body, "text/html")
                 return
             else:
                 feedback = {"error": "The publishing action could not complete. Check the selected project's configuration, review status, time window and saved operation history. Authentication inputs are never echoed; re-enter them to retry."}
+            if set(feedback) == {"error"}:
+                for field, screen in (("artifact", "build"), ("run", "run"), ("release", "release"), ("track", "publishing-track"),
+                                      ("group", "publishing-project"), ("id", "destination-settings"),
+                                      ("job", "job"), ("draft", "draft")):
+                    if action not in {"login-input", "login-cancel"} and field in values and values[field][0]:
+                        try:
+                            key = identifier(values[field][0])
+                            where = publishing_navigation.record_href(screen + "-" + key)
+                            feedback.update(publishing_navigation.parse_query(urllib.parse.urlsplit(where).query))
+                            if field == "release":
+                                feedback["open_release_id"] = key
+                        except ValueError:
+                            pass
+                        break
+                else:
+                    if action in {"login", "logout", "login-cancel"}:
+                        feedback["view"] = "accounts"
             self._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_publishing(self.state, _PAGE_STYLE, **feedback), "text/html")
             return
         finally:
@@ -2801,14 +2826,14 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if result is not None and "rollout" in result:
             location = publishing_rollouts.rollout_href(result["rollout"])
         elif result is not None and "fragment" in result:
-            location = "/publishing#" + result["fragment"]
+            location = publishing_navigation.record_href(result["fragment"])
         elif result is not None:
             run_id = result["run"]
-            location = "/publishing?" + urllib.parse.urlencode({"run": run_id}) + "#run-" + run_id
+            location = publishing_navigation.record_href("run-" + run_id)
         elif action in {"itch-key", "steam-api", "login", "login-input", "login-cancel", "logout"}:
-            location = "/publishing#accounts"
+            location = publishing_navigation.href("accounts")
         elif action in {"itch-preview", "steam-preview"}:
-            location = "/publishing#build-" + values["artifact"][0]
+            location = publishing_navigation.record_href("build-" + values["artifact"][0])
         else:
             location = "/publishing"
         self.send_header("Location", location)
@@ -2822,7 +2847,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         browse = path == publishing_releases.ACTION
         track_browse = path == publishing_rollouts.RELEASES_ACTION
         fields = {"csrf"} if catalog else {"csrf", "track" if track_browse else "project"}
-        allowed = fields | {"tag"} if browse or track_browse else fields
+        allowed = fields | ({"tag", "track"} if browse else {"tag"} if track_browse else set())
         if not fields <= set(values) <= allowed or any(len(entries) != 1 for entries in values.values()):
             self._send(HTTPStatus.BAD_REQUEST, "Choose a release track\n" if track_browse else "Choose a publishing destination\n", "text/plain")
             return
@@ -2837,10 +2862,11 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                     raise ValueError("SteamCMD is not installed.")
                 apps = partner_apps(self.state.publishing)
                 error = "" if apps else "Steamworks returned no apps for this publisher key."
-                page = render_publishing(self.state, _PAGE_STYLE, steam_catalog=apps, error=error)
+                page = render_publishing(self.state, _PAGE_STYLE, view="new-destination", storefront="steamcmd", steam_catalog=apps, error=error)
             elif browse:
                 page = publishing_releases.render_releases(self.state, _PAGE_STYLE, values["project"][0],
-                                                           tag=values.get("tag", [""])[0])
+                                                           tag=values.get("tag", [""])[0],
+                                                           track_id=identifier(values["track"][0]) if "track" in values else "")
             elif track_browse:
                 page = publishing_rollouts.render_track_releases(self.state, _PAGE_STYLE, values["track"][0],
                                                                  tag=values.get("tag", [""])[0].strip())
@@ -2848,7 +2874,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 page = publishing_releases.render_itch_channels(self.state, _PAGE_STYLE, values["project"][0])
         except (KeyError, OSError, RuntimeError, ValueError, http.client.HTTPException) as exc:
             message = ("Could not list Steam apps. Check the saved Steamworks publisher key in Accounts." if catalog
-                       else str(exc) if track_browse and isinstance(exc, RolloutError)
+                       else str(exc) if isinstance(exc, (ReleaseTrackChanged, RolloutError))
                        else "Could not load the release track. Return to Projects and try again." if track_browse
                        else "Could not load the publishing destination. Return to Projects and try again.")
             self._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_publishing(self.state, _PAGE_STYLE, error=message), "text/html")

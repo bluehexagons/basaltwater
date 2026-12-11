@@ -7,11 +7,13 @@ import subprocess
 from urllib.parse import quote
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
-from common.service_tools.web_panel_publishing import _STYLE, _disclose, _escape, _fact, _hidden, _input, _publishing_form, _select, _time
-from common.service_tools.web_panel_templates import render_document
+from common.service_tools.web_panel_publishing import (
+    _disclose, _escape, _fact, _hidden, _input, _link, _panel, _publishing_form, _publishing_screen, _screen_intro, _select, _time,
+)
 from lib.publishing import project_revision, steam_depots
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError, expand_asset_pattern, release_archive_choices, suggest_asset_pattern
 from lib.publishing_itch import list_channels
+from lib.publishing_preparation import require_single_itch_track
 from lib.publishing_store import identifier, now
 
 ACTION = "/actions/publishing/browse-releases"
@@ -25,36 +27,44 @@ def github_release_error(error: ReleaseImportError, retry: str) -> str:
     return '<aside class="status failed">' + content + retry + '</aside>'
 
 
-def render_releases(state, page_style: str, project_id: str, *, tag: str = "") -> str:
+def render_releases(state, page_style: str, project_id: str, *, tag: str = "", track_id: str = "", error: str = "") -> str:
     project_id = identifier(project_id)
     publishing = state.publishing
     with publishing.store.transaction() as db:
         project = publishing.store.get(db, "projects", project_id)
         revision = project_revision(project)
+        if track_id:
+            track = require_single_itch_track(publishing.store, db, track_id, project)
     repository = project.get("github_repository")
     if not repository or project["provider"] not in state.features().tools:
         raise ValueError("Choose an installed publishing destination with a GitHub repository")
-    title = project.get("title", project_id)
+    title = track["name"] if track_id else project.get("title", project_id)
     context = project["target"]
     depots = steam_depots(project) if project.get("extra_depots") else []
     mappings = project.get("github_depot_assets", {})
     if project["provider"] == "steamcmd":
         context = "Steam AppID " + context + " · " + ("Depots " + ", ".join(depots) if depots else "Depot " + project["depot"])
     form = _publishing_form(state, True)
-    project_field = _hidden("project", project_id)
-    tag = tag.strip()
-    refresh = form("browse-releases", project_field, "Show recent releases" if tag else "Refresh releases")
-    retry = form("browse-releases", project_field + (_hidden("tag", tag[:128]) if tag else ""), "Try again", style="primary")
-    find_tag = form("browse-releases", project_field + _input("tag", "Release tag", tag[:128], hint="For example, v1.2.3."),
+    project_field = _hidden("project", project_id) + (_hidden("track", track_id) if track_id else "")
+    requested_tag = tag.strip()
+    refresh = form("browse-releases", project_field, "Show recent releases" if requested_tag else "Refresh releases")
+    retry = form("browse-releases", project_field + (_hidden("tag", requested_tag[:128]) if requested_tag else ""),
+                 "Try again", style="primary")
+    find_tag = form("browse-releases", project_field + _input("tag", "Release tag", requested_tag[:128], hint="For example, v1.2.3."),
                     "Find release by tag")
-    content = ('<p><strong>' + _escape(title) + '</strong> · ' + _escape(context) + '</p>'
-               '<p>' + ('Choose a different archive for each depot from one release in ' if depots else 'Choose an archive from ') +
-               '<a href="https://github.com/' + _escape(repository) + '/releases">' + _escape(repository) +
-               '</a>. You’ll review the build before uploading.</p>')
+    back = _link("Back to release track", "project", track=track_id, anchor="publishing-track-" + track_id) if track_id else (
+        _link("Back to destination", "destination", destination=project_id))
+    content = _screen_intro(back, _escape(title), [])
+    content += _panel("Upload destination", '<p><strong>' + _escape(context) + '</strong></p>'
+                      '<p>' + ('Choose a different archive for each depot from one release in ' if depots else 'Choose an archive from ') +
+                      '<a href="https://github.com/' + _escape(repository) + '/releases">' + _escape(repository) +
+                      '</a>. You’ll review the prepared build before approving the upload.</p>')
+    if error:
+        content += '<p class="status failed" role="alert">' + _escape(error) + '</p>'
     load_failed = False
     try:
         releases = release_archive_choices(publishing.home, repository, private=project.get("github_private", False),
-                                           preferred=project.get("github_asset", ""), depot_patterns=tuple(mappings.values()), tag=tag)
+                                           preferred=project.get("github_asset", ""), depot_patterns=tuple(mappings.values()), tag=requested_tag)
     except ReleaseImportError as exc:
         load_failed = True
         content += github_release_error(exc, retry)
@@ -62,17 +72,16 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "") -
         load_failed = True
         content += github_release_error(ReleaseImportError("Could not list GitHub releases. Check the repository and the VM’s connection."), retry)
     else:
-        content += _disclose("Find a specific release", find_tag, opened=bool(tag))
         releases = [release for release in releases if len(release["archives"]) >= len(depots)]
         releases.sort(key=lambda release: release["prerelease"] != bool(project.get("github_prerelease")))
         if not releases:
-            missing = "This release does not contain " if tag else "None of the recent releases contain "
+            missing = "This release does not contain " if requested_tag else "None of the recent releases contain "
             need = "enough eligible archives for these depots" if depots else "a supported ZIP or tar.gz with a SHA-256 digest"
-            content += '<p>' + missing + need + '.</p>'
+            content += '<p class="empty">' + missing + need + '. Attach the build archive to a published GitHub release.</p>'
         for release in releases:
             tag = release["tag"]
             url = "https://github.com/" + repository + "/releases/tag/" + quote(tag, safe="")
-            track = 'Prerelease' if release["prerelease"] else 'Stable release'
+            release_type = 'Prerelease' if release["prerelease"] else 'Stable release'
             options = [("", "Choose an archive")]
             archive_ids = {}
             patterns = []
@@ -87,7 +96,7 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "") -
                     patterns.append(pattern)
                 archive_ids[name] = archive["pin"] + "|" + name
                 options.append((archive_ids[name], label))
-            fields = _hidden("project", project_id) + _hidden("tag", tag) + _hidden("revision", revision)
+            fields = project_field + _hidden("tag", tag) + _hidden("revision", revision)
             if depots:
                 fields += "".join(_select("depot_" + depot, "Archive for depot " + depot, options,
                                           selected=archive_ids.get(expand_asset_pattern(mappings.get(depot, ""), tag), ""))
@@ -107,23 +116,15 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "") -
                 + ('<p>Suggested filename patterns include <code>' + _escape(patterns[0]) + '</code>.</p>' if patterns else '')
                 + '<p class="publishing-muted">Saving a new filename or pattern requires fresh reviews for this destination. '
                   'Resume any preparation schedule to use the new settings.</p>')
-            content += ('<section class="publishing-card"><h2><a href="' + _escape(url) + '">' +
-                        _escape(tag) + '</a></h2><p>' + track + '</p>' +
+            content += ('<section class="publishing-card publishing-screen-card"><div class="publishing-heading"><h2><a href="' +
+                        _escape(url) + '">' + _escape(tag) + '</a></h2><span class="publishing-muted">' + release_type + '</span></div>' +
                         form("prepare-depots" if depots else "prepare", fields,
-                             "Prepare all selected depots" if depots else "Prepare selected archive",
-                             fragment="build-preparations", style="primary"))
+                             "Prepare all selected depots" if depots else "Prepare build for review", style="primary"))
             if release["more_archives"]:
                 content += form("browse-releases", project_field + _hidden("tag", tag), "Show all archives for " + tag)
             content += '</section>'
-    if load_failed:
-        content += _disclose("Find a specific release", find_tag, opened=bool(tag))
-    if not load_failed or tag:
-        content += refresh
-    return render_document(title="Browse GitHub releases", style=page_style + _STYLE,
-                           navigation=state.navigation("publishing"),
-                           header='<header class="dashboard-header"><h1>Browse GitHub releases</h1>'
-                                  '<a class="refresh-link" href="/publishing#project-' + _escape(project_id) + '">Back to destination</a></header>',
-                           content='<div class="publishing">' + content + '</div>', footer="")
+    content += _panel("Find a release by tag", find_tag + (refresh if not load_failed or requested_tag else ""))
+    return _publishing_screen(state, page_style, "Choose GitHub release", "project", content, steam="steamcmd" in state.features().tools)
 
 
 def render_itch_channels(state, page_style: str, project_id: str) -> str:
@@ -139,10 +140,10 @@ def render_itch_channels(state, page_style: str, project_id: str) -> str:
     try:
         channels = list_channels(publishing, game)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-        content += '<p role="alert">Could not read channels. Check Butler and the account saved in <a href="/publishing#accounts">Accounts</a>.</p>'
+        content += '<p role="alert">Could not read channels. Check Butler and the account saved in ' + _link("Accounts", "accounts") + '.</p>'
     else:
         if channels is None:
-            content += '<p><a href="/publishing#accounts">Sign in to itch.io</a> to list channels, including private projects you can manage.</p>'
+            content += '<p>' + _link("Sign in to itch.io", "accounts") + ' to list channels, including private projects you can manage.</p>'
         elif not channels:
             content += '<p>Butler returned no channels.</p>'
         else:
@@ -156,8 +157,6 @@ def render_itch_channels(state, page_style: str, project_id: str) -> str:
                     content += _fact(label, _escape(detail))
                 content += '</dl></section>'
     content += form("itch-channels", _hidden("project", project_id), "Refresh channels")
-    return render_document(title="itch.io channels", style=page_style + _STYLE,
-                           navigation=state.navigation("publishing"),
-                           header='<header class="dashboard-header"><h1>itch.io channels</h1>'
-                                  '<a class="refresh-link" href="/publishing#project-' + _escape(project_id) + '">Back to destination</a></header>',
-                           content='<div class="publishing">' + content + '</div>', footer="")
+    back = _screen_intro(_link("Back to destination", "destination", destination=project_id), "", [])
+    return _publishing_screen(state, page_style, "itch.io channels", "destination", back + content,
+                              steam="steamcmd" in state.features().tools)

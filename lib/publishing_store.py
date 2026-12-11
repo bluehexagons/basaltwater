@@ -127,11 +127,16 @@ class PublishingStore:
         rows = connection.execute("SELECT document FROM records WHERE kind=? ORDER BY rowid DESC LIMIT ?", (kind, limit))
         return [json.loads(row[0]) for row in rows]
 
-    def snapshot(self, *, include_uploads: bool = False, run_id: str = "", artifact_id: str = "") -> dict:
+    def snapshot(self, *, include_uploads: bool = False, run_id: str = "", artifact_id: str = "",
+                 preparation_id: str = "") -> dict:
         from lib.publishing_release_storage import archive_default
 
         with self.transaction() as db:
             result = {"github_archive_default": archive_default(db)}
+            if preparation_id:
+                row = db.execute("SELECT json_extract(document, '$.artifact') FROM records WHERE kind='preparations' AND id=?",
+                                 (identifier(preparation_id),)).fetchone()
+                artifact_id = row[0] if row and row[0] else ""
             actionable = {
                 "preparations": ("queued", "running"),
                 "jobs": ("enabled", "paused"),
@@ -150,7 +155,7 @@ class PublishingStore:
                     priority = "CASE WHEN " + state + " THEN 0 ELSE 1 END,"
                 document = ("json_set(json_remove(document, '$.entries'), '$.file_count', json_array_length(document, '$.entries'))"
                             if kind == "artifacts" else "document")
-                selected = {"runs": run_id, "artifacts": artifact_id}.get(kind, "")
+                selected = {"runs": run_id, "artifacts": artifact_id, "preparations": preparation_id}.get(kind, "")
                 rows = db.execute(f"SELECT {document} FROM records WHERE kind=? ORDER BY " + priority + " rowid DESC LIMIT 200",
                                   (kind, *states)).fetchall()
                 if selected:

@@ -6,10 +6,9 @@ import subprocess
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing import (
-    IMPORT_PATH, _STYLE, _checkbox, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input,
-    _itch_channel_help, _select,
+    IMPORT_PATH, _checkbox, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input,
+    _itch_channel_help, _link, _publishing_screen, _screen_intro, _select,
 )
-from common.service_tools.web_panel_templates import render_document
 from lib.publishing import DestinationExists, target
 from lib.publishing_archive import archive_directory
 from lib.publishing_artifacts import checked_directory
@@ -67,7 +66,7 @@ def _start(state, *, games: list | None = None, address: str = "", error: str = 
             content += _notice("itch.io returned no editable projects with a standard game URL.")
         content += _form(state, _button("Find my itch.io projects", "catalog") +
                          '<p class="publishing-muted">Listing projects uses the account API key saved in '
-                         '<a href="/publishing#accounts">Accounts</a>.</p>')
+                         + _link("Accounts", "accounts") + '.</p>')
     content += _form(state, _input("game", "itch.io game URL or owner/game", _safe_address(address), hint="You can paste the game URL with any saved Butler login.") +
                      _button("Continue with this address", "choose", primary=True))
     return content + '</section>'
@@ -148,7 +147,7 @@ def _configure(state, values: dict[str, str], *, channels: list | None = None, r
     fields += _disclose("Advanced destination settings", advanced + _fieldset("Completed builds and Gogs", completed),
                        opened=bool(error or notice))
     existing_link = ('<p class="status" role="status">This itch.io channel is already configured. '
-                     '<a href="/publishing#project-' + _escape(existing) + '">Open the saved destination</a></p>') if existing else ""
+                     + _link("Open the saved destination", "destination", destination=existing) + '</p>') if existing else ""
     reconnect = '<p>' + GITHUB_SIGN_IN_LINK + ', then choose Find release archives again.</p>' if reconnect_github else ""
     return ('<section class="publishing-card"><h2>Configure ' + _escape(values.get("title") or game) + "</h2><p><code>" + _escape(game) +
             '</code> · <a href="' + IMPORT_PATH + '">Choose a different game</a></p>' +
@@ -197,12 +196,10 @@ def render_import(state, page_style: str, content: str | None = None) -> str:
 .publishing-import-list li { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 5px 0; border-top: 1px solid var(--line); }
 .publishing-import .publishing-facts dd { overflow-wrap: anywhere; }
 """
-    return render_document(
-        title="Add from itch.io", style=page_style + _STYLE + style, navigation=state.navigation("publishing"),
-        header='<header class="dashboard-header"><h1>Add from itch.io</h1><a class="refresh-link" href="/publishing#projects">Back to projects</a></header>',
-        content='<div class="publishing publishing-import">' + (_start(state) if content is None else content) + '</div>',
-        footer="",
-    )
+    intro = _screen_intro(_link("Back to projects"), "", [])
+    return _publishing_screen(state, page_style + style, "Add from itch.io", "project",
+                              intro + '<div class="publishing-import">' + (_start(state) if content is None else content) + '</div>',
+                              steam="steamcmd" in state.features().tools)
 
 
 def _suggest_destination(manager, destination: str) -> tuple[str, str]:

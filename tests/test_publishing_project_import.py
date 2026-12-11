@@ -91,7 +91,7 @@ class ProjectImportTests(unittest.TestCase):
             self.assertEqual(len(self.publisher.status()["projects"]), 1)
             saved = self.submit("save", github_asset="web.zip", **settings)
             self.assertEqual(saved._send.call_args.args[0], 303)
-            self.assertEqual(saved._send.call_args.kwargs["headers"]["Location"], "/publishing#project-example-web")
+            self.assertEqual(saved._send.call_args.kwargs["headers"]["Location"], "/publishing?destination=example-web#project-example-web")
             projects = {p["id"]: p for p in self.publisher.status()["projects"]}
             self.assertEqual(projects["example-web"]["gogs_repository"], "https://git.example.test/example/game.git")
             worker.assert_not_called()
@@ -137,9 +137,9 @@ class ProjectImportTests(unittest.TestCase):
         page = self.submit("edit", **fields, suggested_id="game-web")._send.call_args.args[1]
         self.assertIn('name="id" type="text" value=""', page)
         saved = self.submit("save", **fields, suggested_id="game-web")
-        self.assertEqual(saved._send.call_args.kwargs["headers"]["Location"], "/publishing#project-game-web")
+        self.assertEqual(saved._send.call_args.kwargs["headers"]["Location"], "/publishing?destination=game-web#project-game-web")
         page = self.submit("review", game="owner/game", channel="web")._send.call_args.args[1]
-        self.assertIn('href="/publishing#project-game-web">Open the saved destination', page)
+        self.assertIn('href="/publishing?destination=game-web">Open the saved destination', page)
         self.assertNotIn("Save destination", page)
         page = self.submit("review", **{**fields, "game": "other/game"})._send.call_args.args[1]
         self.assertIn('<dt>Destination ID</dt><dd>game-web-2</dd>', page)

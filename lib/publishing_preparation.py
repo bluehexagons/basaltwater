@@ -28,6 +28,20 @@ from lib.publishing_store import digest, file_lock, identifier, now, private_dir
 from lib.release_management import validate_release_tag
 
 
+class ReleaseTrackChanged(ValueError):
+    """A single-channel release choice no longer matches the track."""
+
+
+def require_single_itch_track(store, db, track_id: str, project: dict) -> dict:
+    try:
+        track = store.get(db, "publishing_tracks", track_id)
+    except ValueError:
+        track = {}
+    if track.get("destinations") != [project["id"]] or project["provider"] != "butler":
+        raise ReleaseTrackChanged("This release track changed. Open the project to choose a new release.")
+    return track
+
+
 def _mapped_depot_source(project: dict, tag: str = "") -> dict:
     return {"kind": "github-depots", "repository": project["github_repository"], "tag": tag,
             "depots": {depot: {"asset": filename} for depot, filename in project["github_depot_assets"].items()},
@@ -36,9 +50,13 @@ def _mapped_depot_source(project: dict, tag: str = "") -> dict:
 
 def queue_preparation(publishing: Publishing, project_id: str, *, tag: str = "", asset: str = "",
                       latest: bool = False, archive_pin: str = "", expected_revision: str = "",
-                      depots: dict[str, str] | None = None, remember: str = "") -> dict:
+                      depots: dict[str, str] | None = None, remember: str = "", single_itch_track: str = "") -> dict:
     with publishing.store.transaction() as db:
         project = publishing.store.get(db, "projects", project_id)
+        if single_itch_track:
+            require_single_itch_track(publishing.store, db, single_itch_track, project)
+            if not archive_pin:
+                raise ValueError("Select a GitHub release archive again")
         revision = project_revision(project)
         if archive_pin and (not tag or not asset or latest or not re.fullmatch(r"[0-9a-f]{64}", archive_pin)
                             or not expected_revision):

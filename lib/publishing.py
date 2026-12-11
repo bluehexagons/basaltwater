@@ -147,9 +147,10 @@ class Publishing:
         return {"accounts": accounts, "tools": self._tools()}
 
     def status(self, *, include_tools: bool = True, include_uploads: bool = False,
-               run_id: str = "", artifact_id: str = "") -> dict:
+               run_id: str = "", artifact_id: str = "", preparation_id: str = "") -> dict:
         """Local saved state only: no subprocesses or provider requests."""
-        result = self.store.snapshot(include_uploads=include_uploads, run_id=run_id, artifact_id=artifact_id)
+        result = self.store.snapshot(include_uploads=include_uploads, run_id=run_id, artifact_id=artifact_id,
+                                     preparation_id=preparation_id)
         if include_tools:
             result["tools"] = self._tools()
         for project in result["projects"]:
@@ -555,7 +556,7 @@ class Publishing:
                 artifact["public_text"].append(path)
             self.store.put(db, "artifacts", artifact)
 
-    def prepare_bundled_text(self, artifact_id: str, path: str) -> None:
+    def prepare_bundled_text(self, artifact_id: str, path: str) -> dict:
         with self.store.transaction() as db:
             artifact = self.store.get(db, "artifacts", artifact_id)
             project = self.store.get(db, "projects", artifact["project"])
@@ -567,12 +568,13 @@ class Publishing:
             if path in reviews:
                 existing = self.store.get(db, "drafts", reviews[path])
                 if existing["state"] not in {"superseded", "stale", "withdrawn"}:
-                    return
+                    return existing
             draft = self._draft_record(db, project, project_languages(project)["source"],
                                        "Bundled release notes for " + artifact["build_id"], artifact["bundled_text"][path],
                                        bundled_path=path)
             reviews[path] = draft["id"]
             self.store.put(db, "artifacts", artifact)
+            return draft
 
     def remove_artifact(self, artifact_id: str) -> None:
         with self.store.transaction() as db:
