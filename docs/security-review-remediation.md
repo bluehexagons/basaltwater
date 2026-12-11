@@ -56,3 +56,33 @@ jobs, desktop state, worker cleanup and mocked Sunshine service operations.
   from client configuration. The controller can still use a local SSH agent
   to authenticate. OpenSSH's effective configuration confirmed these
   overrides with a test client configuration. [Guest SSH guide](operations/ssh.md#proxmox-guest-host-keys)
+
+### December 2026 review of credentials and dependencies
+
+- **Diagnostics.** A prefix before an HTTP header could leave later cookie
+  or authorization fields visible. Structured events could reveal parts of
+  credential objects, and logging failures could print a child logger's
+  original arguments. The shared filter now covers these cases and identity
+  and session tokens. The T3 stream filter also tracks adjacent private key
+  blocks. [Regression tests](../tests/test_diagnostic_redaction.py) use
+  synthetic values and simulated write failures.
+- **Existing logs.** Update the managed runtime and rerun T3 setup. On the
+  next managed start, the filter rechecks eligible boot logs and their
+  numbered rotations. Review journal exports, backups and other retained
+  logs separately. Rotate credentials if exposure is suspected.
+- **Webhook delivery.** The [panel sender example](services/web-panel-operations.md#receive-notifications)
+  now enables receiver verification. Existing senders keep their configured
+  policy. Verify the certificate and hostname before sending bearer tokens,
+  including on private networks.
+- **Optional visual tools.** The previous Pillow minimum allowed
+  [10.1.0](https://pypi.org/pypi/pillow/10.1.0/json), a release with
+  published advisories. Reinstall the `visuals` extra in the environment
+  running Basaltwater to pick up the new minimum of
+  [13.0.0](https://pypi.org/project/pillow/13.0.0/). The review checked the
+  declared dependency minimums against PyPI and exercised visual comparisons
+  with Pillow 13.0.0. It did not establish whether earlier deployments used
+  an affected image decoder.
+- **Scope.** A scan of 2,011 tracked files found no matches for the selected
+  private key, GitHub token, AWS access key ID and Slack token patterns.
+  This check excluded Git history and deployed state. A clean scan cannot
+  rule out other secret formats or previous disclosure.

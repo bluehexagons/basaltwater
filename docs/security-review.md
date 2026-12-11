@@ -26,8 +26,10 @@ These existing controls narrow the findings and should survive remediation.
   unattended diagnostics. [Task worker configuration](agents/agent-tasks.md)
 - Samba checks mount identity during permission changes. Managed CIFS mounts
   request sealing and default to owner-only local access. Syncthing validates
-  configured folders, and notification webhooks verify HTTPS peers by default
-  and reject redirects. These checks apply to their respective code paths.
+  configured folders. At the reviewed revision, notification webhooks verified
+  HTTPS peers by default and rejected redirects. Current senders reject redirects
+  but require [strict HTTPS or a CA bundle](services/notifications.md) to verify
+  the receiver.
   [CIFS setup](../smb/smb_mount_steps.py) · [Syncthing guard](../sync/service_tools/syncthing_guard.py) ·
   [Webhook sender](https://github.com/bluehexagons/basaltwater/blob/2c78b19b/lib/notifications.py#L887)
 

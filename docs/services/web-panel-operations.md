@@ -34,10 +34,15 @@ basaltw patch 192.168.1.50 agent \
 
 Open **Notifications**, expand **Reveal full sender link**, and add that URL to
 a sender. It contains a bearer token, so treat it as a credential. The sender
-uses the normal webhook setup:
+should verify the panel certificate and hostname before sending the token.
+For a private CA, install its verified certificate on the sender or add
+`--notification-ca-file /etc/basaltwater/receiver-ca.pem` with the path to
+the sender's [trusted CA bundle](notifications.md). Without strict checking
+or a CA bundle, the default accepts an unverified receiver.
 
 ```bash
 basaltw setup agent_vm sender.example agent --codex \
+  --notification-strict-https \
   --notify webhook 'https://PANEL_HOST/api/v1/notifications#TOKEN'
 ```
 
