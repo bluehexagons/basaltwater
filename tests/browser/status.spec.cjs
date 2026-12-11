@@ -98,7 +98,8 @@ with TemporaryDirectory() as directory:
                 publisher.store.new_id = lambda: "fixture-project"
                 group = import_github_group(publisher, "owner/snake-game", 42, True)
                 publisher.store.new_id = original_id
-                if mode in {"github-project-linked", "github-project-steamcmd-track", "github-project-butler-track", "github-project-managed"}:
+                if mode in {"github-project-linked", "github-project-steamcmd-track", "github-project-butler-track",
+                            "github-project-steamcmd-new-track", "github-project-managed"}:
                     publisher.store.new_id = iter(("fixture-web", "fixture-default", "fixture-revision")).__next__
                     archive = "" if mode == "github-project-managed" else "snake-web-{tag}.zip"
                     link_github_destination(publisher, group["id"], "butler", "Default", "",
@@ -106,6 +107,8 @@ with TemporaryDirectory() as directory:
                     publisher.store.new_id = original_id
                 if mode == "github-project-managed":
                     import_github_group(publisher, "owner/another-game", 43, False)
+                    link_github_destination(publisher, group["id"], "butler", "Testing", "",
+                                            storefront_target="owner/snake:web-testing", asset="snake-test-{tag}.zip")
                 if mode in {"github-project-saved", "github-project-linked", "github-project-managed"}:
                     print(render_publishing(state, _PAGE_STYLE))
                 elif posted := dict(parse_qsl(sys.stdin.read(), keep_blank_values=True)):
@@ -115,8 +118,9 @@ with TemporaryDirectory() as directory:
                     print(content)
                 else:
                     service = mode.removeprefix("github-project-")
-                    track_id = "fixture-default" if service.endswith("-track") else ""
-                    print(github_project.render_setup(state, _PAGE_STYLE, group["id"], service.removesuffix("-track"), track_id))
+                    track_id = "fixture-default" if service in {"steamcmd-track", "butler-track"} else ""
+                    service = service.removesuffix("-new-track").removesuffix("-track")
+                    print(github_project.render_setup(state, _PAGE_STYLE, group["id"], service, track_id))
         elif mode.startswith("github-login-"):
             phase = mode.removeprefix("github-login-")
             state.manifest = {"username": "publisher", "host": "publisher.example.test"}
@@ -884,7 +888,8 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
   await page.route(url + '**', route => {
     const params = new URL(route.request().url()).searchParams;
     const service = params.get('provider') || 'import';
-    return route.fulfill({headers, body: publishingFragment('github-project-' + service + (params.has('track') ? '-track' : ''))});
+    const suffix = params.has('track') ? '-track' : service === 'steamcmd' && project === 'linked' ? '-new-track' : '';
+    return route.fulfill({headers, body: publishingFragment('github-project-' + service + suffix)});
   });
   await page.route(origin + '/actions/publishing/github-project', route => {
     const posted = route.request().postData();
@@ -922,12 +927,15 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
   await archive.fill('snake-web-{version}.zip');
   await archive.press('Enter');
   await expect(page.getByRole('link', {name: 'itch.io · owner/snake:web'})).toBeVisible();
+  const addTrack = page.getByText('Add a release track', {exact: true});
+  await expect(addTrack).toBeVisible();
+  await expect(page.locator('#publishing-project-fixture-project').getByText('Add itch.io destination', {exact: true})).toBeHidden();
   await page.getByRole('link', {name: 'Add itch.io channel', exact: true}).click();
   await expect(page.getByLabel('Already linked itch.io games')).toHaveValue('');
   await expect(page.getByRole('option', {name: 'owner/snake', exact: true})).toHaveCount(1);
-  await page.getByLabel('Already linked itch.io games').selectOption('owner/snake');
   const game = page.getByRole('textbox', {name: 'itch.io game', exact: false});
   await expect(game).toHaveValue('owner/snake');
+  await page.getByLabel('Already linked itch.io games').selectOption('owner/snake');
   await game.fill('owner/snake-playtest');
   await expect(page.getByLabel('Already linked itch.io games')).toHaveValue('');
   await page.getByRole('link', {name: 'Back to publishing'}).click();
@@ -936,6 +944,12 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
   await expect(page.getByText('Release track Default', {exact: true})).toBeVisible();
   await expect(page.locator('input[name="track_id"]').first()).toHaveValue('fixture-default');
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.getByRole('link', {name: 'Back to publishing'}).click();
+  await addTrack.click();
+  await page.getByRole('link', {name: 'Add Steam destination', exact: true}).click();
+  await expect(page.getByRole('combobox', {name: /^Release track/})).toHaveValue('');
+  await expect(page.getByRole('group', {name: 'New Steam destination'})).toBeVisible();
+  await expect(page.getByRole('group', {name: 'GitHub release archive'})).toBeVisible();
 });
 
 test('publishing projects can be searched and opened at their build settings', async ({page}) => {
@@ -950,7 +964,17 @@ test('publishing projects can be searched and opened at their build settings', a
   await expect(page.getByText('1 project found')).toBeVisible();
   await expect(page.getByRole('article', {name: 'another game'})).toBeHidden();
   const project = page.getByRole('article', {name: 'snake game', exact: true});
-  await expect(project.getByRole('button', {name: 'Prepare rollout'})).toHaveCount(0);
+  const live = project.getByRole('region', {name: 'Default', exact: true});
+  const testing = project.getByRole('region', {name: 'Testing', exact: true});
+  await expect(live.getByRole('button', {name: 'Prepare rollout'})).toHaveCount(0);
+  await expect(testing.getByRole('button', {name: 'Prepare rollout'})).toBeVisible();
+  const mobileTracks = await Promise.all([live.boundingBox(), testing.boundingBox()]);
+  expect(mobileTracks[0].y).toBeLessThan(mobileTracks[1].y);
+  await page.setViewportSize({width: 1180, height: 850});
+  const wideTracks = await Promise.all([live.boundingBox(), testing.boundingBox()]);
+  expect(wideTracks[0].y).toBe(wideTracks[1].y);
+  expect(wideTracks[0].x).toBeLessThan(wideTracks[1].x);
+  await page.setViewportSize({width: 390, height: 900});
   const settings = project.getByText('Destination settings and tools', {exact: true});
   await expect(settings.locator('..')).not.toHaveAttribute('open', '');
   await project.getByRole('link', {name: 'Configure build source'}).click();
@@ -995,6 +1019,8 @@ test('publishing track links channels and reviews a coordinated rollout', async 
   await project.getByRole('textbox', {name: 'Build version'}).fill('v1');
   await project.getByRole('button', {name: 'Prepare rollout'}).click();
   await expect(page.getByRole('heading', {name: 'Testing rollout · v1'})).toBeVisible();
+  await expect(page.getByRole('link', {name: 'Back to release track'})).toHaveAttribute('href', /^\/publishing#publishing-track-/);
+  await expect(page.getByText('The builds are ready. Review the destinations and approve their uploads below.')).toBeVisible();
   const approve = page.getByRole('button', {name: 'Approve uploads'});
   await expect(approve).toBeVisible();
   const prepared = page.getByRole('link', {name: 'Inspect prepared build (new tab)'}).first();

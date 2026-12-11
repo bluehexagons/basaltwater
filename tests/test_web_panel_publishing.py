@@ -115,10 +115,13 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("Enter the absolute HDD or SMB mount point", invalid_storage.args[1])
         self.assertIn('name="github_storage" type="text" value="relative/path"', invalid_storage.args[1])
         itch = post(**itch_fields, github_storage="/mnt/itch-archives")
-        self.assertEqual(itch.kwargs["headers"]["Location"], location)
         with self.publisher.store.transaction() as db:
             track, = self.publisher.store.records(db, "publishing_tracks")
         track_location = "/publishing#publishing-track-" + track["id"]
+        self.assertEqual(itch.kwargs["headers"]["Location"], track_location)
+        new_setup = self.handler(github_projects.project_href(group, "butler"))
+        new_setup.do_GET()
+        self.assertIn('name="track" type="text" value=""', new_setup._send.call_args.args[1])
         steam_setup = self.handler(github_projects.project_href(group, "steamcmd", track["id"]))
         steam_setup.do_GET()
         status, body = steam_setup._send.call_args.args[:2]
@@ -155,6 +158,16 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('name="target" type="text" value="1234" readonly', body)
         self.assertIn('name="target" type="text" value="studio/snake:web" readonly', body)
         self.assertIn("Prepare rollout", body)
+        add_steam = self.handler(github_projects.project_href(group, "steamcmd"))
+        add_steam.do_GET()
+        body = add_steam._send.call_args.args[1]
+        self.assertIn('<details class="publishing-disclosure" open><summary>Link a saved destination</summary>', body)
+        self.assertIn('<details class="publishing-disclosure"><summary>Configure a different Steam app</summary>', body)
+        testing = post(step="link", group=group, provider="steamcmd", track="Testing", branch="testing", existing=current["steam"])
+        with self.publisher.store.transaction() as db:
+            test_track = next(item for item in self.publisher.store.records(db, "publishing_tracks") if item["name"] == "Testing")
+        self.assertEqual(testing.kwargs["headers"]["Location"], github_projects.project_href(group, track=test_track["id"]))
+        self.assertEqual(test_track["steam"], current["steam"])
         remove_track(self.publisher, current["id"], digest(current))
         removed = post(**{**draft, "target": "2345"}, revision=digest(current))
         self.assertIn("release track is no longer available", removed.args[1])
@@ -163,11 +176,10 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertNotIn("2345", {item["target"] for item in self.publisher.status(include_tools=False)["projects"]})
         draft.pop("track_id")
         retried = post(**{**draft, "target": "2345"}, track="Recovered")
-        self.assertEqual(retried.kwargs["headers"]["Location"], location)
         with self.publisher.store.transaction() as db:
-            recovered, = self.publisher.store.records(db, "publishing_tracks")
-            self.assertEqual(recovered["name"], "Recovered")
+            recovered = next(item for item in self.publisher.store.records(db, "publishing_tracks") if item["name"] == "Recovered")
             self.assertEqual(self.publisher.store.get(db, "projects", recovered["steam"])["target"], "2345")
+        self.assertEqual(retried.kwargs["headers"]["Location"], github_projects.project_href(group, track=recovered["id"]))
 
     def test_github_import_requires_proxy_csrf_and_single_value_fields(self):
         self.enterContext(patch.object(self.state, "features", return_value=PanelFeatures(
@@ -271,6 +283,10 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('href="https://github.com/owner/game/releases" target="_blank"', page)
         self.assertIn("GitHub release tag", page)
         self.assertIn("Prepare rollout", page)
+        with patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"steamcmd", "gh"}))):
+            page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Install Butler on the publishing VM to prepare this track.", page)
+        self.assertNotIn("Prepare rollout", page)
 
     def test_steam_branch_picker_and_live_check_keep_review_and_default_handoff(self):
         self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")

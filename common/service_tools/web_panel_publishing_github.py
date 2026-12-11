@@ -6,7 +6,7 @@ import subprocess
 from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.web_panel_publishing import (
-    _STYLE, _checkbox, _destination, _disclose, _escape, _github_repository_field, _hidden, _input, _itch_channel_help, _select,
+    _STYLE, _checkbox, _destination, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input, _itch_channel_help, _select,
 )
 from common.service_tools.web_panel_publishing_import import _button, _notice, _release_picker, _safe_address
 from common.service_tools.web_panel_templates import render_document
@@ -24,12 +24,17 @@ PATH = "/publishing/github-project"
 ACTION = "/actions/publishing/github-project"
 _STOREFRONTS = {"butler": "itch.io", "steamcmd": "Steam"}
 _STYLE_SETUP = """
-.publishing-setup .publishing-card { max-width:62rem; margin-inline:auto; overflow-wrap:anywhere; }
+.publishing-setup .publishing-card { max-width:54rem; margin-inline:auto; overflow-wrap:anywhere; }
+.publishing-setup .publishing-fields { padding:12px; }
+.publishing-setup .publishing-fields > p { grid-column:1/-1; margin:0; }
+.publishing-setup .publishing-fields > .publishing-checkbox { grid-column:1/-1; }
+.publishing-setup .publishing-fields > button { justify-self:start; align-self:end; }
+.publishing-setup .publishing-form > .publishing-primary-action { flex-basis:100%; }
 .publishing-setup .publishing-form > .publishing-disclosure { flex:1 1 100%; }
 .publishing-setup .publishing-form > .publishing-disclosure > label { display:grid; gap:4px; margin:8px 0; }
 .publishing-setup .publishing-form > [role=status] { flex-basis:100%; }
 .publishing-setup .publishing-form > .publishing-github-repository { flex:1 1 100%; }
-.publishing-setup [data-publishing-setup-picker] { flex:1 1 210px; min-width:0; }
+.publishing-setup [data-publishing-setup-picker] { min-width:0; }
 .publishing-setup [data-publishing-setup-picker] select { display:block; width:100%; margin-top:6px; }
 """
 FIELDS = {
@@ -119,7 +124,7 @@ def render_destination(state, page_style: str, group: dict, service: str, values
         values = {**values, "track": ""}
         track_id = ""
     names = sorted((item["name"] for item in own_tracks), key=str.casefold)
-    track_name = values.get("track", next((name for name in names if name.casefold() == "default"), names[0] if names else "Default"))
+    track_name = values.get("track", "" if own_tracks else "Default")
     suggestions = list(dict.fromkeys([*names, "Default", "Testing"]))
     track = (_hidden("track_id", track_id) + _hidden("revision", digest(fixed)) if fixed else
              _input("track", "Release track", track_name, suggestions="publishing-track-names",
@@ -150,13 +155,14 @@ def render_destination(state, page_style: str, group: dict, service: str, values
         content += _notice("This track already has a Steam destination." if service == "steamcmd" else
                            "This track already has the maximum number of itch.io channels.")
         return _document(state, page_style, title, content + '</section>', project_href(group_id, track=track_id))
-    if existing := _existing_destinations(group, service, tracks, destinations, fixed=bool(fixed)):
+    existing = _existing_destinations(group, service, tracks, destinations, fixed=bool(fixed))
+    prefer_saved = service == "steamcmd" and bool(existing) and (not values or values.get("step") == "link")
+    if existing:
         fields = _select("existing", "Saved destination", [("", "Select a destination"), *existing],
                          selected=values.get("existing", "")) + track + branch
         content += _disclose("Link a saved destination", _form(state, fields + _button("Link destination", "link", primary=True),
                                                               group=group_id, service=service),
-                             opened=bool(values.get("existing")) or service == "steamcmd" and not values)
-    content += '<h3>Configure a new destination</h3>'
+                             opened=bool(values.get("existing")) or prefer_saved)
     if service == "butler":
         game_labels = {}
         for item in own_tracks:
@@ -167,7 +173,8 @@ def render_destination(state, page_style: str, group: dict, service: str, values
                     game_labels[game] = game
         if catalog:
             game_labels.update((game["game"], game["title"] + " · " + game["game"]) for game in catalog)
-        destination = _input("game", "itch.io game", _safe_address(values.get("game", "")), required=not game_labels,
+        suggested_game = next(iter(game_labels)) if fixed and not values and len(game_labels) == 1 else ""
+        destination = _input("game", "itch.io game", _safe_address(values.get("game", suggested_game)), required=not game_labels,
                              hint="Paste the game URL or enter owner/game.") + _input(
                                  "channel", "itch.io channel name", values.get("channel", ""), hint="For example, web or windows-testing.")
         if game_labels:
@@ -185,9 +192,9 @@ def render_destination(state, page_style: str, group: dict, service: str, values
         if catalog:
             destination = _picker("target", _select("app_choice", "Steam apps", catalog, optional=True,
                                                    empty_label="Use the AppID below")) + destination
+        destination += branch
         if api_key_saved(state.publishing):
             destination += _button("Find Steam apps", "catalog")
-        destination += branch
         advanced = (_input("extra_depots", "Additional Steam depot IDs", values.get("extra_depots", ""), required=False,
                            hint="Separate IDs with commas.") +
                     '<label>Depot archive mappings<small>Enter one DEPOT_ID=archive.zip per line, including the primary depot.</small>'
@@ -206,11 +213,13 @@ def render_destination(state, page_style: str, group: dict, service: str, values
     advanced_open = storage != default_mount or any(values.get(key) for key in ("extra_depots", "depot_assets", "hidden", "unwrap"))
     # Give implicit keyboard submission the same action and validation as the visible Save button.
     default_submit = '<button type="submit" name="step" value="create" hidden></button>'
-    fields = (default_submit + track + destination + archive +
-              _checkbox("prerelease", "Track GitHub prereleases", checked=prerelease) +
-              _button("Find release archives", "releases") + _disclose("Advanced destination settings", advanced, opened=advanced_open) +
-              _button("Save and link destination", "create", primary=True))
-    content += _form(state, fields, group=group_id, service=service) + '</section>'
+    archive += (_button("Find release archives", "releases") +
+                _checkbox("prerelease", "Track GitHub prereleases", checked=prerelease))
+    fields = (default_submit + track + _fieldset("New " + _STOREFRONTS[service] + " destination", destination) +
+              _fieldset("GitHub release archive", archive) + _disclose("Advanced destination settings", advanced, opened=advanced_open) +
+              '<div class="publishing-primary-action">' + _button("Save and link destination", "create", primary=True) + '</div>')
+    new_destination = _form(state, fields, group=group_id, service=service)
+    content += (_disclose("Configure a different Steam app", new_destination) if prefer_saved else new_destination) + '</section>'
     return _document(state, page_style, title, content, project_href(group_id, track=track_id))
 
 
@@ -268,8 +277,8 @@ def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
         if step == "link":
             if not values.get("existing"):
                 raise RolloutError("Select a saved destination to link.")
-            link_github_destination(state.publishing, group_id, service, values.get("track", ""), values.get("branch", ""),
-                                    existing=identifier(values["existing"]), **track_options)
+            saved = link_github_destination(state.publishing, group_id, service, values.get("track", ""), values.get("branch", ""),
+                                            existing=identifier(values["existing"]), **track_options)
         else:
             destination = (itch_game(values.get("game", "")) + ":" + values.get("channel", "").strip()
                            if service == "butler" else values.get("target", "").strip())
@@ -279,15 +288,15 @@ def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
                     storage = release_mount(storage)
                 except ValueError:
                     raise RolloutError("Enter the absolute HDD or SMB mount point, or clear Archive storage mount to use local storage.") from None
-            link_github_destination(state.publishing, group_id, service, values.get("track", ""), values.get("branch", ""),
-                                    storefront_target=destination, depot=values.get("depot", "").strip(),
-                                    username=values.get("username", "").strip(), asset=values.get("asset", "").strip(),
-                                    prerelease=values.get("prerelease") == "yes",
-                                    extra_depots=values.get("extra_depots", "") if service == "steamcmd" else "",
-                                    depot_assets=values.get("depot_assets", "") if service == "steamcmd" else "",
-                                    hidden=service == "butler" and values.get("hidden") == "yes",
-                                    unwrap=values.get("unwrap") == "yes", github_storage=storage, **track_options)
-        return "", project_href(group_id, track=track_id)
+            saved = link_github_destination(state.publishing, group_id, service, values.get("track", ""), values.get("branch", ""),
+                                            storefront_target=destination, depot=values.get("depot", "").strip(),
+                                            username=values.get("username", "").strip(), asset=values.get("asset", "").strip(),
+                                            prerelease=values.get("prerelease") == "yes",
+                                            extra_depots=values.get("extra_depots", "") if service == "steamcmd" else "",
+                                            depot_assets=values.get("depot_assets", "") if service == "steamcmd" else "",
+                                            hidden=service == "butler" and values.get("hidden") == "yes",
+                                            unwrap=values.get("unwrap") == "yes", github_storage=storage, **track_options)
+        return "", project_href(group_id, track=saved["id"])
     except ReleasePending:
         error = "GitHub has no published release on the selected track. You can enter the planned archive filename."
     except (DiscoveryError, RolloutError, ReleaseImportError) as exc:

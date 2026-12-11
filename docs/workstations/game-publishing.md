@@ -346,7 +346,8 @@ for terminal sign-in and session removal.
 3. Open an existing track and choose **Add itch.io channel** or **Add Steam to
    this track** to roll out to both storefronts together. When adding another
    itch.io channel, you can pick a game already linked to the project. To set up
-   **Testing**, add a destination from the project and enter the new track name.
+   **Testing**, open **Add a release track** on the project, pick a storefront,
+   and enter the new track name.
    Use the live itch.io channel and Steam’s `default` branch on **Default**.
    Link a separate itch.io channel and reuse the Steam app with its beta branch
    on **Testing**. Prepare an exact GitHub tag and review both

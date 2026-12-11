@@ -20,29 +20,50 @@ PATH = "/publishing/rollout"
 STATUS_PATH = "/publishing/rollout-status"
 
 _STYLE_ROLLOUTS = """
-.publishing-track { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; padding:12px 0; border-top:1px solid var(--line); }
-.publishing-track h4,.publishing-track p { margin:0; }
-.publishing-track > .publishing-form { margin:6px 0; }
-.publishing-track > .publishing-form > label { flex:0 1 22rem; }
+.publishing-project-toolbar { display:flex; align-items:end; flex-wrap:wrap; gap:8px 16px; margin:0 0 12px; }
+.publishing-project-actions-menu { margin-top:0; flex-basis:100%; }
+.publishing-project-actions-menu > details { margin-top:0; border-top:0; }
+.publishing-project-heading { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px 16px; }
+.publishing-project-heading h3 { font-size:1.25rem; }
+.publishing-project-heading p { margin:0; }
+.publishing-track-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr)); gap:12px;
+  margin-block:14px; }
+.publishing-track { display:grid; align-content:start; min-width:0; padding:14px; gap:10px;
+  border:1px solid var(--line); border-radius:9px; background:var(--bg); }
+.publishing-track:target { outline:2px solid var(--accent); outline-offset:2px; }
+.publishing-track-header { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; }
+.publishing-track-header h4 { font-size:1.05rem; }
+.publishing-track p { margin:0; }
+.publishing-track-destinations { display:grid; gap:8px; list-style:none; padding:0; margin:0; }
+.publishing-track-destinations li { padding-inline-start:9px; border-inline-start:2px solid var(--line); }
+.publishing-track-destinations small { display:block; color:var(--muted); }
+.publishing-track-prepare { padding-top:10px; border-top:1px solid var(--line); }
+.publishing-track-prepare > .publishing-form { margin:0 0 6px; }
+.publishing-track-prepare > .publishing-form > label { flex:1 1 13rem; }
 .publishing-track-targets { display:flex; flex-wrap:wrap; gap:4px 20px; margin:6px 0; padding-left:20px; overflow-wrap:anywhere; }
 .publishing-track-choices { grid-column:1/-1; }
 .publishing-track-choices > div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr)); gap:4px 12px; }
 .publishing-track-choices label { overflow-wrap:anywhere; }
 .publishing-project-card { overflow-wrap:anywhere; }
 .publishing-project-card[hidden] { display:none; }
-.publishing-project-search { max-width:30rem; align-items:start; }
+.publishing-project-search { flex:1 1 14rem; max-width:28rem; margin:0; }
 .publishing-project-search[hidden] { display:none; }
 .publishing-project-search p { flex-basis:100%; margin:0; }
-.publishing-track-targets small { display:block; color:var(--muted); }
+.publishing-project-search p:empty { display:none; }
 .publishing-track-targets li { max-width:100%; }
-.publishing-track .publishing-links { margin-bottom:6px; }
+.publishing-track .publishing-links { gap:0 12px; }
+.publishing-track .publishing-links a { display:inline-flex; align-items:center; min-height:44px; }
 .publishing a.publishing-import-link { display:inline-flex; align-items:center; padding:10px 14px; border-radius:9px;
-  background:var(--accent); color:var(--panel); font-weight:750; text-decoration:none; }
+  background:var(--accent); color:var(--panel); font-weight:750; text-decoration:none; margin-block:0; }
 .publishing-import-link:hover { text-decoration:underline; }
+.publishing-rollout-stage { padding:12px 14px; margin:0 0 12px; border-inline-start:3px solid var(--accent);
+  border-radius:7px; background:var(--accent-soft); }
 .publishing-rollout-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:12px; }
 .publishing-rollout-grid .publishing-card { margin:0; min-width:0; overflow-wrap:anywhere; }
 .publishing-rollout-grid h3 { margin-top:0; }
 .publishing-rollout .publishing-facts dd { overflow-wrap:anywhere; min-width:0; }
+.publishing-rollout .publishing-approval { margin-block:12px; }
+.publishing-rollout .publishing-approval > h2 { margin-top:0; }
 """
 
 
@@ -81,6 +102,27 @@ def _track_fields(group: dict, track: dict, projects: dict, owners: dict[str, st
     return fields
 
 
+def _track_preparation(track: dict, members: list[dict], repository: str, form, tools) -> str:
+    if len(members) != len(track["destinations"]):
+        return '<p class="status failed">A saved destination is missing. Edit the track and review its destinations.</p>'
+    if unavailable := {item["provider"] for item in members} - tools:
+        names = ", ".join(label for key, label in (("butler", "Butler"), ("steamcmd", "SteamCMD")) if key in unavailable)
+        return '<p class="status">Install ' + names + ' on the publishing VM to prepare this track.</p>'
+    try:
+        sources = rollout_sources(members, repository)
+    except RolloutError as exc:
+        return '<p class="status">' + _escape(str(exc)) + '</p>'
+    repository = next((item["github_repository"] for item in members if sources[item["id"]] == "github"), "")
+    field = _input("version", "GitHub release tag" if repository else "Build version",
+                   hint="Same version across all destinations." if len(members) > 1 else "")
+    content = form("rollout-start", _hidden("track", track["id"]) + _hidden("revision", digest(track)) + field,
+                   "Prepare rollout", style="primary")
+    if repository:
+        content += ('<p><a href="https://github.com/' + _escape(repository) + '/releases" target="_blank"'
+                    ' rel="noopener noreferrer">Find a tag in GitHub releases (new tab)</a></p>')
+    return '<div class="publishing-track-prepare">' + content + '</div>'
+
+
 def render_projects(organization: tuple[list, list, list, dict], projects: dict, destination_cards: dict[str, str],
                     form, tools, *, secure: bool) -> str:
     from common.service_tools.web_panel_publishing_github import PATH as GITHUB_IMPORT, project_href
@@ -88,16 +130,17 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
     groups, tracks, recent, latest_by_track = organization
     owners = {key: track["group"] for track in tracks for key in track["destinations"]}
     used_itch = {key for key in owners if key in projects and projects[key]["provider"] == "butler"}
-    content = ""
+    toolbar = ""
+    if len(groups) > 1:
+        toolbar += ('<div class="publishing-form publishing-project-search" data-publishing-project-search hidden>'
+                    '<label>Search projects<input type="search" autocomplete="off" placeholder="Name, repo, track, or channel"></label>'
+                    '<p class="publishing-muted" role="status"></p></div>')
     if secure:
         if "gh" in tools:
-            content += f'<p><a class="publishing-button publishing-import-link" href="{GITHUB_IMPORT}">Import from GitHub</a></p>'
-        content += _disclose("Create a publishing project", form(
-            "group-save", _input("title", "Project name"), "Create project", style="primary"), opened=not groups and "gh" not in tools)
-    if len(groups) > 1:
-        content += ('<div class="publishing-form publishing-project-search" data-publishing-project-search hidden>'
-                    '<label>Search projects<input type="search" autocomplete="off" placeholder="Name, repository, or destination"></label>'
-                    '<p class="publishing-muted" role="status"></p></div>')
+            toolbar += f'<a class="publishing-button publishing-import-link" href="{GITHUB_IMPORT}">Import from GitHub</a>'
+        toolbar += '<div class="publishing-project-actions-menu">' + _disclose("Create a publishing project", form(
+            "group-save", _input("title", "Project name"), "Create project", style="primary"), opened=not groups and "gh" not in tools) + '</div>'
+    content = '<div class="publishing-project-toolbar">' + toolbar + '</div>' if toolbar else ""
     if not groups and "gh" in tools and secure:
         content += '<p class="empty">Import a GitHub repository, then connect the itch.io channels and Steam branches you publish to.</p>'
     for group in sorted(groups, key=lambda item: item["title"].casefold()):
@@ -112,18 +155,24 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
                                       projects[key].get("github_repository", ""))) for key in keys)])
         content += (f'<article class="publishing-card publishing-project-card" id="{anchor}" '
                     f'data-publishing-project="{_escape(search)}" aria-labelledby="{anchor}-title">'
-                    f'<h3 id="{anchor}-title">{_escape(group["title"])}</h3>')
+                    f'<div class="publishing-project-heading"><h3 id="{anchor}-title">{_escape(group["title"])}</h3>')
         if group_repository:
             content += (f'<p><a href="https://github.com/{_escape(group_repository)}" target="_blank" rel="noopener noreferrer">'
                         f'{_escape(group_repository)} (new tab)</a>{" · Private" if group.get("github_private") else ""}</p>')
+        content += '</div>'
         if not own_tracks:
             content += ('<p class="empty">Add a storefront destination to start a release track.</p>' if group_repository
                         else '<p class="empty">Add a track and link its storefront destinations.</p>')
+        else:
+            content += '<div class="publishing-track-grid">'
         for track in own_tracks:
             track_id = track["id"]
             content += (f'<section class="publishing-track" id="publishing-track-{track_id}" '
                         f'aria-labelledby="publishing-track-{track_id}-title">'
-                        f'<h4 id="publishing-track-{track_id}-title">{_escape(track["name"])}</h4>')
+                        f'<div class="publishing-track-header"><h4 id="publishing-track-{track_id}-title">{_escape(track["name"])}</h4>')
+            if latest := latest_by_track.get(track_id):
+                content += f'<a href="{rollout_href(latest["id"])}">Open recent rollout · {_escape(latest["version"])}</a>'
+            content += '</div>'
             targets = []
             members = [projects[key] for key in track["destinations"] if key in projects]
             for item in members:
@@ -134,27 +183,15 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
                 if mode == "github":
                     asset = f'{len(item["github_depot_assets"])} depot archives' if item.get("extra_depots") else item["github_asset"]
                     source = f'<small>{_escape(asset)}</small>'
-                elif not mode and secure and item["provider"] in tools:
+                elif mode == "completed":
+                    source = '<small>Completed build</small>'
+                elif secure and item["provider"] in tools:
                     source = f'<small><a href="#destination-settings-{_escape(item["id"])}">Configure build source</a></small>'
                 targets.append(f'<li><a href="#project-{_escape(item["id"])}">{_escape(label)}</a>{source}</li>')
-            content += '<ul class="publishing-track-targets">' + "".join(targets) + '</ul>'
-            if secure and len(members) == len(track["destinations"]) and all(item["provider"] in tools for item in members):
-                try:
-                    sources = rollout_sources(members, group_repository)
-                except RolloutError as exc:
-                    content += '<p class="status">' + _escape(str(exc)) + '</p>'
-                else:
-                    repository = next((item["github_repository"] for item in members if sources[item["id"]] == "github"), "")
-                    if repository:
-                        content += ('<p><a href="https://github.com/' + _escape(repository) + '/releases" target="_blank"'
-                                    ' rel="noopener noreferrer">Find a tag in GitHub releases (new tab)</a></p>')
-                    field = _input("version", "GitHub release tag" if repository else "Build version",
-                                   hint="Use the same version for all destinations in this track.")
-                    content += form("rollout-start", _hidden("track", track["id"]) + _hidden("revision", digest(track)) + field,
-                                    "Prepare rollout", style="primary")
-            if latest := latest_by_track.get(track_id):
-                content += f'<p><a href="{rollout_href(latest["id"])}">Open recent rollout · {_escape(latest["version"])}</a></p>'
+            if targets:
+                content += '<ul class="publishing-track-destinations" role="list" aria-label="Storefront destinations">' + "".join(targets) + '</ul>'
             if secure:
+                content += _track_preparation(track, members, group_repository, form, tools)
                 if group_repository:
                     links = []
                     if "butler" in tools and len(track["destinations"]) - bool(track["steam"]) < MAX_ITCH_CHANNELS:
@@ -169,12 +206,17 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
                 content += _disclose("Edit track and channels", edit + _disclose(
                     "Unlink track", '<p>Its destinations and rollout history will remain available.</p>' + remove))
             content += '</section>'
+        if own_tracks:
+            content += '</div>'
         if secure:
             if group_repository:
-                content += '<p class="publishing-links">' + "".join(
+                links = "".join(
                     f'<a href="{_escape(project_href(group_id, service))}">Add {label} destination</a>'
                     for service, label in (("butler", "itch.io"), ("steamcmd", "Steam")) if service in tools
-                ) + '</p>'
+                )
+                if links:
+                    links = '<p class="publishing-links">' + links + '</p>'
+                    content += _disclose("Add a release track", links) if own_tracks else links
             elif tools.intersection({"butler", "steamcmd"}):
                 content += '<p><a href="#new-destination">Add a destination</a></p>'
             settings = form("group-save", _hidden("group", group_id) + _input("title", "Project name", group["title"]), "Save name")
@@ -262,11 +304,34 @@ def _member_card(item: dict, details: dict, form) -> str:
     return content + '</article>'
 
 
+def _rollout_stage(details: dict, *, can_approve: bool, can_switch: bool) -> str:
+    if details["changed"] or details["commit_mismatch"]:
+        return ""
+    if details["release"]:
+        return "Steam switch recorded. Upload receipts are available below."
+    if can_approve:
+        return "The builds are ready. Review the destinations and approve their uploads below."
+    if can_switch:
+        return "Steam is ready for the manual branch switch. Follow the Steamworks instructions below."
+    if details["active"]:
+        return "Work is in progress. This page updates as each destination finishes."
+    if not details["rollout"]["track"]["steam"] and all(
+        item["run"] and item["run"]["state"] in SUCCESS and item["run"].get("itch_observation", {}).get("result") != "failed"
+        for item in details["members"]
+    ):
+        return "Uploads are recorded. Check itch.io channel status below."
+    return "Check the destination details below for the next step."
+
+
 def render_status(state, details: dict, *, secure: bool) -> str:
     rollout = details["rollout"]
     track = rollout["track"]
     form = _publishing_form(state, secure)
+    can_approve = secure and ready_to_approve(details)
+    can_switch = bool(track["steam"] and steam_ready(details))
     content = f'<div data-rollout-content data-active="{str(details["active"]).lower()}">'
+    if status := _rollout_stage(details, can_approve=can_approve, can_switch=can_switch):
+        content += '<p class="publishing-rollout-stage">' + status + '</p>'
     if details["changed"]:
         content += '<p class="status failed">Track or destination settings changed. Return to the project to prepare a new rollout.</p>'
     if details["commit_mismatch"]:
@@ -274,7 +339,7 @@ def render_status(state, details: dict, *, secure: bool) -> str:
     content += '<div class="publishing-rollout-grid">' + "".join(_member_card(item, details, form) for item in details["members"]) + '</div>'
     if rollout.get("approved_by"):
         content += '<p>Uploads approved by ' + _escape(rollout["approved_by"]) + '.</p>'
-    if ready_to_approve(details) and secure:
+    if can_approve:
         handoff = " Any Steam branch change happens in Steamworks after upload." if track["steam"] else ""
         content += ('<section class="publishing-approval"><h2>Approve rollout</h2>'
                     '<p>Queue uploads for the selected destinations.' + handoff + '</p>' +
@@ -290,7 +355,8 @@ def render_status(state, details: dict, *, secure: bool) -> str:
                         ' · BuildID <code>' + _escape(release["build_id"]) + '</code></p>')
         elif details["changed"]:
             content += '<p>Prepare a rollout with the current track settings before switching the branch.</p>'
-        elif steam_ready(details) and (build_id := steam["run"].get("receipt")):
+        elif can_switch:
+            build_id = steam["run"]["receipt"]
             branch = ("the default branch" if track["branch"] == "default" else
                       'beta branch <code>' + _escape(track["branch"]) + '</code>')
             if any(item["member"]["provider"] == "butler" and
@@ -313,9 +379,10 @@ def render_rollout(state, page_style: str, details: dict, *, secure: bool, error
     rollout = details["rollout"]
     track = rollout["track"]
     heading = _escape(track["name"]) + " rollout · " + _escape(rollout["version"])
+    fragment, back_label = ('publishing-project-' + track["group"], 'Back to project') if details["changed"] else (
+        'publishing-track-' + track["id"], 'Back to release track')
     header = ('<header class="dashboard-header"><div><p class="eyebrow">' + _escape(rollout["group_title"]) +
-              '</p><h1>' + heading + '</h1></div><a class="refresh-link" href="/publishing#publishing-project-' +
-              track["group"] + '">Back to project</a></header>')
+              '</p><h1>' + heading + '</h1></div><a class="refresh-link" href="/publishing#' + fragment + '">' + back_label + '</a></header>')
     url = STATUS_PATH + "?" + urlencode({"id": rollout["id"]})
     content = '<div class="publishing publishing-rollout">'
     if error:
