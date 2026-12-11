@@ -1,11 +1,13 @@
 # T3 desktop setup and updates
 
 `basaltw setup agent_cachyos localhost --t3code-desktop --codex` installs missing
-`t3code-bin` through current CachyOS's default Shelly CLI
+`t3code-bin` through the Shelly CLI when installed
 (`shelly install aur t3code-bin`). For installed packages, setup/refresh checks
 `shelly list-updates aur --json` and runs `shelly update aur t3code-bin` only
 when an update is available; it does not rebuild current packages. Only when
-Shelly is absent does setup try paru, then yay. Preserve package-review prompts
+Shelly is absent does setup try paru, then yay. Fresh installs using CachyOS
+Package Installer may need a [terminal AUR helper](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-install.md#prepare-an-aur-helper).
+Preserve package-review prompts
 and Shelly's configured AUR policy; do not switch helpers to bypass a failure.
 Every desktop setup requires a helper. Failed queries, failed updates, and
 updates leaving the installed version unchanged stop setup before startup
@@ -86,5 +88,4 @@ number fails on the current layout. Remove the helper through **Manage capture
 → Access → Advanced**. Verify an actual capture after setup or a helper update;
 package presence does not qualify capture or shortcut behavior.
 
-Contracts: [SnapShots setup](https://github.com/pingdotgg/t3code/blob/v0.1.7/docs/user/snap-shot.md#linux-desktops)
-and [KDE helper freshness](https://github.com/pingdotgg/t3code/blob/v0.1.7/apps/desktop/src/snapShot/KdeSnapShot.ts).
+See the [SnapShots setup guide](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/snap-shot.md#linux-wayland-desktops).

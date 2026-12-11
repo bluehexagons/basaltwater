@@ -28,6 +28,7 @@ in the attached KDE terminal as your desktop account.
 | Inkscape | `--inkscape` | Repository `inkscape` |
 | Krita | `--krita` | Repository `krita`; no forced Qt version or Python-plugin extras |
 | Audio editors | `--audacity`, `--ardour`, `--lmms` | Corresponding native repository packages |
+| MuseScore | `--musescore` | Repository `musescore`; command is `mscore` |
 | Video editors | `--shotcut`, `--kdenlive` | Corresponding native repository packages |
 | Scribus | `--scribus` | Repository `scribus` |
 | Engineering editors | `--freecad`, `--kicad` | Corresponding native repository packages |
@@ -63,7 +64,7 @@ with the owner's KDE portal consent, preserving the existing desktop.
 
 ## AUR review and existing installations
 
-The three new AUR options share T3 desktop's helper and cache handling. Missing
+The three AUR options share T3 desktop's [helper](cachyos-install.md#prepare-an-aur-helper) and cache handling. Missing
 packages use `shelly install aur PACKAGE` as the human user, with normal review,
 build, and sudo prompts. Paru or yay is used only when Shelly is absent; setup
 does not switch helpers after a failure, change AUR sources, suppress checksums,

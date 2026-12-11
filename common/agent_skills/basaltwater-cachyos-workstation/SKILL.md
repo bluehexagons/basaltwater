@@ -31,8 +31,9 @@ publishing use separate systems. Do not request publishing credentials or
 add storefront tools for this workstation role. See the
 [remote development guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-development.md)
 for commissioning and project/task commands. The supported desktop baseline is
-a fully updated rolling release with Plasma Wayland, Plasma Login Manager, and
-Shelly; older SDDM, X11, or Octopi assumptions are outside this profile.
+a fully updated rolling release with Plasma Wayland and Plasma Login Manager.
+For AUR selections, check for a supported terminal helper (Shelly, paru, or yay)
+using the [setup guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-install.md#prepare-an-aur-helper).
 Containers and isolated project environments remain project-owned, not part
 of workstation setup.
 

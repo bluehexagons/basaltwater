@@ -15,11 +15,9 @@ basaltw setup agent_cachyos localhost --t3code-desktop --codex
 The flag is currently supported only by `agent_cachyos`, not Debian profiles or
 generic Arch installations. If `t3code-bin` is missing, setup runs
 `shelly install aur t3code-bin` as the desktop user, with interactive package
-review, build, and sudo prompts. Shelly is included in current CachyOS; installing
-`paru` or `yay` first is unnecessary. Only when Shelly is absent does setup look
-for `paru`, then `yay`. These are optional alternatives, not an older-CachyOS
-support target. If all three are absent, preflight explains how to restore Shelly
-with `sudo pacman -S --needed shelly` on an already updated system.
+review, build, and sudo prompts. Setup uses `paru`, then `yay`, if Shelly is
+absent. See [prepare an AUR helper](cachyos-install.md#prepare-an-aur-helper)
+for workstations using CachyOS Package Installer.
 Preflight also verifies that the selected helper executable belongs to an
 installed pacman package. Remove or rename an unowned executable shadowing
 Shelly, paru, or yay in your PATH before retrying.
@@ -74,9 +72,10 @@ are preserved and reported before package changes. Switching successfully to
 web mode removes this entry; a failed web activation preserves it. See
 [login-startup maintenance](cachyos-t3-maintenance.md#t3-desktop-login-startup).
 
-Use the app's **Settings → Connections** for desktop pairing or T3 Connect,
-when supported by the installed version. The managed web-service commands below
-target a separate environment and should not be used to configure the desktop.
+On the desktop host, use **Settings → Sharing & access** to enable T3 Connect
+or enable **Network access** and create a one-time LAN pairing link. Use the
+managed web-service commands below for its separate environment. See the
+[T3 remote-access guide](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/remote-access.md).
 
 For helper errors, see [AUR download failures](cachyos-diagnostics.md#aur-download-failures).
 For an established installation, see [switching modes](cachyos-t3-maintenance.md#switch-modes-on-a-later-setup).
@@ -187,7 +186,7 @@ The command prints a QR code, a `Pairing URL`, and a token. Treat the URL and
 token as credentials and use the link once. This explicit pairing command
 returns the secret to the local caller; avoid saving its output in shared logs.
 Paste the complete URL into the T3 desktop app at
-**Settings → Connections → Add environment**, or open it in a browser. The bare
+**Settings → Environments → Add environment**, or open it in a browser. The bare
 `http://127.0.0.1:3773` address redirects to T3's pairing page; it is not the
 pairing link itself.
 

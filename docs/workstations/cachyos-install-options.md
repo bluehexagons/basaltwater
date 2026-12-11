@@ -16,7 +16,7 @@ providers explicitly with `--codex`, `--claude`, `--opencode`, or `--antigravity
 | Godot, media, or graphics diagnostics | `--godot`, `--av-tools`, `--gl-tools` (drivers are never installed) |
 | Gaming and streaming | `--gaming`, `--sunshine`, `--moonlight` |
 | Creative applications | `--obs`, `--blender`, `--kdenlive`, `--krita`, `--gimp`, `--inkscape`, `--scribus`, `--shotcut` |
-| Audio, CAD, or electronics | `--audacity`, `--lmms`, `--ardour`, `--freecad`, `--kicad` |
+| Audio, music notation, CAD, or electronics | `--audacity`, `--lmms`, `--ardour`, `--musescore`, `--freecad`, `--kicad` |
 | Remote desktop or diagnostics | `--remmina`, `--sysadmin-tools` |
 | Materials, removable media, publishing | `--material-maker`, `--etcher`, `--butler`, `--steamcmd` ([packages and post-install checks](cachyos-software.md)) |
 | Repository workspace | `--repo HTTPS_URL` (repeatable), `--agent-workspace /absolute/path` (default `~/repos`) |
@@ -45,7 +45,8 @@ basaltw setup agent_cachyos localhost --node --python --dry-run --codex
 
 Application options install native packages from the configured CachyOS
 repositories, except the explicit AUR options `--t3code-desktop`,
-`--material-maker`, `--butler`, and `--steamcmd`. No Flatpak packages or graphics
+`--material-maker`, `--butler`, and `--steamcmd`. See [prepare an AUR helper](cachyos-install.md#prepare-an-aur-helper).
+No Flatpak packages or graphics
 drivers are installed. Most application selections only install packages;
 Sunshine's startup and conditional encoder configuration are described below. See the
 [creative and publishing software guide](cachyos-software.md) for all issue #106

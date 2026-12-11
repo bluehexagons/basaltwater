@@ -62,10 +62,29 @@ The launcher is `~/.local/bin/basaltw`; open a new terminal if the
 installer's PATH change is not visible. Bash, Zsh, and Fish are supported.
 Other shells need `~/.local/bin` and `~/.opencode/bin` added to PATH manually.
 
+### Prepare an AUR helper
+
+T3 desktop setup needs a terminal AUR helper even when `t3code-bin` is already
+installed. Material Maker, butler, and SteamCMD need a helper for a missing
+package. Setup tries an installed Shelly, then paru, then yay. CachyOS Package
+Installer's graphical AUR workflow uses paru for builds. If you already enabled
+that workflow and installed paru, setup can reuse it. See the
+[CachyOS Package Installer readme](https://github.com/CachyOS/packageinstaller#readme).
+
+If none of the supported helpers is installed, install paru from the configured
+CachyOS repositories as part of a full upgrade, or substitute `shelly` if you
+prefer its CLI:
+
+```fish
+sudo pacman -Syu --needed paru
+```
+
+Keep the terminal attached for the AUR review, build, and installation prompts.
+
 ### Install with T3 Code desktop
 
-Choose this installer instead of the basic quick start when you want Codex
-inside the native T3 Code app. Run it once from your KDE terminal as yourself:
+To use Codex in the native T3 Code app, [prepare an AUR helper](#prepare-an-aur-helper)
+and run this installer from your KDE terminal as yourself:
 
 ```fish
 sh -c '
@@ -80,8 +99,8 @@ sh -c '
 
 This installs the launcher, Codex, GitHub CLI, T3 desktop, and the selected
 project tools. Omit `--node --python --git-lfs` for just the default coding tools
-and T3 desktop; add `--no-agent-tool gh` to omit GitHub CLI. Setup installs or
-checks for updates to `t3code-bin` using CachyOS's default Shelly CLI and may
+and T3 desktop. Add `--no-agent-tool gh` to omit GitHub CLI. Setup installs
+`t3code-bin` or checks for updates through your terminal AUR helper and may
 prompt for package review or sudo. T3 Code starts automatically at subsequent KDE logins.
 
 For an installer-wide preview, add `--plan` before `--local-setup` in your
@@ -102,7 +121,8 @@ Queueing does not prove provider readiness: verify an authenticated thread and
 terminal. If T3 cannot
 discover Codex, set its provider **Binary path** to the absolute path printed
 by setup, typically `/home/USER/.local/bin/codex`. Use
-**Settings → Connections** for desktop connection settings.
+**Settings → Sharing & access** to share this desktop environment and
+**Settings → Environments** to manage connections from this client.
 
 ## Choose a topic
 

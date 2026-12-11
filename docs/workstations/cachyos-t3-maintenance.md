@@ -46,9 +46,13 @@ The Arch-Update version shipped as `cachy-update` on current CachyOS detects
 paru, yay, and pikaur for AUR checks, but does not detect Shelly. With only Shelly
 installed, an empty `cachy-update` result does not establish AUR freshness.
 
-Update through the same AUR helper that installed the package. On a workstation
-using CachyOS's default Shelly, run as your desktop user and complete its normal
-package-review and sudo prompts:
+For manual updates, use the tool you use to maintain AUR packages. CachyOS
+Package Installer lists pending AUR updates when that feature is enabled and
+allows you to review and update `t3code-bin` in the GUI. See its
+[AUR workflow](https://github.com/CachyOS/packageinstaller#readme).
+
+With Shelly, run as your desktop user and complete its normal package-review
+and sudo prompts:
 
 ```fish
 pacman -Q t3code-bin
@@ -61,14 +65,14 @@ Run the update command when the check lists T3; a direct Shelly update can
 rebuild an already-current package. Do not configure Shelly as Arch-Update's
 `AURHelper`: their command-line interfaces differ.
 
-Shelly 3.1.9's terminal question handler prints the PKGBUILD diff inline
+Shelly 3.4.3's terminal question handler prints the PKGBUILD diff inline
 before review approval, with a separate package-install confirmation in the
 update flow. Basaltwater keeps those approvals attached to the terminal.
 Shelly's `--no-confirm` also automatically accepts ordinary PKGBUILD
 reviews, so it is unsuitable for removing only the final installation prompt
 while retaining a chance to review and decline. `CollapsePkgbuildDiff` controls
 unchanged diff context, not confirmation count. These behaviors are defined by
-Shelly's [terminal question handler](https://github.com/Seafoam-Labs/Shelly-ALPM/blob/v3.1.9/Shelly.Cli.Zig/src/output/standard_single_pane.zig).
+Shelly's [terminal question handler](https://github.com/Seafoam-Labs/Shelly-ALPM/blob/v3.4.3/Shelly.Cli.Zig/src/output/standard_single_pane.zig).
 A separate preview-close input has also been reported during `basaltw refresh`
 in a terminal. An isolated review-handler probe does not reproduce the entire
 update flow, so it does not rule out that report. Record the helper/version,

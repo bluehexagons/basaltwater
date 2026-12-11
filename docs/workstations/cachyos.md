@@ -10,13 +10,15 @@ Managed Playwright remains deferred.
 
 Support targets the **latest CachyOS rolling release**. Setup and refresh run
 a full repository upgrade before installing the coding tools. The current KDE
-baseline uses Plasma Wayland and Plasma Login Manager. Shelly supplies the default package-manager
-GUI and CLI. Basaltwater uses that CLI for explicitly selected AUR software and
-leaves the desktop, login manager, DNS, drivers, and distro update services under
-CachyOS management. See the upstream [January](https://blog.cachyos.org/blog/2601-january-release/),
-[June](https://cachyos.org/blog/2606-june-release/), and
-[August 2026 release notes](https://blog.cachyos.org/blog/2608-august-release/)
-for these defaults; do not infer current packages from an older installation ISO.
+baseline uses Plasma Wayland and Plasma Login Manager. Basaltwater leaves the
+desktop, login manager, DNS, drivers, and distro update services under CachyOS
+management. See the [August 2026 release notes](https://blog.cachyos.org/blog/2608-august-release/).
+
+CachyOS Package Installer 2.0 offers opt-in graphical AUR review and builds.
+Basaltwater uses an installed Shelly, paru, or yay for terminal review and
+installation. Check the [terminal helper prerequisite](cachyos-install.md#prepare-an-aur-helper)
+before selecting T3 desktop or another AUR package. See the
+[November 2026 release notes](https://blog.cachyos.org/blog/2611-november-release/).
 
 ## Choose a topic
 

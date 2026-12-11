@@ -222,8 +222,14 @@ class T3InstallTests(unittest.TestCase):
                     records = ([{"Name": "t3code-bin", "Version": self.desktop_version,
                                  "NewVersion": self.desktop_update}] if self.desktop_update else [])
                     return subprocess.CompletedProcess(argv, 0, json.dumps(records), "")
-                return subprocess.CompletedProcess(argv, 0 if self.desktop_update else 1,
-                                                   "t3code-bin\n" if self.desktop_update else "", "")
+                if not self.desktop_update:
+                    return subprocess.CompletedProcess(argv, 1, "", "")
+                output = "t3code-bin"
+                if argv[0] == "/usr/bin/paru":
+                    output += f" {self.desktop_version} -> {self.desktop_update}"
+                    if self.failure == "aur-ignored":
+                        output += " [ignored]"
+                return subprocess.CompletedProcess(argv, 0, output + "\n", "")
             if argv[0] == "/usr/bin/shelly":
                 cache = self.home / ".cache/Shelly"
                 self.assertTrue(cache.is_dir(), "Cache must exist before Shelly elevates")
@@ -933,7 +939,7 @@ class T3InstallTests(unittest.TestCase):
                 self.assertFalse(any(cmd[0] in {"/usr/bin/paru", "/usr/bin/yay"}
                                      for _, cmd in self.events))
 
-    def test_legacy_helpers_check_and_update_only_the_selected_package(self):
+    def test_paru_and_yay_check_and_update_only_the_selected_package(self):
         for helper in ("paru", "yay"):
             with self.subTest(helper=helper):
                 self.desktop_version = "0.0.42-1"
@@ -943,13 +949,28 @@ class T3InstallTests(unittest.TestCase):
                 self.desktop_update = "0.1.2-1"
                 self.events.clear()
                 t3.install_desktop(self.desktop_config())
-                self.assertIn(("system", ["/usr/bin/" + helper, "-Qua", "--quiet", "--color", "never"]),
-                              self.events)
+                query = ["/usr/bin/" + helper, "-Qua"]
+                if helper == "yay":
+                    query.append("--quiet")
+                query.extend(["--color", "never", "--", "t3code-bin"])
+                self.assertIn(("system", query), self.events)
                 self.assertIn(("system", ["/usr/bin/" + helper, "-S", "--aur", "--needed", "--", "t3code-bin"]),
                               self.events)
                 self.events.clear()
                 t3.install_desktop(self.desktop_config())
                 self.assertFalse(any("-S" in cmd for _, cmd in self.events))
+
+    def test_paru_ignored_update_keeps_installed_desktop(self):
+        self.which.side_effect = lambda name, **kw: (
+            "/usr/bin/" + name if name in {"paru", "codex", "t3code"} else None
+        )
+        self.desktop_update = "0.1.2-1"
+        self.failure = "aur-ignored"
+        t3.install_desktop(self.desktop_config())
+        self.assertEqual(self.desktop_version, "0.0.42-1")
+        self.assertFalse(any("-S" in cmd for _, cmd in self.events))
+        query = next(call for call in self.system_run.call_args_list if "-Qua" in call.args[0])
+        self.assertEqual(query.kwargs["env"]["LC_ALL"], "C")
 
     def test_t3_dry_runs_do_not_probe_install_or_change_files(self):
         for install, config in ((t3.install, self.config), (t3.install_desktop, self.desktop_config())):
@@ -1133,7 +1154,7 @@ class T3InstallTests(unittest.TestCase):
             aur.prepare_cache(self.home, create=True)
         self.assertFalse((root / "Shelly").exists())
 
-    def test_missing_shelly_uses_available_legacy_helper(self):
+    def test_missing_shelly_uses_available_alternative_helper(self):
         for available, expected in (({"paru", "yay"}, "paru"), ({"yay"}, "yay")):
             with self.subTest(available=available):
                 self.desktop_version = None
@@ -1149,7 +1170,7 @@ class T3InstallTests(unittest.TestCase):
     def test_installed_desktop_requires_helper_to_check_updates(self):
         self.which.side_effect = lambda name, **kw: "/usr/bin/" + name if name in {"t3code", "codex"} else None
         for operation in (t3.preflight, t3.install_desktop):
-            with self.assertRaisesRegex(RuntimeError, "sudo pacman -S --needed shelly"):
+            with self.assertRaisesRegex(RuntimeError, "sudo pacman -S --needed paru"):
                 operation(self.desktop_config())
         self.assertFalse(self.prefix.exists())
         self.assertFalse((self.home / ".cache/Shelly").exists())
@@ -1158,7 +1179,7 @@ class T3InstallTests(unittest.TestCase):
         self.desktop_version = None
         self.which.return_value = None
         self.which.side_effect = None
-        with self.assertRaisesRegex(RuntimeError, "sudo pacman -S --needed shelly"):
+        with self.assertRaisesRegex(RuntimeError, "sudo pacman -S --needed paru"):
             t3.preflight(self.desktop_config())
         self.assertFalse(self.prefix.exists())
         self.assertTrue(all(cmd[:2] == ["pacman", "-Q"] or cmd[:3] == ["systemctl", "--user", "show"]

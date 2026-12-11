@@ -14,6 +14,12 @@ from lib.remote_utils import CommandExecutionError, CommandTimeoutError, run
 from lib.validation import validate_arch_package_name, validate_filesystem_path
 
 
+_PACKAGE_VERSION = r"[0-9A-Za-z.+_:~-]+"
+_PARU_UPDATE = re.compile(
+    rf"(\S+)\s+{_PACKAGE_VERSION}\s+->\s+{_PACKAGE_VERSION}( \[ignored\])?"
+)
+
+
 def package_version(package: str) -> str | None:
     """Query package metadata without launching applications or self-updaters."""
     package = validate_arch_package_name(package)
@@ -21,13 +27,13 @@ def package_version(package: str) -> str | None:
     if result.returncode == 1:
         return None
     parts = (result.stdout or "").split()
-    if result.returncode or len(parts) != 2 or parts[0] != package or not re.fullmatch(r"[0-9A-Za-z.+_:~-]+", parts[1]):
+    if result.returncode or len(parts) != 2 or parts[0] != package or not re.fullmatch(_PACKAGE_VERSION, parts[1]):
         raise RuntimeError(f"Cannot determine {package} package state; inspect pacman before retrying")
     return parts[1]
 
 
 def install_command(home: Path, package: str) -> list[str]:
-    """Prefer current CachyOS's Shelly CLI, preserving its review policy."""
+    """Prefer Shelly when installed and reuse paru or yay on other workstations."""
     package = validate_arch_package_name(package)
     executable = shutil.which("shelly", path=_tool_path(home))
     if executable:
@@ -38,9 +44,9 @@ def install_command(home: Path, package: str) -> list[str]:
         executable = shutil.which(name, path=_tool_path(home))
         if executable:
             return [_package_owned_helper(executable), "-S", "--aur", "--needed", "--", package]
-    raise RuntimeError("Installing AUR packages requires Shelly, paru, or yay; "
-                       "restore CachyOS's default helper with sudo pacman -S --needed shelly "
-                       "and rerun your setup selection")
+    raise RuntimeError("Installing or checking AUR packages requires Shelly, paru, or yay. "
+                       "On an updated CachyOS system, install a helper with sudo pacman -S --needed paru "
+                       "or sudo pacman -S --needed shelly, then rerun setup.")
 
 
 def _package_owned_helper(executable: str) -> str:
@@ -64,22 +70,33 @@ def update_command(home: Path, package: str) -> list[str] | None:
     """Check the selected helper for updates without rebuilding current packages."""
     command = install_command(home, package)
     helper = command[0]
-    shelly = Path(helper).name == "shelly"
-    query = ([helper, "list-updates", "aur", "--json"] if shelly else
-             [helper, "-Qua", "--quiet", "--color", "never"])
+    name = Path(helper).name
+    if name == "shelly":
+        query = [helper, "list-updates", "aur", "--json"]
+    elif name == "paru":
+        # Quiet output drops the [ignored] marker, including for IgnoreGroup.
+        query = [helper, "-Qua", "--color", "never", "--", package]
+    else:
+        query = [helper, "-Qua", "--quiet", "--color", "never", "--", package]
     try:
-        result = run(query, capture_output=True, check=False, timeout=120)
+        result = run(query, capture_output=True, check=False, timeout=120,
+                     env={**os.environ, "LC_ALL": "C"} if name == "paru" else None)
         output = (result.stdout or "").strip()
         # Pacman-compatible query commands return 1 for an empty result.
-        if not shelly and result.returncode == 1 and not output and not result.stderr:
+        if name != "shelly" and result.returncode == 1 and not output and not result.stderr:
             return None
         if result.returncode:
             raise ValueError(f"helper exited with status {result.returncode}")
-        if shelly:
+        if name == "shelly":
             records = json.loads(output)
             if not isinstance(records, list) or any(not isinstance(item, dict) for item in records):
                 raise ValueError("expected a JSON update list")
             packages = [validate_arch_package_name(item["Name"]) for item in records]
+        elif name == "paru":
+            match = _PARU_UPDATE.fullmatch(output)
+            if match is None or match[1] != package:
+                raise ValueError("expected an update record for the selected package")
+            packages = [] if match[2] else [package]
         else:
             packages = [validate_arch_package_name(line) for line in output.splitlines()]
     except (CommandExecutionError, CommandTimeoutError, ValueError, KeyError, TypeError) as exc:
@@ -89,7 +106,7 @@ def update_command(home: Path, package: str) -> list[str] | None:
         ) from exc
     if package not in packages:
         return None
-    return [helper, "update", "aur", package] if shelly else command
+    return [helper, "update", "aur", package] if name == "shelly" else command
 
 
 def prepare_cache(home: Path, *, package: str | None = None, create: bool = False) -> None:
