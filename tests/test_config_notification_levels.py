@@ -165,8 +165,8 @@ class TestNotificationLevelConfig(unittest.TestCase):
         restored = SetupConfig.from_dict(config.host, config.system_type, saved)
         self.assertIsNone(restored.notification_strict_https)
         self.assertNotIn("--notification-strict-https", restored.to_remote_args())
-        self.assertFalse(RuntimeConfig.from_dict(saved).notification_strict_https)
-        self.assertFalse(RuntimeConfig.from_setup_config(restored).notification_strict_https)
+        self.assertTrue(RuntimeConfig.from_dict(saved).notification_strict_https)
+        self.assertTrue(RuntimeConfig.from_setup_config(restored).notification_strict_https)
 
 
 class TestNotificationLevelDelivery(unittest.TestCase):

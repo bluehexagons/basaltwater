@@ -11,6 +11,7 @@ import ipaddress
 import json
 import os
 import pwd
+import re
 import secrets
 import shutil
 import socket
@@ -39,6 +40,7 @@ from common.service_tools.web_panel_diagnostics import (
     render_diagnostics,
 )
 from common.service_tools.web_panel_jobs import parse_job_query, render_jobs
+from lib.notification_trust import CA_SUFFIX
 from common.service_tools.web_panel_storage_usage import parse_storage_query, parse_storage_scan, render_storage_usage
 from common.service_tools import web_panel_storage_cleanup as storage_cleanup
 from common.service_tools.web_panel_shares_data import parse_shares_data_query, render_shares_data
@@ -1631,7 +1633,9 @@ def _render_notification_row(
     )
 
 
-def _render_notification_section(state: WebPanelState) -> str:
+def _render_notification_section(
+    state: WebPanelState, trust: dict[str, str | bool] | None = None,
+) -> str:
     if not state.notification_ingest_enabled():
         return ""
     events = state.notification_events()
@@ -1657,9 +1661,19 @@ def _render_notification_section(state: WebPanelState) -> str:
     full_link = state.notification_ingest_url()
     link_help = ""
     if full_link:
+        enrollment = ""
+        if trust and trust.get("publicly_trusted") is False:
+            digest = trust.get("sha256")
+            if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):
+                full_link += CA_SUFFIX + digest
+                enrollment = (
+                    "<p>Confirm the CA SHA-256 below over SSH or at the host console. "
+                    "The sender downloads the public CA on port 8442 once and checks that hash "
+                    "before sending notifications. Use this link only from a trusted panel session.</p>"
+                )
         link_help = f'''<details class="notification-link"><summary>Reveal full sender link</summary>
 <p>This link includes the bearer token. Reveal it only on this administrator panel and treat it as a credential.</p>
-<pre><code>{html.escape(full_link)}</code></pre>
+{enrollment}<pre><code>{html.escape(full_link)}</code></pre>
 <p>Paste this complete URL as the target for <code>--notify webhook</code> on a managed sender that can reach this panel.</p></details>'''
     return f'''<section aria-labelledby="notifications-heading"><div class="section-heading"><div>
 {render_heading("Notifications", "notifications", heading_id="notifications-heading")}</div>
@@ -1674,7 +1688,7 @@ def _render_notification_section(state: WebPanelState) -> str:
 <pre><code>basaltw setup server_lite SENDER_HOST SENDER_USER \\
   --notify webhook 'https://PANEL_HOST{WEB_PANEL_NOTIFICATION_ENDPOINT}#TOKEN_FROM_PANEL_HOST'</code></pre>
 <p>For an existing sender, use <code>basaltw patch SENDER_HOST SENDER_USER</code> with the same <code>--notify webhook</code> flag.</p>
-<p>The token fragment becomes a bearer header and is not sent in the request path. Keep the full fragment-bearing URL private.</p></details>
+<p>Only the token becomes a bearer header. The fragment stays out of the request path. Keep the full URL private. A token-only link requires a trusted receiver certificate.</p></details>
 {content}</section>'''
 
 
@@ -1853,7 +1867,7 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     else:
         trust_section = ""
     audit_section = _render_audit_section(state)
-    notification_section = _render_notification_section(state)
+    notification_section = _render_notification_section(state, trust)
 
     action = f'''<section aria-labelledby="maintenance-heading"><div class="section-heading"><div>
 {render_heading("Maintenance", "maintenance", heading_id="maintenance-heading")}</div></div>

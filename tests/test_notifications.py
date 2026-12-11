@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import logging
 import os
+from pathlib import Path
 import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import unittest
 import urllib.request
 from email.message import Message
@@ -22,11 +25,13 @@ from lib.notifications import (
     NotificationConfig,
     Notification,
     NotificationSender,
+    WebhookFailure,
     _RejectWebhookRedirects,
     _open_webhook_request,
     _webhook_ssl_context,
     load_notification_configs_from_state,
     notification_target_summary,
+    notification_configs_from_state,
     parse_notification_args,
     send_notification_safe,
     send_setup_notification,
@@ -398,7 +403,7 @@ class TestNotificationSender(unittest.TestCase):
         self.assertNotIn(token, request.full_url)
 
     @patch('lib.notifications._open_webhook_request')
-    def test_webhook_accepts_unverified_tls_by_default(self, mock_open):
+    def test_webhook_requires_verified_tls_by_default(self, mock_open):
         response = unittest.mock.MagicMock()
         response.__enter__.return_value.status = 202
         response.__exit__.return_value = False
@@ -413,7 +418,7 @@ class TestNotificationSender(unittest.TestCase):
             )
         )
 
-        self.assertFalse(mock_open.call_args.kwargs['strict_https'])
+        self.assertTrue(mock_open.call_args.kwargs['strict_https'])
 
     @patch('lib.notifications._open_webhook_request')
     def test_webhook_private_ca_is_forwarded_to_request(self, mock_open):
@@ -564,7 +569,7 @@ class TestNotificationSender(unittest.TestCase):
         )
 
     @patch('urllib.request.build_opener')
-    def test_webhook_requests_install_unverified_tls_handler_by_default(self, mock_build):
+    def test_webhook_requests_install_verified_tls_handler_by_default(self, mock_build):
         response = unittest.mock.MagicMock()
         mock_build.return_value.open.return_value = response
         request = urllib.request.Request(
@@ -577,8 +582,8 @@ class TestNotificationSender(unittest.TestCase):
 
         https_handler = mock_build.call_args.args[1]
         self.assertIsInstance(https_handler, urllib.request.HTTPSHandler)
-        self.assertEqual(https_handler._context.verify_mode, ssl.CERT_NONE)
-        self.assertFalse(https_handler._context.check_hostname)
+        self.assertEqual(https_handler._context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(https_handler._context.check_hostname)
 
     def test_webhook_tls_context_allows_unverified_certificates_on_opt_out(self):
         context = _webhook_ssl_context(False)
@@ -614,7 +619,7 @@ class TestParseNotificationArgs(unittest.TestCase):
         configs = parse_notification_args([['webhook', 'https://example.com/hook']])
         self.assertEqual(len(configs), 1)
         self.assertEqual(configs[0].type, 'webhook')
-        self.assertFalse(configs[0].strict_https)
+        self.assertTrue(configs[0].strict_https)
 
     def test_strict_https_is_applied_to_webhook_targets(self):
         configs = parse_notification_args(
@@ -707,6 +712,75 @@ class TestValidateNotificationArgs(unittest.TestCase):
             validate_notification_args(
                 [['webhook', 'https://example.com/hook\nInjected: value']]
             )
+
+
+class TestPanelTrust(unittest.TestCase):
+    token = "x" * 43
+    pem = b"fixture CA\n"
+    digest = hashlib.sha256(pem).hexdigest()
+    url = "https://panel.example:8443/api/v1/notifications"
+    target = f"{url}#{token}.ca-sha256={digest}"
+
+    def setUp(self):
+        self.cache = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch("lib.notification_trust._cache_path", return_value=self.cache / "ca.json"))
+        self.connection = self.enterContext(patch("lib.notification_trust.http.client.HTTPConnection"))
+        self.response = self.connection.return_value.getresponse.return_value.__enter__.return_value
+        self.response.status = 200
+        self.response.read.return_value = self.pem
+        self.post = self.enterContext(patch("lib.notifications._open_webhook_request"))
+        self.post.return_value.__enter__.return_value.status = 202
+        self.specs = [["webhook", self.target]]
+
+    def test_setup_enrolls_once_and_scheduled_delivery_rechecks_cached_bytes(self):
+        with patch.object(ssl.SSLContext, "load_verify_locations") as load:
+            self.assertTrue(send_setup_notification(self.specs, "server_lite", "vm.example", True))
+            self.connection.assert_called_once_with("panel.example", 8442, timeout=10)
+            self.connection.return_value.request.assert_called_once_with("GET", "/basaltwater-ca.crt")
+            self.connection.return_value.close.assert_called_once()
+            config, = notification_configs_from_state({
+                "notify_specs": self.specs, "notification_strict_https": False,
+                "notification_allow_unverified_https": True,
+            })
+            sender = NotificationSender([config])
+            event = Notification("test", "sync", "good", "ok")
+            self.assertTrue(sender.send(event))
+            self.assertEqual(load.call_count, 2)
+            load.assert_called_with(cadata=self.pem.decode())
+            self.assertEqual(self.post.call_count, 2)
+            for call in self.post.call_args_list:
+                request = call.args[0]
+                self.assertEqual(request.full_url, self.url)
+                self.assertEqual(request.get_header("Authorization"), "Bearer " + self.token)
+                context = call.kwargs["panel_tls"]
+                self.assertTrue(context.check_hostname)
+                self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            cache, = self.cache.iterdir()
+            cache.write_text(json.dumps("changed"))
+            self.assertFalse(sender.send(event))
+            self.assertEqual(self.post.call_count, 2)
+            self.connection.assert_called_once()
+
+    def test_enrollment_failure_never_posts_or_persists(self):
+        for status, data in ((302, self.pem), (200, b"changed"), (200, self.pem), (200, b"x" * 65537)):
+            with self.subTest(status=status, size=len(data)):
+                self.response.status = status
+                self.response.read.return_value = data
+                failures = set()
+                self.assertFalse(send_setup_notification(
+                    self.specs, "server_lite", "vm.example", True, webhook_failures=failures,
+                ))
+                self.assertEqual(failures, {WebhookFailure.PANEL_CA})
+                self.assertEqual(list(self.cache.iterdir()), [])
+                self.post.assert_not_called()
+
+    def test_invalid_or_insecure_pins_fail_validation_offline(self):
+        for target in (self.target[:-1], self.target + "z", self.target.replace("https:", "http:"),
+                       self.target.replace(self.token, ""), self.target.replace("panel.example", "bad%host")):
+            with self.assertRaises(ValueError):
+                validate_notification_args([["webhook", target]])
+        self.connection.assert_not_called()
+        self.post.assert_not_called()
 
 
 class TestSendSetupNotification(unittest.TestCase):
@@ -942,9 +1016,9 @@ class TestLoadNotificationConfigsFromState(unittest.TestCase):
             "notify_specs": [["webhook", "https://panel.example/hook"]],
         }
         for extra, strict in (
-            ({}, False),
-            ({"notification_strict_https": None}, False),
-            ({"notification_strict_https": False}, False),
+            ({}, True),
+            ({"notification_strict_https": None}, True),
+            ({"notification_strict_https": False}, True),
             ({"notification_strict_https": True}, True),
             ({"notification_strict_https": "invalid"}, True),
             ({"notification_strict_https": False, "notification_allow_unverified_https": True}, False),

@@ -98,10 +98,9 @@ event. Validated setup preflight or step failures send the failing phase and
 exception type; inspect local output for details. Delivery failure prints a
 warning and preserves the setup outcome.
 
-HTTPS accepts self-signed certificates by default. Use
-`--notification-strict-https` to verify receiver certificates and hostnames.
-`--notification-ca-file` enables verification with an additional sender-local
-PEM bundle. Notifications need outbound access
+HTTPS verifies receiver certificates and hostnames by default. For a private
+CA, add trust on the workstation or supply a sender-local PEM path with
+`--notification-ca-file`. Notifications need outbound access
 only; no listener, mail transport, or notification timer is installed. The
 CachyOS integration sends setup results, including those from refresh; it does
 not install the Debian maintenance/security notification jobs or monitor Sunshine.

@@ -1759,7 +1759,7 @@ def add_setup_arguments(
         "--notification-strict-https",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="Verify HTTPS webhook certificates and hostnames. By default, self-signed certificates are accepted",
+        help="Verify HTTPS webhook certificates and hostnames (default)",
     )
     parser.add_argument(
         "--notification-allow-unverified-https",

@@ -174,7 +174,7 @@ class CachyOSNotificationTests(unittest.TestCase):
 
     def test_saved_workstation_selection_preserves_default_and_explicit_tls_policy(self):
         for flags, strict in (
-            ((), False),
+            ((), True),
             (("--notification-strict-https",), True),
             (("--notification-allow-unverified-https",), False),
         ):

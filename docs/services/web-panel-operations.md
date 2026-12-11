@@ -37,8 +37,9 @@ a sender. It contains a bearer token, so treat it as a credential. The sender
 should verify the panel certificate and hostname before sending the token.
 For a private CA, install its verified certificate on the sender or add
 `--notification-ca-file /etc/basaltwater/receiver-ca.pem` with the path to
-the sender's [trusted CA bundle](notifications.md). Without strict checking
-or a CA bundle, the default accepts an unverified receiver.
+the sender's [trusted CA bundle](notifications.md). A full link containing
+`.ca-sha256=` enrolls the local CA automatically. Confirm the file hash
+through SSH or the console before using the link.
 
 ```bash
 basaltw setup agent_vm sender.example agent --codex \

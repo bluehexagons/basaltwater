@@ -24,6 +24,7 @@ import urllib.error
 import urllib.parse
 
 from lib.logging_utils import log_event
+from lib.notification_trust import CA_SUFFIX, PanelTrustError, panel_context, validate_panel_pin
 from lib.types import JSONDict
 from lib.validation import validate_filesystem_path
 
@@ -55,6 +56,7 @@ class WebhookFailure(StrEnum):
     """Categories safe to retain without receiver or exception details."""
 
     CA_FILE = "ca_file"
+    PANEL_CA = "panel_ca"
     CERTIFICATE = "certificate"
     TLS = "tls"
     HTTP = "http"
@@ -63,6 +65,7 @@ class WebhookFailure(StrEnum):
 
 
 _WEBHOOK_FAILURE_GUIDANCE = {
+    WebhookFailure.PANEL_CA: "Panel CA enrollment failed. Check port 8442, the saved CA hash and the sender cache.",
     WebhookFailure.CA_FILE: "The sender could not load the configured CA file. Check --notification-ca-file.",
     WebhookFailure.CERTIFICATE: "HTTPS certificate verification failed. Check the receiver hostname and chain. "
     "For a private CA, verify it independently and supply its PEM with --notification-ca-file.",
@@ -84,6 +87,8 @@ class _WebhookCAError(RuntimeError):
 
 
 def _classify_webhook_failure(error: Exception) -> WebhookFailure:
+    if isinstance(error, PanelTrustError):
+        return WebhookFailure.PANEL_CA
     if isinstance(error, _WebhookCAError):
         return WebhookFailure.CA_FILE
     cause = error.__cause__ if isinstance(error, RuntimeError) else error
@@ -114,6 +119,12 @@ class NotificationConfig:
             self.target = self.target.strip()
         self.level = normalize_notification_level(self.level)
         self.strict_https = normalize_notification_strict_https(self.strict_https, self.ca_file)
+        if self.has_panel_pin:
+            self.strict_https = True
+
+    @property
+    def has_panel_pin(self) -> bool:
+        return self.type == "webhook" and isinstance(self.target, str) and CA_SUFFIX in self.target.partition("#")[2]
     
     def __str__(self) -> str:
         return f"{self.type}:{notification_target_summary(self.type, self.target)}"
@@ -288,7 +299,12 @@ class NotificationSender:
         ca_file: str | None = None,
     ) -> None:
         """Send webhook notification via HTTP POST."""
-        request_url, bearer_token = _webhook_request_target(url)
+        request_url, bearer_token, digest = _webhook_request_target(url)
+        panel_tls = None
+        if digest:
+            host = urllib.parse.urlsplit(request_url).hostname
+            assert host is not None
+            panel_tls = panel_context(host, digest)
         data = json.dumps(notification.to_dict()).encode('utf-8')
         headers = {
             'Content-Type': 'application/json',
@@ -311,6 +327,7 @@ class NotificationSender:
                     request,
                     strict_https=strict_https,
                     ca_file=ca_file,
+                    panel_tls=panel_tls,
                 ) as response:
                     status = int(response.status)
                     if not 200 <= status < 300:
@@ -603,8 +620,8 @@ def validate_notification_config(config: NotificationConfig) -> None:
     raise ValueError(f"Invalid notification type: {config.type}")
 
 
-def _webhook_request_target(target: str) -> tuple[str, str | None]:
-    """Return the request URL and optional fragment-carried bearer token."""
+def _webhook_request_target(target: str) -> tuple[str, str | None, str | None]:
+    """Separate the wire URL, bearer token and optional panel CA digest."""
 
     if (
         not isinstance(target, str)
@@ -625,13 +642,18 @@ def _webhook_request_target(target: str) -> tuple[str, str | None]:
         or (port is not None and not 1 <= port <= 65535)
     ):
         raise ValueError("Webhook URL is malformed")
-    bearer_token = parsed.fragment or None
+    token, separator, digest = parsed.fragment.partition(CA_SUFFIX)
+    if separator:
+        if not token or parsed.scheme != "https":
+            raise ValueError("Panel trust requires an HTTPS bearer target")
+        validate_panel_pin(parsed.hostname, digest)
+    bearer_token = token or None
     if bearer_token is not None:
         if parsed.scheme != "https" or not _BEARER_TOKEN_PATTERN.fullmatch(
             bearer_token
         ):
             raise ValueError("Webhook bearer token is invalid")
-    return parsed._replace(fragment="").geturl(), bearer_token
+    return parsed._replace(fragment="").geturl(), bearer_token, digest or None
 
 
 def validate_notification_args(notify_args: Optional[list[list[str]]]) -> None:
@@ -697,7 +719,7 @@ def normalize_notification_strict_https(value: object, ca_file: object = None) -
     """Return whether HTTPS notification webhooks must verify certificates."""
 
     if value is None:
-        return ca_file not in (None, "")
+        return True
     if not isinstance(value, bool):
         raise ValueError("Strict notification HTTPS setting must be boolean")
     if not value and ca_file not in (None, ""):
@@ -922,7 +944,7 @@ def notification_target_summary(notification_type: str, target: str) -> str:
 
     if notification_type == "webhook":
         try:
-            request_url, _bearer_token = _webhook_request_target(target)
+            request_url, _, _ = _webhook_request_target(target)
             parsed = urllib.parse.urlsplit(request_url)
             port = parsed.port
         except (TypeError, ValueError):
@@ -971,12 +993,13 @@ def _open_webhook_request(
     *,
     strict_https: bool | None = None,
     ca_file: str | None = None,
+    panel_tls: ssl.SSLContext | None = None,
 ) -> Any:
     handlers: list[Any] = [_RejectWebhookRedirects()]
     if request.type == "https":
         handlers.append(
             urllib.request.HTTPSHandler(
-                context=_webhook_ssl_context(strict_https, ca_file),
+                context=panel_tls or _webhook_ssl_context(strict_https, ca_file),
             )
         )
     opener = urllib.request.build_opener(*handlers)

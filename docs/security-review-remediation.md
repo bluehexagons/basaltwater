@@ -71,9 +71,10 @@ jobs, desktop state, worker cleanup and mocked Sunshine service operations.
   numbered rotations. Review journal exports, backups and other retained
   logs separately. Rotate credentials if exposure is suspected.
 - **Webhook delivery.** The [panel sender example](services/web-panel-operations.md#receive-notifications)
-  now enables receiver verification. Existing senders keep their configured
-  policy. Verify the certificate and hostname before sending bearer tokens,
-  including on private networks.
+  enables receiver verification. Updated senders verify HTTPS by default,
+  including legacy implicit settings. Explicit opt-outs continue to apply to
+  ordinary links. [Panel CA enrollment](services/notifications.md) verifies
+  the supplied hash and always checks the certificate and hostname.
 - **Optional visual tools.** The previous Pillow minimum allowed
   [10.1.0](https://pypi.org/pypi/pillow/10.1.0/json), a release with
   published advisories. Reinstall the `visuals` extra in the environment

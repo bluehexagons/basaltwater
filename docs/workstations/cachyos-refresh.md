@@ -82,8 +82,8 @@ Repeatable `--notify` adds targets without exact duplicates. Omitted options
 preserve saved targets, level, and HTTPS policy. Use
 `basaltw refresh --notification-level off` to pause delivery; restore `normal`
 to receive completion/failure results again. `warning` or `error` keeps only
-failures. HTTPS accepts self-signed certificates by default. Use
-`--notification-strict-https` to verify the certificate and hostname, or
+failures. HTTPS verifies certificates and hostnames by default. Use
+`--notification-strict-https` to restore verification after an opt-out, or
 `--notification-ca-file PATH` to enable verification with an additional CA.
 Use `--notification-allow-unverified-https` to override a saved strict setting.
 Use `--notification-ca-file ''` in the same command to clear a saved CA bundle.

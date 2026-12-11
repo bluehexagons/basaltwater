@@ -607,7 +607,9 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
             if target.startswith("http://"):
                 target += " (unencrypted HTTP)"
             elif target.startswith("https://"):
-                if not notification_config.strict_https:
+                if notification_config.has_panel_pin:
+                    target += " (strict HTTPS with pinned panel CA)"
+                elif not notification_config.strict_https:
                     target += " (HTTPS certificate verification disabled)"
                 elif notification_config.ca_file:
                     target += " (strict HTTPS with additional CA trust)"

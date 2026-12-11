@@ -26,19 +26,21 @@ commands replace webhook URLs with `https://REPLACE_WITH_WEBHOOK_URL`; insert
 the real target before replaying a command. The saved target remains available
 to scheduled notification jobs.
 
-HTTPS webhook delivery accepts self-signed certificates by default. This mode
-uses TLS with certificate and hostname verification disabled. Use
-`--notification-strict-https` to require both checks. For a private CA, install
-its verified public certificate in the sender's trust store and enable strict
-checking, or pass `--notification-ca-file /etc/basaltwater/receiver-ca.pem`
-to enable verification with an additional sender-local CA bundle.
+HTTPS webhook delivery verifies the certificate chain and hostname by default.
+Existing senders that relied on the former default now require a trusted
+certificate. For a private CA, install its verified public certificate in the
+sender's trust store or pass
+`--notification-ca-file /etc/basaltwater/receiver-ca.pem` to add a sender-local
+CA bundle. Use `--notification-strict-https` to re-enable verification after
+an explicit opt-out.
 Keep the file and its directory under the control of the account that manages
 sender trust. The bundle adds trust for notification webhooks alongside the
 system CAs. Use `--notification-ca-file ''` to clear the saved bundle path.
 
-Use `--notification-allow-unverified-https` (or `--no-notification-strict-https`)
+An explicitly saved opt-out remains in effect. Use
+`--notification-allow-unverified-https` (or `--no-notification-strict-https`)
 to override a saved strict setting. Clear any saved CA bundle in the same
-command. Saved TLS settings apply to setup and scheduled notifications. Tokenless
+command. The policy applies to setup and scheduled notifications. Tokenless
 HTTP targets remain available on trusted networks. The setup summary labels
 HTTP webhooks as unencrypted and shows the certificate verification policy
 next to each HTTPS webhook.
@@ -91,8 +93,12 @@ https://panel.example/api/v1/notifications
 
 Setup creates a bearer token on the panel host. On the administrator panel,
 open **Notifications** and expand **Reveal full sender link** to copy the
-complete target. The link includes the token and is ready to use with a sender
-setup command. For scripted workflows, read the token on the panel host with
+complete target. Use a trusted panel session. If the panel verified its local
+CA, the link ends with `.ca-sha256=` and the SHA-256 of the public PEM file.
+Confirm that hash over SSH or at the panel console with
+`sha256sum /srv/basaltwater/web/basaltwater-ca.crt`. A hash copied from a
+page opened past a certificate warning cannot authenticate the receiver.
+For scripted workflows, read the token on the panel host with
 `sudo`:
 
 ```bash
@@ -101,8 +107,8 @@ sudo cat /etc/basaltwater/web-panel/notification-ingest.token
 
 ### 2. Configure each sender
 
-Append the token as the webhook URL fragment (or paste the complete link shown
-by the panel):
+Paste the complete link, including its CA hash when present. The example
+below uses a certificate already trusted by the sender.
 
 ```bash
 basaltw patch sender.example agent \
@@ -111,13 +117,28 @@ basaltw patch sender.example agent \
   'https://panel.example/api/v1/notifications#TOKEN_FROM_PANEL_HOST'
 ```
 
-Basaltwater removes the fragment from the URL and sends it in the
-`Authorization: Bearer ...` header. The token does not enter the HTTP request
-path or Nginx access log.
+For a private panel CA, the link has the form
+`https://panel.example/api/v1/notifications#TOKEN.ca-sha256=FILE_HASH`.
+The first delivery, normally during setup, fetches only the public
+`/basaltwater-ca.crt` from that host on HTTP port 8442. No token, webhook
+path or event goes to this port. The sender rejects redirects and checks the
+file against the 64 lowercase hexadecimal digits in the link. It verifies
+the HTTPS certificate and hostname using only that CA, even if verification
+is disabled for other targets. Only the token goes into the bearer header.
+The entire fragment stays out of the request path.
 
-For a panel using a VM-local CA, install that CA on the sender or pass its
-absolute PEM path using `--notification-ca-file`. Use the hostname or IP
-covered by the panel certificate in the webhook URL. [VM CA trust](client-ca-trust.md)
+The sender saves only the public PEM in a hash-named JSON cache under
+`/var/cache` for root setup or `~/.cache/basaltwater` for user setup.
+Later deliveries check the cached bytes again. A missing cache triggers a
+new download. A mismatch stops delivery. Investigate unexpected changes
+before removing a damaged cache entry. Renewing a server certificate under
+the same CA needs no sender change. After CA rotation, verify the new hash
+and **replace** the old target to avoid duplicate delivery attempts.
+
+Upgrade the sender before using a link with a CA hash. If port 8442 is
+unavailable, use a token-only link and install the verified CA on the sender
+or supply its absolute PEM path with `--notification-ca-file`. Use a hostname
+or IP covered by the certificate. [VM CA trust](client-ca-trust.md)
 
 ### 3. Verify delivery
 

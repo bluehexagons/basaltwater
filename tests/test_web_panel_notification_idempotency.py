@@ -64,6 +64,18 @@ def _manifest() -> dict[str, object]:
 
 
 class WebPanelNotificationIdempotencyTest(unittest.TestCase):
+    def test_sender_link_includes_only_a_verified_local_ca_hash(self):
+        state = Mock()
+        state.notification_events.return_value = []
+        link = "https://panel.example/api/v1/notifications#" + "x" * 43
+        state.notification_ingest_url.return_value = link
+        digest = "a" * 64
+        for metadata in (None, {"status": "unknown"}, {"publicly_trusted": True},
+                         {"publicly_trusted": False, "sha256": "invalid"}):
+            self.assertIn(link + "</code>", _render_notification_section(state, metadata))
+        page = _render_notification_section(state, {"publicly_trusted": False, "sha256": digest})
+        self.assertIn(link + ".ca-sha256=" + digest + "</code>", page)
+
     def _record(self, *, state: str = "firing", status: str = "warning", source: str = "192.0.2.10", **event: object) -> dict[str, object]:
         notification = _notification()
         notification["event"].update(state=state, status=status, **event)
