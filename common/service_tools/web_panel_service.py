@@ -88,6 +88,7 @@ from lib.agent_tasks import AgentTasks
 from lib.agent_task_followups import ServiceApprovalPending, ServiceApprovalUnavailable
 from lib.agent_task_api import worker_status
 from lib.agent_git_settings import AgentGitSettings, GitSettingsError
+from lib.agent_github import GitHubRepositoryLookupError
 from common.service_tools.web_panel_credentials import (
     GITHUB_CANCEL_ACTION, GITHUB_CHECK_ACTION, GITHUB_LOGIN_ACTION, GITHUB_LOGIN_STATUS, GITHUB_REPOSITORIES,
     parse_credentials_query, render_credentials, render_github_login,
@@ -2212,11 +2213,12 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 raise status_model.StatusBusy
             try:
                 repositories = self.state.git_settings.github_repositories()
+            except (GitSettingsError, GitHubRepositoryLookupError) as exc:
+                self._send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc)})
             except (OSError, RuntimeError, ValueError):
-                body = json.dumps({"error": "Could not list repositories. Check GitHub sign-in on this VM, then try again."})
-                self._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "application/json")
+                self._send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "Could not list repositories. Try again or enter a repository URL."})
             else:
-                self._send(HTTPStatus.OK, json.dumps({"repositories": repositories}), "application/json")
+                self._send_json(HTTPStatus.OK, {"repositories": repositories})
             finally:
                 self.state.status.requests.release()
             return

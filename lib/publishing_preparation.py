@@ -15,8 +15,9 @@ from lib.publishing import Publishing, project_revision, steam_depots
 from lib.publishing_archive import clear_workspace, retained_archives, unpack_retained_release, unwrap_release
 from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, scan
 from lib.publishing_github import (
-    ArchiveSelectionChanged, GitHubRetry, ReleaseImportError, ReleasePending, download_release, extract_release_archive,
-    redownload_release, release_asset_name, release_asset_pattern, resolve_depot_archives, resolve_release, suggest_asset_pattern,
+    ArchiveSelectionChanged, GitHubRetry, ReleaseImportError, ReleasePending, _release_request, download_release,
+    extract_release_archive, redownload_release, release_asset_name, release_asset_pattern, resolve_depot_archives,
+    resolve_release, suggest_asset_pattern,
 )
 from lib.publishing_itch import work_check, work_preview
 from lib.publishing_provenance import release_provenance, verify_archive
@@ -382,7 +383,7 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
     staging.mkdir(mode=0o700)
     try:
         archive = staging / "release.archive"
-        download_release(metadata, token, archive)
+        token = _download_archive(publishing, project, metadata, archive, token)
         _verify_provenance(publishing, project, artifact, metadata, archive, token)
         private_directory(destination.parent)
         destination.mkdir(mode=0o700)
@@ -398,6 +399,12 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
         return publishing._save_prepared(project, artifact, job=job, payload=destination)
     finally:
         shutil.rmtree(staging)
+
+
+def _download_archive(publishing: Publishing, project: dict, metadata: dict, archive: Path, token: str) -> str:
+    _, current = _release_request(publishing.home, bool(project.get("github_private")),
+                                  lambda credential: download_release(metadata, credential, archive), token=token)
+    return current
 
 
 def _verify_provenance(publishing: Publishing, project: dict, artifact: dict, metadata: dict, archive: Path, token: str,
@@ -435,7 +442,7 @@ def _prepare_depots(publishing: Publishing, project: dict, request: dict, artifa
                     archive = root / retained_name(storage["id"], partial=True)
                 else:
                     archive = staging / "release.archive"
-                download_release(metadata, token, archive)
+                token = _download_archive(publishing, project, metadata, archive, token)
                 # The archive path on a mounted share uses /proc/self/fd. A
                 # subprocess needs its parent's descriptor path to read it.
                 verify_path = Path(f"/proc/{os.getpid()}/fd/{fd}") / archive.name if mount else archive
@@ -480,7 +487,7 @@ def _retain_github(publishing: Publishing, project: dict, request: dict, artifac
         with publishing.store.transaction() as db:
             publishing.store.put(db, "preparations", {**request, "source": selector})
         temporary = root / retained_name(storage["id"], partial=True)
-        download_release(metadata, token, temporary)
+        token = _download_archive(publishing, project, metadata, temporary, token)
         _verify_provenance(publishing, project, artifact, metadata,
                            Path(f"/proc/{os.getpid()}/fd/{fd}") / temporary.name, token)
         temporary.rename(root / retained_name(storage["id"]))

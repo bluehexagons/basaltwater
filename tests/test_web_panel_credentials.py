@@ -416,6 +416,17 @@ class CredentialViewTests(unittest.TestCase):
             self.assertEqual((status, json.loads(body), content_type),
                              (panel.HTTPStatus.OK, {"repositories": rows}, "application/json"))
 
+    def test_repository_list_surfaces_only_safe_errors(self):
+        detail = "The VM could not establish HTTPS with GitHub."
+        for exc in (panel.GitHubRepositoryLookupError(detail), RuntimeError("raw subprocess output")):
+            with self.subTest(exc=exc), patch.object(self.state.git_settings, "github_repositories", side_effect=exc):
+                handler = self.handler(view.GITHUB_REPOSITORIES)
+                handler.do_GET()
+                status, body, content_type = handler._send.call_args.args
+                self.assertEqual((status, content_type), (panel.HTTPStatus.UNPROCESSABLE_ENTITY, "application/json"))
+                self.assertEqual(json.loads(body)["error"], detail if isinstance(exc, panel.GitHubRepositoryLookupError)
+                                 else "Could not list repositories. Try again or enter a repository URL.")
+
     def test_identity_and_token_posts_redirect_without_secret(self):
         for action, values, method, result in (
             ("identity", {"name": "Name", "email": "name@example.test"}, "set_identity", "identity"),

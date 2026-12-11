@@ -13,17 +13,19 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import ssl
 import stat
 import struct
 import subprocess
 import tarfile
 import time
 from typing import TypeVar
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 import zipfile
 import zlib
 
-from lib.agent_github import environment
+from lib.agent_github import environment, github_cli_failure
 from lib.atomic_io import parse_json
 from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, relative_path, validate_artifact_name
 from lib.publishing_store import digest, safe_text
@@ -36,6 +38,7 @@ MAX_ARCHIVE_BYTES = 2 * 1024 ** 3
 MAX_METADATA_BYTES = 8 * 1024 ** 2
 API_HOST = "api.github.com"
 DOWNLOAD_HOSTS = {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+_REDIRECTS = {301, 302, 303, 307, 308}
 PUBLISHED_RELEASES = "/releases?per_page=30"
 WORKFLOW_RUN_LIMIT = 5
 BROWSE_RELEASE_LIMIT = 15
@@ -121,11 +124,22 @@ def _github_token(home: Path) -> str:
         raise GitHubSignInRequired("GitHub CLI is unavailable on the publishing VM.")
     try:
         completed = run_captured([gh, "auth", "token", "--hostname", "github.com"], cwd=str(home), env=env,
-                                 timeout=10, max_bytes=16 * 1024, capture_stderr=False)
-        if completed.returncode == 0 and completed.stdout.isascii():
+                                 timeout=10, max_bytes=16 * 1024)
+    except (OSError, subprocess.SubprocessError):
+        raise GitHubRetry("Could not read the GitHub CLI login. Check the VM’s connection and credential storage, then try again.") from None
+    if completed.returncode:
+        issue = github_cli_failure(completed.stderr.encode("utf-8"))
+        if issue == "tls_failed":
+            raise GitHubRetry("GitHub CLI could not establish HTTPS with GitHub. Check the VM’s clock and CA certificates.")
+        if issue == "connection_failed":
+            raise GitHubRetry("GitHub CLI could not reach GitHub. Check the VM’s DNS and outbound HTTPS access.")
+        if issue == "rate_limited":
+            raise GitHubRetry("GitHub rate limited the credential check. Try again later.")
+    elif completed.stdout.isascii():
+        try:
             return validate_github_token(completed.stdout)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
+        except ValueError:
+            pass
     raise GitHubSignInRequired("The VM has no usable GitHub login. Sign in under Git & credentials.")
 
 
@@ -138,13 +152,25 @@ def _release_token(home: Path, private: bool) -> str:
         return ""
 
 
-def _release_request(home: Path, private: bool, request: Callable[[str], _Result]) -> tuple[_Result, str]:
+def _release_request(home: Path, private: bool, request: Callable[[str], _Result], *,
+                     token: str | None = None) -> tuple[_Result, str]:
     """A rejected saved login should only block access to private sources."""
-    token = _release_token(home, private)
+    if token is None:
+        token = _release_token(home, private)
     try:
         return request(token), token
     except GitHubSignInRequired:
-        if private or not token:
+        if not token:
+            raise
+        # Another process may have refreshed a short-lived token since it was read.
+        current = _release_token(home, private)
+        if current and current != token:
+            try:
+                return request(current), current
+            except GitHubSignInRequired:
+                if private:
+                    raise
+        if private:
             raise
         return request(""), ""
 
@@ -153,6 +179,10 @@ def _release_request(home: Path, private: bool, request: Callable[[str], _Result
 def _network_request():
     try:
         yield
+    except socket.gaierror:
+        raise GitHubRetry("The publishing VM could not resolve a GitHub hostname. Check the VM’s DNS settings.") from None
+    except ssl.SSLError:
+        raise GitHubRetry("The publishing VM could not establish HTTPS with GitHub. Check its clock and CA certificates.") from None
     except (OSError, http.client.HTTPException):
         raise GitHubRetry("Could not reach GitHub or finish the download. Try again when the connection is available.") from None
 
@@ -182,44 +212,65 @@ def _rate_limited(response) -> bool:
 @contextmanager
 def _response(path: str, accept: str, token: str, *, download: bool = False, timeout: int = 30):
     url = "https://" + API_HOST + path
-    for attempt in range(3):
+    on_api = True
+    for _ in range(3):
         parsed = urlsplit(url)
         host = parsed.hostname
-        allowed = {API_HOST} if attempt == 0 else DOWNLOAD_HOSTS
-        if (parsed.scheme != "https" or host not in allowed or parsed.port not in (None, 443)
-                or parsed.username or parsed.password or parsed.fragment):
-            raise ReleaseImportError("GitHub returned an unsupported download address.")
+        allowed = {API_HOST} if on_api else DOWNLOAD_HOSTS
+        try:
+            port = parsed.port
+        except ValueError:
+            raise ReleaseImportError("GitHub returned an unsupported redirect address.") from None
+        if (parsed.scheme != "https" or host not in allowed or port not in (None, 443)
+                or parsed.username is not None or parsed.password is not None or parsed.fragment):
+            raise ReleaseImportError("GitHub returned an unsupported redirect address.")
         headers = {"User-Agent": "Basaltwater-Publishing", "Accept": accept}
-        if attempt == 0 and token:
+        if on_api and token:
             headers["Authorization"] = "Bearer " + token
-        endpoint = parsed.path + ("?" + parsed.query if parsed.query else "")
-        connection = http.client.HTTPSConnection(host, timeout=timeout)
+        endpoint = (parsed.path or "/") + ("?" + parsed.query if parsed.query else "")
+        with _network_request():
+            connection = http.client.HTTPSConnection(host, timeout=timeout)
         try:
             with _network_request():
                 connection.request("GET", endpoint, headers=headers)
                 response = connection.getresponse()
-            if download and response.status in {301, 302, 303, 307, 308}:
-                url = response.getheader("Location", "")
+            if response.status in _REDIRECTS:
+                location = response.getheader("Location", "")
+                if not location or any(not 32 < ord(char) < 127 for char in location):
+                    raise ReleaseImportError("GitHub returned an unsupported redirect address.")
+                try:
+                    url = urljoin(url, location)
+                    on_api = on_api and urlsplit(url).hostname == API_HOST
+                except ValueError:
+                    raise ReleaseImportError("GitHub returned an unsupported redirect address.") from None
+                if not download and not on_api:
+                    raise ReleaseImportError("GitHub returned an unsupported redirect address.")
                 continue
             if response.status == 401 and host == API_HOST and token:
                 raise GitHubSignInRequired("GitHub rejected the VM’s login. Reconnect GitHub under Git & credentials.")
-            if response.status == 404 and path.endswith("/releases/latest"):
-                raise ReleasePending("Waiting for a published GitHub release. You can also import a specific tag.")
+            if host == API_HOST and response.status in {403, 404} and token:
+                sso = response.getheader("X-GitHub-SSO", "") or ""
+                if sso.partition(";")[0].strip().lower() == "required":
+                    raise ReleaseImportError("This repository requires organization SSO. Authorize the VM’s GitHub login for the organization, then try again.")
             if _rate_limited(response):
-                raise GitHubRetry("GitHub rate limited the release check.", retry_at=_retry_time(response))
+                raise GitHubRetry("GitHub rate limited the request.", retry_at=_retry_time(response))
             if response.status == 408 or 500 <= response.status <= 599:
-                raise GitHubRetry("GitHub is temporarily unable to serve the release.", retry_at=_retry_time(response))
+                raise GitHubRetry("GitHub is temporarily unable to serve the request.", retry_at=_retry_time(response))
+            if host == API_HOST and response.status == 404 and path.endswith("/releases/latest"):
+                raise ReleasePending("Waiting for a published GitHub release. You can also import a specific tag.")
             if host == API_HOST and response.status == 403:
                 raise ReleaseImportError("GitHub denied access. Check that this VM’s account can read the repository and its releases.")
             if host == API_HOST and response.status == 404:
                 raise ReleaseImportError("GitHub could not find this repository or release. Check its name and tag, and confirm the VM’s account has access.")
+            if not on_api and response.status in {401, 403}:
+                raise GitHubRetry("GitHub’s download server refused the archive request. Try again and check the VM’s outbound HTTPS access if it persists.")
             if response.status != 200:
                 raise ReleaseImportError("GitHub could not serve this release asset. Check the tag, asset and repository access.")
             yield response
             return
         finally:
             connection.close()
-    raise ReleaseImportError("GitHub returned too many download redirects.")
+    raise ReleaseImportError("GitHub returned too many redirects for this release request.")
 
 
 def _metadata(path: str, token: str, *, timeout: int | None = None):
@@ -229,12 +280,15 @@ def _metadata(path: str, token: str, *, timeout: int | None = None):
             data = response.read(MAX_METADATA_BYTES + 1)
     if len(data) > MAX_METADATA_BYTES:
         raise ReleaseImportError("GitHub release metadata exceeds the size limit.")
-    return parse_json(data)
+    try:
+        return parse_json(data)
+    except ValueError:
+        raise GitHubRetry("GitHub returned an unreadable API response. Try again and check the VM’s connection if it persists.") from None
 
 
 def verified_login(home: Path) -> str:
     """Check the exact saved CLI credential used by publishing requests."""
-    account = _metadata("/user", _github_token(home), timeout=6)
+    account, _ = _release_request(home, True, partial(_metadata, "/user", timeout=6))
     if isinstance(account, dict) and isinstance(login := account.get("login"), str) and validate_github_login(login):
         return login
     raise ReleaseImportError("GitHub did not confirm the account for the VM’s login.")

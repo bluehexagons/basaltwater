@@ -429,16 +429,24 @@ SCRIPT = r'''(() => {
   }
 
   let repositoryRequest;
+  const repositoryError = 'Could not list repositories. Try again or enter a repository URL.';
   function githubRepositories(url) {
     repositoryRequest ||= fetch(url, {credentials: 'same-origin', cache: 'no-store', redirect: 'error'})
       .then(async response => {
-        if (!(response.headers.get('Content-Type') || '').startsWith('application/json')) throw Error();
+        if (!(response.headers.get('Content-Type') || '').startsWith('application/json')) {
+          return {error: repositoryError};
+        }
         const body = await response.json();
-        if (!response.ok || !Array.isArray(body.repositories)) throw Error();
-        return body.repositories;
-      }).catch(error => {
+        if (!response.ok || !Array.isArray(body?.repositories)) {
+          return {error: typeof body?.error === 'string' ? body.error : repositoryError};
+        }
+        return body;
+      }).then(result => {
+        if (result.error) repositoryRequest = undefined;
+        return result;
+      }).catch(() => {
         repositoryRequest = undefined;
-        throw error;
+        return {error: repositoryError};
       });
     return repositoryRequest;
   }
@@ -469,11 +477,14 @@ SCRIPT = r'''(() => {
       search.disabled = results.disabled = use.disabled = retry.disabled = true;
       status.textContent = 'Loading repositories from the VM’s GitHub account…';
       try {
-        repos = await githubRepositories(picker.dataset.githubRepositoryPicker);
-        search.disabled = false;
-        renderRepos();
-      } catch (_) {
-        status.textContent = 'Could not list repositories. Check GitHub sign-in on this VM, then try again.';
+        const result = await githubRepositories(picker.dataset.githubRepositoryPicker);
+        if (result.error) {
+          status.textContent = result.error;
+        } else {
+          repos = result.repositories;
+          search.disabled = false;
+          renderRepos();
+        }
       } finally {
         loading = false;
         retry.disabled = false;

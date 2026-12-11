@@ -40,8 +40,19 @@ class AgentGitHubTests(unittest.TestCase):
         result = subprocess.CompletedProcess([], 1, "secret repo", "secret provider error")
         with patch.object(agent_github.shutil, "which", return_value="/usr/bin/gh"), \
              patch.object(agent_github, "run_captured", return_value=result), \
-             self.assertRaisesRegex(RuntimeError, "^Could not list repositories. Check the VM"):
+             self.assertRaisesRegex(agent_github.GitHubRepositoryLookupError, "^Could not list repositories. Check GitHub access"):
             agent_github.repositories(Path("/home/fixture"))
+
+    def test_repo_list_distinguishes_connectivity_from_login(self):
+        for stderr, message in (("gh: Bad credentials (HTTP 401)", "needs a working GitHub login"),
+                                ("x509: unknown authority", "establish HTTPS"),
+                                ("gh: API rate limit exceeded (HTTP 403)", "limiting repository lookups")):
+            result = subprocess.CompletedProcess([], 1, "", stderr + " private diagnostic")
+            with self.subTest(stderr=stderr), patch.object(agent_github.shutil, "which", return_value="/usr/bin/gh"), \
+                    patch.object(agent_github, "run_captured", return_value=result), \
+                    self.assertRaisesRegex(agent_github.GitHubRepositoryLookupError, message) as caught:
+                agent_github.repositories(Path("/home/fixture"))
+            self.assertNotIn("private diagnostic", str(caught.exception))
 
     def test_repository_metadata_uses_canonical_identity_and_saved_login(self):
         output = '{"id":123,"name":"Team/Current-Name","private":true,"token":"private-fixture"}'
@@ -62,8 +73,9 @@ class AgentGitHubTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 agent_github.repository_info(Path("/home/fixture"), "https://example.test/other/project")
             command.assert_not_called()
-            with self.assertRaisesRegex(RuntimeError, "^GitHub repository details are unavailable$"):
+            with self.assertRaisesRegex(agent_github.GitHubRepositoryLookupError, "^GitHub repository details are unavailable") as caught:
                 agent_github.repository_info(Path("/home/fixture"), "owner/game")
+            self.assertNotIn("private stderr", str(caught.exception))
 
     def wait_for(self, login, state):
         deadline = time.monotonic() + 5
@@ -120,3 +132,49 @@ class AgentGitHubTests(unittest.TestCase):
             login.check()
             self.assertEqual(self.wait_for(login, "rejected"), ("rejected", ""))
         start.assert_not_called()
+
+    def test_device_login_reports_fixed_failures_and_clears_the_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            gh = home / "gh"
+            login = agent_github.GitHubLogin(home, lambda: self.fail("An unsuccessful CLI exit must not verify access"))
+            self.addCleanup(login.cancel)
+            for stderr, state in (("The device code has expired. (expired_token)", "expired"),
+                                  ("Authorization declined. (access_denied)", "denied"),
+                                  ("Too many requests. (slow_down)", "rate_limited"),
+                                  ("dial tcp: lookup github.com: no such host", "connection_failed"),
+                                  ("tls: failed to verify certificate: x509: unknown authority", "tls_failed"),
+                                  ("open hosts.yml: permission denied", "save_failed")):
+                with self.subTest(state=state), patch.object(agent_github.shutil, "which", return_value=str(gh)):
+                    gh.write_text("#!/bin/sh\nprintf '! First copy your one-time code: ABCD-1234\\n'\n"
+                                  f"printf '%s' '{stderr} private diagnostic' >&2\nexit 1\n")
+                    gh.chmod(0o700)
+                    login.start()
+                    self.assertEqual(self.wait_for(login, state), (state, ""))
+
+    def test_device_login_limits_the_wait_for_a_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            gh = home / "gh"
+            gh.write_text("#!/bin/sh\nexec sleep 25\n")
+            gh.chmod(0o700)
+            login = agent_github.GitHubLogin(home, lambda: self.fail("An unsuccessful CLI exit must not verify access"))
+            self.addCleanup(login.cancel)
+            with patch.object(agent_github.shutil, "which", return_value=str(gh)), \
+                    patch.object(agent_github, "_CODE_SECONDS", 0.1):
+                login.start()
+                self.assertEqual(self.wait_for(login, "code_timeout"), ("code_timeout", ""))
+
+    def test_device_login_stops_a_cli_fallback_to_a_vm_browser(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            gh = home / "gh"
+            gh.write_text("#!/bin/sh\n"
+                          "printf 'Open this URL to continue in your web browser: https://github.com/login/oauth/authorize?state=private\\n'\n"
+                          "exec sleep 25\n")
+            gh.chmod(0o700)
+            login = agent_github.GitHubLogin(home, lambda: self.fail("A fallback must not verify access"))
+            self.addCleanup(login.cancel)
+            with patch.object(agent_github.shutil, "which", return_value=str(gh)):
+                login.start()
+                self.assertEqual(self.wait_for(login, "device_unavailable"), ("device_unavailable", ""))

@@ -856,9 +856,10 @@ test('publishing project import supports keyboard entry and review on a narrow s
   }
   await page.setViewportSize({width: 390, height: 900});
   let repoRequests = 0;
+  const lookupFailure = 'The VM could not establish HTTPS with GitHub. Check its clock and CA certificates.';
   await page.route(origin + '/publishing/github-repositories', route => {
     repoRequests++;
-    return repoRequests === 1 ? route.fulfill({status: 422, json: {error: 'Fixture lookup failed'}}) :
+    return repoRequests === 1 ? route.fulfill({status: 422, json: {error: lookupFailure}}) :
       route.fulfill({json: {repositories: [{name: 'owner/another-game', private: false},
                                            {name: 'owner/snake', private: true}]}});
   });
@@ -877,7 +878,7 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await channelHelp.click();
   await page.getByLabel('Existing itch.io channel').selectOption('web');
   await page.getByText('Browse GitHub repositories', {exact: true}).click();
-  await expect(page.getByText('Could not list repositories.', {exact: false})).toBeVisible();
+  await expect(page.getByText(lookupFailure, {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Reload repositories'}).click();
   await page.getByRole('searchbox', {name: 'Search repositories'}).fill('SNAKE');
   await expect(page.getByRole('option', {name: 'owner/snake · Private'})).toBeVisible();

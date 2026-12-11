@@ -76,8 +76,15 @@ def render_github_login(state, snapshot: dict | None = None) -> str:
         "cancelled": "GitHub sign-in cancelled.",
         "complete": f"GitHub accepted the VM’s login for <strong>{html.escape(detail)}</strong>. Try your repository or release again.",
         "rejected": "The VM needs a fresh GitHub login. Reconnect GitHub to continue.",
-        "unavailable": "Could not check GitHub access. Check the VM’s connection and try again.",
+        "unavailable": html.escape(detail) if detail else "Could not check GitHub access. Try again in a moment.",
         "expired": "The GitHub sign-in timed out. Start again for a new code.",
+        "denied": "GitHub authorization was declined. Start again if you want to connect this VM.",
+        "rate_limited": "GitHub is limiting sign-in attempts. Wait a minute, then request a new code.",
+        "tls_failed": "The VM could not establish HTTPS with GitHub. Check its clock and CA certificates.",
+        "connection_failed": "The VM could not reach GitHub. Check its DNS and outbound HTTPS access.",
+        "save_failed": "GitHub CLI could not save the login. Check the setup account’s credential directory permissions and free disk space.",
+        "code_timeout": "The VM did not receive a GitHub device code. Check its outbound HTTPS access, then try again.",
+        "device_unavailable": "GitHub CLI switched to a browser login on the VM. Try again or open Advanced GitHub credential settings to use a token.",
         "failed": "GitHub sign-in could not finish. Check the VM’s connection and try again.",
     }
     if snapshot is None:
@@ -102,7 +109,7 @@ def render_github_login(state, snapshot: dict | None = None) -> str:
         actions = button(GITHUB_CANCEL_ACTION, "Cancel sign-in")
     elif not active:
         saved = bool(snapshot.get("github_user") or snapshot.get("github_present") or phase in {"complete", "rejected"})
-        prefer_check = saved and phase not in {"rejected", "failed", "expired"}
+        prefer_check = saved and phase in {"idle", "complete", "unavailable"}
         login = button(GITHUB_LOGIN_ACTION, "Reconnect GitHub" if saved else "Sign in to GitHub", primary=not prefer_check)
         check = button(GITHUB_CHECK_ACTION, "Check GitHub access", primary=prefer_check)
         actions = check + login if prefer_check else login

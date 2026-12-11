@@ -17,7 +17,7 @@ import threading
 
 from lib.agent_github import ACTIVE_LOGIN, GitHubLogin, repositories, repository_info
 from lib.atomic_io import write_text_atomic
-from lib.publishing_github import GitHubSignInRequired, verified_login
+from lib.publishing_github import GitHubRetry, GitHubSignInRequired, verified_login
 from lib.setup_directories import directory_fd
 from lib.validation import (
     validate_filesystem_path, validate_git_author_email, validate_git_author_name,
@@ -283,6 +283,8 @@ class AgentGitSettings:
             return "complete", verified_login(self.home)
         except GitHubSignInRequired:
             return "rejected", ""
+        except (GitSettingsError, GitHubRetry) as exc:
+            return "unavailable", str(exc)
         except (OSError, RuntimeError, ValueError):
             return "unavailable", ""
 

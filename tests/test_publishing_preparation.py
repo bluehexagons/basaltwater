@@ -9,6 +9,8 @@ from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import shutil
+import socket
+import ssl
 import stat
 import subprocess
 from types import SimpleNamespace
@@ -18,7 +20,10 @@ import zipfile
 
 from lib.publishing_artifacts import complete_record
 from lib.publishing_cli import add_publishing_subparser, run_publishing_command
-from lib.publishing_github import GitHubSignInRequired, ReleaseImportError, _response, extract_zip, release_archive_choices, verified_login
+from lib.publishing_github import (
+    GitHubRetry, GitHubSignInRequired, ReleaseImportError, _github_token, _response, extract_zip,
+    release_archive_choices, verified_login,
+)
 from lib.publishing_itch import channel_observation, queue_check
 from lib.publishing_preparation import _import_github, queue_preparation, retry_preparation, work_preparation
 from lib.publishing_store import file_lock, private_directory
@@ -154,6 +159,58 @@ class PreparationTests(unittest.TestCase):
                              ["Bearer expired-token", None])
             self.assertEqual(verified_login(self.publisher.home), "fixture-user")
 
+    def test_private_asset_download_retries_with_the_refreshed_vm_login(self):
+        self.setup_github(private=True)
+        payload = BytesIO()
+        with zipfile.ZipFile(payload, "w") as archive:
+            archive.writestr("index.html", "Packaged game")
+        release = {"tag_name": "v2", "draft": False, "prerelease": False, "assets": [
+            {"name": "game.zip", "state": "uploaded", "id": 42, "size": len(payload.getvalue()),
+             "digest": "sha256:" + hashlib.sha256(payload.getvalue()).hexdigest()}]}
+        payload.seek(0)
+        with patch("lib.publishing_github._github_token", side_effect=["old-token", "new-token"]), \
+                patch("lib.publishing_github.http.client.HTTPSConnection") as connection:
+            client = connection.return_value
+            client.getresponse.side_effect = [
+                SimpleNamespace(status=200, read=BytesIO(json.dumps(release).encode()).read),
+                SimpleNamespace(status=401),
+                SimpleNamespace(status=200, read1=payload.read1),
+            ]
+            queue_preparation(self.publisher, "remote", tag="v2", asset="game.zip")
+            work(self.publisher, queue="preparation")
+        self.assertEqual([call.kwargs["headers"]["Authorization"] for call in client.request.call_args_list],
+                         ["Bearer old-token", "Bearer old-token", "Bearer new-token"])
+        status = self.publisher.status()
+        self.assertEqual(status["preparations"][0]["state"], "prepared")
+        self.assertEqual(status["runs"], [])
+        self.assertNotIn("new-token", str(status))
+
+    def test_github_connection_and_sso_errors_are_distinct_from_a_rejected_login(self):
+        for failure, message in ((socket.gaierror("private diagnostic"), "resolve a GitHub hostname"),
+                                 (ssl.SSLCertVerificationError("private diagnostic"), "clock and CA certificates")):
+            with self.subTest(failure=failure), patch("lib.publishing_github.http.client.HTTPSConnection") as connect:
+                connect.return_value.request.side_effect = failure
+                with self.assertRaisesRegex(GitHubRetry, message) as caught, _response("/user", "application/json", "token"):
+                    self.fail("Network failure was ignored")
+                self.assertNotIn("private diagnostic", str(caught.exception))
+        for status in (403, 404):
+            with self.subTest(status=status), patch("lib.publishing_github.http.client.HTTPSConnection") as connect:
+                headers = {"X-GitHub-SSO": "required; url=https://github.com/sso?private=diagnostic"}
+                connect.return_value.getresponse.return_value = SimpleNamespace(
+                    status=status, getheader=headers.get, read=lambda _: b"")
+                with self.assertRaisesRegex(ReleaseImportError, "requires organization SSO") as caught, \
+                        _response("/repos/owner/repo/releases/latest", "application/json", "token"):
+                    self.fail("SSO was ignored")
+                self.assertNotIn("private=diagnostic", str(caught.exception))
+
+    def test_cli_token_refresh_connectivity_failures_should_be_retried(self):
+        result = subprocess.CompletedProcess([], 1, "", "Post: tls: x509: private diagnostic")
+        with patch("lib.publishing_github.shutil.which", return_value="/usr/bin/gh"), \
+                patch("lib.publishing_github.run_captured", return_value=result), \
+                self.assertRaisesRegex(GitHubRetry, "clock and CA certificates") as caught:
+            _github_token(self.publisher.home)
+        self.assertNotIn("private diagnostic", str(caught.exception))
+
     def test_latest_release_recovery_restores_the_exact_source_after_commit(self):
         self.setup_github(asset="game.zip")
         payload = BytesIO()
@@ -272,6 +329,22 @@ class PreparationTests(unittest.TestCase):
                     calls = connect.return_value.request.call_args_list
                     self.assertEqual(calls[0].kwargs["headers"]["Authorization"], "Bearer fixture")
                     self.assertNotIn("Authorization", calls[1].kwargs["headers"])
+
+    def test_same_api_redirects_work_for_renamed_repository_metadata_and_downloads(self):
+        for download in (False, True):
+            with self.subTest(download=download), patch("lib.publishing_github.http.client.HTTPSConnection") as connect:
+                client = connect.return_value
+                canonical = SimpleNamespace(status=301, getheader=lambda *_: "/repositories/123/releases/assets/456")
+                cdn = SimpleNamespace(status=302, getheader=lambda *_: "https://release-assets.githubusercontent.com/archive?signature=fixture")
+                client.getresponse.side_effect = [canonical, *([cdn] if download else []), SimpleNamespace(status=200)]
+                with _response("/repos/owner/old-name/releases/assets/456", "application/octet-stream", "token", download=download):
+                    pass
+                calls = client.request.call_args_list
+                self.assertEqual(calls[1].args, ("GET", "/repositories/123/releases/assets/456"))
+                self.assertEqual(calls[1].kwargs["headers"]["Authorization"], "Bearer token")
+                if download:
+                    self.assertEqual(calls[2].args, ("GET", "/archive?signature=fixture"))
+                    self.assertNotIn("Authorization", calls[2].kwargs["headers"])
 
     def test_worker_cleans_only_interrupted_staging_and_refuses_stale_request(self):
         interrupted = queue_preparation(self.publisher, "game")

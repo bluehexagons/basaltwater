@@ -11,6 +11,8 @@ from common.service_tools.web_panel_publishing import (
 )
 from common.service_tools.web_panel_publishing_import import _button, _notice, _release_picker, _safe_address
 from common.service_tools.web_panel_templates import render_document
+from lib.agent_git_settings import GitSettingsError
+from lib.agent_github import GitHubRepositoryLookupError
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError, ReleasePending, release_choices
 from lib.publishing_project_import import DiscoveryError, github_repository, itch_game, list_itch_games
 from lib.publishing_release_storage import archive_default, release_mount
@@ -243,7 +245,7 @@ def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
         try:
             repo = state.git_settings.github_repository_info(github_repository(repository))
             group = import_github_group(state.publishing, repo["name"], repo["id"], repo["private"], group_id=group_id)
-        except (DiscoveryError, RolloutError) as exc:
+        except (DiscoveryError, GitHubRepositoryLookupError, GitSettingsError, RolloutError) as exc:
             error = str(exc)
         except (OSError, RuntimeError, ValueError):
             error = "Could not read the GitHub repository. Check the VM’s GitHub login and repository access, then try again."

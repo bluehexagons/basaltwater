@@ -187,6 +187,21 @@ publisher's setup command and use `builder-github` with those flags on the
 builder. Use separate tokens with access to the repositories each VM needs.
 See [GitHub access during setup](../agents/git-access.md#github).
 
+Use **Check GitHub access** to verify the VM’s account with GitHub. Then open
+**Browse GitHub releases** for the destination to check that the account can
+read that repository. If your organization enforces SAML SSO or restricts
+OAuth apps, authorize GitHub CLI for the organization or ask the organization
+owner to approve it. If you use expiring GitHub CLI credentials, sign in on the
+publisher directly so its CLI can refresh them. Copying the access token alone
+gives the VM a credential that expires without a refresh token. See
+[GitHub CLI authentication](https://docs.github.com/en/github-cli/github-cli/authenticating-with-github-cli)
+and [GitHub API authentication](https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api).
+
+The publisher needs DNS and outbound HTTPS access to `github.com`,
+`api.github.com`, `release-assets.githubusercontent.com`, and
+`objects.githubusercontent.com`. Check the VM’s clock and system CA store if
+the panel reports an HTTPS error.
+
 GitHub Actions should finish building and testing, attach the final archives to
 the release, and publish it once the uploads are complete. The publisher reads
 published GitHub Release assets. Standard Actions run artifacts are useful for
