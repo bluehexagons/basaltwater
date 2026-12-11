@@ -141,7 +141,7 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 | `--agent-tool TOOL[,TOOL...]` | General tool selector (`gh`, `codex`, `claude`, `opencode`, `antigravity`). The `gh` value remains equivalent to `--gh`. |
 | `--no-agent-tool TOOL[,TOOL...]` | Disable one or more default or saved agent tools |
 | `--web-interface INTERFACE` | Install an explicit headless web interface; currently `t3code`; CachyOS uses its local user service |
-| `--t3code-desktop` | Latest CachyOS only: install or check/update `t3code-bin` through the default Shelly CLI (paru/yay if absent), preserving package-review prompts; disable the Basaltwater web service and preserve data; mutually exclusive with `--web-interface` |
+| `--t3code-desktop` | Latest CachyOS only. Use an installed [terminal AUR helper](../workstations/cachyos-install.md#prepare-an-aur-helper) to install or update `t3code-bin` with package-review prompts. Disable the Basaltwater web service and preserve its data. Mutually exclusive with `--web-interface`. |
 | `--web-interface-host IP` | Bind address for the selected web interface; `agent_vm_lite` defaults to loopback, other managed VM/server profiles default to loopback or `0.0.0.0` with a source, and CachyOS accepts loopback or an explicit private IPv4 |
 | `--web-interface-port PORT` | TCP port for the selected web interface; default `3773` |
 | `--web-interface-source IP_OR_CIDR` | Managed VM/server source restriction for HTTPS and any direct LAN access; repeatable; CachyOS uses `--web-interface-host` for direct LAN mode |
