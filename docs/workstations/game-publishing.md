@@ -326,6 +326,30 @@ for terminal sign-in and session removal.
 
 ## Configure a project and completed builds
 
+### Start with GitHub
+
+1. Open **Publishing → Projects → Import from GitHub** after signing in under
+   **Git & credentials**. Search the VM account’s repositories or paste a
+   GitHub URL. **Import project** opens the saved project. To use a project you
+   already organized, choose **Project settings → Link a GitHub repository**.
+2. On the project, choose **Add itch.io destination** or **Add Steam destination**.
+   Enter the game and channel or the Steam app and depot, or link a saved
+   destination that uses the same repository or a completed build source.
+   You can browse storefront projects
+   using the saved itch.io account API key or Steamworks publisher key.
+   **Find release archives** shows build files from the latest release on the
+   selected GitHub release track. Select a filename or version pattern for each
+   destination. For multiple Steam depots, map one archive per depot under
+   **Advanced destination settings**.
+3. Use the same release track name across storefronts to roll them out together.
+   For example, add the live itch.io channel and Steam’s `default` branch to
+   **Default**, then link a testing channel and reuse the Steam app with its
+   beta branch in **Testing**. Prepare an exact GitHub tag and review both
+   uploads before approving. Set the Steam branch live from Steamworks when the
+   rollout is ready.
+
+### Start with a storefront or completed build
+
 Under **Publishing → Projects**, select **Add from itch.io**. Use **Find my itch.io
 projects** with a saved itch.io account API key, or paste your game’s URL with
 a Butler browser login. Choose an existing channel to reuse it or enter a new
@@ -427,10 +451,10 @@ and default builds separate itch.io destinations. Use a dedicated itch.io
 project for a second browser embed, as described in
 [the browser and download setup](#set-up-browser-play-and-downloads-on-itchio).
 
-1. Under **Projects**, choose **Create a publishing project**. Add a **Testing**
-   track, select the Steam destination and its beta branch, then choose the
-   itch.io testing channels. Add a **Default** track with the same Steam
-   destination, the `default` branch, and the regular itch.io channels.
+1. Under **Projects**, choose [Import from GitHub](#start-with-github) and add
+   the storefront destinations to your tracks. **Testing** can use the Steam
+   beta branch and itch.io testing channels. **Default** can use the same
+   Steam destination, the `default` branch, and regular itch.io channels.
 2. Enter the exact GitHub release tag on the track and choose **Prepare rollout**.
    The publisher prepares every destination from that tag using its saved
    archive. Tracks also accept a matching version from completed local or shared

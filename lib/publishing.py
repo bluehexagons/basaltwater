@@ -6,7 +6,7 @@ approval flags. Steam default releases and provider post editors are handoffs.
 
 from __future__ import annotations
 
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -170,7 +170,7 @@ class Publishing:
                      title: str | None = None, gogs_repository: str | None = None, create_only: bool = False,
                      github_workflow: str | None = None, extra_depots: str | None = None,
                      github_depot_assets: str | None = None,
-                     github_attest: bool | None = None) -> dict:
+                     github_attest: bool | None = None, db=None) -> dict:
         service = provider(service)
         project = {"id": identifier(project_id), "repository": str(checked_directory(repository)) if repository else "",
                    "provider": service, "target": target(destination, service), "record": relative_path(record)}
@@ -199,7 +199,7 @@ class Publishing:
         elif hidden:
             project["hidden"] = True
         project_languages(project)
-        with self.store.transaction() as db:
+        with (self.store.transaction() if db is None else nullcontext(db)) as db:
             row = db.execute("SELECT document FROM records WHERE kind='projects' AND id=?", (project_id,)).fetchone()
             if row and create_only:
                 raise DestinationExists("This destination ID is already in use. Choose a different ID.")

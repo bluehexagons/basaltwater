@@ -11,7 +11,7 @@ from lib.publishing import Publishing
 from lib.publishing_artifacts import complete_record
 from lib.publishing_preparation import queue_preparation, work_preparations
 from lib.publishing_rollouts import (
-    RolloutError, approve_rollout, confirm_steam, ready_to_approve, retry_rollout_preparation,
+    RolloutError, approve_rollout, confirm_steam, import_github_group, link_github_destination, ready_to_approve, retry_rollout_preparation,
     review_token, rollout_details, save_group, save_track, start_rollout, steam_ready,
 )
 from lib.publishing_store import digest
@@ -51,6 +51,59 @@ class RolloutTests(unittest.TestCase):
                 if run["state"] == "queued":
                     run.update(state="uploaded", receipt="42" if member["provider"] == "steamcmd" else "43")
                     self.manager.store.put(db, "runs", run)
+
+    def test_github_import_can_attach_to_an_existing_group_without_duplicates(self):
+        group = import_github_group(self.manager, "Team/Snake-Game", 42, True, group_id=self.group["id"])
+        self.assertEqual(group["title"], self.group["title"])
+        self.assertEqual(import_github_group(self.manager, "team/snake-game", 42, True), group)
+        renamed = save_group(self.manager, "New display name", group["id"])
+        self.assertEqual(renamed["github_repository"], "Team/Snake-Game")
+        other = save_group(self.manager, "Other")
+        with self.assertRaisesRegex(RolloutError, "already has a publishing project"):
+            import_github_group(self.manager, "Team/Snake-Game", 42, True, group_id=other["id"])
+        with self.assertRaisesRegex(RolloutError, "different GitHub repository"):
+            import_github_group(self.manager, "Team/Snake-Game", 43, True)
+
+    def test_github_project_links_two_providers_and_prepares_the_same_tag(self):
+        group = import_github_group(self.manager, "Team/Snake-Game", 42, True)
+        itch = link_github_destination(self.manager, group["id"], "butler", "Default", "",
+                                      storefront_target="studio/snake:web", asset="web-{tag}.zip")
+        track = link_github_destination(self.manager, group["id"], "steamcmd", "default", "public",
+                                       storefront_target="456", depot="457", username="operator",
+                                       extra_depots="458", depot_assets="457=win-{tag}.zip\n458=linux-{tag}.zip")
+        self.assertEqual((track["id"], track["branch"]), (itch["id"], "default"))
+        self.assertEqual(len(track["destinations"]), 2)
+        testing = link_github_destination(self.manager, group["id"], "steamcmd", "Testing", "testing",
+                                         existing=track["steam"])
+        self.assertEqual(testing["steam"], track["steam"])
+        rollout = self.start(track, "v1.2.3")
+        with self.manager.store.transaction() as db:
+            for member in rollout["members"]:
+                record = self.manager.store.get(db, "projects", member["project"])
+                self.assertEqual((record["github_repository"], record["github_private"]), ("Team/Snake-Game", True))
+                request = self.manager.store.get(db, "preparations", member["preparation"])
+                self.assertEqual(request["state"], "queued")
+        self.assertEqual({member["mode"] for member in rollout["members"]}, {"github"})
+        self.assertEqual(self.manager.status(include_tools=False)["runs"], [])
+
+    def test_link_failure_rolls_back_destination_and_rejects_mismatched_sources(self):
+        group = import_github_group(self.manager, "Team/Snake-Game", 42, False)
+        track = link_github_destination(self.manager, group["id"], "steamcmd", "Default", "default",
+                                       storefront_target="456", depot="457", username="operator", asset="win.zip")
+        with self.assertRaisesRegex(RolloutError, "already has a Steam"):
+            link_github_destination(self.manager, group["id"], "steamcmd", "Default", "testing",
+                                    storefront_target="500", depot="501", username="operator", asset="win.zip")
+        self.assertNotIn("500", {item["target"] for item in self.manager.status(include_tools=False)["projects"]})
+        self.manager.save_project("different", "", "butler", "studio/other:web",
+                                  github_repository="Team/Other", github_asset="web.zip")
+        with self.assertRaisesRegex(RolloutError, "project’s GitHub repository"):
+            save_track(self.manager, group["id"], "Testing", "", "", ["different"])
+        with self.assertRaisesRegex(RolloutError, "project’s GitHub repository"):
+            link_github_destination(self.manager, group["id"], "butler", "Default", "", existing="different")
+        self.manager.save_project(track["steam"], "", "steamcmd", "456", github_repository="Team/Other",
+                                  github_asset="win.zip", depot="457", username="operator")
+        with self.assertRaisesRegex(RolloutError, "different GitHub repository"):
+            self.start(track)
 
     def test_rollout_waits_for_matching_builds_then_reuses_steam_upload_for_default(self):
         for key in ("steam", "test", "linux", "web"):

@@ -10,7 +10,7 @@ from common.service_tools.web_panel_publishing import (
 )
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing_rollouts import (
-    ACTIVE, MAX_ITCH_CHANNELS, SUCCESS, RolloutError, can_reprepare, ready_to_approve,
+    ACTIVE, MAX_ITCH_CHANNELS, SUCCESS, RolloutError, can_reprepare, destination_matches_repository, ready_to_approve,
     review_token, rollout_sources, steam_ready,
 )
 from lib.publishing_store import digest
@@ -28,6 +28,9 @@ _STYLE_ROLLOUTS = """
 .publishing-track-choices { grid-column:1/-1; }
 .publishing-track-choices > div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr)); gap:4px 12px; }
 .publishing-track-choices label { overflow-wrap:anywhere; }
+.publishing a.publishing-import-link { display:inline-flex; align-items:center; padding:10px 14px; border-radius:9px;
+  background:var(--accent); color:var(--panel); font-weight:750; text-decoration:none; }
+.publishing-import-link:hover { text-decoration:underline; }
 .publishing-rollout-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:12px; }
 .publishing-rollout-grid .publishing-card { margin:0; min-width:0; overflow-wrap:anywhere; }
 .publishing-rollout-grid h3 { margin-top:0; }
@@ -45,6 +48,7 @@ def _steam_label(branch: str) -> str:
 
 def _track_fields(group: dict, track: dict, projects: dict, owners: dict[str, str], used_itch: set[str], tools) -> str:
     available = [item for item in projects.values() if owners.get(item["id"], group["id"]) == group["id"]
+                 and (destination_matches_repository(item, group.get("github_repository", "")) or item["id"] in track.get("destinations", ()))
                  and (item["provider"] in tools or item["id"] in track.get("destinations", ()))]
     steam = sorted(((item["id"], _destination(item)) for item in available if item["provider"] == "steamcmd"), key=lambda row: row[1])
     itch = sorted((item for item in available if item["provider"] == "butler" and (
@@ -70,21 +74,29 @@ def _track_fields(group: dict, track: dict, projects: dict, owners: dict[str, st
 
 
 def render_projects(organization: tuple[list, list, list], projects: dict, form, tools, *, secure: bool) -> tuple[str, set[str]]:
+    from common.service_tools.web_panel_publishing_github import PATH as GITHUB_IMPORT, project_href
+
     groups, tracks, recent = organization
     owners = {key: track["group"] for track in tracks for key in track["destinations"]}
     used_itch = {key for key in owners if key in projects and projects[key]["provider"] == "butler"}
     content = ""
     if secure:
+        if "gh" in tools:
+            content += f'<p><a class="publishing-button publishing-import-link" href="{GITHUB_IMPORT}">Import from GitHub</a></p>'
         content += _disclose("Create a publishing project", form(
-            "group-save", _input("title", "Project name"), "Create project", style="primary"), opened=not groups)
+            "group-save", _input("title", "Project name"), "Create project", style="primary"), opened=not groups and "gh" not in tools)
     for group in sorted(groups, key=lambda item: item["title"].casefold()):
         group_id = group["id"]
         anchor = "publishing-project-" + group_id
         content += (f'<article class="publishing-card" id="{anchor}" aria-labelledby="{anchor}-title">'
                     f'<h3 id="{anchor}-title">{_escape(group["title"])}</h3>')
+        group_repository = group.get("github_repository", "")
+        if group_repository:
+            content += (f'<p><a href="https://github.com/{_escape(group_repository)}" target="_blank" rel="noopener noreferrer">'
+                        f'{_escape(group_repository)} (new tab)</a>{" · Private" if group.get("github_private") else ""}</p>')
         own_tracks = sorted((track for track in tracks if track["group"] == group_id),
                             key=lambda track: (track["name"].casefold() != "default", track["name"].casefold()))
-        if not own_tracks:
+        if not own_tracks and not group_repository:
             content += '<p class="empty">Add a track and link its storefront destinations.</p>'
         for track in own_tracks:
             content += f'<section class="publishing-track" id="publishing-track-{track["id"]}"><h4>{_escape(track["name"])}</h4>'
@@ -97,7 +109,7 @@ def render_projects(organization: tuple[list, list, list], projects: dict, form,
             content += '<ul class="publishing-track-targets">' + "".join(targets) + '</ul>'
             if secure and len(members) == len(track["destinations"]) and all(item["provider"] in tools for item in members):
                 try:
-                    sources = rollout_sources(members)
+                    sources = rollout_sources(members, group_repository)
                 except RolloutError as exc:
                     content += '<p class="status">' + _escape(str(exc)) + '</p>'
                 else:
@@ -119,13 +131,21 @@ def render_projects(organization: tuple[list, list, list], projects: dict, form,
                     "Unlink track", '<p>Its destinations and rollout history will remain available.</p>' + remove))
             content += '</section>'
         if secure:
-            if tools.intersection({"butler", "steamcmd"}):
+            if group_repository:
+                content += '<p class="publishing-links">' + "".join(
+                    f'<a href="{_escape(project_href(group_id, service))}">Add {label} destination</a>'
+                    for service, label in (("butler", "itch.io"), ("steamcmd", "Steam")) if service in tools
+                ) + '</p>'
+            elif tools.intersection({"butler", "steamcmd"}):
                 content += '<p><a href="#new-destination">Add a destination</a></p>'
             if any(owners.get(item["id"], group_id) == group_id and item["provider"] in tools
-                   and item["id"] not in used_itch for item in projects.values()):
+                   and item["id"] not in used_itch and destination_matches_repository(item, group_repository)
+                   for item in projects.values()):
                 content += _disclose("Add a track", form("track-save", _track_fields(group, {}, projects, owners, used_itch, tools),
-                                                        "Add track", style="primary"), opened=not own_tracks)
+                                                        "Add track", style="primary"), opened=not own_tracks and not group_repository)
             settings = form("group-save", _hidden("group", group_id) + _input("title", "Project name", group["title"]), "Save name")
+            if "gh" in tools and not group_repository:
+                settings += f'<p><a href="{GITHUB_IMPORT}?group={group_id}">Link a GitHub repository</a></p>'
             if not own_tracks:
                 settings += form("group-remove", _hidden("group", group_id), "Remove empty project", style="danger")
             content += _disclose("Project settings", settings)

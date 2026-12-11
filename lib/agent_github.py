@@ -75,6 +75,28 @@ def repositories(home: Path) -> list[dict[str, str | bool]]:
     return list(found.values())
 
 
+def repository_info(home: Path, repository: str) -> dict[str, str | bool | int]:
+    """Read the repository's identity using the VM account's GitHub CLI login."""
+    name = validate_github_runner_repository(repository)
+    env = environment(home)
+    gh = shutil.which("gh", path=env["PATH"])
+    if not gh:
+        raise RuntimeError("GitHub CLI is unavailable")
+    command = [gh, "api", "--hostname", "github.com", "repos/" + name,
+               "--jq", "{id, name: .full_name, private}"]
+    try:
+        response = run_captured(command, timeout=12, max_bytes=8192, cwd=str(home), env=env)
+        response.check_returncode()
+        row = json.loads(response.stdout)
+        if (not isinstance(row, dict) or type(row.get("id")) is not int or not 0 < row["id"] < 2**63
+                or type(row.get("private")) is not bool):
+            raise ValueError
+        return {"id": row["id"], "name": validate_github_runner_repository(row.get("name")),
+                "private": row["private"]}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise RuntimeError("GitHub repository details are unavailable") from None
+
+
 class GitHubLogin:
     """One bounded CLI device sign-in with only the one-time code exposed."""
 

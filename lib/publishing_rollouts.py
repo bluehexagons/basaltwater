@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 import re
 
-from lib.publishing import Publishing, project_revision, steam_depots, target, upload_identity
+from lib.publishing import Publishing, project_revision, provider, steam_depots, target, upload_identity
 from lib.publishing_preparation import _queue_preparation, queue_rollout_preparation
 from lib.publishing_store import digest, identifier, now, safe_text
 from lib.release_management import validate_release_tag
+from lib.validation import validate_github_runner_repository
 
 
 MAX_ITCH_CHANNELS = 6
@@ -40,9 +42,50 @@ def save_group(manager: Publishing, title: str, group_id: str = "") -> dict:
     except ValueError:
         raise RolloutError("Enter a project name of up to 100 characters.") from None
     with manager.store.transaction() as db:
-        if group_id:
-            _require(db, "publishing_groups", group_id, "project")
-        return manager.store.put(db, "publishing_groups", {"id": group_id or manager.store.new_id(), "title": title})
+        group = _require(db, "publishing_groups", group_id, "project") if group_id else {"id": manager.store.new_id()}
+        return manager.store.put(db, "publishing_groups", {**group, "title": title})
+
+
+def import_github_group(manager: Publishing, repository: str, repository_id: int, private: bool, *, group_id: str = "") -> dict:
+    repository = validate_github_runner_repository(repository)
+    if type(repository_id) is not int or not 0 < repository_id < 2**63 or type(private) is not bool:
+        raise ValueError("Invalid GitHub repository metadata")
+    slug = repository.split("/", 1)[1]
+    title = re.sub(r"[-_]+", " ", slug).strip() or slug
+    with manager.store.transaction() as db:
+        group = _require(db, "publishing_groups", group_id, "project") if group_id else None
+        if group and group.get("github_id") not in (None, repository_id):
+            raise RolloutError("This project is already linked to a different GitHub repository.")
+        for saved in manager.store.records(db, "publishing_groups"):
+            if saved.get("github_id") == repository_id:
+                if group and saved["id"] != group_id:
+                    raise RolloutError("This GitHub repository already has a publishing project.")
+                return saved
+            if saved.get("github_repository", "").lower() == repository.lower():
+                raise RolloutError("This repository name is already linked to a different GitHub repository.")
+        if group:
+            for track in manager.store.records(db, "publishing_tracks"):
+                if track["group"] == group_id:
+                    for destination in track["destinations"]:
+                        saved = _require(db, "projects", destination, "destination")
+                        if not destination_matches_repository(saved, repository):
+                            raise RolloutError("A linked destination uses a different GitHub repository. Check its source first.")
+        group = group or {"id": manager.store.new_id(), "title": title}
+        return manager.store.put(db, "publishing_groups", {**group, "github_repository": repository,
+                                                           "github_id": repository_id, "github_private": private})
+
+
+def github_group(manager: Publishing, group_id: str) -> dict:
+    with manager.store.transaction() as db:
+        group = _require(db, "publishing_groups", group_id, "project")
+        if not group.get("github_repository"):
+            raise RolloutError("Link a GitHub repository to this project first.")
+        return group
+
+
+def destination_matches_repository(destination: dict, repository: str) -> bool:
+    source = destination.get("github_repository", "")
+    return not (repository and source) or source.lower() == repository.lower()
 
 
 def remove_group(manager: Publishing, group_id: str) -> None:
@@ -57,7 +100,7 @@ def remove_group(manager: Publishing, group_id: str) -> None:
 
 
 def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch: str, itch: list[str],
-               *, track_id: str = "", expected: str = "") -> dict:
+               *, track_id: str = "", expected: str = "", db=None) -> dict:
     try:
         name = safe_text(name.strip(), limit=60)
     except ValueError:
@@ -69,8 +112,8 @@ def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch
         branch = "default"
     if not (steam or itch) or len(itch) > MAX_ITCH_CHANNELS or len(set(itch)) != len(itch):
         raise RolloutError(f"Choose a Steam destination or up to {MAX_ITCH_CHANNELS} distinct itch.io channels.")
-    with manager.store.transaction() as db:
-        _require(db, "publishing_groups", group_id, "project")
+    with (manager.store.transaction() if db is None else nullcontext(db)) as db:
+        group = _require(db, "publishing_groups", group_id, "project")
         track = None
         if track_id:
             track = _require(db, "publishing_tracks", track_id, "track")
@@ -78,6 +121,8 @@ def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch
                 raise RolloutError("This track changed. Reopen its settings and try again.")
         members = ([steam] if steam else []) + sorted(itch)
         destinations = [_require(db, "projects", member, "destination") for member in members]
+        if any(not destination_matches_repository(item, group.get("github_repository", "")) for item in destinations):
+            raise RolloutError("Choose destinations that use this project’s GitHub repository or a completed build source.")
         if any(item["provider"] != ("steamcmd" if item["id"] == steam else "butler") for item in destinations):
             raise RolloutError("Choose Steam and itch.io destinations in their matching fields.")
         if len({item["target"] for item in destinations}) != len(destinations):
@@ -106,6 +151,55 @@ def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch
         return manager.store.put(db, "publishing_tracks", updated)
 
 
+def link_github_destination(manager: Publishing, group_id: str, service: str, track_name: str, branch: str, *,
+                            existing: str = "", storefront_target: str = "", depot: str = "", username: str = "",
+                            asset: str = "", prerelease: bool = False, extra_depots: str = "",
+                            depot_assets: str = "", hidden: bool = False) -> dict:
+    service = provider(service)
+    with manager.store.transaction() as db:
+        group = _require(db, "publishing_groups", group_id, "project")
+        repository = group.get("github_repository")
+        if not repository:
+            raise RolloutError("Link a GitHub repository to this project first.")
+        tracks = manager.store.records(db, "publishing_tracks")
+        track = next((item for item in tracks if item["group"] == group_id
+                      and item["name"].casefold() == track_name.strip().casefold()), {})
+        if existing:
+            destination = _require(db, "projects", existing, "destination")
+            if destination["provider"] != service or not destination_matches_repository(destination, repository):
+                raise RolloutError("Select a saved destination using this project’s GitHub repository or a completed build source.")
+        else:
+            storefront_target = target(storefront_target, service)
+            duplicate = db.execute("""
+                SELECT 1 FROM records WHERE kind='projects' AND json_extract(document,'$.provider')=?
+                AND json_extract(document,'$.target')=? LIMIT 1
+                """, (service, storefront_target)).fetchone()
+            if duplicate:
+                raise RolloutError("This storefront target already has a saved destination. Link that destination or check its source.")
+            label = storefront_target.partition(":")[2] if service == "butler" else "Steam"
+            destination = manager.save_project(manager.store.new_id(), "", service, storefront_target, depot=depot,
+                                               username=username, github_repository=repository, github_asset=asset,
+                                               github_private=group["github_private"], github_prerelease=prerelease,
+                                               extra_depots=extra_depots, github_depot_assets=depot_assets, hidden=hidden,
+                                               title=f"{group['title']} · {label[:55]}", create_only=True, db=db)
+        key = destination["id"]
+        steam, saved_branch = track.get("steam", ""), track.get("branch", "")
+        itch = [item for item in track.get("destinations", ()) if item != steam]
+        if service == "steamcmd":
+            branch = branch.strip()
+            if branch.lower() in {"public", "default"}:
+                branch = "default"
+            if steam and (steam != key or saved_branch.casefold() != branch.casefold()):
+                raise RolloutError("This track already has a Steam app and branch. Use a different track or edit its Steam settings.")
+            if steam:
+                branch = saved_branch
+            steam, saved_branch = key, branch
+        elif key not in itch:
+            itch.append(key)
+        return save_track(manager, group_id, track_name, steam, saved_branch, itch,
+                          track_id=track.get("id", ""), expected=digest(track) if track else "", db=db)
+
+
 def remove_track(manager: Publishing, track_id: str, expected: str) -> str:
     with manager.store.transaction() as db:
         track = _require(db, "publishing_tracks", track_id, "track")
@@ -115,7 +209,9 @@ def remove_track(manager: Publishing, track_id: str, expected: str) -> str:
         return track["group"]
 
 
-def rollout_sources(projects: list[dict]) -> dict[str, str]:
+def rollout_sources(projects: list[dict], repository: str = "") -> dict[str, str]:
+    if any(not destination_matches_repository(item, repository) for item in projects):
+        raise RolloutError("A destination uses a different GitHub repository. Check its saved source or edit the track.")
     modes = {item["id"]: "github" if item.get("github_asset") or item.get("github_depot_assets") else "completed"
              for item in projects}
     repositories = {item.get("github_repository", "").lower() for item in projects if modes[item["id"]] == "github"}
@@ -156,7 +252,7 @@ def start_rollout(manager: Publishing, track_id: str, expected: str, version: st
         if len({item["target"] for item in projects}) != len(projects):
             raise RolloutError("Each storefront target can appear only once in a track.")
         _available(projects, tools)
-        modes = rollout_sources(projects)
+        modes = rollout_sources(projects, group.get("github_repository", ""))
         if "github" in modes.values():
             try:
                 validate_release_tag(version)

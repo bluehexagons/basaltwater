@@ -493,6 +493,7 @@ SCRIPT = r'''(() => {
       field.focus();
     });
     picker.hidden = false;
+    if (picker.open) loadRepos();
   }
   const publishingWorkflow = document.querySelector('[data-publishing-workflow]');
   function revealLinkedPublishingTarget() {

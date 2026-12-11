@@ -64,18 +64,20 @@ def _escape(value: object) -> str:
     return html.escape(str(value), quote=True)
 
 
-def _input(name: str, label: str, value: str = "", *, kind: str = "text", required: bool = True, hint: str = "") -> str:
+def _input(name: str, label: str, value: str = "", *, kind: str = "text", required: bool = True, hint: str = "",
+           suggestions: str = "") -> str:
     help_text = '<small>' + _escape(hint) + '</small>' if hint else ""
     secret = ' autocomplete="off" spellcheck="false"' if kind == "password" else ""
-    return f'<label><span>{_escape(label)}</span>{help_text}<input name="{name}" type="{kind}" value="{_escape(value)}" {"required" if required else ""}{secret}></label>'
+    choices = f' list="{_escape(suggestions)}"' if suggestions else ""
+    return f'<label><span>{_escape(label)}</span>{help_text}<input name="{name}" type="{kind}" value="{_escape(value)}" {"required" if required else ""}{secret}{choices}></label>'
 
 
-def _github_repository_field(value: str, *, browse: bool) -> str:
-    field = _input("github_repository", "GitHub repository", value, required=False, hint="Paste a GitHub URL or enter owner/repo.")
+def _github_repository_field(value: str, *, browse: bool, required: bool = False, opened: bool = False) -> str:
+    field = _input("github_repository", "GitHub repository", value, required=required, hint="Paste a GitHub URL or enter owner/repo.")
     if not browse:
         return field
     return f'''<div class="publishing-github-repository">{field}
-<details class="publishing-disclosure" data-github-repository-picker="{GITHUB_REPOSITORIES}" hidden>
+<details class="publishing-disclosure" data-github-repository-picker="{GITHUB_REPOSITORIES}" hidden{" open" if opened else ""}>
 <summary>Browse GitHub repositories</summary>
 <div class="publishing-github-picker">
 <label>Search repositories<input type="search" data-github-search autocomplete="off" disabled></label>

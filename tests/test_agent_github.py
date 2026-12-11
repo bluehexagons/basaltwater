@@ -42,6 +42,28 @@ class AgentGitHubTests(unittest.TestCase):
              self.assertRaisesRegex(RuntimeError, "^Could not list repositories. Check the VM"):
             agent_github.repositories(Path("/home/fixture"))
 
+    def test_repository_metadata_uses_canonical_identity_and_saved_login(self):
+        output = '{"id":123,"name":"Team/Current-Name","private":true,"token":"private-fixture"}'
+        result = subprocess.CompletedProcess([], 0, output, "diagnostic")
+        with patch.dict(os.environ, {"GH_TOKEN": "ambient-token", "GH_CONFIG_DIR": "/other"}), \
+             patch.object(agent_github.shutil, "which", return_value="/usr/bin/gh"), \
+             patch.object(agent_github, "run_captured", return_value=result) as command:
+            info = agent_github.repository_info(Path("/home/fixture"), "team/old-name")
+        self.assertEqual(info, {"id": 123, "name": "Team/Current-Name", "private": True})
+        self.assertEqual(command.call_args.args[0][1:5], ["api", "--hostname", "github.com", "repos/team/old-name"])
+        self.assertNotIn("GH_TOKEN", command.call_args.kwargs["env"])
+        self.assertNotIn("GH_CONFIG_DIR", command.call_args.kwargs["env"])
+
+    def test_repository_metadata_rejects_bad_name_and_hides_provider_errors(self):
+        result = subprocess.CompletedProcess([], 1, "private stdout", "private stderr")
+        with patch.object(agent_github.shutil, "which", return_value="/usr/bin/gh"), \
+             patch.object(agent_github, "run_captured", return_value=result) as command:
+            with self.assertRaises(ValueError):
+                agent_github.repository_info(Path("/home/fixture"), "https://example.test/other/project")
+            command.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "^GitHub repository details are unavailable$"):
+                agent_github.repository_info(Path("/home/fixture"), "owner/game")
+
     def wait_for(self, login, state):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:

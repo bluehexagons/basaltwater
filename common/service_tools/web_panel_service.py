@@ -108,6 +108,7 @@ from common.service_tools.web_panel_publishing import (
 from common.service_tools import web_panel_publishing_import as publishing_import
 from common.service_tools import web_panel_publishing_releases as publishing_releases
 from common.service_tools import web_panel_publishing_rollouts as publishing_rollouts
+from common.service_tools import web_panel_publishing_github as publishing_github
 from lib.publishing import Publishing
 from lib.publishing_rollouts import MAX_ITCH_CHANNELS, RolloutError, rollout_details
 from lib.publishing_auth import PublishingAuth
@@ -1948,6 +1949,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             "/maintenance-agent": "maintenance-agent", "/credentials": "credentials",
             "/publishing": "publishing", PUBLISHING_ACCOUNT_STATUS_PATH: "publishing", PUBLISHING_WORKFLOW_STATUS_PATH: "publishing",
             publishing_rollouts.PATH: "publishing", publishing_rollouts.STATUS_PATH: "publishing",
+            publishing_github.PATH: "publishing", publishing_github.ACTION: "publishing",
             PUBLISHING_BUILD_STATUS_PATH: "publishing",
             PUBLISHING_IMPORT_PATH: "publishing", publishing_import.ACTION: "publishing", publishing_releases.ACTION: "publishing",
             publishing_releases.ITCH_CHANNELS_ACTION: "publishing", "/actions/publishing/steam-catalog": "publishing",
@@ -2265,6 +2267,25 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 return
             self._send(HTTPStatus.OK, publishing_import.render_import(self.state, _PAGE_STYLE), "text/html")
             return
+        if path == publishing_github.PATH:
+            if not self._require_https_operator():
+                return
+            try:
+                group, service = publishing_github.parse_query(parsed.query)
+            except ValueError:
+                self._send(HTTPStatus.BAD_REQUEST, "Invalid GitHub publishing project query\n", "text/plain")
+                return
+            tool = service or "gh"
+            if tool not in self.state.features().tools:
+                self._send(HTTPStatus.NOT_FOUND, "Publishing tool is unavailable\n", "text/plain")
+                return
+            try:
+                body = publishing_github.render_setup(self.state, _PAGE_STYLE, group, service)
+            except (OSError, RuntimeError, ValueError):
+                self._send(HTTPStatus.UNPROCESSABLE_ENTITY, "Open the project from Publishing and try again.\n", "text/plain")
+                return
+            self._send(HTTPStatus.OK, body, "text/html")
+            return
         if path in {PUBLISHING_ACCOUNT_STATUS_PATH, PUBLISHING_WORKFLOW_STATUS_PATH, PUBLISHING_BUILD_STATUS_PATH}:
             account = path == PUBLISHING_ACCOUNT_STATUS_PATH
             https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
@@ -2386,7 +2407,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         storage_paths = {"/actions/storage-scan", storage_cleanup.ACTION}
         publishing_read_paths = {publishing_releases.ACTION, publishing_releases.ITCH_CHANNELS_ACTION,
                                  "/actions/publishing/steam-catalog"}
-        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths | {publishing_import.ACTION, t3_panel.PAIRING_ACTION} | publishing_read_paths:
+        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths | {publishing_import.ACTION, publishing_github.ACTION, t3_panel.PAIRING_ACTION} | publishing_read_paths:
             self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
             return
         if parsed.query:
@@ -2394,6 +2415,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         if not self._feature_available(path):
             self._send(HTTPStatus.NOT_FOUND, "Feature is not installed on this machine\n", "text/plain")
+            return
+        if path == publishing_github.ACTION and not self._require_https_operator():
             return
         if path in {"/actions/headscale", t3_panel.PAIRING_ACTION}:
             if not self._require_https_operator():
@@ -2422,6 +2445,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         field_limit = {"/actions/shares/review": 72, "/actions/agent-task/save": 48,
                        "/actions/publishing/project": len(PUBLISHING_FIELDS["project"]) + 1,
                        publishing_import.ACTION: len(publishing_import.FIELDS) + 1,
+                       publishing_github.ACTION: len(publishing_github.FIELDS) + 1,
                        t3_panel.PAIRING_ACTION: 3}.get(path, 18)
         try:
             values = urllib.parse.parse_qs(
@@ -2453,6 +2477,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         if path == publishing_import.ACTION:
             self._handle_publishing_import(values)
+            return
+        if path == publishing_github.ACTION:
+            self._handle_github_project(values)
             return
         if path in publishing_read_paths:
             self._handle_publishing_lookup(path, values)
@@ -2645,6 +2672,26 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/publishing#project-" + saved})
             return
         self._send(HTTPStatus.OK, publishing_import.render_import(self.state, _PAGE_STYLE, content), "text/html")
+
+    def _handle_github_project(self, values: dict[str, list[str]]) -> None:
+        if set(values) - {"csrf", *publishing_github.FIELDS} or any(len(entries) != 1 for entries in values.values()):
+            self._send(HTTPStatus.BAD_REQUEST, "Invalid GitHub publishing project form\n", "text/plain")
+            return
+        if not self.state.status.requests.acquire(blocking=False):
+            self._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try this request again.\n", "text/plain")
+            return
+        try:
+            body, location = publishing_github.action(self.state, _PAGE_STYLE,
+                                                       {key: entries[0] for key, entries in values.items() if key != "csrf"})
+        except (OSError, RuntimeError, ValueError):
+            self._send(HTTPStatus.UNPROCESSABLE_ENTITY, "Open the project from Publishing and try again.\n", "text/plain")
+            return
+        finally:
+            self.state.status.requests.release()
+        if location:
+            self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": location})
+        else:
+            self._send(HTTPStatus.OK, body, "text/html")
 
     def _handle_publishing_action(self, path: str, values: dict[str, list[str]]) -> None:
         if (os.geteuid() == 0 or not self.state.credential_transport_available()

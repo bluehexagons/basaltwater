@@ -21,6 +21,7 @@ from unittest.mock import patch
 from common.service_tools.web_panel_credentials import render_credentials, render_github_login
 from common.service_tools.web_panel_features import PanelFeatures
 from common.service_tools.web_panel_publishing import render_build_jobs, render_publishing, render_publishing_account_status
+from common.service_tools import web_panel_publishing_github as github_project
 from common.service_tools import web_panel_publishing_import as importer
 from common.service_tools.web_panel_publishing_releases import render_releases
 from common.service_tools.web_panel_publishing_rollouts import render_rollout, render_status
@@ -30,7 +31,7 @@ from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import login_view
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_preparation import queue_preparation, work_preparations
-from lib.publishing_rollouts import approve_rollout, confirm_steam, review_token, rollout_details, save_group, save_track, start_rollout
+from lib.publishing_rollouts import approve_rollout, confirm_steam, github_group, import_github_group, link_github_destination, review_token, rollout_details, save_group, save_track, start_rollout
 from lib.publishing_store import digest
 from lib.publishing_steam import prepare_beta, refresh_branches, set_api_key_from_panel
 from lib.publishing_worker import work
@@ -88,6 +89,27 @@ with TemporaryDirectory() as directory:
                         print(render_status(state, details, secure=True))
                     else:
                         print(render_rollout(state, _PAGE_STYLE, details, secure=True))
+        elif mode.startswith("github-project-"):
+            state.publishing_auth = SimpleNamespace(views=lambda: [])
+            original_id = publisher.store.new_id
+            if mode == "github-project-import":
+                print(github_project.render_import(state, _PAGE_STYLE))
+            else:
+                publisher.store.new_id = lambda: "fixture-project"
+                group = import_github_group(publisher, "owner/snake-game", 42, True)
+                publisher.store.new_id = original_id
+                if mode == "github-project-linked":
+                    link_github_destination(publisher, group["id"], "butler", "Default", "",
+                                            storefront_target="owner/snake:web", asset="snake-web-{tag}.zip")
+                if mode in {"github-project-saved", "github-project-linked"}:
+                    print(render_publishing(state, _PAGE_STYLE))
+                elif posted := dict(parse_qsl(sys.stdin.read(), keep_blank_values=True)):
+                    posted.pop("csrf", None)
+                    with patch.object(github_project, "release_choices", return_value=("v1.2.3", ["snake-web-v1.2.3.zip"])):
+                        content, _ = github_project.action(state, _PAGE_STYLE, posted)
+                    print(content)
+                else:
+                    print(github_project.render_setup(state, _PAGE_STYLE, group["id"], mode.removeprefix("github-project-")))
         elif mode.startswith("github-login-"):
             phase = mode.removeprefix("github-login-")
             state.manifest = {"username": "publisher", "host": "publisher.example.test"}
@@ -840,6 +862,57 @@ test('GitHub sign-in shows the device code and completes without a page refresh'
   await expect(page.getByText('GitHub sign-in complete.', {exact: false})).toBeVisible();
   await expect(page.getByText('Saved account · fixture-user', {exact: true})).toBeVisible();
   await expect(page.getByText('ABCD-1234', {exact: true})).toHaveCount(0);
+});
+
+test('GitHub project import leads to storefront setup on a narrow screen', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 900});
+  const url = origin + '/publishing/github-project';
+  const headers = (await page.request.get(origin + '/')).headers();
+  await page.route(origin + '/publishing/github-repositories', route =>
+    route.fulfill({json: {repositories: [{name: 'owner/other', private: false}, {name: 'owner/snake-game', private: true}]}}));
+  let project = 'import';
+  await page.route(url => url.origin === origin && url.pathname === '/publishing', route =>
+    route.fulfill({headers, body: publishingFragment('github-project-' + project)}));
+  await page.route(url + '**', route => {
+    const service = new URL(route.request().url()).searchParams.get('provider') || 'import';
+    return route.fulfill({headers, body: publishingFragment('github-project-' + service)});
+  });
+  await page.route(origin + '/actions/publishing/github-project', route => {
+    const posted = route.request().postData();
+    const values = new URLSearchParams(posted);
+    expect(values.get('csrf')).toBe('fixture');
+    if (values.get('step') === 'releases') {
+      return route.fulfill({headers, body: publishingFragment('github-project-butler', posted)});
+    }
+    if (values.get('step') === 'import') {
+      expect(values.get('github_repository')).toBe('owner/snake-game');
+      project = 'saved';
+    } else {
+      expect(values.get('asset_choice')).toBe('snake-web-{tag}.zip');
+      expect(values.get('track')).toBe('Default');
+      expect(values.get('channel')).toBe('web');
+      project = 'linked';
+    }
+    return route.fulfill({headers, body: publishingFragment('github-project-' + project)});
+  });
+  await page.goto(url);
+  await page.getByRole('searchbox', {name: 'Search repositories'}).fill('snake');
+  await expect(page.getByRole('option', {name: 'owner/snake-game · Private'})).toBeVisible();
+  await page.getByRole('button', {name: 'Use selected repository'}).click();
+  await page.getByRole('button', {name: 'Import project'}).click();
+  await page.getByRole('link', {name: 'Add itch.io destination'}).click();
+  await expect(page.getByLabel('Release track')).toHaveValue('Default');
+  await page.getByLabel('itch.io game', {exact: false}).fill('owner/snake');
+  await page.getByLabel('itch.io channel name', {exact: false}).fill('web');
+  await page.getByRole('button', {name: 'Find release archives'}).click();
+  await expect(page.getByLabel('itch.io channel name', {exact: false})).toHaveValue('web');
+  await page.getByLabel('Archives in this release').selectOption('snake-web-{tag}.zip');
+  await page.getByRole('button', {name: 'Save and link destination'}).click();
+  await expect(page.getByRole('link', {name: 'itch.io · owner/snake:web'})).toBeVisible();
+  await page.getByRole('link', {name: 'Add Steam destination'}).click();
+  await expect(page.getByLabel('Steam branch', {exact: false})).toHaveValue('default');
+  await expect(page.getByLabel('Release track')).toHaveValue('Default');
+  expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 
 test('publishing track links channels and reviews a coordinated rollout', async ({page}) => {

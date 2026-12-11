@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import threading
 
-from lib.agent_github import ACTIVE_LOGIN, GitHubLogin, repositories
+from lib.agent_github import ACTIVE_LOGIN, GitHubLogin, repositories, repository_info
 from lib.atomic_io import write_text_atomic
 from lib.setup_directories import directory_fd
 from lib.validation import (
@@ -272,6 +272,10 @@ class AgentGitSettings:
     def github_repositories(self) -> list[dict[str, str | bool]]:
         self._check_github_config()
         return repositories(self.home)
+
+    def github_repository_info(self, repository: str) -> dict[str, str | bool | int]:
+        self._check_github_config()
+        return repository_info(self.home, repository)
 
     def _check_github_login_idle(self) -> None:
         state, _ = self.github_login.snapshot()

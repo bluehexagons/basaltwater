@@ -21,6 +21,7 @@ from zipfile import ZipFile
 
 from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_publishing as view
+from common.service_tools import web_panel_publishing_github as github_projects
 from common.service_tools.web_panel_features import PanelFeatures
 from lib.publishing import project_revision
 from lib.publishing_archive import complete_archive
@@ -69,6 +70,71 @@ class PublishingPanelTests(unittest.TestCase):
         handler.send_header = Mock()
         handler.end_headers = Mock()
         return handler
+
+    def test_import_github_and_connect_storefronts_from_the_panel(self):
+        self.enterContext(patch.object(self.state, "features", return_value=PanelFeatures(
+            tools=frozenset({"butler", "steamcmd", "gh"}))))
+        self.enterContext(patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True))
+        page = self.handler("/publishing")
+        page.do_GET()
+        self.assertIn('href="/publishing/github-project">Import from GitHub', page._send.call_args.args[1])
+
+        def post(**fields):
+            handler = self.handler(github_projects.ACTION, {"csrf": self.state.csrf_token, **fields})
+            handler.do_POST()
+            return handler._send.call_args
+
+        repo = {"id": 42, "name": "Studio/Snake", "private": True}
+        with patch.object(self.state.git_settings, "github_repository_info", return_value=repo) as lookup:
+            imported = post(step="import", github_repository="https://github.com/studio/snake")
+            duplicate = post(step="import", github_repository="Studio/Snake")
+        lookup.assert_any_call("studio/snake")
+        self.assertEqual(imported.args[0], panel.HTTPStatus.SEE_OTHER)
+        location = imported.kwargs["headers"]["Location"]
+        self.assertEqual(duplicate.kwargs["headers"]["Location"], location)
+        group = location.removeprefix("/publishing#publishing-project-")
+        page = self.handler("/publishing")
+        page.do_GET()
+        body = page._send.call_args.args[1]
+        self.assertIn("Studio/Snake (new tab)</a> · Private", body)
+        self.assertIn(f"?group={group}&amp;provider=butler", body)
+        self.assertIn(f"?group={group}&amp;provider=steamcmd", body)
+
+        with patch.object(github_projects, "release_choices", return_value=("v1.2", ["snake-web-v1.2.zip"])) as archives:
+            catalog = post(step="releases", group=group, provider="butler", game="https://studio.itch.io/snake",
+                           channel="web", track="Default", prerelease="yes")
+        archives.assert_called_once_with(self.home, "Studio/Snake", private=True, prerelease=True)
+        self.assertIn("snake-web-{tag}.zip", catalog.args[1])
+        self.assertIn('value="https://studio.itch.io/snake"', catalog.args[1])
+        itch = post(step="create", group=group, provider="butler", game="studio/snake", channel="web",
+                    track="Default", asset_choice="snake-web-{tag}.zip")
+        self.assertEqual(itch.kwargs["headers"]["Location"], location)
+        steam = post(step="create", group=group, provider="steamcmd", track="Default", branch="default",
+                     target="1234", depot="1235", username="operator", asset="snake-win.zip")
+        self.assertEqual(steam.kwargs["headers"]["Location"], location)
+        page.do_GET()
+        body = page._send.call_args.args[1]
+        self.assertIn("itch.io · studio/snake:web", body)
+        self.assertIn("Steam · default branch · App 1234", body)
+        self.assertIn("Prepare rollout", body)
+
+    def test_github_import_requires_proxy_csrf_and_single_value_fields(self):
+        self.enterContext(patch.object(self.state, "features", return_value=PanelFeatures(
+            tools=frozenset({"butler", "gh"}))))
+        fields = {"csrf": self.state.csrf_token, "step": "import", "github_repository": "studio/snake"}
+        with patch.object(self.state.git_settings, "github_repository_info") as lookup:
+            for trusted, changes, expected in (
+                (False, {}, panel.HTTPStatus.FORBIDDEN),
+                (True, {"csrf": "wrong"}, panel.HTTPStatus.FORBIDDEN),
+                (True, {"github_repository": ["studio/snake", "studio/other"]}, panel.HTTPStatus.BAD_REQUEST),
+            ):
+                with self.subTest(trusted=trusted, changes=changes), patch.object(
+                    panel.WebPanelHandler, "_trusted_panel_proxy", return_value=trusted
+                ):
+                    handler = self.handler(github_projects.ACTION, {**fields, **changes})
+                    handler.do_POST()
+                    self.assertEqual(handler._send.call_args.args[0], expected)
+            lookup.assert_not_called()
 
     def test_get_has_no_native_or_network_side_effects(self):
         artifact = self.publisher.prepare("game")
