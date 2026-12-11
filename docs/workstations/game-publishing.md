@@ -341,17 +341,25 @@ for terminal sign-in and session removal.
    selected GitHub release track. Select a filename or version pattern for each
    destination. For multiple Steam depots, map one archive per depot under
    **Advanced destination settings**.
-3. Use the same release track name across storefronts to roll them out together.
-   For example, add the live itch.io channel and Steam’s `default` branch to
-   **Default**, then link a testing channel and reuse the Steam app with its
-   beta branch in **Testing**. Prepare an exact GitHub tag and review both
+3. Open an existing track and choose **Add itch.io channel** or **Add Steam to
+   this track** to roll out to both storefronts together. When adding another
+   itch.io channel, you can pick a game already linked to the project. To set up
+   **Testing**, add a destination from the project and enter the new track name.
+   Use the live itch.io channel and Steam’s `default` branch on **Default**.
+   Link a separate itch.io channel and reuse the Steam app with its beta branch
+   on **Testing**. Prepare an exact GitHub tag and review both
    uploads before approving. Set the Steam branch live from Steamworks when the
    rollout is ready.
 
+Use **Search projects** to find a project by name, repository, track, or
+destination. Open **Destination settings and tools** on the project to change
+archive settings or prepare a build for one storefront. A track also links
+directly to its destinations and flags any build source that needs configuring.
+
 ### Start with a storefront or completed build
 
-Under **Publishing → Projects**, select **Add from itch.io**. Use **Find my itch.io
-projects** with a saved itch.io account API key, or paste your game’s URL with
+Under **Publishing → Projects → Add a standalone destination**, select **Add from itch.io**.
+Use **Find my itch.io projects** with a saved itch.io account API key, or paste your game’s URL with
 a Butler browser login. Choose an existing channel to reuse it or enter a new
 channel name. Add a build source and use **Review destination** to verify the
 channel and source before saving. The panel creates a destination ID for you
@@ -382,8 +390,9 @@ For example, one GitHub release could contain the following archives.
 archive root, alongside its JavaScript, CSS, and assets. Use relative paths
 with matching filename case. If GitHub packages everything inside one wrapper
 directory, enable **Remove the outer archive folder** so `index.html` ends up
-at the root of the prepared build. Basaltwater unpacks the archive and Butler
-uploads its contents. [itch.io’s HTML5 guide](https://itch.io/docs/creators/html5)
+at the root of the prepared build. The option is available under **Advanced
+destination settings** when adding a GitHub destination. Basaltwater unpacks
+the archive and Butler uploads its contents. [itch.io’s HTML5 guide](https://itch.io/docs/creators/html5)
 
 After the first approved upload, open **Edit game** on itch.io. Set **Kind of
 project** to **HTML**, mark the web upload **This file will be played in the

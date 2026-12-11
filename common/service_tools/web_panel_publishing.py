@@ -463,10 +463,7 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
                              form("steam-api", _input("key", "Steam publisher API key", kind="password"), "Save API key", fragment="accounts") + '</div>',
                              opened=bool(account_error))
     accounts_section = content + '</section>'
-    organized, linked = render_projects(organization, projects, form, tools, secure=secure)
-    content = ('<section id="projects" class="publishing-section" data-publishing-project-organization>'
-               '<h2>Projects and destinations</h2>' + organized)
-    linked_cards = ""
+    destination_cards = {}
 
     def project_fields(service: str, project: dict) -> str:
         identity = _hidden("id", project["id"]) if project else _input(
@@ -518,14 +515,13 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
                        hint="Optional. Use it for release writing or as the base directory for completed exports."))
 
     for project in projects.values():
-        start = len(content)
         languages = project.get("languages")
         service = project["provider"]
         fragment = "project-" + project["id"]
         title_id = _escape(fragment + "-title")
-        content += (f'<article class="publishing-card" id="{_escape(fragment)}" aria-labelledby="{title_id}">'
-                    f'<div class="publishing-heading"><h3 id="{title_id}">{_escape(project.get("title", project["id"]))}</h3>'
-                    + _status(_PROVIDERS[service]) + '</div>')
+        content = (f'<article class="publishing-card" id="{_escape(fragment)}" aria-labelledby="{title_id}">'
+                   f'<div class="publishing-heading"><h3 id="{title_id}">{_escape(project.get("title", project["id"]))}</h3>'
+                   + _status(_PROVIDERS[service]) + '</div>')
         destination = _destination(project)
         content += '<p class="publishing-destination">' + _escape(destination) + '</p>'
         content += project_progress[project["id"]]
@@ -598,28 +594,35 @@ def _render_publishing_settings(snapshot, sessions, form, tools, projects, provi
             project_options += _disclose("Schedule build preparation", form("schedule", _hidden("project", project["id"]) + sources +
                                  _input("interval", "Preparation interval (minutes)", "60", kind="number"), "Save preparation schedule", fragment="jobs"))
         if secure and service in tools:
-            project_options += _disclose("Edit destination and sources", '<p class="publishing-muted">Prepare a fresh build and review any release text again after changing these settings.</p>' +
-                                 form("project", project_fields(service, project), "Save changes", fragment=fragment, style="primary"))
+            edit = '<p class="publishing-muted">Prepare a fresh build and review any release text again after changing these settings.</p>'
+            edit += form("project", project_fields(service, project), "Save changes", style="primary")
+            project_options += _disclose("Edit destination and sources",
+                                         f'<div id="destination-settings-{_escape(project["id"])}">{edit}</div>')
         content += _disclose("Destination tools and settings", project_options, opened=not (archive or folder or repository)) + '</article>'
-        if project["id"] in linked:
-            linked_cards += content[start:]
-            content = content[:start]
-    if linked_cards:
-        content += _disclose("Manage linked destinations", linked_cards)
+        destination_cards[project["id"]] = content
+    organized = render_projects(organization, projects, destination_cards, form, tools, secure=secure)
+    content = ('<section id="projects" class="publishing-section" data-publishing-project-organization>'
+               '<h2>Projects and destinations</h2>' + organized)
+    linked = {key for track in organization[1] for key in track["destinations"]}
+    unlinked = "".join(card for key, card in destination_cards.items() if key not in linked)
+    if unlinked:
+        content += _disclose("Standalone destinations", unlinked, opened=not organization[0])
     if secure and providers:
-        content += '<div id="new-destination" class="publishing-card"><h3>Add a destination</h3><p>Choose a storefront and configure at least one build source.</p>'
+        standalone = '<p>Set up a destination for a completed build or configure its source manually.</p>'
         if "butler" in providers:
-            content += '<p><a href="' + IMPORT_PATH + '">Add from itch.io</a></p>'
+            standalone += '<p><a href="' + IMPORT_PATH + '">Add from itch.io</a></p>'
         manual = ""
         if "steamcmd" in providers and steam_key and not steam_catalog:
-            content += form("steam-catalog", "", "Find Steam apps", fragment="new-destination")
+            standalone += form("steam-catalog", "", "Find Steam apps", fragment="new-destination")
         for service in providers:
             manual += _disclose("Add " + _PROVIDERS[service] + " destination",
                                  form("project", _hidden("create", "yes") + project_fields(service, {}),
-                                      "Save destination", fragment="projects", style="primary"),
+                                      "Save destination", style="primary"),
                                  opened=service == "steamcmd" and bool(steam_catalog))
-        content += _disclose("Set up a destination manually", manual,
-                             opened=bool(steam_catalog) or "butler" not in providers and not steam_key) + '</div>'
+        standalone += _disclose("Set up a destination manually", manual,
+                                opened=bool(steam_catalog) or "butler" not in providers and not steam_key)
+        content += _disclose("Add a standalone destination", '<div id="new-destination">' + standalone + '</div>',
+                             opened=bool(steam_catalog) or not organization[0] and "gh" not in tools)
     return content + '</section>', accounts_section
 
 
@@ -1431,7 +1434,9 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
             rollouts.remove_group(manager, values["group"])
             return {"fragment": "projects"}
         if action == "track-save":
-            track = rollouts.save_track(manager, values["group"], values["name"], values.get("steam", ""), values.get("branch", ""),
+            steam = values.get("steam", "")
+            branch = values.get("branch", "") if steam else ""
+            track = rollouts.save_track(manager, values["group"], values["name"], steam, branch,
                                         values.get("itch", "").split(), track_id=values.get("track", ""), expected=values.get("revision", ""))
             return {"fragment": "publishing-track-" + track["id"]}
         if action == "track-remove":
@@ -1485,7 +1490,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         from lib.publishing_project_import import github_repository
 
         github = github_repository(values["github_repository"]) if values.get("github_repository") else ""
-        manager.save_project(values["id"], values.get("repository", ""), values["provider"], values["target"],
+        saved = manager.save_project(values["id"], values.get("repository", ""), values["provider"], values["target"],
                              depot=values.get("depot", ""), username=values.get("username", ""), record=values["record"],
                              hidden=values.get("hidden") == "yes", build_root=values.get("build_root", ""),
                              archive_root=values.get("archive_root", ""), github_repository=github,
@@ -1499,6 +1504,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
                              github_depot_assets=values.get("github_depot_assets"),
                              title=values.get("title"), gogs_repository=values.get("gogs_repository"),
                              create_only=values.get("create") == "yes")
+        return {"fragment": ("project-" if values.get("create") == "yes" else "destination-settings-") + saved["id"]}
     elif action == "prepare":
         from lib.publishing_preparation import queue_preparation
 

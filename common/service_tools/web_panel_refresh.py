@@ -496,10 +496,35 @@ SCRIPT = r'''(() => {
     if (picker.open) loadRepos();
   }
   const publishingWorkflow = document.querySelector('[data-publishing-workflow]');
+  const projectSearch = document.querySelector('[data-publishing-project-search]');
+  const projectFilter = projectSearch?.querySelector('input');
+  if (projectFilter) {
+    const cards = Array.from(document.querySelectorAll('[data-publishing-project]'));
+    function filterProjects() {
+      const query = projectFilter.value.trim().toLowerCase();
+      const terms = query.split(/\s+/);
+      let matches = 0;
+      for (const card of cards) {
+        const title = card.dataset.publishingProject.toLowerCase();
+        card.hidden = !terms.every(term => title.includes(term));
+        if (!card.hidden) matches += 1;
+      }
+      projectSearch.querySelector('[role="status"]').textContent = !query ? '' : matches === 0 ? 'No projects match.'
+        : `${matches} ${matches === 1 ? 'project' : 'projects'} found`;
+    }
+    projectFilter.addEventListener('input', filterProjects);
+    projectSearch.hidden = false;
+    filterProjects();
+  }
   function revealLinkedPublishingTarget() {
     const target = document.getElementById(location.hash.slice(1));
     if (!target || !target.closest('.publishing')) return;
     let revealed = target.classList.contains('publishing-record-content');
+    if (projectFilter && target.closest('[data-publishing-project][hidden]')) {
+      projectFilter.value = '';
+      projectFilter.dispatchEvent(new Event('input'));
+      revealed = true;
+    }
     for (let disclosure = target.closest('details'); disclosure; disclosure = disclosure.parentElement.closest('details')) {
       revealed ||= !disclosure.open;
       disclosure.open = true;

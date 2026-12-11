@@ -98,10 +98,15 @@ with TemporaryDirectory() as directory:
                 publisher.store.new_id = lambda: "fixture-project"
                 group = import_github_group(publisher, "owner/snake-game", 42, True)
                 publisher.store.new_id = original_id
-                if mode == "github-project-linked":
+                if mode in {"github-project-linked", "github-project-steamcmd-track", "github-project-butler-track", "github-project-managed"}:
+                    publisher.store.new_id = iter(("fixture-web", "fixture-default", "fixture-revision")).__next__
+                    archive = "" if mode == "github-project-managed" else "snake-web-{tag}.zip"
                     link_github_destination(publisher, group["id"], "butler", "Default", "",
-                                            storefront_target="owner/snake:web", asset="snake-web-{tag}.zip")
-                if mode in {"github-project-saved", "github-project-linked"}:
+                                            storefront_target="owner/snake:web", asset=archive)
+                    publisher.store.new_id = original_id
+                if mode == "github-project-managed":
+                    import_github_group(publisher, "owner/another-game", 43, False)
+                if mode in {"github-project-saved", "github-project-linked", "github-project-managed"}:
                     print(render_publishing(state, _PAGE_STYLE))
                 elif posted := dict(parse_qsl(sys.stdin.read(), keep_blank_values=True)):
                     posted.pop("csrf", None)
@@ -109,7 +114,9 @@ with TemporaryDirectory() as directory:
                         content, _ = github_project.action(state, _PAGE_STYLE, posted)
                     print(content)
                 else:
-                    print(github_project.render_setup(state, _PAGE_STYLE, group["id"], mode.removeprefix("github-project-")))
+                    service = mode.removeprefix("github-project-")
+                    track_id = "fixture-default" if service.endswith("-track") else ""
+                    print(github_project.render_setup(state, _PAGE_STYLE, group["id"], service.removesuffix("-track"), track_id))
         elif mode.startswith("github-login-"):
             phase = mode.removeprefix("github-login-")
             state.manifest = {"username": "publisher", "host": "publisher.example.test"}
@@ -822,6 +829,7 @@ test('Steam destination uses the same GitHub repository picker', async ({page}) 
   await page.route(origin + '/publishing/github-repositories', route =>
     route.fulfill({json: {repositories: [{name: 'owner/steam-game', private: false}]}}));
   await page.goto(origin + '/publishing');
+  await page.getByText('Add a standalone destination', {exact: true}).click();
   const destination = page.locator('#new-destination');
   const advanced = destination.getByText('Set up a destination manually', {exact: true});
   if (await advanced.locator('..').getAttribute('open') === null) await advanced.click();
@@ -874,8 +882,9 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
   await page.route(url => url.origin === origin && url.pathname === '/publishing', route =>
     route.fulfill({headers, body: publishingFragment('github-project-' + project)}));
   await page.route(url + '**', route => {
-    const service = new URL(route.request().url()).searchParams.get('provider') || 'import';
-    return route.fulfill({headers, body: publishingFragment('github-project-' + service)});
+    const params = new URL(route.request().url()).searchParams;
+    const service = params.get('provider') || 'import';
+    return route.fulfill({headers, body: publishingFragment('github-project-' + service + (params.has('track') ? '-track' : ''))});
   });
   await page.route(origin + '/actions/publishing/github-project', route => {
     const posted = route.request().postData();
@@ -909,9 +918,38 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
   await page.getByLabel('Archives in this release').selectOption('snake-web-{tag}.zip');
   await page.getByRole('button', {name: 'Save and link destination'}).click();
   await expect(page.getByRole('link', {name: 'itch.io · owner/snake:web'})).toBeVisible();
-  await page.getByRole('link', {name: 'Add Steam destination'}).click();
+  await page.getByRole('link', {name: 'Add itch.io channel', exact: true}).click();
+  await expect(page.getByLabel('Already linked itch.io games')).toHaveValue('');
+  await expect(page.getByRole('option', {name: 'owner/snake', exact: true})).toHaveCount(1);
+  await page.getByRole('link', {name: 'Back to publishing'}).click();
+  await page.getByRole('link', {name: 'Add Steam to this track'}).click();
   await expect(page.getByLabel('Steam branch', {exact: false})).toHaveValue('default');
-  await expect(page.getByLabel('Release track')).toHaveValue('Default');
+  await expect(page.getByText('Release track Default', {exact: true})).toBeVisible();
+  await expect(page.locator('input[name="track_id"]').first()).toHaveValue('fixture-default');
+  expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
+test('publishing projects can be searched and opened at their build settings', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 900});
+  const headers = (await page.request.get(origin + '/')).headers();
+  await page.route(origin + '/publishing', route => route.fulfill({headers, body: publishingFragment('github-project-managed')}));
+  await page.goto(origin + '/publishing#projects');
+  const search = page.getByRole('searchbox', {name: 'Search projects'});
+  await search.fill('not found');
+  await expect(page.getByText('No projects match.')).toBeVisible();
+  await search.fill('SNAKE web');
+  await expect(page.getByText('1 project found')).toBeVisible();
+  await expect(page.getByRole('article', {name: 'another game'})).toBeHidden();
+  const project = page.getByRole('article', {name: 'snake game', exact: true});
+  await expect(project.getByRole('button', {name: 'Prepare rollout'})).toHaveCount(0);
+  const settings = project.getByText('Destination settings and tools', {exact: true});
+  await expect(settings.locator('..')).not.toHaveAttribute('open', '');
+  await project.getByRole('link', {name: 'Configure build source'}).click();
+  const edit = project.locator('#destination-settings-fixture-web');
+  await expect(edit.getByLabel('Release asset filename')).toBeVisible();
+  await expect(edit.getByLabel('Destination name')).toBeInViewport();
+  await page.reload();
+  await expect(edit.getByLabel('Release asset filename')).toBeVisible();
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 

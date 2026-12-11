@@ -154,16 +154,23 @@ def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch
 def link_github_destination(manager: Publishing, group_id: str, service: str, track_name: str, branch: str, *,
                             existing: str = "", storefront_target: str = "", depot: str = "", username: str = "",
                             asset: str = "", prerelease: bool = False, extra_depots: str = "",
-                            depot_assets: str = "", hidden: bool = False) -> dict:
+                            depot_assets: str = "", hidden: bool = False, unwrap: bool = False,
+                            track_id: str = "", expected: str = "") -> dict:
     service = provider(service)
     with manager.store.transaction() as db:
         group = _require(db, "publishing_groups", group_id, "project")
         repository = group.get("github_repository")
         if not repository:
             raise RolloutError("Link a GitHub repository to this project first.")
-        tracks = manager.store.records(db, "publishing_tracks")
-        track = next((item for item in tracks if item["group"] == group_id
-                      and item["name"].casefold() == track_name.strip().casefold()), {})
+        if track_id:
+            track = _require(db, "publishing_tracks", track_id, "track")
+            if track["group"] != group_id or digest(track) != expected:
+                raise RolloutError("The release track changed. Review its current name and destinations before saving again.")
+            track_name = track["name"]
+        else:
+            tracks = manager.store.records(db, "publishing_tracks")
+            track = next((item for item in tracks if item["group"] == group_id
+                          and item["name"].casefold() == track_name.strip().casefold()), {})
         if existing:
             destination = _require(db, "projects", existing, "destination")
             if destination["provider"] != service or not destination_matches_repository(destination, repository):
@@ -180,6 +187,7 @@ def link_github_destination(manager: Publishing, group_id: str, service: str, tr
             destination = manager.save_project(manager.store.new_id(), "", service, storefront_target, depot=depot,
                                                username=username, github_repository=repository, github_asset=asset,
                                                github_private=group["github_private"], github_prerelease=prerelease,
+                                               github_unwrap=unwrap,
                                                extra_depots=extra_depots, github_depot_assets=depot_assets, hidden=hidden,
                                                title=f"{group['title']} · {label[:55]}", create_only=True, db=db)
         key = destination["id"]
@@ -209,18 +217,26 @@ def remove_track(manager: Publishing, track_id: str, expected: str) -> str:
         return track["group"]
 
 
+def rollout_source(destination: dict) -> str:
+    """Return the source a track can prepare using the destination's saved settings."""
+    archive = "github_depot_assets" if destination.get("extra_depots") else "github_asset"
+    if destination.get(archive):
+        return "github"
+    if not (destination.get("github_attest") or destination.get("extra_depots")) and (
+            destination.get("archive_root") or destination.get("build_root") or destination["repository"]):
+        return "completed"
+    return ""
+
+
 def rollout_sources(projects: list[dict], repository: str = "") -> dict[str, str]:
     if any(not destination_matches_repository(item, repository) for item in projects):
         raise RolloutError("A destination uses a different GitHub repository. Check its saved source or edit the track.")
-    modes = {item["id"]: "github" if item.get("github_asset") or item.get("github_depot_assets") else "completed"
-             for item in projects}
+    modes = {item["id"]: rollout_source(item) for item in projects}
+    if "" in modes.values():
+        raise RolloutError("Set a release archive or completed build source for every destination in this track.")
     repositories = {item.get("github_repository", "").lower() for item in projects if modes[item["id"]] == "github"}
     if len(repositories) > 1:
         raise RolloutError("Use the same GitHub repository across this track’s GitHub destinations.")
-    if any(modes[item["id"]] == "completed" and (
-            item.get("github_attest") or item.get("extra_depots") or
-            not (item.get("archive_root") or item.get("build_root") or item["repository"])) for item in projects):
-        raise RolloutError("Set a release archive or completed build source for every destination in this track.")
     return modes
 
 

@@ -30,7 +30,7 @@ from lib.publishing_auth import PublishingAuth, credential_paths
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
-from lib.publishing_rollouts import save_group
+from lib.publishing_rollouts import save_group, save_track
 from lib.publishing_steam import set_api_key_from_panel
 from lib.publishing_store import digest, file_lock
 from lib.publishing_worker import work
@@ -109,9 +109,34 @@ class PublishingPanelTests(unittest.TestCase):
         itch = post(step="create", group=group, provider="butler", game="studio/snake", channel="web",
                     track="Default", asset_choice="snake-web-{tag}.zip")
         self.assertEqual(itch.kwargs["headers"]["Location"], location)
-        steam = post(step="create", group=group, provider="steamcmd", track="Default", branch="default",
-                     target="1234", depot="1235", username="operator", asset="snake-win.zip")
-        self.assertEqual(steam.kwargs["headers"]["Location"], location)
+        with self.publisher.store.transaction() as db:
+            track, = self.publisher.store.records(db, "publishing_tracks")
+        track_location = "/publishing#publishing-track-" + track["id"]
+        steam_setup = self.handler(github_projects.project_href(group, "steamcmd", track["id"]))
+        steam_setup.do_GET()
+        status, body = steam_setup._send.call_args.args[:2]
+        self.assertEqual(status, panel.HTTPStatus.OK)
+        self.assertIn("Release track <strong>Default</strong>", body)
+        self.assertIn(f'name="track_id" value="{track["id"]}"', body)
+        self.assertIn('name="branch" type="text" value="default"', body)
+        renamed = save_track(self.publisher, group, "Live", "", "", track["destinations"],
+                             track_id=track["id"], expected=digest(track))
+        draft = dict(step="create", group=group, provider="steamcmd", track_id=track["id"], branch="default",
+                     target="1234", depot="1235", username="operator", asset="snake-win.zip", unwrap="yes")
+        stale = post(**draft, revision=digest(track))
+        self.assertIn("The release track changed", stale.args[1])
+        self.assertIn('value="snake-win.zip"', stale.args[1])
+        self.assertIn("Release track <strong>Live</strong>", stale.args[1])
+        self.assertNotIn("1234", {item["target"] for item in self.publisher.status(include_tools=False)["projects"]})
+        steam = post(**draft, revision=digest(renamed))
+        self.assertEqual(steam.kwargs["headers"]["Location"], track_location)
+        with self.publisher.store.transaction() as db:
+            current, = self.publisher.store.records(db, "publishing_tracks")
+            self.assertTrue(self.publisher.store.get(db, "projects", current["steam"])["github_unwrap"])
+        other = save_group(self.publisher, "Another game")
+        wrong_group = self.handler(github_projects.project_href(other["id"], "steamcmd", track["id"]))
+        wrong_group.do_GET()
+        self.assertEqual(wrong_group._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
         page.do_GET()
         body = page._send.call_args.args[1]
         self.assertIn("itch.io · studio/snake:web", body)
@@ -179,6 +204,19 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("owner/game:beta-linux", page)
         self.assertNotIn("Approve uploads", page)
 
+        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
+        with_steam = save_track(self.publisher, group["id"], "Testing", "steam", "beta", track["destinations"],
+                                track_id=track["id"], expected=digest(track))
+        edit = self.handler("/actions/publishing/track-save", {
+            "csrf": self.state.csrf_token, "group": group["id"], "name": "Testing", "track": track["id"],
+            "revision": digest(with_steam), "itch": track["destinations"], "steam": "", "branch": "beta",
+        })
+        edit.do_POST()
+        edit.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+        with self.publisher.store.transaction() as db:
+            current = self.publisher.store.get(db, "publishing_tracks", track["id"])
+        self.assertEqual((current["steam"], current["branch"], current["destinations"]), ("", "", track["destinations"]))
+
     def test_prepared_build_link_works_beyond_recent_history(self):
         artifact = self.publisher.prepare("game")
         with self.publisher.store.transaction() as db:
@@ -194,13 +232,12 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertIn(f'{view.WORKFLOW_STATUS_PATH}?build={artifact["id"]}', page)
 
     def test_github_track_links_to_releases_and_explains_a_missing_archive(self):
-        from lib.publishing_rollouts import save_track
-
         group = save_group(self.publisher, "Example game")
         self.publisher.save_project("github", "", "butler", "owner/game:test", github_repository="owner/game")
         save_track(self.publisher, group["id"], "Testing", "", "", ["github"])
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
         self.assertIn("Set a release archive or completed build source", page)
+        self.assertIn('href="#destination-settings-github">Configure build source', page)
         self.assertNotIn("Prepare rollout", page)
         self.publisher.save_project("github", "", "butler", "owner/game:test", github_repository="owner/game",
                                     github_asset="game-{tag}.zip")
@@ -873,7 +910,8 @@ class PublishingPanelTests(unittest.TestCase):
 
     def test_destination_forms_only_require_fields_for_the_selected_storefront(self):
         page = view.render_publishing(self.state, panel._PAGE_STYLE)
-        forms = re.findall(r'<form [^>]+action="/actions/publishing/project#projects">(.*?)</form>', page, re.DOTALL)
+        forms = [form for form in re.findall(r'<form [^>]+action="/actions/publishing/project">(.*?)</form>', page, re.DOTALL)
+                 if 'name="create" value="yes"' in form]
         self.assertEqual(len(forms), 2)
         itch, steam = forms
         self.assertIn('name="provider" value="butler"', itch)
@@ -889,6 +927,7 @@ class PublishingPanelTests(unittest.TestCase):
             "target": "owner/game:web", "record": "build.json", "github_repository": "example/game", "github_private": "yes"})
         handler.do_POST()
         self.assertEqual(handler.send_response.call_args.args[0].value, 303)
+        handler.send_header.assert_any_call("Location", "/publishing#destination-settings-web")
         with patch.object(self.state.publishing, "start_worker") as start:
             handler = self.handler("/actions/publishing/prepare", {"csrf": csrf, "project": "web", "tag": "v1.2.3", "asset": "web.zip"})
             handler.do_POST()

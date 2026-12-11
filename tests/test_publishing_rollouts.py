@@ -86,6 +86,15 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual({member["mode"] for member in rollout["members"]}, {"github"})
         self.assertEqual(self.manager.status(include_tools=False)["runs"], [])
 
+    def test_multiple_steam_depots_require_saved_mappings_for_track_preparation(self):
+        group = import_github_group(self.manager, "Team/Snake-Game", 42, False)
+        track = link_github_destination(self.manager, group["id"], "steamcmd", "Default", "default",
+                                       storefront_target="456", depot="457", username="operator",
+                                       extra_depots="458", asset="win.zip")
+        with self.assertRaisesRegex(RolloutError, "Set a release archive"):
+            self.start(track)
+        self.assertEqual(self.manager.status(include_tools=False)["preparations"], [])
+
     def test_link_failure_rolls_back_destination_and_rejects_mismatched_sources(self):
         group = import_github_group(self.manager, "Team/Snake-Game", 42, False)
         track = link_github_destination(self.manager, group["id"], "steamcmd", "Default", "default",

@@ -13,10 +13,10 @@ from common.service_tools.web_panel_templates import render_document
 from lib.publishing_github import ReleaseImportError, ReleasePending, release_choices
 from lib.publishing_project_import import DiscoveryError, github_repository, itch_game, list_itch_games
 from lib.publishing_rollouts import (
-    RolloutError, destination_matches_repository, github_group, import_github_group, link_github_destination, project_organization,
+    MAX_ITCH_CHANNELS, RolloutError, destination_matches_repository, github_group, import_github_group, link_github_destination,
 )
 from lib.publishing_steam import api_key_saved, partner_apps
-from lib.publishing_store import identifier
+from lib.publishing_store import digest, identifier
 
 
 PATH = "/publishing/github-project"
@@ -32,29 +32,34 @@ _STYLE_SETUP = """
 FIELDS = {
     "step", "group", "github_repository", "provider", "existing", "track", "branch", "game", "game_choice",
     "channel", "target", "app_choice", "depot", "username", "asset", "asset_choice", "prerelease",
-    "extra_depots", "depot_assets", "hidden",
+    "extra_depots", "depot_assets", "hidden", "unwrap", "track_id", "revision",
 }
 
 
-def project_href(group: str, provider: str = "") -> str:
+def project_href(group: str, provider: str = "", track: str = "") -> str:
     if provider:
-        return PATH + "?" + urlencode({"group": group, "provider": provider})
+        query = {"group": group, "provider": provider}
+        if track:
+            query["track"] = track
+        return PATH + "?" + urlencode(query)
+    if track:
+        return "/publishing#publishing-track-" + track
     return "/publishing#publishing-project-" + group if group else PATH
 
 
-def parse_query(raw: str) -> tuple[str, str]:
+def parse_query(raw: str) -> tuple[str, str, str]:
     if not raw:
-        return "", ""
-    if len(raw) > 160:
+        return "", "", ""
+    if len(raw) > 240:
         raise ValueError("Invalid publishing project query")
-    query = parse_qs(raw, keep_blank_values=True, max_num_fields=2, strict_parsing=True)
-    if any(len(values) != 1 for values in query.values()) or not {"group"} <= query.keys() <= {"group", "provider"}:
+    query = parse_qs(raw, keep_blank_values=True, max_num_fields=3, strict_parsing=True)
+    if any(len(values) != 1 for values in query.values()) or not {"group"} <= query.keys() <= {"group", "provider", "track"}:
         raise ValueError("Invalid publishing project query")
     group = identifier(query["group"][0])
     service = query.get("provider", [""])[0]
-    if service and service not in _STOREFRONTS:
+    if ("provider" in query and service not in _STOREFRONTS) or ("track" in query and not service):
         raise ValueError("Invalid storefront")
-    return group, service
+    return group, service, identifier(query["track"][0]) if "track" in query else ""
 
 
 def _form(state, content: str, *, group: str = "", service: str = "") -> str:
@@ -74,57 +79,88 @@ def render_import(state, page_style: str, *, group: str = "", repository: str = 
     return _document(state, page_style, title, content, project_href(group) if group else "/publishing#projects")
 
 
-def render_setup(state, page_style: str, group: str, service: str) -> str:
+def render_setup(state, page_style: str, group: str, service: str, track_id: str = "") -> str:
     if service:
-        return render_destination(state, page_style, github_group(state.publishing, group), service)
+        return render_destination(state, page_style, github_group(state.publishing, group), service, track_id=track_id)
     return render_import(state, page_style, group=group)
 
 
-def _existing_destinations(state, group: dict, service: str, tracks: list[dict]) -> list[tuple[str, str]]:
-    elsewhere = {item for track in tracks if track["group"] != group["id"] for item in track["destinations"]}
+def _existing_destinations(group: dict, service: str, tracks: list[dict], destinations: dict, *, fixed: bool) -> list[tuple[str, str]]:
+    elsewhere = {item for track in tracks if track["group"] != group["id"] or (fixed and service == "butler")
+                 for item in track["destinations"]}
     repository = group["github_repository"]
-    with state.publishing.store.transaction() as db:
-        destinations = state.publishing.store.records(db, "projects")
-    return sorted(((item["id"], _destination(item)) for item in destinations
+    return sorted(((item["id"], _destination(item)) for item in destinations.values()
                    if item["provider"] == service and item["id"] not in elsewhere
                    and destination_matches_repository(item, repository)), key=lambda pair: pair[1])
 
 
 def render_destination(state, page_style: str, group: dict, service: str, values: dict[str, str] | None = None, *,
-                       error: str = "", release: tuple[str, list[str]] | None = None, catalog: list | None = None) -> str:
+                       track_id: str = "", error: str = "", release: tuple[str, list[str]] | None = None,
+                       catalog: list | None = None) -> str:
     values = values or {}
     group_id = group["id"]
-    tracks = project_organization(state.publishing)[1]
-    names = sorted((item["name"] for item in tracks if item["group"] == group_id), key=str.casefold)
+    with state.publishing.store.transaction() as db:
+        tracks = state.publishing.store.records(db, "publishing_tracks")
+        destinations = {item["id"]: item for item in state.publishing.store.records(db, "projects")}
+    own_tracks = [item for item in tracks if item["group"] == group_id]
+    fixed = next((item for item in own_tracks if item["id"] == track_id), None)
+    if track_id and not fixed:
+        raise RolloutError("This release track is no longer available in the project.")
+    names = sorted((item["name"] for item in own_tracks), key=str.casefold)
     track_name = values.get("track", next((name for name in names if name.casefold() == "default"), names[0] if names else "Default"))
     suggestions = list(dict.fromkeys([*names, "Default", "Testing"]))
-    track = _input("track", "Release track", track_name, suggestions="publishing-track-names",
-                   hint="Choose an existing track or enter a new name.")
+    track = (_hidden("track_id", track_id) + _hidden("revision", digest(fixed)) if fixed else
+             _input("track", "Release track", track_name, suggestions="publishing-track-names",
+                    hint="Choose an existing track or enter a new name."))
     track_suggestions = '<datalist id="publishing-track-names">' + "".join(
         f'<option value="{_escape(name)}"></option>' for name in suggestions) + "</datalist>"
-    branch = (_input("branch", "Steam branch", values.get("branch", "default"),
+    default_branch = "default" if (fixed and fixed["name"].casefold() == "default") or not own_tracks else ""
+    branch = (_input("branch", "Steam branch", values.get("branch", default_branch),
                      hint="Enter default or the exact beta branch name. You’ll switch it live in Steamworks.")
               if service == "steamcmd" else "")
     title = "Add " + _STOREFRONTS[service] + " destination"
     repo = group["github_repository"]
     content = ('<section class="publishing-card"><h2>' + _escape(group["title"]) + '</h2><p><a href="https://github.com/' +
                _escape(repo) + '/releases" target="_blank" rel="noopener noreferrer">' + _escape(repo) +
-               ' releases (new tab)</a></p>' + track_suggestions)
+               ' releases (new tab)</a></p>')
+    if fixed:
+        content += '<p>Release track <strong>' + _escape(fixed["name"]) + '</strong></p>'
+        if targets := [_destination(destinations[key]) for key in fixed["destinations"] if key in destinations]:
+            content += '<p class="publishing-muted">Currently linked · ' + _escape(", ".join(targets)) + '</p>'
+        if values.get("revision", digest(fixed)) != digest(fixed) and not error:
+            content += _notice("The release track changed. Review its current name and destinations before saving again.")
+    else:
+        content += track_suggestions
     if error:
         content += _notice(error, error=True)
-    if existing := _existing_destinations(state, group, service, tracks):
-        fields = _select("existing", "Saved destination", existing, optional=True, empty_label="Select a destination",
+    if fixed and (fixed["steam"] if service == "steamcmd" else
+                  len(fixed["destinations"]) - bool(fixed["steam"]) >= MAX_ITCH_CHANNELS):
+        content += _notice("This track already has a Steam destination." if service == "steamcmd" else
+                           "This track already has the maximum number of itch.io channels.")
+        return _document(state, page_style, title, content + '</section>', project_href(group_id, track=track_id))
+    if existing := _existing_destinations(group, service, tracks, destinations, fixed=bool(fixed)):
+        fields = _select("existing", "Saved destination", [("", "Select a destination"), *existing],
                          selected=values.get("existing", "")) + track + branch
         content += _disclose("Link a saved destination", _form(state, fields + _button("Link destination", "link", primary=True),
-                                                              group=group_id, service=service), opened=bool(values.get("existing")))
+                                                              group=group_id, service=service),
+                             opened=bool(values.get("existing")) or service == "steamcmd" and not values)
     content += '<h3>Configure a new destination</h3>'
     if service == "butler":
-        destination = _input("game", "itch.io game", _safe_address(values.get("game", "")), required=not catalog,
+        game_labels = {}
+        for item in own_tracks:
+            for key in item["destinations"]:
+                saved = destinations.get(key)
+                if saved and saved["provider"] == "butler":
+                    game = saved["target"].split(":", 1)[0]
+                    game_labels[game] = game
+        if catalog:
+            game_labels.update((game["game"], game["title"] + " · " + game["game"]) for game in catalog)
+        destination = _input("game", "itch.io game", _safe_address(values.get("game", "")), required=not game_labels,
                              hint="Paste the game URL or enter owner/game.") + _input(
                                  "channel", "itch.io channel name", values.get("channel", ""), hint="For example, web or windows-testing.")
-        if catalog:
-            choices = [(game["game"], game["title"] + " · " + game["game"]) for game in catalog]
-            destination = _select("game_choice", "Projects you can edit", choices, optional=True,
+        if game_labels:
+            choices = sorted(game_labels.items(), key=lambda row: row[1].casefold())
+            destination = _select("game_choice", "Projects you can edit" if catalog else "Already linked itch.io games", choices, optional=True,
                                   empty_label="Use the game address below") + destination
         destination += _button("Find my itch.io projects", "catalog") + _itch_channel_help()
         advanced = _checkbox("hidden", "Create a new channel as hidden", checked=values.get("hidden") == "yes")
@@ -150,12 +186,13 @@ def render_destination(state, page_style: str, group: dict, service: str, values
         tag, archives = release
         archive = _notice(f"Archives in {tag}" if archives else f"{tag} has no supported build archives.") + _release_picker(
             tag, archives, values.get("asset", "")) + archive
+    advanced += _checkbox("unwrap", "Remove the outer archive folder", checked=values.get("unwrap") == "yes")
     fields = (track + destination + archive + _checkbox("prerelease", "Track GitHub prereleases", checked=prerelease) +
               _button("Find release archives", "releases") + _disclose("Advanced destination settings", advanced,
-                                                                      opened=bool(values.get("extra_depots"))) +
+                  opened=any(values.get(key) for key in ("extra_depots", "depot_assets", "hidden", "unwrap"))) +
               _button("Save and link destination", "create", primary=True))
     content += _form(state, fields, group=group_id, service=service) + '</section>'
-    return _document(state, page_style, title, content, project_href(group_id))
+    return _document(state, page_style, title, content, project_href(group_id, track=track_id))
 
 
 def _document(state, page_style: str, title: str, content: str, back: str) -> str:
@@ -193,22 +230,26 @@ def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
     for choice, field in (("game_choice", "game"), ("app_choice", "target"), ("asset_choice", "asset")):
         if selected := values.get(choice):
             values[field] = selected
-    if any(values[key] != "yes" for key in {"prerelease", "hidden"} & values.keys()):
+    if any(values[key] != "yes" for key in {"prerelease", "hidden", "unwrap"} & values.keys()):
         raise ValueError("Invalid destination option")
+    track_id = identifier(values["track_id"]) if "track_id" in values else ""
+    if (track_id and ("track" in values or not values.get("revision"))) or (not track_id and "revision" in values):
+        raise ValueError("Invalid destination track selection")
+    track_options = {"track_id": track_id, "expected": values.get("revision", "")}
     try:
         if step == "catalog":
             catalog = list_itch_games(state.publishing) if service == "butler" else partner_apps(state.publishing)
             notice = "" if catalog else "The storefront returned no projects. Enter the game address or AppID directly."
-            return render_destination(state, page_style, group, service, values, catalog=catalog, error=notice), ""
+            return render_destination(state, page_style, group, service, values, track_id=track_id, catalog=catalog, error=notice), ""
         if step == "releases":
             release = release_choices(state.publishing.home, group["github_repository"], private=group["github_private"],
                                       prerelease=values.get("prerelease") == "yes")
-            return render_destination(state, page_style, group, service, values, release=release), ""
+            return render_destination(state, page_style, group, service, values, track_id=track_id, release=release), ""
         if step == "link":
             if not values.get("existing"):
                 raise RolloutError("Select a saved destination to link.")
             link_github_destination(state.publishing, group_id, service, values.get("track", ""), values.get("branch", ""),
-                                    existing=identifier(values["existing"]))
+                                    existing=identifier(values["existing"]), **track_options)
         else:
             destination = (itch_game(values.get("game", "")) + ":" + values.get("channel", "").strip()
                            if service == "butler" else values.get("target", "").strip())
@@ -218,13 +259,16 @@ def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
                                     prerelease=values.get("prerelease") == "yes",
                                     extra_depots=values.get("extra_depots", "") if service == "steamcmd" else "",
                                     depot_assets=values.get("depot_assets", "") if service == "steamcmd" else "",
-                                    hidden=service == "butler" and values.get("hidden") == "yes")
-        return "", project_href(group_id)
+                                    hidden=service == "butler" and values.get("hidden") == "yes",
+                                    unwrap=values.get("unwrap") == "yes", **track_options)
+        return "", project_href(group_id, track=track_id)
     except ReleasePending:
         error = "GitHub has no published release on the selected track. You can enter the planned archive filename."
     except (DiscoveryError, RolloutError, ReleaseImportError) as exc:
         error = str(exc)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-        error = ("Could not list apps. Check the Steamworks publisher key in Accounts." if step == "catalog" and service == "steamcmd"
-                 else "Could not save the destination. Check the track, storefront identifiers, and archive filename.")
-    return render_destination(state, page_style, group, service, values, error=error), ""
+        error = {
+            "catalog": "Could not list storefront projects. Check the API key in Accounts or enter the game address or AppID.",
+            "releases": "Could not read GitHub release archives. Check the VM’s GitHub sign-in or enter an archive filename.",
+        }.get(step, "Could not save the destination. Check the track, storefront identifiers, and archive filename.")
+    return render_destination(state, page_style, group, service, values, track_id=track_id, error=error), ""

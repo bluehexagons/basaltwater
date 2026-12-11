@@ -2271,7 +2271,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             if not self._require_https_operator():
                 return
             try:
-                group, service = publishing_github.parse_query(parsed.query)
+                group, service, track = publishing_github.parse_query(parsed.query)
             except ValueError:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid GitHub publishing project query\n", "text/plain")
                 return
@@ -2280,7 +2280,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.NOT_FOUND, "Publishing tool is unavailable\n", "text/plain")
                 return
             try:
-                body = publishing_github.render_setup(self.state, _PAGE_STYLE, group, service)
+                body = publishing_github.render_setup(self.state, _PAGE_STYLE, group, service, track)
             except (OSError, RuntimeError, ValueError):
                 self._send(HTTPStatus.UNPROCESSABLE_ENTITY, "Open the project from Publishing and try again.\n", "text/plain")
                 return
