@@ -83,7 +83,8 @@ with TemporaryDirectory() as directory:
                     if mode.startswith("rollout-archive-"):
                         details = rollout_details(publisher, rollout["id"])
                         artifact = next(item["artifact"] for item in details["members"] if item["member"]["project"] == "qa")
-                        artifact.update(archive_storage={"id": artifact["id"]}, archive_needs_restore=True)
+                        artifact.update(source={"kind": "github", "repository": "owner/game", "tag": "v1", "asset": "game.zip"},
+                                        archive_storage={"id": artifact["id"]}, archive_needs_restore=True)
                         with publisher.store.transaction() as db:
                             publisher.store.put(db, "artifacts", artifact)
                         if mode == "rollout-archive-queued":
