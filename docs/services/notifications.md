@@ -119,13 +119,17 @@ basaltw patch sender.example agent \
 
 For a private panel CA, the link has the form
 `https://panel.example/api/v1/notifications#TOKEN.ca-sha256=FILE_HASH`.
-The first delivery, normally during setup, fetches only the public
+Setup fetches only the public
 `/basaltwater-ca.crt` from that host on HTTP port 8442. No token, webhook
 path or event goes to this port. The sender rejects redirects and checks the
 file against the 64 lowercase hexadecimal digits in the link. It verifies
 the HTTPS certificate and hostname using only that CA, even if verification
 is disabled for other targets. Only the token goes into the bearer header.
 The entire fragment stays out of the request path.
+
+With a `warning` or `error` threshold, successful setup still checks and
+caches the CA. It sends no event and does not test the bearer token or the
+HTTPS listener until an event qualifies. Dry runs and `off` skip enrollment.
 
 The sender saves only the public PEM in a hash-named JSON cache under
 `/var/cache` for root setup or `~/.cache/basaltwater` for user setup.
@@ -284,7 +288,9 @@ Delivery is best effort and does not change the underlying job result.
 Incomplete delivery is logged. Invalid saved targets are skipped without
 disabling other targets.
 
-Setup follows the same best-effort rule. If its completion or failure
+Setup follows the same best-effort rule. Remote step failures include the
+step number and exception type. Inspect the original setup output for
+details. If the completion or failure
 notification cannot be delivered, setup prints the available failure categories
 and troubleshooting steps without including receiver URLs or tokens. If HTTPS
 certificate verification fails, check the receiver's hostname and certificate

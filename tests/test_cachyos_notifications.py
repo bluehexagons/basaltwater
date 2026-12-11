@@ -267,6 +267,18 @@ class CachyOSNotificationTests(unittest.TestCase):
         notification_state.record_notification_result(config, success=False, delivered=False)
         self.assertEqual(notification_state.collect_notification_health(config)[0], "failed")
 
+    def test_warning_only_setup_reports_failed_ca_enrollment_without_posting(self):
+        link = TARGET + ".ca-sha256=" + "a" * 64
+        config = self.config("--notify", "webhook", link, "--notification-level", "warning")
+        with patch.object(notifications, "panel_context", side_effect=notifications.PanelTrustError("fixture")) as enroll:
+            self.assertEqual(remote_setup.run_cachyos_setup(config), 0)
+            enroll.assert_called_once_with("panel.example", "a" * 64)
+        self.request.assert_not_called()
+        state, reason = notification_state.collect_notification_health(config)
+        self.assertEqual(state, "failed")
+        self.assertIn("Panel CA enrollment failed", reason)
+        self.assertNotIn(TOKEN, reason)
+
     def test_invalid_and_unsafe_delivery_receipts_never_claim_success(self):
         config = self.webhook_config()
         remote_setup.run_cachyos_setup(config)

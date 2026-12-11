@@ -249,6 +249,11 @@ class NotificationSender:
             try:
                 validate_notification_config(config)
                 if not _should_deliver(notification, config.level):
+                    # Error-only senders should not need bootstrap access for
+                    # the first time during an incident.
+                    if notification.job == "setup" and config.level != "off" and config.has_panel_pin:
+                        request_url, _, digest = _webhook_request_target(config.target)
+                        _panel_context_for_target(request_url, digest)
                     suppressed_levels.add(config.level)
                     continue
                 eligible_count += 1
@@ -300,11 +305,7 @@ class NotificationSender:
     ) -> None:
         """Send webhook notification via HTTP POST."""
         request_url, bearer_token, digest = _webhook_request_target(url)
-        panel_tls = None
-        if digest:
-            host = urllib.parse.urlsplit(request_url).hostname
-            assert host is not None
-            panel_tls = panel_context(host, digest)
+        panel_tls = _panel_context_for_target(request_url, digest)
         data = json.dumps(notification.to_dict()).encode('utf-8')
         headers = {
             'Content-Type': 'application/json',
@@ -654,6 +655,14 @@ def _webhook_request_target(target: str) -> tuple[str, str | None, str | None]:
         ):
             raise ValueError("Webhook bearer token is invalid")
     return parsed._replace(fragment="").geturl(), bearer_token, digest or None
+
+
+def _panel_context_for_target(request_url: str, digest: str | None) -> ssl.SSLContext | None:
+    if not digest:
+        return None
+    host = urllib.parse.urlsplit(request_url).hostname
+    assert host is not None
+    return panel_context(host, digest)
 
 
 def validate_notification_args(notify_args: Optional[list[list[str]]]) -> None:

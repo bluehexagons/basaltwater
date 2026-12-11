@@ -774,6 +774,19 @@ class TestPanelTrust(unittest.TestCase):
                 self.assertEqual(list(self.cache.iterdir()), [])
                 self.post.assert_not_called()
 
+    def test_quiet_setup_enrolls_without_posting_and_off_stays_offline(self):
+        with patch.object(ssl.SSLContext, "load_verify_locations"):
+            for level in ("off", "warning", "error"):
+                self.assertTrue(send_setup_notification(
+                    self.specs, "server_lite", "vm.example", True, notification_level=level,
+                ))
+                if level == "off":
+                    self.connection.assert_not_called()
+                else:
+                    self.connection.assert_called_once()
+                    self.assertTrue((self.cache / "ca.json").is_file())
+        self.post.assert_not_called()
+
     def test_invalid_or_insecure_pins_fail_validation_offline(self):
         for target in (self.target[:-1], self.target + "z", self.target.replace("https:", "http:"),
                        self.target.replace(self.token, ""), self.target.replace("panel.example", "bad%host")):

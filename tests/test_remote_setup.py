@@ -595,7 +595,7 @@ class TestRemoteSetupArgsFile(unittest.TestCase):
                  patch.object(remote_setup, "send_setup_notification", return_value=True) as notify, \
                  patch.object(remote_setup, "save_machine_state") as save_machine, \
                  patch.object(remote_setup, "_remove_secret_payloads"), \
-                 patch("sync.sync_steps.install_rsync", side_effect=RuntimeError("apt failed")):
+                 patch("sync.sync_steps.install_rsync", side_effect=RuntimeError("apt failed: private fixture")):
                 parser.return_value.parse_args.return_value = args
                 with self.assertRaisesRegex(RuntimeError, "apt failed"):
                     remote_setup.main()
@@ -605,6 +605,8 @@ class TestRemoteSetupArgsFile(unittest.TestCase):
             self.assertEqual(record.context["step"], "Configuring storage operations service")
             save_machine.assert_not_called()
             self.assertTrue(notify.call_args.kwargs["success"] is False)
+            self.assertNotIn("private fixture", str(notify.call_args))
+            self.assertRegex(notify.call_args.kwargs["errors"][0], r"Step 1 of \d+ failed \(RuntimeError\)")
 
     def test_resolve_cli_args_loads_and_removes_args_file(self):
         with tempfile.TemporaryDirectory() as tmpdir:

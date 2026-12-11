@@ -61,7 +61,7 @@ def record_notification_result(
     count, digest = _configuration(config)
     level = normalize_notification_level(config.notification_level)
     suppressed = level == "off" or (success and level in {"warning", "error"})
-    delivery = "suppressed" if suppressed else "delivered" if delivered else "failed"
+    delivery = "failed" if not delivered else "suppressed" if suppressed else "delivered"
     failure_categories = (
         sorted(WebhookFailure(reason) for reason in (failures or {WebhookFailure.UNKNOWN}))
         if delivery == "failed" else []

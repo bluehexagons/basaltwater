@@ -715,7 +715,6 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
         # Check before common package upgrades can disturb a graphical session.
         assert_desktop_idle(config)
     
-    setup_errors: list[str] = []
     report = get_setup_report()
     
     total_steps = len(steps)
@@ -735,15 +734,14 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
             with _show_setup_step(name, (i, total_steps)), machine_type_context(config.machine_type):
                 func(config)
         except Exception as e:
-            error_msg = f"Step '{name}' failed: {e}"
-            setup_errors.append(error_msg)
             if config.notify_specs:
+                # Step labels and exception messages can include operator input.
                 _send_setup_notification(
                     notify_specs=config.notify_specs,
                     system_type=config.system_type,
                     host=config.host,
                     success=False,
-                    errors=setup_errors,
+                    errors=[f"Step {i} of {total_steps} failed ({type(e).__name__}). Inspect local setup output."],
                     friendly_name=config.friendly_name,
                     notification_level=config.notification_level,
                     strict_https=config.notification_strict_https,
