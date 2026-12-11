@@ -204,7 +204,8 @@ class PublishingPanelTests(unittest.TestCase):
             review.do_POST()
             html = review._send.call_args.args[1]
             confirmation = re.search(r'name="plan_review" value="([^"]+)"', html)[1]
-            self.assertIn("Demo Testing", html)
+            self.assertIn("Review publishing setup", html)
+            self.assertIn("studio/example-testing:demo-web", html)
             self.assertIn("Save and open releases", html)
             saved = self.handler(github_projects.ACTION, {**setup, "step": "quick-save", "plan_review": confirmation})
             saved.do_POST()
@@ -228,6 +229,8 @@ class PublishingPanelTests(unittest.TestCase):
         html = workspace._send.call_args.args[1]
         self.assertIn("Full game + demo", html)
         self.assertIn("Preparing archive", html)
+        self.assertIn(panel.publishing_workflow.href(group["id"], tag=catalog[0][0]).replace("&", "&amp;"), html)
+        self.assertIn("Back to GitHub releases", html)
         self.assertNotIn("Send to testing", html)
         self.assertEqual(self.publisher.status(include_tools=False)["runs"], [])
 
@@ -727,6 +730,12 @@ class PublishingPanelTests(unittest.TestCase):
             applied = post("plan-apply", plan_review=new_review)
             self.assertEqual(applied.args[0], panel.HTTPStatus.SEE_OTHER)
             self.assertEqual(applied.kwargs["headers"]["Location"], github_projects.project_href(group["id"]))
+            from_setup = post("quick-open").args[1]
+            self.assertIn("Save publishing plan", from_setup)
+            self.assertIn('name="quick_setup" value="yes"', from_setup)
+            setup_review = re.search(r'name="plan_review" value="([a-f0-9]+)"', from_setup).group(1)
+            applied = post("plan-apply", plan_review=setup_review, quick_setup="yes")
+            self.assertEqual(applied.kwargs["headers"]["Location"], panel.publishing_workflow.href(group["id"]))
         demo = next(item for item in self.publisher.status()["projects"] if item["target"] == "owner/game:demo-linux")
         self.assertEqual(demo["github_asset"], "changed.zip")
         self.assertEqual(self.publisher.status()["preparations"], [])

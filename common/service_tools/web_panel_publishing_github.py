@@ -7,18 +7,21 @@ from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing import (
-    _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _github_repository_field, _hidden, _input, _itch_channel_help,
+    _checkbox, _destination, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input, _itch_channel_help,
     _panel, _publishing_screen, _screen_intro, _select,
 )
 from common.service_tools.web_panel_publishing_import import _button, _notice, _release_picker, _safe_address
+from common.service_tools.web_panel_publishing_layout import STYLE as FLOW_STYLE, destination_row, rows
 from common.service_tools.web_panel_publishing_navigation import record_href
 from common.service_tools import web_panel_publishing_quick_setup as quick_setup
+from common.service_tools.web_panel_publishing_workflow import href as release_href
 from lib.agent_git_settings import GitSettingsError
 from lib.agent_github import GitHubRepositoryLookupError
 from lib.publishing_github import PUBLISHING_PLAN_PATH, GitHubSignInRequired, ReleaseImportError, ReleasePending, release_choices
 from lib.publishing_plan import read_plan, review_plan
 from lib.publishing_project_import import DiscoveryError, github_repository, itch_game, list_itch_games
 from lib.publishing_release_storage import archive_default, release_mount
+from lib.publishing_release_workflow import workspace_route_available
 from lib.publishing_rollouts import (
     EDITIONS, MAX_ITCH_CHANNELS, RolloutError, destination_matches_repository, github_group, import_github_group,
     link_github_destination, link_github_itch_channels,
@@ -32,7 +35,6 @@ PLAN_PATH = "/publishing/github-plan"
 ACTION = "/actions/publishing/github-project"
 _STOREFRONTS = {"butler": "itch.io", "steamcmd": "Steam"}
 _STYLE_SETUP = """
-.publishing-setup .publishing-card { max-width:54rem; margin-inline:auto; overflow-wrap:anywhere; }
 .publishing-setup .publishing-fields { padding:12px; }
 .publishing-setup .publishing-fields > p { grid-column:1/-1; margin:0; }
 .publishing-setup .publishing-fields > .publishing-checkbox { grid-column:1/-1; }
@@ -44,15 +46,24 @@ _STYLE_SETUP = """
 .publishing-setup .publishing-form > .publishing-github-repository { flex:1 1 100%; }
 .publishing-setup [data-publishing-setup-picker] { min-width:0; }
 .publishing-setup [data-publishing-setup-picker] select { display:block; width:100%; margin-top:6px; }
-.publishing-setup .publishing-form > .publishing-card { flex-basis:100%; width:100%; }
-.publishing-setup .release-setup-row { display:flex; align-items:end; flex-wrap:wrap; gap:8px 12px;
-  border-top:1px solid var(--line); padding:8px 0; }
-.publishing-setup .release-setup-row label { flex:1 1 15rem; min-width:0; }
+.publishing-setup .publishing-setup-fields { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr));
+  gap:8px 12px; margin:10px 0 0; }
+.publishing-setup-fields > :is(details,.publishing-flow-actions), .publishing-setup-fields > .publishing-wide { grid-column:1/-1; }
+.publishing-setup-fields > label:only-child { grid-column:1/-1; }
+.publishing-setup-fields > .publishing-flow-actions { margin-top:0; }
+.publishing-setup .release-setup-row { padding-block:10px; border-top:1px solid var(--line); }
+.publishing-setup .release-setup-row select { display:block; margin-top:6px; width:100%; }
+.publishing-setup-edition { border:0; padding:0; margin:14px 0 0; min-width:0; }
+.publishing-setup-edition legend { padding:0; font-weight:700; }
+.publishing-setup .publishing-setup-review { display:grid; gap:10px 20px;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); margin-top:12px; }
+.publishing-setup-review h3 { font-size:1rem; }
+@media (max-width:580px) { .publishing-setup .publishing-setup-fields { grid-template-columns:minmax(0,1fr); } }
 """
 FIELDS = {
     "step", "group", "github_repository", "provider", "existing", "track", "branch", "game", "game_choice",
     "channel", "target", "app_choice", "depot", "username", "asset", "asset_choice", "prerelease",
-    "extra_depots", "depot_assets", "hidden", "unwrap", "github_storage", "track_id", "revision", "edition", "plan_review", "tag",
+    "extra_depots", "depot_assets", "hidden", "unwrap", "github_storage", "track_id", "revision", "edition", "plan_review", "quick_setup", "tag",
 } | quick_setup.FIELDS
 
 
@@ -86,9 +97,9 @@ def parse_query(raw: str) -> tuple[str, str, str]:
     return group, service, identifier(query["track"][0]) if "track" in query else ""
 
 
-def _form(state, content: str, *, group: str = "", service: str = "") -> str:
+def _form(state, content: str, *, group: str = "", service: str = "", layout: str = "publishing-form") -> str:
     context = (_hidden("group", group) if group else "") + (_hidden("provider", service) if service else "")
-    return f'<form class="publishing-form" method="post" action="{ACTION}">' + _hidden("csrf", state.csrf_token) + context + content + "</form>"
+    return f'<form class="{layout}" method="post" action="{ACTION}">' + _hidden("csrf", state.csrf_token) + context + content + "</form>"
 
 
 def _picker(field: str, choices: str) -> str:
@@ -114,7 +125,8 @@ def render_setup(state, page_style: str, group: str, service: str, track_id: str
 
 
 def render_plan(state, page_style: str, group: dict, *, tracks: list[dict] | None = None, review: str = "",
-                username: str = "", error: str = "", sign_in: bool = False) -> str:
+                username: str = "", error: str = "", sign_in: bool = False, setup: bool = False) -> str:
+    setup_field = _hidden("quick_setup", "yes") if setup else ""
     content = _panel(group["title"], '<p>Read <code>' + PUBLISHING_PLAN_PATH + '</code> from <strong>' +
                      _escape(group["github_repository"]) + '</strong> on its default branch. '
                      'Review the channels, apps, and archive mappings before saving them.</p>'
@@ -127,38 +139,43 @@ def render_plan(state, page_style: str, group: dict, *, tracks: list[dict] | Non
             content += '<p>' + GITHUB_SIGN_IN_LINK + ', then load the plan again.</p>'
     if tracks:
         for track in tracks:
-            rows = ""
+            entries = ""
             for channel in track["itch"]:
-                flags = (" · Unwrap archive" if channel["unwrap"] else " · Keep archive folders") if "unwrap" in channel else ""
+                flags = []
+                if "unwrap" in channel:
+                    flags.append("Unwrap archive" if channel["unwrap"] else "Keep archive folders")
                 if "hidden" in channel:
-                    flags += " · Hide new channel" if channel["hidden"] else " · Standard visibility for new channel"
-                rows += _fact(channel["target"], '<code>' + _escape(channel["archive"]) + '</code>' + flags)
+                    flags.append("Hide new channel" if channel["hidden"] else "Standard visibility for new channel")
+                entries += destination_row(channel["target"], channel["archive"], note=" · ".join(flags))
             if steam := track["steam"]:
-                flags = (" · Unwrap archives" if steam["unwrap"] else " · Keep archive folders") if "unwrap" in steam else ""
-                rows += _fact("Steam App " + steam["app"], _escape(steam["branch"]) + flags)
+                flags = ("Unwrap archives" if steam["unwrap"] else "Keep archive folders") if "unwrap" in steam else ""
                 for depot, archive in steam["depots"].items():
-                    rows += _fact("Depot " + depot, '<code>' + _escape(archive) + '</code>')
-            content += _panel(track["name"] + " · " + EDITIONS[track["edition"]], '<dl class="publishing-facts">' + rows + '</dl>')
+                    entries += destination_row(f'Steam App {steam["app"]} · {steam["branch"]} · Depot {depot}', archive, note=flags)
+            content += _panel(track["name"] + " · " + EDITIONS[track["edition"]], rows(entries))
     if review:
         account = ('<p>Steam build account for new apps <strong>' + _escape(username) + '</strong></p>') if username else ''
         content += _panel("Apply this configuration", '<p>Save the reviewed mappings and add any new tracks or destinations. '
                           'Uploads still require a separate approval.</p>' + account + _form(state, _hidden("plan_review", review) +
-                          _hidden("username", username) + _button("Apply publishing plan", "plan-apply", primary=True),
+                          _hidden("username", username) + setup_field +
+                          _button("Save publishing plan" if setup else "Apply publishing plan", "plan-apply", primary=True),
                           group=group["id"]))
     else:
         username_field = _input("username", "Steam build account name", username, required=False,
                                 hint="For new Steam apps. Leave blank to use the VM’s saved Steam sign-in.") if tracks and any(
                                     track["steam"] for track in tracks) else ""
-        content += _form(state, username_field + _button("Review publishing plan" if tracks else "Load publishing plan",
+        content += _form(state, setup_field + username_field +
+                         _button("Review publishing plan" if tracks else "Load publishing plan",
                            "plan-review", primary=True), group=group["id"])
-    return _document(state, page_style, "Repository publishing plan", content, project_href(group["id"]))
+    return _document(state, page_style, "Repository publishing plan", content, project_href(group["id"]), project=group if setup else None)
 
 
 def _plan_action(state, page_style: str, group: dict, values: dict[str, str]) -> tuple[str, str]:
     apply = values["step"] == "plan-apply"
     supplied = values.get("plan_review", "")
     username = values.get("username", "")
-    if (values.keys() - {"step", "group", "username", "plan_review"} or apply != bool(supplied)
+    setup = values.get("quick_setup") == "yes"
+    if (values.keys() - {"step", "group", "username", "plan_review", "quick_setup"} or apply != bool(supplied)
+            or "quick_setup" in values and not setup
             or len(supplied) > 64 or len(username) > 80):
         raise ValueError("Invalid publishing plan request")
     tracks = None
@@ -166,12 +183,17 @@ def _plan_action(state, page_style: str, group: dict, values: dict[str, str]) ->
         group, tracks = read_plan(state.publishing, group["id"])
         review = review_plan(state.publishing, group, tracks, state.features().tools, steam_username=username, expected=supplied)
     except GitHubSignInRequired as exc:
-        return render_plan(state, page_style, group, error=str(exc), sign_in=True), ""
+        return render_plan(state, page_style, group, error=str(exc), sign_in=True, setup=setup), ""
     except (RolloutError, ReleaseImportError) as exc:
-        return render_plan(state, page_style, group, tracks=tracks, username=username, error=str(exc)), ""
+        return render_plan(state, page_style, group, tracks=tracks, username=username, error=str(exc), setup=setup), ""
     if apply:
+        if setup:
+            with state.publishing.store.transaction() as db:
+                saved = [item for item in state.publishing.store.records(db, "publishing_tracks") if item["group"] == group["id"]]
+            if workspace_route_available(saved):
+                return "", release_href(group["id"])
         return "", project_href(group["id"])
-    return render_plan(state, page_style, group, tracks=tracks, review=review, username=username), ""
+    return render_plan(state, page_style, group, tracks=tracks, review=review, username=username, setup=setup), ""
 
 
 def _existing_destinations(group: dict, service: str, tracks: list[dict], destinations: dict, *, fixed: bool) -> list[tuple[str, str]]:
@@ -313,10 +335,11 @@ def render_destination(state, page_style: str, group: dict, service: str, values
     return _document(state, page_style, title, content, project_href(group_id, track=track_id))
 
 
-def _document(state, page_style: str, title: str, content: str, back: str) -> str:
-    intro = _screen_intro('<a href="' + _escape(back) + '">Back to publishing</a>', "", [])
-    return _publishing_screen(state, page_style + _STYLE_SETUP, title, "project",
-                              intro + '<div class="publishing-setup">' + content + '</div>',
+def _document(state, page_style: str, title: str, content: str, back: str, *, project: dict | None = None) -> str:
+    intro = _screen_intro('<a href="' + _escape(back) + '">' + (_escape(project["title"]) if project else 'Back to publishing') + '</a>',
+                          _escape(project["github_repository"]) if project else "", [])
+    return _publishing_screen(state, page_style + FLOW_STYLE + _STYLE_SETUP, title, "project",
+                              intro + '<div class="publishing-flow publishing-setup">' + content + '</div>',
                               steam="steamcmd" in state.features().tools)
 
 
@@ -331,7 +354,7 @@ def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
             raise ValueError("Invalid publishing setup")
         return quick_setup.action(
             state, github_group(state.publishing, group_id), values, _form,
-            lambda title, content, back: _document(state, page_style, title, content, back),
+            lambda title, content, back, **context: _document(state, page_style, title, content, back, **context),
             lambda group, **options: render_plan(state, page_style, group, **options),
         )
     if step in {"plan-review", "plan-apply"}:

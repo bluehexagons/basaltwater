@@ -6,8 +6,9 @@ import json
 import re
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
-from common.service_tools.web_panel_publishing import _escape, _hidden, _input, _panel, _select
+from common.service_tools.web_panel_publishing import _disclose, _escape, _hidden, _input, _panel, _select
 from common.service_tools.web_panel_publishing_import import _button, _notice
+from common.service_tools.web_panel_publishing_layout import destination_row, rows
 from common.service_tools.web_panel_publishing_navigation import record_href
 from common.service_tools.web_panel_publishing_workflow import href
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError, RepositoryFileMissing, suggest_asset_pattern
@@ -85,22 +86,26 @@ def _storefront_fields(values: dict, tools: frozenset[str], *, games=(), apps=()
         def game(key, label, hint=""):
             return _input(key, label, values.get(key, ""), required=False, hint=hint, suggestions="quick-itch-games" if games else "")
 
-        itch = game("itch_live", "Public itch.io project", "Game URL or owner/game") + game("itch_test", "Restricted testing project")
-        open_demo = " open" if values.get("itch_demo") or values.get("itch_demo_test") else ""
-        itch += (f'<details{open_demo}><summary>Use separate pages for the demo</summary>' + game("itch_demo", "Public demo project") +
-                 game("itch_demo_test", "Restricted demo testing project") + '</details>')
+        itch = game("itch_live", "Public project", "Game URL or owner/game") + game("itch_test", "Restricted testing project", "Optional")
+        itch += _disclose("Use separate pages for the demo", '<div class="publishing-form publishing-setup-fields">' +
+                          game("itch_demo", "Public demo project") + game("itch_demo_test", "Restricted demo testing project") + '</div>',
+                          opened=bool(values.get("itch_demo") or values.get("itch_demo_test")))
         itch += _catalog("quick-itch-games", [(item["game"], item["title"]) for item in games])
-        itch += _button("Find my itch.io projects", "quick-itch-catalog")
-        html += _panel("itch.io", '<div class="publishing-form">' + itch + "</div>")
+        itch += '<div class="publishing-flow-actions">' + _button("Find my itch.io projects", "quick-itch-catalog")
+        if games:
+            itch += '<span role="status" class="publishing-muted">Type in a project field to see your itch.io projects.</span>'
+        itch += '</div>'
+        html += _panel("itch.io", '<div class="publishing-form publishing-setup-fields">' + itch + "</div>")
     if "steamcmd" in tools:
         fields = ""
         for edition, label in EDITIONS.items():
             fields += _input("steam_" + edition, label + " AppID", values.get("steam_" + edition, ""), required=False,
                              suggestions="quick-steam-apps" if apps else "")
             fields += _input("beta_" + edition, label + " beta branch", values.get("beta_" + edition, ""), required=False)
+        hint = '<span role="status" class="publishing-muted">Type in an AppID field to see your Steam apps.</span>' if apps else ''
         html += _panel("Steam", '<p>Use the signed-in Steam build account. <a href="/publishing?view=accounts#account-steamcmd">Open publishing accounts</a></p>'
-                       '<div class="publishing-form">' + fields + _catalog("quick-steam-apps", apps) +
-                       _button("Find my Steam apps", "quick-steam-catalog") + "</div>")
+                       '<div class="publishing-form publishing-setup-fields">' + fields + _catalog("quick-steam-apps", apps) +
+                       '<div class="publishing-flow-actions">' + _button("Find my Steam apps", "quick-steam-catalog") + hint + "</div></div>")
     return html
 
 
@@ -128,29 +133,30 @@ def render_manual(state, group: dict, values: dict, form, *, error: str = "", ga
                 continue
             suggested = [name for name in displayed if archive_role(name) == role]
             selected = values.get("role_" + role, suggested[0] if len(suggested) == 1 else "")
-            row = '<div class="release-setup-row">' + _select("role_" + role, label + " · " + platform, options,
+            row = '<div class="publishing-form publishing-setup-fields release-setup-row">' + _select("role_" + role, platform, options,
                                                             optional=True, empty_label="Skip this build", selected=selected)
-            if len(suggested) > 1:
-                row += '<small>More than one match</small>'
             if "steamcmd" in tools and not role.endswith("web"):
-                row += _input("depot_" + role, label + " · " + platform + " Steam depot", values.get("depot_" + role, ""), required=False)
+                row += _input("depot_" + role, platform + " Steam depot", values.get("depot_" + role, ""), required=False)
+            if len(suggested) > 1:
+                row += '<small class="publishing-wide">More than one match. Choose the archive to publish.</small>'
             row += '</div>'
             if suggested or selected or values.get("depot_" + role):
                 visible += row
             else:
                 optional += row
-        if optional:
-            visible += '<details><summary>Add another ' + ("demo" if edition == "demo" else "full-game") + ' build</summary>' + optional + '</details>'
-        fields += _panel(label + " archive roles", visible)
-    content = (_storefront_fields(values, tools, games=games, apps=apps) +
-               '<p>Archive suggestions from <strong>' + _escape(tag) + '</strong>.</p>' + fields)
-    return message + form(state, _hidden("tag", tag) + content + _button("Review publishing setup", "quick-review", primary=True),
-                          group=group["id"])
+        visible += _disclose("Add another build" if visible else "Choose builds", optional)
+        fields += '<fieldset class="publishing-setup-edition"><legend>' + label + '</legend>' + visible + '</fieldset>'
+    releases_url = 'https://github.com/' + _escape(group["github_repository"]) + '/releases'
+    content = (_storefront_fields(values, tools, games=games, apps=apps) + _panel("Build archives",
+               '<p class="publishing-muted">Suggestions from <a href="' + releases_url + '">' + _escape(tag) + '</a></p>' + fields))
+    submit = '<button type="submit" name="step" value="quick-review" hidden></button>'
+    form_body = submit + _hidden("tag", tag) + content + '<div>' + _button("Review publishing setup", "quick-review", primary=True) + '</div>'
+    return message + form(state, form_body, group=group["id"], layout="publishing-flow")
 
 
 def action(state, group: dict, values: dict, form, document, render_plan) -> tuple[str, str]:
-    def page(content):
-        return document("Set up publishing", content, record_href("publishing-project-" + group["id"])), ""
+    def page(content, *, title="Set up publishing"):
+        return document(title, content, record_href("publishing-project-" + group["id"]), project=group), ""
 
     step = values["step"]
     tools = state.features().tools
@@ -166,8 +172,8 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
         try:
             review = review_plan(state.publishing, group, tracks, tools)
         except RolloutError as exc:
-            return render_plan(group, tracks=tracks, error=str(exc)), ""
-        return render_plan(group, tracks=tracks, review=review), ""
+            return render_plan(group, tracks=tracks, error=str(exc), setup=True), ""
+        return render_plan(group, tracks=tracks, review=review, setup=True), ""
 
     if step == "quick-edit":
         return page(render_manual(state, group, values, form))
@@ -202,16 +208,18 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
         return page(render_manual(state, group, values, form, error=str(exc)))
     if step == "quick-save":
         return "", href(group["id"])
-    rows = ""
+    audiences = {"Testing": "", "Live": ""}
     for track in tracks:
         destinations = [(item["target"], item["archive"]) for item in track["itch"]]
         if steam := track["steam"]:
             destinations.extend((f'Steam App {steam["app"]} · {steam["branch"]} · Depot {depot}', archive)
                                 for depot, archive in steam["depots"].items())
-        entries = "".join(f'<li>{_escape(destination)} · <code>{_escape(archive)}</code></li>' for destination, archive in destinations)
-        rows += '<li><strong>' + _escape(track["name"].replace("Default", "Live")) + '</strong><ul>' + entries + '</ul></li>'
+        audience = "Testing" if track["name"].endswith("Testing") else "Live"
+        audiences[audience] += "".join(destination_row(destination, archive, note=EDITIONS[track["edition"]])
+                                       for destination, archive in destinations)
     saved = "".join(_hidden(key, value) for key, value in values.items() if key in FIELDS)
-    return page(_panel("Review storefront setup", '<ul>' + rows + '</ul>' + form(
-        state, saved + _hidden("tag", tag) + _hidden("plan_review", archive_review + "." + reviewed) +
-        _button("Save and open releases", "quick-save", primary=True) + _button("Edit selections", "quick-edit"),
-        group=group["id"])))
+    summary = '<div class="publishing-setup-review">' + ''.join(
+        '<div><h3>' + audience + '</h3>' + rows(items) + '</div>' for audience, items in audiences.items() if items) + '</div>'
+    return page(_panel("Storefronts and archives", summary) + form(state, saved + _hidden("tag", tag) + _hidden("plan_review", archive_review + "." + reviewed) +
+                _button("Save and open releases", "quick-save", primary=True) + _button("Edit selections", "quick-edit"),
+                group=group["id"], layout="publishing-flow-actions"), title="Review publishing setup")
