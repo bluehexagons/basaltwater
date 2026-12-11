@@ -358,7 +358,7 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
         existing = publishing._matching_prepared(db, artifact)
         if existing and existing.get("github_provenance") and not project.get("github_attest"):
             return existing
-    provenance = release_provenance(metadata, project, token)
+    provenance = release_provenance(publishing.home, metadata, project, token)
     if existing and project.get("github_attest") and (previous := existing.get("github_provenance")):
         if previous["commit"] != provenance["commit"]:
             raise ReleaseImportError("The tag moved after this archive was verified. Choose an archive attested for the new commit.")
@@ -383,8 +383,8 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
     staging.mkdir(mode=0o700)
     try:
         archive = staging / "release.archive"
-        token = _download_archive(publishing, project, metadata, archive, token)
-        _verify_provenance(publishing, project, artifact, metadata, archive, token)
+        _download_archive(publishing, project, metadata, archive, token)
+        _verify_provenance(publishing, project, artifact, metadata, archive)
         private_directory(destination.parent)
         destination.mkdir(mode=0o700)
         try:
@@ -407,12 +407,12 @@ def _download_archive(publishing: Publishing, project: dict, metadata: dict, arc
     return current
 
 
-def _verify_provenance(publishing: Publishing, project: dict, artifact: dict, metadata: dict, archive: Path, token: str,
+def _verify_provenance(publishing: Publishing, project: dict, artifact: dict, metadata: dict, archive: Path,
                        *, depot: str = "") -> None:
     if project.get("github_attest"):
         provenance = artifact["github_provenance"]
         workflow = project.get("github_workflow", "")
-        runs = verify_archive(publishing.home, archive, metadata, provenance["commit"], workflow, token)
+        runs = verify_archive(publishing.home, archive, metadata, provenance["commit"], workflow)
         provenance.setdefault("verified", {})[depot or "archive"] = runs
         provenance["required_workflow"] = workflow
 
@@ -446,7 +446,7 @@ def _prepare_depots(publishing: Publishing, project: dict, request: dict, artifa
                 # The archive path on a mounted share uses /proc/self/fd. A
                 # subprocess needs its parent's descriptor path to read it.
                 verify_path = Path(f"/proc/{os.getpid()}/fd/{fd}") / archive.name if mount else archive
-                _verify_provenance(publishing, project, artifact, metadata, verify_path, token, depot=depot)
+                _verify_provenance(publishing, project, artifact, metadata, verify_path, depot=depot)
                 extracted = private_directory(payload / depot)
                 count, size = extract_release_archive(archive, extracted, metadata["asset"],
                                                       max_files=files_left, max_bytes=bytes_left)
@@ -487,9 +487,9 @@ def _retain_github(publishing: Publishing, project: dict, request: dict, artifac
         with publishing.store.transaction() as db:
             publishing.store.put(db, "preparations", {**request, "source": selector})
         temporary = root / retained_name(storage["id"], partial=True)
-        token = _download_archive(publishing, project, metadata, temporary, token)
+        _download_archive(publishing, project, metadata, temporary, token)
         _verify_provenance(publishing, project, artifact, metadata,
-                           Path(f"/proc/{os.getpid()}/fd/{fd}") / temporary.name, token)
+                           Path(f"/proc/{os.getpid()}/fd/{fd}") / temporary.name)
         temporary.rename(root / retained_name(storage["id"]))
         os.fsync(fd)
     with unpack_retained_release(storage, metadata, publishing.store.root / "archive-work/github") as payload:

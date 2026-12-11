@@ -18,7 +18,7 @@ import zipfile
 
 from lib.publishing import Publishing
 from lib.publishing_auth import PublishingAuth, credential_paths
-from lib.publishing_github import ReleaseImportError, extract_release_archive, release_archive_choices, suggest_asset_pattern
+from lib.publishing_github import GitHubRetry, GitHubSignInRequired, ReleaseImportError, extract_release_archive, release_archive_choices, suggest_asset_pattern
 from lib.publishing_itch import queue_preview
 from lib.publishing_preparation import queue_archive_restore, queue_preparation, retry_preparation, work_preparations
 from lib.publishing_provenance import release_provenance, verify_archive
@@ -308,25 +308,50 @@ class GitHubCITests(unittest.TestCase):
         run = {"id": 42, "head_branch": "v1", "head_sha": commit, "conclusion": "success"}
         with patch("lib.publishing_provenance._metadata",
                    side_effect=[{"sha": commit}, {"total_count": 1, "workflow_runs": [run]}]) as metadata:
-            self.assertEqual(release_provenance(source, project, "token"), {"commit": commit, "matched_run": 42})
+            self.assertEqual(release_provenance(self.home, source, project, "token"), {"commit": commit, "matched_run": 42})
         self.assertIn("head_sha=" + commit, metadata.call_args.args[0])
         with patch("lib.publishing_provenance._metadata",
                    side_effect=[{"sha": commit}, {"total_count": 2, "workflow_runs": [run, run]}]):
-            self.assertEqual(release_provenance(source, project, ""), {"commit": commit})
+            self.assertEqual(release_provenance(self.home, source, project, ""), {"commit": commit})
         result = [{"verificationResult": {"signature": {"certificate": {
             "sourceRepositoryURI": "https://github.com/example/game", "sourceRepositoryDigest": commit,
             "runInvocationURI": "https://github.com/example/game/actions/runs/42/attempts/2"}},
             "statement": {"subject": [{"digest": {"sha256": checksum}}],
                           "predicate": {"runDetails": {"metadata": {"invocationId": "https://elsewhere.example.test"}}}}}}]
-        with patch("lib.publishing_provenance.shutil.which", return_value="/fixture/gh"), \
+        with patch.dict(os.environ, {"GH_TOKEN": "ambient-token", "GH_CONFIG_DIR": "/other"}), \
+                patch("lib.publishing_provenance.shutil.which", return_value="/fixture/gh"), \
                 patch("lib.publishing_provenance.run_captured", return_value=subprocess.CompletedProcess([], 0, json.dumps(result))) as gh:
-            self.assertEqual(verify_archive(self.home, self.home / "archive.zip", source, commit, "release.yml", "token"),
+            self.assertEqual(verify_archive(self.home, self.home / "archive.zip", source, commit, "release.yml"),
                              ["42/attempts/2"])
             self.assertIn("example/game/.github/workflows/release.yml", gh.call_args.args[0])
             self.assertIn(commit, gh.call_args.args[0])
-            self.assertNotIn("token", gh.call_args.args[0])
+            self.assertNotIn("GH_TOKEN", gh.call_args.kwargs["env"])
+            self.assertNotIn("GH_CONFIG_DIR", gh.call_args.kwargs["env"])
             with self.assertRaisesRegex(ReleaseImportError, "could not be verified"):
-                verify_archive(self.home, self.home / "archive.zip", {**source, "sha256": "c" * 64}, commit, "release.yml", "token")
+                verify_archive(self.home, self.home / "archive.zip", {**source, "sha256": "c" * 64}, commit, "release.yml")
+
+    def test_required_provenance_retries_tag_lookup_with_current_login(self):
+        source = {"repository": "example/game", "tag": "v1"}
+        project = {"github_attest": True, "github_private": True}
+        with patch("lib.publishing_provenance._metadata", side_effect=[GitHubSignInRequired(), {"sha": "a" * 40}]) as metadata, \
+                patch("lib.publishing_github._github_token", return_value="fresh-token"):
+            self.assertEqual(release_provenance(self.home, source, project, "old-token"), {"commit": "a" * 40})
+        self.assertEqual([call.args[1] for call in metadata.call_args_list], ["old-token", "fresh-token"])
+
+    def test_attestation_reports_login_and_retryable_errors_without_leaking_output(self):
+        source = {"repository": "example/game", "sha256": "b" * 64}
+        for diagnostic, error, message in (
+            ("HTTP 401: Bad credentials", GitHubSignInRequired, "could not authenticate"),
+            ("dial tcp: lookup api.github.com", GitHubRetry, "could not reach"),
+            ('unknown command "attestation" for "gh"', ReleaseImportError, "Update GitHub CLI"),
+            ("No attestations found", ReleaseImportError, "could not be verified"),
+        ):
+            with self.subTest(diagnostic=diagnostic), patch("lib.publishing_provenance.shutil.which", return_value="/fixture/gh"), \
+                    patch("lib.publishing_provenance.run_captured", return_value=subprocess.CompletedProcess(
+                        [], 1, "private-stdout", diagnostic + " private-stderr")), self.assertRaisesRegex(error, message) as caught:
+                verify_archive(self.home, self.home / "archive.zip", source, "a" * 40, "release.yml")
+            self.assertIs(type(caught.exception), error)
+            self.assertNotIn("private-", str(caught.exception))
 
     def test_required_attestation_failure_prevents_preparation_and_reconfigured_signer_invalidates_it(self):
         self.configure(github_attest=True, github_workflow="release.yml", build_root=str(self.home))

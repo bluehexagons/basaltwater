@@ -6,6 +6,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -714,8 +715,10 @@ class TestAgentCredentialStaging(unittest.TestCase):
                 file_obj.write(
                     "github.com:\n"
                     "    user: octocat\n"
-                    "    oauth_token: null\n"
                     "    git_protocol: https\n"
+                    "    users:\n"
+                    "        another-user:\n"
+                    "            oauth_token: inactive-token\n"
                 )
             os.chmod(hosts_path, 0o600)
             result = type(
@@ -725,6 +728,7 @@ class TestAgentCredentialStaging(unittest.TestCase):
             )()
 
             with (
+                patch.dict(os.environ, {"GH_TOKEN": "ambient-token", "GH_CONFIG_DIR": "/other", "SUDO_USER": ""}),
                 patch("lib.setup_common.shutil.which", return_value="/usr/bin/gh"),
                 patch("lib.setup_common.subprocess.run", return_value=result) as run,
             ):
@@ -736,13 +740,36 @@ class TestAgentCredentialStaging(unittest.TestCase):
             self.assertIn("keyring-token", payload)
             self.assertIn("user: octocat", payload)
             self.assertEqual(payload.count("oauth_token:"), 1)
+            self.assertNotIn("inactive-token", payload)
             run.assert_called_once_with(
                 ["/usr/bin/gh", "auth", "token", "--hostname", "github.com"],
                 check=False,
                 capture_output=True,
                 text=True,
                 timeout=20,
+                env=run.call_args.kwargs["env"],
             )
+            self.assertEqual(run.call_args.kwargs["env"]["HOME"], home)
+            self.assertNotIn("GH_TOKEN", run.call_args.kwargs["env"])
+            self.assertNotIn("GH_CONFIG_DIR", run.call_args.kwargs["env"])
+            with self.assertRaisesRegex(ValueError, "no active oauth_token"):
+                setup_common._github_auth_payload_from_file(hosts_path, "github.com")
+            with open(hosts_path, encoding="utf-8") as stream:
+                hosts_entry = stream.read()
+            with open(hosts_path, "w", encoding="utf-8") as stream:
+                stream.write(hosts_entry.replace("    git_protocol:", "    oauth_token: active-token\n    git_protocol:"))
+            from_file = setup_common._github_auth_payload_from_file(hosts_path, "github.com").decode()
+            self.assertIn("oauth_token: active-token", from_file)
+            self.assertNotIn("inactive-token", from_file)
+
+    def test_active_github_keyring_fallback_uses_the_controller_user(self):
+        from lib import setup_common
+
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"SUDO_USER": "operator"}), \
+                patch.object(setup_common.os, "geteuid", return_value=0), patch.object(setup_common.subprocess, "run") as gh:
+            with self.assertRaisesRegex(ValueError, "as the controller user without sudo"):
+                setup_common._github_auth_payload_from_active(os.path.join(home, ".config", "gh", "hosts.yml"), "github.com")
+        gh.assert_not_called()
 
     def test_active_github_auth_explains_missing_controller_gh(self):
         from lib import setup_common
@@ -754,13 +781,42 @@ class TestAgentCredentialStaging(unittest.TestCase):
             git_auth_source="active",
         )
         with tempfile.TemporaryDirectory() as directory:
-            with patch("lib.setup_common.shutil.which", return_value=None):
+            with patch.dict(os.environ, {"SUDO_USER": ""}), patch("lib.setup_common.shutil.which", return_value=None):
                 with self.assertRaisesRegex(ValueError, "gh is not installed"):
                     setup_common._stage_github_auth(
                         config,
                         os.path.join(directory, "payload"),
                         os.path.join(directory, "home"),
                     )
+
+    def test_setup_does_not_stage_refreshable_github_login_from_hosts_or_keyring(self):
+        from lib import setup_common
+
+        config = _make_config(agent_tools=["gh"], git_access="read", git_auth_source="active")
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as payload, \
+                patch.dict(os.environ, {"SUDO_USER": ""}):
+            hosts = os.path.join(home, ".config", "gh", "hosts.yml")
+            os.makedirs(os.path.dirname(hosts))
+            with open(hosts, "w", encoding="utf-8") as stream:
+                stream.write("github.com:\n    user: octocat\n    users:\n        octocat:\n"
+                             "            refreshable_oauth_token: fixture-refresh-record\n")
+            os.chmod(hosts, 0o600)
+            with patch.object(setup_common.shutil, "which", return_value=None), patch.object(setup_common.subprocess, "run") as gh:
+                for source in (None, hosts):
+                    with self.subTest(source=source):
+                        config.git_auth_file = source
+                        with self.assertRaisesRegex(ValueError, "uses expiring credentials") as caught:
+                            setup_common._stage_github_auth(config, payload, home)
+                        self.assertNotIn("fixture-", str(caught.exception))
+                gh.assert_not_called()
+            os.unlink(hosts)
+            config.git_auth_file = None
+            diagnostic = "This token will expire, or may be revoked at any time as a result of an expected refresh."
+            with patch.object(setup_common.shutil, "which", return_value="/usr/bin/gh"), \
+                    patch.object(setup_common.subprocess, "run", return_value=subprocess.CompletedProcess(
+                        [], 0, "fixture-token\n", diagnostic)), self.assertRaisesRegex(ValueError, "uses expiring credentials"):
+                setup_common._stage_github_auth(config, payload, home)
+            self.assertFalse(os.path.exists(os.path.join(payload, "secrets")))
 
     def test_github_agent_auth_file_accepts_one_line_token(self):
         from lib import setup_common

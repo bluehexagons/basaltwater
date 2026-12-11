@@ -27,6 +27,7 @@ try:
 except ImportError:
     argcomplete = None
 
+from lib.agent_github import environment as github_environment
 from lib.atomic_io import write_json_atomic
 from lib.streamed_process import run_streamed
 from lib.setup_prompts import PROMPT_RELAY_ENV, answer_setup_prompt
@@ -883,7 +884,7 @@ def _github_host_entry_from_lines(lines: list[str], host: str) -> Optional[str]:
 
 
 def _github_entry_has_token(entry: str) -> bool:
-    """Return whether a selected hosts.yml entry contains a token value."""
+    """Return whether the retained host settings include a usable token value."""
     for line in entry.splitlines():
         stripped = line.strip()
         if not stripped.startswith("oauth_token:"):
@@ -891,6 +892,26 @@ def _github_entry_has_token(entry: str) -> bool:
         value = stripped.partition(":")[2].strip()
         return value not in {"", "null", "~", "''", '""'}
     return False
+
+
+def _github_active_host_settings(entry: str) -> str:
+    """Keep host-level settings only, leaving any inactive account credentials behind."""
+    header, *lines = entry.splitlines(keepends=True)
+    fields = [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
+    depth = min((len(line) - len(line.lstrip()) for line in fields), default=4)
+    prefix = " " * depth
+    selected = [line for line in fields if line.startswith(prefix)
+                and line[depth:].startswith(("user:", "git_protocol:", "oauth_token:"))]
+    # A hosts entry must be a mapping before we can append a token to it.
+    host_header = header.rstrip("\r\n").partition(":")[0] + ":\n"
+    return host_header + "".join(selected)
+
+
+def _require_portable_github_auth(entry: str, diagnostic: str = "") -> None:
+    if (re.search(r"(?m)^\s*(?:refreshable_oauth_token|'refreshable_oauth_token'|\"refreshable_oauth_token\")\s*:", entry)
+            or "as a result of an expected refresh" in diagnostic):
+        raise ValueError("This GitHub CLI login uses expiring credentials. Sign in directly on the target VM or seed its own "
+                         "token with --git-auth-credential or --git-auth-file.")
 
 
 def _github_token_entry(token: str, host: str) -> str:
@@ -908,30 +929,10 @@ def _github_entry_with_token(entry: Optional[str], token: str, host: str) -> str
     normalized = token.strip()
     if not normalized or any(character.isspace() for character in normalized):
         raise ValueError("GitHub token must be a non-empty single-line value")
-    lines = entry.splitlines(keepends=True)
-    if not lines:
-        return _github_token_entry(normalized, host)
-
-    if not lines[0].endswith(("\n", "\r")):
-        lines[0] += "\n"
-    indentation = "    "
-    token_index = None
-    for index, line in enumerate(lines[1:], start=1):
-        stripped = line.lstrip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        candidate = line[: len(line) - len(stripped)]
-        if candidate:
-            indentation = candidate
-        if stripped.startswith("oauth_token:"):
-            token_index = index
-            break
+    header, *fields = entry.splitlines(keepends=True)
+    indentation = fields[0][:len(fields[0]) - len(fields[0].lstrip())] if fields else "    "
     token_line = f"{indentation}oauth_token: {json.dumps(normalized)}\n"
-    if token_index is None:
-        lines.insert(1, token_line)
-    else:
-        lines[token_index] = token_line
-    return "".join(lines)
+    return header + token_line + "".join(line for line in fields if not line.lstrip().startswith("oauth_token:"))
 
 
 def _github_auth_payload_from_file(source: str, host: str) -> bytes:
@@ -946,28 +947,38 @@ def _github_auth_payload_from_file(source: str, host: str) -> bytes:
             raise hosts_error
         entry = _github_token_entry(token, host)
     else:
+        _require_portable_github_auth(entry)
+        entry = _github_active_host_settings(entry)
         if not _github_entry_has_token(entry):
-            raise ValueError(
-                f"GitHub CLI hosts entry for {host} has no oauth_token: {source}"
-            )
+            raise ValueError(f"GitHub CLI hosts entry for {host} has no active oauth_token. Use a one-line token file instead.")
     return entry.encode("utf-8")
 
 
 def _github_auth_payload_from_active(hosts_path: str, host: str) -> bytes:
     """Read active GitHub auth, including tokens held by gh's keyring."""
+    hosts_file = Path(hosts_path).expanduser().absolute()
+    original = ""
     entry: Optional[str] = None
-    if os.path.lexists(os.path.abspath(os.path.expanduser(hosts_path))):
-        entry = _github_host_entry_from_validated_path(hosts_path, host)
-    if entry and _github_entry_has_token(entry):
-        return entry.encode("utf-8")
+    if os.path.lexists(hosts_file):
+        original = _github_host_entry_from_validated_path(str(hosts_file), host) or ""
+        if original:
+            entry = _github_active_host_settings(original)
+            if _github_entry_has_token(entry):
+                return entry.encode("utf-8")
 
+    if os.geteuid() == 0 and os.environ.get("SUDO_USER") not in {None, "", "root"}:
+        _require_portable_github_auth(original)
+        raise ValueError("Read the active GitHub CLI login as the controller user without sudo, or seed the VM with "
+                         "--git-auth-credential or --git-auth-file.")
     gh_path = shutil.which("gh")
     if not gh_path:
+        _require_portable_github_auth(original)
         raise ValueError(
             "Active GitHub credentials are not available in hosts.yml and gh is "
             "not installed; use --git-auth-file PATH or --interactive to provide "
             "a token file"
         )
+    env = github_environment(hosts_file.parents[2])
     try:
         result = subprocess.run(
             [gh_path, "auth", "token", "--hostname", host],
@@ -975,6 +986,7 @@ def _github_auth_payload_from_active(hosts_path: str, host: str) -> bytes:
             capture_output=True,
             text=True,
             timeout=20,
+            env=env,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError(
@@ -982,10 +994,12 @@ def _github_auth_payload_from_active(hosts_path: str, host: str) -> bytes:
             "or --interactive to provide a token file"
         ) from exc
     if result.returncode != 0:
+        _require_portable_github_auth(original)
         raise ValueError(
             "gh could not read the active GitHub token; authenticate gh or use "
             "--git-auth-file PATH"
         )
+    _require_portable_github_auth("", result.stderr)
     return _github_entry_with_token(entry, result.stdout, host).encode("utf-8")
 
 

@@ -46,13 +46,20 @@ A private GitHub repository needs all of these:
 Supported sources are `--git-auth active`, `--git-auth-file PATH`,
 `--git-auth-token TOKEN`, `--git-auth-credential NAME`,
 `--agent-auth-file gh PATH`, or the interactive token prompt. Select exactly
-one. The active source reads the selected `hosts.yml` entry or asks an
-authenticated controller-local `gh` command for a keyring-backed token.
+one. The active source seeds the active account's token from `hosts.yml` or
+asks the controller's GitHub CLI for its stored token. Run setup as the
+controller user to access that user's keyring.
+GitHub CLI logins with expiring OAuth credentials stay on the machine where
+you sign in. For a publishing VM, sign in on the VM from **Git & credentials**.
+If setup itself needs private repository access, seed a per-VM token with
+`--git-auth-credential` or `--git-auth-file`. See
+[GitHub CLI authentication](https://docs.github.com/en/github-cli/github-cli/authenticating-with-github-cli#using-expiring-refreshable-tokens).
 
-A file source may contain a `github.com` entry from `hosts.yml` or a one-line
-token. Basaltwater extracts only the selected host entry. Authenticated GitHub
-setup currently supports only `github.com`; use the managed origin flow below
-for another HTTPS Git server.
+A file source may contain the active `github.com` account's `hosts.yml` entry
+with a host-level `oauth_token`, or a one-line token. Basaltwater keeps the
+active token and basic GitHub host settings. Authenticated GitHub setup
+currently supports `github.com`. Use the managed origin flow below for another
+HTTPS Git server.
 
 To give each VM its own classic or fine-grained access token, save it with a
 hidden prompt and select the named credential:
