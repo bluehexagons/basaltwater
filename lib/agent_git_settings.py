@@ -17,6 +17,7 @@ import threading
 
 from lib.agent_github import ACTIVE_LOGIN, GitHubLogin, repositories, repository_info
 from lib.atomic_io import write_text_atomic
+from lib.publishing_github import GitHubSignInRequired, verified_login
 from lib.setup_directories import directory_fd
 from lib.validation import (
     validate_filesystem_path, validate_git_author_email, validate_git_author_name,
@@ -64,7 +65,7 @@ class AgentGitSettings:
         self.git_file = self.home / ".gitconfig"
         self.github_file = self.home / ".config/gh/hosts.yml"
         self._lock = threading.RLock()
-        self.github_login = GitHubLogin(self.home)
+        self.github_login = GitHubLogin(self.home, self._verify_github_login)
 
     def available(self) -> bool:
         try:
@@ -268,6 +269,22 @@ class AgentGitSettings:
                 self._repair_config_directory()
             self._check_github_config()
             self.github_login.start()
+
+    def check_github_login(self) -> None:
+        with self._lock:
+            if self.available():
+                self._repair_config_directory()
+            self._check_github_config()
+            self.github_login.check()
+
+    def _verify_github_login(self) -> tuple[str, str]:
+        try:
+            self._check_github_config()
+            return "complete", verified_login(self.home)
+        except GitHubSignInRequired:
+            return "rejected", ""
+        except (OSError, RuntimeError, ValueError):
+            return "unavailable", ""
 
     def github_repositories(self) -> list[dict[str, str | bool]]:
         self._check_github_config()

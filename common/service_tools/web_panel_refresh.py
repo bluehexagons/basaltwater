@@ -420,13 +420,11 @@ SCRIPT = r'''(() => {
         const current = githubLogin.querySelector('[data-github-login-state]');
         if (!next) throw Error('Sign-in status is unavailable');
         enableCodeCopy(next);
-        if (current.dataset.githubLoginState === next.dataset.githubLoginState &&
-            current.firstElementChild?.textContent === next.firstElementChild?.textContent) return;
+        if (current.isEqualNode(next)) return;
         const focused = current.contains(document.activeElement);
         current.replaceWith(next);
-        if (focused) next.querySelector('a, button')?.focus({preventScroll: true});
-        const label = next.dataset.githubSavedAccount;
-        if (label) document.querySelector('[data-github-account-label]').textContent = label;
+        if (focused) (next.querySelector('button:not([hidden]), a') || next.querySelector('[role="status"]'))
+          ?.focus({preventScroll: true});
       }, githubLogin.querySelector('[data-github-login-error]'));
   }
 

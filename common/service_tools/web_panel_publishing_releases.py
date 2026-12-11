@@ -6,15 +6,23 @@ import http.client
 import subprocess
 from urllib.parse import quote
 
+from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing import _STYLE, _disclose, _escape, _fact, _hidden, _input, _publishing_form, _select, _time
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing import project_revision, steam_depots
-from lib.publishing_github import ReleaseImportError, expand_asset_pattern, release_archive_choices, suggest_asset_pattern
+from lib.publishing_github import GitHubSignInRequired, ReleaseImportError, expand_asset_pattern, release_archive_choices, suggest_asset_pattern
 from lib.publishing_itch import list_channels
 from lib.publishing_store import identifier, now
 
 ACTION = "/actions/publishing/browse-releases"
 ITCH_CHANNELS_ACTION = "/actions/publishing/itch-channels"
+
+
+def github_release_error(error: ReleaseImportError, retry: str) -> str:
+    content = '<p role="alert">' + _escape(str(error)) + '</p>'
+    if isinstance(error, GitHubSignInRequired):
+        content += '<p>' + GITHUB_SIGN_IN_LINK + ', then return here and try again.</p>'
+    return '<aside class="status failed">' + content + retry + '</aside>'
 
 
 def render_releases(state, page_style: str, project_id: str, *, tag: str = "") -> str:
@@ -35,23 +43,26 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "") -
     form = _publishing_form(state, True)
     project_field = _hidden("project", project_id)
     tag = tag.strip()
-    refresh = form("browse-releases", project_field, "Show recent releases" if tag else "Reload releases")
+    refresh = form("browse-releases", project_field, "Show recent releases" if tag else "Refresh releases")
+    retry = form("browse-releases", project_field + (_hidden("tag", tag[:128]) if tag else ""), "Try again", style="primary")
     find_tag = form("browse-releases", project_field + _input("tag", "Release tag", tag[:128], hint="For example, v1.2.3."),
                     "Find release by tag")
     content = ('<p><strong>' + _escape(title) + '</strong> · ' + _escape(context) + '</p>'
                '<p>' + ('Choose a different archive for each depot from one release in ' if depots else 'Choose an archive from ') +
                '<a href="https://github.com/' + _escape(repository) + '/releases">' + _escape(repository) +
-               '</a>. Preparation queues the build for review.</p>' +
-               _disclose("Find a specific release", find_tag, opened=bool(tag)))
+               '</a>. You’ll review the build before uploading.</p>')
+    load_failed = False
     try:
         releases = release_archive_choices(publishing.home, repository, private=project.get("github_private", False),
                                            preferred=project.get("github_asset", ""), depot_patterns=tuple(mappings.values()), tag=tag)
     except ReleaseImportError as exc:
-        content += '<p class="status failed" role="alert">' + _escape(str(exc)) + '</p>'
+        load_failed = True
+        content += github_release_error(exc, retry)
     except (OSError, RuntimeError, ValueError, http.client.HTTPException):
-        content += ('<p class="status failed" role="alert">Could not list GitHub releases. Check the repository URL, '
-                    'the VM’s connection, and saved GitHub access for private repositories.</p>')
+        load_failed = True
+        content += github_release_error(ReleaseImportError("Could not list GitHub releases. Check the repository and the VM’s connection."), retry)
     else:
+        content += _disclose("Find a specific release", find_tag, opened=bool(tag))
         releases = [release for release in releases if len(release["archives"]) >= len(depots)]
         releases.sort(key=lambda release: release["prerelease"] != bool(project.get("github_prerelease")))
         if not releases:
@@ -64,7 +75,7 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "") -
             track = 'Prerelease' if release["prerelease"] else 'Stable release'
             options = [("", "Choose an archive")]
             archive_ids = {}
-            versioned = False
+            patterns = []
             for archive in release["archives"]:
                 source = archive["source"]
                 name = source["asset"]
@@ -73,8 +84,7 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "") -
                 if archive["preferred"]:
                     label += ' · Matches destination'
                 if pattern := suggest_asset_pattern(name, tag):
-                    label += ' · Pattern ' + pattern
-                    versioned = True
+                    patterns.append(pattern)
                 archive_ids[name] = archive["pin"] + "|" + name
                 options.append((archive_ids[name], label))
             fields = _hidden("project", project_id) + _hidden("tag", tag) + _hidden("revision", revision)
@@ -89,11 +99,12 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "") -
                     selected = next(iter(archive_ids.values()))
                 fields += _select("archive", "Archive for " + tag, options, selected=selected)
             remember_options = [("exact", "Remember the exact filename" + ("s" if depots else ""))]
-            if versioned:
+            if patterns:
                 remember_options.append(("versioned", "Remember version patterns where available"))
             fields += _disclose(
                 "Reuse this selection for future releases",
                 _select("remember", "Future releases", remember_options, optional=True, empty_label="Use this selection once")
+                + ('<p>Suggested filename patterns include <code>' + _escape(patterns[0]) + '</code>.</p>' if patterns else '')
                 + '<p class="publishing-muted">Saving a new filename or pattern requires fresh reviews for this destination. '
                   'Resume any preparation schedule to use the new settings.</p>')
             content += ('<section class="publishing-card"><h2><a href="' + _escape(url) + '">' +
@@ -104,7 +115,10 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "") -
             if release["more_archives"]:
                 content += form("browse-releases", project_field + _hidden("tag", tag), "Show all archives for " + tag)
             content += '</section>'
-    content += refresh
+    if load_failed:
+        content += _disclose("Find a specific release", find_tag, opened=bool(tag))
+    if not load_failed or tag:
+        content += refresh
     return render_document(title="Browse GitHub releases", style=page_style + _STYLE,
                            navigation=state.navigation("publishing"),
                            header='<header class="dashboard-header"><h1>Browse GitHub releases</h1>'

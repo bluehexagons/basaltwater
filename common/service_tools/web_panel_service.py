@@ -89,7 +89,7 @@ from lib.agent_task_followups import ServiceApprovalPending, ServiceApprovalUnav
 from lib.agent_task_api import worker_status
 from lib.agent_git_settings import AgentGitSettings, GitSettingsError
 from common.service_tools.web_panel_credentials import (
-    GITHUB_CANCEL_ACTION, GITHUB_LOGIN_ACTION, GITHUB_LOGIN_STATUS, GITHUB_REPOSITORIES,
+    GITHUB_CANCEL_ACTION, GITHUB_CHECK_ACTION, GITHUB_LOGIN_ACTION, GITHUB_LOGIN_STATUS, GITHUB_REPOSITORIES,
     parse_credentials_query, render_credentials, render_github_login,
 )
 from common.service_tools.web_panel_publishing import (
@@ -746,10 +746,12 @@ class WebPanelState:
         )
         self.status_cache = status_model.StatusCache()
         self.status = status_model.PanelStatus(self)
-        self.publishing = Publishing(agent_home)
+        # Publishing, its workers and GitHub sign-in must use the same account home.
+        home = os.path.realpath(agent_home if agent_home is not None else pwd.getpwuid(os.geteuid()).pw_dir)
+        self.publishing = Publishing(home)
         self.publishing_auth = PublishingAuth(self.publishing)
         self.publishing_build_status = PublishingBuildStatus(self.publishing.home)
-        self.agent_tasks = AgentTasks(agent_home, background_tick=self.publishing.tick)
+        self.agent_tasks = AgentTasks(home, background_tick=self.publishing.tick)
         self.t3_pairing = t3_panel.panel_pairing_state(self.agent_tasks.home)
         self.git_settings = AgentGitSettings(self.agent_tasks.home, manifest.get("username", ""))
         self.admin = PanelAdmin(manifest)
@@ -1966,7 +1968,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             "/actions/admin/cancel": "admin",
             "/actions/credentials/identity": "credentials",
             "/actions/credentials/github": "credentials", "/actions/credentials/github-remove": "credentials",
-            GITHUB_LOGIN_ACTION: "credentials", GITHUB_CANCEL_ACTION: "credentials", GITHUB_LOGIN_STATUS: "credentials",
+            GITHUB_LOGIN_ACTION: "credentials", GITHUB_CANCEL_ACTION: "credentials", GITHUB_CHECK_ACTION: "credentials",
+            GITHUB_LOGIN_STATUS: "credentials",
             GITHUB_REPOSITORIES: "publishing",
             **{"/actions/publishing/" + action: "publishing" for action in PUBLISHING_FIELDS},
         }
@@ -1979,7 +1982,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if path == "/actions/admin/cancel":
             return features.admin
         if path in {"/actions/credentials/github", "/actions/credentials/github-remove",
-                    GITHUB_LOGIN_ACTION, GITHUB_CANCEL_ACTION, GITHUB_LOGIN_STATUS, GITHUB_REPOSITORIES} and "gh" not in features.tools:
+                    GITHUB_LOGIN_ACTION, GITHUB_CANCEL_ACTION, GITHUB_CHECK_ACTION, GITHUB_LOGIN_STATUS,
+                    GITHUB_REPOSITORIES} and "gh" not in features.tools:
             return False
         if path == "/actions/publishing/writing-task" and not features.prompts:
             return False
@@ -2402,7 +2406,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         share_paths = {"/actions/shares/review", "/actions/shares/submit", "/actions/shares/cancel"}
         routine_paths = {"/actions/routines/review", "/actions/routines/submit", "/actions/routines/cancel"}
         credential_paths = {"/actions/credentials/identity", "/actions/credentials/github", "/actions/credentials/github-remove",
-                            GITHUB_LOGIN_ACTION, GITHUB_CANCEL_ACTION}
+                            GITHUB_LOGIN_ACTION, GITHUB_CANCEL_ACTION, GITHUB_CHECK_ACTION}
         publishing_paths = {"/actions/publishing/" + action for action in PUBLISHING_FIELDS}
         maintenance_paths = {"/actions/maintenance-agent", "/actions/agent-inbox"}
         storage_paths = {"/actions/storage-scan", storage_cleanup.ACTION}
@@ -2852,7 +2856,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         self._send(HTTPStatus.OK, page, "text/html")
 
     def _handle_credential_action(self, path: str, values: dict[str, list[str]]) -> None:
-        if path in {GITHUB_LOGIN_ACTION, GITHUB_CANCEL_ACTION}:
+        if path in {GITHUB_LOGIN_ACTION, GITHUB_CANCEL_ACTION, GITHUB_CHECK_ACTION}:
             if not self._require_https_operator():
                 return
             if set(values) != {"csrf"} or len(values["csrf"]) != 1:
@@ -2861,6 +2865,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             try:
                 if path == GITHUB_LOGIN_ACTION:
                     self.state.git_settings.start_github_login()
+                elif path == GITHUB_CHECK_ACTION:
+                    self.state.git_settings.check_github_login()
                 elif self.state.git_settings.available():
                     self.state.git_settings.github_login.cancel()
             except GitSettingsError as exc:
@@ -2870,7 +2876,11 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             else:
                 self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/credentials#github-token"})
                 return
-            heading = "Could not start GitHub sign-in" if path == GITHUB_LOGIN_ACTION else "Could not cancel GitHub sign-in"
+            heading = {
+                GITHUB_LOGIN_ACTION: "Could not start GitHub sign-in",
+                GITHUB_CANCEL_ACTION: "Could not cancel GitHub sign-in",
+                GITHUB_CHECK_ACTION: "Could not check GitHub access",
+            }[path]
             page = render_credentials(self.state, _PAGE_STYLE, {}, github_sign_in=True, error=error, error_heading=heading)
             self._send(HTTPStatus.UNPROCESSABLE_ENTITY, page, "text/html")
             return
@@ -2902,7 +2912,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 "github": "Use a non-empty single-line token. Check Git/GitHub CLI installation and account file permissions. Existing tokens are never shown; re-enter a token to retry.",
                 "github-remove": "Confirm removal and check credential file ownership, mode 0600, and symlinks, then retry.",
             }
-            self._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_credentials(self.state, _PAGE_STYLE, {}, error=errors[action]), "text/html")
+            self._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_credentials(
+                self.state, _PAGE_STYLE, {}, error=errors[action], github_sign_in=self._https_operator(),
+                error_heading="Could not save commit identity" if action == "identity" else "Settings could not be saved"), "text/html")
             return
         self.send_response(HTTPStatus.SEE_OTHER)
         self.send_header("Location", "/credentials?saved=" + {"identity": "identity", "github": "github", "github-remove": "removed"}[action])

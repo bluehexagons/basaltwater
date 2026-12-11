@@ -18,7 +18,7 @@ import zipfile
 
 from lib.publishing_artifacts import complete_record
 from lib.publishing_cli import add_publishing_subparser, run_publishing_command
-from lib.publishing_github import ReleaseImportError, _response, extract_zip
+from lib.publishing_github import GitHubSignInRequired, ReleaseImportError, _response, extract_zip, release_archive_choices, verified_login
 from lib.publishing_itch import channel_observation, queue_check
 from lib.publishing_preparation import _import_github, queue_preparation, retry_preparation, work_preparation
 from lib.publishing_store import file_lock, private_directory
@@ -128,6 +128,31 @@ class PreparationTests(unittest.TestCase):
             with self.assertRaisesRegex(ReleaseImportError, "Sign in to GitHub"):
                 release_choices(self.publisher.home, "example/game", private=True, prerelease=False)
         self.assertEqual([token for _, _, token in calls], [""])
+
+    def test_rejected_saved_login_only_blocks_private_releases(self):
+        release = {"tag_name": "v2", "draft": False, "prerelease": False, "assets": [
+            {"name": "game.zip", "state": "uploaded", "id": 42, "size": 123, "digest": "sha256:" + "a" * 64}]}
+
+        with patch("lib.publishing_github._github_token", return_value="expired-token"), \
+             patch("lib.publishing_github.http.client.HTTPSConnection") as connection:
+            client = connection.return_value
+            client.getresponse.side_effect = [SimpleNamespace(status=401)] * 3 + [
+                SimpleNamespace(status=200, read=BytesIO(json.dumps([release]).encode()).read),
+                SimpleNamespace(status=200, read=BytesIO(b'{"login":"fixture-user"}').read),
+            ]
+            with self.assertRaisesRegex(GitHubSignInRequired, "GitHub rejected"):
+                verified_login(self.publisher.home)
+            self.assertEqual(client.request.call_args.args, ("GET", "/user"))
+            client.request.reset_mock()
+            with self.assertRaises(GitHubSignInRequired):
+                release_archive_choices(self.publisher.home, "example/game", private=True)
+            client.request.assert_called_once()
+            client.request.reset_mock()
+            releases = release_archive_choices(self.publisher.home, "example/game", private=False)
+            self.assertEqual([release["tag"] for release in releases], ["v2"])
+            self.assertEqual([call.kwargs["headers"].get("Authorization") for call in client.request.call_args_list],
+                             ["Bearer expired-token", None])
+            self.assertEqual(verified_login(self.publisher.home), "fixture-user")
 
     def test_latest_release_recovery_restores_the_exact_source_after_commit(self):
         self.setup_github(asset="game.zip")

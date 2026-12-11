@@ -18,6 +18,7 @@ import struct
 import subprocess
 import tarfile
 import time
+from typing import TypeVar
 from urllib.parse import quote, urlsplit
 import zipfile
 import zlib
@@ -29,6 +30,7 @@ from lib.publishing_store import digest, safe_text
 from lib.release_management import validate_release_sha256_digest, validate_release_tag
 from lib.streamed_process import run_captured
 from lib.validation import validate_github_runner_repository, validate_github_token
+from lib.validators import validate_github_login
 
 MAX_ARCHIVE_BYTES = 2 * 1024 ** 3
 MAX_METADATA_BYTES = 8 * 1024 ** 2
@@ -38,10 +40,15 @@ PUBLISHED_RELEASES = "/releases?per_page=30"
 WORKFLOW_RUN_LIMIT = 5
 BROWSE_RELEASE_LIMIT = 15
 BROWSE_ASSETS_PER_RELEASE = 20
+_Result = TypeVar("_Result")
 
 
 class ReleaseImportError(ValueError):
     """A fixed diagnostic suitable for the publishing panel."""
+
+
+class GitHubSignInRequired(ReleaseImportError):
+    """The VM has no usable GitHub login."""
 
 
 class ReleasePending(ReleaseImportError):
@@ -111,7 +118,7 @@ def _github_token(home: Path) -> str:
     env = environment(home)
     gh = shutil.which("gh", path=env["PATH"])
     if not gh:
-        raise ReleaseImportError("Install GitHub CLI and sign in under Git & credentials on the publishing VM.")
+        raise GitHubSignInRequired("GitHub CLI is unavailable on the publishing VM.")
     try:
         completed = run_captured([gh, "auth", "token", "--hostname", "github.com"], cwd=str(home), env=env,
                                  timeout=10, max_bytes=16 * 1024, capture_stderr=False)
@@ -119,7 +126,7 @@ def _github_token(home: Path) -> str:
             return validate_github_token(completed.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
-    raise ReleaseImportError("GitHub access is unavailable. Check the VM’s GitHub sign-in under Git & credentials.")
+    raise GitHubSignInRequired("The VM has no usable GitHub login. Sign in under Git & credentials.")
 
 
 def _release_token(home: Path, private: bool) -> str:
@@ -129,6 +136,17 @@ def _release_token(home: Path, private: bool) -> str:
         if private:
             raise
         return ""
+
+
+def _release_request(home: Path, private: bool, request: Callable[[str], _Result]) -> tuple[_Result, str]:
+    """A rejected saved login should only block access to private sources."""
+    token = _release_token(home, private)
+    try:
+        return request(token), token
+    except GitHubSignInRequired:
+        if private or not token:
+            raise
+        return request(""), ""
 
 
 @contextmanager
@@ -184,13 +202,17 @@ def _response(path: str, accept: str, token: str, *, download: bool = False, tim
                 url = response.getheader("Location", "")
                 continue
             if response.status == 401 and host == API_HOST and token:
-                raise ReleaseImportError("GitHub rejected the VM’s login. Sign in again under Git & credentials.")
+                raise GitHubSignInRequired("GitHub rejected the VM’s login. Reconnect GitHub under Git & credentials.")
             if response.status == 404 and path.endswith("/releases/latest"):
                 raise ReleasePending("Waiting for a published GitHub release. You can also import a specific tag.")
             if _rate_limited(response):
                 raise GitHubRetry("GitHub rate limited the release check.", retry_at=_retry_time(response))
             if response.status == 408 or 500 <= response.status <= 599:
                 raise GitHubRetry("GitHub is temporarily unable to serve the release.", retry_at=_retry_time(response))
+            if host == API_HOST and response.status == 403:
+                raise ReleaseImportError("GitHub denied access. Check that this VM’s account can read the repository and its releases.")
+            if host == API_HOST and response.status == 404:
+                raise ReleaseImportError("GitHub could not find this repository or release. Check its name and tag, and confirm the VM’s account has access.")
             if response.status != 200:
                 raise ReleaseImportError("GitHub could not serve this release asset. Check the tag, asset and repository access.")
             yield response
@@ -210,6 +232,14 @@ def _metadata(path: str, token: str, *, timeout: int | None = None):
     return parse_json(data)
 
 
+def verified_login(home: Path) -> str:
+    """Check the exact saved CLI credential used by publishing requests."""
+    account = _metadata("/user", _github_token(home), timeout=6)
+    if isinstance(account, dict) and isinstance(login := account.get("login"), str) and validate_github_login(login):
+        return login
+    raise ReleaseImportError("GitHub did not confirm the account for the VM’s login.")
+
+
 def workflow_filename(value: str) -> str:
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,118}\.ya?ml", value):
         raise ValueError("Enter the workflow filename from .github/workflows, such as release.yml.")
@@ -221,8 +251,7 @@ def recent_workflow_runs(home: Path, repository: str, *, private: bool, workflow
     actions = f"/repos/{repository}/actions"
     if workflow:
         actions += "/workflows/" + workflow_filename(workflow)
-    token = _release_token(home, private)
-    value = _metadata(f"{actions}/runs?per_page={WORKFLOW_RUN_LIMIT}", token, timeout=8)
+    value, _ = _release_request(home, private, partial(_metadata, f"{actions}/runs?per_page={WORKFLOW_RUN_LIMIT}", timeout=8))
     if not isinstance(value, dict) or not isinstance(value.get("workflow_runs"), list):
         raise ReleaseImportError("GitHub returned invalid workflow run metadata.")
     runs = []
@@ -286,6 +315,15 @@ def _published_release(repository: str, tag: str, prerelease: bool, metadata: Ca
     return published_tag, release["prerelease"], release["assets"]
 
 
+def _fetch_release(home: Path, repository: str, tag: str, *, private: bool, prerelease: bool,
+                   timeout: int | None = None) -> tuple[tuple[str, bool, list], str]:
+    def request(token: str) -> tuple[str, bool, list]:
+        options = {"timeout": timeout} if timeout is not None else {}
+        return _published_release(repository, tag, prerelease, partial(_metadata, token=token, **options))
+
+    return _release_request(home, private, request)
+
+
 def _asset_metadata(asset: dict) -> tuple[int, int, str]:
     asset_id, size = asset.get("id"), asset.get("size")
     if type(asset_id) is not int or asset_id <= 0 or type(size) is not int or not 0 < size <= MAX_ARCHIVE_BYTES:
@@ -318,12 +356,12 @@ def published_release_archives(home: Path, repository: str, *, private: bool, ta
             tag = validate_release_tag(tag)
         except ValueError:
             raise ReleaseImportError("Enter the GitHub release tag, for example v1.2.3.") from None
-    token = _release_token(home, private)
     if tag:
-        _, prerelease, assets = _published_release(repository, tag, False, partial(_metadata, token=token, timeout=7))
+        (_, prerelease, assets), _ = _fetch_release(home, repository, tag, private=private, prerelease=False, timeout=7)
         releases = [{"tag_name": tag, "draft": False, "prerelease": prerelease, "assets": assets}]
     else:
-        releases = _metadata(f"/repos/{repository}/releases?per_page={BROWSE_RELEASE_LIMIT}", token, timeout=7)
+        releases, _ = _release_request(home, private,
+                                       partial(_metadata, f"/repos/{repository}/releases?per_page={BROWSE_RELEASE_LIMIT}", timeout=7))
     if not isinstance(releases, list):
         raise ReleaseImportError("GitHub returned invalid release metadata.")
     for release in releases[:BROWSE_RELEASE_LIMIT]:
@@ -364,8 +402,7 @@ def release_archive_choices(home: Path, repository: str, *, private: bool, prefe
 def release_choices(home: Path, repository: str, *, private: bool, prerelease: bool) -> tuple[str, list[str]]:
     """Return selectable archives from the same track used by preparation."""
     repository = validate_github_runner_repository(repository)
-    token = _release_token(home, private)
-    tag, _, assets = _published_release(repository, "", prerelease, partial(_metadata, token=token, timeout=7))
+    (tag, _, assets), _ = _fetch_release(home, repository, "", private=private, prerelease=prerelease, timeout=7)
     choices = []
     for asset in _unique_uploaded_assets(assets):
         try:
@@ -385,8 +422,7 @@ def resolve_release(home: Path, repository: str, tag: str, name: str, *, private
                     prerelease: bool = False, pattern: bool = False, scheduled: bool = False,
                     archive_pin: str = "") -> tuple[dict, str]:
     repository = validate_github_runner_repository(repository)
-    token = _release_token(home, private)
-    published_tag, _, assets = _published_release(repository, tag, prerelease, partial(_metadata, token=token))
+    (published_tag, _, assets), token = _fetch_release(home, repository, tag, private=private, prerelease=prerelease)
     if pattern:
         name = expand_asset_pattern(name, published_tag)
     name = release_asset_name(name)
@@ -406,8 +442,7 @@ def resolve_release(home: Path, repository: str, tag: str, name: str, *, private
 def resolve_depot_archives(home: Path, repository: str, tag: str, selection: dict, *, private: bool,
                            patterns: bool = False, prerelease: bool = False) -> tuple[dict, str]:
     repository = validate_github_runner_repository(repository)
-    token = _release_token(home, private)
-    tag, _, assets = _published_release(repository, tag, prerelease, partial(_metadata, token=token))
+    (tag, _, assets), token = _fetch_release(home, repository, tag, private=private, prerelease=prerelease)
     selections = {}
     for depot, choice in selection.items():
         name = choice["asset"]
@@ -468,7 +503,7 @@ def download_release(metadata: dict, token: str, output: Path) -> None:
 
 def redownload_release(home: Path, metadata: dict, output: Path, *, private: bool) -> None:
     """Restore by recorded asset ID, size, and checksum, independently of the tag."""
-    download_release(metadata, _release_token(home, private), output)
+    _release_request(home, private, lambda token: download_release(metadata, token, output))
 
 
 def _archive_path(name: str, seen: set[str]) -> str:

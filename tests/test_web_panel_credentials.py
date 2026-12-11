@@ -306,15 +306,24 @@ class CredentialViewTests(unittest.TestCase):
         handler.end_headers = Mock()
         return handler
 
+    def test_panel_publishing_and_credentials_share_the_setup_account_home(self):
+        with patch.dict(os.environ, {"HOME": "/different-home"}), \
+             patch.object(panel.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir="/home/operator")):
+            state = panel.WebPanelState(self.state.manifest)
+        self.assertEqual(state.git_settings.home, Path("/home/operator"))
+        self.assertEqual(state.publishing.home, state.git_settings.home)
+
     def test_page_has_identity_token_forms_and_no_token_prefill(self):
-        page = view.render_credentials(self.state, panel._PAGE_STYLE, {})
+        page = view.render_credentials(self.state, panel._PAGE_STYLE, {}, github_sign_in=True)
         self.assertIn("Fixture &lt;Name&gt;", page)
         self.assertIn('name="token" type="password"', page)
         self.assertNotIn('name="token" value=', page)
         self.assertIn('href="/credentials" aria-current="page"', page)
-        self.assertIn("provider acceptance", page)
+        self.assertIn("Check access to verify it", page)
+        self.assertLess(page.index('id="github-token"'), page.index('id="git-identity"'))
         self.assertIn("authorize its code", page)
-        self.assertNotIn("<script", page)
+        offline_page = view.render_credentials(self.state, panel._PAGE_STYLE, {})
+        self.assertNotIn("<script", offline_page)
 
     def test_get_does_not_change_settings_or_contact_provider(self):
         handler = self.handler("/credentials")
@@ -360,8 +369,8 @@ class CredentialViewTests(unittest.TestCase):
 
     def test_missing_author_and_unreadable_login_have_distinct_labels(self):
         self.snapshot.update(name="", email="", github_present=False, github_error="~/.config/gh is a symlink.")
-        page = view.render_credentials(self.state, panel._PAGE_STYLE, {})
-        self.assertIn("Commit identity is optional for publishing", page)
+        page = view.render_credentials(self.state, panel._PAGE_STYLE, {}, github_sign_in=True)
+        self.assertIn("Git commit identity", page)
         self.assertIn("Saved GitHub login could not be checked", page)
         self.assertIn("~/.config/gh is a symlink.", page)
         self.assertNotIn("No saved GitHub login", page)
@@ -378,6 +387,18 @@ class CredentialViewTests(unittest.TestCase):
                 handler = self.handler(path, trusted=False)
                 handler.do_GET()
                 self.assertNotIn("ABCD-1234", handler._send.call_args.args[1])
+
+    def test_check_saved_login_uses_the_same_operator_gate_as_sign_in(self):
+        with patch.object(self.state.git_settings, "check_github_login") as check:
+            for proto, csrf in (("http", self.state.csrf_token), ("https", "wrong")):
+                handler = self.handler(view.GITHUB_CHECK_ACTION, {"csrf": csrf}, proto=proto)
+                handler.do_POST()
+                self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+            check.assert_not_called()
+            handler = self.handler(view.GITHUB_CHECK_ACTION, {"csrf": self.state.csrf_token})
+            handler.do_POST()
+            self.assertEqual(handler._send.call_args.kwargs["headers"], {"Location": "/credentials#github-token"})
+            check.assert_called_once_with()
 
     def test_repository_list_returns_only_to_https_operator(self):
         rows = [{"name": "owner/private-game", "private": True}]

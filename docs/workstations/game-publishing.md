@@ -260,10 +260,11 @@ basaltw setup server_lite 192.168.20.45/24 publisher \
   --web-panel --ssl --web-panel-password
 ```
 
-For GitHub releases, add `--gh` and select **Sign in to GitHub** under
-**Git & credentials**. Publishing automatically uses that VM login. Public
-releases also work without signing in. Release imports use GitHub directly
-and work without a checkout on this VM.
+For GitHub releases, add `--gh`. In **Git & credentials**, choose **Sign in
+to GitHub**, or **Check GitHub access** if the VM already has a saved login.
+The panel confirms when GitHub accepts the VM login. Public releases also
+work without signing in. Release imports use GitHub directly and work without
+a checkout on this VM.
 
 #### 3. Build VM
 
@@ -534,9 +535,14 @@ actions, described below.
    [the browser and download setup](#set-up-browser-play-and-downloads-on-itchio)
    to configure how players get the build.
 
-The publisher uses the VM's GitHub CLI login whenever one is available.
-A fine-grained token needs Actions read access to show runs in the
-panel and Contents read access for release imports. **Prepared builds** links
+The publisher uses the VM’s GitHub CLI login. If GitHub rejects the login
+while you’re viewing a private release, open **GitHub sign-in** from the release
+picker, choose **Reconnect GitHub**, and wait for the access check to finish.
+Return to the picker and select **Try again** to keep the same release tag.
+If GitHub accepts the login but the repository is unavailable, check the
+repository’s access for that account. A fine-grained token needs Actions read
+access to show runs in the panel and Contents read access for release imports.
+**Prepared builds** links
 to the release tag's commit and a matching Actions run when available.
 Destinations can also require signed artifact attestations before preparation.
 For versioned filenames and archives with an outer directory,

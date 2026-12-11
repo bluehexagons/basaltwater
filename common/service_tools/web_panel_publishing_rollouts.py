@@ -9,6 +9,7 @@ from common.service_tools.web_panel_publishing import (
     _STYLE, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input,
     _publishing_form, _select, _source_fact, _status,
 )
+from common.service_tools.web_panel_publishing_releases import github_release_error
 from common.service_tools.web_panel_templates import render_document
 from lib.publishing_github import ReleaseImportError, expand_asset_pattern, published_release_archives
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
@@ -178,7 +179,9 @@ def _release_cards(manager, context: dict, repository: str, releases_url: str, t
     try:
         releases = list(published_release_archives(manager.home, repository, tag=tag, private=private))
     except ReleaseImportError as exc:
-        return '<p class="status failed" role="alert">' + _escape(str(exc)) + '</p>'
+        retry = form("browse-track-releases", _hidden("track", context["track"]["id"]) +
+                     (_hidden("tag", tag) if tag else ""), "Try again", style="primary")
+        return github_release_error(exc, retry)
     except (OSError, RuntimeError, ValueError):
         return ('<p class="status failed" role="alert">Could not read GitHub releases. Check the repository, '
                 'the VM’s connection, and its saved GitHub sign-in.</p>')
@@ -226,8 +229,8 @@ def render_track_releases(state, page_style: str, track_id: str, *, tag: str = "
         content += '<p>This track uses completed builds. Go back to the track to enter its build version.</p>'
     if repository:
         releases_url = "https://github.com/" + repository + "/releases"
-        content += ('<p>Choose a tag from <a href="' + _escape(releases_url) + '" target="_blank" rel="noopener noreferrer">' +
-                    _escape(repository) + ' (new tab)</a>. Each required ZIP or tar.gz must be uploaded with a SHA-256 digest.</p>')
+        content += ('<p>Choose a release from <a href="' + _escape(releases_url) + '" target="_blank" rel="noopener noreferrer">' +
+                    _escape(repository) + ' (new tab)</a>. You’ll review the rollout before uploading.</p>')
         if context["completed"]:
             content += '<p>Local and shared builds must match this tag. The VM checks their versions during preparation.</p>'
         lookup = form("browse-track-releases", tracked + _input("tag", "GitHub release tag", tag[:128], hint="For example, v1.2.3."),

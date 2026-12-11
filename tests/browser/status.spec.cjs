@@ -30,6 +30,7 @@ from lib.publishing import Publishing
 from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import login_view
 from lib.publishing_build_status import project_build_sources
+from lib.publishing_github import GitHubSignInRequired
 from lib.publishing_itch import work_check
 from lib.publishing_preparation import queue_preparation, work_preparations
 from lib.publishing_rollouts import allow_rollout_itch_retry, approve_rollout, check_rollout_channel, confirm_steam, github_group, import_github_group, link_github_destination, restore_rollout_archive, review_token, rollout_details, save_group, save_track, start_rollout
@@ -184,11 +185,13 @@ with TemporaryDirectory() as directory:
                         else:
                             with patch("lib.publishing_github._metadata", side_effect=AssertionError("Local resume should be offline")):
                                 print(render_track_releases(state, _PAGE_STYLE, track["id"], tag=fields["tag"]))
-                    elif mode == "github-project-track-releases":
+                    elif mode in {"github-project-track-releases", "github-project-track-rejected"}:
                         incomplete = {"tag_name": "v2.0.0-rc.1", "draft": False, "prerelease": True, "assets": []}
                         tag = fields.get("tag", "")
-                        with patch("lib.publishing_github._metadata", return_value=ready if tag else [incomplete, ready]), \
-                             patch("lib.publishing_github._release_token", return_value=""):
+                        rejected = mode == "github-project-track-rejected"
+                        with patch("lib.publishing_github._metadata", return_value=ready if tag else [incomplete, ready],
+                                   side_effect=GitHubSignInRequired("GitHub rejected the VM’s login.") if rejected else None), \
+                             patch("lib.publishing_github._release_token", return_value="fixture-token"):
                             print(render_track_releases(state, _PAGE_STYLE, fields["track"], tag=tag))
                     else:
                         rollout = start_rollout(publisher, fields["track"], fields["revision"], fields["version"],
@@ -208,11 +211,13 @@ with TemporaryDirectory() as directory:
             phase = mode.removeprefix("github-login-")
             state.manifest = {"username": "publisher", "host": "publisher.example.test"}
             state.git_settings = SimpleNamespace(
-                github_login=SimpleNamespace(snapshot=lambda: (phase, "ABCD-1234" if phase == "authorize" else "")),
-                github_snapshot=lambda: {"github_user": "fixture-user"},
+                github_login=SimpleNamespace(snapshot=lambda: ({"saved": "idle", "checking": "verifying"}.get(phase, phase),
+                    {"authorize": "ABCD-1234", "complete": "fixture-user"}.get(phase, ""))),
+                github_snapshot=lambda: {"github_user": "fixture-user" if phase != "idle" else ""},
                 snapshot=lambda: {"available": True, "name": "", "email": "", "git_error": "",
-                                  "github_error": "", "github_present": False})
-            if phase in {"idle", "waiting"}:
+                                  "github_error": "", "github_present": phase in {"saved", "checking"},
+                                  "github_user": "fixture-user" if phase in {"saved", "checking"} else ""})
+            if phase in {"idle", "waiting", "saved", "checking"}:
                 print(render_credentials(state, _PAGE_STYLE, {}, github_sign_in=True))
             else:
                 print(render_github_login(state))
@@ -798,7 +803,7 @@ test('GitHub release picker recovers from a lookup error and submits the selecte
   await browse.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('alert')).toContainText('Could not list GitHub releases');
-  await page.getByRole('button', {name: 'Reload releases'}).click();
+  await page.getByRole('button', {name: 'Try again'}).click();
   await expect(page.getByText('Prerelease', {exact: true})).toBeVisible();
   const picker = page.getByRole('combobox', {name: 'Archive for v2-rc1'});
   await expect(picker).toHaveValue(/^[a-f0-9]{64}\|game-v2-rc1\.zip$/);
@@ -929,7 +934,7 @@ test('Steam destination uses the same GitHub repository picker', async ({page}) 
   await expect(form.getByLabel('GitHub repository', {exact: false})).toHaveValue('owner/steam-game');
 });
 
-test('GitHub sign-in shows the device code and completes without a page refresh', async ({page}) => {
+test('GitHub sign-in verifies the saved login after authorization without a page refresh', async ({page}) => {
   let phase = 'idle';
   let posted;
   await page.route(origin + '/credentials', async route => {
@@ -953,10 +958,12 @@ test('GitHub sign-in shows the device code and completes without a page refresh'
   const authorize = page.getByRole('link', {name: 'Open GitHub to authorize'});
   await expect(authorize).toHaveAttribute('href', 'https://github.com/login/device');
   await expect(authorize).toHaveAttribute('target', '_blank');
-  phase = 'complete';
-  await expect(page.getByText('GitHub sign-in complete.', {exact: false})).toBeVisible();
-  await expect(page.getByText('Saved account · fixture-user', {exact: true})).toBeVisible();
+  phase = 'verifying';
+  await expect(page.getByRole('status').filter({hasText: 'Checking GitHub access for publishing'})).toBeVisible();
   await expect(page.getByText('ABCD-1234', {exact: true})).toHaveCount(0);
+  phase = 'complete';
+  await expect(page.getByRole('status').filter({hasText: 'GitHub accepted the VM’s login for fixture-user'})).toBeVisible();
+  await expect(page.getByRole('textbox', {name: 'Author name'})).toBeHidden();
 });
 
 test('GitHub project import leads to storefront setup on a narrow screen', async ({page}) => {
@@ -1101,6 +1108,51 @@ test('publishing track chooses a GitHub release with matching archives', async (
   await page.getByRole('button', {name: 'Prepare v1.2.3'}).click();
   await expect(page.getByText('Preparation queued')).toBeVisible();
   await expect(page.getByRole('button', {name: 'Approve uploads'})).toHaveCount(0);
+});
+
+test('a private release preserves its tag while the operator checks and reconnects GitHub', async ({page, context}) => {
+  await page.setViewportSize({width: 390, height: 900});
+  const headers = (await page.request.get(origin + '/')).headers();
+  let connected = false;
+  await context.route(origin + '/credentials', route => route.fulfill({headers, body: publishingFragment('github-login-saved')}));
+  await context.route(origin + '/actions/credentials/github-check', route =>
+    route.fulfill({headers, body: publishingFragment('github-login-checking')}));
+  await context.route(origin + '/actions/credentials/github-login', route => {
+    connected = true;
+    return route.fulfill({headers, body: publishingFragment('github-login-waiting')});
+  });
+  await context.route(origin + '/credentials/github-status', route => route.fulfill({
+    contentType: 'text/html', body: publishingFragment(connected ? 'github-login-complete' : 'github-login-rejected'),
+  }));
+  await page.route(origin + '/publishing', route => route.fulfill({headers, body: publishingFragment('github-project-linked')}));
+  await page.route(origin + '/actions/publishing/browse-track-releases', async route => {
+    const body = route.request().postData();
+    const tag = new URLSearchParams(body).get('tag');
+    if (connected) expect(tag).toBe('v1.2.3');
+    return route.fulfill({headers, body: publishingFragment(tag && !connected ?
+      'github-project-track-rejected' : 'github-project-track-releases', body)});
+  });
+  await page.goto(origin + '/publishing#projects');
+  await page.getByRole('button', {name: 'Choose a GitHub release'}).click();
+  await page.getByText('Find a specific tag', {exact: true}).click();
+  const tag = page.getByRole('textbox', {name: 'GitHub release tag'});
+  await tag.fill('v1.2.3');
+  await tag.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('GitHub rejected the VM’s login');
+  const [credentials] = await Promise.all([
+    context.waitForEvent('page'), page.getByRole('link', {name: 'Open GitHub sign-in (new tab)'}).click(),
+  ]);
+  try {
+    await credentials.getByRole('button', {name: 'Check GitHub access'}).click();
+    await expect(credentials.getByRole('status').filter({hasText: 'The VM needs a fresh GitHub login'})).toBeVisible();
+    await credentials.getByRole('button', {name: 'Reconnect GitHub'}).click();
+    await expect(credentials.getByRole('status').filter({hasText: 'GitHub accepted the VM’s login for fixture-user'})).toBeVisible();
+  } finally {
+    await credentials.close();
+  }
+  await expect(tag).toHaveValue('v1.2.3');
+  await page.getByRole('button', {name: 'Try again'}).click();
+  await expect(page.getByRole('button', {name: 'Prepare v1.2.3'})).toBeVisible();
 });
 
 test('publishing handoff from Testing carries the same tag and resumes an existing Default rollout', async ({page}) => {

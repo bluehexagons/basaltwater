@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -85,8 +86,16 @@ class AgentGitHubTests(unittest.TestCase):
                 'while [ ! -e "$HOME/approved" ]; do sleep 0.05; done\n'
             )
             gh.chmod(0o700)
-            login = agent_github.GitHubLogin(home)
+            checking, checked = threading.Event(), threading.Event()
+
+            def verify():
+                checking.set()
+                checked.wait(5)
+                return "complete", "fixture-user"
+
+            login = agent_github.GitHubLogin(home, verify)
             self.addCleanup(login.cancel)
+            self.addCleanup(checked.set)
             with patch.object(agent_github.shutil, "which", return_value=str(gh)):
                 login.start()
                 self.assertEqual(self.wait_for(login, "authorize"), ("authorize", "ABCD-1234"))
@@ -94,7 +103,20 @@ class AgentGitHubTests(unittest.TestCase):
                 self.assertEqual(login.snapshot(), ("authorize", "ABCD-1234"))
                 login.cancel()
                 self.assertEqual(self.wait_for(login, "cancelled"), ("cancelled", ""))
+                self.assertFalse(checking.is_set())
                 login.start()
                 self.assertEqual(self.wait_for(login, "authorize"), ("authorize", "ABCD-1234"))
                 (home / "approved").touch()
-                self.assertEqual(self.wait_for(login, "complete"), ("complete", ""))
+                self.assertTrue(checking.wait(5))
+                self.assertEqual(login.snapshot(), ("verifying", ""))
+                login.start()
+                login.check()
+                checked.set()
+                self.assertEqual(self.wait_for(login, "complete"), ("complete", "fixture-user"))
+
+    def test_saved_login_check_can_report_rejection_without_starting_a_new_login(self):
+        login = agent_github.GitHubLogin(Path("/home/fixture"), lambda: ("rejected", ""))
+        with patch.object(agent_github.subprocess, "Popen") as start:
+            login.check()
+            self.assertEqual(self.wait_for(login, "rejected"), ("rejected", ""))
+        start.assert_not_called()

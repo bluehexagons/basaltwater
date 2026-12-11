@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 import os
 from pathlib import Path
@@ -24,7 +25,7 @@ _DEVICE_CODE = re.compile(
     rb"|One-time code \(([A-Z0-9]{4}-[A-Z0-9]{4})\) copied to clipboard)\r?"
 )
 _LOGIN_SECONDS = 15 * 60
-ACTIVE_LOGIN = frozenset({"waiting", "authorize", "cancelling"})
+ACTIVE_LOGIN = frozenset({"waiting", "authorize", "cancelling", "verifying"})
 
 
 def environment(home: Path) -> dict[str, str]:
@@ -98,18 +99,19 @@ def repository_info(home: Path, repository: str) -> dict[str, str | bool | int]:
 
 
 class GitHubLogin:
-    """One bounded CLI device sign-in with only the one-time code exposed."""
+    """One device sign-in or check at a time for the setup account."""
 
-    def __init__(self, home: Path) -> None:
+    def __init__(self, home: Path, verify: Callable[[], tuple[str, str]]) -> None:
         self.home = home
+        self._verify = verify
         self._lock = threading.Lock()
         self._process: subprocess.Popen | None = None
         self._state = "idle"
-        self._code = ""
+        self._detail = ""
 
     def snapshot(self) -> tuple[str, str]:
         with self._lock:
-            return self._state, self._code
+            return self._state, self._detail
 
     def start(self) -> None:
         env = environment(self.home)
@@ -117,7 +119,7 @@ class GitHubLogin:
         if not gh:
             raise RuntimeError("Install GitHub CLI before signing in")
         with self._lock:
-            if self._process is not None:
+            if self._state in ACTIVE_LOGIN:
                 return
             # The operator opens GitHub on their own device, never on the VM.
             env["GH_BROWSER"] = "/usr/bin/false"
@@ -127,13 +129,28 @@ class GitHubLogin:
                 stderr=subprocess.STDOUT, start_new_session=True, umask=0o077,
             )
             self._process = process
-            self._state, self._code = "waiting", ""
+            self._state, self._detail = "waiting", ""
             threading.Thread(target=self._finish, args=(process,), daemon=True).start()
+
+    def check(self) -> None:
+        with self._lock:
+            if self._state in ACTIVE_LOGIN:
+                return
+            self._state, self._detail = "verifying", ""
+            threading.Thread(target=self._check, daemon=True).start()
+
+    def _check(self) -> None:
+        state, detail = "unavailable", ""
+        try:
+            state, detail = self._verify()
+        finally:
+            with self._lock:
+                self._state, self._detail = state, detail
 
     def cancel(self) -> None:
         with self._lock:
-            if self._process is not None:
-                self._state, self._code = "cancelling", ""
+            if self._process is not None and self._state in {"waiting", "authorize"}:
+                self._state, self._detail = "cancelling", ""
                 try:
                     os.killpg(self._process.pid, signal.SIGTERM)
                 except ProcessLookupError:
@@ -141,8 +158,8 @@ class GitHubLogin:
 
     def reset(self) -> None:
         with self._lock:
-            if self._process is None:
-                self._state, self._code = "idle", ""
+            if self._state not in ACTIVE_LOGIN:
+                self._state, self._detail = "idle", ""
 
     def _finish(self, process: subprocess.Popen) -> None:
         deadline = time.monotonic() + _LOGIN_SECONDS
@@ -166,11 +183,11 @@ class GitHubLogin:
                         if match := _DEVICE_CODE.fullmatch(line):
                             with self._lock:
                                 if self._state == "waiting":
-                                    self._state, self._code = "authorize", (match[1] or match[2]).decode("ascii")
+                                    self._state, self._detail = "authorize", (match[1] or match[2]).decode("ascii")
                 with self._lock:
                     timeout = 1 if self._state == "cancelling" else max(0, deadline - time.monotonic())
                 if process.wait(timeout=timeout) == 0:
-                    state = "complete"
+                    state = "verifying"
         except subprocess.TimeoutExpired:
             state = "expired"
             _terminate_timed_out_process(process)
@@ -182,7 +199,9 @@ class GitHubLogin:
             except subprocess.TimeoutExpired:
                 pass
             with self._lock:
-                if state != "complete" and self._state == "cancelling":
+                if self._state == "cancelling":
                     state = "cancelled"
-                self._state, self._code = state, ""
+                self._state, self._detail = state, ""
                 self._process = None
+            if state == "verifying":
+                self._check()

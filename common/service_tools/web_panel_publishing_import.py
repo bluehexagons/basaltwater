@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 
+from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing import (
     IMPORT_PATH, _STYLE, _checkbox, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input,
     _itch_channel_help, _select,
@@ -13,7 +14,8 @@ from lib.publishing import DestinationExists, target
 from lib.publishing_archive import archive_directory
 from lib.publishing_artifacts import checked_directory
 from lib.publishing_github import (
-    ReleaseImportError, ReleasePending, release_asset_pattern, release_choices, suggest_asset_pattern, workflow_filename,
+    GitHubSignInRequired, ReleaseImportError, ReleasePending, release_asset_pattern, release_choices, suggest_asset_pattern,
+    workflow_filename,
 )
 from lib.publishing_itch import list_channels
 from lib.publishing_project_import import (
@@ -101,7 +103,7 @@ def _channels(channels: list[dict]) -> str:
 
 
 def _configure(state, values: dict[str, str], *, channels: list | None = None, release: tuple[str, list] | None = None,
-               notice: str = "", error: str = "", existing: str = "") -> str:
+               notice: str = "", error: str = "", existing: str = "", reconnect_github: bool = False) -> str:
     game = values["game"]
     fields = _hidden("game", game)
     channel_names = [channel["name"] for channel in channels or []]
@@ -147,9 +149,10 @@ def _configure(state, values: dict[str, str], *, channels: list | None = None, r
                        opened=bool(error or notice))
     existing_link = ('<p class="status" role="status">This itch.io channel is already configured. '
                      '<a href="/publishing#project-' + _escape(existing) + '">Open the saved destination</a></p>') if existing else ""
+    reconnect = '<p>' + GITHUB_SIGN_IN_LINK + ', then choose Find release archives again.</p>' if reconnect_github else ""
     return ('<section class="publishing-card"><h2>Configure ' + _escape(values.get("title") or game) + "</h2><p><code>" + _escape(game) +
             '</code> · <a href="' + IMPORT_PATH + '">Choose a different game</a></p>' +
-            existing_link + (_notice(error, error=True) if error else _notice(notice) if notice else "") +
+            existing_link + (_notice(error, error=True) if error else _notice(notice) if notice else "") + reconnect +
             _form(state, fields + _button("Review destination", "review", primary=True)) + '</section>')
 
 
@@ -360,6 +363,8 @@ def import_action(state, values: dict[str, str]) -> tuple[str, str]:
         error = "GitHub returned no published release on this track. You can enter the planned archive filename."
     except DestinationExists as exc:
         error = str(exc) if values.get("id") else ID_CHANGED
+    except GitHubSignInRequired as exc:
+        return _configure(state, values, error=str(exc), reconnect_github=True), ""
     except (DiscoveryError, ReleaseImportError) as exc:
         error = str(exc)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):

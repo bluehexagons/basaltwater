@@ -5,12 +5,13 @@ from __future__ import annotations
 import subprocess
 from urllib.parse import parse_qs, urlencode
 
+from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing import (
     _STYLE, _checkbox, _destination, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input, _itch_channel_help, _select,
 )
 from common.service_tools.web_panel_publishing_import import _button, _notice, _release_picker, _safe_address
 from common.service_tools.web_panel_templates import render_document
-from lib.publishing_github import ReleaseImportError, ReleasePending, release_choices
+from lib.publishing_github import GitHubSignInRequired, ReleaseImportError, ReleasePending, release_choices
 from lib.publishing_project_import import DiscoveryError, github_repository, itch_game, list_itch_games
 from lib.publishing_release_storage import archive_default, release_mount
 from lib.publishing_rollouts import (
@@ -108,7 +109,7 @@ def _existing_destinations(group: dict, service: str, tracks: list[dict], destin
 
 def render_destination(state, page_style: str, group: dict, service: str, values: dict[str, str] | None = None, *,
                        track_id: str = "", error: str = "", release: tuple[str, list[str]] | None = None,
-                       catalog: list | None = None) -> str:
+                       catalog: list | None = None, reconnect_github: bool = False) -> str:
     values = values or {}
     group_id = group["id"]
     with state.publishing.store.transaction() as db:
@@ -150,6 +151,8 @@ def render_destination(state, page_style: str, group: dict, service: str, values
         content += track_suggestions
     if error:
         content += _notice(error, error=True)
+    if reconnect_github:
+        content += '<p>' + GITHUB_SIGN_IN_LINK + ', then choose Find release archives again.</p>'
     if fixed and (fixed["steam"] if service == "steamcmd" else
                   len(fixed["destinations"]) - bool(fixed["steam"]) >= MAX_ITCH_CHANNELS):
         content += _notice("This track already has a Steam destination." if service == "steamcmd" else
@@ -299,6 +302,9 @@ def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
         return "", project_href(group_id, track=saved["id"])
     except ReleasePending:
         error = "GitHub has no published release on the selected track. You can enter the planned archive filename."
+    except GitHubSignInRequired as exc:
+        return render_destination(state, page_style, group, service, values, track_id=track_id,
+                                  error=str(exc), reconnect_github=True), ""
     except (DiscoveryError, RolloutError, ReleaseImportError) as exc:
         error = str(exc)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
