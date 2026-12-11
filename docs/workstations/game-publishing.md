@@ -339,8 +339,9 @@ for terminal sign-in and session removal.
    You can browse storefront projects
    using the saved itch.io account API key or Steamworks publisher key.
    **Find release archives** shows build files from the latest release on the
-   selected GitHub release track. Select a filename or version pattern for each
-   destination. For multiple Steam depots, map one archive per depot under
+   selected GitHub release track. Save a filename or version pattern for each
+   destination to skip file selection on future releases. For multiple Steam
+   depots, map one archive per depot under
    **Advanced destination settings**. Set **Archive storage mount** there to
    keep compressed builds on a mounted HDD or Samba share. The field is
    prefilled when VM setup configured a publishing data disk.
@@ -362,6 +363,79 @@ change its build source and archive options.
 To change a saved storefront target, unlink it from its tracks first or add
 the new target as a separate destination. Use **Open recent rollout** on a
 track to return to its latest review or upload.
+
+### Keep publishing mappings in the repository
+
+Add `.basaltwater/publishing.json` to the repository’s default branch. In
+Publishing, open the GitHub-linked project and choose **Project settings →
+Import repository publishing plan**. Load the plan using the VM’s GitHub
+account, review the storefront targets and archive patterns, and select
+**Apply publishing plan**. Then use **Choose GitHub release** on the track.
+Upload approval and the Steamworks switch happen after build preparation.
+
+```json
+{
+  "version": 1,
+  "tracks": [
+    {
+      "name": "Testing",
+      "itch": [
+        { "target": "studio/game:web-testing", "archive": "game-web.zip" },
+        { "target": "studio/game:windows-testing", "archive": "game-win-{tag}.zip" },
+        { "target": "studio/game:linux-testing", "archive": "game-linux-{tag}.tar.gz" }
+      ],
+      "steam": {
+        "app": "1000000",
+        "branch": "testing",
+        "depots": { "1000001": "game-win-{tag}.zip", "1000002": "game-linux-{tag}.tar.gz" }
+      }
+    },
+    {
+      "name": "Demo Testing",
+      "edition": "demo",
+      "itch": [{ "target": "studio/game:demo-windows-testing", "archive": "game-demo-win-{tag}.zip" }],
+      "steam": {
+        "app": "2000000",
+        "branch": "testing",
+        "depots": { "2000001": "game-demo-win-{tag}.zip" }
+      }
+    }
+  ]
+}
+```
+
+Use the exact release asset filename or a pattern with `{tag}` (such as
+`v1.2.3`) or `{version}` (`1.2.3`). Use `"unwrap": true` on an itch.io
+channel or Steam app to strip an outer archive folder, and `"hidden": true`
+on an itch.io channel to create it as hidden. Edition defaults to `full`.
+A plan can define up to eight tracks, with up to six itch.io channels and
+one Steam app with up to eight depots per track. Tracks may share the same
+Steam app across branches within an edition if the depot mappings match.
+
+Reimport a changed plan to add tracks or destinations and update archive
+mappings. Include every track that shares a Steam app when changing its
+archive settings. Existing storage and attestation settings are kept. To remove or
+replace a destination, or change a Steam branch or depot IDs, review the
+existing track and destination settings in the panel first. Sign in under
+**Accounts** to supply the Steam build account for new apps, or enter its
+name when reviewing the plan. Keep sign-in details on the VM.
+
+### Configure demo releases
+
+Create a separate track such as **Demo** or **Demo Testing** and choose the
+**Demo** edition in the panel or set `"edition": "demo"` in the repository
+plan. Publish demo archives in the same GitHub release as the full game or
+choose a dedicated release tag. Full-game and demo tracks have separate
+rollouts, so you can approve either without updating the other.
+
+- **itch.io downloads.** Give the demo its own channels, such as `demo-windows`
+  and `demo-linux`. After the first approved upload, mark each demo download
+  in the itch.io **Edit game** screen. Use a separate itch.io project for a
+  demo browser embed alongside the full game’s embed.
+  [itch.io demo and upload settings](https://itch.io/docs/creators/getting-started#uploading-your-game)
+- **Steam.** Use the demo’s AppID and depots set up for the full game in
+  Steamworks. The demo has its own branch and Steamworks switch.
+  [Steamworks demo setup](https://partner.steamgames.com/doc/store/application/demos)
 
 ### Start with a storefront or completed build
 
@@ -460,9 +534,10 @@ versioned ZIPs on the share for later approval and retries. See the
 
 ### Import a GitHub release
 
-Use a rollout when Steam and itch.io should receive the same version. Configure
-each storefront destination once, with its own saved archive filename or depot
-mapping. A single Steam destination can serve multiple branches. Give testing
+Use a rollout to ship the same version to multiple itch.io channels or to both
+Steam and itch.io. Each destination can use a saved archive mapping or an
+archive selected for that release. A single Steam destination can serve
+multiple branches. Give testing
 and default builds separate itch.io destinations. Use a dedicated itch.io
 project for a second browser embed, as described in
 [the browser and download setup](#set-up-browser-play-and-downloads-on-itchio).
@@ -473,8 +548,10 @@ project for a second browser embed, as described in
    Steam destination, the `default` branch, and regular itch.io channels.
 2. On the track, select **Choose GitHub release**. The panel shows which
    itch.io channel archives and Steam depot archives are available for each tag.
-   If the tag is older, use **Find a release by tag**. Select **Prepare** for the
-   release you want. Any completed local or shared builds in the track must
+   If some destinations still need mappings, select **Choose archives** for the
+   tag and assign one archive to each channel or depot. If the tag is older,
+   use **Find a release by tag**. Select **Prepare** for the release you want.
+   Any completed local or shared builds in the track must
    match that version.
    Review the prepared builds and choose **Approve uploads** when ready.
    If an earlier upload needs reconciliation, open it from the warning on its
@@ -509,9 +586,11 @@ project for a second browser embed, as described in
 2. Select the tag and verify the archive and the exact itch.io channel. For
    A Simple Snake Game, the repository is `bluehexagons/snake2d` and the browser
    build is `snake-web.zip`. On a picker with an archive selector, choose
-   **Prepare build for review**. A single itch.io channel can use that picker
-   without a saved archive filename. Coordinated tracks use saved filenames
-   to match each destination to the correct archive.
+   **Prepare build for review**. To ship web, Windows, and Linux builds
+   together, choose **Add an itch.io platform channel** for each additional
+   format. Keep the existing channel for its current format so the next upload
+   updates the same itch.io file. Open **Choose GitHub release** on the track
+   and either select each archive or use saved mappings.
 3. Wait for the review screen to show the prepared build. Confirm the version
    and channel, check the approval box, and select **Publish to itch.io**.
    If the track opened a rollout because its archive filename was already

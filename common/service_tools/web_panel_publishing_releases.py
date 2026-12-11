@@ -10,6 +10,7 @@ from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing import (
     _disclose, _escape, _fact, _hidden, _input, _link, _panel, _publishing_form, _publishing_screen, _screen_intro, _select, _time,
 )
+from common.service_tools.web_panel_publishing_navigation import href
 from lib.publishing import project_revision, steam_depots
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError, expand_asset_pattern, release_archive_choices, suggest_asset_pattern
 from lib.publishing_itch import list_channels
@@ -18,6 +19,10 @@ from lib.publishing_store import identifier, now
 
 ACTION = "/actions/publishing/browse-releases"
 ITCH_CHANNELS_ACTION = "/actions/publishing/itch-channels"
+
+
+def archive_size_label(size: int) -> str:
+    return f"{size / (1024 * 1024):,.1f} MiB" if size >= 1024 * 1024 else f"{size:,} bytes"
 
 
 def github_release_error(error: ReleaseImportError, retry: str) -> str:
@@ -35,6 +40,7 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "", t
         revision = project_revision(project)
         if track_id:
             track = require_single_itch_track(publishing.store, db, track_id, project)
+            group = publishing.store.get(db, "publishing_groups", track["group"])
     repository = project.get("github_repository")
     if not repository or project["provider"] not in state.features().tools:
         raise ValueError("Choose an installed publishing destination with a GitHub repository")
@@ -59,6 +65,17 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "", t
                       '<p>' + ('Choose a different archive for each depot from one release in ' if depots else 'Choose an archive from ') +
                       '<a href="https://github.com/' + _escape(repository) + '/releases">' + _escape(repository) +
                       '</a>. You’ll review the prepared build before approving the upload.</p>')
+    if track_id:
+        from common.service_tools.web_panel_publishing_github import project_href
+
+        if group.get("github_repository"):
+            setup = project_href(group["id"], "butler", track_id)
+            label = "add another channel to this track"
+        else:
+            setup = href("project-settings", group=group["id"])
+            label = "link the repository in project settings and add more channels to this track"
+        content += ('<p>Use one itch.io channel per platform. To ship several archives together, '
+                    '<a href="' + _escape(setup) + '">' + label + '</a>.</p>')
     if error:
         content += '<p class="status failed" role="alert">' + _escape(error) + '</p>'
     load_failed = False
@@ -89,7 +106,7 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "", t
                 source = archive["source"]
                 name = source["asset"]
                 size = source["size"]
-                label = name + ' · ' + (f'{size / (1024 * 1024):,.1f} MiB' if size >= 1024 * 1024 else f'{size:,} bytes')
+                label = name + ' · ' + archive_size_label(size)
                 if archive["preferred"]:
                     label += ' · Matches destination'
                 if pattern := suggest_asset_pattern(name, tag):

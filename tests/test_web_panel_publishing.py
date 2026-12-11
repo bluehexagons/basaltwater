@@ -31,7 +31,7 @@ from lib.publishing_build_status import project_build_sources
 from lib.publishing_github import ReleaseImportError
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
-from lib.publishing_rollouts import approve_rollout, confirm_steam, remove_track, review_token, rollout_details, save_group, save_track, start_rollout
+from lib.publishing_rollouts import approve_rollout, confirm_steam, import_github_group, remove_track, review_token, rollout_details, save_group, save_track, start_rollout
 from lib.publishing_steam import set_api_key_from_panel
 from lib.publishing_store import digest, file_lock
 from lib.publishing_worker import work
@@ -424,6 +424,131 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("Enter the exact GitHub release tag", page)
         self.assertRegex(page, r'name="version"[^>]*value="bad/tag"')
         self.assertNotIn('name="source_revision"', page)
+
+    def test_cross_platform_picker_pins_each_itch_channel_and_steam_depot(self):
+        group = import_github_group(self.publisher, "owner/game", 42, False)
+        platforms = ("web", "windows", "linux")
+        for platform in platforms:
+            repository = "Owner/Game" if platform == "linux" else "owner/game"
+            self.publisher.save_project(platform, "", "butler", f"owner/game:{platform}-testing", github_repository=repository)
+        self.publisher.save_project("steam", "", "steamcmd", "123", depot="124", username="publisher",
+                                    extra_depots="125", github_repository="owner/game")
+        track = save_track(self.publisher, group["id"], "Testing", "steam", "testing", list(platforms))
+        csrf = {"csrf": self.state.csrf_token, "track": track["id"]}
+        payload = archive_bytes("fixture")
+        assets = [release(payload, asset=platform + ".zip", asset_id=index, tag="v1")
+                  for index, platform in enumerate(platforms, 42)]
+        release_v1 = {**assets[0], "assets": [item["assets"][0] for item in assets]}
+
+        def browse(tag=""):
+            response = self.handler(panel.publishing_rollouts.RELEASES_ACTION, {**csrf, **({"tag": tag} if tag else {})})
+            response.do_POST()
+            status, page = response._send.call_args.args[:2]
+            self.assertEqual(status, panel.HTTPStatus.OK)
+            return page
+
+        with patch("lib.publishing_github._release_token", return_value=""), patch(
+            "lib.publishing_github._metadata", side_effect=lambda path, *args, **kwargs: release_v1 if "/tags/" in path else [release_v1]
+        ):
+            self.assertIn("Choose archives for v1", browse())
+            page = browse("v1")
+            self.assertIn("import a repository publishing plan", page)
+            selections = {"archive." + platform: platform + ".zip" for platform in platforms}
+            selections.update({"archive.steam.124": "windows.zip", "archive.steam.125": "linux.zip"})
+            selected = {}
+            for field, filename in selections.items():
+                options = re.search(rf'<select name="{re.escape(field)}" required>(.*?)</select>', page).group(1)
+                selected[field] = re.search(rf'<option value="([a-f0-9]{{64}}\|{re.escape(filename)})">', options).group(1)
+            self.assertNotEqual(selected["archive.linux"], selected["archive.steam.125"])
+            fields = {**csrf, "version": "v1", "revision": digest(track),
+                      "source_revision": re.search(r'name="source_revision" value="([a-f0-9]+)"', page).group(1)}
+            with patch.object(self.state.publishing, "start_worker") as worker:
+                for bad, message in (({}, "every unmapped channel or depot"),
+                                     ({**selected, "archive.steam.125": selected["archive.steam.124"]}, "different GitHub archive"),
+                                     ({**selected, "archive.unrelated": selected["archive.steam.124"]}, "A build source changed")):
+                    rejected = self.handler("/actions/publishing/rollout-start", {**fields, **bad})
+                    rejected.do_POST()
+                    self.assertEqual(rejected._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+                    self.assertIn(message, rejected._send.call_args.args[1])
+                worker.assert_not_called()
+                self.assertEqual(self.publisher.status()["preparations"], [])
+                urls = []
+                for _ in range(2):
+                    submitted = self.handler("/actions/publishing/rollout-start", {**fields, **selected})
+                    submitted.do_POST()
+                    submitted.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+                    urls.extend(value for header, value in (call.args for call in submitted.send_header.call_args_list) if header == "Location")
+                self.assertEqual(urls[0], urls[1])
+            self.assertIn("Open rollout for v1", browse())
+            self.assertIn("Change archive choices for v1", browse())
+            self.assertIn("Prepare v1", browse("v1"))
+
+        requests = {item["project"]: item["source"] for item in self.publisher.status()["preparations"]}
+        for platform in platforms:
+            pin, _, filename = selected["archive." + platform].partition("|")
+            repository = "Owner/Game" if platform == "linux" else "owner/game"
+            self.assertEqual(requests[platform], {"kind": "github", "repository": repository, "tag": "v1",
+                                                  "asset": filename, "archive_pin": pin})
+        self.assertEqual({depot: item["asset"] for depot, item in requests["steam"]["depots"].items()},
+                         {"124": "windows.zip", "125": "linux.zip"})
+        self.assertEqual(self.publisher.status()["runs"], [])
+
+    def test_accepts_a_picker_submission_with_every_supported_channel_and_depot(self):
+        group = save_group(self.publisher, "Game")
+        channels = [f"platform-{index}" for index in range(6)]
+        for channel in channels:
+            self.publisher.save_project(channel, "", "butler", "owner/game:" + channel, github_repository="owner/game")
+        depots = [str(index) for index in range(101, 109)]
+        self.publisher.save_project("steam", "", "steamcmd", "100", depot=depots[0], username="gamebuilder",
+                                    extra_depots=",".join(depots[1:]), github_repository="owner/game")
+        track = save_track(self.publisher, group["id"], "Testing", "steam", "testing", channels)
+        context = panel.publishing_rollouts.track_release_context(self.publisher, track["id"], self.state.features().tools)
+        fields = {"csrf": self.state.csrf_token, "track": track["id"], "version": "v1", "revision": digest(track),
+                  "source_revision": context["source_revision"], **{f"archive.{channel}": "a" * 64 + "|game.zip" for channel in channels},
+                  **{f"archive.steam.{depot}": "a" * 64 + f"|game-{depot}.zip" for depot in depots}}
+        with patch.object(self.state.publishing, "start_worker"):
+            handler = self.handler("/actions/publishing/rollout-start", fields)
+            handler.do_POST()
+        handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+        self.assertEqual(len(self.publisher.status()["preparations"]), 7)
+
+    def test_repository_plan_requires_https_operator_and_the_current_review(self):
+        group = import_github_group(self.publisher, "owner/game", 42, False)
+        url = github_projects.plan_href(group["id"])
+        fields = {"csrf": self.state.csrf_token, "group": group["id"]}
+        spec = {"version": 1, "tracks": [{"name": "Demo", "edition": "demo", "itch": [
+            {"target": "owner/game:demo-linux", "archive": "demo.zip", "hidden": False}]}]}
+
+        def post(step, **extra):
+            handler = self.handler(github_projects.ACTION, {**fields, "step": step, **extra})
+            handler.do_POST()
+            return handler._send.call_args
+
+        with patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True), patch(
+            "lib.publishing_plan.repository_publishing_plan", side_effect=lambda *args, **kwargs: json.dumps(spec).encode()
+        ) as fetch:
+            denied = self.handler(url, proto="http")
+            denied.do_GET()
+            self.assertEqual(denied._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+            allowed = self.handler(url)
+            allowed.do_GET()
+            self.assertIn("Load publishing plan", allowed._send.call_args.args[1])
+            fetch.assert_not_called()
+            reviewed = post("plan-review").args[1]
+            self.assertIn("Demo · Demo", reviewed)
+            self.assertIn("Standard visibility for new channel", reviewed)
+            review = re.search(r'name="plan_review" value="([a-f0-9]+)"', reviewed).group(1)
+            spec["tracks"][0]["itch"][0]["archive"] = "changed.zip"
+            stale = post("plan-apply", plan_review=review).args[1]
+            self.assertIn("The repository plan or VM settings changed", stale)
+            self.assertNotIn("owner/game:demo-linux", {item["target"] for item in self.publisher.status()["projects"]})
+            new_review = re.search(r'name="plan_review" value="([a-f0-9]+)"', post("plan-review").args[1]).group(1)
+            applied = post("plan-apply", plan_review=new_review)
+            self.assertEqual(applied.args[0], panel.HTTPStatus.SEE_OTHER)
+            self.assertEqual(applied.kwargs["headers"]["Location"], github_projects.project_href(group["id"]))
+        demo = next(item for item in self.publisher.status()["projects"] if item["target"] == "owner/game:demo-linux")
+        self.assertEqual(demo["github_asset"], "changed.zip")
+        self.assertEqual(self.publisher.status()["preparations"], [])
 
     def test_completed_github_rollout_hands_off_the_same_tag_to_default(self):
         group = save_group(self.publisher, "Example game")

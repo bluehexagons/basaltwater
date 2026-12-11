@@ -1479,7 +1479,7 @@ FIELDS = {
     "draft": {"project", "language", "title", "body", "source", "replaces", "release", "publish_at", "late_minutes"},
     "review": {"draft", "hash", "decision"}, "export": {"draft"}, "handoff": {"draft"}, "post-confirm": {"draft", "url", "confirmation"},
     "group-save": {"group", "title"}, "group-remove": {"group"},
-    "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch"},
+    "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch", "edition"},
     "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version", "source_revision"},
     "rollout-retry": {"rollout", "destination"}, "rollout-approve": {"rollout", "revision", "confirmation"},
     "rollout-steam": {"rollout", "build_id"}, "rollout-itch-check": {"rollout", "destination"},
@@ -1490,7 +1490,8 @@ STEAM_API_ACTIONS = STEAM_LOOKUPS | {"steam-api", "beta-promote"}
 
 
 def publishing_action(state, action: str, values: dict[str, str]) -> dict | None:
-    fields = {key for key in values if action != "prepare-depots" or not key.startswith("depot_")}
+    dynamic_prefix = {"prepare-depots": "depot_", "rollout-start": "archive."}.get(action)
+    fields = {key for key in values if not dynamic_prefix or not key.startswith(dynamic_prefix)}
     if action not in FIELDS or fields - FIELDS[action]:
         raise ValueError("Invalid publishing action")
     manager = state.publishing
@@ -1513,13 +1514,15 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
             steam = values.get("steam", "")
             branch = values.get("branch", "") if steam else ""
             track = rollouts.save_track(manager, values["group"], values["name"], steam, branch,
-                                        values.get("itch", "").split(), track_id=values.get("track", ""), expected=values.get("revision", ""))
+                                        values.get("itch", "").split(), track_id=values.get("track", ""),
+                                        expected=values.get("revision", ""), edition=values.get("edition", ""))
             return {"fragment": "publishing-track-" + track["id"]}
         if action == "track-remove":
             return {"fragment": "publishing-project-" + rollouts.remove_track(manager, values["track"], values["revision"])}
         if action == "rollout-start":
             rollout = rollouts.start_rollout(manager, values["track"], values["revision"], values["version"], tools,
-                                             source_revision=values.get("source_revision"))
+                                             source_revision=values.get("source_revision"),
+                                             archives={key: value for key, value in values.items() if key.startswith("archive.")})
             manager.start_worker(queue="preparation")
             return {"rollout": rollout["id"]}
         rollout_id = values["rollout"]

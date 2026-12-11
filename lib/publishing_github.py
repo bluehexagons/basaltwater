@@ -43,6 +43,7 @@ PUBLISHED_RELEASES = "/releases?per_page=30"
 WORKFLOW_RUN_LIMIT = 5
 BROWSE_RELEASE_LIMIT = 15
 BROWSE_ASSETS_PER_RELEASE = 20
+PUBLISHING_PLAN_PATH = ".basaltwater/publishing.json"
 _Result = TypeVar("_Result")
 
 
@@ -56,6 +57,10 @@ class GitHubSignInRequired(ReleaseImportError):
 
 class ReleasePending(ReleaseImportError):
     """The requested release track is visible but has no published build yet."""
+
+
+class RepositoryFileMissing(ReleaseImportError):
+    """GitHub could not find the repository file."""
 
 
 class ArchiveSelectionChanged(ReleaseImportError):
@@ -258,6 +263,8 @@ def _response(path: str, accept: str, token: str, *, download: bool = False, tim
                 raise GitHubRetry("GitHub is temporarily unable to serve the request.", retry_at=_retry_time(response))
             if host == API_HOST and response.status == 404 and path.endswith("/releases/latest"):
                 raise ReleasePending("Waiting for a published GitHub release. You can also import a specific tag.")
+            if host == API_HOST and response.status == 404 and "/contents/" in path:
+                raise RepositoryFileMissing("GitHub could not read the file. Check that it is on the default branch and the VM can read the repository.")
             if host == API_HOST and response.status == 403:
                 raise ReleaseImportError("GitHub denied access. Check that this VM’s account can read the repository and its releases.")
             if host == API_HOST and response.status == 404:
@@ -284,6 +291,22 @@ def _metadata(path: str, token: str, *, timeout: int | None = None):
         return parse_json(data)
     except ValueError:
         raise GitHubRetry("GitHub returned an unreadable API response. Try again and check the VM’s connection if it persists.") from None
+
+
+def repository_publishing_plan(home: Path, repository: str, *, private: bool, limit: int) -> bytes:
+    """Read only the fixed Basaltwater configuration from GitHub's default branch."""
+    repository = validate_github_runner_repository(repository)
+
+    def read(token: str) -> bytes:
+        path = f"/repos/{repository}/contents/{PUBLISHING_PLAN_PATH}"
+        with _response(path, "application/vnd.github.raw+json", token, timeout=7) as response, _network_request():
+            data = response.read(limit + 1)
+        if len(data) > limit:
+            raise ReleaseImportError("The repository publishing plan exceeds the size limit.")
+        return data
+
+    data, _ = _release_request(home, private, read)
+    return data
 
 
 def verified_login(home: Path) -> str:

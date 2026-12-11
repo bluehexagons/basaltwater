@@ -111,8 +111,8 @@ from common.service_tools import web_panel_publishing_releases as publishing_rel
 from common.service_tools import web_panel_publishing_rollouts as publishing_rollouts
 from common.service_tools import web_panel_publishing_github as publishing_github
 from common.service_tools import web_panel_publishing_navigation as publishing_navigation
-from lib.publishing import Publishing
-from lib.publishing_rollouts import MAX_ITCH_CHANNELS, RolloutError, rollout_details
+from lib.publishing import MAX_STEAM_DEPOTS, Publishing
+from lib.publishing_rollouts import MAX_ITCH_CHANNELS, RolloutError, github_group, rollout_details
 from lib.publishing_auth import PublishingAuth
 from lib.publishing_build_status import PublishingBuildStatus
 from lib.publishing_preparation import ReleaseTrackChanged
@@ -1955,7 +1955,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             "/publishing": "publishing", PUBLISHING_ACCOUNT_STATUS_PATH: "publishing", PUBLISHING_WORKFLOW_STATUS_PATH: "publishing",
             publishing_rollouts.PATH: "publishing", publishing_rollouts.STATUS_PATH: "publishing",
             publishing_rollouts.RELEASES_ACTION: "publishing",
-            publishing_github.PATH: "publishing", publishing_github.ACTION: "publishing",
+            publishing_github.PATH: "publishing", publishing_github.PLAN_PATH: "publishing", publishing_github.ACTION: "publishing",
             PUBLISHING_BUILD_STATUS_PATH: "publishing",
             PUBLISHING_IMPORT_PATH: "publishing", publishing_import.ACTION: "publishing", publishing_releases.ACTION: "publishing",
             publishing_releases.ITCH_CHANNELS_ACTION: "publishing", "/actions/publishing/steam-catalog": "publishing",
@@ -2291,6 +2291,19 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 return
             self._send(HTTPStatus.OK, body, "text/html")
             return
+        if path == publishing_github.PLAN_PATH:
+            if not self._require_https_operator():
+                return
+            try:
+                group, service, track = publishing_github.parse_query(parsed.query)
+                if not group or service or track:
+                    raise ValueError("Choose a GitHub project")
+                body = publishing_github.render_plan(self.state, _PAGE_STYLE, github_group(self.state.publishing, group))
+            except (OSError, RuntimeError, ValueError):
+                self._send(HTTPStatus.UNPROCESSABLE_ENTITY, "Open the GitHub project from Publishing and try again.\n", "text/plain")
+                return
+            self._send(HTTPStatus.OK, body, "text/html")
+            return
         if path in {PUBLISHING_ACCOUNT_STATUS_PATH, PUBLISHING_WORKFLOW_STATUS_PATH, PUBLISHING_BUILD_STATUS_PATH}:
             account = path == PUBLISHING_ACCOUNT_STATUS_PATH
             https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
@@ -2449,6 +2462,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         field_limit = {"/actions/shares/review": 72, "/actions/agent-task/save": 48,
                        "/actions/publishing/project": len(PUBLISHING_FIELDS["project"]) + 1,
+                       "/actions/publishing/rollout-start": len(PUBLISHING_FIELDS["rollout-start"]) + 1 + MAX_ITCH_CHANNELS + MAX_STEAM_DEPOTS,
                        publishing_import.ACTION: len(publishing_import.FIELDS) + 1,
                        publishing_github.ACTION: len(publishing_github.FIELDS) + 1,
                        t3_panel.PAIRING_ACTION: 3}.get(path, 18)
@@ -2715,7 +2729,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.BAD_REQUEST, "Choose valid itch.io channels\n", "text/plain")
                 return
             values = {**values, "itch": [itch]}
-        fields = {key for key in values if action != "prepare-depots" or not key.startswith("depot_")}
+        dynamic_prefix = {"prepare-depots": "depot_", "rollout-start": "archive."}.get(action)
+        fields = {key for key in values if not dynamic_prefix or not key.startswith(dynamic_prefix)}
         if fields - {"csrf", *PUBLISHING_FIELDS[action]} or any(len(entries) != 1 for entries in values.values()):
             self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing action\n", "text/plain")
             return

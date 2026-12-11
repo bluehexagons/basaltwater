@@ -8,6 +8,7 @@ import re
 
 from lib.publishing import Publishing, project_revision, provider, steam_depots, target, upload_identity
 from lib.publishing_archive import retained_archives
+from lib.publishing_github import release_asset_name
 from lib.publishing_itch import allow_retry_from_panel, queue_check, rollout_channel_status, status_build_id
 from lib.publishing_preparation import _queue_preparation, queue_archive_restore, queue_rollout_preparation
 from lib.publishing_store import PublishingBusy, digest, identifier, now, safe_text
@@ -16,6 +17,7 @@ from lib.validation import validate_github_runner_repository
 
 
 MAX_ITCH_CHANNELS = 6
+EDITIONS = {"full": "Full game", "demo": "Demo"}
 SUCCESS = {"uploaded", "operator-confirmed"}
 ACTIVE = {"queued", "running"}
 UNCERTAIN = {"unknown", "uploaded-unverified"}
@@ -118,7 +120,7 @@ def remove_group(manager: Publishing, group_id: str) -> None:
 
 
 def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch: str, itch: list[str],
-               *, track_id: str = "", expected: str = "", db=None) -> dict:
+               *, track_id: str = "", expected: str = "", edition: str = "", db=None) -> dict:
     try:
         name = safe_text(name.strip(), limit=60)
     except ValueError:
@@ -137,6 +139,9 @@ def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch
             track = _require(db, "publishing_tracks", track_id, "track")
             if track["group"] != group_id or digest(track) != expected:
                 raise RolloutError("This track changed. Reopen its settings and try again.")
+        edition = edition or (track or {}).get("edition", "full")
+        if edition not in EDITIONS:
+            raise RolloutError("Choose Full game or Demo for this track.")
         members = ([steam] if steam else []) + sorted(itch)
         destinations = [_require(db, "projects", member, "destination") for member in members]
         if any(not destination_matches_repository(item, group.get("github_repository", "")) for item in destinations):
@@ -157,12 +162,16 @@ def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch
                 raise RolloutError("An itch.io channel can belong to one track. Choose a separate testing or default channel.")
             if steam and other["steam"] == steam and other["branch"].lower() == branch.lower():
                 raise RolloutError("That Steam destination and branch already belong to another track.")
+            if steam and other["steam"] == steam and other.get("edition", "full") != edition:
+                raise RolloutError("Use a separate Steam AppID for the demo.")
             for key in set(other["destinations"]) - set(members):
                 item = manager.store.get(db, "projects", key)
                 if (item["provider"], item["target"]) in targets:
                     raise RolloutError("This storefront target already has a linked destination. Use that destination in the track.")
         updated = {"id": track_id or manager.store.new_id(), "group": group_id, "name": name,
                    "destinations": members, "steam": steam, "branch": branch}
+        if edition != "full":
+            updated["edition"] = edition
         if track and {key: value for key, value in track.items() if key != "revision"} == updated:
             return track
         updated["revision"] = manager.store.new_id()
@@ -173,7 +182,8 @@ def link_github_destination(manager: Publishing, group_id: str, service: str, tr
                             existing: str = "", storefront_target: str = "", depot: str = "", username: str = "",
                             asset: str = "", prerelease: bool = False, extra_depots: str = "",
                             depot_assets: str = "", hidden: bool = False, unwrap: bool = False,
-                            github_storage: str | None = None, track_id: str = "", expected: str = "") -> dict:
+                            github_storage: str | None = None, track_id: str = "", expected: str = "",
+                            edition: str = "") -> dict:
     service = provider(service)
     with manager.store.transaction() as db:
         group = _require(db, "publishing_groups", group_id, "project")
@@ -189,6 +199,8 @@ def link_github_destination(manager: Publishing, group_id: str, service: str, tr
             tracks = manager.store.records(db, "publishing_tracks")
             track = next((item for item in tracks if item["group"] == group_id
                           and item["name"].casefold() == track_name.strip().casefold()), {})
+        if track and edition and edition != track.get("edition", "full"):
+            raise RolloutError("Choose the existing track’s edition or enter a new track name.")
         if existing:
             destination = _require(db, "projects", existing, "destination")
             if destination["provider"] != service or not destination_matches_repository(destination, repository):
@@ -223,7 +235,7 @@ def link_github_destination(manager: Publishing, group_id: str, service: str, tr
         elif key not in itch:
             itch.append(key)
         return save_track(manager, group_id, track_name, steam, saved_branch, itch,
-                          track_id=track.get("id", ""), expected=digest(track) if track else "", db=db)
+                          track_id=track.get("id", ""), expected=digest(track) if track else "", edition=edition, db=db)
 
 
 def remove_track(manager: Publishing, track_id: str, expected: str) -> str:
@@ -246,10 +258,12 @@ def rollout_source(destination: dict) -> str:
     return ""
 
 
-def rollout_sources(projects: list[dict], repository: str = "") -> dict[str, str]:
+def rollout_sources(projects: list[dict], repository: str = "", *, choose_archives: bool = False) -> dict[str, str]:
     if any(not destination_matches_repository(item, repository) for item in projects):
         raise RolloutError("A destination uses a different GitHub repository. Check its saved source or edit the track.")
     modes = {item["id"]: rollout_source(item) for item in projects}
+    if choose_archives:
+        modes.update((item["id"], "github") for item in projects if not modes[item["id"]] and item.get("github_repository"))
     if "" in modes.values():
         raise RolloutError("Set a release archive or completed build source for every destination in this track.")
     repositories = {item.get("github_repository", "").lower() for item in projects if modes[item["id"]] == "github"}
@@ -263,7 +277,7 @@ def _available(projects: list[dict], tools: frozenset[str]) -> None:
         raise RolloutError("Install the publishing tools for every destination in this track.")
 
 
-def _track_sources(db, track: dict, tools: frozenset[str]) -> tuple[dict, list[dict], dict]:
+def _track_sources(db, track: dict, tools: frozenset[str], *, choose_archives: bool = False) -> tuple[dict, list[dict], dict]:
     group = _require(db, "publishing_groups", track["group"], "project")
     projects = [_require(db, "projects", key, "destination") for key in track["destinations"]]
     if any(item["provider"] != ("steamcmd" if item["id"] == track["steam"] else "butler") for item in projects):
@@ -271,7 +285,7 @@ def _track_sources(db, track: dict, tools: frozenset[str]) -> tuple[dict, list[d
     if len({item["target"] for item in projects}) != len(projects):
         raise RolloutError("Each storefront target can appear only once in a track.")
     _available(projects, tools)
-    return group, projects, rollout_sources(projects, group.get("github_repository", ""))
+    return group, projects, rollout_sources(projects, group.get("github_repository", ""), choose_archives=choose_archives)
 
 
 def _source_revisions(projects: list[dict]) -> dict:
@@ -285,37 +299,92 @@ def track_release_context(manager: Publishing, track_id: str, tools: frozenset[s
     """Snapshot the active destinations before fetching release metadata."""
     with manager.store.transaction() as db:
         track = _require(db, "publishing_tracks", track_id, "release track")
-        group, projects, modes = _track_sources(db, track, tools)
+        group, projects, modes = _track_sources(db, track, tools, choose_archives=True)
         github = [item for item in projects if modes[item["id"]] == "github"]
         revisions = _source_revisions(projects)
         return {"track": track, "group": group, "github": github, "completed": len(projects) - len(github),
                 "revisions": revisions, "source_revision": digest(revisions)}
 
 
-def _rollout_id(track: dict, revisions: dict, version: str) -> str:
-    return digest([track, revisions, version])[:40]
+def _rollout_id(track: dict, revisions: dict, version: str, selected: dict | None = None) -> str:
+    key = [track, revisions, version]
+    if selected:
+        key.append(selected)
+    return digest(key)[:40]
 
 
 def find_track_rollouts(manager: Publishing, context: dict, tags: list[str]) -> dict[str, str]:
-    """Find the rollouts a new submission would reuse for the same settings."""
+    """Find the latest rollout for each listed tag with the current settings."""
     if not tags:
         return {}
     ids = {_rollout_id(context["track"], context["revisions"], tag): tag for tag in tags}
     placeholders = ",".join("?" for _ in ids)
     with manager.store.transaction() as db:
         rows = db.execute(f"SELECT id FROM records WHERE kind='rollouts' AND id IN ({placeholders})", tuple(ids))
-        return {ids[key]: key for (key,) in rows}
+        matches = {ids[key]: key for (key,) in rows}
+        if any(not rollout_source(item) for item in context["github"]):
+            rows = db.execute(f"""
+                SELECT json_extract(document, '$.version'), id FROM records
+                WHERE kind='rollouts' AND json_extract(document, '$.picker_revision')=?
+                AND json_extract(document, '$.version') IN ({placeholders}) ORDER BY rowid DESC
+                """, (digest([context["track"], context["revisions"]]), *ids.values()))
+            for tag, key in rows:
+                matches.setdefault(tag, key)
+        return matches
 
 
-def _queue_member(manager, db, project: dict, revision: str, version: str, mode: str) -> dict:
+def rollout_archive_fields(project: dict) -> dict[str, tuple[str, str]]:
+    """Map release picker field names to depot IDs and saved patterns."""
+    field = "archive." + project["id"]
+    if project.get("extra_depots"):
+        patterns = project.get("github_depot_assets", {})
+        return {field + "." + depot: (depot, patterns.get(depot, "")) for depot in steam_depots(project)}
+    return {field: ("", project.get("github_asset", ""))}
+
+
+def _rollout_archive_choices(projects: list[dict], modes: dict, version: str, selected: dict[str, str]) -> dict:
+    sources = {}
+    if not selected and all(rollout_source(item) for item in projects):
+        return sources
+    unmatched = set(selected)
+    for project in projects:
+        if modes[project["id"]] != "github" or rollout_source(project):
+            continue
+        archives = {}
+        fields = rollout_archive_fields(project)
+        for field, (depot, _) in fields.items():
+            pin, separator, name = selected.get(field, "").partition("|")
+            try:
+                if not separator or not re.fullmatch(r"[0-9a-f]{64}", pin):
+                    raise ValueError("Missing archive pin")
+                archives[depot] = {"asset": release_asset_name(name), "archive_pin": pin}
+            except ValueError:
+                raise RolloutError("Choose a GitHub archive for every unmapped channel or depot.") from None
+        unmatched.difference_update(fields)
+        source = {"repository": project["github_repository"], "tag": version}
+        if project.get("extra_depots"):
+            if len({item["asset"] for item in archives.values()}) != len(archives):
+                raise RolloutError("Choose a different GitHub archive for each Steam depot.")
+            source.update(kind="github-depots", depots=archives)
+        else:
+            source.update(archives[""], kind="github")
+        sources[project["id"]] = source
+    if unmatched:
+        raise RolloutError("A build source changed. Browse the GitHub release again.")
+    return sources
+
+
+def _queue_member(manager, db, project: dict, revision: str, version: str, mode: str, source: dict | None = None) -> dict:
     try:
+        if source:
+            return _queue_preparation(manager, db, project["id"], revision, source)
         return queue_rollout_preparation(manager, db, project, revision, version if mode == "github" else "")
     except ValueError:
         raise RolloutError("A destination already has a different preparation running. Wait for it to finish and try again.") from None
 
 
 def start_rollout(manager: Publishing, track_id: str, expected: str, version: str, tools: frozenset[str], *,
-                  source_revision: str | None = None) -> dict:
+                  source_revision: str | None = None, archives: dict[str, str] | None = None) -> dict:
     try:
         version = safe_text(version.strip(), limit=160)
     except ValueError:
@@ -324,7 +393,7 @@ def start_rollout(manager: Publishing, track_id: str, expected: str, version: st
         track = _require(db, "publishing_tracks", track_id, "track")
         if digest(track) != expected:
             raise RolloutError("This track changed. Reopen the project and try again.")
-        group, projects, modes = _track_sources(db, track, tools)
+        group, projects, modes = _track_sources(db, track, tools, choose_archives=source_revision is not None)
         if "github" in modes.values():
             try:
                 validate_release_tag(version)
@@ -333,20 +402,26 @@ def start_rollout(manager: Publishing, track_id: str, expected: str, version: st
         revisions = _source_revisions(projects)
         if source_revision is not None and source_revision != digest(revisions):
             raise RolloutError("A build source changed. Check the release archives again before preparing this rollout.")
+        selected = _rollout_archive_choices(projects, modes, version, archives or {})
         # Two submissions of the same track and version reuse its review.
-        rollout_id = _rollout_id(track, revisions, version)
+        rollout_id = _rollout_id(track, revisions, version, selected)
         if previous := _find(db, "rollouts", rollout_id):
             return previous
         members = []
         for project in projects:
             key = project["id"]
-            request = _queue_member(manager, db, project, revisions[key], version, modes[key])
+            request = _queue_member(manager, db, project, revisions[key], version, modes[key], selected.get(key))
             members.append({"project": key, "provider": project["provider"], "target": project["target"],
                             "revision": revisions[key], "mode": modes[key], "preparation": request["id"]})
             if project["provider"] == "steamcmd":
                 members[-1]["depots"] = steam_depots(project)
-        return manager.store.put(db, "rollouts", {"id": rollout_id, "track": track, "group_title": group["title"],
-                                                   "version": version, "members": members, "created": now()})
+            if key in selected:
+                members[-1]["selected_source"] = selected[key]
+        rollout = {"id": rollout_id, "track": track, "group_title": group["title"],
+                   "version": version, "members": members, "created": now()}
+        if selected:
+            rollout["picker_revision"] = digest([track, revisions])
+        return manager.store.put(db, "rollouts", rollout)
 
 
 def _member_state(manager, db, member: dict, version: str) -> dict:
@@ -457,8 +532,10 @@ def next_release_tracks(manager: Publishing, details: dict, tools: frozenset[str
         for candidate in manager.store.records(db, "publishing_tracks"):
             if candidate["group"] != track["group"] or candidate["id"] == track["id"]:
                 continue
+            if candidate.get("edition", "full") != track.get("edition", "full"):
+                continue
             try:
-                _, projects, modes = _track_sources(db, candidate, tools)
+                _, projects, modes = _track_sources(db, candidate, tools, choose_archives=True)
                 sources = {item["github_repository"].lower() for item in projects if modes[item["id"]] == "github"}
                 if sources != repositories:
                     continue
@@ -526,7 +603,8 @@ def retry_rollout_preparation(manager: Publishing, rollout_id: str, destination:
             except ValueError:
                 raise RolloutError("Wait for the destination’s current preparation before retrying.") from None
         else:
-            request = _queue_member(manager, db, project, member["revision"], rollout["version"], member["mode"])
+            request = _queue_member(manager, db, project, member["revision"], rollout["version"], member["mode"],
+                                    member.get("selected_source"))
         member["preparation"] = request["id"]
         manager.store.put(db, "rollouts", rollout)
 
