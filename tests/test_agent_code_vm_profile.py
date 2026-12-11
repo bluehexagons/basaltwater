@@ -73,11 +73,14 @@ class AgentCodeVMProfileTests(unittest.TestCase):
         self.assertLess(names.index("configure_agent_user_security"), names.index("install_t3code_web"))
         self.assertLess(names.index("configure_privilege_broker"), names.index("configure_web_panel"))
 
-    def test_existing_panel_bearer_token_is_removed_from_request_url(self):
-        config = self.profile()
-        url, token = _webhook_request_target(config.notify_specs[1][1])
-        self.assertEqual(url, "https://panel.example.invalid/api/v1/notifications")
-        self.assertEqual(token, TOKEN)
+    def test_panel_bearer_token_and_ca_hash_stay_out_of_request_url(self):
+        endpoint = "https://panel.example.invalid/api/v1/notifications"
+        for digest in (None, "b" * 64):
+            with self.subTest(enrolled=digest is not None):
+                suffix = f".ca-sha256={digest}" if digest else ""
+                profile = [part + suffix if part.startswith(endpoint) else part for part in PROFILE]
+                config = SetupConfig.from_args(self.parser.parse_args(profile), "agent_code_vm")
+                self.assertEqual(_webhook_request_target(config.notify_specs[1][1]), (endpoint, TOKEN, digest))
 
     def test_brokered_user_setup_never_regrants_sudo_on_rerun(self):
         config = self.profile()
