@@ -54,10 +54,11 @@
     const status = picker.querySelector('[data-github-results-status]');
     const use = picker.querySelector('[data-github-use]');
     const retry = picker.querySelector('[data-github-retry]');
+    const searchLabel = search?.closest('label');
     const label = results?.closest('label');
     if (!(picker instanceof HTMLDetailsElement) || !(field instanceof HTMLInputElement) ||
         !(search instanceof HTMLInputElement) || !(results instanceof HTMLSelectElement) ||
-        !(use instanceof HTMLButtonElement) || !(retry instanceof HTMLButtonElement) || !status || !label) continue;
+        !(use instanceof HTMLButtonElement) || !(retry instanceof HTMLButtonElement) || !status || !searchLabel || !label) continue;
     const url = picker.dataset.githubRepositoryPicker;
     if (!url) continue;
     let repos: Repository[] | undefined;
@@ -82,6 +83,7 @@
 
     const loadRepos = async (reload = false) => {
       if (loading) return;
+      const restoreFocus = reload && document.activeElement === retry;
       loading = true;
       repos = undefined;
       results.replaceChildren();
@@ -96,13 +98,17 @@
           status.setAttribute('data-error', '');
         } else {
           repos = result.repositories;
-          search.disabled = false;
+          search.disabled = !repos.length;
           renderRepos();
         }
       } finally {
         loading = false;
+        searchLabel.hidden = use.hidden = !repos?.length;
         retry.disabled = false;
         retry.hidden = false;
+        if (restoreFocus && picker.open && (document.activeElement === document.body || document.activeElement === retry)) {
+          (search.disabled ? retry : search).focus({preventScroll: true});
+        }
       }
     };
 

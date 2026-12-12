@@ -206,6 +206,8 @@ with TemporaryDirectory() as directory:
                     publisher.store.new_id = original_id
                 if mode == "github-project-managed":
                     import_github_group(publisher, "owner/another-game", 43, False)
+                    publisher.save_project("space", "", "steamcmd", "123", depot="124", username="publisher",
+                                           extra_depots="125", github_repository="owner/space")
                     link_github_destination(publisher, group["id"], "butler", "Testing", "",
                                             storefront_target="owner/snake:web-testing", asset="snake-test-{tag}.zip")
                 if mode in {"github-project-saved", "github-project-linked", "github-project-managed"}:
@@ -594,6 +596,11 @@ test.describe('publishing live updates', () => {
     mode = 'done';
     await expect(page.getByText('Local session saved', {exact: true})).toHaveCount(2);
     await expect(callback).toHaveCount(0);
+    await expect(page.locator('[data-publishing-card="butler-session"]')).toBeFocused();
+    const steam = page.locator('#account-steamcmd');
+    await steam.getByText('Remove saved session').click();
+    await expect(steam).toContainText('Steamworks API key');
+    await expect(steam).toContainText('GitHub release schedules continue.');
     expect(page.url()).toBe(url + '?view=accounts');
   });
 
@@ -747,7 +754,12 @@ test.describe('publishing live updates', () => {
     const job = page.locator('#job-job-fixture');
     await job.getByText('Edit interval', {exact: true}).click();
     const interval = job.getByLabel('Preparation interval (minutes)');
+    for (const value of ['4', '43201', '5.5']) {
+      await interval.fill(value);
+      expect(await interval.evaluate(input => input.validity.valid)).toBe(false);
+    }
     await interval.fill('45');
+    expect(await interval.evaluate(input => input.validity.valid)).toBe(true);
     await page.clock.runFor(1001);
     await expect.poll(() => polls).toBe(1);
     await expect(job.getByText('Waiting for the next completed build.')).toBeVisible();
@@ -1232,6 +1244,7 @@ test('GitHub repository discovery times out and retries without losing manual in
   let requests = 0;
   await page.route(origin + '/publishing/github-repositories', route => {
     if (++requests === 1) return; // Simulate a stalled connection.
+    if (requests === 2) return route.fulfill({json: {repositories: []}});
     return route.fulfill({json: {repositories: [{name: 'studio/game', private: true}]}});
   });
   await page.goto(url);
@@ -1240,10 +1253,19 @@ test('GitHub repository discovery times out and retries without losing manual in
   await field.fill('studio/manual');
   await page.clock.runFor(30001);
   await expect(page.locator('[data-github-results-status]')).toHaveAttribute('data-error', '', {timeout: 2000});
-  await page.getByRole('button', {name: 'Reload repositories'}).click();
+  const retry = page.getByRole('button', {name: 'Reload repositories'});
+  const search = page.locator('[data-github-search]');
+  await expect(search).toBeHidden();
+  await expect(page.locator('[data-github-use]')).toBeHidden();
+  await retry.press('Enter');
+  await expect(page.getByText('This account has no repositories available.')).toBeVisible();
+  await expect(retry).toBeFocused();
+  await expect(search).toBeHidden();
+  await retry.press('Enter');
   await expect(page.getByRole('option', {name: 'studio/game · Private'})).toHaveCount(1);
+  await expect(search).toBeFocused();
   await expect(field).toHaveValue('studio/manual');
-  expect(requests).toBe(2);
+  expect(requests).toBe(3);
 });
 
 test('GitHub pickers share discovery, reject malformed rows and keep manual choices independent', async ({page}) => {
@@ -1367,17 +1389,26 @@ test('publishing projects can be searched and opened at their build settings', a
   await expect(search).toBeVisible();
   await page.screenshot({path: info.outputPath('projects-mobile.png'), fullPage: true});
   await search.fill('not found');
-  await expect(page.getByText('No projects match.')).toBeVisible();
+  await expect(page.getByText('No matches.', {exact: true})).toBeVisible();
+  const standalone = page.getByRole('heading', {name: 'Standalone destinations'});
+  await expect(standalone).toBeHidden();
+  await search.fill('steam 125');
+  await expect(standalone).toBeVisible();
+  await expect(page.getByText('1 destination found')).toBeVisible();
+  await expect(page.getByText('Steam · 123 / depots 124, 125')).toBeVisible();
+  await search.fill('owner');
+  await expect(page.getByText('2 projects and 1 destination found')).toBeVisible();
   const clear = page.getByRole('button', {name: 'Clear search', exact: true});
   await clear.click();
   await expect(search).toBeFocused();
   await expect(clear).toBeHidden();
-  await expect(page.locator('[data-publishing-project]:visible')).toHaveCount(2);
+  await expect(page.locator('[data-publishing-project]:visible')).toHaveCount(3);
   await search.fill('another');
   await search.press('Escape');
   await expect(search).toHaveValue('');
   await expect(page.getByRole('heading', {name: 'another game'})).toBeVisible();
-  await search.fill('SNAKE web');
+  await search.fill('SNAKE itch.io web');
+  await expect(standalone).toBeHidden();
   await expect(page.getByText('1 project found')).toBeVisible();
   await expect(page.getByRole('heading', {name: 'another game'})).toBeHidden();
   await page.getByRole('link', {name: 'Open project'}).click();

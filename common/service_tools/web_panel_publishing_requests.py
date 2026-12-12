@@ -86,6 +86,16 @@ def handle_github_project(handler: WebPanelHandler, values: dict[str, list[str]]
         handler._send(HTTPStatus.OK, body, "text/html")
 
 
+_ACCOUNT_ERRORS = {
+    "itch-key": "Could not verify and save the itch.io key. Check the key and VM connection to itch.io, and wait for any active Butler operation to finish before retrying.",
+    "steam-api": "Could not save the Steamworks key. Check the key format and wait for any active Steam operation to finish.",
+    "login": "Could not start sign-in. Check the account details and wait for any active storefront operation to finish.",
+    "login-input": "Could not submit the sign-in response. Check the active prompt and try again.",
+    "login-cancel": "Could not cancel sign-in. Check whether the sign-in has already finished.",
+    "logout": "Could not remove the saved session. Type remove to confirm and wait for any active storefront operation to finish.",
+}
+
+
 def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[str, list[str]]) -> None:
     if (os.geteuid() == 0 or not handler.state.credential_transport_available()
             or handler.headers.get_all("X-Forwarded-Proto") != ["https"]
@@ -155,12 +165,10 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
         if action in {"group-save", "track-save"} or (action == "project" and values.get("provider", [""])[0] in {"steamcmd", "butler"}):
             fields = {key: entry[0] for key, entry in values.items() if key != "csrf"}
             feedback = publishing_save_feedback(action, fields, exc)
-        elif action == "itch-key":
-            feedback = {"account_error": "Could not verify and save the itch.io key. Check the key and VM connection to itch.io, and wait for any active Butler operation to finish before retrying."}
-        elif action == "steam-api":
-            feedback = {"account_error": "Could not save the Steamworks key. Check the key format and wait for any active Steam operation to finish."}
-        elif action == "login-input":
-            feedback = {"account_error": "Could not submit the sign-in response. Check the active prompt and try again."}
+        elif action in _ACCOUNT_ERRORS:
+            provider = values.get("provider", [""])[0]
+            account_action = action + "-" + provider if provider in {"steamcmd", "butler"} else action
+            feedback = {"error": _ACCOUNT_ERRORS[action], "account_action": account_action}
         elif steam_lookup:
             feedback = {"error": "Could not check Steamworks. Verify the publisher key has access to this AppID, check the destination and wait for any active Steam operation to finish. Steamworks Builds & Betas is available from Publish history.",
                         "run_id": submitted_run, "open_release_id": submitted_release}
@@ -179,6 +187,13 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
             else:
                 handler._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
                 return
+        elif action in {"draft", "writing-task"}:
+            feedback = {"error": "Could not save the draft. Check the project, language and revision links." if action == "draft"
+                        else "Could not prepare the writing task. Check the project, language and source revision.", "view": "writing"}
+        elif action == "prepare":
+            feedback = {"error": "Could not start preparation. Check the build source and wait for any active preparation to finish."}
+        elif action in {"schedule", "job-edit"}:
+            feedback = {"error": "Could not save the schedule. Enter a whole number from 5 to 43,200 minutes and check the current schedule and build source."}
         elif action == "prepare-retry":
             feedback = {"error": "Could not retry the selected archive. Wait for any active preparation to finish. If the destination changed, browse its releases again."}
         elif isinstance(exc, BetaReviewExpired):
@@ -194,22 +209,22 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
         else:
             feedback = {"error": "The publishing action could not complete. Check the selected project's configuration, review status, time window and saved operation history. Authentication inputs are never echoed; re-enter them to retry."}
         if set(feedback) == {"error"}:
-            for field, screen in (("artifact", "build"), ("run", "run"), ("release", "release"), ("track", "publishing-track"),
+            for field, screen in (("preparation", "preparation"), ("artifact", "build"), ("run", "run"),
+                                  ("release", "release"), ("track", "publishing-track"),
                                   ("group", "publishing-project"), ("id", "destination-settings"),
-                                  ("job", "job"), ("draft", "draft")):
-                if action not in {"login-input", "login-cancel"} and field in values and values[field][0]:
+                                  ("job", "job"), ("draft", "draft"), ("project", "project")):
+                if field in values and values[field][0]:
                     try:
                         key = identifier(values[field][0])
                         where = publishing_navigation.record_href(screen + "-" + key)
                         feedback.update(publishing_navigation.parse_query(urllib.parse.urlsplit(where).query))
+                        if action == "schedule":
+                            feedback["settings_draft"] = {"source": values.get("source", [""])[0]}
                         if field == "release":
                             feedback["open_release_id"] = key
                     except ValueError:
                         pass
                     break
-            else:
-                if action in {"login", "logout", "login-cancel"}:
-                    feedback["view"] = "accounts"
         handler._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_publishing(handler.state, PAGE_STYLE, **feedback), "text/html")
         return
     finally:
@@ -229,7 +244,7 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
     elif result is not None:
         run_id = result["run"]
         location = publishing_navigation.record_href("run-" + run_id)
-    elif action in {"itch-key", "steam-api", "login", "login-input", "login-cancel", "logout"}:
+    elif action in _ACCOUNT_ERRORS:
         location = publishing_navigation.href("accounts")
     elif action in {"itch-preview", "steam-preview"}:
         location = publishing_navigation.record_href("build-" + values["artifact"][0])

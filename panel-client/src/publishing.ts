@@ -20,18 +20,25 @@
     if (!(projectSearch instanceof HTMLElement) || !projectFilter || !count) return;
     const clear = projectSearch.querySelector<HTMLButtonElement>('[data-project-clear]');
     const cards = document.querySelectorAll<HTMLElement>('[data-publishing-project]');
+    const standalone = document.querySelector<HTMLElement>('[data-publishing-standalone]');
     const filterProjects = () => {
       const query = projectFilter.value.trim().toLowerCase();
       const terms = query.split(/\s+/);
-      let matches = 0;
+      let projects = 0;
+      let destinations = 0;
       for (const card of cards) {
         const title = (card.dataset.publishingProject ?? '').toLowerCase();
         card.hidden = !terms.every(term => title.includes(term));
-        if (!card.hidden) matches += 1;
+        if (card.hidden) continue;
+        if (standalone?.contains(card)) destinations += 1;
+        else projects += 1;
       }
       if (clear) clear.hidden = !projectFilter.value;
-      count.textContent = !query ? '' : matches === 0 ? 'No projects match.'
-        : `${matches} ${matches === 1 ? 'project' : 'projects'} found`;
+      if (standalone) standalone.hidden = !destinations;
+      const matches = [];
+      if (projects) matches.push(`${projects} ${projects === 1 ? 'project' : 'projects'}`);
+      if (destinations) matches.push(`${destinations} ${destinations === 1 ? 'destination' : 'destinations'}`);
+      count.textContent = !query ? '' : matches.length ? matches.join(' and ') + ' found' : 'No matches.';
     };
     const clearSearch = () => {
       projectFilter.value = '';
@@ -261,6 +268,7 @@
     const messages: string[] = [];
     const focused = document.activeElement;
     const wasFocused = root.contains(focused);
+    let session: HTMLElement | undefined;
     for (const {current, nextList} of lists) {
       const cards = new Map(Array.from(current.children, card => [card.getAttribute('data-publishing-card'), card]));
       for (const next of Array.from(nextList.children)) {
@@ -270,6 +278,7 @@
         if (previous) {
           preserveDisclosures(previous, next);
           if (previous.isEqualNode(next)) continue;
+          if (previous.contains(focused) && next instanceof HTMLElement && next.matches('.publishing-session')) session = next;
           preserveForms(previous, next);
           previous.replaceWith(next);
         } else current.append(next);
@@ -278,7 +287,7 @@
       }
       for (const obsolete of cards.values()) obsolete.remove();
     }
-    if (wasFocused) restoreFocus(root, focused);
+    if (wasFocused) restoreFocus(root, focused, session);
     if (announcement && messages.length) announcement.textContent = messages.join(' ');
   }
 

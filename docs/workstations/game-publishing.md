@@ -322,7 +322,12 @@ and panel password, then go to **Publishing → Accounts**.
 
 Steam and Butler sign-in prompts and results update automatically. Keep the
 panel tab open while you authorize Butler on itch.io. The panel saves sessions
-on that VM. See [account recovery](game-publishing-operations.md#tool-installation-and-account-recovery)
+on that VM.
+
+**Remove saved session** also deletes the storefront’s saved API key on this
+VM, including the Steamworks publisher key for Steam. It pauses that
+storefront’s local and shared build schedules and cancels their queued work.
+GitHub release schedules continue. See [account recovery](game-publishing-operations.md#tool-installation-and-account-recovery)
 for terminal sign-in and session removal.
 
 ## Configure a project and completed builds
@@ -359,8 +364,10 @@ existing custom channels, other release tracks, and destination-specific
 settings. The configured publishing disk is used for new destinations if
 available. Adjust archive storage in the individual destination settings.
 
-Use **Search projects** to find a project by name, repository, track, or
-destination. Each track links directly to its destinations. Open a destination
+When the list has more than one entry, search projects and standalone
+destinations by name, repository, track, storefront, channel, Steam AppID,
+or depot ID. Combine terms to narrow the list, for example `Steam 123456`.
+Each track links directly to its destinations. Open a destination
 to prepare a build for one storefront or go to **Destination settings** to
 change its build source and archive options.
 To change a saved storefront target, unlink it from its tracks first or add

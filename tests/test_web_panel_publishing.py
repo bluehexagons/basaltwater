@@ -264,6 +264,17 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertNotIn('name="step" value="prepare"', body)
             self.assertIn('value="older" selected', body)
 
+    def test_standalone_destinations_offer_search_and_direct_links_without_groups(self):
+        self.assertNotIn("data-publishing-project-search", view.render_publishing(self.state, panel._PAGE_STYLE))
+        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
+        body = view.render_publishing(self.state, panel._PAGE_STYLE, read_only=True)
+        self.assertIn("Search destinations", body)
+        self.assertIn("data-publishing-project-search hidden", body)
+        self.assertIn("itch.io · owner/game:linux", body)
+        self.assertIn("Steam · 123 / depot 124", body)
+        for key in ("game", "steam"):
+            self.assertIn(f'href="/publishing?destination={key}"', body)
+
     def test_empty_projects_offer_only_available_setup_routes(self):
         group = save_group(self.publisher, "Sample project", "")
         fields = {"view": "project", "group_id": group["id"]}
@@ -1362,6 +1373,14 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertIn("Retry this archive selection", view.render_publishing(self.state, panel._PAGE_STYLE, view="builds"))
             self.assertEqual(self.publisher.status()["runs"], [])
             fields = {"csrf": self.state.csrf_token, "preparation": failed["id"]}
+            with patch("lib.publishing_preparation.retry_preparation", side_effect=ValueError):
+                retry = self.handler("/actions/publishing/prepare-retry", fields)
+                retry.do_POST()
+                status, body = retry._send.call_args.args[:2]
+                self.assertEqual(status, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+                self.assertIn("Could not retry the selected archive", body)
+                self.assertIn("Retry this archive selection", body)
+                self.assertIn(failed["id"], body)
             locations = []
             for _ in range(2):
                 retry = self.handler("/actions/publishing/prepare-retry", fields)
@@ -1470,6 +1489,42 @@ class PublishingPanelTests(unittest.TestCase):
         handler.do_POST()
         self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
         self.assertNotIn("SECRET", handler._send.call_args.args[1])
+
+    def test_failed_account_actions_open_only_the_relevant_form_without_echoing_secrets(self):
+        providers = [{"provider": service, "installed": True, "local_session": "present-unverified"}
+                     for service in ("steamcmd", "butler")]
+        self.state.publishing_auth.save_butler_key = Mock(side_effect=ValueError("SECRET"))
+        self.state.publishing_auth.respond = Mock(side_effect=ValueError("SECRET"))
+        with patch.object(self.state.publishing, "_tools", return_value=providers):
+            for action, fields, opened in (
+                ("itch-key", {"api_key": "SECRET"}, ["Replace with an itch.io API key"]),
+                ("steam-api", {"key": "SECRET"}, ["Steamworks API · Setup available"]),
+                ("login-input", {"id": "missing", "challenge": "guard", "response": "SECRET"}, []),
+                ("logout", {"provider": "steamcmd", "confirmation": "SECRET"}, ["Remove saved session"]),
+            ):
+                with self.subTest(action=action):
+                    handler = self.handler("/actions/publishing/" + action, {"csrf": self.state.csrf_token, **fields})
+                    handler.do_POST()
+                    status, body = handler._send.call_args.args[:2]
+                    self.assertEqual(status, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+                    self.assertIn('role="alert" tabindex="-1" autofocus', body)
+                    self.assertNotIn("SECRET", body)
+                    self.assertEqual(re.findall(r'<details class="publishing-disclosure" open><summary>([^<]+)', body), opened)
+                    if action == "logout":
+                        self.assertIn("Steam sign-in and any saved Steamworks API key", body)
+                        self.assertIn("GitHub release schedules continue", body)
+
+    def test_steam_key_alone_can_be_removed_without_a_native_session(self):
+        providers = [{"provider": service, "installed": True, "local_session": "absent"}
+                     for service in ("steamcmd", "butler")]
+        with patch.object(self.state.publishing, "_tools", return_value=providers):
+            body = view.render_publishing(self.state, panel._PAGE_STYLE, view="accounts")
+            self.assertNotIn("Remove saved session", body)
+            with patch("lib.publishing_steam._api_key", return_value="fixture"):
+                for body in (view.render_publishing(self.state, panel._PAGE_STYLE, view="accounts"),
+                             view.render_publishing_account_status(self.state)):
+                    self.assertEqual(body.count("Remove saved session"), 1)
+                    self.assertIn("Steam sign-in and any saved Steamworks API key", body)
 
     def test_itch_key_is_checked_and_stored_as_a_private_butler_identity(self):
         self.state.publishing_auth = PublishingAuth(self.publisher)
@@ -1606,6 +1661,20 @@ class PublishingPanelTests(unittest.TestCase):
                 handler = self.handler("/actions/publishing/" + action, {"csrf": self.state.csrf_token})
                 handler.do_POST()
                 self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.NOT_FOUND)
+
+    def test_schedule_failure_returns_to_the_destination_with_the_source_selected(self):
+        self.publisher.save_project("mixed", str(self.repo), "butler", "owner/game:test",
+                                    github_repository="owner/game", github_asset="game-{tag}.zip")
+        handler = self.handler("/actions/publishing/schedule", {"csrf": self.state.csrf_token, "project": "mixed",
+                                                                "interval": "4", "source": "completed"})
+        handler.do_POST()
+        status, body = handler._send.call_args.args[:2]
+        self.assertEqual(status, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertIn("Could not save the schedule", body)
+        self.assertIn('open><summary>Schedule build preparation', body)
+        self.assertIn('value="completed" selected', body)
+        self.assertIn('min="5" max="43200"', body)
+        self.assertEqual(self.publisher.status()["jobs"], [])
 
     def test_schedule_controls_edit_remove_and_reject_invalid_intervals(self):
         job = self.publisher.schedule("game", 60)

@@ -101,7 +101,7 @@ _PAGE_STYLE = '''
 .publishing-github-picker [data-github-results-status] { color:var(--muted); font-size:.9rem; }
 .publishing-github-picker [data-github-results-status][data-error] { color:var(--bad); }
 .publishing-github-picker :is(label,select)[hidden] { display:none; }
-.publishing-github-picker [data-github-retry][hidden] { display:none; }
+.publishing-github-picker button[hidden] { display:none; }
 .publishing-screen [role=alert]:focus { outline:3px solid var(--accent); outline-offset:2px; }
 @media(max-width:35rem) {
   .publishing-nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); font-size:.875rem; }

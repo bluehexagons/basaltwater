@@ -34,13 +34,13 @@ def publishing_save_feedback(action: str, values: dict[str, str], exc: Exception
     return save_feedback(action, values, exc, validate_destination_source)
 
 
-def render_publishing(state, page_style: str, *, error: str = "", account_error: str = "", beta_review_error: str = "",
+def render_publishing(state, page_style: str, *, error: str = "", account_action: str = "", beta_review_error: str = "",
                       workflow_only: bool = False, read_only: bool = False, steam_catalog=(), run_id: str = "",
                       open_release_id: str = "", artifact_id: str = "", preparation_id: str = "", view: str = "",
                       group_id: str = "", track_id: str = "", destination_id: str = "", storefront: str = "",
                       settings_draft: dict | None = None) -> str:
     """Render saved observations and exact text only; GET never runs a tool."""
-    view = view or ("accounts" if account_error else "releases" if beta_review_error or open_release_id else
+    view = view or ("accounts" if account_action else "releases" if beta_review_error or open_release_id else
                     "history" if run_id else "builds" if artifact_id or preparation_id else "projects")
     secure = not read_only and state.credential_transport_available() and os.geteuid() != 0
     features = state.features()
@@ -74,9 +74,9 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                                   steam=show_steam_releases)
 
     if view == "accounts" and not workflow_only:
-        content = render_accounts(snapshot, sessions, form, features.tools, secure=secure, account_error=account_error,
-                                  steam_key=steam_key)
-        return screen("Accounts", content)
+        content = render_accounts(snapshot, sessions, form, features.tools, secure=secure, account_action=account_action,
+                                  steam_key=steam_key, notice=notice)
+        return render_screen(state, page_style + _STYLE_ROLLOUTS, "Accounts", view, content, steam=show_steam_releases)
     if view == "tools" and not workflow_only:
         return screen("Publishing tools", '<div class="publishing-tool-grid">' + "".join(
             _panel(SCREENS[tool], _link("Open " + SCREENS[tool].lower(), tool)) for tool in TOOL_SCREENS

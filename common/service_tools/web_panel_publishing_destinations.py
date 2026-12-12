@@ -78,6 +78,11 @@ def _destination_fields(service: str, project: dict, *, target_locked: bool, too
             _fieldset("GitHub releases", github) + _fieldset("Local or shared builds", exports))
 
 
+def _interval_input(minutes: int) -> str:
+    return ('<label><span>Preparation interval (minutes)</span><small>Enter 5 to 43,200 minutes.</small>'
+            f'<input name="interval" type="number" min="5" max="43200" value="{minutes}" required></label>')
+
+
 def render_destination(snapshot, projects, organization, progress, form, tools, *, secure: bool, view: str,
                        destination_id: str, storefront: str, steam_key: bool, steam_catalog, draft: dict | None) -> tuple[str, str]:
     providers = [service for service in _PROVIDERS if service in tools]
@@ -166,10 +171,11 @@ def render_destination(snapshot, projects, organization, progress, form, tools, 
     if jobs:
         content += '<p>' + _link("Manage preparation schedule", "jobs", anchor="job-" + jobs[0]["id"]) + '</p>'
     elif can_edit and (mappings or not project.get("extra_depots") and (archive or folder or asset)):
-        sources = (_select("source", "Build source", [("github", "GitHub release"), ("completed", "Completed local or shared build")])
+        sources = (_select("source", "Build source", [("github", "GitHub release"), ("completed", "Completed local or shared build")],
+                           selected=(draft or {}).get("source", ""))
                    if asset and (archive or folder) else "")
         content += _disclose("Schedule build preparation", form("schedule", _hidden("project", destination_id) + sources +
-                             _input("interval", "Preparation interval (minutes)", "60", kind="number"), "Save preparation schedule"))
+                             _interval_input(60), "Save preparation schedule"), opened=draft is not None)
     return name, content
 
 
@@ -209,9 +215,7 @@ def render_schedules(jobs: list[dict], projects: dict, artifact_ids: set[str], f
                             "Pause schedule" if enabled else "Resume with current project settings", fragment=fragment)
             if secure:
                 content += _disclose("Edit interval", '<p>The next check moves to one full interval from now.</p>' +
-                                     form("job-edit", _hidden("job", job["id"]) +
-                                          _input("interval", "Preparation interval (minutes)", str(job["interval"] // 60),
-                                                 kind="number", hint="Enter 5 to 43,200 minutes."),
+                                     form("job-edit", _hidden("job", job["id"]) + _interval_input(job["interval"] // 60),
                                           "Save interval", fragment=fragment))
             content += _disclose("Remove this schedule", form("job", _hidden("job", job["id"]) + _hidden("action", "remove"),
                                  "Remove schedule", fragment=fragment, style="danger"))

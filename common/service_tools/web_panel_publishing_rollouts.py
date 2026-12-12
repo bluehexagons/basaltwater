@@ -6,7 +6,7 @@ from collections import Counter
 from urllib.parse import quote, urlencode
 
 from common.service_tools.web_panel_publishing_components import (
-    _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input, _link,
+    _PROVIDERS, _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input, _link,
     _panel, _publishing_form, _screen_intro, _select, _source_fact, _status, _web_build_check,
 )
 from common.service_tools.web_panel_publishing_layout import render_screen
@@ -434,13 +434,21 @@ def _destination_setup_links(group_id: str, tools, *, track: dict | None = None)
     return links
 
 
+def _destination_search(item: dict) -> str:
+    return " ".join((item.get("title", item["id"]), item.get("github_repository", ""),
+                     _PROVIDERS[item["provider"]], _destination(item)))
+
+
 def _project_index(groups: list, tracks: list, projects: dict, owners: dict, tools, *, secure: bool) -> str:
     from common.service_tools.web_panel_publishing_github import PATH as GITHUB_IMPORT
 
+    standalone = sorted((item for key, item in projects.items() if key not in owners),
+                        key=lambda item: (item.get("title", item["id"]).casefold(), item["target"]))
     toolbar = ""
-    if len(groups) > 1:
+    if len(groups) + len(standalone) > 1:
+        label = "Search projects and destinations" if standalone and groups else "Search projects" if groups else "Search destinations"
         toolbar += ('<div class="publishing-form publishing-project-search" data-publishing-project-search hidden>'
-                    '<label>Search projects<input type="search" autocomplete="off" placeholder="Name, repo, track, or channel"></label>'
+                    f'<label>{label}<input type="search" autocomplete="off" placeholder="Name, repo, track, or target"></label>'
                     '<button type="button" class="publishing-button secondary" data-project-clear hidden>Clear search</button>'
                     '<p class="publishing-muted" role="status"></p></div>')
     if secure:
@@ -462,8 +470,8 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
         repository = group.get("github_repository", "")
         destinations = {key for track in group_tracks for key in track["destinations"] if key in projects}
         search = " ".join([group["title"], repository, *(track["name"] + " " + track["branch"] for track in group_tracks),
-                           *(projects[key]["target"] for key in destinations)])
-        storefronts = " · ".join(label for provider, label in (("butler", "itch.io"), ("steamcmd", "Steam"))
+                           *(_destination_search(projects[key]) for key in sorted(destinations))])
+        storefronts = " · ".join(label for provider, label in _PROVIDERS.items()
                                  if any(projects[key]["provider"] == provider for key in destinations))
         names = ", ".join(track["name"] for track in sorted(group_tracks, key=lambda item: item["name"].casefold()))
         details = " · ".join(filter(None, (repository, storefronts, names))) or "No destinations connected"
@@ -472,14 +480,13 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
                     '<div><h2>' + _link(group["title"], "project", group=group["id"]) + '</h2>'
                     '<p>' + _escape(details) + '</p>' + setup + '</div>'
                     + _link("Open project", "project", group=group["id"], style="secondary") + '</article>')
-    standalone = sorted((item for key, item in projects.items() if key not in owners),
-                        key=lambda item: (item.get("title", item["id"]).casefold(), item["target"]))
     if standalone:
-        content += '<section class="publishing-section"><h2>Standalone destinations</h2>'
+        content += '<section class="publishing-section" data-publishing-standalone><h2>Standalone destinations</h2>'
         for item in standalone:
             name = item.get("title", item["id"])
-            content += ('<article class="publishing-list-row"><div><h3>' + _link(name, "destination", destination=item["id"]) +
-                        '</h3><p>' + _escape(_destination(item)) + '</p></div>' +
+            content += (f'<article class="publishing-list-row" data-publishing-project="{_escape(_destination_search(item))}">'
+                        '<div><h3>' + _link(name, "destination", destination=item["id"]) +
+                        '</h3><p>' + _PROVIDERS[item["provider"]] + ' · ' + _escape(_destination(item)) + '</p></div>' +
                         _link("Open destination", "destination", destination=item["id"], style="secondary") + '</article>')
         content += '</section>'
     return content
