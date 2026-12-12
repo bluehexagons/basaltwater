@@ -1905,6 +1905,10 @@ test('status polling separates missing, stale, future, partial and authorization
   await update();
   await expect(host(page)).toHaveAttribute('data-source-health', 'incomplete');
   await expect(host(page).locator('[data-source-warnings]')).toHaveText('Collection is incomplete.');
+  next = observation('host', {metrics: [...memory('99% used').metrics, {label: 'Incomplete'}]});
+  await update();
+  await expect(host(page)).toHaveAttribute('data-transport', 'connection-error');
+  await expect(host(page).locator('[data-panel-metric="Memory"] .metric-value')).toHaveText('73% used');
   next = observation('host', {metrics: []}, {freshness: 'unavailable'});
   await update();
   await expect(host(page)).toHaveAttribute('data-source-health', 'unavailable');

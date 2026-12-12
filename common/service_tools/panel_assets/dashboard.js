@@ -1,0 +1,549 @@
+"use strict";
+(() => {
+    'use strict';
+    const intervals = {
+        host: 30, web: 60, proxmox: 60, audit: 300, agents: 30, storage: 60, 'storage-cleanup': 60, services: 30,
+    };
+    const freshnessStates = ['fresh', 'stale', 'unknown', 'incomplete', 'unavailable'];
+    const serviceStates = ['ready', 'attention', 'unavailable', 'unchecked'];
+    const agentStates = ['running', 'completed', 'failed', 'cancelled', 'interrupted', 'not-run'];
+    const scanLabels = {
+        idle: 'Ready to inspect', running: 'Diagnostic running', complete: 'Diagnostic complete',
+        partial: 'Partial estimate', failed: 'Diagnostic could not finish',
+    };
+    const cleanupLabels = { idle: 'Ready to inspect', complete: 'Results available', failed: 'Cleanup action needs attention' };
+    const cleanupOperations = {
+        inspect: 'Inspecting cleanup candidates', preview: 'Checking selected output',
+        apply: 'Removing reviewed output', managed: 'Requesting managed cleanup',
+    };
+    const pauseKey = 'basaltwater.panel.updates-paused';
+    const regions = [];
+    let paused = readPause(false);
+    function hasKey(object, key) {
+        return typeof key === 'string' && Object.hasOwn(object, key);
+    }
+    function isRecord(value) {
+        return typeof value === 'object' && value !== null && !Array.isArray(value);
+    }
+    function isOneOf(value, choices) {
+        return choices.some(choice => choice === value);
+    }
+    function isText(value, max) {
+        return typeof value === 'string' && value.length <= max;
+    }
+    function isInteger(value, min, max) {
+        return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+    }
+    function isCount(value, max) {
+        return isInteger(value, 0, max);
+    }
+    function isFiniteNumber(value) {
+        return typeof value === 'number' && Number.isFinite(value);
+    }
+    function isTimestamp(value) {
+        return value === undefined || value === null || isFiniteNumber(value) || isText(value, 64);
+    }
+    function isList(value, max, check) {
+        return Array.isArray(value) && value.length <= max && value.every(check);
+    }
+    function isMetric(row) {
+        return isRecord(row) && isText(row.label, 200) && isText(row.value, 200) && isText(row.description, 200)
+            && (row.status === undefined || isOneOf(row.status, ['', 'warning', 'unavailable']));
+    }
+    function isWebService(row) {
+        return isRecord(row) && typeof row.id === 'string' && /^[a-f0-9]{24}$/.test(row.id)
+            && isOneOf(row.status, serviceStates) && isText(row.text, 160);
+    }
+    function readData(resource, data, freshness) {
+        switch (resource) {
+            case 'host':
+            case 'services':
+                if (!isList(data.metrics, 48, isMetric))
+                    throw Error('Invalid metrics');
+                return { resource, metrics: data.metrics };
+            case 'web': {
+                const { counts, total, services } = data;
+                if (!isRecord(counts) || !isCount(total, 64) || !isList(services, 64, isWebService)) {
+                    throw Error('Invalid web summary');
+                }
+                const { ready, attention, unavailable, unchecked } = counts;
+                if (!isCount(ready, 64) || !isCount(attention, 64) || !isCount(unavailable, 64) || !isCount(unchecked, 64)) {
+                    throw Error('Invalid service counts');
+                }
+                return { resource, total, services, ready, attention, unavailable, unchecked };
+            }
+            case 'proxmox': {
+                const { guests, running } = data;
+                if (!(guests === null || isCount(guests, 512)) || !(running === null || isCount(running, 512))) {
+                    throw Error('Invalid inventory summary');
+                }
+                return { resource, guests, running };
+            }
+            case 'audit': {
+                const { applicable, events } = data;
+                if (typeof applicable !== 'boolean' || !(events === null || isCount(events, 100))) {
+                    throw Error('Invalid audit summary');
+                }
+                return { resource, applicable, events };
+            }
+            case 'agents': {
+                // A cold, unavailable agent source has no saved counts to report.
+                if (freshness === 'unavailable' && Object.keys(data).length === 0)
+                    return null;
+                const { running, queued, saved, paused, latest, started_at, scheduler_error } = data;
+                if (!isCount(running, 40) || !isCount(queued, 40) || !isCount(saved, 40) || !isCount(paused, 40)
+                    || !isOneOf(latest, agentStates) || !isTimestamp(started_at) || typeof scheduler_error !== 'boolean') {
+                    throw Error('Invalid agent summary');
+                }
+                return { resource, running, queued, saved, paused, latest, startedAt: started_at, schedulerError: scheduler_error };
+            }
+            case 'storage': {
+                const { state, started_at, finished_at, report_generated_at, scan_mode } = data;
+                if (!hasKey(scanLabels, state) || !isTimestamp(started_at)
+                    || !(finished_at == null || isText(finished_at, 64))
+                    || !(report_generated_at == null || isText(report_generated_at, 64))
+                    || !(scan_mode === undefined || isOneOf(scan_mode, ['quick', 'extended']))) {
+                    throw Error('Invalid scan status');
+                }
+                return { resource, state, startedAt: started_at, finishedAt: finished_at };
+            }
+            case 'storage-cleanup': {
+                const { state, operation, started_at, finished_at } = data;
+                const running = state === 'running';
+                const summary = running ? (hasKey(cleanupOperations, operation) ? cleanupOperations[operation] : null)
+                    : (hasKey(cleanupLabels, state) ? cleanupLabels[state] : null);
+                if (!summary || !isTimestamp(started_at) || !(finished_at === null || isFiniteNumber(finished_at))) {
+                    throw Error('Invalid cleanup status');
+                }
+                return { resource, running, summary, startedAt: started_at, finishedAt: finished_at };
+            }
+        }
+    }
+    function readSnapshot(json, resource) {
+        const value = JSON.parse(json);
+        if (!isRecord(value) || value.schema !== 1 || value.resource !== resource
+            || typeof value.revision !== 'string' || !/^[a-f0-9]{64}$/.test(value.revision)
+            || !isOneOf(value.freshness, freshnessStates) || !(value.observed_at === null || isText(value.observed_at, 64))
+            || !isInteger(value.interval_seconds, 5, 300) || !isInteger(value.stale_after_seconds, 1, 900)
+            || !isList(value.warnings, 4, (item) => isText(item, 300)) || !isRecord(value.data)) {
+            throw Error('Invalid status');
+        }
+        return {
+            revision: value.revision, freshness: value.freshness, observedAt: value.observed_at,
+            observedStamp: clock(value.observed_at), intervalSeconds: value.interval_seconds,
+            staleAfterSeconds: value.stale_after_seconds, warnings: value.warnings,
+            data: readData(resource, value.data, value.freshness), dataSignature: JSON.stringify(value.data),
+        };
+    }
+    function setText(root, selector, value) {
+        const element = root.querySelector(selector);
+        if (element && element.textContent !== value)
+            element.textContent = value;
+    }
+    function renderMetrics(root, rows) {
+        for (const card of root.querySelectorAll('[data-panel-metric]')) {
+            if (!(card instanceof HTMLElement))
+                continue;
+            const row = rows.find(item => item.label === card.dataset.panelMetric);
+            const reading = row?.value ?? 'Unavailable';
+            setText(card, '.metric-value', reading);
+            setText(card, '.metric-description', row?.description
+                ?? 'Not reported in the latest snapshot. Reload to inspect the current list.');
+            const value = card.querySelector('.metric-value');
+            if (!value)
+                continue;
+            const match = /^(\d{1,3})% used$/.exec(reading);
+            const percent = match && Number(match[1]) <= 100 ? Number(match[1]) : null;
+            const warning = (percent !== null && percent >= 80) || row?.status === 'warning' || reading === 'Reboot required';
+            const state = reading === 'Unavailable' ? 'unavailable' : reading === 'active' || reading === 'failed' ? reading : '';
+            value.className = 'metric-value ' + (warning ? 'warning' : state);
+            let meter = card.querySelector('meter');
+            if (row && percent !== null && !meter) {
+                meter = document.createElement('meter');
+                meter.min = 0;
+                meter.max = 100;
+                meter.low = 80;
+                meter.high = 95;
+                meter.optimum = 0;
+                meter.setAttribute('aria-label', row.label + ' used');
+                value.after(meter);
+            }
+            if (meter) {
+                meter.hidden = percent === null;
+                if (percent !== null)
+                    meter.value = percent;
+            }
+        }
+    }
+    function renderLocalServices(root, rows) {
+        renderMetrics(root, rows);
+        const attention = rows.filter(row => row.value !== 'active').length;
+        const total = rows.length;
+        const cards = root.querySelectorAll('[data-panel-metric]');
+        const changed = total !== cards.length || Array.from(cards).some(card => !rows.some(row => row.label === card.getAttribute('data-panel-metric')));
+        const change = root.querySelector('[data-service-change]');
+        if (change instanceof HTMLElement)
+            change.hidden = !changed;
+        const empty = root.querySelector('[data-service-empty]');
+        if (empty instanceof HTMLElement) {
+            empty.hidden = changed;
+            if (!changed)
+                empty.textContent = 'No supported local services were found.';
+        }
+        const records = `${total} ${total === 1 ? 'record' : 'records'}`;
+        const inactive = attention ? ` · ${attention} inactive or unavailable` : '';
+        setText(root, '[data-service-summary]', `${records}${inactive} · cached up to 30 seconds`);
+    }
+    function renderElapsed(root, startedAt, running = true) {
+        const elapsed = root.querySelector('[data-panel-elapsed]');
+        if (elapsed instanceof HTMLElement) {
+            elapsed.dataset.startedAt = String(startedAt ?? '');
+            elapsed.hidden = !startedAt || !running;
+        }
+    }
+    function applyStatus(root, data) {
+        switch (data.resource) {
+            case 'host':
+                renderMetrics(root, data.metrics);
+                break;
+            case 'services':
+                renderLocalServices(root, data.metrics);
+                break;
+            case 'web':
+                setText(root, '[data-web-summary]', `${data.total} services · ${data.ready} responding · `
+                    + `${data.attention + data.unavailable} need attention · ${data.unchecked} not checked`);
+                for (const card of root.querySelectorAll('[data-panel-service]')) {
+                    const row = data.services.find(item => item.id === card.getAttribute('data-panel-service'));
+                    const element = card.querySelector('.card-status');
+                    if (element) {
+                        element.textContent = row?.text ?? 'No longer reported; reload service links';
+                        element.className = 'card-status ' + (row?.status ?? 'unchecked');
+                    }
+                }
+                break;
+            case 'proxmox':
+                setText(root, '[data-panel-summary]', data.guests === null ? 'Guest inventory unavailable'
+                    : `${data.running} running · ${data.guests} reported guests and templates`);
+                break;
+            case 'audit': {
+                const summary = !data.applicable ? 'Kernel audit not applicable' : data.events === null ? 'Audit collection unavailable'
+                    : `${data.events} events in the exported snapshot`;
+                setText(root, '[data-panel-summary]', summary);
+                break;
+            }
+            case 'agents': {
+                const latest = data.latest === 'not-run' ? 'No runs yet' : 'Latest run ' + data.latest;
+                setText(root, '[data-panel-summary]', `${data.running} running · ${data.queued} queued · ${data.saved} saved · `
+                    + `${data.paused} auto-paused · ${latest}` + (data.schedulerError ? ' · Scheduler needs attention' : ''));
+                renderElapsed(root, data.startedAt);
+                break;
+            }
+            case 'storage': {
+                setText(root, '[data-panel-summary]', scanLabels[data.state]);
+                const link = root.querySelector('[data-panel-results]');
+                if (link instanceof HTMLElement) {
+                    link.hidden = data.state === 'running' || data.state === 'idle' || data.finishedAt === link.dataset.loadedAt;
+                }
+                renderElapsed(root, data.startedAt, data.state === 'running');
+                break;
+            }
+            case 'storage-cleanup': {
+                setText(root, '[data-panel-summary]', data.summary);
+                const link = root.querySelector('[data-panel-results]');
+                if (link instanceof HTMLElement) {
+                    link.hidden = data.running || data.finishedAt === null || data.finishedAt === Number(link.dataset.loadedAt);
+                }
+                renderElapsed(root, data.startedAt, data.running);
+                break;
+            }
+        }
+    }
+    function clock(value) {
+        if (value == null || value === '')
+            return NaN;
+        if (typeof value === 'number' || /^\d{1,12}(\.\d+)?$/.test(value))
+            return Number(value) * 1000;
+        return Date.parse(value);
+    }
+    function sourceHealth(value, now = Date.now()) {
+        if (value.freshness === 'unavailable')
+            return 'unavailable';
+        if (!Number.isFinite(value.observedStamp) || value.observedStamp > now)
+            return 'unknown';
+        return now - value.observedStamp > value.staleAfterSeconds * 1000 ? 'stale' : value.freshness;
+    }
+    function ageLabel(stamp, now) {
+        if (!Number.isFinite(stamp) || stamp > now)
+            return 'Observation time unknown';
+        const seconds = Math.floor((now - stamp) / 1000);
+        const age = seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h`;
+        return `Updated ${age} ago`;
+    }
+    function announce(region, message) {
+        setText(region.root, '[data-panel-announcement]', `${region.label}: ${message}`);
+    }
+    function renderAge(region) {
+        const { root, value } = region;
+        if (!value)
+            return;
+        const now = Date.now();
+        const source = sourceHealth(value, now);
+        setText(root, '[data-source-time]', ageLabel(value.observedStamp, now));
+        setText(root, '[data-source-health]', source.charAt(0).toUpperCase() + source.slice(1));
+        root.dataset.sourceHealth = source;
+        const time = root.querySelector('[data-source-time]');
+        if (time instanceof HTMLTimeElement) {
+            time.title = value.observedAt || 'Observation time unknown';
+            if (value.observedAt)
+                time.dateTime = value.observedAt;
+            else
+                time.removeAttribute('datetime');
+        }
+        setText(root, '[data-source-warnings]', value.warnings.join(' '));
+        const elapsed = root.querySelector('[data-panel-elapsed]');
+        if (elapsed instanceof HTMLElement && !elapsed.hidden) {
+            const start = clock(elapsed.dataset.startedAt);
+            elapsed.textContent = Number.isFinite(start) && start <= now
+                ? `${Math.floor((now - start) / 1000)}s elapsed` : 'Start time unknown';
+        }
+        if (region.lastHealth && region.lastHealth !== source)
+            announce(region, `source ${source}.`);
+        region.lastHealth = source;
+    }
+    function transport(region, state, message) {
+        region.root.dataset.transport = state;
+        setText(region.root, '[data-panel-transport]', message);
+    }
+    function authorizationError(region) {
+        transport(region, 'authorization-error', 'Sign in again, then refresh status.');
+    }
+    function renderCurrent(region) {
+        transport(region, paused ? 'paused' : 'current', paused ? 'Updates paused' : 'Automatic updates on');
+    }
+    function schedule(region, delay) {
+        window.clearTimeout(region.timer);
+        if (!paused && !document.hidden && !region.authorization) {
+            // A server hint can exceed the browser's timer range. Refresh rechecks the deadline.
+            region.timer = window.setTimeout(() => void refresh(region), Math.min(delay, 2 ** 31 - 1));
+        }
+    }
+    function retryDelay(hint) {
+        if (!hint)
+            return 0;
+        const delay = /^\d+$/.test(hint) ? Number(hint) * 1000 : Math.max(0, Date.parse(hint) - Date.now());
+        return Number.isFinite(delay) ? delay : 0;
+    }
+    function nextDelay(region) {
+        if (!region.failures)
+            return region.interval * (1 + Math.random() / 10);
+        const backoff = Math.min(300000, region.interval * 2 ** Math.min(region.failures, 5)) * (1 + Math.random() / 5);
+        return Math.max(region.retryAt - Date.now(), backoff);
+    }
+    async function refresh(region, manual = false) {
+        if (document.hidden || region.request || (!manual && (paused || region.authorization)))
+            return;
+        const remaining = region.retryAt - Date.now();
+        if (remaining > 0) {
+            if (manual) {
+                const message = `Retry after ${new Date(region.retryAt).toLocaleTimeString()}. Last values retained.`;
+                transport(region, 'connection-error', message);
+                announce(region, message);
+            }
+            schedule(region, remaining);
+            return;
+        }
+        region.authorization = false;
+        const request = { controller: new AbortController(), cancelled: false };
+        region.request = request;
+        const { controller } = request;
+        const timeout = window.setTimeout(() => controller.abort(), 30000);
+        transport(region, 'updating', 'Updating status…');
+        let retry = 0;
+        try {
+            const previous = region.value;
+            const response = await fetch('/api/panel/v1/' + region.name, {
+                credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal,
+                headers: previous ? { 'If-None-Match': '"' + previous.revision + '"' } : {},
+            });
+            controller.signal.throwIfAborted();
+            if (response.status === 401 || response.status === 403) {
+                region.authorization = true;
+                authorizationError(region);
+                announce(region, 'sign in again to update status.');
+                return;
+            }
+            let value;
+            if (response.status === 304) {
+                if (!previous)
+                    throw Error('Missing snapshot');
+                value = previous;
+            }
+            else {
+                if (!response.ok) {
+                    retry = retryDelay(response.headers.get('Retry-After'));
+                    throw Error('Status delayed');
+                }
+                if (!response.headers.get('Content-Type')?.startsWith('application/json'))
+                    throw Error('Invalid response');
+                const body = await response.text();
+                controller.signal.throwIfAborted();
+                if (body.length > 24576)
+                    throw Error('Oversized response');
+                value = readSnapshot(body, region.name);
+                // Keep the last good values visible alongside explicit unavailability and warnings.
+                if (value.freshness !== 'unavailable' && value.data)
+                    applyStatus(region.root, value.data);
+                const now = Date.now();
+                const health = sourceHealth(value, now);
+                if (previous && (value.dataSignature !== previous.dataSignature || health !== sourceHealth(previous, now))) {
+                    announce(region, `status changed; source ${health}.`);
+                }
+            }
+            region.value = value;
+            region.failures = 0;
+            region.retryAt = 0;
+            region.interval = value.intervalSeconds * 1000;
+            renderAge(region);
+            renderCurrent(region);
+        }
+        catch {
+            if (!request.cancelled) {
+                region.failures += 1;
+                region.retryAt = Date.now() + retry;
+                transport(region, 'connection-error', paused ? 'Status delayed · updates paused · last values retained'
+                    : 'Status delayed · retrying · last values retained');
+                if (region.failures === 1)
+                    announce(region, 'status delayed; last values retained.');
+            }
+        }
+        finally {
+            window.clearTimeout(timeout);
+            region.request = null;
+            const delay = nextDelay(region);
+            schedule(region, region.resumeAfterRequest ? Math.random() * 1000 : delay);
+            region.resumeAfterRequest = false;
+        }
+    }
+    function suspend() {
+        for (const region of regions) {
+            window.clearTimeout(region.timer);
+            if (region.request) {
+                region.request.cancelled = true;
+                region.request.controller.abort();
+            }
+            if (region.authorization)
+                authorizationError(region);
+            else
+                transport(region, paused ? 'paused' : 'suspended', paused ? 'Updates paused' : 'Updates suspended while hidden');
+        }
+    }
+    function resume() {
+        for (const region of regions) {
+            if (region.authorization)
+                authorizationError(region);
+            else if (region.request)
+                region.resumeAfterRequest = true;
+            else
+                schedule(region, Math.random() * 1000);
+        }
+    }
+    function readPause(fallback) {
+        try {
+            return sessionStorage.getItem(pauseKey) === '1';
+        }
+        catch {
+            return fallback;
+        }
+    }
+    function renderPause(region) {
+        const label = paused ? 'Resume updates' : 'Pause updates';
+        if (region.pauseButton.textContent !== label)
+            region.pauseButton.textContent = label;
+    }
+    function togglePause() {
+        paused = !paused;
+        try {
+            sessionStorage.setItem(pauseKey, paused ? '1' : '0');
+        }
+        catch {
+            // The in-memory preference still applies if session storage is unavailable.
+        }
+        for (const region of regions)
+            renderPause(region);
+        if (paused)
+            suspend();
+        else
+            resume();
+    }
+    for (const root of document.querySelectorAll('[data-panel-resource]')) {
+        if (!(root instanceof HTMLElement))
+            continue;
+        const { panelResource: name, panelLabel, panelSnapshot } = root.dataset;
+        if (!hasKey(intervals, name))
+            continue;
+        const controls = root.querySelector('[data-update-controls]');
+        const refreshButton = root.querySelector('[data-panel-refresh]');
+        const pauseButton = root.querySelector('[data-panel-pause]');
+        if (!(controls instanceof HTMLElement) || !(refreshButton instanceof HTMLButtonElement)
+            || !(pauseButton instanceof HTMLButtonElement))
+            continue;
+        const region = {
+            root, name, label: panelLabel ?? name, pauseButton, interval: intervals[name] * 1000,
+            value: null, failures: 0, retryAt: 0, authorization: false, request: null, resumeAfterRequest: false,
+        };
+        if (panelSnapshot !== undefined) {
+            try {
+                const initial = readSnapshot(panelSnapshot, name);
+                // A scan can finish during rendering. Apply the transition even if the first poll returns 304.
+                const data = initial.data;
+                if (initial.freshness !== 'unavailable' && (data?.resource === 'storage' || data?.resource === 'storage-cleanup')) {
+                    applyStatus(root, data);
+                }
+                region.value = initial;
+            }
+            catch {
+                // A full snapshot can recover on the first request; keep the rendered values meanwhile.
+            }
+        }
+        controls.hidden = false;
+        refreshButton.addEventListener('click', () => {
+            window.clearTimeout(region.timer);
+            void refresh(region, true);
+        });
+        pauseButton.addEventListener('click', togglePause);
+        regions.push(region);
+        renderPause(region);
+        renderCurrent(region);
+        renderAge(region);
+        schedule(region, 500 + Math.random() * 2500);
+    }
+    if (!regions.length)
+        return;
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden)
+            suspend();
+        else {
+            for (const region of regions)
+                renderAge(region);
+            resume();
+        }
+    });
+    window.addEventListener('pagehide', suspend);
+    window.addEventListener('pageshow', event => {
+        if (!event.persisted)
+            return;
+        // Another page in this tab can change the pause preference before history restoration.
+        paused = readPause(paused);
+        for (const region of regions)
+            renderPause(region);
+        if (paused)
+            suspend();
+        else
+            resume();
+    });
+    window.setInterval(() => {
+        if (!document.hidden)
+            for (const region of regions)
+                renderAge(region);
+    }, 1000);
+})();

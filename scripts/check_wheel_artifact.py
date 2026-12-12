@@ -40,6 +40,8 @@ REQUIRED_WHEEL_PATHS = (
     "common/service_tools/web_panel_admin.py",
     "common/service_tools/web_panel_agent_tools.py",
     "common/service_tools/panel_assets/certificates.js",
+    "common/service_tools/panel_assets/dashboard.js",
+    "common/service_tools/panel_assets/enhancements.js",
     "common/service_tools/panel_assets/github-picker.js",
     "common/service_tools/panel_assets/proxmox.js",
     "common/agent_skills/basaltwater-project-development/SKILL.md",
