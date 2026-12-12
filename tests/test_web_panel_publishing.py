@@ -453,6 +453,24 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('value="studio/game-test"', body)
         self.assertEqual(self.publisher.status(include_tools=False)["projects"], before)
 
+    def test_preflight_links_to_sign_in_storage_and_missing_archive_fixes(self):
+        from common.service_tools.web_panel_publishing_readiness import readiness
+        from lib.publishing_github import ReleaseArchives
+
+        project = {**self.project, "github_storage": "/missing"}
+        proposal = {"entries": {"live": [{"rows": [{"project": project, "size": 123}]}]}, "blocked": False}
+        with patch.object(self.publisher, "_tools", return_value=[{"provider": "butler", "local_session": "absent"}]), \
+                patch("common.service_tools.web_panel_publishing_readiness.archive_mount_directory", side_effect=OSError):
+            checks = readiness(self.publisher, proposal)
+        self.assertIn("Check the storage mount", checks)
+        self.assertIn("accounts#account-butler", checks)
+        assets = ReleaseArchives({"windows.zip": {}})
+        assets.published_at = 1704067200
+        picker = panel.publishing_workflow._catalog("example", [("v1", True, assets)], "all", "v1", [])
+        self.assertIn("2024-01-01", picker)
+        self.assertIn("Prerelease", picker)
+        self.assertIn("Windows", picker)
+
     def test_release_picker_retry_keeps_the_requested_tag_without_falling_back(self):
         group = import_github_group(self.publisher, "Studio/Game", 123, True)
         workflow = panel.publishing_workflow
@@ -461,7 +479,7 @@ class PublishingPanelTests(unittest.TestCase):
                 body = workflow.render_picker(self.state, panel._PAGE_STYLE, group["id"], tag="older")
             self.assertIn('href="' + html.escape(workflow.href(group["id"], tag="older")) + '">Retry release lookup', body)
             self.assertNotIn('name="step" value="prepare"', body)
-            self.assertIn('value="older" selected', body)
+            self.assertIn('name="tag" type="text" value="older"', body)
 
     def test_standalone_destinations_offer_search_and_direct_links_without_groups(self):
         self.assertNotIn("data-publishing-project-search", view.render_publishing(self.state, panel._PAGE_STYLE))

@@ -425,6 +425,12 @@ def _unique_uploaded_assets(assets: list) -> Iterator[dict]:
             and counts[asset["name"]] == 1 and asset.get("state") == "uploaded")
 
 
+class ReleaseArchives(dict):
+    """Keep display metadata out of the archive pins used for approval."""
+
+    published_at: float | None = None
+
+
 def published_release_archives(home: Path, repository: str, *, private: bool, tag: str = "") -> Iterator[tuple[str, bool, dict]]:
     """Read eligible archives for recent releases or one exact published tag."""
     repository = validate_github_runner_repository(repository)
@@ -449,7 +455,14 @@ def published_release_archives(home: Path, repository: str, *, private: bool, ta
             release_tag = validate_release_tag(release.get("tag_name"))
         except ValueError:
             continue
-        assets = {}
+        assets = ReleaseArchives()
+        if isinstance(release.get("published_at"), str):
+            try:
+                published = datetime.fromisoformat(release["published_at"])
+                if published.tzinfo:
+                    assets.published_at = published.timestamp()
+            except (ValueError, OverflowError, OSError):
+                pass
         for asset in _unique_uploaded_assets(release["assets"]):
             try:
                 name = release_asset_name(asset["name"])

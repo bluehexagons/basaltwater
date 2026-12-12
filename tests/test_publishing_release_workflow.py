@@ -110,6 +110,69 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(self.read(workspace)["stage"], "live")
         self.assertTrue(self.read(workspace)["complete"])
 
+    def test_republish_needs_new_approvals_and_switches_and_keeps_old_receipts(self):
+        preview = self.preview()
+        def start(repeat):
+            return start_release(self.manager, preview, preview["id"], self.tools, repeat=repeat)
+
+        original = start("")
+        with self.assertRaises(RolloutError):
+            start(original["id"])
+        self.prepare(original)
+        self.approve(original)
+        self.finish(original)
+        with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
+            prepare_live(self.manager, self.group["id"], original["id"], "operator", self.tools)
+        self.prepare(original)
+        self.approve(original)
+        self.finish(original)
+        changed = self.preview(release=release_fixture(tag="v3"))
+        with self.assertRaises(RolloutError):
+            start_release(self.manager, changed, changed["id"], self.tools, repeat=original["id"])
+        prior = self.records("runs")
+        review = start(original["id"])
+        self.assertEqual(start(original["id"]), review)
+        self.assertNotEqual(original["id"], review["id"])
+        for stage in ("testing", "live"):
+            if stage == "live":
+                with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
+                    prepare_live(self.manager, self.group["id"], review["id"], "operator", self.tools)
+            self.prepare(review)
+            self.assertFalse(self.read(review)["complete"])
+            self.assertEqual(len(self.records("runs")), 6 if stage == "testing" else 8)
+            self.approve(review)
+            self.assertFalse(self.read(review)["complete"])
+            self.finish(review)
+        self.assertEqual(len(self.records("runs")), 10)
+        self.assertEqual(prior, self.records("runs")[-6:])
+        self.assertTrue(self.read(original)["complete"])
+        self.assertTrue(self.read(review)["complete"])
+        self.assertEqual(len(self.records("releases")), 8)
+
+    def test_repeat_blocks_a_new_unresolved_upload_even_if_the_original_succeeded(self):
+        preview = self.preview()
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.finish(workspace)
+        with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
+            prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.finish(workspace)
+        again = start_release(self.manager, preview, preview["id"], self.tools, repeat=workspace["id"])
+        self.prepare(again)
+        view = self.read(again)
+        self.assertTrue(view["review"])
+        with self.manager.store.transaction() as db:
+            prior = next(item["replace_run"] for item in view["current"][0]["members"] if item.get("replace_run"))
+            run = self.manager.store.get(db, "runs", prior)
+            self.manager.store.put(db, "runs", {**run, "state": "unknown", "id": "unresolved"})
+        with self.assertRaises(RolloutError):
+            approve_stage(self.manager, self.group["id"], again["id"], view["review"], "operator", self.tools)
+        self.assertFalse(self.read(again)["review"])
+        self.assertFalse(any(item["state"] == "queued" for item in self.records("runs")))
+
     def test_dashboard_keeps_recorded_versions_separate_from_the_latest_attempt(self):
         preview = self.preview()
         workspace = start_release(self.manager, preview, preview["id"], self.tools)

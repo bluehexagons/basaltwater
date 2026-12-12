@@ -647,6 +647,16 @@ def _details(manager, db, rollout_id: str) -> dict:
     track = rollout["track"]
     current = _find(db, "publishing_tracks", track["id"])
     members = [_member_state(manager, db, member, rollout["version"]) for member in rollout["members"]]
+    workspace = _find(db, "publishing_workspaces", rollout["workspace"]) if rollout.get("workspace") else None
+    if workspace and workspace.get("repeat"):
+        # Reuse Steam's immutable BuildID. Butler must push the reviewed version
+        # again to move the channel back, even if its previous upload succeeded.
+        for item in members:
+            run = item["run"]
+            if (item["project"]["provider"] == "butler" and run and run["state"] in SUCCESS
+                    and not item["member"].get("run") and run["created"] < workspace["created"]):
+                item["replace_run"] = run["id"]
+                item["run"] = None
     commits = {item["artifact"].get("github_provenance", {}).get("commit") for item in members
                if item["same_build"] and item["member"]["mode"] == "github"}
     commits.discard(None)
@@ -743,7 +753,7 @@ def review_token(details: dict) -> str:
     reviewed = []
     for item in details["members"]:
         artifact, run = item["artifact"], item["run"] or {}
-        reviewed.append((artifact["id"], artifact["digest"], run.get("id"), run.get("state") in ACTIVE | SUCCESS)
+        reviewed.append((artifact["id"], artifact["digest"], run.get("id"), run.get("state") in ACTIVE | SUCCESS, item.get("replace_run"))
                         if item["same_build"] else None)
     return digest(reviewed)
 
@@ -769,6 +779,11 @@ def approve_rollout(manager: Publishing, rollout_id: str, expected: str, princip
         for item in details["members"]:
             run = item["run"]
             if not run or run["state"] not in ACTIVE | SUCCESS:
+                if previous := item.get("replace_run"):
+                    # Only supersede the exact successful reservation from the
+                    # review. The old run and its receipts remain in history.
+                    if db.execute("DELETE FROM dispatches WHERE run=?", (previous,)).rowcount != 1:
+                        raise RolloutError("The previous upload changed. Review this release again.")
                 run = manager.queue_upload(db, item["artifact"], item["project"], principal)
             item["member"]["run"] = run["id"]
         rollout.update(approved_by=safe_text(principal, limit=80), approved_at=now())

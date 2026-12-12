@@ -1211,11 +1211,12 @@ for (const scripts of [true, false]) test.describe('combined release picker with
     const prepare = page.getByRole('button', {name: 'Prepare for testing'});
     await expect(prepare).toBeVisible();
     await page.screenshot({path: info.outputPath('picker.png'), fullPage: true});
-    const tag = page.getByRole('combobox', {name: 'GitHub release', exact: true});
+    const tag = page.getByRole('link', {name: /^v1\.2\.3 /});
     const scope = page.getByRole('combobox', {name: 'Include', exact: true});
-    await tag.selectOption('v1.2.3');
-    await expect(prepare).toBeHidden();
+    await tag.click();
+    await expect(tag).toHaveAttribute('aria-current', 'true');
     await scope.selectOption('demo');
+    await expect(prepare).toBeHidden();
     await page.getByRole('button', {name: 'Show destinations'}).click();
     await expect(prepare).toBeVisible();
     const form = page.locator('form').filter({has: prepare});

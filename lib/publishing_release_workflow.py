@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from json import loads
-
 from lib.publishing import Publishing, destination_revision, target
 from lib.publishing_github import expand_asset_pattern, published_release_archives
 from lib.publishing_platforms import itch_browser_channel, suggest_itch_archive
@@ -171,7 +169,7 @@ def _bindings(config: dict, tag: str, assets: dict) -> tuple[dict, list[dict]]:
                 seen.add(archive["asset_id"])
                 bindings[field] = digest({**archive, "repository": project["github_repository"]}) + "|" + name
             rows.append({"label": label, "project": project, "depot": depot, "name": name, "error": error,
-                         "asset_id": archive["asset_id"] if archive else None})
+                         "size": archive.get("size", 0) if archive else 0, "asset_id": archive["asset_id"] if archive else None})
     return bindings, rows
 
 
@@ -226,12 +224,19 @@ def _queue_stage(manager: Publishing, db, workspace: dict, stage: str, tools: fr
     ]
 
 
-def start_release(manager: Publishing, preview: dict, expected: str, tools: frozenset[str]) -> dict:
+def start_release(manager: Publishing, preview: dict, expected: str, tools: frozenset[str], *, repeat: str = "") -> dict:
     if preview["id"] != expected or preview["blocked"]:
         raise RolloutError("The proposed release changed or needs attention. Review the current files again.")
     with manager.store.transaction() as db:
-        if record := _find(db, "publishing_workspaces", expected):
+        key = digest([expected, repeat])[:40] if repeat else expected
+        if record := _find(db, "publishing_workspaces", key):
             return record
+        if repeat:
+            prior = workspace_details(manager, preview["group"]["id"], repeat, db=db)
+            previous = prior["workspace"]
+            if (not prior["complete"] or prior["stage"] != "live" or
+                    previous.get("original", previous["id"]) != expected or previous["plan"] != preview["plan"]):
+                raise RolloutError("Choose a completed Default release with the same files and storefront settings.")
         group = _require(db, "publishing_groups", preview["group"]["id"], "project")
         current = _track_set(manager, db, group, tools, preview["scope"])
         revisions = {stage: [(digest(item["track"]), digest(item["revisions"])) for item in tracks]
@@ -243,20 +248,18 @@ def start_release(manager: Publishing, preview: dict, expected: str, tools: froz
         if initial == "live" and preview["prerelease"]:
             raise RolloutError("GitHub marks this as a prerelease. Set up Testing or choose a published release.")
         record = {key: preview[key] for key in ("id", "tag", "scope", "plan")}
+        if repeat:
+            record.update(id=key, original=expected, repeat=repeat)
+            if group.get("git_source"):
+                fingerprints = {item["run"].get("artifact_digest") for details in prior["current"] for item in details["members"]}
+                if len(fingerprints) != 1 or not all(fingerprints):
+                    raise RolloutError("The previous build could not be identified. Use a new version.")
+                record["original_digest"] = fingerprints.pop()
         included = {entry["edition"] for entries in record["plan"].values() for entry in entries}
         record["label"] = EDITIONS[next(iter(included))] if len(included) == 1 else SCOPES["all"]
         record.update(group=preview["group"]["id"], rollouts={}, created=now())
         _queue_stage(manager, db, record, initial, tools)
         return manager.store.put(db, "publishing_workspaces", record)
-
-
-def recent_workspaces(manager: Publishing, group_id: str) -> list[dict]:
-    with manager.store.transaction() as db:
-        rows = db.execute("""
-            SELECT document FROM records WHERE kind='publishing_workspaces' AND json_extract(document, '$.group')=?
-            ORDER BY rowid DESC LIMIT 12
-            """, (group_id,))
-        return [loads(row[0]) for row in rows]
 
 
 def workspace_details(manager: Publishing, group_id: str, workspace_id: str, *, db=None) -> dict:
@@ -281,6 +284,8 @@ def workspace_details(manager: Publishing, group_id: str, workspace_id: str, *, 
         # A producer may replace a completed export without changing its version.
         # Compare the actual snapshots, including the digest approved for Testing.
         fingerprints = {item["artifact"]["digest"] for details in current for item in details["members"] if item["same_build"]}
+        if workspace.get("original_digest"):
+            fingerprints.add(workspace["original_digest"])
         if stage == "live" and workspace["plan"]["testing"]:
             fingerprints.add(workspace.get("tested_digest"))
         mismatch = None in fingerprints or len(fingerprints) > 1
