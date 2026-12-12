@@ -94,8 +94,8 @@ the invoked CLI and fixture checkout separately from the resident helper's
 `worker_provenance` and the controller host. The December baseline used
 2256 × 1504, a 1050 × 700 preview, a 403 × 226 crop and 500 ms settling.
 
-1. Inspect the starting view. Buy once with `--observe --preview-width 1050
-   --settle-ms 500`. Deliver the compact result and image together, retaining
+1. Inspect the starting view. Buy once with `--observe`, `--preview-width 1050`
+   and `--settle-ms 500`. Deliver the compact result and image together, retaining
    the full result privately. Check the save and inspect the purchase crop.
 2. In the very next exchange, map the neutral point from **that purchase
    capture receipt** and move once with the same observation flags. Add the
@@ -124,3 +124,6 @@ report the entire runner-to-map interval even when host spans overlap it.
 For an identified bottleneck, change one variable and repeat. Require a
 median frame-to-next-dispatch reduction of at least one second that also
 exceeds the larger within-cohort range. Treat noisy results as inconclusive.
+
+See the [December fixture measurements](../testing/paired-shop-timing.md)
+for an example with separate host and native clocks.
