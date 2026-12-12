@@ -194,6 +194,9 @@ def brand_styles() -> str:
         "@supports(color:color-mix(in srgb,red,blue)){:root{--divider:color-mix(in srgb,var(--line) 30%,var(--panel))}}"
         'body{font-family:"DejaVu Sans",system-ui,sans-serif}'
         'code,pre{font-family:"DejaVu Sans Mono",monospace}'
+        ".skip-link{position:fixed;top:12px;left:16px;max-width:calc(100% - 32px);padding:12px;"
+        "background:var(--panel);color:var(--accent);z-index:3}"
+        ".skip-link:not(:focus){clip-path:inset(50%)}"
         ".sidebar a.brand{display:flex;align-items:center;gap:10px;margin:0 10px 20px;padding:0;"
         "font-size:1.18rem;font-weight:750;letter-spacing:-.04em;color:var(--text)}"
         ".sidebar a svg{width:18px;height:18px}"

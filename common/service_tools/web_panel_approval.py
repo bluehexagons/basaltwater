@@ -11,13 +11,15 @@ from lib.github_runner_config import SERVICE as RUNNER_SERVICE
 
 
 STYLE = """
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui;overflow-wrap:anywhere}
-main{max-width:1440px;margin-left:248px;padding:24px 28px 48px;min-width:0}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:.9375rem/1.5 system-ui;overflow-wrap:anywhere}
+main{max-width:1080px;margin-left:248px;padding:24px 28px 48px;min-width:0}
 .sidebar{position:fixed;inset:0 auto 0 0;width:248px;padding:28px 16px;background:var(--panel);border-right:1px solid var(--line);overflow:auto}
 .sidebar a{display:flex;align-items:center;gap:11px;min-height:44px;padding:10px 12px;margin:3px 0;color:var(--muted);border-radius:8px;text-decoration:none}
 .nav-group,.eyebrow{font-size:.75rem;font-weight:750;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
-header{padding:20px 24px;border:1px solid var(--line);border-top:3px solid var(--accent);border-radius:12px;margin-bottom:24px}
-h1{margin:.4rem 0;font-size:clamp(1.5rem,3vw,2rem);line-height:1.25}h2{font-size:1.2rem}h3{font-size:1rem}a{color:var(--accent);text-underline-offset:4px}a:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+header{padding:20px 22px;border:1px solid var(--divider);border-radius:12px;margin-bottom:18px;container-type:inline-size}
+header .eyebrow{margin:0 0 6px}
+@container(max-width:16rem){header .eyebrow{letter-spacing:normal;text-transform:none}}
+h1{margin:0;font-size:clamp(1.5rem,3vw,2rem);letter-spacing:-.035em;line-height:1.16}h2{font-size:1.2rem}h3{font-size:1rem}a{color:var(--accent);text-underline-offset:4px}a:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 dl,ul{padding:20px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
 ul{padding-left:40px}li{padding:10px 0}dt{font-size:.85rem;color:var(--muted);margin-top:16px}dt:first-child{margin-top:0}
 dd{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}code,pre{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -29,12 +31,19 @@ dd{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}code,pre{white-spa
 .approval-details{border-top:1px solid var(--line);padding-top:8px}.approval-details dl{font-size:.85rem}
 .approval-details pre{margin:0}pre{padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:.85rem;max-height:28rem;overflow:auto}
 .approval-task:hover{background:var(--accent-soft)}.approval-task{color:var(--text)}.muted{color:var(--muted)}
-.approval-option{color:var(--text)}fieldset{border-color:var(--line)}
-button{font:inherit;min-height:44px;padding:10px 18px;border:1px solid var(--accent);border-radius:8px;color:var(--accent);background:var(--panel);cursor:pointer}
+fieldset{min-width:0;margin:20px 0 0;padding:10px;border-color:var(--divider);background:var(--panel);border-radius:12px}
+legend{font-weight:700;padding:0 6px}
+.approval-option{color:var(--text);border:1px solid transparent;border-radius:8px;align-items:flex-start}
+.approval-option input{width:18px;height:18px;margin:calc(.75em - 9px) 0 0;font:inherit;accent-color:var(--accent)}
+.approval-option:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.approval-option:has(input:disabled){cursor:default;color:var(--muted)}
+.approval-option:focus-within{outline:3px solid var(--accent);outline-offset:2px}
+.approval-buttons a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px}
+button{font:inherit;font-weight:650;min-height:44px;padding:10px 18px;border:1px solid var(--accent);border-radius:8px;color:var(--accent);background:var(--panel);cursor:pointer}
 button[value=approve]{color:var(--panel);background:var(--accent)}footer{margin-top:32px;padding:16px 0;color:var(--muted);font-size:.85rem}
-.skip-link{position:fixed;top:-100px;left:16px;padding:12px;background:var(--panel);z-index:3}.skip-link:focus{top:12px}
 @media(max-width:900px){.sidebar{position:relative;width:auto;padding:12px;border-right:0;border-bottom:1px solid var(--line)}main{margin-left:0;padding:16px}}
-@media(max-width:600px){.approval-facts{grid-template-columns:1fr}header{padding:16px}}
+@media(max-width:600px){.approval-facts{grid-template-columns:minmax(0,1fr)}header{padding:16px}
+.approval-buttons{gap:8px}.approval-buttons a{width:100%}.approval-option{padding:10px 8px}}
 """
 
 

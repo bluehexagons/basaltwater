@@ -194,10 +194,15 @@ async function postForm(page, destination, fields) {
 test('panel navigation, keyboard focus, layout, theme and disclosures', async ({ page }) => {
   await page.goto(urls.panel);
   await expect(page.getByRole('heading', { name: 'Browser fixture', exact: true })).toBeVisible();
+  const skip = page.getByRole('link', { name: 'Skip to content' });
+  await expect(skip).toHaveCSS('clip-path', 'inset(50%)');
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
+  await expect(skip).toBeFocused();
+  await expect(skip).toHaveCSS('clip-path', 'none');
+  await expect(skip).toBeInViewport();
   await page.keyboard.press('Enter');
   await expect(page.locator('#main')).toBeFocused();
+  await expect(skip).toHaveCSS('clip-path', 'inset(50%)');
   await expect(page.getByRole('meter', { name: 'Memory used' })).toHaveAttribute('value', '42');
   expect((await page.locator('.host-overview').evaluate(element => getComputedStyle(element).gridTemplateColumns)).split(' ')).toHaveLength(3);
   const summary = page.locator('.trust-disclosure > summary');
@@ -1498,6 +1503,8 @@ test.describe('Shares & Data', () => {
     await review.getByRole('button', { name: 'Create routine approval request', exact: true }).click();
     await expect(activity).toContainText('Create routine: /srv/new-scrub');
     await activity.getByRole('button', { name: 'Cancel routine request', exact: true }).click();
+    await expect(activity).toContainText('cancelled');
+    await expect(activity.getByRole('button', { name: 'Cancel routine request', exact: true })).toHaveCount(0);
     await page.goto('about:blank');
   });
 

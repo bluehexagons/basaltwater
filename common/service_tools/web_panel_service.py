@@ -915,8 +915,6 @@ body { overflow-wrap: anywhere; }
 a { color: var(--accent); text-underline-offset: .2em; }
 a:hover { text-decoration-thickness: 2px; }
 a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.skip-link { position: fixed; top: -100px; left: 16px; padding: 12px; background: var(--panel); z-index: 3; }
-.skip-link:focus { top: 12px; }
 h2, h3, #trust, #dashboard-sections { scroll-margin-top: 18px; }
 h2:target, h3:target, #trust:target h2 { color: var(--section-ink); }
 .refresh-link { color: var(--accent); display: inline-block; padding: 10px 0; text-underline-offset: 4px; }
