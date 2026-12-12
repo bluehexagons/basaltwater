@@ -1,0 +1,182 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const path = require('node:path');
+const {test} = require('node:test');
+const {Script} = require('node:vm');
+
+// Exercise the shipped classic scripts through their DOM hooks, without
+// exporting private helpers or adding a browser dependency to panel-check.
+class Element extends EventTarget {
+  dataset = {};
+  constructor(nodes = {}) {
+    super();
+    this.nodes = nodes;
+  }
+  querySelector(selector) { return this.nodes[selector] ?? null; }
+  querySelectorAll(selector) { return this.nodes[selector] ?? []; }
+}
+
+function run(name, document, globals = {}) {
+  const timers = new Map();
+  const window = Object.assign(new EventTarget(), {
+    setInterval() {},
+    setTimeout(callback, delay) {
+      timers.set(callback, delay);
+      return callback;
+    },
+    clearTimeout: id => timers.delete(id),
+  });
+  const context = {window, document, clearTimeout: window.clearTimeout, AbortController, URLSearchParams,
+    HTMLElement: Element, HTMLButtonElement: Element, HTMLTimeElement: Element, ...globals};
+  const globalsInUse = () => [Object.keys(context), Object.keys(window)];
+  const before = globalsInUse();
+  const filename = path.join(__dirname, '../common/service_tools/panel_assets', name);
+  new Script(readFileSync(filename, 'utf8'), {filename}).runInNewContext(context);
+  assert.deepEqual(globalsInUse(), before);
+  return timers;
+}
+
+function snapshot(resource, data) {
+  return {schema: 1, resource, data, revision: 'a'.repeat(64), observed_at: null, freshness: 'unknown',
+    interval_seconds: 30, stale_after_seconds: 90, warnings: []};
+}
+
+function dashboard(resource, initial, fetch) {
+  const summary = new Element();
+  const link = new Element();
+  const button = new Element();
+  const root = new Element({
+    '[data-panel-refresh]': button, '[data-panel-pause]': new Element(), '[data-update-controls]': new Element(),
+    '[data-panel-summary]': summary, '[data-panel-results]': link,
+  });
+  root.dataset = {panelResource: resource, panelSnapshot: JSON.stringify(initial)};
+  run('dashboard.js', new Element({'[data-panel-resource]': [root]}), {fetch});
+  async function refresh() {
+    button.dispatchEvent(new Event('click'));
+    // The click handler starts a read. Drain its promises before inspecting the view.
+    await new Promise(setImmediate);
+  }
+  return {root, summary, link, refresh};
+}
+
+test('dashboard accepts complete resource data and ignores malformed embedded snapshots', () => {
+  const metric = {label: 'Memory', value: '12% used', description: ''};
+  const web = {total: 1, counts: {ready: 1, attention: 0, unavailable: 0, unchecked: 0},
+    services: [{id: 'a'.repeat(24), status: 'ready', text: 'OK'}]};
+  const agents = {running: 0, queued: 0, saved: 40, paused: 0, latest: 'not-run', scheduler_error: false};
+  const cleanup = {state: 'running', operation: 'inspect', finished_at: null};
+  for (const [resource, valid, invalid] of [
+    ['host', {metrics: [metric]}, {metrics: [metric, {label: 'Incomplete'}]}],
+    ['services', {metrics: [metric]}, {metrics: Array(49).fill(metric)}],
+    ['web', web, {...web, services: [{...web.services[0], id: 'bad'}]}],
+    ['proxmox', {guests: null, running: null}, {guests: 513, running: 0}],
+    ['audit', {applicable: true, events: 100}, {applicable: true, events: 1.5}],
+    ['agents', agents, {...agents, saved: 41}],
+    ['storage', {state: 'complete', scan_mode: 'quick'}, {state: 'constructor'}],
+    ['storage-cleanup', cleanup, {...cleanup, operation: 'toString'}],
+  ]) {
+    const check = data => dashboard(resource, snapshot(resource, data)).root.dataset.sourceHealth;
+    assert.equal(check(valid), 'unknown', resource);
+    assert.equal(check(invalid), undefined, resource);
+  }
+  const cold = {...snapshot('agents', {}), freshness: 'unavailable'};
+  assert.equal(dashboard('agents', cold).root.dataset.sourceHealth, 'unavailable');
+  assert.equal(dashboard('agents', snapshot('agents', {})).root.dataset.sourceHealth, undefined);
+});
+
+test('dashboard rejects invalid envelopes before using their revision or updating the view', async () => {
+  const value = snapshot('audit', {applicable: true, events: 3});
+  let response = value;
+  let revision;
+  const {root, refresh, summary} = dashboard('audit', null, (_url, options) => {
+    revision = options.headers['If-None-Match'];
+    return Response.json(response);
+  });
+  await refresh();
+  assert.equal(revision, undefined);
+  assert.match(summary.textContent, /3 events/);
+  for (const invalid of [{schema: 2}, {resource: 'host'}, {revision: 'invalid'}, {interval_seconds: 4},
+    {stale_after_seconds: 901}, {warnings: ['x'.repeat(301)]}, {warnings: Array(5).fill('')}, {data: []}]) {
+    response = {...value, revision: 'b'.repeat(64), data: {applicable: true, events: 4}, ...invalid};
+    await refresh();
+    assert.equal(revision, '"' + value.revision + '"');
+    assert.equal(root.dataset.transport, 'connection-error', JSON.stringify(invalid));
+    assert.match(summary.textContent, /3 events/);
+  }
+  response = {...value, freshness: 'unavailable', data: {applicable: true, events: null}};
+  await refresh();
+  assert.equal(revision, '"' + value.revision + '"');
+  assert.equal(root.dataset.sourceHealth, 'unavailable');
+  assert.match(summary.textContent, /3 events/);
+});
+
+test('cleanup compares numeric completion times and leaves the results link untouched on 304', async () => {
+  const running = snapshot('storage-cleanup', {state: 'running', operation: 'preview', finished_at: null});
+  const done = snapshot('storage-cleanup', {state: 'complete', finished_at: 123});
+  const responses = [Response.json(done), new Response(null, {status: 304}), Response.json(done)];
+  const {summary, link, refresh, root} = dashboard('storage-cleanup', running, () => responses.shift());
+  assert.match(summary.textContent, /Checking/);
+  assert.equal(link.hidden, true);
+  link.dataset.loadedAt = '122';
+  await refresh();
+  assert.equal(link.hidden, false);
+  link.dataset.loadedAt = '123';
+  await refresh();
+  assert.equal(root.dataset.transport, 'current');
+  assert.equal(link.hidden, false);
+  await refresh();
+  assert.equal(link.hidden, true);
+});
+
+test('legacy publishing bookmarks redirect only recognized anchors on the original page', () => {
+  function redirect(hash, search = '') {
+    const document = new Element({'.publishing': new Element()});
+    document.getElementById = () => null;
+    let url;
+    const location = {hash, pathname: '/publishing', search, replace(value) { url = value; }};
+    run('publishing.js', document, {location});
+    return url;
+  }
+  assert.equal(redirect('#destination-settings-a-b'), '/publishing?view=destination-settings&destination=a-b#destination-settings-a-b');
+  assert.equal(redirect('#job-123'), '/publishing?view=jobs#job-123');
+  assert.equal(redirect('#build-1', '?view=jobs'), undefined);
+  assert.equal(redirect('#constructor'), undefined);
+});
+
+test('publishing resumes after a temporary failure and stops after lost authorization', async () => {
+  const error = new Element();
+  const current = new Element();
+  const next = new Element();
+  let replacement;
+  current.isEqualNode = () => false;
+  current.replaceWith = node => { replacement = node; };
+  const jobs = new Element({'[data-build-job-error]': error, '[data-build-job-list]': current});
+  jobs.dataset.publishingBuildJobs = '/jobs';
+  const document = new Element({'[data-publishing-build-jobs]': jobs});
+  document.createElement = () => ({content: new Element({'[data-build-job-list]': next})});
+  const responses = [
+    new Response(null, {status: 503}),
+    new Response('<div data-build-job-list></div>', {headers: {'Content-Type': 'text/html'}}),
+    new Response(null, {status: 403}),
+  ];
+  const timers = run('publishing.js', document, {fetch: () => responses.shift()});
+  async function poll(delay) {
+    assert.equal(timers.size, 1);
+    const [callback, scheduled] = timers.entries().next().value;
+    assert.equal(scheduled, delay);
+    timers.delete(callback);
+    await callback();
+  }
+  await poll(2000);
+  assert.match(error.textContent, /Retrying/);
+  assert.equal(replacement, undefined);
+  await poll(20000);
+  assert.equal(replacement, next);
+  assert.equal(error.textContent, '');
+  await poll(10000);
+  assert.match(error.textContent, /Reload/);
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(timers.size, 0);
+});

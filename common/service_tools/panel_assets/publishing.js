@@ -1,9 +1,124 @@
 "use strict";
 (() => {
     'use strict';
+    function enableSetupPickers() {
+        for (const picker of document.querySelectorAll('[data-publishing-setup-picker]')) {
+            const select = picker.querySelector('select');
+            const name = picker.getAttribute('data-publishing-setup-picker');
+            if (!select || !name)
+                continue;
+            const field = select.form?.elements.namedItem(name);
+            if (!(field instanceof HTMLInputElement))
+                continue;
+            select.addEventListener('change', () => { if (select.value)
+                field.value = select.value; });
+            field.addEventListener('input', () => { select.value = ''; });
+        }
+    }
+    function enableProjectSearch() {
+        const projectSearch = document.querySelector('[data-publishing-project-search]');
+        const projectFilter = projectSearch?.querySelector('input');
+        const count = projectSearch?.querySelector('[role="status"]');
+        if (!(projectSearch instanceof HTMLElement) || !projectFilter || !count)
+            return;
+        const cards = document.querySelectorAll('[data-publishing-project]');
+        const filterProjects = () => {
+            const query = projectFilter.value.trim().toLowerCase();
+            const terms = query.split(/\s+/);
+            let matches = 0;
+            for (const card of cards) {
+                const title = (card.dataset.publishingProject ?? '').toLowerCase();
+                card.hidden = !terms.every(term => title.includes(term));
+                if (!card.hidden)
+                    matches += 1;
+            }
+            count.textContent = !query ? '' : matches === 0 ? 'No projects match.'
+                : `${matches} ${matches === 1 ? 'project' : 'projects'} found`;
+        };
+        projectFilter.addEventListener('input', filterProjects);
+        projectSearch.hidden = false;
+        filterProjects();
+        return projectFilter;
+    }
+    // Continue to resolve bookmarks from the original single publishing page.
+    function legacyQuery(anchor) {
+        const query = new URLSearchParams();
+        const record = /^(publishing-project|publishing-track|destination-settings|project|preparation|build|run)-([\w-]+)$/.exec(anchor);
+        const screens = { accounts: 'accounts', builds: 'builds', history: 'history', releases: 'releases', jobs: 'jobs',
+            'new-destination': 'new-destination', 'build-jobs': 'build-jobs', 'build-preparations': 'builds',
+            'release-overview': 'release-overview', 'publishing-tools': 'tools', writing: 'writing', 'steamworks-api': 'accounts' };
+        const screen = Object.hasOwn(screens, anchor) && screens[anchor];
+        if (screen)
+            query.set('view', screen);
+        else if (record?.[1] && record[2]) {
+            const fields = { 'publishing-project': 'group', 'publishing-track': 'track', 'destination-settings': 'destination',
+                project: 'destination', preparation: 'preparation', build: 'build', run: 'run' };
+            if (record[1] === 'destination-settings')
+                query.set('view', 'destination-settings');
+            const field = fields[record[1]];
+            if (field)
+                query.set(field, record[2]);
+        }
+        else {
+            const oldSection = /^(account|release|draft|job)-[\w-]+$/.exec(anchor);
+            const views = { account: 'accounts', release: 'releases', draft: 'writing', job: 'jobs' };
+            const view = oldSection?.[1] && views[oldSection[1]];
+            if (view)
+                query.set('view', view);
+        }
+        return query;
+    }
+    function enableBookmarks(projectFilter) {
+        if (!document.querySelector('.publishing'))
+            return;
+        function revealTarget() {
+            const anchor = location.hash.slice(1);
+            const target = document.getElementById(anchor);
+            if (!target && anchor && location.pathname === '/publishing' && !location.search) {
+                const query = legacyQuery(anchor);
+                if (query.size)
+                    location.replace('/publishing?' + query + location.hash);
+                return;
+            }
+            if (!target || !target.closest('.publishing'))
+                return;
+            let revealed = !!target.closest('details:not([open])');
+            if (projectFilter && target.closest('[data-publishing-project][hidden]')) {
+                projectFilter.value = '';
+                projectFilter.dispatchEvent(new Event('input'));
+                revealed = true;
+            }
+            for (let disclosure = target.closest('details'); disclosure; disclosure = disclosure.parentElement?.closest('details') ?? null) {
+                revealed ||= !disclosure.open;
+                disclosure.open = true;
+            }
+            if (revealed)
+                (target.closest('.publishing-record-card') || target).scrollIntoView();
+        }
+        revealTarget();
+        window.addEventListener('hashchange', revealTarget);
+    }
+    function enableCodeCopy(element) {
+        const button = element.querySelector('[data-github-copy-code]');
+        const code = element.querySelector('[data-github-device-code]');
+        const status = element.querySelector('[data-github-copy-status]');
+        if (!(button instanceof HTMLButtonElement) || !code || !status || !navigator.clipboard?.writeText)
+            return;
+        button.hidden = false;
+        button.addEventListener('click', async () => {
+            try {
+                await navigator.clipboard.writeText(code.textContent ?? '');
+                status.textContent = 'Code copied.';
+            }
+            catch {
+                status.textContent = 'Select the code to copy it.';
+            }
+        });
+    }
     // Each live region owns one timer and at most one request. Pausing for a
     // hidden page cancels the request without counting it as a failure.
-    function watchPublishing(url, interval, active, applyFragment, error, idleDelay = () => interval) {
+    function watchPublishing(root, update) {
+        const { url, interval, error, active = () => true, idleDelay = () => interval, apply } = update;
         if (!url || !error || !active())
             return;
         let timer;
@@ -45,7 +160,7 @@
                 template.innerHTML = await response.text();
                 request.signal.throwIfAborted();
                 if (!document.hidden) {
-                    applyFragment(template.content);
+                    apply(root, template.content);
                     failures = 0;
                     retryAt = 0;
                     error.textContent = '';
@@ -79,11 +194,13 @@
             schedulePoll(0); });
         schedulePoll(interval / 5);
     }
+    function disclosureKey(details) {
+        return details.dataset.publishingCard || details.firstElementChild?.textContent;
+    }
     function preserveDisclosures(previous, next) {
-        const disclosures = new Map(Array.from(previous.querySelectorAll('details'), details => [details.dataset.publishingCard || details.firstElementChild?.textContent, details.open]));
+        const disclosures = new Map(Array.from(previous.querySelectorAll('details'), details => [disclosureKey(details), details.open]));
         for (const details of next.querySelectorAll('details')) {
-            const key = details.dataset.publishingCard || details.firstElementChild?.textContent;
-            const open = disclosures.get(key);
+            const open = disclosures.get(disclosureKey(details));
             if (open !== undefined)
                 details.open = open;
         }
@@ -140,8 +257,9 @@
         for (const { current, nextList } of lists) {
             const cards = new Map(Array.from(current.children, card => [card.getAttribute('data-publishing-card'), card]));
             for (const next of Array.from(nextList.children)) {
-                const previous = cards.get(next.getAttribute('data-publishing-card'));
-                cards.delete(next.getAttribute('data-publishing-card'));
+                const key = next.getAttribute('data-publishing-card');
+                const previous = cards.get(key);
+                cards.delete(key);
                 if (previous) {
                     preserveDisclosures(previous, next);
                     if (previous.isEqualNode(next))
@@ -230,178 +348,108 @@
             }
         }
     }
-    const publishingAccounts = document.querySelector('[data-publishing-accounts]');
-    if (publishingAccounts instanceof HTMLElement)
-        watchPublishing(publishingAccounts.dataset.publishingAccounts, 2000, () => !!publishingAccounts.querySelector('[data-state="running"]'), fragment => applyAccountCards(publishingAccounts, fragment), document.querySelector('[data-publishing-update-error]'));
-    const githubLogin = document.querySelector('[data-github-login]');
-    if (githubLogin instanceof HTMLElement) {
-        function enableCodeCopy(element) {
-            const button = element.querySelector('[data-github-copy-code]');
-            const code = element.querySelector('[data-github-device-code]');
-            const status = element.querySelector('[data-github-copy-status]');
-            if (!(button instanceof HTMLButtonElement) || !code || !status || !navigator.clipboard?.writeText)
+    function fragmentPair(root, fragment, selector) {
+        const current = root.querySelector(selector);
+        const next = fragment.querySelector(selector);
+        if (!(next instanceof HTMLElement) || !current)
+            throw Error('Invalid publishing status');
+        return { current, next };
+    }
+    function applyGithubLogin(root, fragment) {
+        const { current, next } = fragmentPair(root, fragment, '[data-github-login-state]');
+        const code = next.querySelector('[data-github-device-code]');
+        // Leave clipboard feedback, text selection and keyboard focus in place during authorization.
+        if (code && code.textContent === current.querySelector('[data-github-device-code]')?.textContent &&
+            current.querySelector('input[name=csrf]')?.getAttribute('value') === next.querySelector('input[name=csrf]')?.getAttribute('value'))
+            return;
+        if (current.isEqualNode(next))
+            return;
+        enableCodeCopy(next);
+        const focused = current.contains(document.activeElement);
+        current.replaceWith(next);
+        const stored = document.querySelector('.account-token');
+        if (stored instanceof HTMLFieldSetElement)
+            stored.disabled = next.dataset.githubLoginState === 'running';
+        if (focused)
+            (next.querySelector('button:not([hidden]), a') || next.querySelector('[role="status"]'))
+                ?.focus({ preventScroll: true });
+    }
+    function applyBuildJobs(root, fragment) {
+        const { current, next } = fragmentPair(root, fragment, '[data-build-job-list]');
+        if (current.isEqualNode(next))
+            return;
+        const focused = document.activeElement;
+        if (focused && current.contains(focused)) {
+            const target = Array.from(next.querySelectorAll('a[data-build-run]')).find(link => link.getAttribute('href') === focused.getAttribute('href'));
+            if (!target)
                 return;
-            button.hidden = false;
-            button.addEventListener('click', async () => {
-                try {
-                    await navigator.clipboard.writeText(code.textContent ?? '');
-                    status.textContent = 'Code copied.';
-                }
-                catch {
-                    status.textContent = 'Select the code to copy it.';
-                }
+            current.replaceWith(next);
+            target.focus({ preventScroll: true });
+        }
+        else
+            current.replaceWith(next);
+    }
+    function applyRollout(root, fragment) {
+        const { current, next } = fragmentPair(root, fragment, '[data-rollout-content]');
+        const focused = document.activeElement;
+        const wasFocused = focused && current.contains(focused);
+        preserveDisclosures(current, next);
+        if (current.isEqualNode(next))
+            return;
+        preserveForms(current, next);
+        current.replaceWith(next);
+        if (wasFocused)
+            restoreFocus(next, focused, next);
+    }
+    function startLiveUpdates() {
+        const accounts = document.querySelector('[data-publishing-accounts]');
+        if (accounts instanceof HTMLElement)
+            watchPublishing(accounts, {
+                url: accounts.dataset.publishingAccounts, interval: 2000,
+                error: document.querySelector('[data-publishing-update-error]'),
+                active: () => !!accounts.querySelector('[data-state="running"]'),
+                apply: applyAccountCards,
+            });
+        const login = document.querySelector('[data-github-login]');
+        if (login instanceof HTMLElement) {
+            enableCodeCopy(login);
+            watchPublishing(login, {
+                url: login.dataset.githubLogin, interval: 2000,
+                error: login.querySelector('[data-github-login-error]'),
+                active: () => !!login.querySelector('[data-github-login-state="running"]'),
+                apply: applyGithubLogin,
             });
         }
-        enableCodeCopy(githubLogin);
-        watchPublishing(githubLogin.dataset.githubLogin, 2000, () => !!githubLogin.querySelector('[data-github-login-state="running"]'), fragment => {
-            const next = fragment.querySelector('[data-github-login-state]');
-            const current = githubLogin.querySelector('[data-github-login-state]');
-            if (!(next instanceof HTMLElement) || !current)
-                throw Error('Sign-in status is unavailable');
-            const code = next.querySelector('[data-github-device-code]');
-            // Leave clipboard feedback, text selection and keyboard focus in place during authorization.
-            if (code && code.textContent === current.querySelector('[data-github-device-code]')?.textContent &&
-                current.querySelector('input[name=csrf]')?.getAttribute('value') === next.querySelector('input[name=csrf]')?.getAttribute('value'))
-                return;
-            if (current.isEqualNode(next))
-                return;
-            enableCodeCopy(next);
-            const focused = current.contains(document.activeElement);
-            current.replaceWith(next);
-            const stored = document.querySelector('.account-token');
-            if (stored instanceof HTMLFieldSetElement)
-                stored.disabled = next.dataset.githubLoginState === 'running';
-            if (focused)
-                (next.querySelector('button:not([hidden]), a') || next.querySelector('[role="status"]'))
-                    ?.focus({ preventScroll: true });
-        }, githubLogin.querySelector('[data-github-login-error]'));
-    }
-    for (const picker of document.querySelectorAll('[data-publishing-setup-picker]')) {
-        const select = picker.querySelector('select');
-        const name = picker.getAttribute('data-publishing-setup-picker');
-        if (!select || !name)
-            continue;
-        const field = select.form?.elements.namedItem(name);
-        if (!(field instanceof HTMLInputElement))
-            continue;
-        select.addEventListener('change', () => { if (select.value)
-            field.value = select.value; });
-        field.addEventListener('input', () => { select.value = ''; });
-    }
-    const projectSearch = document.querySelector('[data-publishing-project-search]');
-    const projectFilter = projectSearch?.querySelector('input');
-    const count = projectSearch?.querySelector('[role="status"]');
-    if (projectSearch instanceof HTMLElement && projectFilter && count) {
-        const cards = document.querySelectorAll('[data-publishing-project]');
-        const filterProjects = () => {
-            const query = projectFilter.value.trim().toLowerCase();
-            const terms = query.split(/\s+/);
-            let matches = 0;
-            for (const card of cards) {
-                const title = (card.dataset.publishingProject ?? '').toLowerCase();
-                card.hidden = !terms.every(term => title.includes(term));
-                if (!card.hidden)
-                    matches += 1;
-            }
-            count.textContent = !query ? '' : matches === 0 ? 'No projects match.'
-                : `${matches} ${matches === 1 ? 'project' : 'projects'} found`;
-        };
-        projectFilter.addEventListener('input', filterProjects);
-        projectSearch.hidden = false;
-        filterProjects();
-    }
-    // Continue to resolve bookmarks from the original single publishing page.
-    function revealLinkedPublishingTarget() {
-        const anchor = location.hash.slice(1);
-        const target = document.getElementById(anchor);
-        if (!target && anchor && location.pathname === '/publishing' && !location.search) {
-            const query = new URLSearchParams();
-            const record = /^(publishing-project|publishing-track|destination-settings|project|preparation|build|run)-([\w-]+)$/.exec(anchor);
-            const screens = { accounts: 'accounts', builds: 'builds', history: 'history', releases: 'releases', jobs: 'jobs',
-                'new-destination': 'new-destination', 'build-jobs': 'build-jobs', 'build-preparations': 'builds',
-                'release-overview': 'release-overview', 'publishing-tools': 'tools', writing: 'writing', 'steamworks-api': 'accounts' };
-            const screen = Object.hasOwn(screens, anchor) && screens[anchor];
-            if (screen)
-                query.set('view', screen);
-            else if (record?.[1] && record[2]) {
-                const fields = { 'publishing-project': 'group', 'publishing-track': 'track', 'destination-settings': 'destination',
-                    project: 'destination', preparation: 'preparation', build: 'build', run: 'run' };
-                if (record[1] === 'destination-settings')
-                    query.set('view', 'destination-settings');
-                const field = fields[record[1]];
-                if (field)
-                    query.set(field, record[2]);
-            }
-            else {
-                const oldSection = /^(account|release|draft|job)-[\w-]+$/.exec(anchor);
-                const views = { account: 'accounts', release: 'releases', draft: 'writing', job: 'jobs' };
-                const view = oldSection?.[1] && views[oldSection[1]];
-                if (view)
-                    query.set('view', view);
-            }
-            if (query.size)
-                location.replace('/publishing?' + query + location.hash);
-            return;
+        const workflow = document.querySelector('[data-publishing-workflow]');
+        if (workflow instanceof HTMLElement)
+            watchPublishing(workflow, {
+                url: workflow.dataset.publishingWorkflow, interval: 5000,
+                error: document.querySelector('[data-workflow-update-error]'),
+                active: () => workflow.dataset.active === 'true' || workflow.dataset.watchSchedules === 'true',
+                idleDelay: () => workflow.dataset.active === 'true' ? 5000 : 30000,
+                apply: applyPublishingWorkflow,
+            });
+        const jobs = document.querySelector('[data-publishing-build-jobs]');
+        if (jobs instanceof HTMLElement)
+            watchPublishing(jobs, {
+                url: jobs.dataset.publishingBuildJobs, interval: 10000,
+                error: jobs.querySelector('[data-build-job-error]'),
+                apply: applyBuildJobs,
+            });
+        const rollout = document.querySelector('[data-rollout-status]');
+        if (rollout instanceof HTMLElement) {
+            const state = () => rollout.querySelector('[data-rollout-content]')?.dataset;
+            watchPublishing(rollout, {
+                url: rollout.dataset.rolloutStatus, interval: 2500,
+                error: rollout.querySelector('[data-rollout-status-error]'),
+                active: () => state()?.active === 'true' || state()?.watchRecovery === 'true',
+                idleDelay: () => state()?.active === 'true' ? 2500 : 10000,
+                apply: applyRollout,
+            });
         }
-        if (!target || !target.closest('.publishing'))
-            return;
-        let revealed = !!target.closest('details:not([open])');
-        if (projectFilter && target.closest('[data-publishing-project][hidden]')) {
-            projectFilter.value = '';
-            projectFilter.dispatchEvent(new Event('input'));
-            revealed = true;
-        }
-        for (let disclosure = target.closest('details'); disclosure; disclosure = disclosure.parentElement?.closest('details') ?? null) {
-            revealed ||= !disclosure.open;
-            disclosure.open = true;
-        }
-        if (revealed)
-            (target.closest('.publishing-record-card') || target).scrollIntoView();
     }
-    if (document.querySelector('.publishing')) {
-        revealLinkedPublishingTarget();
-        window.addEventListener('hashchange', revealLinkedPublishingTarget);
-    }
-    const publishingWorkflow = document.querySelector('[data-publishing-workflow]');
-    if (publishingWorkflow instanceof HTMLElement)
-        watchPublishing(publishingWorkflow.dataset.publishingWorkflow, 5000, () => publishingWorkflow.dataset.active === 'true' || publishingWorkflow.dataset.watchSchedules === 'true', fragment => applyPublishingWorkflow(publishingWorkflow, fragment), document.querySelector('[data-workflow-update-error]'), () => publishingWorkflow.dataset.active === 'true' ? 5000 : 30000);
-    const publishingBuildJobs = document.querySelector('[data-publishing-build-jobs]');
-    if (publishingBuildJobs instanceof HTMLElement)
-        watchPublishing(publishingBuildJobs.dataset.publishingBuildJobs, 10000, () => true, fragment => {
-            const next = fragment.querySelector('[data-build-job-list]');
-            const current = publishingBuildJobs.querySelector('[data-build-job-list]');
-            if (!next || !current)
-                throw Error('Build status is unavailable');
-            if (current.isEqualNode(next))
-                return;
-            const focused = document.activeElement;
-            if (focused && current.contains(focused)) {
-                const target = Array.from(next.querySelectorAll('a[data-build-run]')).find(link => link.getAttribute('href') === focused.getAttribute('href'));
-                if (!target)
-                    return;
-                current.replaceWith(next);
-                target.focus({ preventScroll: true });
-            }
-            else
-                current.replaceWith(next);
-        }, publishingBuildJobs.querySelector('[data-build-job-error]'));
-    const rollout = document.querySelector('[data-rollout-status]');
-    if (rollout instanceof HTMLElement) {
-        const rolloutState = () => rollout.querySelector('[data-rollout-content]')?.dataset;
-        watchPublishing(rollout.dataset.rolloutStatus, 2500, () => rolloutState()?.active === 'true' || rolloutState()?.watchRecovery === 'true', fragment => {
-            const current = rollout.querySelector('[data-rollout-content]');
-            const next = fragment.querySelector('[data-rollout-content]');
-            if (!(next instanceof HTMLElement) || !current)
-                throw Error('Rollout status is unavailable');
-            const focused = document.activeElement;
-            const wasFocused = focused && current.contains(focused);
-            preserveDisclosures(current, next);
-            if (current.isEqualNode(next))
-                return;
-            preserveForms(current, next);
-            current.replaceWith(next);
-            if (wasFocused)
-                restoreFocus(next, focused, next);
-        }, rollout.querySelector('[data-rollout-status-error]'), () => rolloutState()?.active === 'true' ? 2500 : 10000);
-    }
+    enableSetupPickers();
+    const projectFilter = enableProjectSearch();
+    enableBookmarks(projectFilter);
+    startLiveUpdates();
 })();
