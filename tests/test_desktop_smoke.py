@@ -18,18 +18,20 @@ from lib.desktop_cli import add_desktop_subparser, run_desktop_command
 
 
 class DesktopLauncherTests(unittest.TestCase):
-    def test_direct_native_commands_keep_full_parser_arguments_and_batch_boundary(self):
+    def test_direct_desktop_commands_keep_full_parser_arguments_and_batch_boundary(self):
         import basaltwater
 
         parser, _, _ = basaltwater.create_basaltwater_parser()
         for words in (
-            ["screenshot", "--compact", "--next-frame", "--preview-width", "1050"],
-            ["map-point", "--capture", "frame.json", "--preview-coordinates", "--x", "10", "--y", "20"],
-            ["input", "move", "--x", "10", "--y", "20", "--observe", "--settle-ms", "500"],
+            ["--native", "screenshot", "--compact", "--next-frame", "--preview-width", "1050"],
+            ["--native", "map-point", "--capture", "frame.json", "--preview-coordinates", "--x", "10", "--y", "20"],
+            ["--native", "input", "move", "--x", "10", "--y", "20", "--observe", "--settle-ms", "500"],
+            ["--native", "evidence", "records", "view", "action.json"],
+            ["evidence", "records", "view", "action.json", "--presentation", "refused", "--preview-width", "800"],
         ):
-            argv = ["desktop", "--native", *words, "--json"]
+            argv = ["desktop", *words, "--json"]
             expected = parser.parse_args(argv)
-            with self.subTest(command=words[0]):
+            with self.subTest(command=words):
                 with (
                     patch.dict(os.environ, {"_ARGCOMPLETE": ""}),
                     patch.object(sys, "argv", [basaltwater.__file__, *argv]),

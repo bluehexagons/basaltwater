@@ -33,12 +33,21 @@ except ImportError:
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# The managed launcher starts a new interpreter for each map and input.
-# For this exact prefix there are no root options to apply. Keep completion
-# and diagnostics for unrecognized arguments on the full command tree.
-if (__name__ == "__main__" and not os.environ.get("_ARGCOMPLETE")
-        and sys.argv[1:3] == ["desktop", "--native"]
-        and len(sys.argv) > 3 and sys.argv[3] in {"map-point", "input", "screenshot"}):
+
+def _direct_desktop_command(argv: list[str]) -> bool:
+    """Recognize frequent controller calls with no preceding root options."""
+    match argv:
+        case ["desktop", "--native", "map-point" | "input" | "screenshot", *_]:
+            return True
+        case ["desktop", "--native", "evidence", "records", "view", *_]:
+            return True
+        case ["desktop", "evidence", "records", "view", *_]:
+            return True
+    return False
+
+
+# Keep completion and diagnostics for unrecognized arguments on the full tree.
+if __name__ == "__main__" and not os.environ.get("_ARGCOMPLETE") and _direct_desktop_command(sys.argv[1:]):
     from lib.batch import track_command
     from lib.desktop_cli import add_desktop_subparser, run_desktop_command
     from lib.orchestrator_bootstrap import LAUNCHER_NAME
