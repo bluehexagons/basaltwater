@@ -150,6 +150,21 @@ reconnection from the desktop client.
 
 #### Diagnose repeated relay transport stalls
 
+Run `basaltw agent doctor --t3-connect` after Connect recovers. When the
+current log covers the latest relay startup, doctor shows the time from
+relay launch to first registration, the successful address family and
+transport, and any earlier IPv6 dial failure. This interval excludes time
+spent waiting for T3 to launch the relay and the client to reconnect.
+
+If IPv6 dials repeatedly fail before successful IPv4 registration, check
+the host's IPv6 route even when HTTP/2 is already in use. On an IPv4-only
+network, an operator can test `TUNNEL_EDGE_IP_VERSION=4` in the service
+account's private `~/.t3/service.env`. Preserve other settings, arrange a
+native restart after active work finishes, then compare first registration
+times and verify client reconnection. Restore the previous value or remove
+the added entry and restart to undo the test.
+[Cloudflare edge IP version](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/run-parameters/#edge-ip-version)
+
 If `relay-client.ndjson` records QUIC dial timeouts before tunnel registration,
 check outbound connectivity to the Cloudflare Tunnel edge. QUIC uses UDP port
 7844 and HTTP/2 uses TCP port 7844. A later successful QUIC registration is
@@ -171,6 +186,18 @@ and reconnection from the desktop client. Remove the entry and restart to
 restore automatic transport selection.
 [T3 transport selection](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/cloud/ManagedEndpointRuntime.ts#L253-L269),
 [Cloudflare transport setting](https://developers.cloudflare.com/tunnel/reference/run-parameters/#protocol)
+
+#### Sleep inhibition on headless hosts
+
+T3 can ask the host to stay awake during active work. If the service account
+repeatedly receives access denials, doctor warns even when local HTTP and
+Connect are healthy. On an always-on VM where sleep prevention is unnecessary,
+the environment owner can turn off **Keep awake while agents work** under
+**Settings → Maintenance**. Otherwise review the host's sleep policy with
+its administrator. Basaltwater leaves those permissions and preferences intact.
+Earlier denials can remain visible until a successful inhibition, a new
+service start, or log turnover.
+[T3 power settings](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/diagnostics.md#background-activity-and-power)
 
 ### Runtime updates and recovery
 

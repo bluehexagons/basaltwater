@@ -43,6 +43,67 @@ class T3ConnectTests(unittest.TestCase):
             timeout=35, environment=self.environment, cwd=self.home,
         )
 
+    def relay_log(self):
+        self.run_check.return_value = self.completed(self.link)
+        path = self.base_dir / "userdata" / "logs" / "relay-client.ndjson"
+        path.parent.mkdir(parents=True)
+        return path
+
+    @staticmethod
+    def event(label, second, output="", pid=12):
+        return json.dumps({
+            "timestamp": f"2026-01-01T00:00:{second}Z",
+            "message": [f"Relay client {label}", {"pid": pid, "tunnelId": "private", "output": output}],
+        }) + "\n"
+
+    def test_only_first_registration_for_latest_process_is_reported(self):
+        start = "process started; waiting for tunnel connection"
+        registered = "tunnel connection registered"
+        warning = "reported a transport warning"
+        path = self.relay_log()
+        path.write_text(
+            self.event(start, "01", pid=10)
+            + self.event(registered, "03", "ip=2001:db8::2 protocol=quic", pid=10)
+            + self.event(start, "05.250")
+            + self.event(warning, "06", "dial tcp [2001:db8::1]:7844: i/o timeout")
+            + self.event(registered, "07", "ip=2001:db8::2 protocol=quic", pid=10)
+            + self.event(registered, "10.500", "fixture ip=192.0.2.1 location=private protocol=http2")
+            + self.event(registered, "13", "ip=2001:db8::2 protocol=quic")
+        )
+        self.assertEqual(self.probe(), {
+            "status": "reachable", "relay_client": "available",
+            "relay_startup": {"registration_ms": 5250, "address_family": "ipv4",
+                              "protocol": "http2", "ipv6_dial_failed": True},
+        })
+        self.link["reachability"] = {"status": "unchecked"}
+        self.run_check.return_value = self.completed(self.link)
+        self.assertNotIn("relay_startup", self.probe())
+
+    def test_incomplete_stopped_and_invalid_log_observations_are_omitted(self):
+        path = self.relay_log()
+        start = self.event("process started; waiting for tunnel connection", "04")
+        route = "ip=2001:db8::2 protocol=quic"
+        registered = "tunnel connection registered"
+        complete = start + self.event(registered, "07", route)
+        path.write_text(complete)
+        self.assertEqual(self.probe()["relay_startup"], {
+            "registration_ms": 3000, "address_family": "ipv6", "protocol": "quic", "ipv6_dial_failed": False,
+        })
+        for content in (
+            complete + start, complete + self.event("stopped", "09"), complete.rstrip(),
+            start + self.event(registered, "02", route), start + self.event(registered, "invalid", route),
+            start + self.event(registered, "07", "ip=999.0.0.1 protocol=http2"),
+            start + self.event(registered, "07", "ip=192.0.2.1 protocol=private"),
+            start + "x" * 65536 + "\n" + self.event(registered, "07", route),
+        ):
+            with self.subTest(content=content[-100:]):
+                path.write_bytes(b"\xff\n[]\n" + content.encode())
+                self.assertEqual(self.probe(), {"status": "reachable", "relay_client": "available"})
+        source = path.rename(path.with_suffix(".old"))
+        source.write_text(complete)
+        path.symlink_to(source)
+        self.assertNotIn("relay_startup", self.probe())
+
     def test_unreachable_relay_keeps_only_troubleshooting_code(self):
         self.link["reachability"] = {
             "status": "unreachable", "cause": "dns_failed", "reason": "relay.example",

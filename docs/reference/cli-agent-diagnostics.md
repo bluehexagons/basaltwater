@@ -175,6 +175,11 @@ When the service returns a valid loopback descriptor, doctor reports the running
 server version alongside the executable version in JSON and in readiness records.
 A running version that differs from the runtime selected on disk appears as a
 warning, for example when an update is staged and a restart is pending.
+For a running server, doctor also warns about repeated
+[sleep inhibition denials](../agents/t3-service.md#sleep-inhibition-on-headless-hosts)
+in the last 64 KiB of the current boot log. This advisory leaves readiness
+successful and `--fix` preserves the host's power policy.
+
 The normal check remains a quick snapshot. To wait for T3 Code startup after an
 update, opt in with:
 
@@ -202,6 +207,13 @@ cause, or enrollment state when available. It excludes account information,
 relay URLs, and verification codes. This live result is advisory and appears
 only in the current command output. The readiness exit code and saved record
 continue to reflect the local service checks.
+
+For a reachable managed relay, `connect.relay_startup` appears when the last
+64 KiB of the current relay log identify a process start and its first
+registration. It reports `registration_ms` since relay process start,
+`address_family`, `protocol`, and whether an earlier IPv6 dial failed
+(`ipv6_dial_failed`). Addresses and process identifiers stay private.
+See [relay startup diagnosis](../agents/t3-service.md#diagnose-repeated-relay-transport-stalls).
 
 `--capability host` reports memory and swap headroom, filesystem and bounded
 agent-storage use, T3 service cgroup counters, recurring maintenance timer

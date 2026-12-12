@@ -214,9 +214,13 @@ class T3ReadinessTests(unittest.TestCase):
             self.assertIsNone(agent_cli._t3_active_binary(home))
 
     def inspect(self, *, gh=True, endpoint=True, fix=False, native=True, standalone=False,
-                wait_for_startup=False, initial_service_status=0, bind_host=None, check_connect=False):
+                wait_for_startup=False, initial_service_status=0, bind_host=None, check_connect=False, boot_log=None):
         with ExitStack() as stack:
             home = stack.enter_context(tempfile.TemporaryDirectory())
+            if boot_log is not None:
+                log = Path(home, '.t3', 'userdata', 'logs', 'boot-service.log')
+                log.parent.mkdir(parents=True)
+                log.write_text(boot_log)
             if bind_host is not None:
                 drop_in = Path(home, '.config', 'systemd', 'user', 't3code.service.d', 'basaltwater.conf')
                 drop_in.parent.mkdir(parents=True)
@@ -455,6 +459,24 @@ class T3ReadinessTests(unittest.TestCase):
         inspect.assert_called_once_with(fix=False, wait_for_startup=True, check_connect=False)
         self.assertEqual(json.loads(output.getvalue())["capabilities"], [result])
 
+    def test_repeated_sleep_denials_are_redacted_and_advisory(self):
+        self.running_version.return_value = '0.0.45'
+        cause = "    cause: 'KeepAwakeInhibitorExited: private details: Failed to inhibit: Access denied'\n"
+        denial = '[12:00] WARN (#1): keep-awake sleep inhibitor stopped\n  {\n' + cause + '  }\n'
+        result, record, commands = self.inspect(standalone=True, gh=False, boot_log=denial * 2, fix=True)
+        self.assertTrue(result['healthy'])
+        self.assertIn('Keep awake while agents work', str(result['warnings']))
+        self.assertNotIn('private details', json.dumps([result, record]))
+        self.assertFalse(any('restart' in command for command in commands))
+        for log in (
+            denial + cause,
+            denial * 2 + '[12:01] INFO (#2): Listening on http://localhost\n',
+            denial * 2 + '[12:01] INFO (#2): keep-awake holding sleep inhibitor\n',
+            denial * 2 + 'x' * 65536,
+        ):
+            result, _, _ = self.inspect(standalone=True, gh=False, boot_log=log)
+            self.assertNotIn('blocking sleep', str(result['warnings']))
+
     def test_connect_flag_is_live_and_advisory(self):
         connect = {'status': 'unreachable', 'cause': 'dns_failed'}
         self.running_version.return_value = '0.0.45'
@@ -478,6 +500,15 @@ class T3ReadinessTests(unittest.TestCase):
         inspect.assert_called_once_with(fix=False, wait_for_startup=False, check_connect=True)
         tools.assert_called_once_with([])
         self.assertIn('T3 Connect: unreachable (dns failed)', output.getvalue())
+
+        result['connect'] = {'status': 'reachable', 'relay_startup': {
+            'address_family': 'ipv4', 'protocol': 'http2', 'ipv6_dial_failed': True, 'registration_ms': 5250,
+        }}
+        with patch.object(agent_cli, 'inspect_t3code', return_value=result), \
+                patch.object(agent_cli, 'inspect_agent_tools', return_value=[]), \
+                redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(agent_cli.run_agent_command(args), 0)
+        self.assertIn('first relay registration: 5250 ms (IPv4, HTTP/2, earlier IPv6 dial failed)', output.getvalue())
 
     def test_connect_does_not_open_an_offline_or_mismatched_database(self):
         for endpoint, version in ((False, None), (True, None), (True, '0.0.44')):

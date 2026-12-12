@@ -47,6 +47,7 @@ from lib.agent_credentials import (
 from lib.ssh_utils import build_ssh_command, shell_join, ssh_batch_mode
 from lib.systemd_timers import format_timer_next_trigger
 from lib.t3code_connect import T3_CONNECT_PROBE_SECONDS, inspect_t3_connect
+from lib.t3code_logs import repeated_sleep_denials
 from lib.tool_results import add_json_option, exception_issue, exit_status, failure, from_report, success, write_result
 from lib.types import BYTES_PER_GB, BYTES_PER_MB, JSONDict, StrList
 from lib.t3code_runtime import (
@@ -2584,6 +2585,11 @@ def inspect_t3code(
     selected_version = os.path.basename(version_root) if version_root else None
     if is_t3_service_version(selected_version) and selected_version != running_version:
         warnings.append(f"T3 Code is running {running_version} with {selected_version} selected on disk")
+    if running_version and repeated_sleep_denials(user_home):
+        warnings.append(
+            "T3 repeatedly reported access denied while blocking sleep. "
+            "Review Keep awake while agents work in Settings → Maintenance."
+        )
     if service_environment_error:
         warnings.append(service_environment_error)
     if startup_error:
@@ -3393,6 +3399,13 @@ def run_agent_command(args: argparse.Namespace) -> int:
                     if connect.get("relay_client") in ("missing", "unsupported"):
                         detail += f" (relay client {connect['relay_client']})"
                     print(f"      T3 Connect: {detail}")
+                    if startup := connect.get("relay_startup"):
+                        family = "IPv6" if startup["address_family"] == "ipv6" else "IPv4"
+                        protocol = "HTTP/2" if startup["protocol"] == "http2" else "QUIC"
+                        route = f"{family}, {protocol}"
+                        if startup["ipv6_dial_failed"]:
+                            route += ", earlier IPv6 dial failed"
+                        print(f"      first relay registration: {startup['registration_ms']} ms ({route})")
             elif result["capability"] == "development":
                 if result["healthy"] and result["installed"]:
                     versions = ", ".join(

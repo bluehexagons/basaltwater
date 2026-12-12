@@ -7,6 +7,7 @@ import os
 import subprocess
 
 from lib.atomic_io import parse_json
+from lib.t3code_logs import relay_startup
 from lib.t3code_runtime import is_t3_standalone_binary
 from lib.types import JSONDict
 from lib.validation import validate_filesystem_path
@@ -89,4 +90,6 @@ def inspect_t3_connect(
             report["status"] = reachability["status"]
             if report["status"] == "unreachable" and reachability.get("cause") in _REACHABILITY_CAUSES:
                 report["cause"] = reachability["cause"]
+            if report["status"] == "reachable" and (startup := relay_startup(home)):
+                report["relay_startup"] = startup
     return report

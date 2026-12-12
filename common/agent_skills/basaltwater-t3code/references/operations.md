@@ -51,6 +51,9 @@ Interpret warnings against the doctor inventory:
   Git operations. Repair a remote only when the project should have one.
 - A deliberate preview wait timeout is action evidence; it does not establish
   a service failure without other failed operations/readiness.
+- Repeated sleep inhibition denials affect T3's ability to keep the host
+  awake. Review **Settings → Maintenance** with the environment owner before
+  changing power preferences. Preserve host authorization policy.
 
 User-cache maintenance bounds numbered log rotations; host doctor reports log
 usage. Do not delete current logs while T3 runs. For slow startup, inspect the
@@ -58,9 +61,11 @@ boot log before retrying; migration readiness can take 30 minutes. Follow
 [updates](updates.md) for recovery without starting a second server or editing
 migration state.
 
-When local HTTP is ready and T3 Connect is slow, check the first registration
-and any preceding QUIC timeouts in `~/.t3/userdata/logs/relay-client.ndjson`.
-See [relay transport diagnosis and the HTTP/2 setting](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#diagnose-repeated-relay-transport-stalls).
+When local HTTP is ready and T3 Connect is slow, run
+`basaltw agent doctor --t3-connect` after recovery. Compare first registration
+times across starts. Check for failed IPv6 dials before IPv4 registration
+even on HTTP/2. For QUIC timeouts, check T3's automatic fallback.
+See [relay transport diagnosis](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#diagnose-repeated-relay-transport-stalls).
 
 ## Provider updates and records
 
