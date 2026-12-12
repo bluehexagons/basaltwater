@@ -194,9 +194,9 @@ class CachyOSSetupTests(unittest.TestCase):
                 self.assertIn("⚠ [Checking packages] Package check failed; review the configuration", transcript)
                 if failure:
                     self.assertIn(f"✗ Step '{failure}' failed: Setup interrupted Retry setup", transcript)
-                    self.assertNotIn("CachyOS coding setup complete!", transcript)
+                    self.assertNotRegex(transcript, r"✓ CachyOS\b.*\bcomplete\b")
                 else:
-                    self.assertIn("✓ CachyOS coding setup complete!", transcript)
+                    self.assertRegex(transcript, r"✓ CachyOS\b.*\bcomplete\b")
 
     def test_apply_rejects_non_cachyos_before_steps(self):
         with patch("lib.cachyos.is_cachyos", return_value=False), \

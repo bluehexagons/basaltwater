@@ -82,12 +82,14 @@ class RunnerPanelTests(unittest.TestCase):
                     history.write_bytes(content)
                 with (self.subTest(kind=kind), patch.object(runner, "POLICY", str(policy_file)),
                       patch.object(runner, "OUTCOMES", str(history)),
+                      patch.object(runner, "installed_instances", return_value=[]),
                       patch.object(runner, "_bounded_command", return_value=("ActiveState=active\n", ""))):
                     snapshot = runner.collect_runner_status()
-                self.assertEqual(snapshot.policy, policy())
-                self.assertEqual(snapshot.outcomes, [])
-                self.assertIn("Gate outcomes are unavailable or invalid.", snapshot.issues)
-                self.assertNotIn("do-not-display", str(snapshot))
+                    self.assertEqual(snapshot.policy, policy())
+                    self.assertEqual(snapshot.service["ActiveState"], "active")
+                    self.assertEqual(snapshot.outcomes, [])
+                    self.assertEqual(len(snapshot.issues), 1)
+                    self.assertNotIn("do-not-display", str(snapshot))
 
     def test_navigation_and_feature_require_fixed_installation_evidence(self) -> None:
         self.assertNotIn("github-runner", features.PanelFeatures().pages)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import html
 import http.client
 import os
 import re
@@ -264,12 +265,14 @@ class ApprovalTests(unittest.TestCase):
 
     def test_catalog_and_direct_review_explain_unavailable_actions_without_forms(self):
         self.broker.policy_loader = lambda: {**policy(), "reboot": "deny"}
+        reason = self.broker.admin_catalog()["blocked"]["reboot"]
+        self.assertTrue(reason)
         content = self.call(path="/approvals/admin")[2]
-        self.assertIn("Power control is denied by administrator policy.", content)
+        self.assertIn(html.escape(reason), content)
         self.assertNotIn('href="/approvals/admin/reboot"', content)
         status, _, content = self.call(path="/approvals/admin/reboot")
         self.assertEqual(status, 200)
-        self.assertIn("Power control is denied by administrator policy.", content)
+        self.assertIn(html.escape(reason), content)
         self.assertNotIn('<form', content)
         self.assertEqual(self.server.admin_tickets, {})
         self.runner.assert_not_called()

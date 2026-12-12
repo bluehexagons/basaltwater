@@ -431,7 +431,7 @@ class PublishingPanelTests(unittest.TestCase):
             start.assert_not_called()
         status, warning = stale._send.call_args.args[:2]
         self.assertEqual(status, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
-        self.assertIn("This release track changed.", warning)
+        self.assertRegex(warning, r'role="alert"[^>]*>[^<]*track changed')
         self.assertIn("owner/game:test-linux", warning)
         self.assertEqual(self.publisher.status()["preparations"], [])
         self.publisher.save_project("github", "", "butler", "owner/game:test", github_repository="owner/game",
@@ -443,7 +443,8 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("Choose GitHub release", page)
         with patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"steamcmd", "gh"}))):
             page = view.render_publishing(self.state, panel._PAGE_STYLE, **selection)
-        self.assertIn("Install Butler on the publishing VM to prepare this track.", page)
+        self.assertRegex(page, r'class="status">[^<]*Butler')
+        self.assertNotIn('action="/actions/publishing/browse-track-releases"', page)
         self.assertNotIn("Prepare rollout", page)
 
     def test_track_release_picker_checks_itch_and_steam_archives_before_preparation(self):
@@ -1175,7 +1176,10 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual(approve._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
         error_page = approve._send.call_args.args[1]
         self.assertIn(f'data-publishing-card="release-{expired["id"]}" open', error_page)
-        self.assertIn("The Steam beta review expired.", error_page)
+        review = error_page.split(f'data-publishing-card="release-{expired["id"]}"', 1)[1].split("</details>", 1)[0]
+        self.assertRegex(review, r'role="alert">[^<]*expired')
+        self.assertIn('action="/actions/publishing/beta-prepare', review)
+        self.assertNotIn('action="/actions/publishing/beta-promote', review)
 
         betas["betas"]["qa"]["buildid"] = 300
         refresh = self.handler("/actions/publishing/beta-prepare", {"csrf": self.state.csrf_token,
@@ -1839,8 +1843,8 @@ class PublishingPanelTests(unittest.TestCase):
             handler.do_POST()
         draft = handler._send.call_args.args[1]
         self.assertIn('name="tag" type="text" value="v1.0-rc1"', draft)
-        self.assertIn("Choose an asset from a published GitHub release.", draft)
-        self.assertNotIn("Prepare all selected depots", draft)
+        self.assertRegex(draft, r'role="alert">[^<]*published')
+        self.assertNotIn('action="/actions/publishing/prepare-depots', draft)
 
     def test_steam_catalog_populates_destination_form_without_saving_a_project(self):
         set_api_key_from_panel(self.publisher, "a" * 32)
@@ -2260,10 +2264,20 @@ class PublishingPanelTests(unittest.TestCase):
                 handler.do_POST()
                 self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
                 start.assert_called_once_with(queue="preparation")
-            self.assertIn("Restoring the reviewed archive from GitHub.", view.render_publishing(self.state, panel._PAGE_STYLE, view="builds"))
+            restore, = (item for item in self.publisher.status()["preparations"]
+                        if item.get("restore_archive") == artifact["id"])
+            self.assertEqual(restore["state"], "queued")
+
+            def restore_card():
+                page = view.render_publishing(self.state, panel._PAGE_STYLE, view="builds")
+                _, marker, content = page.partition(f'id="preparation-{restore["id"]}"')
+                self.assertTrue(marker, "Missing archive restore request")
+                return content.partition("</li>")[0]
+
+            self.assertIn('class="publishing-status active"', restore_card())
             work_preparations(self.publisher)
         self.assertEqual(archive.read_bytes(), payload)
-        self.assertIn("The reviewed archive was restored.", view.render_publishing(self.state, panel._PAGE_STYLE, view="builds"))
+        self.assertIn('class="publishing-status success"', restore_card())
         self.assertEqual([run["state"] for run in self.publisher.status()["runs"]], ["preflight-failed"])
 
     def test_rollout_restores_its_reviewed_archive_and_reports_restore_failures(self):
@@ -2362,9 +2376,9 @@ class PublishingPanelTests(unittest.TestCase):
             self.publisher.store.put(db, "runs", run)
         page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id=run["id"])
         self.assertIn("Processed at last itch.io check", page)
-        self.assertIn("This is the current processed build on the channel", page)
+        self.assertIn("current processed build", page)
         self.assertIn('href="https://itch.io/dashboard" target="_blank"', page)
-        self.assertIn("Open the game page to test browser play or download access.", page)
+        self.assertIn('href="https://owner.itch.io/game"', page)
 
         with self.publisher.store.transaction() as db:
             run["itch_check"]["automatic_ended"] = True

@@ -68,6 +68,13 @@ Generated HTML and service configuration assertions remain useful when they
 verify access, escaping, activation, or other behavior. Run the affected selection and review
 coverage when pruning execution paths; a broad cleanup warrants `make check-ci`.
 
+Test what the user can do and what changes after an action. For example,
+verify which repository gets the registration link after a refresh. Avoid
+matching entire UI or diagnostic sentences. When the message matters, check
+the specific state, value, or recovery action it must communicate. Reserve
+exact text matches for contracts such as protocol values and fixture text
+that must survive escaping.
+
 Keep related variants in the owning module: optional development bundles share
 `test_development_tool_bundles.py`, disk-space calculations belong in
 `test_disk_utils.py`, and mount boundaries belong in `test_mount_utils.py`.

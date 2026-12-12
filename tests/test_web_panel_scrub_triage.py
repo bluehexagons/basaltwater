@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import unittest
@@ -174,14 +175,14 @@ class ScrubTriagePanelTests(unittest.TestCase):
                             {"index": 1, "status": "completed", "category": "quarantine"}]}
         body = actions.render_status({**status(), "latest": latest})
         self.assertIn('class="badge success">succeeded', body)
-        self.assertIn("Verified healthy; kept in place.", body)
-        self.assertIn("Moved into private quarantine", body)
+        self.assertIn("0&lt;x&gt;.bin</strong>: completed · healthy", body)
+        self.assertIn("1&lt;x&gt;.bin</strong>: completed · quarantine", body)
         latest.update(status="failed", items=[{"index": 0, "status": "skipped", "failure": "batch_preflight"},
                                              {"index": 1, "status": "skipped", "failure": "read_only"}])
         body = actions.render_status({**status(), "latest": latest})
         self.assertIn('class="badge error">failed', body)
-        self.assertIn("This file passed preflight.", body)
-        self.assertIn("read-only", body)
+        for failure in ("batch_preflight", "read_only"):
+            self.assertIn(html.escape(actions.FAILURE_LABELS[failure]), body)
         latest["items"][0] = {"index": 0, "status": "completed", "category": "quarantine"}
         self.assertIn('class="badge warning">partially completed', actions.render_status({**status(), "latest": latest}))
 

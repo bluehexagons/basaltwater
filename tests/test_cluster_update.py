@@ -136,9 +136,9 @@ class TestClusterUpdate(unittest.TestCase):
                 rc = run_cluster_update(["pve1", "pve2"], reboot_timeout=120)
 
         self.assertEqual(rc, 1)
-        self.assertFalse(mock_execute.called)
+        mock_execute.assert_not_called()
         output = buf.getvalue()
-        self.assertIn("Preflight failed; no systems were changed.", output)
+        self.assertIn("Preflight failed", output)
         self.assertIn("Missing workspace credential 'fileshare'", output)
 
     @patch("lib.cluster_update._reboot_and_wait")

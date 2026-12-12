@@ -355,7 +355,7 @@ class StorageCollectorTests(unittest.TestCase):
         row = self.row(report, "services", "codex")
         self.assertFalse(row["complete"])
         self.assertFalse(any("Not present" in issue for issue in row["issues"]))
-        self.assertIn("Previously observed directory disappeared during scan.", row["issues"])
+        self.assertTrue(any("disappeared" in issue for issue in row["issues"]))
         self.assertNotIn("private fixture detail", json.dumps(report))
 
     def test_nested_service_prefixes_attribute_bytes_to_one_service(self) -> None:
@@ -463,7 +463,7 @@ class StorageCollectorTests(unittest.TestCase):
         row = self.row(raced, "projects", "project:racy")
         self.assertEqual(row["files"], 0)
         self.assertFalse(row["complete"])
-        self.assertIn("Directory changed during scan.", row["issues"])
+        self.assertTrue(any("changed" in issue for issue in row["issues"]))
         real_scandir = os.scandir
 
         def listing(descriptor: int) -> object:

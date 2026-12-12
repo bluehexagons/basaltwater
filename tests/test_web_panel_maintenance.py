@@ -416,10 +416,10 @@ class WebPanelMaintenanceTest(unittest.TestCase):
     def test_records_show_interruption_and_corrupt_inbox_is_actionable(self) -> None:
         report = {"checked_at": "earlier", "check_status": "interrupted", "issues": [], "routines": [], "review": {"status": "failed"}}
         write_json_atomic(self.reports, {"version": 1, "context": {}, "reports": [report]})
-        self.assertIn("Check interrupted", self.request("/maintenance-agent")[1])
         body = self.request("/maintenance-agent")[1]
+        self.assertIn("Check interrupted", body)
         self.assertIn('Incomplete check · 0 findings', body)
-        self.assertNotIn('No findings in the checks performed.', body)
+        self.assertNotIn('No findings', body)
         inbox = AgentInbox(self.home)
         inbox.send("worker", "operator", "hello")
         inbox.path.write_text('{"version":2,"messages":[]}')

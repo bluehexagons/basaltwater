@@ -1530,6 +1530,7 @@ class WebPanelEventTest(unittest.TestCase):
         self.assertNotIn("identity,", snapshot["issues"][0])
 
     def test_page_renders_audit_and_remote_notification_history(self) -> None:
+        audit_issue = "Missing audit rule <modules>"
         with tempfile.TemporaryDirectory() as temporary:
             token_path = os.path.join(temporary, "token")
             audit_path = os.path.join(temporary, "audit.json")
@@ -1542,7 +1543,7 @@ class WebPanelEventTest(unittest.TestCase):
                         "version": 1,
                         "generated_at": "2026-09-02T12:00:00+00:00",
                         "status": "degraded",
-                        "issues": ["Expected audit rule is not loaded: modules."],
+                        "issues": [audit_issue],
                         "suppressed_setup_events": 95,
                         "events": [
                             {
@@ -1593,7 +1594,8 @@ class WebPanelEventTest(unittest.TestCase):
         self.assertIn("System audit log", rendered)
         self.assertIn("Administrator access policy changed", rendered)
         self.assertIn("Audit coverage needs attention", rendered)
-        self.assertIn("Expected audit rule is not loaded: modules.", rendered)
+        self.assertIn("Missing audit rule &lt;modules&gt;", rendered)
+        self.assertNotIn(audit_issue, rendered)
         self.assertIn("Omitted 95 routine audit events", rendered)
         self.assertIn("Collection incomplete", rendered)
         self.assertIn("Notifications", rendered)

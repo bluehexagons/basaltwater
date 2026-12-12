@@ -80,8 +80,9 @@ class ProjectImportTests(unittest.TestCase):
             settings = dict(game="owner/example", title="Example & Friends", id="example-web", channel="web",
                             github_repository="https://github.com/example/game.git")
             page = self.submit("github", **settings)._send.call_args.args[1]
-            self.assertIn("Found 2 usable archives in v1.2.3.", page)
-            self.assertIn('value="linux.tar.gz"', page)
+            self.assertIn("v1.2.3", page)
+            self.assertIn('<option value="web.zip"', page)
+            self.assertIn('<option value="linux.tar.gz"', page)
             self.assertNotIn("no-digest.zip", page)
             settings["gogs_repository"] = "https://git.example.test/example/game"
             page = self.submit("review", asset_choice="web.zip", **settings)._send.call_args.args[1]
@@ -105,7 +106,8 @@ class ProjectImportTests(unittest.TestCase):
         self.assertEqual(snapshot["runs"], [])
 
     def test_import_security_and_recovery(self):
-        with patch("common.service_tools.web_panel_publishing_import.list_itch_games", side_effect=DiscoveryError("Use the game URL instead.")) as catalog:
+        error = DiscoveryError("Fixture catalog unavailable")
+        with patch("common.service_tools.web_panel_publishing_import.list_itch_games", side_effect=error) as catalog:
             bad = self.handler("/actions/publishing/import", {"csrf": self.state.csrf_token, "step": "catalog"}, proto="http")
             bad.do_POST()
             self.assertEqual(bad._send.call_args.args[0], 403)
@@ -115,11 +117,12 @@ class ProjectImportTests(unittest.TestCase):
             self.assertEqual(bad._send.call_args.args[0], 403)
             catalog.assert_not_called()
             page = self.submit("catalog")._send.call_args.args[1]
-            self.assertIn("Use the game URL instead.", page)
-            self.assertIn("Continue with this address", page)
+            self.assertIn(str(error), page)
+            self.assertIn('name="step" value="choose"', page)
         fields = dict(game="owner/game", id="game", channel="web", github_repository="example/game")
         page = self.submit("save", **fields)._send.call_args.args[1]
-        self.assertIn("This destination ID is already in use.", page)
+        self.assertRegex(page, r'role="alert"[^>]*>[^<]*already in use')
+        self.assertIn('name="id" type="text" value="game"', page)
         self.assertEqual(self.publisher.status()["projects"][0]["target"], "owner/game:linux")
         rejected = self.submit("gogs", **fields, gogs_repository="https://user:TOPSECRET@git.example.test/owner/game")
         self.assertNotIn("TOPSECRET", rejected._send.call_args.args[1])
@@ -145,8 +148,9 @@ class ProjectImportTests(unittest.TestCase):
         self.assertIn('<dt>Destination ID</dt><dd>game-web-2</dd>', page)
         self.publisher.save_project("game-web-2", str(self.repo), "butler", "other/game:linux")
         page = self.submit("save", **{**fields, "game": "other/game"}, suggested_id="game-web-2")._send.call_args.args[1]
-        self.assertIn("The suggested destination ID changed. Review the destination again.", page)
-        self.assertNotIn("Save destination", page)
+        self.assertRegex(page, r'role="alert"[^>]*>[^<]*ID changed')
+        self.assertIn('name="step" value="review"', page)
+        self.assertNotIn('name="step" value="save"', page)
 
     def test_gogs_check_requires_configured_origin_and_never_configures_credentials(self):
         home = Path(self.home)
@@ -172,7 +176,7 @@ class ProjectImportTests(unittest.TestCase):
             self.assertEqual(commands.call_count, 1)
             page = self.submit("gogs", game="owner/game", id="game-web", channel="web",
                                gogs_repository="https://git.example.test/owner/game")._send.call_args.args[1]
-            self.assertIn("Gogs repository is reachable. Default branch is trunk.", page)
+            self.assertRegex(page, r'role="status">[^<]*\btrunk\b')
         self.assertFalse((managed / "credentials").exists())
 
     def test_linking_gogs_and_naming_a_destination_preserve_its_build_revision(self):

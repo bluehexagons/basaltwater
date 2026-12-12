@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import re
 import shlex
 import stat
 import subprocess
@@ -190,12 +189,12 @@ class MultiplePanelTests(unittest.TestCase):
                               for name in ("owner/first", "owner/second")]
         with patch.object(panel, "collect_runner_status", return_value=snapshot):
             page = panel.render_runner_page(True, "", "host", navigation=(), csrf="csrf", secure=True)
+            snapshot.instances[0].policy["registration"] = "registered"
+            refreshed = panel.render_runner_page(True, "", "host", navigation=(), csrf="csrf", secure=True)
         for name in ("owner/repo", "owner/first", "owner/second"):
             self.assertIn(name, page)
-        self.assertEqual(page.count('name="token"'), 1)
-        self.assertIn("owner/first/settings/actions/runners/new", page)
-        self.assertNotIn("owner/second/settings/actions/runners/new", page)
-        notice = re.search(r"One workflow job runs [^.<]+", page)
-        self.assertIsNotNone(notice)
-        self.assertIn("at a time", notice.group())
-        self.assertIn("on this host", notice.group())
+        for document, pending in ((page, "first"), (refreshed, "second")):
+            with self.subTest(pending=pending):
+                self.assertEqual(document.count('name="token"'), 1)
+                self.assertEqual(document.count("/settings/actions/runners/new"), 1)
+                self.assertIn(f'href="https://github.com/owner/{pending}/settings/actions/runners/new"', document)

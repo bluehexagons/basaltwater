@@ -165,13 +165,15 @@ class AgentWorkflowFeedbackTest(unittest.TestCase):
         identifier = self.state.agent_tasks.create(self.values, run_now=False, draft=True)
         page = panel.render_agents(self.state, panel._PAGE_STYLE, {"view": "tasks"})
         self.assertIn('value="run">Run once', page)
-        self.assertIn("Run once keeps this schedule inactive. Use Start schedule to enable it.", page)
+        self.assertIn('name="action" value="resume">Start schedule', page)
+        self.assertRegex(page, r'class="agent-help">[^<]*\binactive\b')
         self.state.agent_tasks.action(identifier, "resume")
         page = panel.render_agents(self.state, panel._PAGE_STYLE, {"view": "tasks"})
-        self.assertIn("Run once keeps this schedule active.", page)
+        self.assertIn('name="action" value="pause"', page)
+        self.assertRegex(page, r'class="agent-help">[^<]*\bactive\b')
         composer = panel.render_agents(self.state, panel._PAGE_STYLE, {"view": "new"})
         self.assertIn('value="run">Start task', composer)
-        self.assertIn("Start task runs now and activates the selected repetition", composer)
+        self.assertIn("activates the selected repetition", composer)
 
     def test_status_refresh_keeps_the_selected_run_and_retained_evidence(self) -> None:
         from lib import agent_tasks

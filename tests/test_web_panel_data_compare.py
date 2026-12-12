@@ -46,8 +46,11 @@ class ScrubComparisonTests(unittest.TestCase):
         fields = self.finding("design.svg", b"<svg><script>danger()</script></svg>", b"<svg />")
         with data_compare.compare(fields) as (response, descriptors):
             self.assertEqual(descriptors, [])
-            self.assertEqual(response["observation"], "The versions have different sizes.")
+            current, alternate = response["versions"]
+            self.assertGreater(current["size"], alternate["size"])
+            self.assertIn("size", response["observation"].lower())
             document = panel.render_comparison(fields, response, "csrf")
+        self.assertIn(response["observation"], document)
         self.assertNotIn("<script>danger", document)
         self.assertIn("&lt;script&gt;danger()", document)
         self.assertIn("Review restoring this copy", document)
