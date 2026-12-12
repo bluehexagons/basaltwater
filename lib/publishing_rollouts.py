@@ -882,10 +882,17 @@ def steam_ready(details: dict) -> bool:
     return bool(details["rollout"]["track"]["steam"] and not details["commit_mismatch"] and _uploads_ready(details))
 
 
-def rollout_complete(details: dict, *, for_republication: bool = False) -> bool:
-    return (not details["active"] and not details["commit_mismatch"]
-            and _uploads_ready(details, for_republication=for_republication)
+def rollout_complete(details: dict) -> bool:
+    return (not details["active"] and not details["commit_mismatch"] and _uploads_ready(details)
             and (not details["rollout"]["track"]["steam"] or bool(details["release"])))
+
+
+def replaced_uploads(details: list[dict]) -> bool:
+    """A replaced channel can prevent the Steam switch that would finish this stage."""
+    return all(not item["active"] and not item["commit_mismatch"] and _uploads_ready(item, for_republication=True)
+               for item in details) and any(
+        member["member"]["provider"] == "butler" and rollout_channel_status(member["run"]) == "different-build"
+        for item in details for member in item["members"])
 
 
 def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal: str, *, checked: bool = False) -> dict:

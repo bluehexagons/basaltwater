@@ -182,7 +182,8 @@ with TemporaryDirectory() as directory:
                 print(render_publishing(state, _PAGE_STYLE, **publishing_save_feedback("project", fields, exc)))
             else:
                 print(render_publishing(state, _PAGE_STYLE, view="destination", destination_id=fields["id"]))
-        elif mode in {"steam-switches", "release-project", "release-promote", "release-activity", "release-replaced"}:
+        elif mode in {"steam-switches", "release-project", "release-promote", "release-activity", "release-replaced",
+                      "testing-replaced", "testing-restart", "default-changed"}:
             from common.service_tools import web_panel_publishing_workflow as workflow
             from tests.test_publishing_release_workflow import ReleaseWorkflowTests
             fixture = ReleaseWorkflowTests()
@@ -198,19 +199,26 @@ with TemporaryDirectory() as directory:
                         fixture.manager.store.put(db, "runs", {**run, "state": "uploaded", "receipt": str(index),
                                                                "itch_observation": {"result": "current"}})
                 with patch.object(workflow, "api_key_saved", return_value=True):
-                    if mode != "steam-switches":
+                    if mode not in {"steam-switches", "testing-replaced", "testing-restart"}:
                         fixture.finish(workspace)
+                    if mode == "default-changed":
+                        with fixture.manager.store.transaction() as db:
+                            track = fixture.manager.store.get(db, "publishing_tracks", preview["plan"]["live"][0]["track"])
+                            destination = fixture.manager.store.get(db, "projects", track["destinations"][-1])
+                            fixture.manager.store.put(db, "projects", {**destination, "github_asset": "another.zip"})
                     if mode == "release-replaced":
                         with patch("lib.publishing_release_workflow.release_catalog", return_value=[fixture.release]):
                             workflow.prepare_live(fixture.manager, fixture.group["id"], workspace["id"], "operator", fixture.tools)
                         fixture.prepare(workspace)
                         fixture.approve(workspace)
                         fixture.finish(workspace)
+                    if mode in {"release-replaced", "testing-replaced", "testing-restart"}:
                         run = next(item["run"] for item in fixture.read(workspace)["current"][0]["members"]
                                    if item["member"]["provider"] == "butler")
                         with fixture.manager.store.transaction() as db:
                             run["itch_observation"] = {"result": "not-reported", "head_build_id": "789"}
                             fixture.manager.store.put(db, "runs", run)
+                    if mode in {"release-replaced", "testing-restart"}:
                         with patch.object(workflow, "release_catalog", return_value=[fixture.release]):
                             print(workflow.render_picker(state, _PAGE_STYLE, fixture.group["id"]))
                     elif mode in {"release-project", "release-activity"}:
@@ -2457,4 +2465,30 @@ test('republishing a replaced release requires an explicit new review', async ({
   await expect(form.locator('[name=step]')).toHaveValue('repeat');
   await expect(form.locator('[name=tag]')).toHaveValue('v1.2.3');
   await expect(page.getByRole('button', {name: 'Publish to Default'})).toHaveCount(0);
+});
+
+test('replaced Testing uploads can restart before the Steam switch', async ({page}) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  await page.route(origin + '/publishing/release?**', route => {
+    const picker = new URL(route.request().url()).searchParams.has('tag');
+    return route.fulfill({headers, body: publishingFragment(picker ? 'testing-restart' : 'testing-replaced')});
+  });
+  await page.goto(origin + '/publishing/release?group=fixture');
+  await expect(page.getByRole('button', {name: 'Verify Steam switch'})).toHaveCount(0);
+  await expect(page.locator('#promote')).toHaveCount(0);
+  await page.getByRole('link', {name: 'Review this version'}).click();
+  await page.getByText('Restart Testing', {exact: true}).click();
+  await expect(page.getByRole('checkbox', {name: 'Start a fresh review of v1.2.3'})).not.toBeChecked();
+  await expect(page.getByRole('button', {name: 'Prepare again'})).toBeVisible();
+});
+
+test('a changed Default mapping sends playtesters back to the selected version', async ({page}) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/release?group=fixture';
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('default-changed')}));
+  await page.goto(url);
+  await expect(page.getByText('Default settings changed after this review started.')).toBeVisible();
+  await expect(page.locator('#promote')).toHaveCount(0);
+  await expect(page.getByRole('link', {name: 'Review this version'})).toHaveAttribute('href', /tag=v1\.2\.3/);
+  await expect(page.getByRole('button', {name: 'Check itch.io again'})).toHaveCount(2);
 });

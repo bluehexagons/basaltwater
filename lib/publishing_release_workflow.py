@@ -8,7 +8,7 @@ from lib.publishing_platforms import itch_browser_channel, suggest_itch_archive
 from lib.publishing_project_import import itch_game
 from lib.publishing_rollouts import (
     EDITIONS, RolloutError, _find, _require, _source_revisions, _track_sources, approve_rollout, destination_matches_group, github_group,
-    ready_to_approve, review_token, rollout_archive_fields, rollout_complete, rollout_details, save_track, start_rollout,
+    ready_to_approve, replaced_uploads, review_token, rollout_archive_fields, rollout_complete, rollout_details, save_track, start_rollout,
 )
 from lib.publishing_store import digest, now, safe_text
 from lib.release_management import validate_release_tag
@@ -224,6 +224,28 @@ def _queue_stage(manager: Publishing, db, workspace: dict, stage: str, tools: fr
     ]
 
 
+def plan_changed(db, workspace: dict, tracks: dict, sources: dict, *, stage: str) -> bool:
+    """Compare the selected audience and build settings, caching each track once per request."""
+    planned = {entry["track"]: entry for entry in workspace["plan"][stage]}
+    current = {key for key, track in tracks.items() if track["group"] == workspace["group"]
+               and workspace["scope"] in ("all", track.get("edition", "full")) and _stage(track) == stage}
+    if current != planned.keys():
+        return True
+    for key, entry in planned.items():
+        track = tracks[key]
+        if digest(track) != entry["revision"]:
+            return True
+        if key not in sources:
+            try:
+                projects = [_require(db, "projects", destination, "destination") for destination in track["destinations"]]
+                sources[key] = digest(_source_revisions(projects))
+            except RolloutError:
+                sources[key] = None
+        if sources[key] != entry["sources"]:
+            return True
+    return False
+
+
 def start_release(manager: Publishing, preview: dict, expected: str, tools: frozenset[str], *, repeat: str = "") -> dict:
     if preview["id"] != expected or preview["blocked"]:
         raise RolloutError("The proposed release changed or needs attention. Review the current files again.")
@@ -234,10 +256,9 @@ def start_release(manager: Publishing, preview: dict, expected: str, tools: froz
         if repeat:
             prior = workspace_details(manager, preview["group"]["id"], repeat, db=db)
             previous = prior["workspace"]
-            if (prior["stage"] != "live" or prior["blocked"] or not prior["current"] or
-                    not all(rollout_complete(item, for_republication=True) for item in prior["current"]) or
+            if (not (prior["replaced"] or prior["stage"] == "live" and prior["complete"]) or
                     previous.get("original", previous["id"]) != expected or previous["plan"] != preview["plan"]):
-                raise RolloutError("Choose a completed Default release with the same files and storefront settings.")
+                raise RolloutError("Choose a completed Default release or a replaced itch.io build with the same files and settings.")
         group = _require(db, "publishing_groups", preview["group"]["id"], "project")
         current = _track_set(manager, db, group, tools, preview["scope"])
         revisions = {stage: [(digest(item["track"]), digest(item["revisions"])) for item in tracks]
@@ -297,9 +318,15 @@ def workspace_details(manager: Publishing, group_id: str, workspace_id: str, *, 
     initial = not any(details["rollout"].get("approved_by") for details in current)
     ready = eligible if not (blocked or web_missing or initial and len(eligible) != len(current)) else []
     token = digest([(item["rollout"]["id"], review_token(item)) for item in ready]) if ready else ""
+    complete = bool(current) and not blocked and all(rollout_complete(details) for details in current)
+    replaced = not blocked and not complete and replaced_uploads(current)
+    default_changed = False
+    if stage == "testing" and complete and workspace["plan"]["live"]:
+        tracks = {track["id"]: track for track in manager.store.records(db, "publishing_tracks")}
+        default_changed = plan_changed(db, workspace, tracks, {}, stage="live")
     return {"workspace": workspace, "group": group, "stage": stage, "stages": stages, "current": current, "ready": ready,
             "review": token, "blocked": blocked, "mismatch": mismatch, "web_missing": web_missing,
-            "complete": bool(current) and not blocked and all(rollout_complete(details) for details in current)}
+            "complete": complete, "replaced": replaced, "default_changed": default_changed}
 
 
 def approve_stage(manager: Publishing, group_id: str, workspace_id: str, expected: str,
@@ -315,6 +342,8 @@ def approve_stage(manager: Publishing, group_id: str, workspace_id: str, expecte
 
 def prepare_live(manager: Publishing, group_id: str, workspace_id: str, principal: str, tools: frozenset[str]) -> None:
     view = workspace_details(manager, group_id, workspace_id)
+    if view["default_changed"]:
+        raise RolloutError("Default storefronts changed. Review the current release before publishing.")
     if view["stage"] == "testing" and not view["group"].get("git_source"):
         if not view["complete"] or not view["workspace"]["plan"]["live"]:
             raise RolloutError("Finish the testing uploads and required storefront switches before preparing the Default release.")
@@ -337,9 +366,9 @@ def prepare_live(manager: Publishing, group_id: str, workspace_id: str, principa
             return
         if not view["complete"] or not workspace["plan"]["live"]:
             raise RolloutError("Finish the testing uploads and required storefront switches before preparing the Default release.")
-        configured = _track_set(manager, db, view["group"], tools, workspace["scope"])
-        if {item["track"]["id"] for item in configured["live"]} != {item["track"] for item in workspace["plan"]["live"]}:
+        if view["default_changed"]:
             raise RolloutError("Default storefronts changed. Review the current release before publishing.")
+        _track_set(manager, db, view["group"], tools, workspace["scope"])
         if view["group"].get("git_source"):
             tested = {item["artifact"]["digest"] for details in view["current"] for item in details["members"]}
             if len(tested) != 1:

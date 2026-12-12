@@ -184,6 +184,78 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(self.read(review)["stage"], "testing")
         self.assertEqual(len(self.records("runs")), 6)
 
+    def test_replaced_testing_channel_needs_fresh_approval_before_promotion(self):
+        preview = self.preview()
+        group = self.group["id"]
+        original = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(original)
+        self.approve(original)
+        self.finish(original)
+        with self.assertRaises(RolloutError):
+            start_release(self.manager, preview, preview["id"], self.tools, repeat=original["id"])
+        run = next(row for row in self.records("runs") if row["project_config"]["provider"] == "butler")
+        with self.manager.store.transaction() as db:
+            run["itch_observation"] = {"result": "not-reported", "head_build_id": "789"}
+            self.manager.store.put(db, "runs", run)
+        summary = dashboard(self.manager)[group]["history"][0]
+        self.assertFalse(summary["promote"])
+        self.assertTrue(summary["replaced"])
+        with self.assertRaises(RolloutError):
+            prepare_live(self.manager, group, original["id"], "operator", self.tools)
+        review = start_release(self.manager, preview, preview["id"], self.tools, repeat=original["id"])
+        self.prepare(review)
+        self.assertEqual(len(self.records("runs")), 4)
+        self.assertFalse(self.read(review)["complete"])
+        self.approve(review)
+        queued = [row for row in self.records("runs") if row["state"] == "queued"]
+        self.assertEqual(len(queued), 2)
+        self.assertTrue(all(row["project_config"]["provider"] == "butler" for row in queued))
+        self.finish(review)
+        self.assertTrue(dashboard(self.manager)[group]["history"][0]["promote"])
+
+    def test_default_mapping_change_invalidates_promotion_before_github_lookup(self):
+        preview = self.preview()
+        group = self.group["id"]
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.finish(workspace)
+        with self.manager.store.transaction() as db:
+            track = self.manager.store.get(db, "publishing_tracks", preview["plan"]["live"][0]["track"])
+            destination = self.manager.store.get(db, "projects", track["destinations"][-1])
+            self.manager.store.put(db, "projects", {**destination, "github_asset": "another.zip"})
+        summary = dashboard(self.manager)[group]["history"][0]
+        self.assertTrue(summary["changed"])
+        self.assertFalse(summary["promote"])
+        self.assertTrue(self.read(workspace)["default_changed"])
+        with patch("lib.publishing_release_workflow.release_catalog") as lookup:
+            with self.assertRaisesRegex(RolloutError, "Default storefronts changed"):
+                prepare_live(self.manager, group, workspace["id"], "operator", self.tools)
+            lookup.assert_not_called()
+        self.assertEqual(self.read(workspace)["stage"], "testing")
+
+    def test_replacement_before_steam_switch_allows_a_restart_but_not_a_failed_upload(self):
+        preview = self.preview()
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        with self.manager.store.transaction() as db:
+            for index, run in enumerate(self.manager.store.records(db, "runs"), 1):
+                run.update(state="uploaded", receipt=str(index), itch_observation={"result": "current"})
+                if run["project_config"]["provider"] == "butler":
+                    channel = run
+                self.manager.store.put(db, "runs", run)
+        for result, replaced in [("current", False), ("failed", False), ("not-reported", True)]:
+            with self.manager.store.transaction() as db:
+                channel["itch_observation"] = {"result": result, "head_build_id": "789"}
+                self.manager.store.put(db, "runs", channel)
+            self.assertEqual(dashboard(self.manager)[self.group["id"]]["history"][0]["replaced"], replaced)
+            self.assertEqual(self.read(workspace)["replaced"], replaced)
+            self.assertFalse(self.read(workspace)["complete"])
+        restarted = start_release(self.manager, preview, preview["id"], self.tools, repeat=workspace["id"])
+        self.assertEqual(self.read(restarted)["stage"], "testing")
+        self.assertEqual(self.records("releases"), [])
+
     def test_repeat_blocks_a_new_unresolved_upload_even_if_the_original_succeeded(self):
         preview = self.preview()
         workspace = start_release(self.manager, preview, preview["id"], self.tools)

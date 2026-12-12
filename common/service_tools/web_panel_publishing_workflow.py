@@ -258,10 +258,10 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
             existing = next((item for item in previous if item.get("original", item["id"]) == proposal["id"]), None)
             if existing:
                 content += '<p class="publishing-flow-actions"><a class="publishing-button primary" href="' + _escape(href(group_id, existing["id"])) + '">Open release review</a></p>'
-                if existing["stage"] == "live" and (existing["complete"] or existing.get("replaced")):
+                if existing["replaced"] or existing["stage"] == "live" and existing["complete"]:
                     repeat = fields + _hidden("id", existing["id"]) + _checkbox(
                         "confirmation", "Start a fresh review of " + proposal["tag"], required=True)
-                    content += _disclose("Republish this version",
+                    content += _disclose("Restart Testing" if existing["stage"] == "testing" else "Republish this version",
                         '<p>Prepare these files again. Each stage needs fresh approval. itch.io channels will be uploaded again. '
                         'Steam reuses the BuildID and needs a new branch switch.</p>' +
                         _form(state, group_id, "repeat", repeat, "Prepare again"))
@@ -302,7 +302,7 @@ def _row(state, group_id: str, context: str, details: dict, item: dict) -> str:
     if not status:
         if run.get("state") in SUCCESS:
             observed = rollout_channel_status(run) if project["provider"] == "butler" else ""
-            status = {"current": "Current on itch.io", "checking": "Checking itch.io", "processing": "Processing on itch.io",
+            status = {"current": "Current at last itch.io check", "checking": "Checking itch.io", "processing": "Processing on itch.io",
                       "different-build": "Different build on itch.io", "failed": "Processing failed",
                       "unverified": "Uploaded · verify on itch.io"}.get(observed, "Uploaded")
             tone = {"checking": "active", "processing": "active", "different-build": "attention", "failed": "error",
@@ -334,8 +334,9 @@ def _row(state, group_id: str, context: str, details: dict, item: dict) -> str:
         if observation := failed_check(run):
             controls += _form(state, group_id, "allow-retry", context + _hidden("run", run["id"]) +
                               _hidden("observed", str(observation["at"])), "Reset failed upload for approval")
-        elif check not in {"checking", "current"}:
-            controls += _form(state, group_id, "check", context + _hidden("destination", project["id"]), "Check itch.io")
+        elif check != "checking":
+            label = "Check itch.io again" if check == "current" else "Check itch.io"
+            controls += _form(state, group_id, "check", context + _hidden("destination", project["id"]), label)
     link = item.get("unresolved_upload") or run.get("id")
     if link:
         controls += _link("Upload details", "history", run=link)
@@ -379,6 +380,11 @@ def render_status(state, view: dict) -> str:
         content += _notice("The build contents differ. Mark the new build complete with a new version and test it before publishing.")
     elif view["blocked"]:
         content += _notice("Builds or settings changed. Open the project’s release picker to prepare a new review.")
+    elif view["default_changed"] or view["replaced"]:
+        reason = ("Default settings changed after this review started." if view["default_changed"] else
+                  "A different build is on itch.io. Start a fresh review to upload this version again.")
+        picker = _escape(href(group_id, tag=release["tag"], scope=release["scope"]))
+        content += _notice(reason) + f'<p><a href="{picker}">Review this version</a></p>'
     if view["web_missing"]:
         content += _notice("A browser build is missing index.html at the archive root.")
     for details in current:
@@ -393,7 +399,7 @@ def render_status(state, view: dict) -> str:
         if details["release"]:
             text = "Steam switch verified" if details["release"].get("verified_with") else "Steam switch recorded"
             content += '<p>' + text + ' · BuildID <code>' + _escape(details["release"]["build_id"]) + '</code></p>'
-        elif steam_ready(details) and not view["blocked"]:
+        elif steam_ready(details) and not view["blocked"] and not view["replaced"]:
             steam = next(item for item in details["members"] if item["member"]["project"] == track["steam"])
             build = steam["run"]["receipt"]
             if any(rollout_channel_status(item["run"]) == "unverified" for item in itch_uploads):
@@ -416,13 +422,14 @@ def render_status(state, view: dict) -> str:
         content += '<div class="publishing-flow-actions">' + links + '</div></section>'
     selection = '<p class="release-confirm"><strong>' + _escape(release["tag"]) + '</strong> · ' + _escape(release["label"]) + '</p>'
     changes = ""
-    if (stage == "testing" and view["complete"] or stage == "live" and view["review"]) and release["plan"]["live"]:
+    promote = stage == "testing" and view["complete"] and release["plan"]["live"] and not view["default_changed"]
+    if promote or stage == "live" and view["review"]:
         info = dashboard(state.publishing, group_id).get(group_id, {})
         with state.publishing.store.transaction() as db:
             tracks = {t["id"]: t for t in state.publishing.store.records(db, "publishing_tracks") if t["group"] == group_id}
             projects = {k: state.publishing.store.get(db, "projects", k) for t in tracks.values() for k in t["destinations"]}
         changes = comparison(release, info, tracks, projects)
-    if view["complete"] and stage == "testing" and release["plan"]["live"]:
+    if promote:
         content += '<section id="promote" class="publishing-approval"><h2>Ready for playtesting</h2>'
         content += selection + changes + '<p>Try the build on Testing. When it passes, prepare the same build for Default. You’ll approve uploads separately.</p>'
         content += _form(state, group_id, "promote", fields + _checkbox("confirmation", "I tested these builds and want to use them for Default", required=True),
@@ -507,7 +514,7 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
             details = next((item for item in view["current"] if item["rollout"]["id"] == rollout), None)
             if details is None:
                 raise RolloutError("Choose a destination from this stage of the release.")
-            if step in {"steam", "verify-steam"} and view["blocked"]:
+            if step in {"steam", "verify-steam"} and (view["blocked"] or view["replaced"]):
                 raise RolloutError("Resolve the shared release review before recording a switch.")
             if step == "verify-steam":
                 if not steam_ready(details):

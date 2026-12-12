@@ -380,6 +380,10 @@ before launching.
 Use **Review promotion** after Testing finishes. Compare the previous Default
 versions with the proposed release and playtest the selected builds. Preparing
 Default and approving its uploads are separate steps.
+If Default settings change during Testing, open **Review this version**
+to check the new destinations and files. If itch.io reports another build
+on a Testing channel, choose **Review this version → Restart Testing**.
+Approve the new uploads and playtest again before preparing Default.
 
 For updates, expand **Release notifications** on a GitHub project. Choose
 **Check now** for one lookup or **Turn on hourly checks** to keep checking

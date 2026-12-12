@@ -5,9 +5,8 @@ from __future__ import annotations
 from json import loads
 
 from lib.publishing_itch import rollout_channel_status
-from lib.publishing_release_workflow import _stage
+from lib.publishing_release_workflow import STAGES, _stage, plan_changed
 from lib.publishing_rollouts import ACTIVE, SUCCESS, _find
-from lib.publishing_store import digest
 
 
 def _observation(db, member, switch):
@@ -52,6 +51,7 @@ def dashboard(manager, group_id: str = "") -> dict:
     """Keep unfinished reviews separate from the last recorded switch or channel upload."""
     with manager.store.transaction() as db:
         tracks = {track["id"]: track for track in manager.store.records(db, "publishing_tracks")}
+        sources = {}
         results = {}
         summaries = {}
 
@@ -85,14 +85,14 @@ def dashboard(manager, group_id: str = "") -> dict:
             stage = "live" if workspace["rollouts"].get("live") else "testing"
             current = [summarize(rid) for rid in workspace["rollouts"][stage]]
             complete = all(entry["complete"] for entry in current)
-            replaced = stage == "live" and not complete and all(
-                entry["complete"] or entry["status"] == "Replaced on itch.io" for entry in current)
-            changed = any(digest(tracks.get(entry["track"])) != entry["revision"]
-                          for entries in workspace["plan"].values() for entry in entries)
+            statuses = {target["status"] for entry in current for target in entry["targets"]}
+            replaced = ("Replaced on itch.io" in statuses
+                        and statuses <= {"Recorded", "Verified", "Replaced on itch.io", "Switch Steam branch"})
+            changed = any(plan_changed(db, workspace, tracks, sources, stage=audience) for audience in STAGES)
             promote = complete and not changed and stage == "testing" and bool(workspace["plan"]["live"])
             review = dict(workspace, workspace=workspace["id"], stage=stage, tracks=current,
                           promote=promote, changed=changed, complete=complete, replaced=replaced,
-                          status="Ready to playtest" if promote else "Complete" if complete else
+                          status="Ready to playtest" if promote else "Complete" if complete else "Replaced on itch.io" if replaced else
                           next(entry["status"] for entry in current if not entry["complete"]))
             project["reviews"][workspace["id"]] = review
             project["history"].append(review)
