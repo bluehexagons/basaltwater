@@ -95,7 +95,17 @@ Stage the corresponding `common/service_tools/panel_assets/*.js` with each
 source change. Remove obsolete outputs when renaming files. Run
 `make panel-check` after staging new paths. It compares a clean compilation
 against the output directory and Git file list without rewriting the checkout.
-Branch and release CI run that check separately from the Python suites.
+The check also parses each script and the combined Python response as classic
+JavaScript. Branch and release CI run it separately from the Python suites.
+
+See the [entry point map](../../plans/web-panel-typescript.md#browser-entry-points)
+for which script owns each feature. When adding a script, include it in the
+appropriate Python renderer and the [wheel check](../../../scripts/check_wheel_artifact.py).
+Exercise the rendered page with `make browser-test` so the browser enforces the
+actual content security policy. Finish builds before starting the browser
+suite. Its fixture reads the script and policy at startup, while tests can
+render new fragments in separate Python processes. Rebuilding during a run
+can mix two script versions and trigger an integrity failure.
 
 ## Browser development
 
