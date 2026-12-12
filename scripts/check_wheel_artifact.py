@@ -44,6 +44,7 @@ REQUIRED_WHEEL_PATHS = (
     "common/service_tools/panel_assets/enhancements.js",
     "common/service_tools/panel_assets/github-picker.js",
     "common/service_tools/panel_assets/proxmox.js",
+    "common/service_tools/panel_assets/publishing.js",
     "common/agent_skills/basaltwater-project-development/SKILL.md",
     "common/agent_skills/basaltwater-project-development/references/collaborative-preview.md",
     "common/agent_skills/basaltwater-project-development/references/t3-workflows.md",

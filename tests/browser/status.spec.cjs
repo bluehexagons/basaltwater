@@ -1,5 +1,6 @@
 'use strict';
 
+const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -1754,6 +1755,19 @@ test.describe('status Proxmox snapshot', () => {
     expect(await resource.locator('.proxmox-panel').innerHTML()).toBe(details);
     expect(page.url()).toContain('pve_q=build');
   });
+});
+
+test('panel loads one same-origin script with matching response, integrity and policy hashes', async ({page}) => {
+  const scripts = [];
+  page.on('response', response => {
+    if (response.request().resourceType() === 'script') scripts.push(response);
+  });
+  const document = await page.goto(origin);
+  expect(scripts.map(response => response.url())).toEqual([origin + '/assets/panel-refresh.js']);
+  const digest = 'sha256-' + createHash('sha256').update(await scripts[0].body()).digest('base64');
+  await expect(page.locator('script[src]')).toHaveAttribute('integrity', digest);
+  const policy = document.headers()['content-security-policy'].split(';').find(rule => rule.trim().startsWith('script-src '));
+  expect(policy).toContain("'" + digest + "'");
 });
 
 const host = page => page.locator('[data-panel-resource="host"]');
