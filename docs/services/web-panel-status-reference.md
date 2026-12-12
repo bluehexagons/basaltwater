@@ -93,8 +93,10 @@ The browser uses the CSP hash-pinned `/assets/panel-refresh.js` script and
 same-origin fetches. Each named region has one request in flight. Initial
 requests jitter by 0.5–3 seconds; ordinary intervals add up to 10% jitter.
 Failures use exponential backoff capped at five minutes plus up to 20% jitter,
-and honor `Retry-After` seconds or HTTP dates. Requests abort after 30 seconds,
-on page hide, or when paused. The pause preference lives in `sessionStorage`.
+and honor `Retry-After` seconds or HTTP dates. Switching tabs or pausing
+and resuming keeps the automatic retry deadline. Manual refresh can retry
+sooner once any server-requested delay has elapsed. Requests abort after 30
+seconds, on page hide, or when paused. The pause preference lives in `sessionStorage`.
 Authorization failures stop automatic reads and retain the sign-in notice
 across pause and visibility changes; a manual refresh retries after sign-in.
 Relative ages advance locally; unchanged 304 responses do not announce a value

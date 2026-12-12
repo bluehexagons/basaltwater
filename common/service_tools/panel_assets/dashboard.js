@@ -333,23 +333,21 @@
         const delay = /^\d+$/.test(hint) ? Number(hint) * 1000 : Math.max(0, Date.parse(hint) - Date.now());
         return Number.isFinite(delay) ? delay : 0;
     }
-    function nextDelay(region) {
-        if (!region.failures)
-            return region.interval * (1 + Math.random() / 10);
-        const backoff = Math.min(300000, region.interval * 2 ** Math.min(region.failures, 5)) * (1 + Math.random() / 5);
-        return Math.max(region.retryAt - Date.now(), backoff);
+    function backoff(region) {
+        return Math.min(300000, region.interval * 2 ** Math.min(region.failures, 5)) * (1 + Math.random() / 5);
     }
     async function refresh(region, manual = false) {
         if (document.hidden || region.request || (!manual && (paused || region.authorization)))
             return;
-        const remaining = region.retryAt - Date.now();
-        if (remaining > 0) {
-            if (manual) {
-                const message = `Retry after ${new Date(region.retryAt).toLocaleTimeString()}. Last values retained.`;
-                transport(region, 'connection-error', message);
+        // A manual read can skip local backoff, but never the server's Retry-After.
+        const deadline = manual ? region.retryAt : region.automaticRetryAt;
+        const now = Date.now();
+        if (deadline > now) {
+            const message = `Retry after ${new Date(deadline).toLocaleTimeString()}. Last values retained.`;
+            transport(region, 'connection-error', message);
+            if (manual)
                 announce(region, message);
-            }
-            schedule(region, remaining);
+            schedule(region, region.automaticRetryAt - now);
             return;
         }
         region.authorization = false;
@@ -402,6 +400,7 @@
             region.value = value;
             region.failures = 0;
             region.retryAt = 0;
+            region.automaticRetryAt = 0;
             region.interval = value.intervalSeconds * 1000;
             renderAge(region);
             renderCurrent(region);
@@ -409,7 +408,9 @@
         catch {
             if (!request.cancelled) {
                 region.failures += 1;
-                region.retryAt = Date.now() + retry;
+                const failedAt = Date.now();
+                region.retryAt = failedAt + retry;
+                region.automaticRetryAt = failedAt + Math.max(retry, backoff(region));
                 transport(region, 'connection-error', paused ? 'Status delayed · updates paused · last values retained'
                     : 'Status delayed · retrying · last values retained');
                 if (region.failures === 1)
@@ -419,7 +420,7 @@
         finally {
             window.clearTimeout(timeout);
             region.request = null;
-            const delay = nextDelay(region);
+            const delay = region.failures ? region.automaticRetryAt - Date.now() : region.interval * (1 + Math.random() / 10);
             schedule(region, region.resumeAfterRequest ? Math.random() * 1000 : delay);
             region.resumeAfterRequest = false;
         }
@@ -489,7 +490,8 @@
             continue;
         const region = {
             root, name, label: panelLabel ?? name, pauseButton, interval: intervals[name] * 1000,
-            value: null, failures: 0, retryAt: 0, authorization: false, request: null, resumeAfterRequest: false,
+            value: null, failures: 0, retryAt: 0, automaticRetryAt: 0,
+            authorization: false, request: null, resumeAfterRequest: false,
         };
         if (panelSnapshot !== undefined) {
             try {

@@ -1203,6 +1203,30 @@ test('GitHub sign-in verifies the saved login after authorization without a page
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });
 
+test('GitHub repository discovery times out and retries without losing manual input', async ({page}) => {
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/github-project';
+  const body = publishingFragment('github-project-import');
+  await page.route(url, route => route.fulfill({headers, body}));
+  let requests = 0;
+  await page.route(origin + '/publishing/github-repositories', route => {
+    if (++requests === 1) return; // Simulate a stalled connection.
+    return route.fulfill({json: {repositories: [{name: 'studio/game', private: true}]}});
+  });
+  await page.goto(url);
+  await expect.poll(() => requests).toBe(1);
+  const field = page.locator('[name=github_repository]');
+  await field.fill('studio/manual');
+  await page.clock.runFor(30001);
+  await expect(page.locator('[data-github-results-status]')).toHaveAttribute('data-error', '', {timeout: 2000});
+  await page.getByRole('button', {name: 'Reload repositories'}).click();
+  await expect(page.getByRole('option', {name: 'studio/game · Private'})).toHaveCount(1);
+  await expect(field).toHaveValue('studio/manual');
+  expect(requests).toBe(2);
+});
+
 test('GitHub pickers share discovery, reject malformed rows and keep manual choices independent', async ({page}) => {
   const headers = (await page.request.get(origin + '/')).headers();
   const url = origin + '/publishing/github-project';
@@ -1219,7 +1243,9 @@ test('GitHub pickers share discovery, reject malformed rows and keep manual choi
   expect(requests).toBe(1);
   const fields = page.locator('[name=github_repository]');
   await fields.first().fill('studio/manual');
-  await pickers.last().getByRole('button', {name: 'Reload repositories'}).click();
+  // Reload both controls before the response arrives. They must share that retry too.
+  await pickers.locator('[data-github-retry]').evaluateAll(buttons => buttons.forEach(button => button.click()));
+  await expect(pickers.locator('[data-github-search]:enabled')).toHaveCount(2);
   const search = pickers.last().getByRole('searchbox');
   await search.fill('second');
   await search.press('Enter');
@@ -1728,6 +1754,24 @@ test.describe('status agent review', () => {
     expect(posts).toEqual([]);
   });
 
+  test('on-demand logs localize absolute timestamps without starting status polling', async ({page, development: dev}) => {
+    const reads = [];
+    page.on('request', request => {
+      if (request.url().startsWith(dev.url + '/api/panel/v1/')) reads.push(request.url());
+    });
+    await page.clock.install();
+    await page.goto(dev.url + '/logs?service=nginx.service&load=1');
+    const time = page.locator('.journal-entry time[data-local-time]');
+    await expect(time).toHaveAttribute('title', '2026-01-01T09:00:00+00:00');
+    const local = await time.evaluate(el => new Intl.DateTimeFormat(undefined, {
+      year: 'numeric', month: 'short', day: 'numeric',
+      hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+    }).format(new Date(el.dateTime)));
+    await expect(time).toHaveText(local, {timeout: 2000});
+    await page.clock.runFor(60000);
+    expect(reads).toEqual([]);
+  });
+
   test('status web summaries retain their service links and fit narrow light and dark layouts', async ({page, development: dev}, info) => {
     await page.goto(dev.url);
     const services = page.locator('[data-panel-resource="web"]');
@@ -1922,6 +1966,41 @@ test('status polling bounds overlap and timeout, backs off on overload, honors r
   await expect.poll(() => reads).toBe(3);
   await expect(host(page).locator('[data-panel-metric="Memory"] .metric-value')).toHaveText('61% used');
   await expect(host(page)).toHaveAttribute('data-transport', 'current');
+});
+
+test('status polling retains retry deadlines and accurate feedback across tab switches', async ({page}) => {
+  await controlled(page);
+  let reads = 0;
+  await page.route(api + 'host', route => {
+    if (++reads === 1) return route.fulfill({status: 503, headers: {'Retry-After': '120'}});
+    if (reads === 2) return route.fulfill({status: 503});
+    return route.fulfill({json: observation('host', memory('61% used'))});
+  });
+  const region = host(page);
+  await page.clock.runFor(3001);
+  await expect(region).toHaveAttribute('data-transport', 'connection-error');
+  await page.evaluate(() => {
+    for (const hidden of [true, false]) {
+      Object.defineProperty(document, 'hidden', {configurable: true, value: hidden});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+  });
+  await page.clock.runFor(5000);
+  expect(reads).toBe(1);
+  await expect(region).toHaveAttribute('data-transport', 'connection-error', {timeout: 2000});
+  await expect(region.locator('[data-panel-transport]')).toContainText('Retry after');
+  await page.clock.runFor(120000);
+  await expect.poll(() => reads).toBe(2);
+  await expect(region.locator('[data-panel-transport]')).toContainText('retrying');
+  // The next failure has no server hint. Resuming must respect local backoff too.
+  await region.locator('[data-panel-pause]').click();
+  await region.locator('[data-panel-pause]').click();
+  await page.clock.runFor(5000);
+  await expect(region.locator('[data-panel-transport]')).toContainText('Retry after');
+  expect(reads).toBe(2);
+  await region.locator('[data-panel-refresh]').click();
+  await expect(region).toHaveAttribute('data-transport', 'current');
+  expect(reads).toBe(3);
 });
 
 test('status polling separates missing, stale, future, partial and authorization state without erasing values', async ({page}) => {

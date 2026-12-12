@@ -3,13 +3,19 @@
 (() => {
     const repositoryError = 'Could not list repositories. Try again or enter a repository URL.';
     let repositoryRequest;
+    let cachedRepositories;
     function isRepository(item) {
         return typeof item === 'object' && item !== null && 'name' in item && 'private' in item &&
             typeof item.name === 'string' && typeof item.private === 'boolean';
     }
     async function fetchRepositories(url) {
+        // The VM gives GitHub CLI 25 seconds. Also bound a stalled HTTP request or body.
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 30000);
         try {
-            const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+            const response = await fetch(url, {
+                credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal,
+            });
             if (response.headers.get('Content-Type')?.startsWith('application/json')) {
                 const body = await response.json();
                 if (body && typeof body === 'object') {
@@ -24,18 +30,22 @@
         catch {
             // Network failures and invalid JSON have the same retry path.
         }
+        finally {
+            window.clearTimeout(timeout);
+        }
         return { error: repositoryError };
     }
     // All pickers on this page use the same account and repository endpoint.
-    function githubRepositories(url) {
-        if (!repositoryRequest) {
-            const pending = fetchRepositories(url);
-            repositoryRequest = pending;
-            void pending.then(result => {
-                if ('error' in result && repositoryRequest === pending)
-                    repositoryRequest = undefined;
-            });
-        }
+    function githubRepositories(url, reload) {
+        if (repositoryRequest)
+            return repositoryRequest;
+        if (!reload && cachedRepositories)
+            return Promise.resolve({ repositories: cachedRepositories });
+        repositoryRequest = fetchRepositories(url).then(result => {
+            repositoryRequest = undefined;
+            cachedRepositories = 'repositories' in result ? result.repositories : undefined;
+            return result;
+        });
         return repositoryRequest;
     }
     for (const picker of document.querySelectorAll('[data-github-repository-picker]')) {
@@ -73,7 +83,7 @@
                 : matches.length ? `${matches.length} ${matches.length === 1 ? 'repository' : 'repositories'} found.`
                     : query ? 'No repositories match that search.' : 'This account has no repositories available.';
         };
-        const loadRepos = async () => {
+        const loadRepos = async (reload = false) => {
             if (loading)
                 return;
             loading = true;
@@ -84,7 +94,7 @@
             search.disabled = results.disabled = use.disabled = retry.disabled = true;
             status.textContent = 'Loading repositories from the VM’s GitHub account…';
             try {
-                const result = await githubRepositories(url);
+                const result = await githubRepositories(url, reload);
                 if ('error' in result) {
                     status.textContent = result.error;
                     status.setAttribute('data-error', '');
@@ -103,7 +113,7 @@
         };
         picker.addEventListener('toggle', () => { if (picker.open && !repos)
             loadRepos(); });
-        retry.addEventListener('click', () => { repositoryRequest = undefined; loadRepos(); });
+        retry.addEventListener('click', () => loadRepos(true));
         search.addEventListener('input', renderRepos);
         search.addEventListener('keydown', event => {
             if (event.isComposing || !['Enter', 'ArrowDown'].includes(event.key))
