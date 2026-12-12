@@ -145,6 +145,24 @@ with TemporaryDirectory() as directory:
                 fields.pop("csrf")
                 publishing_action(state, "destination-" + mode.removeprefix("standalone-"), fields)
             print(render_publishing(state, _PAGE_STYLE, **selection))
+        elif mode == "testing-track":
+            with patch.object(publisher.store, "new_id", return_value="moonrise"):
+                group = save_group(publisher, "Moonrise", "")
+            publisher.save_project("windows", "", "butler", "studio/moonrise:windows", github_repository="studio/moonrise",
+                                   github_asset="windows-{tag}.zip")
+            publisher.save_project("steam", "", "steamcmd", "101", username="builder", depot="102",
+                                   github_repository="studio/moonrise", github_asset="windows-{tag}.zip")
+            with patch.object(publisher.store, "new_id", side_effect=["live", "live-revision"]):
+                save_track(publisher, group["id"], "Default", "steam", "default", ["windows"])
+            fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
+            fields.pop("csrf", None)
+            selection = {"view": "project", "group_id": group["id"]}
+            if fields:
+                try:
+                    publishing_action(state, "track-testing", fields)
+                except ValueError as exc:
+                    selection = publishing_save_feedback("track-testing", fields, exc)
+            print(render_publishing(state, _PAGE_STYLE, **selection))
         elif mode == "destination-save":
             fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
             fields.pop("csrf")
@@ -1062,6 +1080,38 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await page.getByRole('button', {name: 'Review destination'}).click();
   await expect(page.getByRole('link', {name: 'Open the saved destination'})).toHaveAttribute('href', '/publishing?destination=snake');
   await expect(page.getByRole('button', {name: 'Save destination'})).toHaveCount(0);
+});
+
+test('add Testing to a Default-only project and correct a public page', async ({page}, info) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  await page.route(origin + '/publishing?group=moonrise', route =>
+    route.fulfill({headers, body: publishingFragment('testing-track')}));
+  await page.route(origin + '/actions/publishing/track-testing', route =>
+    route.fulfill({headers, body: publishingFragment('testing-track', route.request().postData())}));
+  await page.goto(origin + '/publishing?group=moonrise');
+  const add = page.getByText('Add Testing track', {exact: true});
+  await add.focus();
+  await page.keyboard.press('Enter');
+  const beta = page.getByLabel('Steam beta branch');
+  const itch = page.getByLabel('Restricted itch.io page');
+  await beta.fill('playtest');
+  await itch.fill('studio/moonrise');
+  await page.screenshot({path: info.outputPath('testing.png'), fullPage: true});
+  await page.setViewportSize({width: 360, height: 820});
+  const save = page.getByRole('button', {name: 'Create Testing track'});
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText('separate restricted');
+  await expect(beta).toHaveValue('playtest');
+  await expect(itch).toBeVisible();
+  await itch.fill('https://studio.itch.io/moonrise-qa');
+  await page.screenshot({path: info.outputPath('testing-mobile.png'), fullPage: true});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await save.click();
+  await expect(add).toHaveCount(0);
+  const testing = page.getByRole('region', {name: 'Testing', exact: true});
+  await expect(testing.getByText('Steam · beta · playtest · App 101')).toBeVisible();
+  await expect(testing.getByText('itch.io · studio/moonrise-qa:windows')).toBeVisible();
+  await expect(page.getByRole('region', {name: 'Default', exact: true}).getByText('itch.io · studio/moonrise:windows')).toBeVisible();
 });
 
 test('standalone destination management confirms removal on a narrow screen', async ({page}) => {

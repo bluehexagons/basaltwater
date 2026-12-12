@@ -6,10 +6,10 @@ from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing_components import (
-    _checkbox, _destination, _disclose, _escape, _hidden, _input, _link, _panel, _screen_intro, _select, _status,
+    _checkbox, _destination, _disclose, _escape, _hidden, _input, _link, _panel, _publishing_form, _screen_intro, _select, _status,
 )
 from common.service_tools.web_panel_publishing_layout import STYLE as FLOW_STYLE, destination_row, render_screen, rows
-from common.service_tools.web_panel_publishing_rollouts import itch_first_upload_guidance, rollout_href
+from common.service_tools.web_panel_publishing_rollouts import itch_first_upload_guidance, rollout_href, testing_setup
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
 from lib.publishing_release_workflow import (
@@ -206,6 +206,8 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
                     '<p class="release-selection"><strong>' + _escape(proposal["tag"]) + '</strong>' +
                     _status(scopes[scope], "active") + (_status("Prerelease", "attention") if proposal["prerelease"] else "") +
                     '</p>' + _preview_rows(proposal))
+        projects = {row["project"]["id"]: row["project"] for entry in proposal["entries"]["live"] for row in entry["rows"]}
+        setup = testing_setup(group, proposal["tracks"], projects, _publishing_form(state, True), tag=proposal["tag"], scope=scope)
         if proposal["blocked"]:
             content += _notice(proposal["plan_error"])
             content += '<p>' + _link("Project settings", "project-settings", group=group_id) + '</p>'
@@ -222,7 +224,7 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
                 content += '<p class="publishing-muted">Preparation checks the files on this VM. Uploads require a separate approval.</p>'
                 content += _form(state, group_id, "prepare", fields, "Prepare for testing" if proposal["plan"]["testing"]
                                  else "Prepare for Default", primary=True)
-        content += "</section>"
+        content += setup + "</section>"
     if not git:
         editions = (_select("scope", "Editions for this tag", list(scopes.items()), selected=scope)
                     if len(scopes) > 1 else _hidden("scope", "all"))

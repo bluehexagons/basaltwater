@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from json import loads
 
-from lib.publishing import Publishing
+from lib.publishing import Publishing, destination_revision, target
 from lib.publishing_github import expand_asset_pattern, published_release_archives
-from lib.publishing_platforms import suggest_itch_archive
+from lib.publishing_platforms import itch_browser_channel, suggest_itch_archive
+from lib.publishing_project_import import itch_game
 from lib.publishing_rollouts import (
     EDITIONS, RolloutError, _find, _require, _source_revisions, _track_sources, approve_rollout, destination_matches_group, github_group,
-    ready_to_approve, review_token, rollout_archive_fields, rollout_complete, rollout_details, start_rollout,
+    ready_to_approve, review_token, rollout_archive_fields, rollout_complete, rollout_details, save_track, start_rollout,
 )
 from lib.publishing_store import digest, now, safe_text
 from lib.release_management import validate_release_tag
@@ -26,6 +27,76 @@ def _stage(track: dict) -> str:
             return "live"
         return "testing" if name in _TRACK_NAMES["testing"] or track["branch"].casefold() in {"test", "testing", "beta"} else ""
     return next((stage for stage, names in _TRACK_NAMES.items() if name in names), "")
+
+
+def testing_defaults(tracks: list[dict], scope: str = "all") -> dict[str, dict]:
+    """Find unambiguous Default tracks that still need a testing audience."""
+    result = {}
+    for edition in EDITIONS:
+        if scope not in ("all", edition):
+            continue
+        own = [track for track in tracks if track.get("edition", "full") == edition]
+        live = [track for track in own if _stage(track) == "live"]
+        if len(live) == 1 and not any(_stage(track) == "testing" for track in own):
+            result[edition] = live[0]
+    return result
+
+
+def testing_revision(group: dict, defaults: dict, projects: dict) -> str:
+    return digest([group, defaults, {key: destination_revision(projects[key])
+                                     for track in defaults.values() for key in track["destinations"]}])
+
+
+def create_testing_tracks(manager: Publishing, group_id: str, expected: str, choices: dict[str, str],
+                          tools: frozenset[str], *, scope: str = "all") -> list[dict]:
+    """Mirror Default's saved build settings without changing the live destinations."""
+    with manager.store.transaction() as db:
+        group = _require(db, "publishing_groups", group_id, "project")
+        tracks = manager.store.records(db, "publishing_tracks")
+        defaults = testing_defaults([track for track in tracks if track["group"] == group_id], scope)
+        projects = {item["id"]: item for item in manager.store.records(db, "projects")}
+        if group.get("archived") or not defaults or testing_revision(group, defaults, projects) != expected:
+            raise RolloutError("The project changed. Review the current tracks before adding Testing.")
+        public_pages = {projects[key]["target"].partition(":")[0] for track in tracks if _stage(track) == "live"
+                        for key in track["destinations"] if key != track["steam"] and key in projects}
+        taken = {item["target"] for item in projects.values()}
+        browser_pages = {address.partition(":")[0] for address in taken if itch_browser_channel(address)}
+        created = []
+        for edition, track in defaults.items():
+            name = "Demo Testing" if edition == "demo" else "Testing"
+            steam = track["steam"]
+            branch = choices.get("beta_" + edition, "").strip()
+            if steam and (not branch or branch.casefold() in {"public", "default"}):
+                raise RolloutError("Enter a separate Steam beta branch for Testing.")
+            _track_sources(db, track, tools, choose_archives=True)
+            channels = []
+            for key in track["destinations"]:
+                if key == steam:
+                    continue
+                source = projects[key]
+                channel = source["target"].partition(":")[2]
+                try:
+                    page = itch_game(choices.get("itch_" + edition, ""))
+                    address = target(page + ":" + channel, "butler")
+                except ValueError:
+                    raise RolloutError("Enter the restricted itch.io page as a game URL or owner/game.") from None
+                if page in public_pages:
+                    raise RolloutError("Use a separate restricted itch.io page. This page is used for Default.")
+                if address in taken:
+                    raise RolloutError(f"{address} is already configured. Choose another page or link the saved destination in Project settings.")
+                if itch_browser_channel(address):
+                    if page in browser_pages:
+                        raise RolloutError("Each itch.io page can play one browser build. Use a different testing page.")
+                    browser_pages.add(page)
+                taken.add(address)
+                # Only the identity and storefront address change. The stored
+                # source includes archive selection, storage and attestation policy.
+                destination = {**source, "id": manager.store.new_id(), "target": address,
+                               "title": name + " · " + channel[:140]}
+                manager.store.put(db, "projects", destination)
+                channels.append(destination["id"])
+            created.append(save_track(manager, group_id, name, steam, branch, channels, edition=edition, db=db))
+        return created
 
 
 def _track_set(manager: Publishing, db, group: dict, tools: frozenset[str], scope: str) -> dict:
@@ -143,6 +214,7 @@ def release_preview(manager: Publishing, group_id: str, tools: frozenset[str], s
             for stage, tracks in entries.items()}
     key = digest([group_id, group.get("github_id") or group["git_source"], tag, scope, plan])[:40]
     return {"id": key, "group": group, "tag": tag, "prerelease": prerelease, "scope": scope, "plan": plan,
+            "tracks": [item["track"] for configs in stages.values() for item in configs],
             "entries": entries, "blocked": bool(errors), "plan_error": errors[-1] if errors else ""}
 
 

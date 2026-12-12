@@ -29,6 +29,7 @@ from lib.publishing_archive import complete_archive
 from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import PublishingAuth, credential_paths
 from lib.publishing_build_status import project_build_sources
+from lib.publishing_git_project import review_git_project
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
@@ -254,6 +255,107 @@ class PublishingPanelTests(unittest.TestCase):
                   "role_windows": "game-windows.zip"}
         with self.assertRaisesRegex(ValueError, "beta branch"):
             github_projects.quick_setup._tracks(fields, "v1.2.3", release_fixture()[2])
+
+    def _testing_fields(self, page):
+        form = re.search(r'action="/actions/publishing/track-testing">(.*?)</form>', page, re.DOTALL)[1]
+        return {name: html.unescape(value) for name, value in re.findall(r'type="hidden" name="(\w+)" value="([^"]*)"', form)}
+
+    def add_testing(self, fields, **options):
+        handler = self.handler("/actions/publishing/track-testing", {**fields, **options})
+        handler.do_POST()
+        return handler
+
+    def test_add_testing_from_prerelease_copies_both_editions_and_returns_to_the_tag(self):
+        self.enterContext(patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True))
+        group = import_github_group(self.publisher, "Studio/Game", 123, True)
+        steam = self.publisher.save_project("steam", "", "steamcmd", "100", depot="101", username="publisher",
+                                            github_repository="Studio/Game", github_asset="game-windows.zip")
+        for name, asset in (("windows", "game-windows.zip"), ("demo-web", "game-demo-web.zip")):
+            self.publisher.save_project(name, "", "butler", "studio/game:" + name, github_repository="Studio/Game",
+                                        github_private=True, github_unwrap=True, github_asset=asset)
+        live = save_track(self.publisher, group["id"], "Default", "steam", "default", ["windows"])
+        demo = save_track(self.publisher, group["id"], "Demo Default", "", "", ["demo-web"], edition="demo")
+        tag, _, assets = release_fixture()
+        workflow = panel.publishing_workflow
+        self.enterContext(patch.object(workflow, "release_catalog", return_value=[(tag, True, assets)]))
+        worker = self.enterContext(patch.object(self.state.publishing, "start_worker"))
+        location = workflow.href(group["id"], tag=tag)
+        page = self.handler(location)
+        page.do_GET()
+        body = page._send.call_args.args[1]
+        self.assertIn("Add Testing tracks", body)
+        self.assertNotIn("Prepare for Default", body)
+        fields = self._testing_fields(body)
+        options = {"itch_full": "https://studio.itch.io/qa", "itch_demo": "studio/game", "beta_full": "qa"}
+        failed = self.add_testing(fields, **options)
+        self.assertEqual(failed._send.call_args.args[0], 422)
+        self.assertIn("separate restricted", failed._send.call_args.args[1])
+        with self.publisher.store.transaction() as db:
+            self.assertEqual(len(self.publisher.store.records(db, "publishing_tracks")), 2)
+            self.assertEqual(len(self.publisher.store.records(db, "projects")), 4)
+        options["itch_demo"] = "studio/qa"
+        saved = self.add_testing(self._testing_fields(failed._send.call_args.args[1]), **options)
+        saved.send_header.assert_any_call("Location", location)
+        self.assertEqual(self.add_testing(fields, **options)._send.call_args.args[0], 422)
+        with self.publisher.store.transaction() as db:
+            tracks = {track["name"]: track for track in self.publisher.store.records(db, "publishing_tracks")}
+            self.assertEqual(tracks["Default"], live)
+            self.assertEqual(tracks["Demo Default"], demo)
+            self.assertEqual(tracks["Testing"]["branch"], "qa")
+            self.assertEqual(tracks["Testing"]["steam"], steam["id"])
+            self.assertEqual(tracks["Demo Testing"]["edition"], "demo")
+            for name, key in (("Testing", "windows"), ("Demo Testing", "demo-web")):
+                dest = self.publisher.store.get(db, "projects", tracks[name]["destinations"][-1])
+                self.assertEqual(dest["target"], "studio/qa:" + key)
+                self.assertTrue(dest["github_private"] and dest["github_unwrap"])
+                self.assertEqual(dest["github_asset"], self.publisher.store.get(db, "projects", key)["github_asset"])
+            self.assertFalse(self.publisher.store.records(db, "preparations"))
+        worker.assert_not_called()
+        page = self.handler(location)
+        page.do_GET()
+        body = page._send.call_args.args[1]
+        self.assertIn("Prepare for testing", body)
+        self.assertNotIn("Add Testing track", body)
+
+    def test_testing_track_rechecks_default_and_rejects_live_branches(self):
+        group = save_group(self.publisher, "Game")
+        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", username="publisher", depot="124")
+        save_track(self.publisher, group["id"], "Default", "steam", "default", [])
+        selection = {"view": "project-settings", "group_id": group["id"]}
+        fields = self._testing_fields(view.render_publishing(self.state, panel._PAGE_STYLE, **selection))
+        self.assertNotIn("Add Testing track", view.render_publishing(self.state, panel._PAGE_STYLE, read_only=True, **selection))
+        for branch in ("", "PUBLIC", "Default", "wrong branch"):
+            self.assertEqual(self.add_testing(fields, beta_full=branch)._send.call_args.args[0], 422)
+        self.assertEqual(self.add_testing(fields, beta_full="qa", csrf="bad")._send.call_args.args[0], 403)
+        self.assertEqual(self.add_testing(fields, beta_full=["qa", "qa"])._send.call_args.args[0], 400)
+        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", username="publisher", depot="125")
+        stale = self.add_testing(fields, beta_full="qa")._send.call_args.args[1]
+        self.assertIn("project changed", stale)
+        self.assertIn("depot 125", stale)
+        self.add_testing(self._testing_fields(stale), beta_full="qa").send_response.assert_called_once_with(303)
+
+    def test_add_testing_from_git_project_uses_all_default_channels(self):
+        (self.repo / ".git").mkdir()
+        tools = frozenset({"butler"})
+        data = {"location": str(self.repo), "itch_live": "studio/game", "channel": "windows"}
+        plan = review_git_project(self.publisher, data, tools)
+        group = review_git_project(self.publisher, data, tools, expected=plan["revision"])["id"]
+        with self.publisher.store.transaction() as db:
+            track, = self.publisher.store.records(db, "publishing_tracks")
+        self.publisher.save_project("mac", str(self.repo), "butler", "studio/game:mac")
+        save_track(self.publisher, group, "Default", "", "", track["destinations"] + ["mac"],
+                   track_id=track["id"], expected=digest(track))
+        page = view.render_publishing(self.state, panel._PAGE_STYLE, group_id=group, view="project")
+        fields = self._testing_fields(page)
+        invalid = self.add_testing(fields, itch_full="https://token@studio.itch.io/qa")
+        self.assertNotIn("token@", invalid._send.call_args.args[1])
+        saved = self.add_testing(fields, itch_full="studio/qa")
+        with self.publisher.store.transaction() as db:
+            testing, _ = self.publisher.store.records(db, "publishing_tracks")
+            saved.send_header.assert_any_call("Location", "/publishing?track=" + testing["id"] + "#publishing-track-" + testing["id"])
+            channels = [self.publisher.store.get(db, "projects", key) for key in testing["destinations"]]
+            self.assertEqual({dest["target"] for dest in channels}, {"studio/qa:windows", "studio/qa:mac"})
+            self.assertEqual({dest["repository"] for dest in channels}, {str(self.repo)})
 
     def test_git_import_rolls_back_review_and_blocks_replaced_build_after_testing(self):
         self.enterContext(patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True))

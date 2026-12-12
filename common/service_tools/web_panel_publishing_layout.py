@@ -260,7 +260,7 @@ a.publishing-button { min-height: var(--control-height); max-width: 100%; displa
   border: 1px solid var(--line); border-radius: 8px;
 }
 .publishing-fields legend { padding: 0 4px; font-weight: 650; }
-.publishing-form[action="/actions/publishing/project"] .publishing-fields {
+.publishing-form:is([action="/actions/publishing/project"], [action="/actions/publishing/track-testing"]) .publishing-fields {
   grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr)); gap:12px 18px; padding:12px 16px 16px;
   border-color:var(--divider);
 }

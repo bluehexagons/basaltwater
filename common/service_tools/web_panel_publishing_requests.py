@@ -159,7 +159,7 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
                 body = publishing_rollouts.render_rollout(handler.state, PAGE_STYLE, details, secure=True, error=message)
                 handler._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
                 return
-        if action in {"group-save", "track-save", "draft", "writing-task"} or (
+        if action in {"group-save", "track-save", "track-testing", "draft", "writing-task"} or (
                 action == "project" and values.get("provider", [""])[0] in {"steamcmd", "butler"}):
             fields = {key: entry[0] for key, entry in values.items() if key != "csrf"}
             feedback = publishing_save_feedback(action, fields, exc)
@@ -237,6 +237,10 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
     handler.send_response(HTTPStatus.SEE_OTHER)
     if result is not None and "rollout" in result:
         location = publishing_rollouts.rollout_href(result["rollout"])
+    elif result is not None and "picker" in result:
+        from common.service_tools.web_panel_publishing_workflow import href
+
+        location = href(result["picker"], tag=result["tag"], scope=result["scope"])
     elif result is not None and "fragment" in result:
         location = publishing_navigation.record_href(result["fragment"])
     elif result is not None:

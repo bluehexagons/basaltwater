@@ -16,7 +16,7 @@ from lib.publishing import destination_revision
 from lib.publishing_github import BROWSE_ASSETS_PER_RELEASE, ReleaseImportError, expand_asset_pattern, published_release_archives
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
 from lib.publishing_platforms import suggest_itch_archive
-from lib.publishing_release_workflow import workspace_route_available
+from lib.publishing_release_workflow import testing_defaults, testing_revision, workspace_route_available
 from lib.publishing_rollouts import (
     ACTIVE, EDITIONS, MAX_ITCH_CHANNELS, SUCCESS, UNCERTAIN, RolloutError, can_reprepare, destination_matches_group,
     find_track_rollouts, next_release_tracks, ready_to_approve, review_token, rollout_archive_fields, rollout_source, rollout_sources,
@@ -325,6 +325,43 @@ def render_track_releases(state, page_style: str, track_id: str, *, tag: str = "
                               steam="steamcmd" in state.features().tools)
 
 
+def testing_setup(group: dict, tracks: list[dict], projects: dict, form, *, draft: dict | None = None,
+                  tag: str = "", scope: str = "all") -> str:
+    """Offer the same setup beside Default and in the release picker."""
+    draft = draft or {}
+    retry = draft.get("action") == "track-testing"
+    if retry:
+        tag, scope = draft.get("tag", ""), draft.get("scope", "all")
+    defaults = testing_defaults(tracks, scope)
+    if not defaults or group.get("archived"):
+        return ""
+    revision = testing_revision(group, defaults, projects)
+    fields = _hidden("group", group["id"]) + _hidden("revision", revision)
+    if tag:
+        fields += _hidden("tag", tag) + _hidden("scope", scope)
+    if draft.get("revision") != revision:
+        draft = {}
+    has_itch = False
+    for edition, track in defaults.items():
+        inputs = ""
+        channels = sorted(projects[key]["target"] for key in track["destinations"] if key != track["steam"])
+        if channels:
+            has_itch = True
+            inputs += _input("itch_" + edition, "Restricted itch.io page", draft.get("itch_" + edition, ""),
+                             hint="Enter a separate URL or owner/game. Copy channels from " + ", ".join(channels) + ".")
+        if track["steam"]:
+            steam = projects[track["steam"]]
+            inputs += _input("beta_" + edition, "Steam beta branch", draft.get("beta_" + edition, ""),
+                             hint="Use the exact beta name from Steamworks for App " + _destination(steam) + ".")
+        fields += _fieldset(EDITIONS[edition], inputs)
+    label = "Add Testing track" if len(defaults) == 1 else "Add Testing tracks"
+    submit = "Create Testing track" if len(defaults) == 1 else "Create Testing tracks"
+    intro = "<p>Use Default’s builds for a playtest. Creating a track leaves Default unchanged and uploads nothing.</p>"
+    if has_itch:
+        intro += "<p>Set the playtest page to <strong>Restricted</strong> on itch.io before uploading.</p>"
+    return _disclose(label, intro + form("track-testing", fields, submit, style="primary"), opened=retry)
+
+
 def _track_order(track: dict) -> tuple[bool, bool, str]:
     name = track["name"].casefold()
     return track.get("edition") == "demo", name not in {"testing", "demo testing"}, name
@@ -360,6 +397,7 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
     archived = group.get("archived")
     restore = form("group-restore", identity, "Restore project") if secure and archived else ""
     git = group.get("git_source", "")
+    testing = testing_setup(group, own_tracks, projects, form, draft=draft) if secure and view != "track-settings" else ""
     if view == "project":
         actions = []
         primary = ""
@@ -393,7 +431,9 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
                          "Review the repository’s publishing plan or match GitHub archives to your storefronts. Setup does not upload builds.")
             if git:
                 help_text = "Choose a completed build and check the storefronts before approving uploads."
-            content += _panel("Release a completed build" if git else "Release from GitHub", '<p>' + help_text + '</p>' + primary)
+            content += _panel("Release a completed build" if git else "Release from GitHub", '<p>' + help_text + '</p>' + primary + testing)
+        elif testing:
+            content += testing
         if not own_tracks:
             if not primary:
                 links = []
@@ -454,7 +494,7 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
             items += ('<div class="publishing-list-row"><div><h3>' + _escape(track["name"]) + '</h3><p>' +
                       _escape(" · ".join(names)) + '</p></div>' +
                       _link("Edit track", "track-settings", track=track["id"]) + '</div>')
-        content += _panel("Release tracks", items)
+        content += _panel("Release tracks", items + testing)
     if any(owners.get(item["id"], group_id) == group_id and item["provider"] in tools and item["id"] not in used_itch
            and not item.get("archived") and destination_matches_group(item, group) for item in projects.values()):
         content += _panel("Add a track with saved destinations", form(

@@ -364,6 +364,26 @@ for terminal sign-in and session removal.
    **Publish to Default** authorizes the uploads. Switch the branch in
    Steamworks when prompted and verify or record the new BuildID.
 
+### Add Testing to a Default-only project
+
+Open **Publishing → Projects**, choose the project and expand **Add Testing
+track**. You can also do this from **Project settings** or while reviewing
+a release, including a GitHub prerelease.
+
+- For itch.io, enter a separate game URL or `owner/game` for testers. Set
+  its visibility to **Restricted** on itch.io before uploading. The panel
+  copies the channel names and build settings from Default. Use separate
+  pages for the full game and demo if both have browser builds.
+- For Steam, enter the exact beta branch name you set up in Steamworks.
+  Testing reuses the app and depots from Default.
+
+Select **Create Testing track**. If the project includes a full game and a
+demo, you can create both tracks together. Default stays unchanged. The
+panel saves the configuration without uploading anything. If you started
+from a release, the panel returns to the same tag and edition for review.
+
+### Manage tracks and destinations
+
 Use **Project settings** and **Manage release tracks and channels** for
 existing custom channels, other release tracks, and destination-specific
 settings. The configured publishing disk is used for new destinations if

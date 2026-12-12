@@ -37,6 +37,7 @@ FIELDS = {
     "destination-remove": {"id", "revision", "confirmation"},
     "group-save": {"group", "title"}, "group-remove": {"group", "revision", "confirmation"},
     "group-archive": {"group", "revision"}, "group-restore": {"group", "revision"},
+    "track-testing": {"group", "revision", "itch_full", "itch_demo", "beta_full", "beta_demo", "tag", "scope"},
     "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch", "edition"},
     "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version", "source_revision", "remember"},
     "rollout-retry": {"rollout", "destination"}, "rollout-approve": {"rollout", "revision", "confirmation"},
@@ -119,6 +120,18 @@ def save_feedback(action: str, values: dict[str, str], exc: Exception, validate_
                 or len(value) > 4096 or redact_diagnostic_text(value) != value):
             value = ""
         draft[key] = value
+    if action == "track-testing":
+        from lib.publishing_project_import import itch_game
+
+        for key in ("itch_full", "itch_demo"):
+            if draft.get(key):
+                try:
+                    draft[key] = itch_game(draft[key])
+                except ValueError:
+                    draft.pop(key)
+        message = str(exc) if isinstance(exc, RolloutError) else "Review the project and testing destinations and try again."
+        return {"view": "project", "group_id": values.get("group", ""), "error": message,
+                "settings_draft": {**draft, "action": action}}
     if action in {"group-save", "track-save"}:
         group, track = values.get("group", ""), values.get("track", "")
         view = "track-settings" if track else "project-settings" if group else "new-project"
@@ -151,6 +164,16 @@ def _rollout_action(state, action: str, values: dict[str, str], principal: str) 
             raise rollouts.RolloutError("Confirm permanent removal of this empty project.")
         rollouts.remove_group(manager, values["group"], values["revision"])
         return {"fragment": "projects"}
+    if action == "track-testing":
+        from lib.publishing_release_workflow import create_testing_tracks
+        from lib.release_management import validate_release_tag
+
+        tag = validate_release_tag(values["tag"]) if values.get("tag") else ""
+        scope = values.get("scope", "all") if tag else "all"
+        tracks = create_testing_tracks(manager, values["group"], values["revision"], values, tools, scope=scope)
+        if tag:
+            return {"picker": values["group"], "tag": tag, "scope": scope}
+        return {"fragment": "publishing-track-" + tracks[0]["id"]}
     if action == "track-save":
         steam = values.get("steam", "")
         branch = values.get("branch", "") if steam else ""
@@ -233,7 +256,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
             raise RolloutError("Confirm permanent removal of this destination.")
         manage_destination(manager, values["id"], values["revision"], action)
         return {"fragment": "project-" + values["id"] if action == "destination-restore" else "projects"}
-    if action in {"group-save", "group-remove", "group-archive", "group-restore", "track-save", "track-remove",
+    if action in {"group-save", "group-remove", "group-archive", "group-restore", "track-save", "track-testing", "track-remove",
                   "rollout-start", "rollout-retry", "rollout-approve", "rollout-steam", "rollout-itch-check",
                   "rollout-restore", "rollout-itch-allow-retry"}:
         return _rollout_action(state, action, values, principal)
