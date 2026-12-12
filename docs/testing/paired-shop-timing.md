@@ -122,3 +122,59 @@ Single-threaded decoding and filtering left median preview time at 113 ms.
 Adding compression level 1 reduced it to 91 ms but grew the PNGs by 53%.
 All decoded pixels matched. Neither variant met the 25 ms saving and 10%
 maximum growth criteria, so the renderer stayed unchanged.
+
+## Controller request and response timing
+
+**BW-QT-1212-HOST** compared a separate viewer request (C) with a
+[paired controller reply](../workstations/playtest-preparation.md#pair-the-verified-preview-with-the-result)
+(P). Both used checkout `cb076d76`, the same resident helper, runner,
+controller model, effort, fixture, crop and settle as above. Both resolved
+the original action with `evidence records view`, compared the retained
+receipt copy byte for byte and inspected identical-size crops before moving.
+Input history grew from 184k to 187k tokens without compaction. Each viewer
+or move response used 19 output tokens. The interleaved trials below used
+one controller and one desktop session.
+
+| ID | R→M | M→N | F→N | Auth→viewer item | Auth→move item |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| C2 | 8066 | 205 | 8539 | 3858 | 3445 |
+| P1 | 3253 | 201 | 3714 | — | 2726 |
+| P2 | 3237 | 199 | 3703 | — | 2677 |
+| C3 | 9336 | 213 | 9828 | 4164 | 4383 |
+| C4 | 7365 | 205 | 7837 | 3691 | 2874 |
+| P3 | 3405 | 206 | 3867 | — | 2839 |
+| Separate median | 8066 | 205 | 8539 | 3858 | 3445 |
+| Paired median | 3253 | 201 | 3714 | — | 2726 |
+
+Pairing removed one controller request. The median frame-to-dispatch saving
+of 4825 ms exceeded one second and the larger within-group range (1992 ms).
+Move response times also varied. This comparison measures the cost of
+splitting a reply. It does not explain a slowdown on an already paired route.
+
+For the last two columns, match the preceding tool completion by call ID
+and the next Codex stream output item by its item ID. Require exactly one
+`/responses` authentication marker between them in the same thread. Report
+the host-clock interval from that marker to the item in milliseconds.
+Never subtract these timestamps from Linux monotonic ticks. Across nine
+exchanges the tool-completion-to-auth interval was 148–169 ms. The logged
+tool call followed the output item within 95 ms at millisecond precision.
+The next command started 172–176 ms after the move call. The output item
+is an observed host event. It cannot establish first byte, provider queue
+time or inference duration. Those stages remain unassigned.
+
+All six pairs passed the receipt audit. The presented purchase crops matched
+the verified preview pixels. Each shop recorded one press, release and
+purchase. Setup trial C1 stopped after a completed purchase because the
+initial harness compared paths for two byte-identical receipts. It was
+excluded without retrying the purchase. All seven tasks exited cooperatively
+with code zero and all 20 captures verified.
+
+### Saved preview resolution
+
+Separately, the managed launcher now uses its desktop parser for
+`desktop evidence records view` with or without `--native`. In an offline
+replay of the six purchases, alternating the launch order for each receipt,
+median native resolver time fell from 225.4 to 100.6 ms. The 124.7 ms saving
+exceeded the 75 ms threshold and both ranges (under 8 ms). All six JSON
+replies matched byte for byte. These measurements exclude image presentation
+and use a separate comparison from the controller trials above.

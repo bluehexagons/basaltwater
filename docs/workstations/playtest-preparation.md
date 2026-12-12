@@ -152,6 +152,59 @@ claim, but cannot replace visual inspection of layout, focus or pointer targets.
 If no qualified visual route remains, stop dependent input and report the gap;
 do not widen freshness limits or blindly replay an action.
 
+### Pair the verified preview with the result
+
+If the controller can return an image and metadata together, do the capture,
+receipt verification and local viewing in one tool exchange. This removes a
+model request that would only select the viewer. Keep the next input in a
+separate decision after inspection. Runners that already verify and pair
+their images can keep that route.
+
+For Codex hosts exposing `functions.exec`, use this JavaScript in one call.
+Set `workdir` to a new private directory outside Git. Choose a qualified
+monitor or add a native crop for the intended area. To observe an authorized
+action, substitute the already mapped `input ... --observe --preview-width
+1050 --json` command for the screenshot line. Preserve the redirect. The
+full result stays in the directory even if verification or viewing fails.
+
+```js
+store("currentView", null)
+const result = await tools.exec_command({
+  workdir: "/absolute/private/new-trial",
+  cmd: `set -euC
+umask 077
+basaltw desktop --native screenshot --compact --next-frame --preview-width 1050 --json > result.json
+basaltw desktop evidence records view "$PWD/result.json" --json`,
+  yield_time_ms: 30000
+})
+if (result.session_id != null) {
+  text({pending: result.session_id})
+} else if (result.exit_code !== 0) {
+  text("Inspect result.json before continuing. Do not repeat the action.")
+} else {
+  const view = JSON.parse(result.output)
+  const pathFor = kind => view.artifacts.find(item => item.kind === kind)?.path
+  const receipt = pathFor("capture_receipt")
+  const path = pathFor("screenshot_preview")
+  if (!view.ok || !receipt || !path) throw Error("Incomplete preview")
+  store("currentView", view)
+  text({observation: view.observation_id, geometry: view.geometry})
+  try {
+    image((await tools.view_image({path})).image_url)
+  } catch {
+    text("Presentation failed. Keep the saved result and pause input.")
+  }
+}
+```
+
+If pending, finish the same session with `tools.write_stdin` and process
+its completed output. A stored view establishes only local verification.
+Check that the image arrived, inspect the effect and confirm its displayed
+size before mapping. Recover the private receipt from the `capture_receipt`
+artifact in `load("currentView")`. If a runner retained a copy, compare its
+bytes and observation ID with the verified receipt. Filenames can differ.
+On refusal, follow the smaller-view procedure above without replaying input.
+
 ### Measure a fixed input and preview
 
 Use the [disposable observation probe](short-observation-sequences.md#disposable-native-qualification)

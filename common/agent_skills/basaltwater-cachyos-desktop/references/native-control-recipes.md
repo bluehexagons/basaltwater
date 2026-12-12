@@ -82,6 +82,12 @@ Open the `screenshot_preview` artifact and pass its exact coordinates to
 keeps the original and the same token. For a viewer that resizes the preview,
 use its actual presentation dimensions.
 
+When the controller can return text and an image together, resolve the
+verified preview and attach it in the same tool exchange as the capture or
+observed input. Avoid a separate model request just to open the image.
+Keep the original result on viewer failure and inspect before deciding the
+next action. See the [paired controller example](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/playtest-preparation.md#pair-the-verified-preview-with-the-result).
+
 Native failures preserve `reason`, `dispatch_stage` and `input_delivery`.
 `not-sent` proves a guard refused before dispatch; `completed` preserves input
 when observation fails; `unknown` requires inspection without replay. Older
