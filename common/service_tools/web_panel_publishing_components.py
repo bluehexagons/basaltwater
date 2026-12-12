@@ -58,6 +58,12 @@ def _checkbox(name: str, label: str, *, required: bool = False, checked: bool = 
     return f'<label class="publishing-checkbox"><input type="checkbox" name="{name}" value="yes" {"required" if required else ""} {"checked" if checked else ""}><span>{_escape(label)}</span></label>'
 
 
+def _catalog(name: str, items: list[tuple[str, str]]) -> str:
+    return '<datalist id="' + name + '">' + "".join(
+        f'<option value="{_escape(key)}" label="{_escape(label)}"></option>' for key, label in items
+    ) + "</datalist>" if items else ""
+
+
 def _select(name: str, label: str, items: list[tuple[str, str]], *, optional: bool = False, selected: str = "",
             empty_label: str = "None") -> str:
     options = '<option value="">' + _escape(empty_label) + '</option>' if optional else ""

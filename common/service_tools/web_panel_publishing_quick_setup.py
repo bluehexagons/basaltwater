@@ -6,7 +6,7 @@ import json
 import re
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
-from common.service_tools.web_panel_publishing_components import _checkbox, _disclose, _escape, _hidden, _input, _panel, _select, _setup_steps
+from common.service_tools.web_panel_publishing_components import _catalog, _checkbox, _disclose, _escape, _hidden, _input, _panel, _select, _setup_steps
 from common.service_tools.web_panel_publishing_import import _button, _notice, _safe_address
 from common.service_tools.web_panel_publishing_layout import destination_row, rows
 from common.service_tools.web_panel_publishing_navigation import record_href
@@ -81,12 +81,6 @@ def _tracks(values: dict, tag: str, archives: dict) -> list[dict]:
         if live and not (demo_test or testing) and any(item["edition"] == "demo" for item in builds.values()):
             raise RolloutError("Add a restricted itch.io project for demo testing.")
     return tracks
-
-
-def _catalog(name: str, items: list[tuple[str, str]]) -> str:
-    return '<datalist id="' + name + '">' + "".join(
-        f'<option value="{_escape(key)}" label="{_escape(label)}"></option>' for key, label in items
-    ) + "</datalist>" if items else ""
 
 
 def _storefront_fields(values: dict, tools: frozenset[str], *, games=(), apps=(), branches=None) -> str:

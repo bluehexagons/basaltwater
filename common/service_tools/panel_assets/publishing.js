@@ -459,6 +459,22 @@
                 idleDelay: () => workflow.dataset.active === 'true' ? 5000 : 30000,
                 apply: applyPublishingWorkflow,
             });
+        const notice = document.querySelector('[data-release-notice]');
+        if (notice instanceof HTMLElement)
+            watchPublishing(notice, {
+                url: notice.dataset.releaseNotice, interval: 2500,
+                error: notice.querySelector('[data-notice-error]'),
+                active: () => !!notice.querySelector('[data-notice-result][data-pending="true"]'),
+                apply: (root, fragment) => {
+                    const { current, next } = fragmentPair(root, fragment, '[data-notice-result]');
+                    if (next.dataset.pending === 'true')
+                        return;
+                    const focused = current.contains(document.activeElement);
+                    current.replaceWith(next);
+                    if (focused)
+                        next.querySelector('a')?.focus({ preventScroll: true });
+                },
+            });
         const jobs = document.querySelector('[data-publishing-build-jobs]');
         if (jobs instanceof HTMLElement)
             watchPublishing(jobs, {

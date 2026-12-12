@@ -92,4 +92,9 @@ def dashboard(manager, group_id: str = "") -> dict:
                           next(entry["status"] for entry in current if not entry["complete"]))
             project["reviews"][workspace["id"]] = review
             project["history"].append(review)
+        for project in results.values():
+            project["history"].sort(key=lambda item: item.get("tested_at", item["created"]), reverse=True)
+        for watch in manager.store.records(db, "publishing_watches"):
+            if not group_id or group_id == watch["id"]:
+                results.setdefault(watch["id"], {})["watch"] = watch
         return results

@@ -118,7 +118,8 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
     steam_lookup = action in STEAM_LOOKUPS
     picked_release = action == "prepare-depots" or action == "prepare" and "archive" in values
     remember_lookup = action == "rollout-start" and values.get("remember") == ["yes"]
-    if (steam_lookup or remember_lookup) and not handler.state.status.requests.acquire(blocking=False):
+    testing_lookup = action == "track-testing" and "lookup" in values
+    if (steam_lookup or remember_lookup or testing_lookup) and not handler.state.status.requests.acquire(blocking=False):
         handler._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try this request again.\n", "text/plain")
         return
     submitted_run = submitted_release = ""
@@ -163,7 +164,7 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
                 action == "project" and values.get("provider", [""])[0] in {"steamcmd", "butler"}):
             fields = {key: entry[0] for key, entry in values.items() if key != "csrf"}
             feedback = publishing_save_feedback(action, fields, exc)
-        elif action in {"group-archive", "group-restore", "group-remove"}:
+        elif action in {"group-archive", "group-restore", "group-remove", "group-releases"}:
             feedback = {"view": "project-settings", "group_id": values.get("group", [""])[0],
                         "error": str(exc) if isinstance(exc, RolloutError) else "Reopen project settings and try again."}
         elif action in _ACCOUNT_ERRORS:
@@ -226,8 +227,12 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
         handler._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_publishing(handler.state, PAGE_STYLE, **feedback), "text/html")
         return
     finally:
-        if steam_lookup or remember_lookup:
+        if steam_lookup or remember_lookup or testing_lookup:
             handler.state.status.requests.release()
+    if result and "testing_choices" in result:
+        handler._send(HTTPStatus.OK, render_publishing(handler.state, PAGE_STYLE, view="project", group_id=result["group"],
+                                                       settings_draft=result["testing_choices"]), "text/html")
+        return
     if action in {"writing-task", "export"}:
         if action == "writing-task":
             handler._send(HTTPStatus.OK, render_agents(handler.state, PAGE_STYLE, {}, submitted=result, prepared=True), "text/html")

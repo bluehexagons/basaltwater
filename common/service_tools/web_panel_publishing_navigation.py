@@ -47,7 +47,7 @@ def parse_query(raw: str, *, workflow_only: bool = False) -> dict[str, str]:
     if len(query) != 1:
         raise ValueError("Choose one publishing filter")
     field, = query
-    if field not in SCOPES or workflow_only and field not in {"run", "build", "preparation"}:
+    if field not in SCOPES or workflow_only and field not in {"run", "build", "preparation", "group"}:
         raise ValueError("Unknown publishing filter")
     name, default_view, *alternatives = SCOPES[field]
     view = view or default_view

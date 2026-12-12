@@ -324,6 +324,12 @@ class PublishingPanelTests(unittest.TestCase):
         selection = {"view": "project-settings", "group_id": group["id"]}
         fields = self._testing_fields(view.render_publishing(self.state, panel._PAGE_STYLE, **selection))
         self.assertNotIn("Add Testing track", view.render_publishing(self.state, panel._PAGE_STYLE, read_only=True, **selection))
+        with patch("lib.publishing_steam.testing_branches", return_value=[("qa", "qa")]) as lookup:
+            choices = self.add_testing(fields, lookup="beta_full")._send.call_args.args
+            self.assertEqual(choices[0], 200)
+            self.assertIn('list="testing-choices"', choices[1])
+            self.assertIn('value="qa"', choices[1])
+            lookup.assert_called_once_with(self.state.publishing, "123")
         for branch in ("", "PUBLIC", "Default", "wrong branch"):
             self.assertEqual(self.add_testing(fields, beta_full=branch)._send.call_args.args[0], 422)
         self.assertEqual(self.add_testing(fields, beta_full="qa", csrf="bad")._send.call_args.args[0], 403)
@@ -473,6 +479,30 @@ class PublishingPanelTests(unittest.TestCase):
             html, _ = git.action(self.state, "", {"step": "branches", "app": "100", "title": "Demo"})
             self.assertIn('list="git-betas"', html)
             self.assertIn('value="Demo"', html)
+
+    def test_release_notification_posts_do_not_prepare_or_query_github_in_the_request(self):
+        from lib.publishing_discovery import discover
+
+        self.enterContext(patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True))
+        group = import_github_group(self.publisher, "Studio/Game", 123, True)
+        with patch.object(self.state.publishing, "start_worker") as worker, patch(
+                "lib.publishing_discovery.release_catalog", return_value=[release_fixture()]) as lookup:
+            fields = {"csrf": self.state.csrf_token, "group": group["id"], "revision": digest(group), "mode": "enable"}
+            request = self.handler("/actions/publishing/group-releases", fields)
+            request.do_POST()
+            worker.assert_called_once_with(queue="discovery")
+            lookup.assert_not_called()
+            discover(self.publisher)
+            page = view.render_publishing(self.state, "", view="project", group_id=group["id"])
+            self.assertIn("Release available · v1.2.3", page)
+            self.assertIn("Turn off checks", page)
+            status = self.handler(view.WORKFLOW_STATUS_PATH + "?group=" + group["id"])
+            status.do_GET()
+            self.assertIn("Release available · v1.2.3", status._send.call_args.args[1])
+            self.assertNotIn("<form", status._send.call_args.args[1])
+            self.assertIn("Release available · v1.2.3", view.render_publishing(self.state, ""))
+            lookup.assert_called_once()
+            self.assertFalse(self.publisher.status(include_tools=False)["preparations"])
 
     def test_preflight_links_to_sign_in_storage_and_missing_archive_fixes(self):
         from common.service_tools.web_panel_publishing_readiness import readiness
@@ -654,7 +684,7 @@ class PublishingPanelTests(unittest.TestCase):
         status, page = handler._send.call_args.args[:2]
         self.assertEqual(status, panel.HTTPStatus.OK)
         self.assertIn(artifact["digest"], page)
-        self.assertIn('href="/publishing?view=builds" aria-current="page"', page)
+        self.assertIn('href="/publishing?view=builds" aria-current="page">Prepared builds</a>', page)
         self.assertIn('name="key" type="password" value=""', accounts._send.call_args.args[1])
         self.state.publishing_auth.begin.assert_not_called()
 

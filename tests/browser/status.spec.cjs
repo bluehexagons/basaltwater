@@ -145,6 +145,16 @@ with TemporaryDirectory() as directory:
                 fields.pop("csrf")
                 publishing_action(state, "destination-" + mode.removeprefix("standalone-"), fields)
             print(render_publishing(state, _PAGE_STYLE, **selection))
+        elif mode in {"notification-start", "notification-done"}:
+            with patch.object(publisher.store, "new_id", return_value="example-group"):
+                group = import_github_group(publisher, "example/game", 42, False)
+            link_github_destination(publisher, group["id"], "butler", "Default", "",
+                                    storefront_target="owner/game:web", asset="web.zip")
+            done = mode == "notification-done"
+            with publisher.store.transaction() as db:
+                publisher.store.put(db, "publishing_watches", {"id": group["id"], "next_at": 3600 if done else 0,
+                                    "checked": 123, "enabled": False, "tag": "v2" if done else ""})
+            print(render_publishing(state, _PAGE_STYLE, view="project", group_id=group["id"], workflow_only=done))
         elif mode == "testing-track":
             with patch.object(publisher.store, "new_id", return_value="moonrise"):
                 group = save_group(publisher, "Moonrise", "")
@@ -2396,4 +2406,24 @@ test('publishing writing keeps a draft editable after a time zone error and stil
   await expect(page.locator('pre')).toContainText('An update <with markup>');
   await expect(page.getByLabel('Human review decision')).toHaveValue('');
   await expect(page.getByRole('button', {name: 'Begin storefront editor handoff'})).toHaveCount(0);
+});
+
+test('release notification refresh links to the discovered version without losing a Testing draft', async ({page}) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing?group=example-group';
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('notification-start')}));
+  let requests = 0;
+  await page.route(origin + '/publishing/workflow-status?group=example-group', route => {
+    requests++;
+    return route.fulfill({contentType: 'text/html', body: publishingFragment('notification-done')});
+  });
+  await page.goto(url);
+  await page.getByText('Add Testing track', {exact: true}).click();
+  const input = page.getByLabel('Restricted itch.io page');
+  await input.fill('owner/playtest');
+  await expect(page.getByRole('link', {name: 'Release available · v2'})).toHaveAttribute(
+    'href', '/publishing/release?group=example-group&tag=v2', {timeout: 15000});
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('owner/playtest');
+  expect(requests).toBe(1);
 });

@@ -343,9 +343,12 @@ for terminal sign-in and session removal.
    **Project settings → Link a GitHub repository**.
 2. If the repository has a publishing plan,
    review its mappings and apply them. Otherwise choose the itch.io projects
-   and Steam apps, then check the suggested archives. For Steam, enter the
+   and Steam apps. Check the platforms to include and confirm the suggested
+   archive for each. Uncheck a platform to skip it. For Steam, enter the
    depot for each desktop build that goes to the selected app. Add the
    restricted itch.io playtest page and Steam beta in the same form.
+   With a saved Steamworks API key you can look up the apps and their
+   non-default branches. You can also enter the IDs and branch names directly.
    When using both stores, configure Testing for both or leave both
    testing fields blank for a Default-only release. Set the testing page
    to Restricted on itch.io before sending files to it.
@@ -354,15 +357,49 @@ for terminal sign-in and session removal.
    the current release instead. **Save and open releases** opens the tag
    used for setup. Uploads need their own approval.
 3. For subsequent releases, choose **Open GitHub releases** on the project.
-   By default, the release
-   includes the full game and demo where configured. Choose one edition in
-   **Include** for a demo-only or full-game-only update. After changing the
-   tag or edition, select **Show destinations**. Check the tag, archives
-   and storefronts in the updated preview. Prepare the selected
+   Select a release in the list to see its destinations. By default, the
+   release includes both editions where configured. To update a single
+   edition, change **Include**, then select **Show destinations**.
+   Check the tag, archives and storefronts. Follow the links beside missing
+   archives, account warnings or unfinished uploads. Prepare the selected
    version, then approve its testing uploads together. After playing the builds,
    use **Prepare for Default** and review the tested archive selections.
    **Publish to Default** authorizes the uploads. Switch the branch in
    Steamworks when prompted and verify or record the new BuildID.
+
+### Follow and repeat a project release
+
+**Projects** shows the last recorded versions on Testing and Default.
+A newer attempt appears separately with a link to resume it. Open a project
+for the individual channels and Steam branches. **Recorded** means an upload
+or branch switch was logged. **Verified** reflects the storefront response
+at the last check. Open the storefront to confirm what players see now.
+For a Steam playtest, select the testing branch under **Properties → Betas**
+before launching.
+
+Use **Review promotion** after Testing finishes. Compare the previous Default
+versions with the proposed release and playtest the selected builds. Preparing
+Default and approving its uploads are separate steps.
+
+For updates, expand **Release notifications** on a GitHub project. Choose
+**Check now** for one lookup or **Turn on hourly checks** to keep checking
+while the project is active. The worker reads recent release metadata only.
+The panel links to unreviewed releases with build archives, including a newer
+prerelease when available. Checks pause while archived. **Turn off checks**
+clears the saved notice. A preparation schedule is a separate feature.
+
+**Release history** groups previous reviews by version. Open the review to
+resume an interrupted upload. To publish an earlier completed Default version
+again, choose **Review this version → Republish this version**. Confirm the
+files and storefront settings, then prepare again. This requires the original
+sources to remain available. For local exports, restore the original completed
+build first. A new review preserves the previous receipts. Approve each stage
+again. itch.io needs another upload and Steam needs a new branch switch for
+the existing BuildID.
+
+**Activity** collects project releases, prepared builds, upload history,
+Steam releases, build jobs and GitHub receipts. Use **Accounts** for sign-in
+and **Tools** for schedules and writing.
 
 ### Add Testing to a Default-only project
 
@@ -764,7 +801,7 @@ to the release tag's commit and a matching Actions run when available.
 Destinations can also require signed artifact attestations before preparation.
 For versioned filenames and archives with an outer directory,
 see the [GitHub import requirements](game-publishing-operations.md#import-a-github-release).
-Open **Tools → GitHub release activity** to find the prepared builds, itch.io
+Open **Activity → GitHub release activity** to find the prepared builds, itch.io
 channel receipts, and Steam upload and branch BuildIDs for a tag.
 
 <a id="unattended-uploads-and-promotion"></a>

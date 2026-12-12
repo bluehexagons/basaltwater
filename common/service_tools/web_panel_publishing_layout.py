@@ -19,7 +19,7 @@ def render_screen(state, page_style: str, title: str, view: str, content: str, *
     if active == "activity":
         navigation += '<nav class="publishing-nav" aria-label="Activity filters">' + "".join(
             f'<a href="{_escape(href(tab))}"' + (' aria-current="page"' if tab == view else "") +
-            ('Project releases' if tab == 'activity' else SCREENS[tab]) + '</a>' for tab in activity
+            '>' + ("Project releases" if tab == "activity" else SCREENS[tab]) + '</a>' for tab in activity
         ) + '</nav>'
     return render_document(client="live", title=title + " · Publishing", style=page_style + _PAGE_STYLE, navigation=state.navigation("publishing"),
                            header='<header class="dashboard-header"><div><p class="eyebrow">Publishing</p><h1>' + _escape(title) + '</h1></div></header>',

@@ -16,6 +16,7 @@ from common.service_tools.web_panel_publishing_activity import (
 from common.service_tools.web_panel_publishing_build_jobs import BUILD_STATUS_PATH, render_build_job_section, render_build_jobs
 from common.service_tools.web_panel_publishing_builds import render_builds
 from common.service_tools.web_panel_publishing_components import _escape, _link, _panel, _publishing_form
+from common.service_tools.web_panel_publishing_dashboard import activity_list, add_completed_versions, notice_content
 from common.service_tools.web_panel_publishing_destinations import IMPORT_PATH, render_destination, render_schedules
 from common.service_tools.web_panel_publishing_history import (
     RunHistory, render_history, render_release_overview, render_steam_releases,
@@ -27,7 +28,6 @@ from common.service_tools.web_panel_publishing_rollouts import _STYLE_ROLLOUTS, 
 from common.service_tools.web_panel_publishing_writing import render_writing
 from common.service_tools.web_panel_templates import render_notice
 from lib.publishing_dashboard import dashboard
-from common.service_tools.web_panel_publishing_dashboard import activity_list
 from lib.publishing_rollouts import destination_removable, project_organization, removal_review
 from lib.publishing_steam import api_key_saved
 
@@ -48,6 +48,12 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
     features = state.features()
     steam = "steamcmd" in features.tools
     steam_key = steam and secure and api_key_saved(state.publishing)
+    if workflow_only and group_id:
+        if not secure:
+            raise ValueError("Open the project over authenticated HTTPS.")
+        with state.publishing.store.transaction() as db:
+            tracks = [t for t in state.publishing.store.records(db, "publishing_tracks") if t["group"] == group_id]
+        return notice_content(group_id, tracks, dashboard(state.publishing, group_id).get(group_id, {}))
     form = _publishing_form(state, secure)
     summaries = {}
     organization = ([], [], [], {})
@@ -63,8 +69,10 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
         if not workflow_only and view in {"projects", "project", "project-settings", "track-settings",
                                          "destination", "destination-settings", "history", "activity"}:
             organization = project_organization(state.publishing)
-            if organization[0] and view in {"projects", "project", "activity"}:
+            if organization[0] and view in {"projects", "project", "activity", "project-settings"}:
                 summaries = dashboard(state.publishing, group_id)
+                if secure and view in {"projects", "project"} and any(g.get("git_source") for g in organization[0]):
+                    add_completed_versions(state.publishing_build_status, organization[0], summaries, group_id)
     except (OSError, RuntimeError, ValueError):
         if workflow_only:
             raise

@@ -35,9 +35,10 @@ FIELDS = {
     "review": {"draft", "hash", "decision"}, "export": {"draft"}, "handoff": {"draft"}, "post-confirm": {"draft", "url", "confirmation"},
     "destination-archive": {"id", "revision"}, "destination-restore": {"id", "revision"},
     "destination-remove": {"id", "revision", "confirmation"},
+    "group-releases": {"group", "revision", "mode"},
     "group-save": {"group", "title"}, "group-remove": {"group", "revision", "confirmation"},
     "group-archive": {"group", "revision"}, "group-restore": {"group", "revision"},
-    "track-testing": {"group", "revision", "itch_full", "itch_demo", "beta_full", "beta_demo", "tag", "scope"},
+    "track-testing": {"group", "revision", "lookup", "itch_full", "itch_demo", "beta_full", "beta_demo", "tag", "scope"},
     "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch", "edition"},
     "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version", "source_revision", "remember"},
     "rollout-retry": {"rollout", "destination"}, "rollout-approve": {"rollout", "revision", "confirmation"},
@@ -107,12 +108,7 @@ def _writing_feedback(action: str, values: dict[str, str]) -> dict:
     return {"error": message, "view": "writing", "settings_draft": {"action": action, **draft}}
 
 
-def save_feedback(action: str, values: dict[str, str], exc: Exception, validate_source: Callable[[dict[str, str]], None]) -> dict:
-    """Redisplay editable fields only. A failed create must never turn into an edit."""
-    from lib.publishing_rollouts import RolloutError
-
-    if action in {"draft", "writing-task"}:
-        return _writing_feedback(action, values)
+def _settings_draft(action, values):
     draft = {}
     for key in FIELDS[action].intersection(values) - {"create", "provider", "github_private", "settings_revision"}:
         value = values[key]
@@ -129,6 +125,17 @@ def save_feedback(action: str, values: dict[str, str], exc: Exception, validate_
                     draft[key] = itch_game(draft[key])
                 except ValueError:
                     draft.pop(key)
+    return draft
+
+
+def save_feedback(action: str, values: dict[str, str], exc: Exception, validate_source: Callable[[dict[str, str]], None]) -> dict:
+    """Redisplay editable fields only. A failed create must never turn into an edit."""
+    from lib.publishing_rollouts import RolloutError
+
+    if action in {"draft", "writing-task"}:
+        return _writing_feedback(action, values)
+    draft = _settings_draft(action, values)
+    if action == "track-testing":
         message = str(exc) if isinstance(exc, RolloutError) else "Review the project and testing destinations and try again."
         return {"view": "project", "group_id": values.get("group", ""), "error": message,
                 "settings_draft": {**draft, "action": action}}
@@ -147,11 +154,44 @@ def save_feedback(action: str, values: dict[str, str], exc: Exception, validate_
             "destination_id": "" if creating else values.get("id", "")}
 
 
+def _testing_lookup(manager, values, tools, scope):
+    from lib.publishing_project_import import list_itch_games
+    from lib.publishing_release_workflow import testing_defaults, testing_revision
+    from lib.publishing_rollouts import RolloutError
+    from lib.publishing_steam import testing_branches
+
+    with manager.store.transaction() as db:
+        group = manager.store.get(db, "publishing_groups", values["group"])
+        defaults = testing_defaults([track for track in manager.store.records(db, "publishing_tracks")
+                                     if track["group"] == group["id"]], scope)
+        projects = {item["id"]: item for item in manager.store.records(db, "projects")}
+        if group.get("archived") or not defaults or testing_revision(group, defaults, projects) != values["revision"]:
+            raise RolloutError("The project changed. Review the current tracks before adding Testing.")
+    field = values["lookup"]
+    if field == "itch" and "butler" in tools:
+        games = list_itch_games(manager)
+        choices = [(item["game"], item["title"]) for item in games]
+    elif (field in {"beta_full", "beta_demo"} and "steamcmd" in tools
+          and (key := defaults.get(field[5:], {}).get("steam"))):
+        choices = testing_branches(manager, projects[key]["target"])
+    else:
+        raise RolloutError("Choose a storefront from this project.")
+    if not choices:
+        raise RolloutError("No matching storefront entries found. Enter the address or branch manually.")
+    draft = {**_settings_draft("track-testing", values), "action": "track-testing"}
+    return {"testing_choices": {**draft, "choices": choices}, "group": group["id"]}
+
+
 def _rollout_action(state, action: str, values: dict[str, str], principal: str) -> dict:
     from lib import publishing_rollouts as rollouts
 
     manager = state.publishing
     tools = state.features().tools
+    if action == "group-releases":
+        from lib.publishing_discovery import configure
+
+        configure(manager, values["group"], values["revision"], values["mode"])
+        return {"fragment": "publishing-project-" + values["group"]}
     if action == "group-save":
         group = rollouts.save_group(manager, values["title"], values.get("group", ""))
         return {"fragment": "publishing-project-" + group["id"]}
@@ -170,6 +210,8 @@ def _rollout_action(state, action: str, values: dict[str, str], principal: str) 
 
         tag = validate_release_tag(values["tag"]) if values.get("tag") else ""
         scope = values.get("scope", "all") if tag else "all"
+        if "lookup" in values:
+            return _testing_lookup(manager, values, tools, scope)
         tracks = create_testing_tracks(manager, values["group"], values["revision"], values, tools, scope=scope)
         if tag:
             return {"picker": values["group"], "tag": tag, "scope": scope}
@@ -256,7 +298,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
             raise RolloutError("Confirm permanent removal of this destination.")
         manage_destination(manager, values["id"], values["revision"], action)
         return {"fragment": "project-" + values["id"] if action == "destination-restore" else "projects"}
-    if action in {"group-save", "group-remove", "group-archive", "group-restore", "track-save", "track-testing", "track-remove",
+    if action in {"group-save", "group-releases", "group-remove", "group-archive", "group-restore", "track-save", "track-testing", "track-remove",
                   "rollout-start", "rollout-retry", "rollout-approve", "rollout-steam", "rollout-itch-check",
                   "rollout-restore", "rollout-itch-allow-retry"}:
         return _rollout_action(state, action, values, principal)

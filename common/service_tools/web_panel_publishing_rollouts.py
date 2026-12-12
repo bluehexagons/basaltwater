@@ -6,11 +6,11 @@ from collections import Counter
 from urllib.parse import quote, urlencode
 
 from common.service_tools.web_panel_publishing_components import (
-    _PROVIDERS, _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input, _journey, _link,
+    _PROVIDERS, _catalog, _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input, _journey, _link,
     _panel, _publishing_form, _screen_intro, _select, _source_fact, _status, _web_build_check,
 )
 from common.service_tools.web_panel_publishing_dashboard import (
-    _action, next_action, project_history, stage_cards, summary,
+    _action, next_action, notifications, project_history, release_checks, stage_cards, summary,
 )
 from common.service_tools.web_panel_publishing_layout import render_screen
 from common.service_tools.web_panel_publishing_navigation import record_href
@@ -344,6 +344,9 @@ def testing_setup(group: dict, tracks: list[dict], projects: dict, form, *, draf
         fields += _hidden("tag", tag) + _hidden("scope", scope)
     if draft.get("revision") != revision:
         draft = {}
+    options = draft.get("choices", [])
+    choice = draft.get("lookup") if options else None
+    lookups = ""
     has_itch = False
     for edition, track in defaults.items():
         inputs = ""
@@ -351,17 +354,27 @@ def testing_setup(group: dict, tracks: list[dict], projects: dict, form, *, draf
         if channels:
             has_itch = True
             inputs += _input("itch_" + edition, "Restricted itch.io page", draft.get("itch_" + edition, ""),
+                             suggestions="testing-choices" if choice == "itch" else "",
                              hint="Enter a separate URL or owner/game. Copy channels from " + ", ".join(channels) + ".")
         if track["steam"]:
             steam = projects[track["steam"]]
             inputs += _input("beta_" + edition, "Steam beta branch", draft.get("beta_" + edition, ""),
+                             suggestions="testing-choices" if choice == "beta_" + edition else "",
                              hint="Use the exact beta name from Steamworks for App " + _destination(steam) + ".")
+            lookups += (f'<button class="publishing-button secondary" name="lookup" value="beta_{edition}" formnovalidate>'
+                        f'Find {EDITIONS[edition].lower()} branches</button>')
         fields += _fieldset(EDITIONS[edition], inputs)
     label = "Add Testing track" if len(defaults) == 1 else "Add Testing tracks"
     submit = "Create Testing track" if len(defaults) == 1 else "Create Testing tracks"
     intro = "<p>Use Default’s builds for a playtest. Creating a track leaves Default unchanged and uploads nothing.</p>"
     if has_itch:
         intro += "<p>Set the playtest page to <strong>Restricted</strong> on itch.io before uploading.</p>"
+        lookups += '<button class="publishing-button secondary" name="lookup" value="itch" formnovalidate>Find my itch.io projects</button>'
+    if options:
+        fields += _catalog("testing-choices", options)
+        intro += ('<p role="status">Choose a project in the itch.io field.</p>' if choice == "itch" else
+                  '<p role="status">Available betas · ' + _escape(", ".join(name for name, _ in options)) + '</p>')
+    fields = '<button type="submit" hidden></button>' + fields + '<div class="publishing-links">' + lookups + '</div>'
     return _disclose(label, intro + form("track-testing", fields, submit, style="primary"), opened=retry)
 
 
@@ -434,7 +447,12 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
                          "Review the repository’s publishing plan or match GitHub archives to your storefronts. Setup does not upload builds.")
             if git:
                 help_text = "Choose a completed build and check the storefronts before approving uploads."
-            content += _panel("Release a completed build" if git else "Release from GitHub", '<p>' + help_text + '</p>' + primary + testing)
+            choices = '<div class="publishing-links">' + primary + '</div>'
+            if not archived:
+                choices += notifications(group_id, own_tracks, info)
+                if repository:
+                    choices += _disclose("Release notifications", release_checks(identity, info, form))
+            content += _panel("Release a completed build" if git else "Release from GitHub", '<p>' + help_text + '</p>' + choices + testing)
         elif testing:
             content += testing
         if not own_tracks:
@@ -491,6 +509,8 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
     elif "gh" in tools:
         settings += f'<p><a href="{_escape(GITHUB_IMPORT)}?group={group_id}">Link a GitHub repository</a></p>'
     content = back + _panel("Project details", settings)
+    if repository and not archived:
+        content += _panel("Release notifications", release_checks(identity, summaries.get(group_id, {}), form))
     if own_tracks:
         items = ""
         for track in own_tracks:

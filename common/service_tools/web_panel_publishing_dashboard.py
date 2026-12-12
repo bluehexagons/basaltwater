@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from common.service_tools.web_panel_publishing_components import _disclose, _escape, _link, _panel, _status, _time
-from lib.publishing_release_workflow import STAGES, _stage
-from lib.publishing_rollouts import EDITIONS
+from common.service_tools.web_panel_publishing_activity import WORKFLOW_STATUS_PATH
+from common.service_tools.web_panel_publishing_components import _disclose, _escape, _hidden, _link, _panel, _status, _time
+from lib.publishing_release_workflow import STAGES, _stage, workspace_route_available
+from lib.publishing_rollouts import EDITIONS, git_build_source
 
 
 def _action(group, item, primary=False):
@@ -32,20 +33,89 @@ def _versions(info, tracks):
     return ", ".join(versions) or "No release recorded"
 
 
+def add_completed_versions(monitor, groups, summaries, group_id):
+    sources = {g["id"]: git_build_source(g) for g in groups if g.get("git_source") and not g.get("archived")
+               and (not group_id or g["id"] == group_id)}
+    if sources:
+        monitor.request(sources.values(), partial=True)
+        readings = monitor.readings()
+        for key, source in sources.items():
+            reading = readings.get(source, {})
+            data = reading.get("data", {})
+            if data.get("version") and not (reading.get("error") or data.get("completion_error")):
+                summaries.setdefault(key, {})["completed"] = data["version"]
+
+
+def available(group, info, *, linked=True):
+    from common.service_tools.web_panel_publishing_workflow import href
+
+    watch = info.get("watch", {})
+    seen = {item["tag"] for item in info.get("history", [])}
+    labels = [("Completed build", info.get("completed"))]
+    if not watch.get("failed"):
+        labels.extend([("Release available", watch.get("tag")), ("Prerelease", watch.get("prerelease"))])
+    items = ""
+    for label, version in labels:
+        if version and version not in seen:
+            text = _escape(label + " · " + version)
+            if linked:
+                items += '<a href="' + _escape(href(group, tag=version)) + '">' + text + '</a>'
+            else:
+                items += '<span>' + text + '</span>'
+    return items
+
+
+def release_checks(identity, info, form):
+    watch = info.get("watch", {})
+    enabled = watch.get("enabled")
+    status = "Hourly checks on" if enabled else "Hourly checks off"
+    mode, label = ("disable", "Turn off checks") if enabled else ("enable", "Turn on hourly checks")
+    body = ('<p>Show GitHub releases with build archives on Projects. These checks never prepare or upload files.</p>'
+            '<div class="publishing-links">' + _status(status) +
+            form("group-releases", identity + _hidden("mode", mode), label) +
+            form("group-releases", identity + _hidden("mode", "check"), "Check now") + '</div>')
+    return body
+
+
+def check_result(group, info):
+    watch = info.get("watch", {})
+    if not watch:
+        return ""
+    if watch.get("next_at") == 0:
+        return '<p>Checking GitHub… ' + _link("Refresh", "project", group=group) + '</p>'
+    if watch.get("failed"):
+        return '<p>GitHub check failed. Check repository access under <a href="/credentials">Git &amp; credentials</a>.</p>'
+    result = "GitHub checked" if watch.get("tag") or watch.get("prerelease") else "No releases with build archives found"
+    return '<p class="publishing-muted">' + result + ' · ' + _time(watch["checked"]) + '</p>'
+
+
+def notice_content(group, tracks, info):
+    pending = info.get("watch", {}).get("next_at") == 0
+    return (f'<div data-notice-result data-pending="{str(pending).lower()}">' +
+            '<div class="publishing-links">' + available(group, info, linked=workspace_route_available(tracks)) +
+            '</div>' + check_result(group, info) + '</div>')
+
+
+def notifications(group, tracks, info):
+    source = _escape(WORKFLOW_STATUS_PATH + "?group=" + group)
+    return (f'<div data-release-notice="{source}" role="status">' + notice_content(group, tracks, info) +
+            '<span data-notice-error></span></div>')
+
+
 def summary(group, tracks, info, secure):
-    if not info:
-        return "", ""
     statuses = []
     for stage, label in STAGES.items():
         ids = {track["id"] for track in tracks if _stage(track) == stage}
         if ids:
             statuses.append(_status(label + " · " + _versions(info, ids)))
     action = ""
+    if secure:
+        statuses.append(available(group, info, linked=workspace_route_available(tracks)))
     if pending := next_action(info):
         statuses.append(_status(pending["tag"] + " · " + pending["status"], "active"))
         if secure:
             action = _action(group, pending, True)
-    return '<div class="publishing-links">' + "".join(statuses) + '</div>', action
+    return ('<div class="publishing-links">' + "".join(statuses) + '</div>' if any(statuses) else ""), action
 
 
 def _storefront(provider, target, branch):

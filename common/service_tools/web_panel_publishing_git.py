@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 from common.service_tools.web_panel_publishing_components import (
-    _disclose, _escape, _hidden, _input, _link, _panel,
+    _catalog, _disclose, _escape, _hidden, _input, _link, _panel,
 )
 from common.service_tools.web_panel_publishing_import import _button, _notice, _safe_address
 from common.service_tools.web_panel_publishing_layout import STYLE, render_screen
 from common.service_tools.web_panel_publishing_workflow import href
-from common.service_tools.web_panel_publishing_quick_setup import _catalog
 from lib.publishing_project_import import list_itch_games
 from lib.publishing_steam import partner_apps, testing_branches
 from lib.diagnostic_redaction import redact_diagnostic_text

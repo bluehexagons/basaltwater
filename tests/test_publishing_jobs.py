@@ -14,6 +14,9 @@ from unittest.mock import patch
 from lib.publishing import Publishing, project_revision
 from lib.publishing_auth import PublishingAuth
 from lib.publishing_cli import add_publishing_subparser, run_publishing_command
+from lib.publishing_discovery import configure, discover
+from lib.publishing_rollouts import archive_group, import_github_group
+from lib.publishing_store import digest
 from lib.publishing_worker import work
 from tests import test_publishing as fixtures
 
@@ -34,6 +37,59 @@ class PublishingJobTests(unittest.TestCase):
         with self.publisher.store.transaction() as db:
             self.publisher.store.put(db, "runs", run)
         return run
+
+    def test_notifications_only_read_metadata_and_obey_the_hourly_interval(self):
+        group = import_github_group(self.publisher, "example/game", 42, True)
+        key = group["id"]
+        catalog = [("v3", True, {"archive": {}}), ("v2", False, {}), ("v1", False, {"archive": {}})]
+        with patch.object(self.publisher, "start_worker") as worker, patch(
+                "lib.publishing_discovery.release_catalog", return_value=catalog) as lookup:
+            self.publisher.tick()
+            worker.assert_not_called()
+            configure(self.publisher, key, digest(group), "enable")
+            worker.assert_called_once_with(queue="discovery")
+            lookup.assert_not_called()
+            work(self.publisher, queue="discovery")
+            watch = self.saved("publishing_watches", key)
+            self.assertEqual((watch["tag"], watch["prerelease"]), ("v1", "v3"))
+            self.assertEqual(watch["next_at"] - watch["checked"], 3600)
+            discover(self.publisher)
+            lookup.assert_called_once()
+            worker.reset_mock()
+            with patch("lib.publishing.now", return_value=watch["next_at"]):
+                self.publisher.tick()
+                worker.assert_called_once_with(queue="discovery")
+                worker.reset_mock()
+                archive_group(self.publisher, key, digest(group), archived=True)
+                self.publisher.tick()
+                worker.assert_not_called()
+        with self.publisher.store.transaction() as db:
+            for kind in ("runs", "preparations", "jobs", "rollouts", "publishing_workspaces"):
+                self.assertEqual(self.publisher.store.records(db, kind), [])
+
+    def test_one_time_check_stays_off_and_an_inflight_check_cannot_undo_disable(self):
+        group = import_github_group(self.publisher, "example/game", 42, True)
+        key = group["id"]
+        with patch.object(self.publisher, "start_worker"), patch("lib.publishing_discovery.release_catalog") as lookup:
+            configure(self.publisher, key, digest(group), "check")
+            lookup.side_effect = ValueError("private diagnostic")
+            discover(self.publisher)
+            watch = self.saved("publishing_watches", key)
+            self.assertTrue(watch["failed"])
+            self.assertIsNone(watch["next_at"])
+            self.assertNotIn("private diagnostic", str(watch))
+            discover(self.publisher)
+            lookup.assert_called_once()
+
+            def disable(*args):
+                configure(self.publisher, key, digest(group), "disable")
+                return []
+
+            lookup.side_effect = disable
+            configure(self.publisher, key, digest(group), "enable")
+            discover(self.publisher)
+            with self.publisher.store.transaction() as db:
+                self.assertEqual(self.publisher.store.records(db, "publishing_watches"), [])
 
     def test_duplicate_schedule_rejected_and_removal_keeps_history(self):
         job = self.publisher.schedule("game", 60)

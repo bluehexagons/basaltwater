@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing_components import (
-    _checkbox, _destination, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input, _itch_channel_help,
+    _catalog, _checkbox, _destination, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input, _itch_channel_help,
     _panel, _screen_intro, _select, _setup_steps,
 )
 from common.service_tools.web_panel_publishing_import import _button, _notice, _release_picker, _safe_address
@@ -336,7 +336,7 @@ def render_destination(state, page_style: str, group: dict, service: str, values
                      suggestions="saved-archives" if patterns else "",
                      hint="Use {tag} for a versioned filename. Leave blank to choose archives later or when adding several channels.")
     if patterns:
-        archive += quick_setup._catalog("saved-archives", [(item, "Saved in this project") for item in patterns])
+        archive += _catalog("saved-archives", [(item, "Saved in this project") for item in patterns])
         archive += '<small class="publishing-wide">Choose a saved archive pattern in the filename field to reuse a build.</small>'
     if release:
         tag, archives = release
