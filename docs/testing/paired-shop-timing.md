@@ -77,3 +77,48 @@ interruptions. The recorder showed two inputs total and no resend.
 All ten tasks exited cooperatively with code zero. Recorders verified 32 of
 32 captures with zero uncertain events. The shared helper retained enabled
 control and a saved grant.
+
+## Follow-up on native CLI startup
+
+**BW-QT-1212-CLI** isolated a smaller cost after the controller chose its
+move. Profiling one native mapping process counted 466 argparse subparsers.
+Both mapping and input paid for unrelated setup imports and command trees.
+The managed script now loads just the desktop tree for direct
+`desktop --native map-point`, `input` and `screenshot` calls. These still use
+the existing parser, batch tracking, receipt checks and desktop handler.
+Root options, completion and imported entry points retain their usual route.
+
+A used the `c4368e36` script and B used the focused startup path. The six
+trials ran in the order below with the same helper, controller, runner,
+geometry and 500 ms settling as above. The controller had 130–135 thousand
+input tokens without compaction. Durations are milliseconds.
+
+| ID | D→F | F→A | A→R | R→M | M→N | F→N |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A1 | 811 | 255 | 31 | 2684 | 426 | 3396 |
+| B1 | 768 | 251 | 13 | 3168 | 209 | 3641 |
+| B2 | 807 | 245 | 14 | 2495 | 201 | 2956 |
+| A2 | 751 | 244 | 31 | 3461 | 430 | 4165 |
+| A3 | 796 | 257 | 30 | 2502 | 463 | 3253 |
+| B3 | 843 | 262 | 14 | 5252 | 198 | 5727 |
+| A median | 796 | 255 | 31 | 2684 | 430 | 3396 |
+| B median | 807 | 251 | 14 | 3168 | 201 | 3641 |
+
+The median map-to-dispatch saving was 228 ms (53%, calculated before
+rounding). It exceeded the preselected 100 ms minimum and both within-group
+ranges (37 and 11 ms). Frame-to-dispatch was inconclusive. The median rose
+246 ms, with large variation before mapping. On B3 the host logged 4962 ms
+between its authentication marker and the next tool call. The one-second
+end-to-end target remains open.
+
+After restoring the full parser's omitted workspace default, a separate
+qualification pair Q1 on `a4f5bdfe` took 198 ms from map to dispatch.
+All seven pairs passed linkage and hash checks. Each task recorded one
+purchase, press and release, exited cooperatively with code zero and verified
+three captures.
+
+An offline replay of the six purchase captures also tested FFmpeg settings.
+Single-threaded decoding and filtering left median preview time at 113 ms.
+Adding compression level 1 reduced it to 91 ms but grew the PNGs by 53%.
+All decoded pixels matched. Neither variant met the 25 ms saving and 10%
+maximum growth criteria, so the renderer stayed unchanged.
