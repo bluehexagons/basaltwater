@@ -182,7 +182,7 @@ with TemporaryDirectory() as directory:
                 print(render_publishing(state, _PAGE_STYLE, **publishing_save_feedback("project", fields, exc)))
             else:
                 print(render_publishing(state, _PAGE_STYLE, view="destination", destination_id=fields["id"]))
-        elif mode in {"steam-switches", "release-project", "release-promote", "release-activity"}:
+        elif mode in {"steam-switches", "release-project", "release-promote", "release-activity", "release-replaced"}:
             from common.service_tools import web_panel_publishing_workflow as workflow
             from tests.test_publishing_release_workflow import ReleaseWorkflowTests
             fixture = ReleaseWorkflowTests()
@@ -200,7 +200,20 @@ with TemporaryDirectory() as directory:
                 with patch.object(workflow, "api_key_saved", return_value=True):
                     if mode != "steam-switches":
                         fixture.finish(workspace)
-                    if mode in {"release-project", "release-activity"}:
+                    if mode == "release-replaced":
+                        with patch("lib.publishing_release_workflow.release_catalog", return_value=[fixture.release]):
+                            workflow.prepare_live(fixture.manager, fixture.group["id"], workspace["id"], "operator", fixture.tools)
+                        fixture.prepare(workspace)
+                        fixture.approve(workspace)
+                        fixture.finish(workspace)
+                        run = next(item["run"] for item in fixture.read(workspace)["current"][0]["members"]
+                                   if item["member"]["provider"] == "butler")
+                        with fixture.manager.store.transaction() as db:
+                            run["itch_observation"] = {"result": "not-reported", "head_build_id": "789"}
+                            fixture.manager.store.put(db, "runs", run)
+                        with patch.object(workflow, "release_catalog", return_value=[fixture.release]):
+                            print(workflow.render_picker(state, _PAGE_STYLE, fixture.group["id"]))
+                    elif mode in {"release-project", "release-activity"}:
                         print(render_publishing(state, _PAGE_STYLE, group_id=fixture.group["id"],
                                                 view="project" if mode == "release-project" else "activity"))
                     else:
@@ -2426,4 +2439,22 @@ test('release notification refresh links to the discovered version without losin
   await expect(input).toBeFocused();
   await expect(input).toHaveValue('owner/playtest');
   expect(requests).toBe(1);
+});
+
+test('republishing a replaced release requires an explicit new review', async ({page}) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/release?group=fixture';
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('release-replaced')}));
+  await page.goto(url);
+  await page.getByText('Republish this version', {exact: true}).click();
+  const prepare = page.getByRole('button', {name: 'Prepare again'});
+  const confirmation = page.getByRole('checkbox', {name: 'Start a fresh review of v1.2.3'});
+  await expect(confirmation).not.toBeChecked();
+  await prepare.click();
+  await expect(confirmation).toBeFocused();
+  await confirmation.check();
+  const form = page.locator('form').filter({has: prepare});
+  await expect(form.locator('[name=step]')).toHaveValue('repeat');
+  await expect(form.locator('[name=tag]')).toHaveValue('v1.2.3');
+  await expect(page.getByRole('button', {name: 'Publish to Default'})).toHaveCount(0);
 });

@@ -26,9 +26,11 @@ def _observation(db, member, switch):
             return "Switch Steam branch", 0
         return ("Verified" if switch.get("verified_with") else "Recorded"), switch["confirmed_at"]
     status = rollout_channel_status(run)
+    if status == "different-build":
+        return "Replaced on itch.io", 0
     if status not in {"current", "unverified"}:
         return ("Processing" if status in {"processing", "checking"} else "Needs attention"), 0
-    return ("Verified" if status == "current" else "Recorded"), run.get("finished") or run["created"]
+    return ("Verified" if status == "current" else "Recorded"), run.get("confirmed_at") or run.get("finished") or run["created"]
 
 
 def _summary(db, rollout, tracks):
@@ -40,7 +42,7 @@ def _summary(db, rollout, tracks):
         observations.append(dict(target=member["target"], provider=member["provider"], status=status, when=when))
     states = {item["status"] for item in observations}
     status = next((key for key in ("Needs attention", "Preparing", "Uploading", "Processing", "Review files",
-                                   "Switch Steam branch", "Recorded", "Verified") if key in states), "Needs attention")
+                                   "Switch Steam branch", "Replaced on itch.io", "Recorded", "Verified") if key in states), "Needs attention")
     return dict(id=rollout["id"], track=track, stage=_stage(track), tag=rollout["version"], created=rollout["created"],
                 changed=tracks.get(track["id"]) != track, status=status, targets=observations,
                 complete=status in {"Recorded", "Verified"}, workspace=rollout.get("workspace"))
@@ -83,11 +85,13 @@ def dashboard(manager, group_id: str = "") -> dict:
             stage = "live" if workspace["rollouts"].get("live") else "testing"
             current = [summarize(rid) for rid in workspace["rollouts"][stage]]
             complete = all(entry["complete"] for entry in current)
+            replaced = stage == "live" and not complete and all(
+                entry["complete"] or entry["status"] == "Replaced on itch.io" for entry in current)
             changed = any(digest(tracks.get(entry["track"])) != entry["revision"]
                           for entries in workspace["plan"].values() for entry in entries)
             promote = complete and not changed and stage == "testing" and bool(workspace["plan"]["live"])
             review = dict(workspace, workspace=workspace["id"], stage=stage, tracks=current,
-                          promote=promote, changed=changed, complete=complete,
+                          promote=promote, changed=changed, complete=complete, replaced=replaced,
                           status="Ready to playtest" if promote else "Complete" if complete else
                           next(entry["status"] for entry in current if not entry["complete"]))
             project["reviews"][workspace["id"]] = review

@@ -149,6 +149,41 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertTrue(self.read(review)["complete"])
         self.assertEqual(len(self.records("releases")), 8)
 
+    def test_replaced_itch_channel_can_be_prepared_again_but_cannot_be_promoted(self):
+        preview = self.preview()
+        group = self.group["id"]
+        original = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(original)
+        self.approve(original)
+        self.finish(original)
+
+        def replace_head(result):
+            run = next(item["run"] for item in self.read(original)["current"][0]["members"]
+                       if item["member"]["provider"] == "butler")
+            with self.manager.store.transaction() as db:
+                run["itch_observation"] = {"result": result, "head_build_id": "789"}
+                self.manager.store.put(db, "runs", run)
+
+        replace_head("not-reported")
+        with self.assertRaises(RolloutError):
+            prepare_live(self.manager, group, original["id"], "operator", self.tools)
+        replace_head("current")
+        with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
+            prepare_live(self.manager, group, original["id"], "operator", self.tools)
+        self.prepare(original)
+        self.approve(original)
+        self.finish(original)
+        replace_head("failed")
+        with self.assertRaises(RolloutError):
+            start_release(self.manager, preview, preview["id"], self.tools, repeat=original["id"])
+        replace_head("not-reported")
+        summary = dashboard(self.manager, group)[group]["history"][0]
+        self.assertTrue(summary["replaced"])
+        self.assertFalse(summary["complete"])
+        review = start_release(self.manager, preview, preview["id"], self.tools, repeat=original["id"])
+        self.assertEqual(self.read(review)["stage"], "testing")
+        self.assertEqual(len(self.records("runs")), 6)
+
     def test_repeat_blocks_a_new_unresolved_upload_even_if_the_original_succeeded(self):
         preview = self.preview()
         workspace = start_release(self.manager, preview, preview["id"], self.tools)

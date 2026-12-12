@@ -856,14 +856,19 @@ def allow_rollout_itch_retry(manager: Publishing, rollout_id: str, run_id: str, 
             raise RolloutError(str(exc)) from None
 
 
-def _uploads_ready(details: dict) -> bool:
+def _uploads_ready(details: dict, *, for_republication: bool = False) -> bool:
     if details["changed"] or not details["rollout"].get("approved_by"):
         return False
+    accepted = {"current", "unverified"}
+    if for_republication:
+        # A later release may already have replaced the old Butler upload.
+        # This exception only permits preparing a new review, never promotion.
+        accepted.add("different-build")
     for item in details["members"]:
         run = item["run"]
         if not run or run["id"] != item["member"].get("run") or run["state"] not in SUCCESS:
             return False
-        if item["member"]["provider"] == "butler" and rollout_channel_status(run) not in {"current", "unverified"}:
+        if item["member"]["provider"] == "butler" and rollout_channel_status(run) not in accepted:
             return False
         if item["member"]["provider"] == "steamcmd":
             try:
@@ -877,8 +882,9 @@ def steam_ready(details: dict) -> bool:
     return bool(details["rollout"]["track"]["steam"] and not details["commit_mismatch"] and _uploads_ready(details))
 
 
-def rollout_complete(details: dict) -> bool:
-    return (not details["active"] and not details["commit_mismatch"] and _uploads_ready(details)
+def rollout_complete(details: dict, *, for_republication: bool = False) -> bool:
+    return (not details["active"] and not details["commit_mismatch"]
+            and _uploads_ready(details, for_republication=for_republication)
             and (not details["rollout"]["track"]["steam"] or bool(details["release"])))
 
 

@@ -234,7 +234,8 @@ def start_release(manager: Publishing, preview: dict, expected: str, tools: froz
         if repeat:
             prior = workspace_details(manager, preview["group"]["id"], repeat, db=db)
             previous = prior["workspace"]
-            if (not prior["complete"] or prior["stage"] != "live" or
+            if (prior["stage"] != "live" or prior["blocked"] or not prior["current"] or
+                    not all(rollout_complete(item, for_republication=True) for item in prior["current"]) or
                     previous.get("original", previous["id"]) != expected or previous["plan"] != preview["plan"]):
                 raise RolloutError("Choose a completed Default release with the same files and storefront settings.")
         group = _require(db, "publishing_groups", preview["group"]["id"], "project")

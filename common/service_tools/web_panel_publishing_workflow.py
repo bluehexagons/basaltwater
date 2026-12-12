@@ -258,7 +258,7 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
             existing = next((item for item in previous if item.get("original", item["id"]) == proposal["id"]), None)
             if existing:
                 content += '<p class="publishing-flow-actions"><a class="publishing-button primary" href="' + _escape(href(group_id, existing["id"])) + '">Open release review</a></p>'
-                if existing["complete"] and existing["stage"] == "live":
+                if existing["stage"] == "live" and (existing["complete"] or existing.get("replaced")):
                     repeat = fields + _hidden("id", existing["id"]) + _checkbox(
                         "confirmation", "Start a fresh review of " + proposal["tag"], required=True)
                     content += _disclose("Republish this version",

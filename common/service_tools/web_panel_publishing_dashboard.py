@@ -13,7 +13,7 @@ def _action(group, item, primary=False):
     from common.service_tools.web_panel_publishing_workflow import href
 
     url = href(group, item["workspace"]) if item["workspace"] else rollout_href(item["id"])
-    label = "Open review" if item["complete"] or item["changed"] else "Resume release"
+    label = "Open review" if item["complete"] or item["changed"] or item.get("replaced") else "Resume release"
     if item["promote"] and primary:
         label = "Review promotion"
         url += "#promote"
@@ -23,7 +23,8 @@ def _action(group, item, primary=False):
 
 def next_action(info):
     history = info.get("history", [])
-    if history and not history[0]["changed"] and (history[0]["promote"] or not history[0]["complete"]):
+    if history and not history[0]["changed"] and not history[0].get("replaced") and (
+            history[0]["promote"] or not history[0]["complete"]):
         return history[0]
     return None
 
@@ -160,7 +161,7 @@ def history_row(group, item, *, title="", secure=True):
     name = _link(title, "project", group=group) + " · " if title else ""
     stage = STAGES.get(item["stage"], "Track")
     actions = _action(group, item, primary=bool(title and item["promote"])) if secure or not item["workspace"] else ""
-    if secure and item["workspace"] and item["complete"] and not title:
+    if secure and item["workspace"] and (item["complete"] or item.get("replaced")) and not title:
         url = href(group, tag=item["tag"], scope=item["scope"])
         actions += '<a href="' + _escape(url) + '">Review this version</a>'
     return ('<article class="publishing-list-row"><div><h3>' + name + _escape(item["tag"]) + '</h3><p>' +
