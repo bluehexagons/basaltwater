@@ -159,6 +159,22 @@ class PanelDevelopmentTests(unittest.TestCase):
         self.assertEqual(self.request("/__dev__/control", fields)[0], 303)
         self.assertEqual(read_json_file(str(self.directory / "request.json")), {"scenario": "minimal"})
 
+    def test_preconnected_browser_cannot_load_previous_scenario_after_switch(self) -> None:
+        self.serve()
+        pending = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+        self.addCleanup(pending.close)
+        pending.connect()
+        # The server accepts connections in order. The pending socket is on
+        # the old worker by the time it responds to the switch on a new one.
+        fields = {"csrf": self.state.csrf_token, "scenario": "proxmox", "action": "scenario"}
+        self.assertEqual(self.request("/__dev__/control", fields)[0], 303)
+        pending.request("GET", "/", headers={
+            "Authorization": "Basic " + base64.b64encode(b"developer:disposable-test-password").decode()})
+        with pending.getresponse() as response:
+            self.assertEqual(response.status, 303)
+            self.assertEqual(response.getheader("Location"), "/")
+            self.assertTrue(response.will_close)
+
     def test_forged_forwarded_https_cannot_enable_credential_writes(self) -> None:
         self.serve()
         status, _, _ = self.request("/actions/credentials/github", {"csrf": self.state.csrf_token, "token": "sample-token"},

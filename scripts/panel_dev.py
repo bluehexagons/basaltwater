@@ -46,15 +46,19 @@ RELOAD_SCRIPT = """'use strict';
 const toolbar = document.getElementById('panel-development');
 let dirty = false;
 let readingStatus = false;
+let switching = false;
+// The form redirect owns navigation through a reset, even if the next
+// worker answers a pending reload poll before the new document arrives.
+toolbar.addEventListener('submit', () => { switching = true; });
 document.addEventListener('input', event => { if (!toolbar.contains(event.target)) dirty = true; });
 const refreshTimer = setInterval(async () => {
-  if (readingStatus) return;
+  if (readingStatus || switching) return;
   readingStatus = true;
   try {
     const response = await fetch('/__dev__/status', {cache: 'no-store'});
     if (!response.ok) return;
     const status = await response.json();
-    if (status.generation !== toolbar.dataset.generation) {
+    if (!switching && status.generation !== toolbar.dataset.generation) {
       if (!dirty && !document.querySelector('#screen canvas')) {
         clearInterval(refreshTimer);
         location.replace(location.href);
@@ -151,6 +155,7 @@ def development_approvals(directory: Path, settings: dict, exchange, stack: Exit
 def development_handler(state: panel.WebPanelState, settings: dict, generation: str, directory: Path, approval_backend=None):
     """Build a development-only handler without altering the production class."""
     authorization = "Basic " + base64.b64encode(f"{settings['username']}:{settings['password']}".encode()).decode()
+    switching = threading.Event()
 
     class Handler(panel.WebPanelHandler):
         def log_message(self, *args) -> None:
@@ -230,6 +235,11 @@ def development_handler(state: panel.WebPanelState, settings: dict, generation: 
         def do_GET(self) -> None:
             if not self.authenticated():
                 return
+            if self.path == "/" and switching.is_set():
+                # Browsers can preconnect before shutdown and use that socket
+                # for the redirect. Send them back to the shared listener.
+                self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/", "Connection": "close"})
+                return
             if approval_backend and (self.path.startswith("/approvals") or self.path.startswith("/requests/")):
                 self.proxy_approval()
                 return
@@ -265,6 +275,7 @@ def development_handler(state: panel.WebPanelState, settings: dict, generation: 
             # Stop accepting on this worker before redirecting. The supervisor
             # keeps the listener open so the new scenario serves the next GET,
             # including its feature-specific status endpoints and CSRF token.
+            switching.set()
             self.server.shutdown()
             self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/"})
 
