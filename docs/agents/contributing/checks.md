@@ -95,8 +95,10 @@ Stage the corresponding `common/service_tools/panel_assets/*.js` with each
 source change. Remove obsolete outputs when renaming files. Run
 `make panel-check` after staging new paths. It compares a clean compilation
 against the output directory and Git file list without rewriting the checkout.
-The check also parses each script and the combined Python response as classic
-JavaScript. Branch and release CI run it separately from the Python suites.
+The check parses each script and the combined Python response as classic
+JavaScript. It verifies that a renderer loads every entry point and that the
+wheel check requires the same files. Branch and release CI run it separately
+from the Python suites.
 
 See the [entry point map](../../plans/web-panel-typescript.md#browser-entry-points)
 for which script owns each feature. When adding a script, include it in the

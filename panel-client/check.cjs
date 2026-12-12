@@ -41,9 +41,29 @@ try {
     if (/<\/script/i.test(source)) throw Error(`Unsafe inline script terminator in ${name}`);
   }
   if (!process.exitCode) {
-    const response = execFileSync('python3', ['-B', '-c',
-      'from common.service_tools.web_panel_refresh import SCRIPT; print(SCRIPT, end="")'],
-      {cwd: root, encoding: 'utf8'});
+    // Observe the real renderer imports in a fresh interpreter so adding an
+    // entry point doesn't require maintaining a separate manifest here.
+    const {response, loaded, required} = JSON.parse(execFileSync('python3', ['-B', '-c', `
+import json
+from unittest.mock import patch
+from common.service_tools import web_panel_assets
+from scripts.check_wheel_artifact import REQUIRED_WHEEL_PATHS
+
+with patch.object(web_panel_assets, "script", wraps=web_panel_assets.script) as loader:
+    from common.service_tools import web_panel_refresh, web_panel_ca_ui, web_panel_proxmox_views
+
+print(json.dumps({
+    "response": web_panel_refresh.SCRIPT,
+    "loaded": [name for call in loader.call_args_list for name in call.args],
+    "required": REQUIRED_WHEEL_PATHS,
+}))
+`], {cwd: root, encoding: 'utf8'}));
+    const packaged = required.filter(file => file.startsWith(assets + '/')).map(file => file.slice(assets.length + 1));
+    for (const name of new Set([...built, ...packaged])) {
+      if (!built.has(name)) throw Error(`Wheel check requires an obsolete panel script: ${name}`);
+      if (!loaded.includes(name)) throw Error(`No panel renderer loads ${name}`);
+      if (!packaged.includes(name)) throw Error(`Wheel check does not require ${name}`);
+    }
     new Script(response, {filename: '/assets/panel-refresh.js'});
     console.log(`Verified ${built.size} panel scripts and the combined response.`);
   }
