@@ -453,6 +453,27 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('value="studio/game-test"', body)
         self.assertEqual(self.publisher.status(include_tools=False)["projects"], before)
 
+    def test_beta_lookup_excludes_default_and_preserves_git_and_github_forms(self):
+        from common.service_tools import web_panel_publishing_git as git
+        from lib.publishing_steam import testing_branches
+
+        group = import_github_group(self.publisher, "Studio/Game", 123, True)
+        branches = {"public": {"default": True}, "release": {"default": True},
+                    "friends": {"default": False, "password_required": True}}
+        with patch("lib.publishing_steam._app_branches", return_value=branches) as lookup:
+            self.assertEqual(testing_branches(self.publisher, "100"), [("friends", "friends · password required")])
+            with self.assertRaises(ValueError):
+                testing_branches(self.publisher, "invalid")
+            lookup.assert_called_once()
+            with patch.object(github_projects.quick_setup, "release_catalog", return_value=[release_fixture()]):
+                html, _ = github_projects.action(self.state, "", {"group": group["id"], "step": "quick-branches-full",
+                    "steam_full": "100", "itch_live": "studio/game", "role_windows": "game-windows.zip"})
+            self.assertIn('list="quick-branches-full"', html)
+            self.assertIn('value="studio/game"', html)
+            html, _ = git.action(self.state, "", {"step": "branches", "app": "100", "title": "Demo"})
+            self.assertIn('list="git-betas"', html)
+            self.assertIn('value="Demo"', html)
+
     def test_preflight_links_to_sign_in_storage_and_missing_archive_fixes(self):
         from common.service_tools.web_panel_publishing_readiness import readiness
         from lib.publishing_github import ReleaseArchives

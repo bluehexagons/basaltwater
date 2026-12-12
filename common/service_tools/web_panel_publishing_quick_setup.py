@@ -6,7 +6,7 @@ import json
 import re
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
-from common.service_tools.web_panel_publishing_components import _disclose, _escape, _hidden, _input, _panel, _select, _setup_steps
+from common.service_tools.web_panel_publishing_components import _checkbox, _disclose, _escape, _hidden, _input, _panel, _select, _setup_steps
 from common.service_tools.web_panel_publishing_import import _button, _notice, _safe_address
 from common.service_tools.web_panel_publishing_layout import destination_row, rows
 from common.service_tools.web_panel_publishing_navigation import record_href
@@ -17,13 +17,13 @@ from lib.publishing_platforms import archive_role
 from lib.publishing_project_import import list_itch_games
 from lib.publishing_release_workflow import release_catalog
 from lib.publishing_rollouts import EDITIONS, RolloutError
-from lib.publishing_steam import partner_apps
+from lib.publishing_steam import partner_apps, testing_branches
 from lib.publishing_store import digest
 
 PLATFORMS = {"web": "Browser play", "windows": "Windows", "linux": "Linux", "mac": "macOS", "android": "Android"}
 ROLES = {prefix + key: label for prefix in ("", "demo-") for key, label in PLATFORMS.items()}
-FIELDS = {"username", "itch_live", "itch_test", "itch_demo", "itch_demo_test", "steam_full", "steam_demo",
-          "beta_full", "beta_demo"} | {"role_" + role for role in ROLES} | {"depot_" + role for role in ROLES if not role.endswith("web")}
+FIELDS = {"checklist", "username", "itch_live", "itch_test", "itch_demo", "itch_demo_test", "steam_full", "steam_demo",
+          "beta_full", "beta_demo"} | {"include_" + role for role in ROLES} | {"role_" + role for role in ROLES} | {"depot_" + role for role in ROLES if not role.endswith("web")}
 
 
 def _latest(state, group: dict, tag: str = "") -> tuple:
@@ -89,7 +89,8 @@ def _catalog(name: str, items: list[tuple[str, str]]) -> str:
     ) + "</datalist>" if items else ""
 
 
-def _storefront_fields(values: dict, tools: frozenset[str], *, games=(), apps=()) -> str:
+def _storefront_fields(values: dict, tools: frozenset[str], *, games=(), apps=(), branches=None) -> str:
+    branches = branches or {}
     html = ""
     if "butler" in tools:
         def game(key, label, hint=""):
@@ -110,7 +111,14 @@ def _storefront_fields(values: dict, tools: frozenset[str], *, games=(), apps=()
         for edition, label in EDITIONS.items():
             app = _input("steam_" + edition, label + " AppID", values.get("steam_" + edition, ""), required=False,
                              suggestions="quick-steam-apps" if apps else "")
-            app += _input("beta_" + edition, label + " beta branch", values.get("beta_" + edition, ""), required=False)
+            options = branches.get(edition, [])
+            app += _input("beta_" + edition, label + " beta branch", values.get("beta_" + edition, ""), required=False,
+                          suggestions="quick-branches-" + edition if options else "")
+            app += _catalog("quick-branches-" + edition, options)
+            app += '<div class="publishing-flow-actions">' + _button("Find " + label.lower() + " branches", "quick-branches-" + edition)
+            if options:
+                app += '<span role="status">Available betas · ' + _escape(", ".join(name for name, _ in options)) + '</span>'
+            app += '</div>'
             fields += app if edition == "full" else _disclose(
                 "Add a Steam demo", '<div class="publishing-form publishing-setup-fields">' + app + '</div>',
                 opened=bool(values.get("steam_demo") or values.get("beta_demo")))
@@ -131,7 +139,7 @@ def _draft(values: dict) -> str:
                    for key, value in values.items() if key in FIELDS)
 
 
-def render_manual(state, group: dict, values: dict, form, *, error: str = "", games=(), apps=()) -> str:
+def render_manual(state, group: dict, values: dict, form, *, error: str = "", games=(), apps=(), branches=None) -> str:
     message = _notice(error, error=True) if error else ""
     try:
         tag, _, assets = _latest(state, group, values.get("tag", ""))
@@ -164,25 +172,32 @@ def render_manual(state, group: dict, values: dict, form, *, error: str = "", ga
                 continue
             suggested = [name for name in displayed if archive_role(name) == role]
             selected = values.get("role_" + role, suggested[0] if len(suggested) == 1 else "")
-            row = '<div class="publishing-form publishing-setup-fields release-setup-row">' + _select("role_" + role, platform, options,
-                                                            optional=True, empty_label="Skip this build", selected=selected)
+            checked = values.get("include_" + role) == "yes" if values.get("checklist") else bool(selected)
+            row = '<div class="publishing-form publishing-setup-fields release-setup-row">'
+            row += _checkbox("include_" + role, platform, checked=checked)
+            row += _select("role_" + role, platform + " archive", options, optional=True,
+                           empty_label="Choose an archive", selected=selected)
             if "steamcmd" in tools and not role.endswith("web"):
                 row += _input("depot_" + role, platform + " Steam depot", values.get("depot_" + role, ""), required=False)
             if len(suggested) > 1:
                 row += '<small class="publishing-wide">More than one match. Choose the archive to publish.</small>'
             row += '</div>'
-            if suggested or selected or values.get("depot_" + role):
+            if checked or suggested or selected or values.get("depot_" + role):
                 visible += row
             else:
                 optional += row
-        visible += _disclose("Add another build" if visible else "Choose builds", optional, opened=not visible and edition == "full")
+        if not visible and edition == "demo":
+            fields += _disclose("Add demo builds", optional)
+            continue
+        if optional:
+            visible += _disclose("Add another build" if visible else "Choose builds", optional, opened=not visible)
         fields += '<fieldset class="publishing-setup-edition"><legend>' + label + '</legend>' + visible + '</fieldset>'
     releases_url = 'https://github.com/' + _escape(group["github_repository"]) + '/releases'
-    content = (_setup_steps(2) + _storefront_fields(values, tools, games=games, apps=apps) + _panel("Build archives",
+    content = (_setup_steps(2) + _storefront_fields(values, tools, games=games, apps=apps, branches=branches) + _panel("Build archives",
                '<p class="publishing-muted">Check the matches from <a target="_blank" rel="noopener noreferrer" href="' +
-               releases_url + '">' + _escape(tag) + ' on GitHub (new tab)</a>. Choose Skip this build to leave a file out.</p>' + fields))
+               releases_url + '">' + _escape(tag) + ' on GitHub (new tab)</a>. Check each platform to include, then confirm its archive.</p>' + fields))
     submit = '<button type="submit" name="step" value="quick-review" hidden></button>'
-    form_body = submit + _hidden("tag", tag) + content + '<div>' + _button("Review publishing setup", "quick-review", primary=True) + '</div>'
+    form_body = submit + _hidden("checklist", "yes") + _hidden("tag", tag) + content + '<div>' + _button("Review publishing setup", "quick-review", primary=True) + '</div>'
     return message + form(state, form_body, group=group["id"], layout="publishing-flow")
 
 
@@ -210,6 +225,17 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
 
     if step == "quick-edit":
         return page(render_manual(state, group, values, form))
+    if step in {"quick-branches-full", "quick-branches-demo"}:
+        if "steamcmd" not in tools:
+            raise ValueError("Publishing tool unavailable")
+        edition = step.removeprefix("quick-branches-")
+        try:
+            choices = testing_branches(state.publishing, values.get("steam_" + edition, ""))
+        except (OSError, ValueError, RuntimeError):
+            return page(render_manual(state, group, values, form, error="Check the AppID and Steamworks API key, or enter a beta branch manually."))
+        if not choices:
+            return page(render_manual(state, group, values, form, error="No beta branches found. Create one in Steamworks to use Testing."))
+        return page(render_manual(state, group, values, form, branches={edition: choices}))
     if step in {"quick-itch-catalog", "quick-steam-catalog"}:
         service = "butler" if step == "quick-itch-catalog" else "steamcmd"
         if service not in tools:
@@ -229,8 +255,16 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
         return page(render_manual(state, group, values, form, error="The storefront returned no projects. Enter an address or AppID."))
     try:
         tag, _, archives = _latest(state, group, values.get("tag", ""))
-        tracks = _tracks(values, tag, archives)
-        selected = {key: archives[filename] for key, filename in values.items() if key.startswith("role_") and filename}
+        selected_values = values.copy()
+        if values.get("checklist") == "yes":
+            for role, label in ROLES.items():
+                if values.get("include_" + role) != "yes":
+                    selected_values.pop("role_" + role, None)
+                    selected_values.pop("depot_" + role, None)
+                elif not values.get("role_" + role):
+                    raise RolloutError(f"Choose the {label} archive or uncheck that platform.")
+        tracks = _tracks(selected_values, tag, archives)
+        selected = {key: archives[filename] for key, filename in selected_values.items() if key.startswith("role_") and filename}
         archive_review = digest([tag, selected])
         supplied = values.get("plan_review", "")
         if step == "quick-save":

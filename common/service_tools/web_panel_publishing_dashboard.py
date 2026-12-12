@@ -54,7 +54,7 @@ def _storefront(provider, target, branch):
                 f' · {_escape(branch)}')
     game, _, channel = target.partition(":")
     owner, _, slug = game.partition("/")
-    return f'<a href="https://{_escape(owner)}.itch.io/{_escape(slug)}">itch.io · {_escape(game)}:{_escape(channel)}</a>'
+    return f'<a href="https://{_escape(owner)}.itch.io/{_escape(slug)}">Open {_escape(game)} on itch.io</a> · {_escape(channel)}'
 
 
 def stage_cards(tracks, projects, info):

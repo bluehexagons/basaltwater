@@ -153,6 +153,13 @@ def _app_branches(publishing: Publishing, app_id: str) -> dict[str, dict]:
     return branches(request(publishing, "GetAppBetas", {"appid": app_id}))
 
 
+def testing_branches(publishing: Publishing, app_id: str) -> list[tuple[str, str]]:
+    """Offer only non-default branches, including password protection in the label."""
+    choices = _app_branches(publishing, target(app_id.strip(), "steamcmd"))
+    return [(name, name + (" · password required" if details["password_required"] else ""))
+            for name, details in sorted(choices.items()) if not details["default"]]
+
+
 def verify_live_build(publishing: Publishing, app_id: str, branch: str, build_id: str) -> bool:
     """Observe the exact branch without changing its live build."""
     target(build_id, "steamcmd")

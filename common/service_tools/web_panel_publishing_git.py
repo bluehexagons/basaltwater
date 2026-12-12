@@ -8,6 +8,9 @@ from common.service_tools.web_panel_publishing_components import (
 from common.service_tools.web_panel_publishing_import import _button, _notice, _safe_address
 from common.service_tools.web_panel_publishing_layout import STYLE, render_screen
 from common.service_tools.web_panel_publishing_workflow import href
+from common.service_tools.web_panel_publishing_quick_setup import _catalog
+from lib.publishing_project_import import list_itch_games
+from lib.publishing_steam import partner_apps, testing_branches
 from lib.diagnostic_redaction import redact_diagnostic_text
 from lib.publishing_git_project import review_git_project
 from lib.publishing_rollouts import RolloutError, git_build_source
@@ -16,7 +19,8 @@ ACTION = "/actions/publishing/git-project"
 FIELDS = {"step", "location", "title", "archive_root", "itch_live", "itch_test", "channel", "app", "depot", "beta", "username", "revision"}
 
 
-def render(state, style: str, values: dict | None = None, *, plan: dict | None = None, error: str = "") -> str:
+def render(state, style: str, values: dict | None = None, *, plan: dict | None = None, error: str = "",
+           games=(), apps=(), branches=()) -> str:
     tools = state.features().tools
     values = values or {}
     fields = _hidden("csrf", state.csrf_token)
@@ -39,8 +43,12 @@ def render(state, style: str, values: dict | None = None, *, plan: dict | None =
     else:
         title = "Import from Git"
 
+        fields += '<button type="submit" name="step" value="review" hidden></button>'
+
         def field(key, label, hint="", default=""):
-            return _input(key, label, values.get(key, default), hint=hint, required=key == "location")
+            choices = "git-games" if games and key.startswith("itch_") else "git-apps" if apps and key == "app" else (
+                "git-betas" if branches and key == "beta" else "")
+            return _input(key, label, values.get(key, default), hint=hint, required=key == "location", suggestions=choices)
 
         fields += _panel("Git source", '<p>Publish one finished build from any Git host. The panel does not clone or compile code.</p>'
                          '<div class="publishing-form">' +
@@ -51,11 +59,20 @@ def render(state, style: str, values: dict | None = None, *, plan: dict | None =
             fields += _panel("itch.io", '<div class="publishing-form">' +
                              field("itch_live", "Public project", "Game URL or owner/game for Default") +
                              field("itch_test", "Restricted testing project", "Separate page for testers") +
-                             field("channel", "Channel", "Use the same channel on both pages.", "windows") + '</div>')
+                             field("channel", "Channel", "Use the same channel on both pages.", "windows") +
+                             _catalog("git-games", [(item["game"], item["title"]) for item in games]) +
+                             _button("Find my itch.io projects", "games") + '</div>' +
+                             ('<p role="status">Choose a project in either project field.</p>' if games else ""))
         if "steamcmd" in tools:
             steam = ('<div class="publishing-form">' + field("app", "Steam AppID") + field("depot", "Depot ID") +
-                     field("beta", "Testing beta branch") + field("username", "Steam build account", "Defaults to the saved account.") + '</div>')
-            fields += _disclose("Publish to Steam", steam, opened="butler" not in tools or any(
+                     field("beta", "Testing beta branch") + field("username", "Steam build account", "Defaults to the saved account.") +
+                     _catalog("git-apps", apps) + _catalog("git-betas", branches) +
+                     '</div><div class="publishing-flow-actions">' + _button("Find my Steam apps", "apps") +
+                     _button("Find beta branches", "branches") + '</div>')
+            if apps or branches:
+                steam += '<p role="status">' + ("Choose a Steam app in the AppID field." if apps else
+                          "Available betas · " + _escape(", ".join(key for key, _ in branches))) + '</p>'
+            fields += _disclose("Publish to Steam", steam, opened=bool(apps or branches) or "butler" not in tools or any(
                 values.get(key) for key in ("app", "depot", "beta", "username")))
         fields += '<div>' + _button("Review publishing setup", "review", primary=True) + '</div>'
     content = ('<p>' + _link("Projects") + '</p>' +
@@ -67,12 +84,25 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
     values = values.copy()
     step = values.pop("step", "")
     expected = values.pop("revision", "")
-    if step not in {"review", "edit", "save"} or (step == "save" and not expected):
+    if step not in {"review", "edit", "save", "apps", "games", "branches"} or (step == "save" and not expected):
         raise ValueError("Invalid Git import")
     clean = {key: _safe_address(value) if len(value) <= 512 and redact_diagnostic_text(value) == value else ""
              for key, value in values.items()}
     if clean != values:
         return render(state, style, clean, error="Use short, credential-free addresses and plain names."), ""
+    if step in {"apps", "games", "branches"}:
+        if ("butler" if step == "games" else "steamcmd") not in state.features().tools:
+            raise ValueError("Publishing tool unavailable")
+        try:
+            lookup = {"apps": partner_apps, "games": list_itch_games,
+                      "branches": lambda manager: testing_branches(manager, clean.get("app", ""))}
+            choices = lookup[step](state.publishing)
+            if choices:
+                return render(state, style, clean, **{step: choices}), ""
+            error = "No matching entries found. Enter the destination manually."
+        except (OSError, RuntimeError, ValueError):
+            error = "Check the storefront account and AppID or enter the destination manually."
+        return render(state, style, clean, error=error), ""
     if step == "edit":
         return render(state, style, clean), ""
     try:

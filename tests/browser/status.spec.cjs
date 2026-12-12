@@ -1241,6 +1241,8 @@ test('GitHub quick setup keeps archive and storefront choices through review and
     route.fulfill({headers, body: publishingFragment('combined-setup', route.request().postData())}));
   await page.goto(origin + '/publishing?group=fixture-project');
   await page.getByRole('button', {name: 'Set up publishing'}).click();
+  await page.locator('[name=include_demo-windows]').uncheck();
+  await expect(page.locator('[name=role_demo-windows]')).toBeHidden();
   await page.getByLabel('Restricted testing project').fill('studio/game-test');
   await page.getByRole('button', {name: 'Review publishing setup'}).click();
   await page.screenshot({path: info.outputPath('setup.png'), fullPage: true});
@@ -1250,10 +1252,12 @@ test('GitHub quick setup keeps archive and storefront choices through review and
   await page.getByRole('button', {name: 'Review publishing setup'}).click();
   await expect(page.getByRole('heading', {name: 'Review publishing setup'})).toBeVisible();
   await expect(page.getByText('v2.0', {exact: true})).toBeVisible();
+  await expect(page.getByText('game-demo-windows.zip', {exact: true})).toHaveCount(0);
   await page.screenshot({path: info.outputPath('review.png'), fullPage: true});
   await page.getByRole('button', {name: 'Edit selections'}).click();
   await expect(page.getByLabel('Restricted testing project')).toHaveValue('studio/game-test');
   await expect(page.locator('[name=role_windows]')).toHaveValue('game-windows.zip');
+  await expect(page.locator('[name=include_demo-windows]')).not.toBeChecked();
 });
 
 test('publishing project shows storefront observations and a direct promotion review', async ({page}, info) => {

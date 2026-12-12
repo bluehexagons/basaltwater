@@ -59,8 +59,11 @@ _STYLE_SETUP = """
 .publishing-setup .release-setup-row { padding-block:10px; border-top:1px solid var(--divider); }
 .publishing-setup .release-setup-row select { display:block; margin-top:6px; width:100%; }
 .publishing-setup-edition { border:0; padding:0; margin:14px 0 0; min-width:0; }
-.publishing-setup:has(.setup-steam > details:not([open])) .release-setup-row > label:has(input) { display:none; }
-.publishing-setup:has(.setup-steam > details:not([open])) .release-setup-row > label:first-child { grid-column:1/-1; }
+.publishing-setup .release-setup-row > .publishing-checkbox { grid-column:1/-1; min-height:32px; }
+.publishing-setup .release-setup-row:not(:has(:checked[type=checkbox])) > :not(.publishing-checkbox),
+.publishing-setup:has(.setup-steam > details:not([open])) .release-setup-row > label:has(input[type=text]) { display:none; }
+.publishing-setup:has(.setup-steam > details:not([open])) .release-setup-row > label:has(select),
+.publishing-setup .release-setup-row > label:has(select):last-child { grid-column:1/-1; }
 .setup-steam > .publishing-disclosure { margin:0; border:0; }
 .setup-steam summary { font-weight:700; }
 .publishing-setup-edition legend { padding:0; font-weight:700; }
@@ -327,8 +330,14 @@ def render_destination(state, page_style: str, group: dict, service: str, values
                     '<label>Depot archive mappings<small>Enter one DEPOT_ID=archive.zip per line, including the primary depot.</small>'
                     '<textarea name="depot_assets" rows="3" maxlength="1500">' + _escape(values.get("depot_assets", "")) + '</textarea></label>')
     prerelease = values.get("prerelease") == "yes"
+    patterns = sorted({destinations[key]["github_asset"] for t in own_tracks for key in t["destinations"]
+                       if key in destinations and destinations[key].get("github_asset")})
     archive = _input("asset", "Release archive filename or pattern", values.get("asset", ""), required=False,
+                     suggestions="saved-archives" if patterns else "",
                      hint="Use {tag} for a versioned filename. Leave blank to choose archives later or when adding several channels.")
+    if patterns:
+        archive += quick_setup._catalog("saved-archives", [(item, "Saved in this project") for item in patterns])
+        archive += '<small class="publishing-wide">Choose a saved archive pattern in the filename field to reuse a build.</small>'
     if release:
         tag, archives = release
         archive = (_notice(f"Archives in {tag}" if archives else f"{tag} has no supported build archives.") +
@@ -362,7 +371,8 @@ def _document(state, page_style: str, title: str, content: str, back: str, *, pr
 def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
     step = values.get("step")
     group_id = identifier(values["group"]) if values.get("group") else ""
-    if step in {"quick-open", "quick-review", "quick-save", "quick-edit", "quick-itch-catalog", "quick-steam-catalog"}:
+    if step in {"quick-open", "quick-review", "quick-save", "quick-edit", "quick-itch-catalog", "quick-steam-catalog",
+                "quick-branches-full", "quick-branches-demo"}:
         if (values.keys() - {"step", "group", "tag", "plan_review", *quick_setup.FIELDS}
                 or any(len(value) > 512 for value in values.values())
                 or (step == "quick-save" and not values.get("plan_review")) or
