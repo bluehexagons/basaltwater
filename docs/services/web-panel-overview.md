@@ -197,9 +197,12 @@ freshness thresholds.
 
 Open **Storage** in the Inspect menu and choose **Run diagnostic**. Collection
 runs in the background; its state and elapsed time update automatically.
-**Load latest scan results** loads the finished report, preserving the selected
-view. The previous result remains visible during a rerun, labelled with its own
-scan time. Opening the page does not scan the filesystem.
+**Load latest scan results** opens the finished report. Starting or reloading
+a scan keeps the selected breakdown. Switching between **Host areas**,
+**Services** and **Projects** takes you straight to the table. Use **Back to
+scan controls** to change depth or run another scan. The previous result
+remains visible during a rerun, labelled with its own scan time. Opening the
+page does not scan the filesystem.
 Results remain in memory until the panel restarts.
 
 Choose a **Scan depth** before starting: **Quick** allows 15 seconds and 200,000
@@ -258,7 +261,10 @@ projects. The Cleanup view uses that report to find owned checkouts under the
 panel account's `repos` directory. It reads their standard Basaltwater cleanup
 policies and displays built-in generated-output rules. Select **Preview removal**
 to check the exact paths and measured allocation, then confirm the reviewed
-plan within five minutes. The review fingerprints file contents within the
+plan before the displayed five-minute deadline. **Cancel review** invalidates
+that preview immediately and leaves the inspected files and project list
+intact. A cancelled or expired review requires a new preview.
+The review fingerprints file contents within the
 inspection budget. Applying uses the guarded CLI remover, checks the policy,
 paths, file metadata, contents and active use, and verifies isolated files
 again before deleting them. Changed output found after isolation is retained

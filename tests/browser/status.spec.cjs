@@ -1678,6 +1678,27 @@ test('status polling separates missing, stale, future, partial and authorization
   await expect(host(page)).toHaveAttribute('data-transport', 'current');
 });
 
+test('a scan finished during rendering offers its report even when the first status read is unchanged', async ({page}) => {
+  const url = origin + '/storage?view=projects';
+  const loaded = await page.request.get(url);
+  const completed = observation('storage', {state: 'complete', finished_at: new Date().toISOString()});
+  const snapshot = JSON.stringify(completed).replaceAll('"', '&quot;');
+  // The rendered report is still idle but the embedded status is one read newer.
+  const body = (await loaded.text()).replace(/data-panel-snapshot="[^"]*"/, 'data-panel-snapshot="' + snapshot + '"');
+  await page.route(url, route => route.fulfill({response: loaded, body}));
+  await page.route(api + 'storage', route => route.fulfill({status: 304}));
+  await page.goto(url);
+  const scan = page.locator('[data-panel-resource="storage"]');
+  await expect(scan.locator('[data-panel-summary]')).toHaveText('Diagnostic complete');
+  const results = scan.getByRole('link', {name: 'Load latest scan results'});
+  await expect(results).toBeVisible();
+  await expect(results).toHaveAttribute('href', '/storage?view=projects');
+  const recheck = page.waitForResponse(api + 'storage');
+  await scan.locator('[data-panel-refresh]').click();
+  expect((await recheck).status()).toBe(304);
+  await expect(results).toBeVisible();
+});
+
 test('status polling preserves scan forms and filters and updates only explicitly loaded service state', async ({page}) => {
   await page.clock.install();
   await page.clock.pauseAt(new Date(Date.now() + 1000));

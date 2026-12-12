@@ -129,7 +129,7 @@ SCRIPT = r'''(() => {
       if (link) link.hidden = data.state === 'running' || data.state === 'idle' || data.finished_at === link.dataset.loadedAt;
     }
     if (region.name === 'storage-cleanup') {
-      const states = {idle: 'Ready to inspect', complete: 'Cleanup action finished', failed: 'Cleanup action needs attention'};
+      const states = {idle: 'Ready to inspect', complete: 'Results available', failed: 'Cleanup action needs attention'};
       const operations = {inspect: 'Inspecting cleanup candidates', preview: 'Checking selected output',
         apply: 'Removing reviewed output', managed: 'Requesting managed cleanup'};
       const running = data.state === 'running';
@@ -658,7 +658,13 @@ SCRIPT = r'''(() => {
     if (!Object.hasOwn(registry, name)) continue;
     const region = {root, name, label: root.dataset.panelLabel, interval: registry[name] * 1000,
       value: null, failures: 0, retryAt: 0, inflight: false, authorization: false};
-    try { region.value = valid(JSON.parse(root.dataset.panelSnapshot), name); } catch (_) {}
+    try {
+      const initial = valid(JSON.parse(root.dataset.panelSnapshot), name);
+      // A scan can finish between rendering the report and reading status.
+      // Apply that transition now since the first poll may return 304.
+      if (['storage', 'storage-cleanup'].includes(name) && initial.freshness !== 'unavailable') apply(region, initial);
+      region.value = initial;
+    } catch (_) {}
     root.querySelector('[data-update-controls]').hidden = false;
     root.querySelector('[data-panel-refresh]').addEventListener('click', () => { clearTimeout(region.timer); refresh(region, true); });
     root.querySelector('[data-panel-pause]').addEventListener('click', () => {
@@ -710,14 +716,19 @@ SCRIPT_CSP = "'" + SCRIPT_HASH + "'"
 SCRIPT_TAG = f'<script src="/assets/panel-refresh.js" integrity="{SCRIPT_HASH}" defer></script>'
 
 
-def render_log_time(original: str) -> str:
+def _utc_label(stamp: datetime) -> str:
+    return stamp.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def render_log_time(original: str, *, compact: bool = False) -> str:
     """Keep the source timestamp and mark only absolute times for localization."""
     escaped = html.escape(original)
     try:
         stamp = datetime.fromisoformat(original)
         if stamp.utcoffset() is not None:
             utc = stamp.astimezone(timezone.utc).isoformat()
-            return f'<time data-local-time datetime="{utc}" title="{escaped}">{escaped}</time>'
+            label = _utc_label(stamp) if compact else escaped
+            return f'<time data-local-time datetime="{utc}" title="{escaped}">{label}</time>'
     except (ValueError, OverflowError):
         pass
     return escaped
@@ -755,8 +766,14 @@ def region(resource: str, label: str, content: str, value: dict[str, Any] | None
     escaped = html.escape(json.dumps(value, separators=(",", ":")), quote=True)
     stamp = value.get("observed_at") if value else None
     health = str(value["freshness"]) if value else "unknown"
-    time_html = (f'<time data-source-time datetime="{html.escape(stamp, quote=True)}" title="{html.escape(stamp, quote=True)}">Observed {html.escape(stamp)}</time>'
-                 if stamp else '<time data-source-time>Observation time unknown</time>')
+    time_html = '<time data-source-time>Observation time unknown</time>'
+    if stamp:
+        timestamp = html.escape(stamp, quote=True)
+        try:
+            observed = _utc_label(datetime.fromisoformat(stamp))
+        except (ValueError, OverflowError):
+            observed = timestamp
+        time_html = f'<time data-source-time datetime="{timestamp}" title="{timestamp}">Observed {observed}</time>'
     warnings = " ".join(value.get("warnings", [])) if value else ""
     refresh_label = {
         "agents": "Refresh summary", "proxmox": "Refresh summary", "audit": "Refresh summary",

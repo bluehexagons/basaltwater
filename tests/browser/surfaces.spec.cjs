@@ -1643,6 +1643,60 @@ test.describe('Proxmox inventory', () => {
 
 test.describe('storage dashboard', () => {
   test.use({ developmentSurface: 'panel', javaScriptEnabled: false });
+  test('storage project review can be cancelled or confirmed without JavaScript', async ({page, developmentServer: dev, diagnostics}, info) => {
+    await page.goto(dev.url + '/storage?view=projects');
+    const button = name => page.getByRole('button', {name, exact: true});
+    const runCleanup = async name => {
+      const response = page.waitForResponse(dev.url + '/actions/storage-cleanup');
+      await button(name).click();
+      expect((await response).status()).toBe(303);
+      await expect(page).toHaveURL(dev.url + '/storage?view=cleanup');
+      // Without polling, the first GET can still show an active worker.
+      await expect.poll(async () => {
+        if (await button('Inspect cleanup candidates').isEnabled()) return true;
+        await page.getByRole('link', {name: 'Reload cleanup'}).click();
+        return false;
+      }).toBe(true);
+    };
+    await button('Run diagnostic').click();
+    await expect(page.locator('.storage-table')).toBeVisible();
+    await expect(page.getByRole('link', {name: 'Projects', exact: true})).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('navigation', {name: 'Storage sections'}).getByRole('link', {name: 'Cleanup'}).click();
+    await runCleanup('Inspect cleanup candidates');
+    const project = page.locator('.cleanup-project > summary').filter({hasText: 'sample-game'});
+    await project.click();
+    await runCleanup('Preview removal');
+    const review = page.getByRole('region', {name: 'Review generated output'});
+    await expect(review).toContainText('sample-game/out');
+    await expect(review).toContainText('256.0 MiB');
+    await page.screenshot({path: info.outputPath('cleanup-review.png'), fullPage: true});
+    await page.setViewportSize({width: 320, height: 900});
+    await page.emulateMedia({colorScheme: 'dark'});
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    await page.screenshot({path: info.outputPath('cleanup-narrow.png'), fullPage: true});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await expect(review.getByText(/Review expires at/)).toBeVisible();
+    await runCleanup('Cancel review');
+    await expect(page.getByRole('status')).toContainText('Review cancelled. No files were removed.');
+    await expect(button('Remove reviewed output')).toHaveCount(0);
+    await page.getByRole('link', {name: 'Project output', exact: true}).click();
+    await expect(page.locator('#project-output')).toBeInViewport();
+    await project.click();
+    await runCleanup('Preview removal');
+    const confirmation = review.getByLabel('Type REMOVE OUTPUT');
+    await confirmation.fill('wrong');
+    diagnostics.allowed.add(dev.url + '/actions/storage-cleanup');
+    diagnostics.expectedConsole.push('the server responded with a status of 400');
+    await button('Remove reviewed output').click();
+    await expect(page.getByRole('alert')).toBeFocused();
+    await expect(confirmation).toHaveValue('');
+    await confirmation.fill('REMOVE OUTPUT');
+    await runCleanup('Remove reviewed output');
+    await expect(page.getByRole('heading', {name: 'Generated output removed'})).toBeVisible();
+    await expect(button('Remove reviewed output')).toHaveCount(0);
+    await page.goto('about:blank');
+  });
+
   test('storage diagnostic, alternate views, partial coverage and responsive charts', async ({ page, developmentServer: dev }, info) => {
     await page.goto(dev.url + '/storage');
     await expect(page.getByRole('heading', { name: 'Storage', exact: true })).toBeVisible();
@@ -1669,6 +1723,7 @@ test.describe('storage dashboard', () => {
     for (const [view, label] of [['Services', 'T3 Code'], ['Projects', 'infra-tools'], ['Host areas', 'Home directories']]) {
       await page.getByRole('navigation', { name: 'Storage breakdown' }).getByRole('link', { name: view, exact: true }).click();
       await expect(page.locator('.storage-table')).toContainText(label);
+      await expect(page.locator('#breakdown-heading')).toBeInViewport();
     }
     await page.screenshot({ path: info.outputPath('storage-desktop.png'), fullPage: true });
     for (const colorScheme of ['light', 'dark']) {

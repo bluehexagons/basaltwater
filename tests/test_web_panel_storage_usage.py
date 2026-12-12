@@ -83,6 +83,9 @@ class StorageDashboardTests(unittest.TestCase):
                                       ("/actions/storage-scan", {"csrf": ["test-csrf", "test-csrf"]}, 403),
                                       ("/actions/storage-scan", {"csrf": "test-csrf", "path": "/"}, 400),
                                       ("/actions/storage-scan", {"csrf": "test-csrf", "mode": "all"}, 400),
+                                      ("/actions/storage-scan", {"csrf": "test-csrf", "view": "cleanup"}, 400),
+                                      ("/actions/storage-scan", {"csrf": "test-csrf", "view": "//example.test"}, 400),
+                                      ("/actions/storage-scan", {"csrf": "test-csrf", "view": ["services", "projects"]}, 400),
                                       ("/actions/storage-scan", {"csrf": "test-csrf", "mode": ["quick", "extended"]}, 400),
                                       ("/actions/storage-scan", {"csrf": "test-csrf", "entry_limit": "5000000"}, 400),
                                       ("/actions/storage-scan?view=areas", {"csrf": "test-csrf"}, 400)):
@@ -101,7 +104,7 @@ class StorageDashboardTests(unittest.TestCase):
         self.manager.start.assert_called_with(mode="quick")
 
     def test_extended_mode_is_validated_and_selected_through_reruns(self) -> None:
-        self.assertEqual(parse_storage_scan({"csrf": ["test-csrf"]}), "quick")
+        self.assertEqual(parse_storage_scan({"csrf": ["test-csrf"]}), ("quick", "areas"))
         for fields in ({"mode": []}, {"mode": [""]}):
             with self.assertRaises(ValueError):
                 parse_storage_scan(fields)
@@ -132,10 +135,20 @@ class StorageDashboardTests(unittest.TestCase):
         self.snapshot = storage_snapshot(loaded=True)
         self.snapshot["state"] = "running"
         document = self.render("projects")
-        for expected in ('Use Refresh status to check progress', "Existing results and scan controls stay as loaded", " disabled", "infra-tools", 'href="/storage?view=projects" aria-current="page"'):
+        for expected in ('Use Refresh status to check progress', "Existing results and scan controls stay as loaded", " disabled", "infra-tools", 'href="/storage?view=projects#breakdown-heading" aria-current="page"'):
             self.assertIn(expected, document)
         self.assertNotIn('http-equiv="refresh"', document)
         self.manager.start.assert_not_called()
+
+    def test_scan_preserves_the_selected_breakdown_on_start_or_duplicate(self) -> None:
+        for view in ("services", "projects"):
+            self.assertIn(f'name="view" value="{view}"', self.render(view))
+            for started in (True, False):
+                self.manager.start.return_value = started
+                handler = self.handler("/actions/storage-scan", {"csrf": "test-csrf", "mode": "extended", "view": view})
+                handler.do_POST()
+                self.manager.start.assert_called_with(mode="extended")
+                handler._send.assert_called_once_with(303, "", "text/plain", headers={"Location": f"/storage?view={view}"})
 
     def test_results_include_statistics_accessible_visual_and_coverage(self) -> None:
         self.snapshot = storage_snapshot(loaded=True, degraded=True)
@@ -222,6 +235,9 @@ class StorageDashboardTests(unittest.TestCase):
             ({"csrf": "test-csrf", "command": ["inspect", "managed"]}, 400),
             ({"csrf": "test-csrf", "command": "preview", "selection": "/tmp"}, 400),
             ({"csrf": "test-csrf", "command": "apply", "ticket": "a" * 32, "confirmation": "wrong"}, 400),
+            ({"csrf": "test-csrf", "command": "cancel"}, 400),
+            ({"csrf": "test-csrf", "command": "cancel", "ticket": "invalid"}, 400),
+            ({"csrf": "test-csrf", "command": "cancel", "ticket": "a" * 32, "confirmation": "REMOVE OUTPUT"}, 400),
         ):
             with self.subTest(fields=fields):
                 post = self.handler(cleanup.ACTION, fields)
@@ -288,6 +304,15 @@ class StorageDashboardTests(unittest.TestCase):
             ticket = review["ticket"]
             self.assertFalse(scenario.data.get("output_removed"))
             post("apply", 400, ticket=ticket, confirmation="wrong")
+            cancelled = post("cancel", ticket=ticket)
+            self.assertEqual(cancelled["result"], {"kind": "cancel"})
+            self.assertEqual(cancelled["inventory"], snapshot["inventory"])
+            post("apply", 409, ticket=ticket, confirmation=cleanup.CONFIRMATION)
+            next_review = post("preview", selection=rule["id"])["result"]
+            self.assertNotEqual(ticket, next_review["ticket"])
+            post("cancel", 409, ticket=ticket)
+            self.assertFalse(scenario.data.get("output_removed"))
+            ticket = next_review["ticket"]
             post("apply", ticket=ticket, confirmation=cleanup.CONFIRMATION)
             self.assertTrue(scenario.data["output_removed"])
             post("apply", 409, ticket=ticket, confirmation=cleanup.CONFIRMATION)

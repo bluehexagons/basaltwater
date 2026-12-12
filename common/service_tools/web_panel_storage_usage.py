@@ -6,7 +6,7 @@ import html
 from urllib.parse import parse_qs
 
 from common.service_tools.web_panel_templates import render_document
-from common.service_tools.web_panel_refresh import state_region
+from common.service_tools.web_panel_refresh import render_log_time, state_region
 from lib.storage_diagnostics import SCAN_LIMITS
 
 
@@ -81,14 +81,15 @@ def parse_storage_query(query: str) -> str:
     return view
 
 
-def parse_storage_scan(values: dict[str, list[str]]) -> str:
-    """Accept a fixed scan mode, never caller-provided paths or budgets."""
-    if set(values) - {"csrf", "mode"} or any(len(entries) != 1 for entries in values.values()):
+def parse_storage_scan(values: dict[str, list[str]]) -> tuple[str, str]:
+    """Validate the scan mode and the breakdown to return to independently."""
+    if set(values) - {"csrf", "mode", "view"} or any(len(entries) != 1 for entries in values.values()):
         raise ValueError("Invalid storage request")
     mode = values.get("mode", ["quick"])[0]
-    if mode not in SCAN_LIMITS:
+    view = values.get("view", ["areas"])[0]
+    if mode not in SCAN_LIMITS or view not in VIEWS:
         raise ValueError("Invalid storage request")
-    return mode
+    return mode, view
 
 
 def _escape(value: object) -> str:
@@ -137,7 +138,7 @@ def _breakdown(report: dict, view: str) -> str:
     rows = sorted(report.get(view, []), key=lambda row: (-row["allocated_bytes"], row["label"]))
     measured = sum(row["allocated_bytes"] for row in rows)
     largest = max((row["allocated_bytes"] for row in rows), default=0)
-    tabs = "".join('<a href="/storage?view=' + key + '"' + (' aria-current="page"' if key == view else '') + '>' + label + '</a>' for key, label in VIEWS.items())
+    tabs = "".join('<a href="/storage?view=' + key + '#breakdown-heading"' + (' aria-current="page"' if key == view else '') + '>' + label + '</a>' for key, label in VIEWS.items())
     if not rows:
         content = f'<div class="storage-empty"><h3>No {VIEWS[view].lower()} measured</h3><p>The diagnostic found no attributable entries in this view. Check the coverage notes for inaccessible or omitted locations.</p></div>'
     else:
@@ -156,7 +157,7 @@ def _breakdown(report: dict, view: str) -> str:
 <td data-label="Allocated">{allocated}<small>{share}</small></td><td data-label="Logical size">{logical}</td><td data-label="Files">{"—" if missing else format(row["files"], ",")}</td><td class="storage-coverage" data-label="Coverage">{coverage}</td></tr>''')
         content = '<div class="storage-table-wrap"><table class="storage-table" role="table" aria-label="Storage estimates"><thead><tr><th scope="col">Location</th><th scope="col">Allocated</th><th scope="col">Logical size</th><th scope="col">Files</th><th scope="col">Coverage</th></tr></thead><tbody>' + "".join(body) + '</tbody></table></div>'
     explanation = "Host areas are disjoint directory groups on the root filesystem." if view == "areas" else "Services and projects are alternate views of files already counted in host areas; do not add these totals together."
-    return f'''<section aria-labelledby="breakdown-heading"><div class="section-heading"><h2 id="breakdown-heading">Where space is used</h2><span class="meta">{_size(measured)} attributed in this view</span></div>
+    return f'''<section aria-labelledby="breakdown-heading"><div class="section-heading"><h2 id="breakdown-heading" tabindex="-1">Where space is used</h2><span class="count">{_size(measured)} attributed in this view</span></div>
 <nav class="storage-tabs" aria-label="Storage breakdown">{tabs}</nav><p class="storage-footnote">{explanation} Bars compare the observed allocations. Partial estimates are lower bounds.</p>{content}</section>'''
 
 
@@ -174,18 +175,19 @@ def render_storage_usage(state, base_style: str, view: str = "areas") -> str:
                       for key, limits in SCAN_LIMITS.items())
     actions = f'''<form class="storage-actions" method="post" action="/actions/storage-scan">
 <input type="hidden" name="csrf" value="{_escape(state.csrf_token)}">
+<input type="hidden" name="view" value="{_escape(view)}">
 <label>Scan depth<select name="mode"{" disabled" if running else ""} aria-describedby="scan-limits">{options}</select></label>
 <button type="submit"{" disabled" if running else ""}>{button}</button><small id="scan-limits">{budgets}</small></form>'''
     progress = f'''<p class="panel-summary" role="status" data-panel-summary>{title}</p><span data-panel-elapsed hidden></span>
 <a data-panel-results data-loaded-at="{_escape(snapshot.get('finished_at') or '')}" href="/storage?view={view}" hidden>Load latest scan results</a>
 <p class="storage-footnote">Existing results and scan controls stay as loaded. <noscript>Use Refresh status to check progress.</noscript></p>'''
-    content = f'''{storage_sections()}<div class="storage-heading"><h2>Disk usage diagnostic</h2>
+    content = f'''{storage_sections()}<div class="storage-heading"><h2 id="storage-scan" tabindex="-1">Disk usage diagnostic</h2>
 <noscript><a class="refresh-link" href="/storage?view={view}">Refresh status</a></noscript></div>{actions}
 {state_region(state, "storage", "Storage diagnostic", progress)}'''
     if status in {"partial", "failed"}:
         content += f'<p class="storage-status {status}">Last attempt at page load · {_escape(snapshot.get("message", ""))}</p>'
     if report:
-        content += f'<p class="storage-footnote">Showing scan recorded at <time>{_escape(report["generated_at"])}</time>.</p>'
+        content += f'<p class="storage-footnote">Showing scan recorded at {render_log_time(report["generated_at"], compact=True)}.</p>'
         limits = report["limits"]
         if (limits == SCAN_LIMITS["quick"] and
                 (report["entries_scanned"] >= limits["entry_limit"]
@@ -203,7 +205,7 @@ def render_storage_usage(state, base_style: str, view: str = "areas") -> str:
         content += '<p class="storage-footnote">On Btrfs and other filesystems with shared extents, reflinks and snapshots can count the same blocks more than once in file allocation estimates. These totals are not unique physical usage or space that deleting a directory would reclaim. Use filesystem-specific tools to inspect shared and exclusive usage.</p>'
         issues = "".join(f'<li>{_escape(issue)}</li>' for issue in report.get("issues", []))
         content += f'''<details class="storage-notes"{" open" if issues else ""}><summary>Coverage &amp; measurement notes{f" · {len(report.get('issues', []))} notices" if issues else ""}</summary>
-<p>Scan recorded at <time>{_escape(report["generated_at"])}</time>. Limits: {limits["duration_seconds"]:g} seconds and {limits["entry_limit"]:,} entries.</p>
+<p>Scan recorded at {render_log_time(report["generated_at"], compact=True)}. Limits: {limits["duration_seconds"]:g} seconds and {limits["entry_limit"]:,} entries.</p>
 <ul>{issues}<li>Allocated size uses filesystem blocks; logical size includes file lengths and directory metadata. Sparse files, shared blocks, filesystem metadata and deleted files still held open can make these estimates differ from capacity usage.</li>
 <li>The diagnostic uses the panel account’s access. Permission-denied paths remain partial even with an extended scan. Symlinks and nested mounts are skipped, except verified same-path projections of the root filesystem used by service isolation. Other filesystems, including shared storage, are outside this scan.</li>
 <li>Service attribution uses conventional paths. Project estimates cover recognized project directories, not every possible checkout on this host.</li></ul></details>'''
@@ -211,4 +213,4 @@ def render_storage_usage(state, base_style: str, view: str = "areas") -> str:
         content += '''<section class="storage-empty"><h2>What the scan covers</h2><p>See root filesystem capacity and compare estimated usage by host area, service and project.</p><p>The scan uses file metadata accessible to this account. It does not read file contents or remove data. Results stay in memory until the panel restarts.</p></section>'''
     header = f'<header class="dashboard-header"><div><p class="eyebrow">Inspect</p><h1>Storage</h1><p class="lede">Capacity, usage estimates and the places taking up space.</p><p class="meta">{_escape(state.manifest["host"])}</p></div></header>'
     return render_document(title="Storage", style=base_style + STYLE, header=header, content=content,
-                           navigation=state.navigation("storage"), footer="<footer>Read-only diagnostic · Estimates reflect the last requested scan.</footer>")
+                           navigation=state.navigation("storage"), footer='<footer><a href="#storage-scan">↑ Back to scan controls</a><span>Read-only diagnostic · Estimates reflect the last requested scan.</span></footer>')

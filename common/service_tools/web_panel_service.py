@@ -2588,12 +2588,13 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         if path == "/actions/storage-scan":
             try:
-                mode = parse_storage_scan(values)
+                mode, view = parse_storage_scan(values)
             except ValueError:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid storage request\n", "text/plain")
                 return
             self.state.storage_diagnostics.start(mode=mode)
-            self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/storage"})
+            target = "/storage" if view == "areas" else f"/storage?view={view}"
+            self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": target})
             return
         if path == storage_cleanup.ACTION:
             try:
