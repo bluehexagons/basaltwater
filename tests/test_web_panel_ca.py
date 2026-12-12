@@ -605,27 +605,43 @@ exit "$TRUST_TEST_INSTALL_EXIT"'''),
                       "content": {"textContent": script}} for key, script in scripts.items()]
         harness = r'''
 const assert = require('node:assert/strict');
-function element(value = '') {
-  return {value, hidden: true, textContent: '', listeners: {},
-    addEventListener(name, callback) { this.listeners[name] = callback; },
-    focus() { this.focused = true; }, select() { this.selected = true; },
-    get selectedOptions() { return [{textContent: this.value}]; }};
+class HTMLElement {
+  hidden = true;
+  textContent = '';
+  listeners = {};
+  addEventListener(name, callback) { this.listeners[name] = callback; }
 }
+class HTMLSelectElement extends HTMLElement {
+  value = '';
+  get selectedOptions() { return [{textContent: this.value}]; }
+}
+class HTMLTextAreaElement extends HTMLElement {
+  value = '';
+  focus() { this.focused = true; }
+  select() { this.selected = true; }
+}
+Object.assign(globalThis, {HTMLElement, HTMLSelectElement, HTMLTextAreaElement});
+const selectNames = ['platform', 'shell', 'browser', 'method'];
 const names = ['platform','shell','browser','method','output','status','title','method-note','copy','controls','selected','fallback'];
-const elements = Object.fromEntries(names.map(name => ['[data-trust-' + name + ']', element()]));
+const elements = Object.fromEntries(names.map(name => {
+  const Element = selectNames.includes(name) ? HTMLSelectElement : name === 'output' ? HTMLTextAreaElement : HTMLElement;
+  return ['[data-trust-' + name + ']', new Element()];
+}));
 const platform = elements['[data-trust-platform]']; platform.value = 'debian';
 const shell = elements['[data-trust-shell]']; shell.value = 'posix';
 const method = elements['[data-trust-method]']; method.value = 'http';
 const browser = elements['[data-trust-browser]']; browser.value = 'system';
-const shellLabel = element(); shell.closest = () => shellLabel;
-const browserLabel = element(); browser.closest = () => browserLabel;
+const shellLabel = new HTMLElement(); shell.closest = () => shellLabel;
+const browserLabel = new HTMLElement(); browser.closest = () => browserLabel;
 const details = {open: false};
-const panel = {dataset: {trustIpFallback: 'true'}, querySelector: name => elements[name],
-  querySelectorAll: () => TEMPLATES, closest: () => details};
-const presets = PRESETS.map(value => {
-  const button = element(); button.dataset = {trustPreset: value}; return button;
+const panel = Object.assign(new HTMLElement(), {
+  dataset: {trustIpFallback: 'true'}, querySelector: name => elements[name],
+  querySelectorAll: () => TEMPLATES, closest: () => details
 });
-const presetGroup = element();
+const presets = PRESETS.map(value => {
+  const button = new HTMLElement(); button.dataset = {trustPreset: value}; return button;
+});
+const presetGroup = new HTMLElement();
 globalThis.document = {querySelector: () => panel, querySelectorAll: name => name === '[data-trust-preset]' ? presets : [presetGroup]};
 const listeners = {};
 globalThis.window = {addEventListener: (name, callback) => listeners[name] = callback};

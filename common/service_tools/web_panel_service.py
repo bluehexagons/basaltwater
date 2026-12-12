@@ -2079,7 +2079,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", f"{content_type}; charset=utf-8")
         if status != HTTPStatus.NOT_MODIFIED:
             self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Cache-Control", "no-store")
+        if not headers or "Cache-Control" not in headers:
+            self.send_header("Cache-Control", "no-store")
         script_policy = f"script-src {CA_SCRIPT_CSP} {refresh_ui.SCRIPT_CSP}; connect-src 'self'; " if content_type == "text/html" else ""
         if content_type == "text/html" and self.state.manifest.get("system_type") == "server_proxmox":
             script_policy = f"script-src {CA_SCRIPT_CSP} {PROXMOX_SCRIPT_CSP} {refresh_ui.SCRIPT_CSP}; connect-src 'self'; "
@@ -2166,11 +2167,18 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if path.startswith(status_model.API_PREFIX):
             status_model.serve(self, path.removeprefix(status_model.API_PREFIX), parsed.query)
             return
-        if path == "/assets/panel-refresh.js" and not parsed.query:
+        # Static assets share the proxy's request budget with navigation and live reads.
+        # Only the URL pinned to the current script bytes can be cached across upgrades.
+        if self.path == refresh_ui.SCRIPT_URL:
+            self._send(HTTPStatus.OK, refresh_ui.SCRIPT, "text/javascript",
+                       headers={"Cache-Control": "private, max-age=31536000, immutable"})
+            return
+        if path == refresh_ui.SCRIPT_PATH and not parsed.query:
             self._send(HTTPStatus.OK, refresh_ui.SCRIPT, "text/javascript")
             return
-        if path == "/favicon.svg":
-            self._send(HTTPStatus.OK, render_favicon(), "image/svg+xml")
+        if path == "/favicon.svg" and not parsed.query:
+            self._send(HTTPStatus.OK, render_favicon(), "image/svg+xml",
+                       headers={"Cache-Control": "private, max-age=86400"})
             return
         if path == "/healthz":
             self._send(HTTPStatus.OK, "ok\n", "text/plain")

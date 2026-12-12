@@ -102,12 +102,39 @@ class WebPanelTemplateTest(unittest.TestCase):
         self.assertIn("<footer>Footer<svg", document)
         self.assertIn('rel="icon" href="/favicon.svg" type="image/svg+xml"', document)
 
+    def test_only_current_version_of_panel_script_is_cacheable(self) -> None:
+        handler = object.__new__(panel.WebPanelHandler)
+        handler.send_response = Mock()
+        handler.end_headers = Mock()
+        for path, cache in (
+            (panel.refresh_ui.SCRIPT_URL, "private, max-age=31536000, immutable"),
+            ("/assets/panel-refresh.js", "no-store"),
+            ("/healthz", "no-store"),
+        ):
+            with self.subTest(path=path):
+                handler.path = path
+                handler.wfile = BytesIO()
+                handler.send_header = Mock()
+                handler.do_GET()
+                directives = [call.args[1] for call in handler.send_header.call_args_list
+                              if call.args[0] == "Cache-Control"]
+                self.assertEqual(directives, [cache])
+                if path != "/healthz":
+                    self.assertEqual(handler.wfile.getvalue(), panel.refresh_ui.SCRIPT.encode())
+
+        handler.path = "/assets/panel-refresh.js?v=old"
+        handler.do_GET()
+        handler.send_response.assert_called_with(panel.HTTPStatus.NOT_FOUND)
+
     def test_favicon_route_serves_only_vector_artwork_without_host_state(self) -> None:
         handler = object.__new__(panel.WebPanelHandler)
         handler.path = "/favicon.svg"
         handler._send = Mock()
         handler.do_GET()
-        handler._send.assert_called_once_with(panel.HTTPStatus.OK, render_favicon(), "image/svg+xml")
+        handler._send.assert_called_once_with(
+            panel.HTTPStatus.OK, render_favicon(), "image/svg+xml",
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
         root = ET.fromstring(handler._send.call_args.args[1])
         self.assertEqual(root.attrib["viewBox"], "0 0 32 32")
         self.assertIn("prefers-color-scheme:dark", root.find("{http://www.w3.org/2000/svg}style").text)

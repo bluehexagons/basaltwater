@@ -11,6 +11,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
+from common.service_tools.web_panel_refresh import SCRIPT_TAG
 from common.service_tools.web_panel_service import (
     WebPanelHandler,
     WebPanelState,
@@ -299,7 +300,7 @@ class WebPanelNotificationIdempotencyTest(unittest.TestCase):
             rendered,
         )
         self.assertIn("Received <time data-local-time", rendered)
-        self.assertIn('src="/assets/panel-refresh.js" integrity=', rendered)
+        self.assertIn(SCRIPT_TAG, rendered)
         self.assertIn("from 192.0.2.45", rendered)
 
 

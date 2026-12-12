@@ -75,8 +75,16 @@ venv creation, Python dependencies and checks. It uses the selected interpreter'
 bundled pip and disables pip update notifications, avoiding a separate pip
 upgrade/download before installing the declared dependencies. These timings
 separate environment preparation from validation before considering caches.
-`make check-ci` runs all static, brand and wheel checks and executes the full
-suite once with branch coverage, matching branch CI. Do not also run
+
+Before the Debian wrapper starts, one Node 24 job in each workflow runs the
+[panel asset check](checks.md#panel-typescript) on the hosted runner. Branch CI
+uses the full validation job. Release CI uses the minimum Python version job.
+Each installs the locked compiler with npm scripts disabled, builds into an
+empty directory and checks the committed files and combined script.
+
+`make check-ci` runs the Debian static, brand and wheel checks and executes
+the full suite once with branch coverage. Run `make panel-check` separately
+when working on the panel client. Do not also run
 `make check` and `make coverage` for the same unchanged source: that repeats
 the full suite. `make check` remains available for full verification without
 coverage, and `make coverage` produces a standalone full-suite report. Fast

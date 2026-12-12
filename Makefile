@@ -1,5 +1,5 @@
 # Makefile for Basaltwater development tasks
-.PHONY: check check-fast check-ci test test-verbose browser-test panel-dev coverage help clean compile dev-check docs-check brand-check package-check artifact-check
+.PHONY: check check-fast check-ci test test-verbose browser-test panel-dev panel-build panel-typecheck panel-watch panel-check coverage help clean compile dev-check docs-check brand-check package-check artifact-check
 
 SUITE ?=
 TEST ?=
@@ -7,6 +7,7 @@ TEST_ARGS ?=
 TIMINGS_JSON ?=
 BROWSER_ARGS ?=
 PANEL_ARGS ?=
+PANEL_TSC = node panel-client/node_modules/typescript/bin/tsc --project panel-client
 TEST_SELECTION = $(foreach suite,$(SUITE),--suite $(suite)) $(TEST)
 FULL_CHECKS = compile docs-check brand-check package-check artifact-check
 
@@ -29,6 +30,10 @@ help:
 	@echo "  make artifact-check    Build, install, and smoke-test the wheel"
 	@echo "  make browser-test      Local intensive Chromium/Firefox checks (never run by CI)"
 	@echo "  make panel-dev         Local panels with sample data, simulated actions and reload"
+	@echo "  make panel-build       Compile the panel TypeScript with the local compiler"
+	@echo "  make panel-watch       Recompile the panel client as you edit"
+	@echo "  make panel-typecheck   Check panel TypeScript without emitting files"
+	@echo "  make panel-check       Verify committed panel scripts against a clean build"
 	@echo "  make clean             Remove Python cache files"
 	@echo "  make help              Show this help message"
 	@echo ""
@@ -77,6 +82,18 @@ browser-test:
 
 panel-dev:
 	@python3 scripts/panel_dev.py $(PANEL_ARGS)
+
+panel-build:
+	@$(PANEL_TSC)
+
+panel-typecheck:
+	@$(PANEL_TSC) --noEmit
+
+panel-watch:
+	@$(PANEL_TSC) --watch
+
+panel-check:
+	@node panel-client/check.cjs
 
 # Run the default suite with reproducible branch coverage reporting. The
 # optional dev dependency is intentionally separate from the normal check.

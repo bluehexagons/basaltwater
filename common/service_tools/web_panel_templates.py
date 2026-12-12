@@ -411,12 +411,15 @@ def render_document(
     header = header.replace("</header>", render_texture(PAGE_TEXTURES.get(current, "basalt"), pattern_id="brand-header") + "</header>", 1)
     footer = footer.replace("</footer>", render_texture("water", pattern_id="brand-footer") + "</footer>", 1)
     enhancement = ""
-    if any(marker in content for marker in ('data-panel-resource=', 'data-publishing-announcement',
-                                             'data-workflow-announcement', 'data-publishing-build-jobs=',
-                                             'data-github-login=', 'data-github-repository-picker=', 'data-rollout-status=',
-                                             'data-publishing-screen', 'data-publishing-setup-picker=')):
+    live_content = any(marker in content for marker in (
+        'data-panel-resource=', 'data-publishing-announcement', 'data-workflow-announcement',
+        'data-publishing-build-jobs=', 'data-github-login=', 'data-github-repository-picker=',
+        'data-rollout-status=', 'data-publishing-screen', 'data-publishing-setup-picker=',
+    ))
+    if live_content or '<time data-local-time ' in content:
         from common.service_tools.web_panel_refresh import SCRIPT_TAG, STYLE
-        style += STYLE
+        if live_content:
+            style += STYLE
         enhancement = SCRIPT_TAG
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8">

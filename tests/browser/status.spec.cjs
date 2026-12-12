@@ -1,5 +1,6 @@
 'use strict';
 
+const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -594,6 +595,25 @@ test.describe('publishing live updates', () => {
     await expect(page.getByText('Local session saved', {exact: true})).toHaveCount(2);
     await expect(callback).toHaveCount(0);
     expect(page.url()).toBe(url + '?view=accounts');
+  });
+
+  test('publishing refresh retains keyboard focus on a disclosure when its status changes', async ({page}) => {
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now() + 1000));
+    const done = publishingFragment('workflow-done');
+    await page.route(origin + '/publishing/workflow-status', route =>
+      route.fulfill({contentType: 'text/html', body: done}));
+    await openPublishing(page, 'workflow-start', '?view=history');
+    const run = page.locator('[data-publishing-card="run-run-fixture"]');
+    const summary = run.locator(':scope > summary');
+    await summary.focus();
+    await summary.press('Enter');
+    await expect(run.getByText('itch.io check queued.')).toBeVisible();
+    await page.clock.runFor(1001);
+    await expect(run.getByText('This is the current processed build on the channel.')).toBeVisible();
+    await expect(summary).toBeFocused({timeout: 2000});
+    await page.keyboard.press('Enter');
+    await expect(run).not.toHaveAttribute('open', '');
   });
 
   test('publishing live workflow updates results and preserves an open reconciliation form', async ({page}) => {
@@ -1202,6 +1222,57 @@ test('GitHub sign-in verifies the saved login after authorization without a page
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });
 
+test('GitHub repository discovery times out and retries without losing manual input', async ({page}) => {
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/github-project';
+  const body = publishingFragment('github-project-import');
+  await page.route(url, route => route.fulfill({headers, body}));
+  let requests = 0;
+  await page.route(origin + '/publishing/github-repositories', route => {
+    if (++requests === 1) return; // Simulate a stalled connection.
+    return route.fulfill({json: {repositories: [{name: 'studio/game', private: true}]}});
+  });
+  await page.goto(url);
+  await expect.poll(() => requests).toBe(1);
+  const field = page.locator('[name=github_repository]');
+  await field.fill('studio/manual');
+  await page.clock.runFor(30001);
+  await expect(page.locator('[data-github-results-status]')).toHaveAttribute('data-error', '', {timeout: 2000});
+  await page.getByRole('button', {name: 'Reload repositories'}).click();
+  await expect(page.getByRole('option', {name: 'studio/game · Private'})).toHaveCount(1);
+  await expect(field).toHaveValue('studio/manual');
+  expect(requests).toBe(2);
+});
+
+test('GitHub pickers share discovery, reject malformed rows and keep manual choices independent', async ({page}) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/github-project';
+  const body = publishingFragment('github-project-import');
+  const form = body.match(/<form [^>]*action="\/actions\/publishing\/github-project"[^>]*>[\s\S]*?<\/form>/)[0];
+  await page.route(url, route => route.fulfill({headers, body: body.replace(form, () => form + form)}));
+  let requests = 0;
+  await page.route(origin + '/publishing/github-repositories', route =>
+    route.fulfill({json: {repositories: ++requests === 1 ? [{name: 42, private: false}] :
+      [{name: 'studio/first', private: false}, {name: 'studio/second', private: true}]}}));
+  await page.goto(url);
+  const pickers = page.locator('[data-github-repository-picker]');
+  await expect(pickers.locator('[data-github-results-status][data-error]')).toHaveCount(2);
+  expect(requests).toBe(1);
+  const fields = page.locator('[name=github_repository]');
+  await fields.first().fill('studio/manual');
+  // Reload both controls before the response arrives. They must share that retry too.
+  await pickers.locator('[data-github-retry]').evaluateAll(buttons => buttons.forEach(button => button.click()));
+  await expect(pickers.locator('[data-github-search]:enabled')).toHaveCount(2);
+  const search = pickers.last().getByRole('searchbox');
+  await search.fill('second');
+  await search.press('Enter');
+  await expect(fields.last()).toHaveValue('studio/second');
+  await expect(fields.first()).toHaveValue('studio/manual');
+  expect(requests).toBe(2);
+});
+
 test('GitHub project import leads to storefront setup on a narrow screen', async ({page}, info) => {
   await page.setViewportSize({width: 390, height: 900});
   const url = origin + '/publishing/github-project';
@@ -1572,6 +1643,36 @@ test('publishing track links channels and reviews a coordinated rollout', async 
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 });
 
+test('rollout refresh keeps a focused approval only for the same reviewed revision', async ({page}) => {
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/rollout?id=fixture-review';
+  const html = publishingFragment('rollout-review');
+  const initial = html.replace('data-rollout-content data-active="false"', 'data-rollout-content data-active="true"');
+  const revision = 'f'.repeat(64);
+  const changed = html.replace(/name="revision" value="[^"]+"/, `name="revision" value="${revision}"`);
+  let polls = 0;
+  await page.route(url, route => route.fulfill({headers, body: initial}));
+  await page.route(origin + '/publishing/rollout-status?*', async route => {
+    const same = initial.replace('data-rollout-content', 'data-rollout-content data-refreshed');
+    await route.fulfill({contentType: 'text/html', body: ++polls === 1 ? same : changed});
+  });
+  await page.goto(url);
+  const content = page.locator('[data-rollout-content]');
+  const approval = content.getByRole('checkbox', {name: 'I reviewed this version and these storefront destinations'});
+  await approval.check();
+  await approval.focus();
+  await page.clock.runFor(501);
+  await expect(content).toHaveAttribute('data-refreshed', '');
+  await expect(approval).toBeChecked();
+  await expect(approval).toBeFocused();
+  await page.clock.runFor(2501);
+  await expect(content.locator('form:has([name=confirmation]) [name=revision]')).toHaveValue(revision);
+  await expect(approval).not.toBeChecked();
+  await expect(content).toBeFocused();
+});
+
 test('publishing rollout resumes review after an earlier upload is reconciled', async ({page}) => {
   const headers = (await page.request.get(origin + '/')).headers();
   const url = origin + '/publishing/rollout?id=fixture-recovery';
@@ -1672,6 +1773,24 @@ test.describe('status agent review', () => {
     expect(posts).toEqual([]);
   });
 
+  test('on-demand logs localize absolute timestamps without starting status polling', async ({page, development: dev}) => {
+    const reads = [];
+    page.on('request', request => {
+      if (request.url().startsWith(dev.url + '/api/panel/v1/')) reads.push(request.url());
+    });
+    await page.clock.install();
+    await page.goto(dev.url + '/logs?service=nginx.service&load=1');
+    const time = page.locator('.journal-entry time[data-local-time]');
+    await expect(time).toHaveAttribute('title', '2026-01-01T09:00:00+00:00');
+    const local = await time.evaluate(el => new Intl.DateTimeFormat(undefined, {
+      year: 'numeric', month: 'short', day: 'numeric',
+      hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+    }).format(new Date(el.dateTime)));
+    await expect(time).toHaveText(local, {timeout: 2000});
+    await page.clock.runFor(60000);
+    expect(reads).toEqual([]);
+  });
+
   test('status web summaries retain their service links and fit narrow light and dark layouts', async ({page, development: dev}, info) => {
     await page.goto(dev.url);
     const services = page.locator('[data-panel-resource="web"]');
@@ -1696,6 +1815,25 @@ test.describe('status agent review', () => {
 
 test.describe('status Proxmox snapshot', () => {
   test.use({scenario: 'proxmox'});
+  test('Proxmox copies the chosen address and selects it when clipboard access fails', async ({page, development: dev}) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => {
+        if (window.copiedAddress) throw new Error('Clipboard unavailable');
+        window.copiedAddress = text;
+      }}});
+    });
+    await page.goto(dev.url + '/?pve_q=build');
+    const rows = page.locator('.pve-address');
+    await rows.first().getByRole('button', {name: 'Copy'}).click();
+    await expect(rows.first().getByRole('status')).toHaveText('Address copied.');
+    expect(await page.evaluate(() => window.copiedAddress)).toBe('192.0.2.100');
+    await rows.last().getByRole('button', {name: 'Copy'}).click();
+    await expect(rows.last().getByRole('status')).toContainText('Address selected');
+    const field = rows.last().getByRole('textbox');
+    await expect(field).toBeFocused();
+    expect(await field.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd))).toBe('2001:db8::100');
+  });
+
   test('status inventory summaries preserve filters and the detailed page-load snapshot', async ({page, development: dev}) => {
     await page.goto(dev.url + '/?pve_q=build');
     const resource = page.locator('[data-panel-resource="proxmox"]');
@@ -1710,6 +1848,23 @@ test.describe('status Proxmox snapshot', () => {
     expect(await resource.locator('.proxmox-panel').innerHTML()).toBe(details);
     expect(page.url()).toContain('pve_q=build');
   });
+});
+
+test('panel loads one same-origin script with matching response, integrity and policy hashes', async ({page}) => {
+  const scripts = [];
+  page.on('response', response => {
+    if (response.request().resourceType() === 'script') scripts.push(response);
+  });
+  const document = await page.goto(origin);
+  expect(scripts).toHaveLength(1);
+  const hash = createHash('sha256').update(await scripts[0].body()).digest();
+  const digest = 'sha256-' + hash.toString('base64');
+  expect(scripts[0].url()).toBe(origin + '/assets/panel-refresh.js?v=' + hash.toString('hex'));
+  expect(scripts[0].headers()['cache-control']).toBe('private, max-age=31536000, immutable');
+  expect(document.headers()['cache-control']).toBe('no-store');
+  await expect(page.locator('script[src]')).toHaveAttribute('integrity', digest);
+  const policy = document.headers()['content-security-policy'].split(';').find(rule => rule.trim().startsWith('script-src '));
+  expect(policy).toContain("'" + digest + "'");
 });
 
 const host = page => page.locator('[data-panel-resource="host"]');
@@ -1836,6 +1991,41 @@ test('status polling bounds overlap and timeout, backs off on overload, honors r
   await expect(host(page)).toHaveAttribute('data-transport', 'current');
 });
 
+test('status polling retains retry deadlines and accurate feedback across tab switches', async ({page}) => {
+  await controlled(page);
+  let reads = 0;
+  await page.route(api + 'host', route => {
+    if (++reads === 1) return route.fulfill({status: 503, headers: {'Retry-After': '120'}});
+    if (reads === 2) return route.fulfill({status: 503});
+    return route.fulfill({json: observation('host', memory('61% used'))});
+  });
+  const region = host(page);
+  await page.clock.runFor(3001);
+  await expect(region).toHaveAttribute('data-transport', 'connection-error');
+  await page.evaluate(() => {
+    for (const hidden of [true, false]) {
+      Object.defineProperty(document, 'hidden', {configurable: true, value: hidden});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+  });
+  await page.clock.runFor(5000);
+  expect(reads).toBe(1);
+  await expect(region).toHaveAttribute('data-transport', 'connection-error', {timeout: 2000});
+  await expect(region.locator('[data-panel-transport]')).toContainText('Retry after');
+  await page.clock.runFor(120000);
+  await expect.poll(() => reads).toBe(2);
+  await expect(region.locator('[data-panel-transport]')).toContainText('retrying');
+  // The next failure has no server hint. Resuming must respect local backoff too.
+  await region.locator('[data-panel-pause]').click();
+  await region.locator('[data-panel-pause]').click();
+  await page.clock.runFor(5000);
+  await expect(region.locator('[data-panel-transport]')).toContainText('Retry after');
+  expect(reads).toBe(2);
+  await region.locator('[data-panel-refresh]').click();
+  await expect(region).toHaveAttribute('data-transport', 'current');
+  expect(reads).toBe(3);
+});
+
 test('status polling separates missing, stale, future, partial and authorization state without erasing values', async ({page}) => {
   await controlled(page);
   // The page clock is paused; runner timestamps can advance into its future.
@@ -1861,6 +2051,10 @@ test('status polling separates missing, stale, future, partial and authorization
   await update();
   await expect(host(page)).toHaveAttribute('data-source-health', 'incomplete');
   await expect(host(page).locator('[data-source-warnings]')).toHaveText('Collection is incomplete.');
+  next = observation('host', {metrics: [...memory('99% used').metrics, {label: 'Incomplete'}]});
+  await update();
+  await expect(host(page)).toHaveAttribute('data-transport', 'connection-error');
+  await expect(host(page).locator('[data-panel-metric="Memory"] .metric-value')).toHaveText('73% used');
   next = observation('host', {metrics: []}, {freshness: 'unavailable'});
   await update();
   await expect(host(page)).toHaveAttribute('data-source-health', 'unavailable');

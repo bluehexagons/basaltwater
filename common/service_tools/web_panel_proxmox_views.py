@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import html
 import ipaddress
 import re
@@ -12,28 +10,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from common.service_tools.web_panel_assets import integrity, script
 from lib.validation import validate_no_control_characters
 from lib.validators import validate_host
 
 
-SCRIPT = r"""(() => {
-  document.querySelectorAll('[data-pve-copy]').forEach(button => {
-    button.hidden = false;
-    button.addEventListener('click', async () => {
-      const field = button.parentElement.querySelector('[data-pve-address]');
-      const status = button.parentElement.querySelector('[data-pve-copy-status]');
-      try {
-        await navigator.clipboard.writeText(field.value);
-        status.textContent = 'Address copied.';
-      } catch {
-        field.focus();
-        field.select();
-        status.textContent = 'Address selected. Use your device’s Copy command.';
-      }
-    });
-  });
-})();""".strip()
-SCRIPT_CSP = "'sha256-" + base64.b64encode(hashlib.sha256(SCRIPT.encode()).digest()).decode() + "'"
+SCRIPT = script("proxmox.js")
+SCRIPT_CSP = "'" + integrity(SCRIPT) + "'"
 
 
 @dataclass(frozen=True)

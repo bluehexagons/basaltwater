@@ -1,0 +1,2 @@
+common/service_tools/panel_assets/*.js text eol=lf linguist-generated=true
+panel-client/src/*.ts text eol=lf
