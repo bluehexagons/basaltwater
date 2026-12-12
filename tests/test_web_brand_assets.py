@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from common.service_tools import web_panel_agent_diagnostics as readiness
 from common.service_tools import web_panel_agents as agents
 from lib.agent_tasks import AgentTasks
 from lib.agent_git_settings import AgentGitSettings
@@ -40,7 +41,7 @@ class BrandAssetTest(unittest.TestCase):
             patch.object(AgentTasks, "_load", side_effect=AssertionError("Private task storage read")),
             patch.object(AgentGitSettings, "_read", side_effect=AssertionError("Private account settings read")),
             patch.object(agents.AgentDiagnostics, "snapshot", side_effect=AssertionError("Host diagnostic state read")),
-            patch.object(agents, "inspect_agent_tools", side_effect=AssertionError("Agent credential inspection")),
+            patch.object(readiness, "inspect_agent_tools", side_effect=AssertionError("Agent credential inspection")),
             patch("lib.agent_maintenance.agent_maintenance_path", side_effect=AssertionError("Private restart hold read")),
         ):
             export_assets(Path(directory))
