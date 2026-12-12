@@ -100,8 +100,26 @@
     }
   }
 
-  function restoreFocus(region: Element, field: Element | null) {
-    if (field instanceof HTMLElement && region.contains(field) && document.activeElement !== field) field.focus({preventScroll: true});
+  function replacementControl(region: Element, field: HTMLElement) {
+    if (!field.matches('summary, a[href]')) return;
+    // Keep matches local to the original card. Several runs can have identical actions.
+    const card = field.closest<HTMLElement>('[data-publishing-card]');
+    const scope = card ? Array.from(region.querySelectorAll<HTMLElement>('[data-publishing-card]'))
+      .find(node => node.dataset.publishingCard === card.dataset.publishingCard) : region;
+    if (!scope) return;
+    if (card && field.parentElement === card && field.matches('summary')) {
+      return scope.querySelector<HTMLElement>(':scope > summary');
+    }
+    const matches = Array.from(scope.querySelectorAll<HTMLElement>(field.matches('summary') ? 'summary' : 'a[href]'))
+      .filter(node => node.textContent === field.textContent && node.getAttribute('href') === field.getAttribute('href'));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  function restoreFocus(region: Element, field: Element | null, fallback?: HTMLElement) {
+    if (!(field instanceof HTMLElement) || document.activeElement === field) return;
+    // Only restore form controls that survived the exact form comparison.
+    const target = region.contains(field) ? field : replacementControl(region, field);
+    (target ?? fallback)?.focus({preventScroll: true});
   }
 
   function applyAccountCards(root: HTMLElement, fragment: DocumentFragment) {
@@ -115,6 +133,7 @@
     const announcement = root.closest('#accounts')?.querySelector('[data-publishing-announcement]');
     const messages: string[] = [];
     const focused = document.activeElement;
+    const wasFocused = root.contains(focused);
     for (const {current, nextList} of lists) {
       const cards = new Map(Array.from(current.children, card => [card.getAttribute('data-publishing-card'), card]));
       for (const next of Array.from(nextList.children)) {
@@ -131,7 +150,7 @@
       }
       for (const obsolete of cards.values()) obsolete.remove();
     }
-    restoreFocus(root, focused);
+    if (wasFocused) restoreFocus(root, focused);
     if (announcement && messages.length) announcement.textContent = messages.join(' ');
   }
 
@@ -145,6 +164,7 @@
     const focused = document.activeElement;
     for (const [current, next] of sections) {
       if (!current || !next) continue;
+      const wasFocused = current.contains(focused);
       const previousCards = new Map(Array.from(current.querySelectorAll('[data-publishing-card]'), card =>
         [card.getAttribute('data-publishing-card'), card]));
       for (const card of next.querySelectorAll('[data-publishing-card]')) {
@@ -165,6 +185,7 @@
       const disclosure = nextTarget?.closest<HTMLDetailsElement>('details:not([open])');
       const top = disclosure && target ? target.getBoundingClientRect().top : -1;
       current.replaceChildren(...next.childNodes);
+      if (wasFocused) restoreFocus(current, focused);
       if (disclosure && nextTarget && top >= 0 && top < window.innerHeight) {
         disclosure.open = true;
         window.scrollBy(0, nextTarget.getBoundingClientRect().top - top);
@@ -183,7 +204,6 @@
       current.replaceChildren(...next.childNodes);
       if (focusedLink) (current.querySelector('a') || current.parentElement?.querySelector<HTMLElement>('button, summary'))?.focus({preventScroll: true});
     }
-    restoreFocus(main, focused);
     if (active === 'true' && root.dataset.active === 'false') {
       const announcement = main.querySelector('[data-workflow-announcement]');
       if (announcement) {
@@ -351,23 +371,9 @@
         const wasFocused = focused && current.contains(focused);
         preserveDisclosures(current, next);
         if (current.isEqualNode(next)) return;
-        let replacement: HTMLElement | undefined;
-        if (wasFocused && focused.matches('a')) {
-          replacement = Array.from(next.querySelectorAll('a')).find(link =>
-            link.getAttribute('href') === focused.getAttribute('href') && link.textContent === focused.textContent);
-        } else if (wasFocused && focused.matches('summary') && focused.parentElement?.dataset.publishingCard) {
-          const key = focused.parentElement.dataset.publishingCard;
-          replacement = Array.from(next.querySelectorAll<HTMLElement>('details[data-publishing-card] > summary')).find(summary =>
-            summary.parentElement?.dataset.publishingCard === key);
-        }
         preserveForms(current, next);
         current.replaceWith(next);
-        if (wasFocused) {
-          // A retained form keeps the actual control. A changed review must
-          // display its new revision and require a fresh confirmation.
-          if (next.contains(focused)) restoreFocus(next, focused);
-          else (replacement ?? next).focus({preventScroll: true});
-        }
+        if (wasFocused) restoreFocus(next, focused, next);
       }, rollout.querySelector('[data-rollout-status-error]'), () => rolloutState()?.active === 'true' ? 2500 : 10000);
   }
 })();

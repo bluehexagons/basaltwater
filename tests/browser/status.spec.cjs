@@ -597,6 +597,25 @@ test.describe('publishing live updates', () => {
     expect(page.url()).toBe(url + '?view=accounts');
   });
 
+  test('publishing refresh retains keyboard focus on a disclosure when its status changes', async ({page}) => {
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now() + 1000));
+    const done = publishingFragment('workflow-done');
+    await page.route(origin + '/publishing/workflow-status', route =>
+      route.fulfill({contentType: 'text/html', body: done}));
+    await openPublishing(page, 'workflow-start', '?view=history');
+    const run = page.locator('[data-publishing-card="run-run-fixture"]');
+    const summary = run.locator(':scope > summary');
+    await summary.focus();
+    await summary.press('Enter');
+    await expect(run.getByText('itch.io check queued.')).toBeVisible();
+    await page.clock.runFor(1001);
+    await expect(run.getByText('This is the current processed build on the channel.')).toBeVisible();
+    await expect(summary).toBeFocused({timeout: 2000});
+    await page.keyboard.press('Enter');
+    await expect(run).not.toHaveAttribute('open', '');
+  });
+
   test('publishing live workflow updates results and preserves an open reconciliation form', async ({page}) => {
     const url = origin + '/publishing';
     const done = publishingFragment('workflow-done');
