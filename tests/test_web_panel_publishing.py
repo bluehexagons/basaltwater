@@ -319,6 +319,40 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('name="key" type="password" value=""', accounts._send.call_args.args[1])
         self.state.publishing_auth.begin.assert_not_called()
 
+    def test_archive_restore_and_remove_only_reviewed_empty_projects(self):
+        group = save_group(self.publisher, "Old game")
+        key = group["id"]
+
+        def post(action, **extra):
+            fields = {"csrf": self.state.csrf_token, "group": key, "revision": digest(group), **extra}
+            handler = self.handler("/actions/publishing/group-" + action, fields)
+            handler.do_POST()
+            return handler
+
+        def groups():
+            with self.publisher.store.transaction() as db:
+                return self.publisher.store.records(db, "publishing_groups")
+
+        post("archive")
+        self.assertTrue(groups()[0]["archived"])
+        page = self.handler("/publishing")
+        page.do_GET()
+        body = page._send.call_args.args[1]
+        self.assertIn("Archived projects (1)", body)
+        self.assertNotIn('data-publishing-project="Old game', body)
+        self.assertIn("project changed", post("remove", confirmation="yes")._send.call_args.args[1])
+        group = groups()[0]
+        post("restore")
+        group = groups()[0]
+        self.assertNotIn("archived", group)
+        self.assertIn("Confirm permanent", post("remove")._send.call_args.args[1])
+        self.publisher.save_project("beta", str(self.repo), "butler", "owner/game:beta")
+        track = save_track(self.publisher, key, "Testing", "", "", ["beta"])
+        self.assertIn("Unlink the tracks", post("remove", confirmation="yes")._send.call_args.args[1])
+        remove_track(self.publisher, track["id"], digest(track))
+        post("remove", confirmation="yes")
+        self.assertEqual(groups(), [])
+
     def test_project_and_track_errors_restore_only_the_current_revision(self):
         csrf = self.state.csrf_token
         title = "A" * 101

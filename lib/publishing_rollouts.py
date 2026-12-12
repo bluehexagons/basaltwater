@@ -109,9 +109,32 @@ def validate_linked_destination_edit(db, previous: dict, updated: dict) -> None:
             raise RolloutError("Use the publishing project’s GitHub repository or a completed build source for this destination.")
 
 
-def remove_group(manager: Publishing, group_id: str) -> None:
+def _reviewed_group(db, group_id: str, expected: str) -> dict:
+    group = _require(db, "publishing_groups", group_id, "project")
+    if digest(group) != expected:
+        raise RolloutError("This project changed. Reopen its settings and try again.")
+    return group
+
+
+def archive_group(manager: Publishing, group_id: str, expected: str, *, archived: bool) -> None:
+    """Change project list visibility without altering destinations or pending work."""
     with manager.store.transaction() as db:
-        _require(db, "publishing_groups", group_id, "project")
+        group = _reviewed_group(db, group_id, expected)
+        if archived:
+            group["archived"] = True
+        else:
+            group.pop("archived", None)
+        manager.store.put(db, "publishing_groups", group)
+
+
+def remove_group(manager: Publishing, group_id: str, expected: str) -> None:
+    with manager.store.transaction() as db:
+        _reviewed_group(db, group_id, expected)
+        if db.execute("""
+            SELECT 1 FROM records WHERE kind='publishing_workspaces'
+            AND json_extract(document,'$.group')=? LIMIT 1
+            """, (group_id,)).fetchone():
+            raise RolloutError("This project has saved releases. Archive it to keep its history available.")
         if db.execute("""
             SELECT 1 FROM records WHERE kind='publishing_tracks'
             AND json_extract(document,'$.group')=? LIMIT 1

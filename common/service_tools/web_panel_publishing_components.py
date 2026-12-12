@@ -76,6 +76,15 @@ def _link(label: str, view: str = "projects", *, style: str = "", **selection: s
     return f'<a{css} href="{_escape(href(view, **selection))}">{_escape(label)}</a>'
 
 
+def _journey(*steps: tuple[str, str], current: int = 0) -> str:
+    items = ""
+    for number, (title, note) in enumerate(steps, 1):
+        active = ' aria-current="step"' if number == current else ""
+        items += (f'<li{active}><strong>{_escape(title)}</strong>' +
+                  (f'<span>{_escape(note)}</span>' if note else "") + '</li>')
+    return '<ol class="publishing-journey">' + items + '</ol>'
+
+
 def _panel(title: str, content: str) -> str:
     return f'<section class="publishing-card publishing-screen-card"><h2>{_escape(title)}</h2>{content}</section>'
 

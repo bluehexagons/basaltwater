@@ -6,7 +6,7 @@ from collections import Counter
 from urllib.parse import quote, urlencode
 
 from common.service_tools.web_panel_publishing_components import (
-    _PROVIDERS, _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input, _link,
+    _PROVIDERS, _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input, _journey, _link,
     _panel, _publishing_form, _screen_intro, _select, _source_fact, _status, _web_build_check,
 )
 from common.service_tools.web_panel_publishing_layout import render_screen
@@ -322,7 +322,7 @@ def render_track_releases(state, page_style: str, track_id: str, *, tag: str = "
 
 def render_projects(organization: tuple[list, list, list, dict], projects: dict, progress: dict[str, str],
                     form, tools, *, secure: bool, view: str, group_id: str = "", track_id: str = "",
-                    draft: dict | None = None) -> tuple[str, str]:
+                    draft: dict | None = None, recent: list[dict] | None = None) -> tuple[str, str]:
     from common.service_tools.web_panel_publishing_github import PATH as GITHUB_IMPORT, plan_href
     from common.service_tools.web_panel_publishing_workflow import href as release_href
 
@@ -330,7 +330,7 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
     draft = draft or {}
     owners = {key: track["group"] for track in tracks for key in track["destinations"]}
     if view == "projects":
-        return "Projects", _project_index(groups, tracks, projects, owners, tools, secure=secure)
+        return "Projects", _project_index(groups, tracks, projects, owners, tools, form, secure=secure)
     if view == "new-project":
         content = _link("Projects", "projects") + _panel(
             "Project details", form("group-save", _input("title", "Project name", draft.get("title", ""),
@@ -347,6 +347,9 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
     own_tracks = sorted((track for track in tracks if track["group"] == group_id),
                         key=lambda track: (track.get("edition") == "demo", track["name"].casefold() != "default",
                                            track["name"].casefold()))
+    identity = _hidden("group", group_id) + _hidden("revision", digest(group))
+    archived = group.get("archived")
+    restore = form("group-restore", identity, "Restore project") if secure and archived else ""
     if view == "project":
         actions = []
         primary = ""
@@ -363,6 +366,16 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
             f'<a href="https://github.com/{_escape(repository)}">{_escape(repository)}</a>' if repository else "",
             actions,
         )
+        if archived:
+            content += _panel("Archived project", "<p>Hidden from the active project list. Schedules and uploads continue.</p>" + restore)
+        if recent:
+            last = recent[0]
+            stage = "Default" if last["rollouts"].get("live") else "Testing"
+            content += _panel("Latest release", '<div class="publishing-links"><strong>' + _escape(last["tag"]) +
+                              '</strong> · ' + _escape(last["label"]) + ' · ' + stage +
+                              f'<a class="publishing-button primary" href="{_escape(release_href(group_id, last["id"]))}">'
+                              'Open release</a></div>')
+            primary = primary.replace("button primary", "button secondary")
         if primary:
             help_text = ("Choose a tag and review the archives for each storefront before preparing a build." if own_tracks else
                          "Review the repository’s publishing plan or match GitHub archives to your storefronts. Setup does not upload builds.")
@@ -406,6 +419,9 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
                     "Save name", style="primary")
     if repository:
         settings += f'<p>GitHub repository <strong>{_escape(repository)}</strong></p>'
+        if not own_tracks:
+            settings += form("github-project", _hidden("group", group_id) + _hidden("step", "quick-open"),
+                             "Set up publishing")
         settings += f'<p><a href="{_escape(plan_href(group_id))}">Import repository publishing plan</a></p>'
         settings += '<p class="publishing-links">' + "".join(_destination_setup_links(group_id, tools)) + '</p>'
     elif "gh" in tools:
@@ -415,9 +431,15 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
            and destination_matches_repository(item, repository) for item in projects.values()):
         content += _panel("Add a track with saved destinations", form(
             "track-save", _track_fields(group, {}, projects, owners, used_itch, tools, draft), "Add track", style="primary"))
-    if not own_tracks:
-        content += _panel("Remove empty project", form("group-remove", _hidden("group", group_id),
-                                                      "Remove project", style="danger"))
+    content += _panel("Archived project", restore) if archived else _panel(
+        "Archive project", '<p>Hide this project from the active list. You can restore it anytime. '
+        'Destinations, release history and uploads are preserved. ' + _link("Schedules", "jobs") +
+        ' keep running.</p>' + form("group-archive", identity, "Archive project"))
+    if not own_tracks and not recent:
+        content += _panel("Remove empty project", '<p>This permanently deletes the project entry. '
+                          'Your repository, files and standalone destinations stay in place.</p>' +
+                          form("group-remove", identity + _checkbox("confirmation", f"Remove {title} permanently", required=True),
+                               "Remove project", style="danger"))
     return "Project settings", content
 
 
@@ -439,11 +461,13 @@ def _destination_search(item: dict) -> str:
                      _PROVIDERS[item["provider"]], _destination(item)))
 
 
-def _project_index(groups: list, tracks: list, projects: dict, owners: dict, tools, *, secure: bool) -> str:
+def _project_index(groups: list, tracks: list, projects: dict, owners: dict, tools, form, *, secure: bool) -> str:
     from common.service_tools.web_panel_publishing_github import PATH as GITHUB_IMPORT
 
     standalone = sorted((item for key, item in projects.items() if key not in owners),
                         key=lambda item: (item.get("title", item["id"]).casefold(), item["target"]))
+    archived = [group for group in groups if group.get("archived")]
+    groups = [group for group in groups if not group.get("archived")]
     toolbar = ""
     if len(groups) + len(standalone) > 1:
         label = "Search projects and destinations" if standalone and groups else "Search projects" if groups else "Search destinations"
@@ -454,15 +478,17 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
     if secure:
         if "gh" in tools:
             toolbar += f'<a class="publishing-button primary" href="{GITHUB_IMPORT}">Import from GitHub</a>'
-        toolbar += _link("Create project", "new-project", style="secondary")
+        manual = _link("Create project", "new-project")
         if tools.intersection({"butler", "steamcmd"}):
-            toolbar += _link("Add a standalone destination", "new-destination")
+            manual += _link("Add a standalone destination", "new-destination")
+        toolbar += _disclose("Manual setup", '<div class="publishing-links">' + manual + '</div>')
     content = '<div class="publishing-project-toolbar">' + toolbar + '</div>' if toolbar else ""
-    if not groups and not projects:
+    if not groups and not standalone:
         if secure:
-            start = "Import a GitHub repository or create a project" if "gh" in tools else "Create a project"
-            content += _panel("Connect your first storefront", '<p>' + start + ' to group destinations for the same game. '
-                              'For a single channel or Steam app, add a standalone destination.</p>')
+            content += _panel("Connect your first storefront", _journey(
+                ("Import a project", "Choose where your finished builds come from."),
+                ("Testing", "Send a build to testers and try it out."),
+                ("Default", "Review the tested build and publish it to players.")))
         else:
             content += '<p class="empty">No publishing projects or destinations yet.</p>'
     for group in sorted(groups, key=lambda item: item["title"].casefold()):
@@ -479,7 +505,9 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
         content += (f'<article class="publishing-list-row" data-publishing-project="{_escape(search)}">'
                     '<div><h2>' + _link(group["title"], "project", group=group["id"]) + '</h2>'
                     '<p>' + _escape(details) + '</p>' + setup + '</div>'
-                    + _link("Open project", "project", group=group["id"], style="secondary") + '</article>')
+                    + '<div class="publishing-links">'
+                    + (_link("Settings", "project-settings", group=group["id"]) if secure else "")
+                    + _link("Open project", "project", group=group["id"], style="secondary") + '</div></article>')
     if standalone:
         content += '<section class="publishing-section" data-publishing-standalone><h2>Standalone destinations</h2>'
         for item in standalone:
@@ -489,6 +517,13 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
                         '</h3><p>' + _PROVIDERS[item["provider"]] + ' · ' + _escape(_destination(item)) + '</p></div>' +
                         _link("Open destination", "destination", destination=item["id"], style="secondary") + '</article>')
         content += '</section>'
+    if archived:
+        items = ""
+        for group in sorted(archived, key=lambda item: item["title"].casefold()):
+            identity = _hidden("group", group["id"]) + _hidden("revision", digest(group))
+            items += ('<article class="publishing-list-row"><h3>' + _link(group["title"], "project", group=group["id"]) +
+                      '</h3>' + (form("group-restore", identity, "Restore project") if secure else "") + '</article>')
+        content += _disclose(f"Archived projects ({len(archived)})", items)
     return content
 
 

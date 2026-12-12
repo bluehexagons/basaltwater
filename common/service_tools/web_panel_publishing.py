@@ -107,8 +107,11 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
                 schedules() + "".join(project_progress(activity).values()))
 
     if view in {"projects", "project", "project-settings", "track-settings", "new-project"}:
+        from lib.publishing_release_workflow import recent_workspaces
+
+        recent = recent_workspaces(state.publishing, group_id) if secure and group_id and view in {"project", "project-settings"} else []
         title, content = render_projects(organization, projects, project_progress(activity), form, features.tools,
-                                         secure=secure, view=view, group_id=group_id, track_id=track_id, draft=settings_draft)
+                                         secure=secure, view=view, group_id=group_id, track_id=track_id, draft=settings_draft, recent=recent)
         return screen(title, intro + content)
     if view in {"destination", "destination-settings", "new-destination"}:
         title, content = render_destination(snapshot, projects, organization, project_progress(activity), form, features.tools,

@@ -1070,6 +1070,7 @@ test('Steam destination keeps the GitHub repository and depot choices after a fa
   await page.route(origin + '/publishing/github-repositories', route =>
     route.fulfill({json: {repositories: [{name: 'owner/steam-game', private: false}]}}));
   await page.goto(origin + '/publishing');
+  await page.getByText('Manual setup', {exact: true}).click();
   await page.getByRole('link', {name: 'Add a standalone destination', exact: true}).click();
   await page.getByRole('link', {name: 'Configure Steam manually'}).click();
   const form = page.locator('form[action="/actions/publishing/project"]');

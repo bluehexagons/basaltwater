@@ -166,6 +166,9 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
                 action == "project" and values.get("provider", [""])[0] in {"steamcmd", "butler"}):
             fields = {key: entry[0] for key, entry in values.items() if key != "csrf"}
             feedback = publishing_save_feedback(action, fields, exc)
+        elif action in {"group-archive", "group-restore", "group-remove"}:
+            feedback = {"view": "project-settings", "group_id": values.get("group", [""])[0],
+                        "error": str(exc) if isinstance(exc, RolloutError) else "Reopen project settings and try again."}
         elif action in _ACCOUNT_ERRORS:
             provider = values.get("provider", [""])[0]
             account_action = action + "-" + provider if provider in {"steamcmd", "butler"} else action

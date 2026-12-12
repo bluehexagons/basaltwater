@@ -33,7 +33,8 @@ FIELDS = {
     "schedule": {"project", "interval", "source"}, "job": {"job", "action"}, "job-edit": {"job", "interval"}, "writing-task": {"project", "language", "source", "instructions"},
     "draft": {"project", "language", "title", "body", "source", "replaces", "release", "publish_at", "late_minutes"},
     "review": {"draft", "hash", "decision"}, "export": {"draft"}, "handoff": {"draft"}, "post-confirm": {"draft", "url", "confirmation"},
-    "group-save": {"group", "title"}, "group-remove": {"group"},
+    "group-save": {"group", "title"}, "group-remove": {"group", "revision", "confirmation"},
+    "group-archive": {"group", "revision"}, "group-restore": {"group", "revision"},
     "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch", "edition"},
     "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version", "source_revision", "remember"},
     "rollout-retry": {"rollout", "destination"}, "rollout-approve": {"rollout", "revision", "confirmation"},
@@ -136,8 +137,14 @@ def _rollout_action(state, action: str, values: dict[str, str], principal: str) 
     if action == "group-save":
         group = rollouts.save_group(manager, values["title"], values.get("group", ""))
         return {"fragment": "publishing-project-" + group["id"]}
+    if action in {"group-archive", "group-restore"}:
+        archive = action == "group-archive"
+        rollouts.archive_group(manager, values["group"], values["revision"], archived=archive)
+        return {"fragment": "projects" if archive else "publishing-project-" + values["group"]}
     if action == "group-remove":
-        rollouts.remove_group(manager, values["group"])
+        if values.get("confirmation") != "yes":
+            raise rollouts.RolloutError("Confirm permanent removal of this empty project.")
+        rollouts.remove_group(manager, values["group"], values["revision"])
         return {"fragment": "projects"}
     if action == "track-save":
         steam = values.get("steam", "")
@@ -207,7 +214,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
     principal = state.manifest["username"]
     if action in {"upload", "beta-promote", "rollout-approve"} and values.get("confirmation") != "yes":
         raise ValueError("Approve the exact build and destination before publishing")
-    if action in {"group-save", "group-remove", "track-save", "track-remove",
+    if action in {"group-save", "group-remove", "group-archive", "group-restore", "track-save", "track-remove",
                   "rollout-start", "rollout-retry", "rollout-approve", "rollout-steam", "rollout-itch-check",
                   "rollout-restore", "rollout-itch-allow-retry"}:
         return _rollout_action(state, action, values, principal)
