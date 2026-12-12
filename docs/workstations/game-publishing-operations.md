@@ -469,10 +469,13 @@ paths. Native upload commands use fixed arguments and generated Steam VDFs
 without `SetLive`; Steam default release/rollback always happen on Steamworks.
 An interrupted dispatch is held for reconciliation rather than repeated.
 
-The same content at the same provider/channel/app/depot returns the existing
-run across retries and restarts. The panel opens the exact run after upload or
-beta approval. Use the run’s link to return to its prepared build. Cancellation
-after dispatch can leave remote effects. An interrupted upload stays active
+For itch.io, retries reuse the existing upload when the files, channel and
+version match. A new version needs fresh approval even if the files are
+unchanged. Steam can reuse identical files for the same app and depots across
+versions. These checks survive restarts. The panel opens the exact run after
+upload or beta approval. Use the run’s link to return to its prepared build.
+
+Cancellation after dispatch can leave remote effects. An interrupted upload stays active
 until the storefront tool exits, then it needs reconciliation. Inspect the
 storefront before recording an outcome. **Not submitted** permits retry only
 after a human establishes that result. If the tool could not start, the run

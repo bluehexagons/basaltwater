@@ -359,9 +359,15 @@ with TemporaryDirectory() as directory:
                     elif mode == "upload-needs-login":
                         with patch("lib.publishing_worker.executable", return_value="/fake/butler"):
                             work(publisher, queue="dispatch")
-            if mode in {"upload-done", "upload-review"}:
-                complete_record(str(root), "export", "v3", project["record"])
+            if mode == "upload-review" and selection.get("artifact_id") == "repeated-build":
+                # Preparing the same version reuses its existing snapshot.
+                # Remove it first to check that the upload receipt survives.
+                publisher.remove_artifact(build["id"])
                 with patch.object(publisher.store, "new_id", return_value="repeated-build"):
+                    publisher.prepare(project["id"])
+            elif mode == "upload-review" and selection.get("artifact_id") == "new-version":
+                complete_record(str(root), "export", "v3", project["record"])
+                with patch.object(publisher.store, "new_id", return_value="new-version"):
                     publisher.prepare(project["id"])
             state.publishing_auth = SimpleNamespace(views=lambda: [])
             options = selection or ({"artifact_id": "build-fixture"} if mode == "upload-ready" else {"run_id": "upload-fixture"})
@@ -595,9 +601,15 @@ test.describe('publishing live updates', () => {
     const build = page.locator('[data-publishing-card="build-build-fixture"]');
     await expect(build.getByRole('link', {name: 'View upload status'})).toBeVisible();
     await expect(build.getByRole('button', {name: 'Publish to itch.io'})).toHaveCount(0);
+    await page.goto(origin + '/publishing?build=new-version');
+    const version = page.locator('[data-publishing-card="build-new-version"]');
+    const approval = version.getByRole('checkbox', {name: 'Approve v3 for example/game:web'});
+    await expect(approval).toBeVisible();
+    await expect(approval).not.toBeChecked();
+    await expect(version.getByRole('link', {name: 'View upload status'})).toHaveCount(0);
     await page.goto(origin + '/publishing?build=repeated-build');
     const repeated = page.locator('[data-publishing-card="build-repeated-build"]');
-    await expect(repeated.getByText('The same files were approved as v2.')).toBeVisible();
+    await expect(repeated.getByRole('heading', {name: /v2.*Upload recorded/})).toBeVisible();
     await expect(repeated.getByRole('button', {name: 'Publish to itch.io'})).toHaveCount(0);
     await repeated.getByRole('link', {name: 'View upload status'}).click();
     await expect(page).toHaveURL(destination);
@@ -1679,6 +1691,7 @@ test('status polling preserves scan forms and filters and updates only explicitl
   await page.clock.runFor(3001);
   await expect(scan.locator('[data-panel-summary]')).toHaveText('Diagnostic running');
   await expect(scan.locator('[data-panel-elapsed]')).toHaveText(/\d+s elapsed/);
+  await expect(scan.locator('[data-panel-results]')).toBeHidden();
   scanData = {...scanData, state: 'complete', finished_at: new Date().toISOString()};
   await scan.locator('[data-panel-refresh]').evaluate(element => element.click());
   await expect(scan.locator('[data-panel-summary]')).toHaveText('Diagnostic complete');
@@ -1687,6 +1700,7 @@ test('status polling preserves scan forms and filters and updates only explicitl
   await expect(page.getByLabel('Scan depth')).toBeFocused();
   expect(page.url()).toContain('view=projects');
   await expect(scan.getByRole('link', {name: 'Load latest scan results'})).toHaveAttribute('href', '/storage?view=projects');
+  await expect(scan.getByRole('link', {name: 'Load latest scan results'})).toBeVisible();
   let services = 0;
   page.on('request', request => { if (request.url() === api + 'services') services++; });
   await page.goto(origin + '/services');
