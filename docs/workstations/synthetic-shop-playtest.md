@@ -83,3 +83,44 @@ basaltw desktop --native evidence verify "$(jq -er '.artifact' "$RUN/finish.json
 A second test uses a new run directory and a fresh task. Compare its starting
 state to the first baseline and verify that the two task profiles have different
 paths. Keep the original seed and capture receipts with the private run notes.
+
+## Compare the next input across controller histories
+
+For a timing trial, use the same recorder and fresh profile procedure above.
+Before launch, assign a sample ID and choose a neutral move inside the fixture
+away from its controls. Fix the controller model, effort, viewer, monitor,
+window placement, preview width, crop and settling delay across trials. Record
+the invoked CLI and fixture checkout separately from the resident helper's
+`worker_provenance` and the controller host. The December baseline used
+2256 × 1504, a 1050 × 700 preview, a 403 × 226 crop and 500 ms settling.
+
+1. Inspect the starting view. Buy once with `--observe --preview-width 1050
+   --settle-ms 500`. Deliver the compact result and image together, retaining
+   the full result privately. Check the save and inspect the purchase crop.
+2. In the very next exchange, map the neutral point from **that purchase
+   capture receipt** and move once with the same observation flags. Add the
+   crop origin when using preview coordinates. Never reuse another trial's
+   target without inspecting the current layout. Keep interruptions and
+   refusals separate from successful pairs.
+3. Check one press, one release and one purchase, then quit and verify as
+   above. Repeat three times in a fresh context and three times after extended
+   work. Record intervening tasks, elapsed time and history size if available.
+   Label a compacted context as recovery. A fresh controller later in the
+   session helps check for elapsed-time effects.
+
+Join the purchase map and dispatch by observation ID. The purchase's **new**
+observation ID must match both the move map and move dispatch. Verify the
+capture and preview SHA-256 values and PNG dimensions against the paired
+receipt. On one Linux boot, report each interval and its cohort median from
+dispatch through frame receipt, capture result readiness, runner preview
+readiness, next map start and next dispatch. See the
+[receipt timing fields](playtest-preparation.md#measure-a-fixed-input-and-preview).
+Runner readiness precedes serialization and return to the host.
+
+Privately link each pair to its host tool call IDs. Ask the host for tool
+completion, image attachment and following provider request timestamps.
+Compare times only within a common clock. Keep missing stages unknown and
+report the entire runner-to-map interval even when host spans overlap it.
+For an identified bottleneck, change one variable and repeat. Require a
+median frame-to-next-dispatch reduction of at least one second that also
+exceeds the larger within-cohort range. Treat noisy results as inconclusive.

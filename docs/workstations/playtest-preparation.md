@@ -162,6 +162,9 @@ preview width, settling delay and viewer fixed. Inspect a fresh capture, map
 Keep both the input result and the preview it names. Stop if delivery or
 capture is uncertain.
 
+For a paired purchase and predetermined follow-up, use the
+[synthetic shop timing trial](synthetic-shop-playtest.md#compare-the-next-input-across-controller-histories).
+
 On Linux, the result's `timing` breaks out the capture request round trip
 (`capture_round_trip_ms`), preview generation including the image copy and
 hashes (`preview_render_ms`), and capture artifact handling including the mapping
@@ -248,6 +251,13 @@ stopped. Link the recovered frame alongside the retained receipt in the same
 ledger. Inspect that fresh frame for the action's effect and current phase
 before continuing the original match. Record a routine context rollover as a
 separate checkpoint.
+
+Before reusing a turn's clock anchor, compare the fresh view with the saved
+match, turn and phase. Link the new receipt with `evidence run checkpoint`
+and record the observed game clock. If the turn changed or its identity is
+unclear, discard the old turn anchor. Keep the original run clock and limits.
+Stay idle until the pending effect and current turn are established. A new
+view alone cannot authorize replay of an input with unknown delivery.
 
 Apply the same recovery during launcher or settings cleanup. If normal Quit
 and exit checks are already recorded, retain those receipts. Inspect the
