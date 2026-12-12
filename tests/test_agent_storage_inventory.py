@@ -103,6 +103,7 @@ class StorageInventoryTests(unittest.TestCase):
             ".local/state/basaltwater/desktop-artifacts": "desktop-artifacts",
             ".local/state/basaltwater/desktop-evidence": "desktop-recorders",
             ".local/state/basaltwater/playwright-mcp": "browser-evidence",
+            ".local/state/basaltwater/browser-tests": "browser-test-evidence",
         }
         for relative in roots:
             directory = self.home / relative
@@ -119,6 +120,32 @@ class StorageInventoryTests(unittest.TestCase):
             self.assertTrue(row["retention"])
         self.assertLessEqual(report["limits"]["entries_examined"], 64)
         self.assertNotIn("private payload", json.dumps(report))
+
+    def test_other_state_excludes_separately_reported_evidence_only_in_default_inventory(self) -> None:
+        state = self.home / ".local/state/basaltwater"
+        for name in ("browser-tests", "agent-backups", "qualification"):
+            (state / name).mkdir(parents=True)
+            (state / name / "payload").write_bytes(b"x" * 4096)
+        rows = {row["category"]: row for row in self.inspect()["candidates"]}
+        other = rows["other-basaltwater-state"]
+        self.assertEqual(other["files"], 1)
+        self.assertEqual([item["path"] for item in other["largest_children"]], [str(state / "qualification")])
+        self.assertEqual(self.inspect(state)["candidates"][0]["files"], 3)
+
+    def test_large_default_root_leaves_a_share_for_later_worktrees(self) -> None:
+        cache, trees = self.home / ".cache", self.home / ".t3/worktrees"
+        cache.mkdir()
+        trees.mkdir(parents=True)
+        for index in range(10):
+            (cache / str(index)).touch()
+        (trees / "work").write_bytes(b"x" * 4096)
+        with patch.object(inventory, "_ROOTS", ((".cache", "cache", ""), (".t3/worktrees", "trees", ""))):
+            report = self.inspect(max_entries=6)
+        rows = {row["category"]: row for row in report["candidates"]}
+        self.assertEqual(rows["cache"]["status"], "partial")
+        self.assertEqual((rows["trees"]["status"], rows["trees"]["files"]), ("measured", 1))
+        self.assertLessEqual(report["limits"]["entries_examined"], 6)
+        self.assertEqual(self.inspect(cache, max_entries=6)["candidates"][0]["files"], 6)
 
     def test_capacity_distinguishes_ram_scratch_from_disk_and_shows_available_inodes(self) -> None:
         self.mounts.return_value.update({"/tmp": "tmpfs", "/var": "xfs"})

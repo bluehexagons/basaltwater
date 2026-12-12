@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -398,24 +399,26 @@ def _install_runtime_package(config: SetupConfig, *, stable: bool = False) -> No
             _root_owned_path(destination, directory=True)
         dependency = verify_playwright_release(target, stable=stable, expected=expected)
         if target != destination:
-            # Let the configured account verify/install its own Chromium while
-            # npm's temporary settings remain private files.
-            work.chmod(0o755)
-            target.chmod(0o755)
             if not stable:
                 cli = target / "node_modules/@playwright/mcp/cli.js"
                 run([SYSTEM_NODE, str(cli), "--headless", "--isolated", "--caps", "vision",
                      "--timeout-settle", str(PLAYWRIGHT_MCP_SETTLE_TIMEOUT_MS),
                      "--output-max-size", str(PLAYWRIGHT_MCP_OUTPUT_MAX_BYTES), "--version"],
                     env=node_environment(), timeout=30, capture_output=True)
-        _install_browser(config, root=target, version=dependency)
-        if current != destination:
-            _run_smoke_test(config, candidate=target)
-            if _existing_firefox_payload(config, current):
-                _install_browser(config, root=target, version=dependency, engine="firefox")
-                _run_smoke_test(config, candidate=target, engine="firefox")
-        if target != destination:
+            # Playwright registers the absolute playwright-core directory in
+            # the user's cache. A staging path disappears after activation.
             rename_path_durable(str(target), str(destination))
+        try:
+            _install_browser(config, root=destination, version=dependency)
+            if current != destination:
+                _run_smoke_test(config, candidate=destination)
+                if _existing_firefox_payload(config, current):
+                    _install_browser(config, root=destination, version=dependency, engine="firefox")
+                    _run_smoke_test(config, candidate=destination, engine="firefox")
+        except Exception:
+            if target != destination:
+                rename_path_durable(str(destination), str(target))
+            raise
         if current != destination:
             link = work / "current"
             link.symlink_to(destination.relative_to(root))
@@ -507,12 +510,21 @@ def _install_browser(config: SetupConfig, *, root: Path, version: str, engine: s
         f"$HOME/.cache/ms-playwright/.basaltwater-{engine}-"
         f"{version}.installed"
     )
+    # Playwright uses the package path's SHA-1 as a lookup key, not a trust check.
+    core = str(root / "node_modules/playwright-core")
+    key = hashlib.sha1(core.encode(), usedforsecurity=False).hexdigest()
+    registration = f'"$PLAYWRIGHT_BROWSERS_PATH/.links/{key}"'
+    registered = (
+        f'test -f {registration} && test ! -L {registration} && '
+        f'printf %s {shlex.quote(core)} | /usr/bin/cmp -s - {registration}'
+    )
     browser_ready = not config.refresh_packages and _run_as_login_user(
         config.username,
         user_home,
         'export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" && '
         'export PLAYWRIGHT_SKIP_BROWSER_GC=1 && unset NODE_OPTIONS NODE_PATH && '
         f'test -f "{browser_marker}" && '
+        f'{registered} && '
         f'test -f "$({executable_command})" && '
         f'test -x "$({executable_command})"',
         check=False,
@@ -528,6 +540,7 @@ def _install_browser(config: SetupConfig, *, root: Path, version: str, engine: s
         'export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" && '
         'export PLAYWRIGHT_SKIP_BROWSER_GC=1 && unset NODE_OPTIONS NODE_PATH && '
         f"{SYSTEM_NODE} {shlex.quote(cli)} install {engine} && "
+        f'{registered} && '
         f'test -f "$({executable_command})" && '
         f'test -x "$({executable_command})" && '
         f"mkdir -p \"$HOME/.cache/ms-playwright\" && "

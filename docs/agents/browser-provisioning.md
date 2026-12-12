@@ -62,9 +62,14 @@ browser dependencies, and downloads each runtime's matching Chromium build into
 the target user's Playwright cache. Setup tests browser startup, interaction,
 and rendering before activating a new release. If the prior release has Firefox
 installed, setup downloads and checks the new Firefox payload as well.
-Each runtime keeps its previous
-release directories and uses a `current` link for new launches. Browser garbage
-collection is disabled to preserve matching payloads. The root-owned package
+Setup puts the verified package in its permanent release directory before
+running Playwright's installer. This keeps the user's browser cache registration
+valid after staging ends. A refresh repairs a missing or mismatched registration
+through the installer even when the Chromium executable is already present.
+Only a successful smoke test switches the `current` link. Previous releases stay
+available, and managed installs disable browser garbage collection to protect
+other consumers. Review [browser cache references](storage-cleanup-caches.md#shared-cache-conventions)
+before considering removal of older payloads. The root-owned package
 installs use isolated npm configuration with lifecycle scripts disabled.
 Both use the latest supported Node LTS from `/opt/basaltwater-node/current`.
 The [service runtime installer](../../lib/service_node.py) verifies each Linux

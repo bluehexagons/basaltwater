@@ -249,6 +249,10 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
                 self.assertEqual((root / "current").readlink(), Path("releases/0.1.2"))
                 self.assertEqual([call.kwargs.get("engine", "chromium") for call in browser.call_args_list],
                                  ["chromium", "firefox", "chromium", "firefox"])
+                for call in browser.call_args_list:
+                    self.assertEqual(call.kwargs["root"], root / "releases/0.1.2")
+                for call in smoke.call_args_list:
+                    self.assertEqual(call.kwargs["candidate"], root / "releases/0.1.2")
                 run.reset_mock()
                 smoke.reset_mock()
                 b._install_runtime_package(config)
@@ -290,7 +294,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
         opencode.assert_not_called()
         smoke.assert_called_once_with(config)
 
-    def test_browser_install_skips_only_with_marker_and_executable(self) -> None:
+    def test_browser_install_skips_only_with_marker_executable_and_registration(self) -> None:
         config = _config("codex")
         completed = SimpleNamespace(returncode=0, stdout="", stderr="")
         with (
@@ -310,6 +314,28 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
         self.assertIn('test -f "$HOME/.cache/ms-playwright/.basaltwater-chromium-', probe)
         self.assertIn(f'test -f "$({browser_automation_steps.SYSTEM_NODE} -e ', probe)
         self.assertIn(f'test -x "$({browser_automation_steps.SYSTEM_NODE} -e ', probe)
+
+    def test_browser_probe_rejects_missing_or_staged_cache_registration(self) -> None:
+        b = browser_automation_steps
+        with tempfile.TemporaryDirectory() as home:
+            cache = Path(home, ".cache", "ms-playwright")
+            (cache / ".links").mkdir(parents=True)
+            (cache / ".basaltwater-chromium-1.2.3.installed").touch()
+            # The native registry key for /fixture/node_modules/playwright-core.
+            link = cache / ".links/b9ee657d741233981a01e597eed0c09657464cc1"
+            with (patch.object(b, "_user_home", return_value=home),
+                  patch.object(b.os.path, "exists", return_value=True),
+                  patch.object(b, "_browser_executable_command", return_value="printf /bin/sh"),
+                  patch.object(b, "_run_as_login_user", return_value=SimpleNamespace(returncode=0)) as login):
+                b._install_browser(_config("codex"), root=Path("/fixture"), version="1.2.3")
+            probe = login.call_args.args[2]
+            for value, valid in ((None, False), ("/old-stage/node_modules/playwright-core", False),
+                                 ("/fixture/node_modules/playwright-core", True)):
+                with self.subTest(value=value):
+                    if value:
+                        link.write_text(value)
+                    result = subprocess.run(["/bin/sh", "-c", probe], env={"HOME": home}, timeout=5)
+                    self.assertEqual(result.returncode == 0, valid)
 
     def test_browser_install_verifies_executable_before_recording_marker(self) -> None:
         config = _config("codex")
@@ -338,6 +364,9 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
             install_command,
         )
         self.assertIn("printf '%s\\n'", install_command)
+        self.assertIn("PLAYWRIGHT_SKIP_BROWSER_GC=1", install_command)
+        self.assertLess(install_command.index(" install chromium"), install_command.index("/usr/bin/cmp"))
+        self.assertLess(install_command.index("/usr/bin/cmp"), install_command.index(".installed"))
 
     def test_opencode_registration_merges_existing_configuration(self) -> None:
         config = _config("opencode")

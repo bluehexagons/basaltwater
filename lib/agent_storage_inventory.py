@@ -34,6 +34,8 @@ _ROOTS = (
     (".local/state/basaltwater/desktop-artifacts", "desktop-artifacts", "Review completed bundles and preserve observations, receipts and media referenced by run ledgers or reports."),
     (".local/state/basaltwater/desktop-evidence", "desktop-recorders", "Preserve active recorders and completed evidence still needed by a run ledger or report."),
     (".local/state/basaltwater/playwright-mcp", "browser-evidence", "Browser captures can document project history; inspect retention and active browser output paths before curating exact old evidence."),
+    (".local/state/basaltwater/browser-tests", "browser-test-evidence", "Review completed browser test runs and referenced screenshots, traces and summaries. Preserve active runs and evidence used in reports."),
+    (".local/state/basaltwater", "other-basaltwater-state", "Other private state excluding separately measured directories. Check ownership, live work and recovery needs before reviewing old qualification bundles. Never purge the state root."),
     (".local/share/Trash/files", "trash", "User-discarded files may still be valuable; review retention before permanently deleting selected old items."),
     (".codex/packages/standalone/releases", "codex-releases", "Preserve the active release and rollback; use managed retention, never delete the whole Codex directory."),
     (".codex/cache", "codex-cache", "Protected agent directory: use managed maintenance; ordinary task write grants cannot include it."),
@@ -210,7 +212,7 @@ def _session_state_files(home: str, mounts: dict[str, str]) -> dict:
 
 
 def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, now: float,
-          age_days: tuple[int, ...] = ()) -> dict:
+          age_days: tuple[int, ...] = (), exclude_children: frozenset[str] = frozenset()) -> dict:
     result = {"path": path, "status": "unavailable", "allocated_bytes": 0, "apparent_bytes": 0,
               "files": 0, "older_than_30_days_bytes": 0, "newest_file_mtime": None,
               "owner_uid": None, "other_owner_entries": 0, "hardlinked_files": 0,
@@ -239,6 +241,8 @@ def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, 
                     raise _LimitReached
                 budget["entries"] -= 1
                 visited += 1
+                if depth == 0 and entry.name in exclude_children:
+                    continue
                 target = os.path.join(current, entry.name)
                 try:
                     info = entry.stat(follow_symlinks=False)
@@ -393,8 +397,16 @@ def inspect_storage(*, home: str | None = None, paths: list[str] | None = None,
             "free_bytes": usage.f_bavail * usage.f_frsize,
             "free_inodes": usage.f_favail, "total_inodes": usage.f_files})
     now = time.time()
-    for path, category, caution in targets:
-        record = _scan(path, mounts, budget, entry_limit=max_entries if paths else min(max_entries, 50000), now=now)
+    # Large toolchains can otherwise exhaust the budget before worktrees
+    # and temporary directories get a single observation.
+    reserve = min(2000, max_entries // len(targets)) if targets and not paths else 0
+    for index, (path, category, caution) in enumerate(targets):
+        remaining_roots = len(targets) - index - 1
+        limit = max_entries if paths else min(50000, budget["entries"] - remaining_roots * reserve)
+        excluded = frozenset()
+        if category == "other-basaltwater-state":
+            excluded = frozenset(os.path.basename(child) for child, _, _ in targets if os.path.dirname(child) == path)
+        record = _scan(path, mounts, budget, entry_limit=limit, now=now, exclude_children=excluded)
         record.update(category=category, retention=caution)
         if record["status"] in ("measured", "partial"):
             for item in (record, *record["largest_children"]):

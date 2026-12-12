@@ -87,6 +87,13 @@ Use `--path` for custom locations such as a nondefault `NVM_DIR`, `GOMODCACHE`,
 `XDG_DATA_HOME` or managed workspace root; inspection does not execute shell
 configuration or query tools to discover overrides.
 
+The `browser-test-evidence` row covers retained runs from `make browser-test`.
+The `other-basaltwater-state` row measures the rest of
+`~/.local/state/basaltwater`, excluding child directories with their own rows.
+This can reveal old qualification bundles alongside active private state.
+Use `--path` to inspect an individual bundle before proposing cleanup.
+An explicit scan of the parent includes all its children.
+
 The `filesystems` section reports the backing mount, filesystem type, free
 bytes and available inodes for the root filesystem, account home, `/tmp` and
 `/var/tmp` when accessible. Match `mount` values before comparing capacity
@@ -142,6 +149,9 @@ silently absent; a failed directory listing remains a reported collection issue.
 
 The default budget is 250000 entries across all candidates, up to 50000 per
 default root, 20 seconds cooperatively checked between entries, and depth 24.
+The scan reserves up to 2000 entries for each later default root so that
+large caches leave room for worktrees and temporary files. Unused entries
+remain available to subsequent roots. The time limit still applies throughout.
 Use `--path` up to eight times to focus a later scan; selected paths share the
 full entry budget. `--max-entries` accepts 1–2000000 and `--timeout` accepts
 1–60 seconds. Slow kernel I/O can exceed the cooperative time budget. Symlinks

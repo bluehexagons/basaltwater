@@ -239,13 +239,15 @@ Start by measuring the cache with
 `agent storage inspect` prints JSON capacity and cleanup-candidate evidence
 without deleting files, reading their contents or creating reports. Default
 roots cover caches, Trash, logs, temporary data, managed runtimes, projects,
-sessions and attachments. A separate metadata-only listing covers session
+browser test evidence, other Basaltwater state, sessions and attachments.
+A separate metadata-only listing covers session
 SQLite/WAL/SHM files, at most 1024 entries in each of `~/.codex` and
 `~/.t3/userdata`; it never opens databases.
 Repeat `--path` for up to eight exact local directories instead. Scans skip
 symlinks, nested mounts and remote or unknown filesystems. Defaults are 250000
-entries shared across roots, up to 50000 per default root, a cooperative
-20-second budget, and depth 24. `--max-entries` accepts 1–2000000 and `--timeout`
+entries shared across roots, up to 50000 per default root with up to 2000
+reserved for each later root, a cooperative 20-second budget, and depth 24.
+`--max-entries` accepts 1–2000000 and `--timeout`
 accepts 1–60 seconds. Partial and unavailable evidence is explicit; allocated
 usage is not a savings guarantee. See [storage cleanup](../agents/storage-cleanup.md)
 for retention checks and approved follow-ups.
