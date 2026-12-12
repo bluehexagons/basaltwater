@@ -1803,6 +1803,18 @@ test.describe('status agent review', () => {
     expect(reads).toEqual([]);
   });
 
+  test('maintenance check times use the browser zone while daily AI limits use UTC', async ({page, development: dev}) => {
+    await page.goto(dev.url + '/maintenance-agent');
+    await page.getByRole('button', {name: 'Check once now', exact: true}).click();
+    const checked = page.locator('.maintenance-record time[data-local-time]').first();
+    const local = await checked.evaluate(el => new Intl.DateTimeFormat(undefined, {
+      year: 'numeric', month: 'short', day: 'numeric',
+      hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+    }).format(new Date(el.dateTime)));
+    await expect(checked).toHaveText(local);
+    await expect(page.locator('footer')).toContainText('daily AI limits use UTC');
+  });
+
   test('status web summaries retain their service links and fit narrow light and dark layouts', async ({page, development: dev}, info) => {
     await page.goto(dev.url);
     const services = page.locator('[data-panel-resource="web"]');

@@ -784,6 +784,8 @@ test.describe('agent task workflow', () => {
     await page.getByRole('button', { name: 'Check once now', exact: true }).click();
     const records = page.getByRole('region', { name: 'Maintenance records', exact: true });
     await expect(records).toContainText('Synthetic development check');
+    await expect(records.locator('time[data-local-time]').first()).toHaveText('2026-01-01 09:00:00 UTC');
+    await expect(page.locator('footer')).toContainText('daily AI limits use UTC');
     await page.getByRole('navigation', { name: 'Maintenance sections' }).getByRole('link', { name: 'Settings', exact: true }).focus();
     await page.keyboard.press('Enter');
     if (await page.locator('#maintenance-settings').getAttribute('open') === null) {

@@ -117,12 +117,14 @@ class WebPanelMaintenanceTest(unittest.TestCase):
         self.assertEqual(agent.load_policy(self.policy), DEFAULTS)
 
     def test_findings_offer_cleanup_and_gateway_followups_without_ai(self) -> None:
-        report = {"checked_at": "now", "check_status": "completed", "issues": [
+        report = {"checked_at": "2026-05-20T12:30:00+02:00", "check_status": "completed", "issues": [
             {"key": "root-disk", "message": "89% used; 700 bytes available", "severity": "warning"},
             {"key": "gateway-forward:agent:old", "message": "Gateway old is unreachable", "severity": "warning"}],
             "routines": [], "review": {"status": "skipped", "reason": "Daily limit"}}
         write_json_atomic(self.reports, {"version": 1, "context": {}, "reports": [report]})
         body = self.request("/maintenance-agent")[1]
+        self.assertIn('title="2026-05-20T12:30:00+02:00">2026-05-20 10:30:00 UTC</time>', body)
+        self.assertNotIn("all times UTC", body)
         for text in ("700 bytes available", "Prepare storage cleanup", "Prepare gateway repair or retirement", "Daily limit"):
             self.assertIn(text, body)
         self.assertEqual(body.count("Gateway old is unreachable"), 1)

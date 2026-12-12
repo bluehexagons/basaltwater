@@ -78,7 +78,8 @@ def agent_document(state: Any, style: str, *, title: str, current: str, content:
         actions = f'<div class="agent-actions">{actions}</div>'
     header = f'''<header class="dashboard-header agent-header"><div><p class="eyebrow">Agents · {escape(state.manifest.get('host', 'This host'))}</p>
 <h1>{escape(title)}</h1><p class="lede">{escape(description)}</p></div>{actions}</header>'''
+    time_note = "daily AI limits use UTC" if current == "maintenance" else "all times UTC"
     return render_document(client=client, title=title, style=style + STYLE, header=header,
         content='<div class="agent-hub">' + agent_tabs(state, current) + content + '</div>',
         navigation=state.navigation("agents"),
-        footer='<footer><a href="/">Host dashboard</a><span>Refresh to see current status · all times UTC</span></footer>')
+        footer=f'<footer><a href="/">Host dashboard</a><span>Refresh to see current status · {time_note}</span></footer>')
