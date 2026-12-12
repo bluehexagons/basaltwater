@@ -34,27 +34,27 @@ except ImportError:
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
-def _direct_desktop_command(argv: list[str]) -> bool:
+def _direct_desktop_command(argv: list[str]) -> str | None:
     """Recognize frequent controller calls with no preceding root options."""
     match argv:
         case ["desktop", "--native", "map-point" | "input" | "screenshot", *_]:
-            return True
+            return argv[2]
         case ["desktop", "--native", "evidence", "records", "view", *_]:
-            return True
+            return "evidence"
         case ["desktop", "evidence", "records", "view", *_]:
-            return True
-    return False
+            return "evidence"
+    return None
 
 
 # Keep completion and diagnostics for unrecognized arguments on the full tree.
-if __name__ == "__main__" and not os.environ.get("_ARGCOMPLETE") and _direct_desktop_command(sys.argv[1:]):
+if __name__ == "__main__" and not os.environ.get("_ARGCOMPLETE") and (direct := _direct_desktop_command(sys.argv[1:])):
     from lib.batch import track_command
     from lib.desktop_cli import add_desktop_subparser, run_desktop_command
     from lib.orchestrator_bootstrap import LAUNCHER_NAME
 
     desktop_parser = argparse.ArgumentParser(prog=LAUNCHER_NAME)
     desktop_parser.set_defaults(workspace=None)
-    add_desktop_subparser(desktop_parser.add_subparsers(dest="command"))
+    add_desktop_subparser(desktop_parser.add_subparsers(dest="command"), direct_command=direct)
     desktop_args, extra = desktop_parser.parse_known_args()
     if not extra:
         sys.exit(track_command(desktop_args, lambda: run_desktop_command(desktop_args)))

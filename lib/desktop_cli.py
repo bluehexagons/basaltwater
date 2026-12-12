@@ -29,11 +29,32 @@ class _RecipeUsageError(argparse.Action):
         parser.error(self.const)
 
 
-def add_desktop_subparser(subparsers: argparse._SubParsersAction) -> None:
+def add_desktop_subparser(subparsers: argparse._SubParsersAction, *, direct_command: str | None = None) -> None:
+    """Keep direct controller calls independent of development and session setup."""
     parser = subparsers.add_parser("desktop", help="Use the shared Debian desktop or opt in to native CachyOS automation")
     parser.add_argument("--native", action=_NativeBackendAction, nargs=0, default=False,
                         help="Use KDE Wayland portal automation on CachyOS; start requests user consent")
     commands = parser.add_subparsers(dest="desktop_command", required=True)
+    if direct_command is None:
+        _add_workflow_commands(commands)
+    if direct_command in (None, "evidence"):
+        from desktop.qa_cli import add_qa_parser
+
+        evidence = commands.add_parser("evidence", help="Record manual launches, inputs and captures with project/task provenance")
+        evidence_commands = evidence.add_subparsers(dest="evidence_command", required=True)
+        add_qa_parser(commands, evidence_commands)
+        if direct_command is None:
+            _add_session_commands(commands, evidence_commands)
+    _add_capture_commands(parser, commands)
+    if direct_command is None:
+        _add_application_commands(commands)
+    _add_input_command(commands)
+    for name, command in commands.choices.items():
+        if name != "develop":
+            add_json_to_leaves(command, default=name != "check-blocking")
+
+
+def _add_workflow_commands(commands: argparse._SubParsersAction) -> None:
     preflight = commands.add_parser("preflight", help="Read-only compact manifest/provenance/status bundle with explicit gaps")
     preflight.add_argument("--repository", default=".")
     preflight.add_argument("--managed-source")
@@ -51,10 +72,9 @@ def add_desktop_subparser(subparsers: argparse._SubParsersAction) -> None:
     add_gamepad_parser(commands)
     from desktop.team_cli import add_team_parser
     add_team_parser(commands)
-    evidence = commands.add_parser("evidence", help="Record manual launches, inputs and captures with project/task provenance")
-    evidence_commands = evidence.add_subparsers(dest="evidence_command", required=True)
-    from desktop.qa_cli import add_qa_parser
-    add_qa_parser(commands, evidence_commands)
+
+
+def _add_session_commands(commands: argparse._SubParsersAction, evidence_commands: argparse._SubParsersAction) -> None:
     from desktop.accessibility_recording import add_recording_parser
     add_recording_parser(commands)
     recording = evidence_commands.add_parser("start")
@@ -100,6 +120,9 @@ def add_desktop_subparser(subparsers: argparse._SubParsersAction) -> None:
     blocking.add_argument("--flatpak", action="store_true", help="Launch the system Flathub browser")
     blocking.add_argument("--timeout", type=int, default=90, metavar="SECONDS")
     blocking.add_argument("--json", action="store_true")
+
+
+def _add_capture_commands(parser: argparse.ArgumentParser, commands: argparse._SubParsersAction) -> None:
     screenshot = commands.add_parser("screenshot", description="Debian: capture the desktop or a selected window. With --native: selected monitor only.")
     parser.native_screenshot_parser = screenshot
     screenshot.add_argument("--output", help="New PNG path; defaults to private Pictures/basaltwater artifact storage")
@@ -132,6 +155,9 @@ def add_desktop_subparser(subparsers: argparse._SubParsersAction) -> None:
                          help="JSON capture receipt (maximum 64 KiB); checks the fresh frame against status without capturing")
     mapping.add_argument("--view-origin", nargs=2, type=int, metavar=("LEFT", "TOP"),
                          help="Presented image content origin inside a viewer; points include these margins (requires --capture)")
+
+
+def _add_application_commands(commands: argparse._SubParsersAction) -> None:
     execute = commands.add_parser("exec")
     execute.add_argument("--wait-window", help="Wait for a visible window with this literal title substring")
     execute.add_argument("--timeout", type=float, default=15)
@@ -199,6 +225,9 @@ def add_desktop_subparser(subparsers: argparse._SubParsersAction) -> None:
     semantic_wait.add_argument("--timeout", type=float, default=15)
     semantic_wait.add_argument("--generation", required=True)
     semantic_wait.add_argument("--save-output", action="store_true", help="Save full JSON privately and print a bounded preview")
+
+
+def _add_input_command(commands: argparse._SubParsersAction) -> None:
     action = commands.add_parser("input", help="Apply bounded input; bind keyboard input directly to a capture receipt")
     action.add_argument("--generation", help="Required with --geometry unless using --capture")
     action.add_argument("--observation", help="Bind input to the latest screenshot's single-use observation_id")
@@ -233,9 +262,6 @@ def add_desktop_subparser(subparsers: argparse._SubParsersAction) -> None:
     action.add_argument("--settle-ms", type=int, help="Settling delay for --observe, 0–5000 ms (default: 120)")
     action.add_argument("--output", help="New PNG path for --observe; defaults to private artifact storage")
     action.add_argument("--preview-width", type=int, help="Retain a preview with --observe (1–2048 pixels)")
-    for name, command in commands.choices.items():
-        if name != "develop":
-            add_json_to_leaves(command, default=name != "check-blocking")
 
 
 _MUTATIONS = {"accessibility-record", "audio", "control", "element", "evidence", "exec", "gamepad",

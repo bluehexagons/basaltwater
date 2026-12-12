@@ -20,6 +20,7 @@ from lib.desktop_cli import add_desktop_subparser, run_desktop_command
 class DesktopLauncherTests(unittest.TestCase):
     def test_direct_desktop_commands_keep_full_parser_arguments_and_batch_boundary(self):
         import basaltwater
+        from desktop.qa_cli import add_qa_parser
 
         parser, _, _ = basaltwater.create_basaltwater_parser()
         for words in (
@@ -39,10 +40,13 @@ class DesktopLauncherTests(unittest.TestCase):
                     patch("lib.batch.track_command", side_effect=lambda args, action: action()) as track,
                     patch("lib.desktop_cli.run_desktop_command", return_value=7) as dispatch,
                     patch("lib.agent_cli.add_agent_subparser", side_effect=AssertionError("unrelated parser built")),
+                    patch("desktop.development.add_development_parser", side_effect=AssertionError("development parser built")),
+                    patch("desktop.qa_cli.add_qa_parser", wraps=add_qa_parser) as qa,
                     self.assertRaises(SystemExit) as stopped,
                 ):
                     runpy.run_path(basaltwater.__file__, run_name="__main__")
                 self.assertEqual(stopped.exception.code, 7)
+                self.assertEqual(qa.call_count, int("evidence" in words))
                 track.assert_called_once()
                 self.assertEqual(track.call_args.args[0], expected)
                 dispatch.assert_called_once_with(expected)
