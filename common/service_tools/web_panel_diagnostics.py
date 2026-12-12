@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 
 from common.service_tools.web_panel_templates import NavigationItem, panel_navigation, render_document, render_heading
 from common.service_tools.web_panel_agent_tools import tool_link
+from common.service_tools.web_panel_refresh import render_log_time
 from lib.diagnostic_redaction import redact_diagnostic_text as _redact_log_message
 
 SYSTEM_UNITS = {
@@ -82,6 +83,40 @@ _MAX_BYTES = 64 * 1024
 _TIMEOUT = 5
 _COLLECTORS = threading.BoundedSemaphore(2)
 
+STYLE = """
+.diagnostic-controls {container-type:inline-size}
+.diagnostic-filters {font-size:.9375rem;grid-template-columns:1.2fr 1fr 1.2fr 1.4fr auto}
+#service-filter {scroll-margin-top:3.5rem}
+@container (max-width:64rem) {
+  .diagnostic-filters {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .diagnostic-filters > div:last-of-type {grid-column:span 2}
+}
+@container (max-width:42rem) {
+  .diagnostic-filters {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .diagnostic-filters > div:last-of-type {grid-column:auto}
+  .diagnostic-filters button {grid-column:1/-1}
+}
+@container (max-width:29rem) {
+  .diagnostic-filters {grid-template-columns:minmax(0,1fr);padding:14px}
+}
+.diagnostic-controls .endpoint,.diagnostic-runtime .endpoint {font-size:.875rem}
+#diagnostic-results {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
+  gap:4px 16px;padding:10px 16px;margin:16px 0;scroll-margin-top:16px;
+  border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:6px}
+#diagnostic-results p {margin:0;font-size:.9375rem}
+#diagnostic-results code {display:block;font-size:.8125rem;color:var(--muted)}
+#diagnostic-results .catalog-nav,.journal-tools {margin:0}
+.diagnostic-runtime .endpoint {margin-top:6px}
+.diagnostic-runtime .metric {min-height:0;border-color:var(--divider);box-shadow:none}
+.diagnostic-runtime .metric-value {font-size:1rem}
+.journal-scope {font-size:.9375rem;margin-bottom:8px}
+.journal-scope code {white-space:pre-wrap}
+.journal-tools {margin:-6px 0 6px}
+.journal-entry time {color:var(--muted);font-size:.875rem}
+.journal-entry pre {margin:8px 0 0;font-size:.875rem}
+.journal-entry {min-width:0;padding:12px 14px}
+"""
+
 
 @dataclass(frozen=True)
 class DiagnosticQuery:
@@ -90,6 +125,7 @@ class DiagnosticQuery:
     priority: str = "4"
     load: bool = False
     search: str = ""
+    explicit_service: bool = False
 
 
 def parse_query(raw: str) -> DiagnosticQuery:
@@ -112,6 +148,7 @@ def parse_query(raw: str) -> DiagnosticQuery:
         priority=values.get("priority", ["4"])[0],
         load="load" in values,
         search=values.get("search", [""])[0],
+        explicit_service="service" in values,
     )
 
 
@@ -275,6 +312,28 @@ def _property_value(key: str, value: str) -> str:
     return value
 
 
+def _journal_tools(query: DiagnosticQuery) -> str:
+    """Change one applied filter at a time, leaving any other constraints intact."""
+    filters = {"service": query.service, "window": query.window, "priority": query.priority,
+               "search": query.search, "load": "1"}
+    changes = []
+    if query.search:
+        changes.append(("Clear message filter", "search", ""))
+    if query.priority != "7":
+        changes.append(("Show all priorities", "priority", "7"))
+    if query.window in {"1h", "boot"}:
+        changes.append(("Search last 24 hours", "window", "24h"))
+    elif query.window == "24h":
+        changes.append(("Search last 7 days", "window", "168h"))
+    if not changes:
+        return ""
+    links = []
+    for label, key, value in changes:
+        params = urllib.parse.urlencode({**filters, key: value})
+        links.append(f'<a href="/logs?{html.escape(params)}#diagnostic-results">{label}</a>')
+    return f'<nav class="catalog-nav journal-tools" aria-label="Adjust journal filters">{"".join(links)}</nav>'
+
+
 def render_diagnostics(
     query: DiagnosticQuery,
     style: str,
@@ -287,11 +346,12 @@ def render_diagnostics(
     """Render a separate screen; opening the form never invokes a collector."""
 
     sources = dict(SOURCES if sources is None else sources)
-    if query.service not in sources and not query.load and query.service == "nginx.service" and sources:
+    if (not query.explicit_service and not query.load and query.service == "nginx.service"
+            and query.service not in sources and sources):
         query = replace(query, service=next(iter(sources)))
     if query.service not in sources:
         # A saved link can still inspect historical logs after removal.
-        sources[query.service] = SOURCES[query.service] + " (not installed; historical logs)"
+        sources[query.service] = SOURCES[query.service] + " (historical logs)"
 
     content = '<p class="empty">Choose a service and select Load diagnostics. No log query has run yet.</p>'
     if query.load:
@@ -311,8 +371,8 @@ def render_diagnostics(
             message = event["message"]
             safe_message = _redact_log_message(message) if isinstance(message, str) else "[Invalid message omitted]"
             rows.append(
-                '<li class="event journal-entry journal-{}"><div class="event-head"><time>{}</time><span class="badge {}">{}</span></div><pre>{}</pre></li>'.format(
-                    badge, html.escape(event["timestamp"]), badge, severity, html.escape(safe_message),
+                '<li class="event journal-entry journal-{}"><div class="event-head">{}<span class="badge {}">{}</span></div><pre>{}</pre></li>'.format(
+                    badge, render_log_time(event["timestamp"], compact=True), badge, severity, html.escape(safe_message),
                 )
             )
         if rows:
@@ -320,45 +380,43 @@ def render_diagnostics(
         elif result["issues"]:
             logs = '<p class="empty">No matching entries are visible. Collection notices above explain the limits; this is not proof of a clean service.</p>'
         else:
-            logs = '<p class="empty">No matching entries were returned for these filters. Try all priorities or a wider time window; older entries may have rotated out.</p>'
-        broader = []
-        for label, changes in (
-            ("Show all priorities", {"priority": "7"}),
-            ("Search last 24 hours", {"window": "24h"}),
-        ):
-            filters = {"service": query.service, "window": query.window, "priority": query.priority, "search": query.search, "load": "1"}
-            if all(filters[key] == value for key, value in changes.items()):
-                continue
-            filters.update(changes)
-            broader.append('<a href="/logs?{}">{}</a>'.format(
-                html.escape(urllib.parse.urlencode(filters), quote=True), label,
-            ))
-        logs += '<p class="endpoint">{}</p>'.format(" · ".join(broader)) if broader else ""
-        content = f'''{warning}<section aria-labelledby="runtime-heading">{render_heading("Runtime details", "service-status", heading_id="runtime-heading")}
-<p class="endpoint">Current values; restart counts and resource accounting depend on the service manager.</p>
-<dl class="overview-grid">{metrics}</dl></section>
-<section aria-labelledby="journal-heading"><div class="section-heading">{render_heading("Recent journal entries", "diagnostics", heading_id="journal-heading")}<span class="count">{len(rows)} entries · newest first · UTC · maximum 100</span></div>{logs}</section>'''
+            logs = '<p class="empty">No matching entries were returned for these filters. Older entries may have rotated out.</p>'
+        runtime = ('<p class="endpoint">Current values depend on the service manager and its accounting settings.</p>'
+                   f'<dl class="overview-grid">{metrics}</dl>' if metrics else
+                   '<p class="empty">No runtime details were reported for this service.</p>')
+        search = f' · Message contains <bdi><code>{html.escape(query.search)}</code></bdi>' if query.search else ""
+        count = "1 entry" if len(rows) == 1 else f"{len(rows)} entries"
+        content = f'''<div id="diagnostic-results" tabindex="-1">
+<p>Results for <strong>{html.escape(sources[query.service])}</strong><code>{html.escape(query.service)}</code></p>
+<nav class="catalog-nav" aria-label="Diagnostic results"><a href="#service-filter">Edit filters</a><a href="#journal-heading">Jump to entries</a><a href="#ssh-inspection">SSH command</a></nav></div>
+{warning}<section class="diagnostic-runtime" aria-labelledby="runtime-heading">{render_heading("Runtime details", "service-status", heading_id="runtime-heading")}
+{runtime}</section>
+<section aria-labelledby="journal-heading"><div class="section-heading">{render_heading("Recent journal entries", "diagnostics", heading_id="journal-heading")}<span class="count">{count} · newest first · maximum 100</span></div>
+<div class="journal-scope">{html.escape(query.service)} · {WINDOWS[query.window]} · {PRIORITIES[query.priority]}{search}</div>
+{_journal_tools(query)}{logs}</section>'''
     ssh_command = shlex.join([
         *([] if query.service == "t3code.service" else ["sudo"]),
         *_journal_command(query), "--output=short-iso", "--utc",
     ])
     header = f'''<header><p class="eyebrow">Basaltwater web panel</p><h1>Service diagnostics</h1>
 <p class="lede">Inspect runtime details and recent logs on <code>{html.escape(host)}</code>.</p></header>'''
-    body = f'''<form class="diagnostic-filters" method="get" action="/logs">
+    body = f'''<div class="diagnostic-controls"><form class="diagnostic-filters" method="get" action="/logs#diagnostic-results">
 <div><label for="service-filter">Service</label><select id="service-filter" name="service">{_options(sources, query.service)}</select></div>
 <div><label for="window-filter">Time window</label><select id="window-filter" name="window">{_options(WINDOWS, query.window)}</select></div>
 <div><label for="priority-filter">Severity</label><select id="priority-filter" name="priority">{_options(PRIORITIES, query.priority)}</select></div>
 <div><label for="message-filter">Message contains</label><input id="message-filter" name="search" type="search" maxlength="120" value="{html.escape(query.search, quote=True)}" placeholder="Optional text"></div>
 <button name="load" value="1" type="submit">Load diagnostics</button></form>
-<p class="endpoint">Only logs readable by the panel account are included. System and user journals have separate permissions. Messages are supplied by services; review them before sharing.</p>
-{tool_link("logs", "Prepare agent log review", service=query.service, window=query.window, priority=query.priority) if agent_tools else ""}
-{content}<details><summary>Continue inspection over SSH</summary>
-<p>Run on this host for the same filters. System logs may require administrator access; user logs belong to the signed-in Linux user.</p>
+<p class="endpoint">Only logs readable by the panel account are included. Review service messages before sharing. Search text appears in the URL.</p></div>
+{content}<details><summary id="ssh-inspection">Continue inspection over SSH</summary>
+<p>Run on this host for <code>{html.escape(query.service)}</code>. Load diagnostics to apply any filter edits to this command. System logs may require administrator access. User logs belong to the signed-in Linux user.</p>
 <pre><code>{html.escape(ssh_command)}</code></pre></details>'''
-    footer = '<footer><a href="/">Back to dashboard</a><span>Loaded on request · no automatic refresh</span></footer>'
+    if agent_tools:
+        body += tool_link("logs", "Prepare agent log review", service=query.service, window=query.window, priority=query.priority)
+        body += f'<p class="endpoint">Uses {html.escape(query.service)}, {WINDOWS[query.window].lower()} and {PRIORITIES[query.priority].lower()}. Message search text is excluded.</p>'
+    footer = '<footer><a href="#service-filter">↑ Back to filters</a><a href="/">Back to dashboard</a><span>Loaded on request · no automatic refresh</span></footer>'
     return render_document(
         title=f"Service diagnostics · {host}",
-        style=style,
+        style=style + STYLE,
         header=header,
         content=body,
         navigation=panel_navigation(current="logs") if navigation is None else navigation,

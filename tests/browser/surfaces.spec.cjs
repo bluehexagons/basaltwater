@@ -986,6 +986,7 @@ test.describe('host inspection', () => {
     expect(new URL(page.url()).searchParams.has('load')).toBe(false);
 
     const search = 'upstream "probe" <tag> & connection';
+    await page.setViewportSize({ width: 375, height: 800 });
     await page.getByLabel('Time window', { exact: true }).selectOption('boot');
     await page.getByLabel('Severity', { exact: true }).selectOption('3');
     await page.getByLabel('Message contains', { exact: true }).fill(search);
@@ -999,6 +1000,20 @@ test.describe('host inspection', () => {
     await expect(page.locator('.journal-entry')).toHaveCount(1);
     await expect(page.locator('.journal-entry')).toContainText('Synthetic upstream connection refused');
     await expect(page.locator('.journal-entry').getByText('Error', { exact: true })).toBeVisible();
+    await expect(page.locator('#diagnostic-results')).toBeInViewport();
+    await page.screenshot({ path: info.outputPath('diagnostics-compact.png'), fullPage: true });
+    await page.getByRole('link', { name: 'Jump to entries' }).click();
+    await expect(page.locator('#journal-heading')).toBeInViewport();
+    await page.getByRole('link', { name: 'Edit filters' }).click();
+    await expect(page.locator('#service-filter')).toBeFocused();
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.screenshot({ path: info.outputPath('diagnostics-desktop.png'), fullPage: true });
+    await page.locator('#service-filter').selectOption('nginx.service');
+    await page.locator('#message-filter').fill('new, unsubmitted query');
+    await expect(page.locator('.journal-scope')).toContainText('auto-update-apt.service · Current boot · Errors only');
+    await expect(page.locator('.journal-scope code')).toHaveText(search);
+    await expect(page.locator('.journal-scope tag')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Prepare agent log review' })).toHaveAttribute('href', /service=auto-update-apt\.service&window=boot&priority=3$/);
     await page.getByRole('link', { name: 'Show all priorities', exact: true }).click();
     await expect(page.getByLabel('Severity', { exact: true })).toHaveValue('7');
     await expect(page.getByLabel('Time window', { exact: true })).toHaveValue('boot');
@@ -1010,13 +1025,15 @@ test.describe('host inspection', () => {
     await expect(page.getByRole('link', { name: 'Show all priorities', exact: true })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Search last 24 hours', exact: true })).toHaveCount(0);
     const ssh = page.locator('details').filter({ has: page.getByText('Continue inspection over SSH', { exact: true }) });
-    await ssh.locator('summary').focus();
+    await page.getByRole('link', { name: 'SSH command' }).click();
+    await expect(ssh.locator('summary')).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(ssh.locator('code')).toContainText('--unit=auto-update-apt.service');
-    await expect(ssh.locator('code')).toContainText('--priority=7');
-    await expect(ssh.locator('code')).toContainText('--since=-24h');
-    await expect(ssh.locator('code')).toContainText('--grep=upstream');
-    await expect(ssh.locator('code')).toContainText('<tag>');
+    const command = ssh.locator('pre code');
+    await expect(command).toContainText('--unit=auto-update-apt.service');
+    await expect(command).toContainText('--priority=7');
+    await expect(command).toContainText('--since=-24h');
+    await expect(command).toContainText('--grep=upstream');
+    await expect(command).toContainText('<tag>');
     await expect(ssh.locator('tag')).toHaveCount(0);
     for (const colorScheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme });
@@ -1026,6 +1043,17 @@ test.describe('host inspection', () => {
       await expect(page.getByRole('button', { name: 'Load diagnostics', exact: true })).toBeVisible();
     }
     await page.screenshot({ path: info.outputPath('diagnostics-mobile-dark.png'), fullPage: true });
+    await page.getByRole('link', { name: 'Search last 7 days' }).click();
+    await expect(page.locator('.journal-scope')).toContainText('Last 7 days');
+    await expect(page.locator('.journal-scope code')).toHaveText(search);
+    await page.getByRole('link', { name: 'Clear message filter' }).click();
+    await expect(page.locator('#message-filter')).toHaveValue('');
+    await expect(page.locator('.journal-scope')).toHaveText('auto-update-apt.service · Last 7 days · All priorities');
+    await expect(page.getByRole('navigation', { name: 'Adjust journal filters' })).toHaveCount(0);
+    await expect(command).toContainText('--since=-168h');
+    await expect(command).not.toContainText('--grep=');
+    await page.getByRole('link', { name: 'Back to filters' }).click();
+    await expect(page.locator('#service-filter')).toBeInViewport();
 
     const toolbar = page.locator('#panel-development');
     for (const scenario of ['empty', 'degraded']) {
@@ -1050,6 +1078,7 @@ test.describe('host inspection', () => {
       if (scenario === 'empty') {
         await expect(page.locator('.journal-entry')).toHaveCount(0);
         await expect(page.getByText('No matching entries were returned for these filters.', { exact: false })).toBeVisible();
+        await expect(page.getByText('No runtime details were reported for this service.')).toBeVisible();
         await expect(page.locator('.audit-issues')).toHaveCount(0);
         await expect(page.getByRole('link', { name: 'Show all priorities', exact: true })).toBeVisible();
       } else {

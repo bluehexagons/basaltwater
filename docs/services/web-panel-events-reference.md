@@ -119,9 +119,14 @@ uptimes; calendar and interval deadlines remain visible together when both apply
 elevation. Select a time window, severity, and literal case-insensitive text;
 the panel shows up to 100 newest matching entries. Each collection is limited
 to five seconds and 64 KiB, with at most two concurrent requests. Empty,
-unavailable, timed-out, or truncated results are shown explicitly. Broaden
-the query with links to all priorities or the last 24 hours while retaining
-the selected service and literal message search. Notices distinguish missing
+unavailable, timed-out, or truncated results are shown explicitly. The journal
+lists the service and filters that produced the entries. **Edit filters**
+returns to the form. Choose **Load diagnostics** to apply edits. The links
+above the entries change just one applied filter. Use them to clear the message
+search, show all priorities or search the last 24 hours and then the last
+seven days. Message searches appear in the URL and SSH command and are
+excluded from agent review links. Saved links to removed services retain
+the requested unit for historical logs. Notices distinguish missing
 units, journal permission failures, unavailable user service managers, and
 missing diagnostic commands. A successful empty query is distinct from an
 unavailable collector; reaching 100 entries shows an explicit limit notice.

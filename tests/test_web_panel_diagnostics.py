@@ -119,6 +119,20 @@ class DiagnosticQueryTest(unittest.TestCase):
         self.assertIn("Show all priorities", page)
         self.assertIn("Search last 24 hours", page)
         self.assertIn("service=ssh.service&amp;window=1h&amp;priority=7&amp;search=failed%5B1%5D&amp;load=1", page)
+        self.assertIn("service=ssh.service&amp;window=1h&amp;priority=4&amp;search=&amp;load=1#diagnostic-results", page)
+
+    def test_results_show_the_executed_query_and_unavailable_runtime(self) -> None:
+        with patch.object(diagnostics, "collect_diagnostics", return_value={"issues": [], "events": [], "properties": {}}):
+            query = diagnostics.parse_query("service=ssh.service&window=24h&priority=3&search=%3Ctag%3E&load=1")
+            page = diagnostics.render_diagnostics(query, "", "host")
+            widest = diagnostics.render_diagnostics(diagnostics.parse_query("window=168h&priority=7&load=1"), "", "host")
+        self.assertIn("No runtime details were reported", page)
+        self.assertIn("ssh.service · Last 24 hours · Errors only", page)
+        self.assertIn("<bdi><code>&lt;tag&gt;</code></bdi>", page)
+        self.assertNotIn("<tag>", page)
+        self.assertIn("service=ssh.service&amp;window=168h&amp;priority=3&amp;search=%3Ctag%3E&amp;load=1", page)
+        self.assertNotIn("Adjust journal filters", widest)
+        self.assertNotIn("Search last 24 hours", widest)
 
     def test_missing_unit_and_collection_failure_are_explained_separately(self) -> None:
         with patch.object(diagnostics, "_bounded_command", side_effect=[
@@ -261,6 +275,17 @@ class DiagnosticQueryTest(unittest.TestCase):
                 diagnostics.DiagnosticQuery(load=True), "", "host", sources={"ssh.service": "SSH"},
             )
         self.assertEqual(collect.call_args.args[0].service, "nginx.service")
+
+    def test_explicit_gateway_link_preserves_historical_service_before_loading(self) -> None:
+        with patch.object(diagnostics, "collect_diagnostics") as collect:
+            page = diagnostics.render_diagnostics(
+                diagnostics.parse_query("service=nginx.service"), "", "host",
+                agent_tools=True, sources={"ssh.service": "SSH"},
+            )
+        collect.assert_not_called()
+        self.assertIn('value="nginx.service" selected>Web gateway (historical logs)', page)
+        self.assertIn("--unit=nginx.service", page)
+        self.assertIn("tool=logs&amp;service=nginx.service", page)
 
     def test_busy_collectors_do_not_start_processes(self) -> None:
         with (
