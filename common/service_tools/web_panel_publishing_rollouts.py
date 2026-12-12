@@ -12,6 +12,7 @@ from common.service_tools.web_panel_publishing_components import (
 from common.service_tools.web_panel_publishing_layout import render_screen
 from common.service_tools.web_panel_publishing_navigation import record_href
 from common.service_tools.web_panel_publishing_releases import archive_size_label, github_release_error
+from lib.publishing import destination_revision
 from lib.publishing_github import BROWSE_ASSETS_PER_RELEASE, ReleaseImportError, expand_asset_pattern, published_release_archives
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
 from lib.publishing_platforms import suggest_itch_archive
@@ -102,7 +103,8 @@ def _steam_label(branch: str) -> str:
 
 
 def _track_fields(group: dict, track: dict, projects: dict, owners: dict[str, str], used_itch: set[str], tools, draft: dict) -> str:
-    available = [item for item in projects.values() if owners.get(item["id"], group["id"]) == group["id"]
+    available = [item for item in projects.values() if not item.get("archived")
+                 and owners.get(item["id"], group["id"]) == group["id"]
                  and (destination_matches_group(item, group) or item["id"] in track.get("destinations", ()))
                  and (item["provider"] in tools or item["id"] in track.get("destinations", ()))]
     steam = sorted(((item["id"], _destination(item)) for item in available if item["provider"] == "steamcmd"), key=lambda row: row[1])
@@ -454,7 +456,7 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
                       _link("Edit track", "track-settings", track=track["id"]) + '</div>')
         content += _panel("Release tracks", items)
     if any(owners.get(item["id"], group_id) == group_id and item["provider"] in tools and item["id"] not in used_itch
-           and destination_matches_group(item, group) for item in projects.values()):
+           and not item.get("archived") and destination_matches_group(item, group) for item in projects.values()):
         content += _panel("Add a track with saved destinations", form(
             "track-save", _track_fields(group, {}, projects, owners, used_itch, tools, draft), "Add track", style="primary"))
     content += _panel("Archived project", restore) if archived else _panel(
@@ -493,18 +495,38 @@ def _destination_search(item: dict) -> str:
                      _PROVIDERS[item["provider"]], _destination(item)))
 
 
+def _destination_row(item: dict, form, secure: bool) -> str:
+    key = item["id"]
+    name = item.get("title", key)
+    attrs = ""
+    actions = _link("Manage", "destination-settings", destination=key) if secure else ""
+    if item.get("archived"):
+        identity = _hidden("id", key) + _hidden("revision", destination_revision(item))
+        actions += form("destination-restore", identity, "Restore destination")
+    else:
+        attrs = f' data-publishing-project="{_escape(_destination_search(item))}"'
+        actions += _link("Open destination", "destination", destination=key, style="secondary")
+    source = item.get("github_repository") or ("Shared ZIP" if item.get("archive_root") else "Completed build")
+    return (f'<article class="publishing-list-row"{attrs}><div><h3>' + _link(name, "destination", destination=key) +
+            '</h3><p>' + _PROVIDERS[item["provider"]] + ' · ' + _escape(_destination(item)) + '</p>' +
+            '<p class="publishing-muted">' + _escape(source) + '</p></div>' +
+            '<div class="publishing-links">' + actions + '</div></article>')
+
+
 def _project_index(groups: list, tracks: list, projects: dict, owners: dict, tools, form, *, secure: bool) -> str:
     from common.service_tools.web_panel_publishing_github import PATH as GITHUB_IMPORT
 
     standalone = sorted((item for key, item in projects.items() if key not in owners),
                         key=lambda item: (item.get("title", item["id"]).casefold(), item["target"]))
+    inactive = [item for item in standalone if item.get("archived")]
+    standalone = [item for item in standalone if not item.get("archived")]
     archived = [group for group in groups if group.get("archived")]
     groups = [group for group in groups if not group.get("archived")]
     toolbar = ""
     if len(groups) + len(standalone) > 1:
         label = "Search projects and destinations" if standalone and groups else "Search projects" if groups else "Search destinations"
         toolbar += ('<div class="publishing-form publishing-project-search" data-publishing-project-search hidden>'
-                    f'<label>{label}<input type="search" autocomplete="off" placeholder="Name, repo, track, or target"></label>'
+                    f'<label>{label}<input type="search" autocomplete="off" placeholder="Name, repo or target"></label>'
                     '<button type="button" class="publishing-button secondary" data-project-clear hidden>Clear search</button>'
                     '<p class="publishing-muted" role="status"></p></div>')
     if secure:
@@ -515,9 +537,9 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
         manual = _link("Create project", "new-project")
         if tools.intersection({"butler", "steamcmd"}):
             manual += _link("Add a standalone destination", "new-destination")
-        toolbar += _disclose("Manual setup", '<div class="publishing-links">' + manual + '</div>')
+        toolbar += '<div class="publishing-links">' + manual + '</div>'
     content = '<div class="publishing-project-toolbar">' + toolbar + '</div>' if toolbar else ""
-    if not groups and not standalone and not archived:
+    if not groups and not standalone and not archived and not inactive:
         if secure:
             content += _panel("Your first release", _journey(
                 ("Import a project", "Choose where your finished builds come from."),
@@ -544,13 +566,10 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
                     + _link("Open project", "project", group=group["id"], style="secondary") + '</div></article>')
     if standalone:
         content += '<section class="publishing-section" data-publishing-standalone><h2>Standalone destinations</h2>'
-        for item in standalone:
-            name = item.get("title", item["id"])
-            content += (f'<article class="publishing-list-row" data-publishing-project="{_escape(_destination_search(item))}">'
-                        '<div><h3>' + _link(name, "destination", destination=item["id"]) +
-                        '</h3><p>' + _PROVIDERS[item["provider"]] + ' · ' + _escape(_destination(item)) + '</p></div>' +
-                        _link("Open destination", "destination", destination=item["id"], style="secondary") + '</article>')
-        content += '</section>'
+        content += "".join(_destination_row(item, form, secure) for item in standalone) + '</section>'
+    if inactive:
+        content += _disclose(f"Archived destinations ({len(inactive)})",
+                             "".join(_destination_row(item, form, secure) for item in inactive))
     if archived:
         items = ""
         for group in sorted(archived, key=lambda item: item["title"].casefold()):

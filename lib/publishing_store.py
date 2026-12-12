@@ -128,7 +128,7 @@ class PublishingStore:
         return [json.loads(row[0]) for row in rows]
 
     def snapshot(self, *, include_uploads: bool = False, run_id: str = "", artifact_id: str = "",
-                 preparation_id: str = "") -> dict:
+                 preparation_id: str = "", all_destinations: bool = False) -> dict:
         from lib.publishing_release_storage import archive_default
 
         with self.transaction() as db:
@@ -145,6 +145,11 @@ class PublishingStore:
                 "releases": ("prepared-beta", "promotion-queued", "awaiting-steamworks", "unknown"),
             }
             for kind in ("projects", "artifacts", "runs", "jobs", "drafts", "releases", "accounts", "preparations"):
+                # The management list needs every saved destination, even ones
+                # without recent activity. Keep polling and history bounded.
+                if kind == "projects" and all_destinations:
+                    result[kind] = self.records(db, kind)
+                    continue
                 records = []
                 states = actionable.get(kind, ())
                 priority = ""

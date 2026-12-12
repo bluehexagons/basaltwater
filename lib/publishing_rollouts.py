@@ -6,7 +6,7 @@ from contextlib import nullcontext
 import json
 import re
 
-from lib.publishing import Publishing, project_revision, provider, steam_depots, target
+from lib.publishing import Publishing, destination_revision, project_revision, provider, steam_depots, target
 from lib.publishing_archive import retained_archives
 from lib.publishing_build_status import BuildSource, project_build_sources
 from lib.publishing_github import ReleaseImportError, published_release_archives, release_asset_name
@@ -144,6 +144,51 @@ def archive_group(manager: Publishing, group_id: str, expected: str, *, archived
         manager.store.put(db, "publishing_groups", group)
 
 
+def _destinations_in_use(db, ids: list[str], group_id: str = "") -> bool:
+    """Check the full history, including records outside the panel snapshot."""
+    return bool(ids and db.execute("""
+        WITH targets AS (SELECT value FROM json_each(?))
+        SELECT 1 FROM records WHERE
+          (kind IN ('artifacts','runs','jobs','drafts','releases','preparations')
+           AND json_extract(document,'$.project') IN targets)
+          OR (kind='publishing_tracks' AND json_extract(document,'$.group')<>?
+              AND EXISTS (SELECT 1 FROM json_each(document,'$.destinations') WHERE value IN targets))
+          OR (kind='rollouts' AND EXISTS (
+              SELECT 1 FROM json_each(document,'$.members') WHERE json_extract(value,'$.project') IN targets))
+        LIMIT 1
+        """, (json.dumps(ids), group_id)).fetchone())
+
+
+def destination_removable(manager: Publishing, key: str) -> bool:
+    with manager.store.transaction() as db:
+        return not _destinations_in_use(db, [key])
+
+
+def manage_destination(manager: Publishing, key: str, expected: str, action: str) -> None:
+    """Change visibility or forget an unused, unlinked storefront configuration."""
+    with manager.store.transaction() as db:
+        item = _require(db, "projects", key, "destination")
+        if destination_revision(item) != expected:
+            raise RolloutError("This destination changed. Review its settings and try again.")
+        if db.execute("""
+            SELECT 1 FROM records, json_each(document, '$.destinations') AS member
+            WHERE kind='publishing_tracks' AND member.value=? LIMIT 1
+            """, (key,)).fetchone():
+            raise RolloutError("Unlink this destination from its release tracks first.")
+        if action == "destination-remove":
+            if _destinations_in_use(db, [key]):
+                raise RolloutError("This destination has activity. Archive it to preserve its history.")
+            db.execute("DELETE FROM records WHERE kind='projects' AND id=?", (key,))
+            return
+        if action == "destination-archive":
+            item["archived"] = True
+        elif action == "destination-restore":
+            item.pop("archived", None)
+        else:
+            raise ValueError("Invalid destination action")
+        manager.store.put(db, "projects", item)
+
+
 def _unused_setup(db, group: dict) -> dict | None:
     """Return the exact removable configuration, checking even off-screen history."""
     if db.execute("""
@@ -157,17 +202,7 @@ def _unused_setup(db, group: dict) -> dict | None:
         AND json_extract(document,'$.group')=? ORDER BY id
         """, (group["id"],))]
     ids = sorted({key for track in tracks for key in track["destinations"]})
-    if ids and db.execute("""
-        WITH targets AS (SELECT value FROM json_each(?))
-        SELECT 1 FROM records WHERE
-          (kind IN ('artifacts','runs','jobs','drafts','releases','preparations')
-           AND json_extract(document,'$.project') IN targets)
-          OR (kind='publishing_tracks' AND json_extract(document,'$.group')<>?
-              AND EXISTS (SELECT 1 FROM json_each(document,'$.destinations') WHERE value IN targets))
-          OR (kind='rollouts' AND EXISTS (
-              SELECT 1 FROM json_each(document,'$.members') WHERE json_extract(value,'$.project') IN targets))
-        LIMIT 1
-        """, (json.dumps(ids), group["id"])).fetchone():
+    if _destinations_in_use(db, ids, group["id"]):
         return None
     destinations = [_require(db, "projects", key, "destination") for key in ids]
     return {"revision": digest([group, tracks, destinations]) if tracks else digest(group),
@@ -219,6 +254,8 @@ def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch
             raise RolloutError("Choose Full game or Demo for this track.")
         members = ([steam] if steam else []) + sorted(itch)
         destinations = [_require(db, "projects", member, "destination") for member in members]
+        if any(item.get("archived") for item in destinations):
+            raise RolloutError("Restore the archived destination in Projects before linking it to a track.")
         if group.get("git_source") and not all(destination_matches_group(item, group) for item in destinations):
             raise RolloutError("Choose destinations with this Git project’s completed build source.")
         if any(not destination_matches_repository(item, group.get("github_repository", "")) for item in destinations):

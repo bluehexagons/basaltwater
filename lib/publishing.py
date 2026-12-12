@@ -34,7 +34,7 @@ MAX_STEAM_DEPOTS = 8
 
 
 class DestinationExists(ValueError):
-    """Adding a destination would overwrite an existing ID."""
+    """A destination conflicts with the current saved settings."""
 
 
 def polling_interval(minutes: int) -> int:
@@ -92,10 +92,15 @@ def project_languages(project: dict) -> dict:
 
 
 def project_build_config(project: dict) -> dict:
-    excluded = {"title", "gogs_repository"}
+    excluded = {"title", "gogs_repository", "archived"}
     if not project.get("github_attest"):
         excluded.add("github_workflow")
     return {key: value for key, value in project.items() if key not in excluded}
+
+
+def destination_revision(project: dict) -> str:
+    """Include display settings, excluding fields derived by status()."""
+    return digest({key: value for key, value in project.items() if key not in {"languages", "revision", "language_coverage"}})
 
 
 def project_revision(project: dict, *, languages: dict | None = None) -> str:
@@ -150,10 +155,10 @@ class Publishing:
         return {"accounts": accounts, "tools": self._tools()}
 
     def status(self, *, include_tools: bool = True, include_uploads: bool = False,
-               run_id: str = "", artifact_id: str = "", preparation_id: str = "") -> dict:
+               run_id: str = "", artifact_id: str = "", preparation_id: str = "", all_destinations: bool = False) -> dict:
         """Local saved state only: no subprocesses or provider requests."""
         result = self.store.snapshot(include_uploads=include_uploads, run_id=run_id, artifact_id=artifact_id,
-                                     preparation_id=preparation_id)
+                                     preparation_id=preparation_id, all_destinations=all_destinations)
         if include_tools:
             result["tools"] = self._tools()
         for project in result["projects"]:
@@ -174,7 +179,7 @@ class Publishing:
                      title: str | None = None, gogs_repository: str | None = None, create_only: bool = False,
                      github_workflow: str | None = None, extra_depots: str | None = None,
                      github_depot_assets: str | None = None,
-                     github_attest: bool | None = None, db=None) -> dict:
+                     github_attest: bool | None = None, expected_settings: str = "", db=None) -> dict:
         service = provider(service)
         project = {"id": identifier(project_id), "repository": str(checked_directory(repository)) if repository else "",
                    "provider": service, "target": target(destination, service), "record": relative_path(record)}
@@ -208,6 +213,10 @@ class Publishing:
             if row and create_only:
                 raise DestinationExists("This destination ID is already in use. Choose a different ID.")
             previous = json.loads(row[0]) if row else {}
+            if expected_settings and (not previous or destination_revision(previous) != expected_settings):
+                raise DestinationExists("This destination changed or was removed. Reopen its settings before saving.")
+            if previous.get("archived"):
+                project["archived"] = True
             if previous:
                 from lib.publishing_rollouts import validate_linked_destination_edit
 

@@ -220,7 +220,7 @@ def _artifact(activity: PublishingActivity, artifact: dict, drafts: dict, form, 
             content += '<p>' + _link("Check the publishing tool", "accounts") + ' for this destination.</p>'
     content += previews + _disclose("Checksums and build details", details)
     sibling_channels = [(candidate["id"], candidate["target"]) for candidate in projects.values()
-                        if service == candidate["provider"] == "butler"
+                        if not candidate.get("archived") and service == candidate["provider"] == "butler"
                         and candidate["target"] != project["target"]
                         and candidate["target"].split(":")[0] == project["target"].split(":")[0]]
     other_actions = ""

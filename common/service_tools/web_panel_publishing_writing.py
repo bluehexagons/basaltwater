@@ -16,7 +16,8 @@ _DRAFT_STATES = {"needs-review": "Needs review", "changes-requested": "Changes r
 
 def render_writing(snapshot: dict, projects: dict, form, *, secure: bool, prompts: bool, submitted: dict | None = None) -> str:
     drafts = {item["id"]: item for item in snapshot["drafts"]}
-    project_options = [(item["id"], item.get("title", item["id"]) + " → " + item["target"]) for item in snapshot["projects"]]
+    project_options = [(item["id"], item.get("title", item["id"]) + " → " + item["target"])
+                       for item in snapshot["projects"] if not item.get("archived")]
     linked_reviews = {draft_id for artifact in snapshot["artifacts"] for draft_id in artifact.get("text_reviews", {}).values()}
     source_options = [(item["id"], item["title"] + " · " + item["language"]) for item in snapshot["drafts"] if not item["source"]]
     release_options = [(item["id"], item["build_id"] + " · " + item["branch"]) for item in snapshot["releases"]]

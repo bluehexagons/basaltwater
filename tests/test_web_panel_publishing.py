@@ -372,6 +372,107 @@ class PublishingPanelTests(unittest.TestCase):
         for key in ("game", "steam"):
             self.assertIn(f'href="/publishing?destination={key}"', body)
 
+    def destination_action(self, action, **changes):
+        fields = {"csrf": self.state.csrf_token, "id": "game", "revision": digest(self.project), **changes}
+        handler = self.handler("/actions/publishing/destination-" + action, fields)
+        handler.do_POST()
+        return handler
+
+    def test_archive_and_restore_keep_prepared_destination_valid(self):
+        self.publisher.prepare("game")
+        self.destination_action("archive").send_header.assert_any_call("Location", "/publishing")
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Archived destinations (1)", page)
+        self.assertNotIn("Standalone destinations", page)
+        self.assertIn("Restore destination", page)
+        archived = {**self.project, "archived": True}
+        self.assertEqual(project_revision(archived), project_revision(self.project))
+        group = save_group(self.publisher, "Example")
+        with self.assertRaisesRegex(ValueError, "Restore"):
+            save_track(self.publisher, group["id"], "Testing", "", "", ["game"])
+        self.destination_action("restore", revision=digest(archived)).send_header.assert_any_call(
+            "Location", "/publishing?destination=game#project-game")
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn("Standalone destinations", page)
+        self.assertNotIn("Archived destinations (1)", page)
+        self.assertIn(">Manage</a>", page)
+
+    def test_remove_unused_destination_requires_confirmation_and_current_settings(self):
+        selection = {"view": "destination-settings", "destination_id": "game"}
+        with patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"steamcmd"}))):
+            page = view.render_publishing(self.state, panel._PAGE_STYLE, **selection)
+            self.assertIn("Remove destination", page)
+            self.assertIn("Install Butler", page)
+            readonly = view.render_publishing(self.state, panel._PAGE_STYLE, read_only=True, **selection)
+            self.assertNotIn("Remove destination", readonly)
+            self.assertNotIn("Archive destination", readonly)
+        self.assertIn("Confirm permanent", self.destination_action("remove")._send.call_args.args[1])
+        stale = self.destination_action("remove", confirmation="yes", revision="outdated")
+        self.assertEqual(stale._send.call_args.args[0], 422)
+        self.assertIn("destination changed", stale._send.call_args.args[1])
+        self.destination_action("remove", confirmation="yes").send_header.assert_any_call("Location", "/publishing")
+        fields = {"csrf": self.state.csrf_token, "id": "game", "settings_revision": digest(self.project),
+                  "target": self.project["target"], "provider": "butler", "repository": str(self.repo)}
+        handler = self.handler("/actions/publishing/project", fields)
+        handler.do_POST()
+        self.assertIn("changed or was removed", handler._send.call_args.args[1])
+        self.assertEqual(self.publisher.status(include_tools=False)["projects"], [])
+        self.assertTrue(self.repo.is_dir())
+
+    def test_destination_removal_rechecks_activity_and_track_links(self):
+        selection = {"view": "destination-settings", "destination_id": "game"}
+        self.assertIn("Remove destination", view.render_publishing(self.state, panel._PAGE_STYLE, **selection))
+        self.publisher.prepare("game")
+        blocked = self.destination_action("remove", confirmation="yes")._send.call_args.args[1]
+        self.assertIn("destination has activity", blocked)
+        self.assertNotIn("Remove destination", blocked)
+        self.assertIn("Archive destination", blocked)
+        group = save_group(self.publisher, "Game")
+        save_track(self.publisher, group["id"], "Testing", "", "", ["game"])
+        for action, options in (("archive", {}), ("remove", {"confirmation": "yes"})):
+            blocked = self.destination_action(action, **options)._send.call_args.args[1]
+            self.assertIn("Unlink this destination", blocked)
+            self.assertNotIn("Archive destination", blocked)
+            self.assertIn("view=track-settings", blocked)
+
+    def test_management_includes_destinations_beyond_recent_activity(self):
+        with self.publisher.store.transaction() as db:
+            for index in range(200):
+                self.publisher.store.put(db, "projects", {**self.project, "id": f"other-{index}", "repository": "",
+                                                          "github_repository": "owner/game", "target": f"owner/game:test-{index}"})
+        self.assertEqual(len(self.publisher.store.snapshot()["projects"]), 200)
+        page = view.render_publishing(self.state, panel._PAGE_STYLE)
+        self.assertIn('href="/publishing?view=destination-settings&amp;destination=game"', page)
+        settings = view.render_publishing(self.state, panel._PAGE_STYLE, view="destination-settings", destination_id="game")
+        self.assertIn("Remove destination", settings)
+
+    def test_archived_destination_schedule_stays_visible_and_can_be_paused(self):
+        job = self.publisher.schedule("game", 60)
+        self.destination_action("archive")
+        settings = view.render_publishing(self.state, panel._PAGE_STYLE, view="destination-settings", destination_id="game")
+        self.assertIn("Automatic checks continue while archived", settings)
+        self.assertIn("Manage preparation schedule", settings)
+        self.assertNotIn("Remove destination", settings)
+        jobs = view.render_publishing(self.state, panel._PAGE_STYLE, view="jobs")
+        self.assertIn("Archived destination", jobs)
+        self.assertIn("Pause schedule", jobs)
+        self.assertIn('href="/publishing?destination=game"', jobs)
+        self.publisher.job_action(job["id"], "pause")
+        settings = view.render_publishing(self.state, panel._PAGE_STYLE, view="destination-settings", destination_id="game")
+        self.assertIn("Automatic checks are paused", settings)
+        self.publisher.job_action(job["id"], "remove")
+        blocked = self.destination_action("remove", revision=digest({**self.project, "archived": True}), confirmation="yes")
+        self.assertIn("destination has activity", blocked._send.call_args.args[1])
+
+    def test_manual_destinations_suggest_ids_without_replacing_targets(self):
+        fields = {"create": "yes", "id": "", "provider": "butler", "target": "owner/game:web",
+                  "github_repository": "owner/game", "record": ""}
+        self.assertEqual(view.publishing_action(self.state, "project", fields), {"fragment": "project-game-web"})
+        with self.assertRaisesRegex(ValueError, "already configured"):
+            view.publishing_action(self.state, "project", fields)
+        steam = {**fields, "provider": "steamcmd", "target": "650", "depot": "651", "username": "publisher"}
+        self.assertEqual(view.publishing_action(self.state, "project", steam), {"fragment": "project-steam-650"})
+
     def test_empty_projects_offer_only_available_setup_routes(self):
         group = save_group(self.publisher, "Sample project", "")
         fields = {"view": "project", "group_id": group["id"]}

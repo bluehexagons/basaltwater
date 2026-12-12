@@ -27,6 +27,29 @@ class DiscoveryError(ValueError):
     """A fixed diagnostic that can be rendered in the panel."""
 
 
+def suggest_destination(manager: Publishing, destination: str) -> tuple[str, str]:
+    with manager.store.transaction() as db:
+        destinations = dict(db.execute("SELECT id, json_extract(document, '$.target') FROM records WHERE kind='projects'"))
+    for project_id, saved_target in destinations.items():
+        if saved_target == destination:
+            return "", project_id
+    if destination.isdigit():
+        base = "steam-" + destination
+    else:
+        slug, channel = destination.split("/", 1)[1].split(":", 1)
+        if slug[:80] not in destinations:
+            return slug[:80], ""
+        channel = channel[:78]
+        base = slug[:79 - len(channel)] + "-" + channel
+    candidate = base
+    number = 2
+    while candidate in destinations:
+        suffix = f"-{number}"
+        candidate = base[:80 - len(suffix)] + suffix
+        number += 1
+    return candidate, ""
+
+
 def itch_game(value: str) -> str:
     try:
         value = safe_text(value.strip(), limit=300)

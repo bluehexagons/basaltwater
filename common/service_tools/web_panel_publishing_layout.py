@@ -89,8 +89,6 @@ _PAGE_STYLE = '''
   .publishing-journey:has(span) { grid-auto-flow:row; }
   .publishing-journey:not(:has(span)) li { display:flex; flex-direction:column; padding:8px 2px; font-size:.85rem; }
 }
-.publishing-project-toolbar .publishing-disclosure { border:0; margin:0; }
-.publishing-project-toolbar summary { min-height:44px; align-content:center; }
 
 .publishing { --publishing-padding: clamp(12px, 2vw, 20px); }
 .publishing a { color: var(--accent); text-underline-offset: .18em; }
@@ -139,6 +137,7 @@ _PAGE_STYLE = '''
 .publishing-screen-intro { margin-bottom: 12px; }
 .publishing-breadcrumb { margin: 0; color: var(--muted); }
 .publishing-list-row { padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.publishing-list-row > div, .publishing-management { min-width:0; overflow-wrap:anywhere; }
 .publishing-list-row h2, .publishing-list-row h3 { margin: 0; font-size: 1.08rem; }
 .publishing-list-row p { margin: 4px 0 0; color: var(--muted); }
 .publishing-screen-card h2 { margin: 0; font-size: 1.12rem; }
@@ -262,9 +261,17 @@ a.publishing-button { min-height: var(--control-height); max-width: 100%; displa
 }
 .publishing-fields legend { padding: 0 4px; font-weight: 650; }
 .publishing-form[action="/actions/publishing/project"] .publishing-fields {
-  grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:14px 18px; padding:12px 16px 16px;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr)); gap:12px 18px; padding:12px 16px 16px;
   border-color:var(--divider);
 }
+.publishing-form[action="/actions/publishing/project"] > .publishing-disclosure { flex:1 1 100%; min-width:0; }
+.publishing-fields > .publishing-disclosure { grid-column:1/-1; min-width:0; }
+.publishing-fields > .publishing-disclosure > label { display:grid; gap:4px; }
+.publishing-management { display:flex; align-items:start; flex-wrap:wrap; gap:10px 24px; }
+.publishing-management > :is(form,details) { margin:0; border:0; }
+.publishing-management summary { color:var(--bad); }
+.publishing-management details[open] { flex-basis:100%; }
+.publishing-grid > div { min-width:0; overflow-wrap:anywhere; }
 .publishing-source-hint { flex-basis:100%; margin:6px 0 0; }
 .publishing-fields > :is(.publishing-wide,.publishing-options) { grid-column:1/-1; }
 .publishing-options { display:grid; grid-template-columns:subgrid; align-items:center; }

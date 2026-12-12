@@ -27,7 +27,7 @@ from common.service_tools.web_panel_publishing_rollouts import _STYLE_ROLLOUTS, 
 from common.service_tools.web_panel_publishing_writing import render_writing
 from common.service_tools.web_panel_templates import render_notice
 from lib.publishing_release_workflow import recent_workspaces
-from lib.publishing_rollouts import project_organization, removal_review
+from lib.publishing_rollouts import destination_removable, project_organization, removal_review
 from lib.publishing_steam import api_key_saved
 
 
@@ -55,7 +55,9 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
             sessions = state.publishing_auth.views() if secure else []
         else:
             snapshot = state.publishing.status(include_tools=False, include_uploads=True, run_id=run_id,
-                                               artifact_id=artifact_id, preparation_id=preparation_id)
+                                               artifact_id=artifact_id, preparation_id=preparation_id,
+                                               all_destinations=not workflow_only and view in {
+                                                   "projects", "project-settings", "track-settings", "destination", "destination-settings"})
         if not workflow_only and view in {"projects", "project", "project-settings", "track-settings",
                                          "destination", "destination-settings", "history"}:
             organization = project_organization(state.publishing)
@@ -121,7 +123,9 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
     if view in {"destination", "destination-settings", "new-destination"}:
         title, content = render_destination(snapshot, projects, organization, project_progress(activity), form, features.tools,
                                             secure=secure, view=view, destination_id=destination_id, storefront=storefront,
-                                            steam_key=steam_key, steam_catalog=steam_catalog, draft=settings_draft)
+                                            steam_key=steam_key, steam_catalog=steam_catalog, draft=settings_draft,
+                                            removable=secure and view == "destination-settings" and destination_id in projects
+                                            and destination_removable(state.publishing, destination_id))
         return screen(title, intro + content)
     if view == "builds":
         return screen("Review build" if artifact_id or preparation_id else "Prepared builds", intro + builds())

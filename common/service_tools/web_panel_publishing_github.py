@@ -217,7 +217,7 @@ def _existing_destinations(group: dict, service: str, tracks: list[dict], destin
                  for item in track["destinations"]}
     repository = group["github_repository"]
     return sorted(((item["id"], _destination(item)) for item in destinations.values()
-                   if item["provider"] == service and item["id"] not in elsewhere
+                   if not item.get("archived") and item["provider"] == service and item["id"] not in elsewhere
                    and destination_matches_repository(item, repository)), key=lambda pair: pair[1])
 
 

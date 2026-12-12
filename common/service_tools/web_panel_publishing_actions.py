@@ -21,7 +21,7 @@ FIELDS = {
     "login-cancel": {"id"}, "logout": {"provider", "confirmation"},
     "project": {"id", "repository", "provider", "target", "depot", "username", "record", "hidden", "build_root", "archive_root",
                 "github_repository", "github_workflow", "github_asset", "github_private", "github_prerelease", "github_storage", "github_unwrap",
-                "title", "gogs_repository", "extra_depots", "github_attest", "github_depot_assets", "create"},
+                "title", "gogs_repository", "extra_depots", "github_attest", "github_depot_assets", "create", "settings_revision"},
     "prepare": {"project", "tag", "asset", "latest", "archive", "revision", "remember", "track"},
     "prepare-depots": {"project", "tag", "revision", "remember"},
     "prepare-retry": {"preparation"},
@@ -33,6 +33,8 @@ FIELDS = {
     "schedule": {"project", "interval", "source"}, "job": {"job", "action"}, "job-edit": {"job", "interval"}, "writing-task": {"project", "language", "source", "instructions"},
     "draft": {"project", "language", "title", "body", "source", "replaces", "release", "publish_at", "late_minutes"},
     "review": {"draft", "hash", "decision"}, "export": {"draft"}, "handoff": {"draft"}, "post-confirm": {"draft", "url", "confirmation"},
+    "destination-archive": {"id", "revision"}, "destination-restore": {"id", "revision"},
+    "destination-remove": {"id", "revision", "confirmation"},
     "group-save": {"group", "title"}, "group-remove": {"group", "revision", "confirmation"},
     "group-archive": {"group", "revision"}, "group-restore": {"group", "revision"},
     "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch", "edition"},
@@ -64,7 +66,8 @@ def _destination_error(values: dict[str, str], exc: Exception, validate_source: 
     if isinstance(exc, (DestinationExists, DiscoveryError, RolloutError)):
         return str(exc)
     try:
-        identifier(values.get("id"))
+        if values.get("id") or values.get("create") != "yes":
+            identifier(values.get("id"))
     except ValueError:
         return "Use 1–80 letters, numbers, hyphens or underscores for the destination ID. Start with a letter or number."
     service = values["provider"]
@@ -110,7 +113,7 @@ def save_feedback(action: str, values: dict[str, str], exc: Exception, validate_
     if action in {"draft", "writing-task"}:
         return _writing_feedback(action, values)
     draft = {}
-    for key in FIELDS[action].intersection(values) - {"create", "provider", "github_private"}:
+    for key in FIELDS[action].intersection(values) - {"create", "provider", "github_private", "settings_revision"}:
         value = values[key]
         if (key in {"github_repository", "gogs_repository"} and any(c in value for c in "@?#%")
                 or len(value) > 4096 or redact_diagnostic_text(value) != value):
@@ -124,7 +127,9 @@ def save_feedback(action: str, values: dict[str, str], exc: Exception, validate_
     creating = values.get("create") == "yes"
     for key in ("github_prerelease", "github_unwrap", "github_attest", "hidden"):
         draft[key] = values.get(key) == "yes"
-    return {"error": _destination_error(values, exc, validate_source), "settings_draft": draft, "storefront": values["provider"],
+    stale = isinstance(exc, DestinationExists) and not creating
+    return {"error": _destination_error(values, exc, validate_source), "settings_draft": None if stale else draft,
+            "storefront": values["provider"],
             "view": "new-destination" if creating else "destination-settings",
             "destination_id": "" if creating else values.get("id", "")}
 
@@ -185,24 +190,31 @@ def _rollout_action(state, action: str, values: dict[str, str], principal: str) 
 
 
 def _save_destination(manager, values: dict[str, str]) -> dict:
-    from lib.publishing_project_import import github_repository
+    from lib.publishing_project_import import github_repository, suggest_destination
 
     github = github_repository(values["github_repository"]) if values.get("github_repository") else ""
-    saved = manager.save_project(values["id"], values.get("repository", ""), values["provider"], values["target"],
-                             depot=values.get("depot", ""), username=values.get("username", ""), record=values["record"],
-                             hidden=values.get("hidden") == "yes", build_root=values.get("build_root", ""),
-                             archive_root=values.get("archive_root", ""), github_repository=github,
-                             github_workflow=values.get("github_workflow", "").strip() if "github_workflow" in values else None,
-                             github_asset=values.get("github_asset", ""),
-                             github_private=values["github_private"] == "yes" if "github_private" in values else None,
-                             github_prerelease=values.get("github_prerelease") == "yes",
-                             github_storage=values.get("github_storage") if values.get("github_repository") else None,
-                             github_unwrap=values.get("github_unwrap") == "yes",
-                             extra_depots=values.get("extra_depots"), github_attest=values.get("github_attest") == "yes",
-                             github_depot_assets=values.get("github_depot_assets"),
-                             title=values.get("title"), gogs_repository=values.get("gogs_repository"),
-                             create_only=values.get("create") == "yes")
-    return {"fragment": ("project-" if values.get("create") == "yes" else "destination-settings-") + saved["id"]}
+    key = values.get("id", "").strip()
+    if not key and values.get("create") == "yes":
+        key, existing = suggest_destination(manager, target(values["target"], values["provider"]))
+        if existing:
+            raise DestinationExists("This target is already configured. Check Projects, including archived destinations.")
+    saved = manager.save_project(key, values.get("repository", ""), values["provider"], values["target"],
+                                 depot=values.get("depot", ""), username=values.get("username", ""),
+                                 record=values.get("record") or ".basaltwater/publishing-complete.json",
+                                 hidden=values.get("hidden") == "yes", build_root=values.get("build_root", ""),
+                                 archive_root=values.get("archive_root", ""), github_repository=github,
+                                 github_workflow=values.get("github_workflow", "").strip() if "github_workflow" in values else None,
+                                 github_asset=values.get("github_asset", ""),
+                                 github_private=values["github_private"] == "yes" if "github_private" in values else None,
+                                 github_prerelease=values.get("github_prerelease") == "yes",
+                                 github_storage=values.get("github_storage") if values.get("github_repository") else None,
+                                 github_unwrap=values.get("github_unwrap") == "yes",
+                                 extra_depots=values.get("extra_depots"), github_attest=values.get("github_attest") == "yes",
+                                 github_depot_assets=values.get("github_depot_assets"),
+                                 title=values.get("title"), gogs_repository=values.get("gogs_repository"),
+                                 create_only=values.get("create") == "yes", expected_settings=values.get("settings_revision", ""))
+    show_destination = values.get("create") == "yes" or values.get("settings_revision")
+    return {"fragment": ("project-" if show_destination else "destination-settings-") + saved["id"]}
 
 
 def publishing_action(state, action: str, values: dict[str, str]) -> dict | None:
@@ -214,6 +226,13 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
     principal = state.manifest["username"]
     if action in {"upload", "beta-promote", "rollout-approve"} and values.get("confirmation") != "yes":
         raise ValueError("Approve the exact build and destination before publishing")
+    if action in {"destination-archive", "destination-restore", "destination-remove"}:
+        from lib.publishing_rollouts import RolloutError, manage_destination
+
+        if action == "destination-remove" and values.get("confirmation") != "yes":
+            raise RolloutError("Confirm permanent removal of this destination.")
+        manage_destination(manager, values["id"], values["revision"], action)
+        return {"fragment": "project-" + values["id"] if action == "destination-restore" else "projects"}
     if action in {"group-save", "group-remove", "group-archive", "group-restore", "track-save", "track-remove",
                   "rollout-start", "rollout-retry", "rollout-approve", "rollout-steam", "rollout-itch-check",
                   "rollout-restore", "rollout-itch-allow-retry"}:

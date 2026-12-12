@@ -20,7 +20,7 @@ from lib.publishing_github import (
 )
 from lib.publishing_itch import list_channels
 from lib.publishing_project_import import (
-    DiscoveryError, github_repository, gogs_default_branch, gogs_repository, itch_game, list_itch_games,
+    DiscoveryError, github_repository, gogs_default_branch, gogs_repository, itch_game, list_itch_games, suggest_destination,
 )
 from lib.publishing_release_storage import archive_default, release_mount
 from lib.publishing_store import identifier, safe_text
@@ -146,8 +146,9 @@ def _configure(state, values: dict[str, str], *, channels: list | None = None, r
                  _input("build_root", "Completed export directory", values.get("build_root", ""), required=False) +
                  _input("repository", "Local project checkout", values.get("repository", ""), required=False,
                         hint="Use this for release writing or as the base directory for completed exports."))
-    fields += _disclose("Advanced destination settings", advanced + _fieldset("Completed builds and Gogs", completed),
-                       opened=bool(error or notice))
+    local = any(values.get(key) for key in ("gogs_repository", "archive_root", "build_root", "repository"))
+    fields += _disclose("Local or shared builds", _fieldset("Completed builds and Gogs", completed), opened=local)
+    fields += _disclose("Advanced destination settings", advanced, opened=bool(error or notice))
     existing_link = ('<p class="status" role="status">This itch.io channel is already configured. '
                      + _link("Open the saved destination", "destination", destination=existing) + '</p>') if existing else ""
     reconnect = '<p>' + GITHUB_SIGN_IN_LINK + ', then choose Find release archives again.</p>' if reconnect_github else ""
@@ -202,26 +203,6 @@ def render_import(state, page_style: str, content: str | None = None) -> str:
     return render_screen(state, page_style + style, "Add from itch.io", "project",
                               intro + '<div class="publishing-import">' + (_start(state) if content is None else content) + '</div>',
                               steam="steamcmd" in state.features().tools)
-
-
-def _suggest_destination(manager, destination: str) -> tuple[str, str]:
-    with manager.store.transaction() as db:
-        destinations = dict(db.execute("SELECT id, json_extract(document, '$.target') FROM records WHERE kind='projects'"))
-    for project_id, saved_target in destinations.items():
-        if saved_target == destination:
-            return "", project_id
-    slug, channel = destination.split("/", 1)[1].split(":", 1)
-    if slug[:80] not in destinations:
-        return slug[:80], ""
-    channel = channel[:78]
-    base = slug[:79 - len(channel)] + "-" + channel
-    candidate = base
-    number = 2
-    while candidate in destinations:
-        suffix = f"-{number}"
-        candidate = base[:80 - len(suffix)] + suffix
-        number += 1
-    return candidate, ""
 
 
 def validate_destination_source(values: dict[str, str]) -> None:
@@ -335,7 +316,7 @@ def import_action(state, values: dict[str, str]) -> tuple[str, str]:
             raise DiscoveryError(str(exc)) from None
         values["channel"] = channel
         if not project_id:
-            available_id, existing = _suggest_destination(manager, destination)
+            available_id, existing = suggest_destination(manager, destination)
             if existing:
                 return _configure(state, values, existing=existing), ""
             if step == "save" and suggested_id != available_id:

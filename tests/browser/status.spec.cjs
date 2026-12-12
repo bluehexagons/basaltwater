@@ -138,6 +138,13 @@ with TemporaryDirectory() as directory:
                         print(render_status(state, details, secure=True))
                     else:
                         print(render_rollout(state, _PAGE_STYLE, details, secure=True))
+        elif mode.startswith("standalone-"):
+            publisher.save_project("scratch", "", "butler", "studio/scratch:web", github_repository="studio/game", title="Scratch")
+            if mode != "standalone-view":
+                fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
+                fields.pop("csrf")
+                publishing_action(state, "destination-" + mode.removeprefix("standalone-"), fields)
+            print(render_publishing(state, _PAGE_STYLE, **selection))
         elif mode == "destination-save":
             fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
             fields.pop("csrf")
@@ -1057,6 +1064,35 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await expect(page.getByRole('button', {name: 'Save destination'})).toHaveCount(0);
 });
 
+test('standalone destination management confirms removal on a narrow screen', async ({page}) => {
+  await page.setViewportSize({width: 360, height: 820});
+  const headers = (await page.request.get(origin + '/')).headers();
+  await page.route(url => url.origin === origin && url.pathname === '/publishing', route =>
+    route.fulfill({headers, body: publishingFragment('standalone-view', '', new URL(route.request().url()).search.slice(1))}));
+  for (const action of ['archive', 'remove']) {
+    await page.route(origin + '/actions/publishing/destination-' + action, route =>
+      route.fulfill({headers, body: publishingFragment('standalone-' + action, route.request().postData())}));
+  }
+  await page.goto(origin + '/publishing');
+  await page.getByRole('link', {name: 'Manage', exact: true}).click();
+  await page.getByRole('button', {name: 'Archive destination'}).click();
+  await expect(page.getByRole('heading', {name: 'Standalone destinations'})).toBeHidden();
+  await page.getByText('Archived destinations (1)', {exact: true}).click();
+  await expect(page.getByRole('button', {name: 'Restore destination'})).toBeVisible();
+  await page.goto(origin + '/publishing');
+  await page.getByRole('link', {name: 'Open destination'}).click();
+  await page.getByRole('link', {name: 'Destination settings'}).click();
+  await page.locator('summary', {hasText: 'Remove destination'}).click();
+  const confirmation = page.getByRole('checkbox', {name: 'Remove studio/scratch:web permanently'});
+  const remove = page.getByRole('button', {name: 'Remove destination'});
+  await remove.click();
+  await expect(confirmation).toBeFocused();
+  await confirmation.check();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await remove.click();
+  await expect(page.getByRole('heading', {name: 'Your first release'})).toBeVisible();
+});
+
 test('Steam destination keeps the GitHub repository and depot choices after a failed save', async ({page}, info) => {
   const headers = (await page.request.get(origin + '/')).headers();
   await page.route(origin + '/actions/publishing/project', route =>
@@ -1070,7 +1106,6 @@ test('Steam destination keeps the GitHub repository and depot choices after a fa
   await page.route(origin + '/publishing/github-repositories', route =>
     route.fulfill({json: {repositories: [{name: 'owner/steam-game', private: false}]}}));
   await page.goto(origin + '/publishing');
-  await page.getByText('Manual setup', {exact: true}).click();
   await page.getByRole('link', {name: 'Add a standalone destination', exact: true}).click();
   await page.getByRole('link', {name: 'Configure Steam manually'}).click();
   const form = page.locator('form[action="/actions/publishing/project"]');
@@ -1078,12 +1113,15 @@ test('Steam destination keeps the GitHub repository and depot choices after a fa
   await form.getByRole('searchbox', {name: 'Search repositories'}).fill('steam');
   await form.getByRole('button', {name: 'Use selected repository'}).click();
   await expect(form.getByLabel('GitHub repository', {exact: false})).toHaveValue('owner/steam-game');
+  await form.getByText('Custom destination ID', {exact: true}).click();
   await form.getByLabel('Destination ID').fill('steam game');
   await form.getByLabel('Destination name').fill('Demo build');
   await form.getByLabel('Steam AppID').fill('650');
   await form.getByLabel('Steam DepotID').fill('651');
+  await form.getByText('Multiple Steam depots', {exact: true}).click();
   await form.getByLabel('Additional Steam depot IDs').fill('652');
   await form.getByLabel('Steam account name').fill('publisher');
+  await form.getByText('GitHub options', {exact: true}).click();
   await form.getByLabel('Track prereleases').check();
   await form.getByLabel('Steam depot archive filenames').fill('651=windows.zip\n652=linux.zip');
   await page.screenshot({path: info.outputPath('manual.png'), fullPage: true});

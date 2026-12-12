@@ -498,16 +498,37 @@ Choose **Configure itch.io manually** or **Configure Steam manually** to enter `
 or the AppID, DepotID and build account for Steam. Use a test destination for
 the first upload. With a publisher API key saved, **Find Steam apps** fills
 the AppID from Steamworks. For one app build spanning several depots,
-enter **Additional Steam depot IDs** and choose one archive per depot from
+open **Multiple Steam depots**, enter **Additional Steam depot IDs** and choose one archive per depot from
 the same GitHub release. See
 [multi-depot considerations](game-publishing-operations.md#configure-a-project-and-completed-builds)
 if your releases require several depots in one build.
 
-If a destination ID is already taken, choose another ID in the same form.
+Select **GitHub releases** or **Local or shared builds** to add a build source.
+The panel generates the destination ID unless you enter a **Custom destination ID**.
+If a custom ID is already taken, choose another ID in the same form.
 The existing destination stays unchanged. After a failed save, review your
 entries before retrying. The panel clears repository URLs containing credentials
 or query parameters. If a release track changed in another tab, the panel
 shows the latest saved settings so you can review them before editing again.
+
+### Manage standalone destinations
+
+Under **Publishing → Projects → Standalone destinations**, choose **Manage**
+beside the app or channel. You can also open the destination and choose
+**Destination settings**. Edit its name, target or build sources, then select
+**Save changes**. For a destination linked to a project, use the track links
+in settings to unlink it from every release track before archiving or removing it.
+
+- **Archive destination** hides it from active lists and new track choices.
+  It preserves builds and history. Pending work and schedules continue, so
+  use **Manage preparation schedule** to pause automatic checks if needed.
+  Open **Archived destinations** on Projects and choose **Restore destination**
+  to bring it back.
+- **Remove destination** is available only for unused destinations. Check
+  the target, select the confirmation box and choose **Remove destination**.
+  This permanently deletes the saved configuration on this VM. Storefront
+  apps, channels, repositories and build files stay intact. A destination
+  with saved activity, even a removed schedule, can only be archived.
 
 ### Set up browser play and downloads on itch.io
 
