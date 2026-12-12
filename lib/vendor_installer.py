@@ -58,16 +58,24 @@ def installer_command(tool: str) -> str:
 def _state_directory() -> Path:
     # Setup supplies a dedicated HOME when installing for a locked service
     # account. Keep provenance beside that inventory, rather than /nonexistent.
-    home = Path(os.environ.get("HOME") or pwd.getpwuid(os.geteuid()).pw_dir)
+    uid = os.geteuid()
+    home = Path(os.environ.get("HOME") or pwd.getpwuid(uid).pw_dir)
     if not home.is_absolute():
         raise ValueError("Installer home must be absolute")
-    root = Path("/var/lib/basaltwater/installer-provenance") if os.geteuid() == 0 else home / ".local/state/basaltwater/installers"
+    local_state = home / ".local/state"
+    root = Path("/var/lib/basaltwater/installer-provenance") if uid == 0 else local_state / "basaltwater/installers"
     validate_filesystem_path(str(root), must_exist=False)
     for path in reversed((root, *root.parents)):
         if path.is_symlink():
             raise ValueError(f"Unsafe installer state directory: {path}")
+    if uid != 0:
+        # Set each new directory's mode explicitly, even under a group-writable umask.
+        local_state.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+        local_state.mkdir(exist_ok=True, mode=0o755)
+        root.parent.mkdir(exist_ok=True, mode=0o700)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if root.stat().st_uid != os.geteuid() or root.stat().st_mode & 0o077:
+    info = root.stat()
+    if info.st_uid != uid or info.st_mode & 0o077:
         raise ValueError("Installer provenance directory must be private and owned by the executing user")
     return root
 

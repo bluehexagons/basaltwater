@@ -139,8 +139,12 @@ pruning is avoided: Podman 5.4.2's `image prune --all` implicitly clears
 persistent cache mounts and recursive pruning does not reapply parent keep
 labels. Storage files are never deleted directly.
 The command refuses rootful, remote or unsafe stores; active
-build/mutation processes and incomplete evidence defer cleanup. A lock
-serializes runs. Native probes and mutations share a five-minute command budget.
+build/mutation processes and incomplete evidence defer cleanup. A lock under
+`~/.local/state/basaltwater/locks` serializes runs. The `locks` directory and
+lock file must be private. The home directory and all directories below it on
+the lock path must be owned by the account, with no group or other write access.
+Symlinks are rejected. This accepts a `0755` shared state directory created by
+an earlier installer. Native probes and mutations share a five-minute command budget.
 Timeouts leave the outcome uncertain, so inspect Podman state
 before retrying.
 

@@ -260,7 +260,15 @@ class TestInstallerStateDirectory(unittest.TestCase):
             if os.geteuid() == 0:
                 self.skipTest("non-root installer home fixture")
             expected = Path(directory) / ".local/state/basaltwater/installers"
-            self.assertEqual(installer._state_directory(), expected)
+            previous_umask = os.umask(0o002)
+            try:
+                self.assertEqual(installer._state_directory(), expected)
+            finally:
+                os.umask(previous_umask)
+            local_state = expected.parent.parent
+            self.assertEqual(local_state.parent.stat().st_mode & 0o777, 0o755)
+            self.assertEqual(local_state.stat().st_mode & 0o777, 0o755)
+            self.assertEqual(expected.parent.stat().st_mode & 0o777, 0o700)
             self.assertEqual(expected.stat().st_mode & 0o777, 0o700)
             expected.chmod(0o755)
             with self.assertRaisesRegex(ValueError, "private"):

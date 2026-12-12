@@ -125,10 +125,10 @@ def _lock_file(home: str, uid: int) -> int:
         except FileExistsError:
             pass
         info = os.stat(current, follow_symlinks=False)
-        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o022
+        # Earlier installers could create the shared Basaltwater state root with mode 0755.
+        forbidden = 0o077 if current == directory else 0o022
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & forbidden
                 or os.path.realpath(current) != str(current)):
-            raise _Unknown("unsafe_lock_path")
-        if component in ("basaltwater", "locks") and info.st_mode & 0o077:
             raise _Unknown("unsafe_lock_path")
     lock_path = directory / "podman-image-cleanup.lock"
     validate_filesystem_path(str(lock_path))

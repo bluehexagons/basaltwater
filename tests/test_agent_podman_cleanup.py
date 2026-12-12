@@ -422,6 +422,37 @@ class PodmanCleanupTests(unittest.TestCase):
         self.assertEqual(len(result["candidate_ids"]), cleanup._PREVIEW_LIMIT)
         self.assertTrue(result["candidate_preview_truncated"])
 
+    def test_apply_accepts_existing_state_root_and_creates_private_lock(self):
+        state = self.home / ".local/state/basaltwater"
+        state.mkdir(parents=True, mode=0o755)
+        state.parent.chmod(0o755)
+        state.parent.parent.chmod(0o755)
+        state.chmod(0o755)
+        self.images = []
+
+        result = cleanup.clean_podman_images(apply=True)
+
+        self.assertEqual(result["status"], "preview")
+        self.assertIsNone(result["issue"])
+        self.assertEqual(state.stat().st_mode & 0o777, 0o755)
+        self.assertEqual((state / "locks").stat().st_mode & 0o777, 0o700)
+        lock = state / "locks/podman-image-cleanup.lock"
+        self.assertEqual(lock.stat().st_mode & 0o777, 0o600)
+
+    def test_apply_refuses_shared_write_access_and_nonprivate_locks_directory(self):
+        state = self.home / ".local/state/basaltwater"
+        lock_dir = state / "locks"
+        lock_dir.mkdir(parents=True)
+        state.parent.chmod(0o755)
+        state.parent.parent.chmod(0o755)
+        for state_mode, lock_mode in ((0o775, 0o700), (0o755, 0o755)):
+            with self.subTest(state_mode=state_mode, lock_mode=lock_mode):
+                state.chmod(state_mode)
+                lock_dir.chmod(lock_mode)
+                result = cleanup.clean_podman_images(apply=True)
+                self.assertEqual(result["issue"], "unsafe_lock_path")
+                self.assertFalse(self.commands)
+
     def test_lock_busy_and_active_process_defer_before_inventory_or_mutation(self):
         with patch.object(cleanup.fcntl, "flock", side_effect=BlockingIOError):
             locked = cleanup.clean_podman_images(apply=True)
