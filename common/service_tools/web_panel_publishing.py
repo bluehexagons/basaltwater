@@ -15,42 +15,23 @@ from common.service_tools.web_panel_publishing_activity import (
 )
 from common.service_tools.web_panel_publishing_build_jobs import BUILD_STATUS_PATH, render_build_job_section, render_build_jobs
 from common.service_tools.web_panel_publishing_builds import render_builds
-# The existing setup, rollout and release screens also import these helpers from this module.
-from common.service_tools.web_panel_publishing_components import (
-    _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _github_repository_field,
-    _hidden, _input, _itch_channel_help, _link, _panel, _publishing_form, _screen_intro, _select,
-    _source_fact, _status, _time, _web_build_check,
-)
+from common.service_tools.web_panel_publishing_components import _escape, _link, _panel, _publishing_form
 from common.service_tools.web_panel_publishing_destinations import IMPORT_PATH, render_destination, render_schedules
 from common.service_tools.web_panel_publishing_history import (
     RunHistory, render_history, render_release_overview, render_steam_releases,
 )
-from common.service_tools.web_panel_publishing_navigation import SCREENS, TOOL_SCREENS, href
+from common.service_tools.web_panel_publishing_import import validate_destination_source
+from common.service_tools.web_panel_publishing_layout import render_screen
+from common.service_tools.web_panel_publishing_navigation import SCREENS, TOOL_SCREENS
+from common.service_tools.web_panel_publishing_rollouts import _STYLE_ROLLOUTS, render_projects, rollout_href
 from common.service_tools.web_panel_publishing_writing import render_writing
-from common.service_tools.web_panel_templates import render_document, render_notice
+from common.service_tools.web_panel_templates import render_notice
 from lib.publishing_rollouts import project_organization
 from lib.publishing_steam import api_key_saved
 
 
 def publishing_save_feedback(action: str, values: dict[str, str], exc: Exception) -> dict:
-    # The import screen consumes the panel helpers above. Keep that dependency out of the action module.
-    from common.service_tools.web_panel_publishing_import import validate_destination_source
-
     return save_feedback(action, values, exc, validate_destination_source)
-
-
-def _publishing_screen(state, page_style: str, title: str, view: str, content: str, *, steam: bool = False) -> str:
-    active = view if view in {"builds", "history", "accounts", "releases"} else "tools" if (
-        view in TOOL_SCREENS or view == "tools") else "projects"
-    tabs = ["projects", "builds", "history", *(["releases"] if steam else []), "accounts", "tools"]
-    navigation = '<nav class="publishing-nav" aria-label="Publishing screens">' + "".join(
-        f'<a href="{_escape(href(tab))}"' + (' aria-current="page"' if tab == active else "") + f'>{SCREENS[tab]}</a>'
-        for tab in tabs
-    ) + '</nav>'
-    return render_document(client="live", title=title + " · Publishing", style=page_style + _STYLE, navigation=state.navigation("publishing"),
-                           header='<header class="dashboard-header"><div><p class="eyebrow">Publishing</p><h1>' + _escape(title) + '</h1></div></header>',
-                           content='<div class="publishing publishing-screen" data-publishing-screen>' + navigation + content + '</div>',
-                           footer="")
 
 
 def render_publishing(state, page_style: str, *, error: str = "", account_error: str = "", beta_review_error: str = "",
@@ -59,8 +40,6 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
                       group_id: str = "", track_id: str = "", destination_id: str = "", storefront: str = "",
                       settings_draft: dict | None = None) -> str:
     """Render saved observations and exact text only; GET never runs a tool."""
-    from common.service_tools.web_panel_publishing_rollouts import _STYLE_ROLLOUTS, render_projects, rollout_href
-
     view = view or ("accounts" if account_error else "releases" if beta_review_error or open_release_id else
                     "history" if run_id else "builds" if artifact_id or preparation_id else "projects")
     secure = not read_only and state.credential_transport_available() and os.geteuid() != 0
@@ -91,7 +70,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     show_steam_releases = bool(steam or snapshot.get("releases") or view == "releases")
 
     def screen(title: str, content: str) -> str:
-        return _publishing_screen(state, page_style + _STYLE_ROLLOUTS, title, view, notice + content,
+        return render_screen(state, page_style + _STYLE_ROLLOUTS, title, view, notice + content,
                                   steam=show_steam_releases)
 
     if view == "accounts" and not workflow_only:
@@ -156,192 +135,3 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         return screen("Build jobs", intro + render_build_job_section(state, snapshot["projects"]))
     return screen("Writing and translations", intro + render_writing(snapshot, projects, form, secure=secure,
                                                                      prompts=features.prompts))
-
-
-_STYLE = '''
-.publishing { --publishing-padding: clamp(12px, 2vw, 20px); }
-.publishing a { color: var(--accent); text-underline-offset: .18em; }
-.publishing-nav, .publishing-activity, .publishing-links, .publishing-actions {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
-}
-.publishing-nav {
-  gap: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--divider);
-}
-.publishing-nav a, .publishing-activity a {
-  display: inline-flex; align-items: center; min-height: 44px; padding: 6px 10px;
-  border-radius: 6px; font-weight: 650;
-}
-.publishing-nav a { text-decoration: none; }
-.publishing-nav a:hover { text-decoration: underline; background: var(--accent-soft); }
-.publishing-nav a[aria-current="page"] { color:var(--workspace); background:var(--workspace-soft); box-shadow:inset 0 -2px var(--workspace); }
-.publishing-links a, .publishing-breadcrumb a, .publishing-github-picker a {
-  display:inline-flex; align-items:center; min-height:44px; max-width:100%;
-}
-.publishing-screen :is(label, .publishing-form, .publishing-card, .publishing-flow) { min-width:0; }
-.publishing-screen .publishing-card { border-color:var(--divider); }
-.publishing-screen .publishing-disclosure { border-color:var(--divider); }
-.publishing-screen .publishing-disclosure > summary { min-height:44px; align-content:center; }
-.publishing-screen .publishing-form :is(input:not([type=checkbox]),textarea,select) { min-width:0; font-weight:400; }
-.publishing-screen .publishing-form select { width:100%; }
-.publishing-fields > label:not(.publishing-checkbox) { align-self:end; }
-.publishing-screen .publishing-form .publishing-actions { gap:10px; }
-.publishing-screen .publishing-github-picker { grid-template-columns:minmax(0,1fr); padding:12px; background:var(--bg); border-radius:8px; }
-.publishing-github-picker select[size] { padding:4px; background-image:none; }
-.publishing-github-picker option { padding:5px 6px; }
-.publishing-github-picker [data-github-results-status] { color:var(--muted); font-size:.9rem; }
-.publishing-github-picker [data-github-results-status][data-error] { color:var(--bad); }
-.publishing-github-picker :is(label,select)[hidden] { display:none; }
-.publishing-github-picker [data-github-retry][hidden] { display:none; }
-.publishing-screen [role=alert]:focus { outline:3px solid var(--accent); outline-offset:2px; }
-@media(max-width:35rem) {
-  .publishing-nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); font-size:.875rem; }
-  .publishing-nav a { padding:5px 7px; }
-  .publishing-screen .publishing-github-picker { padding:10px; }
-}
-.publishing-screen { max-width: 72rem; margin-inline: auto; overflow-wrap: anywhere; }
-.publishing-screen > .publishing-nav { margin-bottom: 20px; }
-.publishing-screen-intro, .publishing-list-row {
-  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px;
-}
-.publishing-screen-intro { margin-bottom: 12px; }
-.publishing-breadcrumb { margin: 0; color: var(--muted); }
-.publishing-list-row { padding: 14px 16px; border-bottom: 1px solid var(--line); }
-.publishing-list-row h2, .publishing-list-row h3 { margin: 0; font-size: 1.08rem; }
-.publishing-list-row p { margin: 4px 0 0; color: var(--muted); }
-.publishing-screen-card h2 { margin: 0; font-size: 1.12rem; }
-.publishing-tool-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap: 12px; }
-.publishing-tool-grid .publishing-card { margin: 0; }
-.publishing-focus-heading {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-  margin: 0; padding: 12px var(--publishing-padding); font-size: 1.1rem;
-}
-a.publishing-button { min-height: var(--control-height); max-width: 100%; display: inline-flex; align-items: center; padding: 8px 12px; border-radius: var(--control-radius); text-decoration: none; font-weight: 700; }
-.publishing a.publishing-button.primary { color: var(--bg); background: var(--accent); }
-.publishing a.publishing-button:hover { text-decoration: underline; }
-.publishing-activity { list-style: none; padding: 0; margin: 12px 0 0; }
-.publishing-activity a { background: var(--accent-soft); }
-.publishing-activity a.attention { color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, var(--panel)); }
-.publishing-section { margin-top: 30px; }
-.publishing-section > h2 { margin-bottom: 12px; }
-.publishing-section > p:not(.empty) { color: var(--muted); margin: 0 0 12px; }
-.publishing [id] { scroll-margin-block-start: 18px; }
-.publishing-card {
-  min-width: 0; padding: var(--publishing-padding); margin: 10px 0;
-  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
-}
-.publishing-card:is(:target, :has(> :target)) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.publishing-section:target > h2 { color: var(--accent); }
-.publishing-card h3, .publishing-card h4 { margin: 0; }
-.publishing-card p { margin: 8px 0; }
-.publishing-card > :last-child, .publishing-record-content > :last-child { margin-bottom: 0; }
-.publishing-grid, .publishing-comparison {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px;
-}
-.publishing-grid > .publishing-card { margin: 0; }
-.publishing-project-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
-.publishing-project-actions .publishing-form { margin: 0; }
-.publishing-project-progress:not(:empty) { margin: 10px 0; }
-.publishing-project-progress a {
-  display: inline-flex; align-items: center; min-height: 44px; max-width: 100%;
-  padding: 8px 12px; border-radius: 6px; background: var(--accent-soft);
-  font-weight: 650; overflow-wrap: anywhere;
-}
-.publishing-session, .publishing-approval {
-  padding: var(--publishing-padding); border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
-}
-.publishing-session, .publishing-approval { border-inline-start: 3px solid var(--accent); }
-.publishing-approval { background: color-mix(in srgb, var(--accent-soft) 45%, var(--panel)); }
-.publishing-heading, .publishing-subheading {
-  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px;
-}
-.publishing-subheading h3 { margin: 4px 0; font-size: 1rem; }
-.publishing-destination { font: .9rem "DejaVu Sans Mono", monospace; }
-.publishing-muted, .publishing-record > span, .publishing-record-status time { color: var(--muted); }
-.publishing-muted, .publishing-activity, .publishing-record > span, .publishing-record-status time { font-size: .85rem; }
-.publishing-error { color: var(--bad); }
-.publishing-error:empty { margin: 0; }
-.publishing-status {
-  --status-ink: var(--muted);
-  padding: 3px 8px; border-radius: 6px; color: var(--status-ink);
-  background: color-mix(in srgb, var(--status-ink) 10%, var(--panel));
-  font-size: .8rem; font-weight: 650;
-}
-.publishing-status.active { --status-ink: var(--accent); }
-.publishing-status.attention { --status-ink: var(--warning); }
-.publishing-status.error { --status-ink: var(--bad); }
-.publishing-status.success { --status-ink: var(--ok); }
-.publishing-preparations {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 8px;
-  list-style: none; padding: 0; margin: 8px 0 16px;
-}
-.publishing-preparations li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
-.publishing-preparations li:target { outline: 2px solid var(--accent); outline-offset: 2px; }
-.publishing-preparations p { margin: 4px 0; }
-[data-build-job-list] { display: grid; gap: 12px; }
-[data-build-job-list] article { min-width: 0; overflow-wrap: anywhere; }
-[data-build-job-list] .publishing-preparations a { display: flex; justify-content: space-between; gap: 12px; }
-[data-build-job-list] .publishing-preparations a:focus-visible { outline-offset: 4px; }
-.publishing-record-card { padding: 0; }
-.publishing-summary {
-  width: 100%; display: grid; grid-template-columns: 12px minmax(0, 1fr) minmax(0, 42%);
-  align-items: center; gap: 4px 12px; padding: 12px var(--publishing-padding);
-  border-radius: 9px; color: var(--text); list-style: none;
-}
-.publishing-summary::-webkit-details-marker { display: none; }
-.publishing-summary::before {
-  content: ""; width: 7px; height: 7px; margin-left: 1px; color: var(--accent);
-  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg);
-}
-.publishing-record-card[open] > .publishing-summary::before { transform: translateY(-2px) rotate(45deg); }
-.publishing-summary:hover, .publishing-record-card[open] > .publishing-summary { background: var(--accent-soft); }
-.publishing-record { display: grid; gap: 2px; min-width: 0; }
-.publishing-record-status { display: grid; justify-items: end; gap: 4px; text-align: end; }
-.publishing-record-content { padding: var(--publishing-padding); border-top: 1px solid var(--line); }
-.publishing-facts {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px 16px;
-  padding: 10px 12px; margin: 0 0 12px; border-radius: 8px; background: var(--bg);
-}
-.publishing-facts dt { color: var(--muted); font-size: .82rem; }
-.publishing-facts dd { margin: 2px 0 0; }
-.publishing-disclosure { margin-top: 4px; border-top: 1px solid var(--line); }
-.publishing-disclosure > summary { font-weight: 650; }
-.publishing-disclosure > summary:hover { text-decoration: underline; }
-.publishing-card > .publishing-disclosure:first-child { border-top: 0; margin-top: -5px; }
-.publishing-older { padding-inline: 4px; }
-.publishing-block { margin-bottom: 12px; padding-bottom: 8px; }
-.publishing-form {
-  display: flex; flex-wrap: wrap; align-items: end; gap: var(--control-gap); margin: 12px 0 16px;
-}
-.publishing-form > label { flex: 1 1 210px; }
-.publishing-form > .publishing-wide, .publishing-form > .publishing-checkbox { flex: 1 1 100%; }
-.publishing-github-repository { grid-column:1/-1; min-width:0; }
-.publishing-github-repository > label { display:grid; gap:4px; }
-.publishing-github-picker { display:grid; gap:8px; margin-top:10px; }
-.publishing-github-picker label { display:grid; gap:4px; }
-.publishing-github-picker select { max-width:100%; }
-.publishing-github-picker [data-github-results-status] { margin:0; }
-.publishing-form small { display: block; color: var(--muted); font-weight: 400; }
-.publishing-form textarea { resize: vertical; }
-.publishing-fields {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px;
-  flex: 1 1 100%; min-width: 0; padding: 10px 12px 12px; margin: 0;
-  border: 1px solid var(--line); border-radius: 8px;
-}
-.publishing-fields legend { padding: 0 4px; font-weight: 650; }
-.publishing-form[action="/actions/publishing/project"] .publishing-fields {
-  grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:14px 18px; padding:12px 16px 16px;
-  border-color:var(--divider);
-}
-.publishing-source-hint { flex-basis:100%; margin:6px 0 0; }
-.publishing-fields > :is(.publishing-wide,.publishing-options) { grid-column:1/-1; }
-.publishing-options { display:grid; grid-template-columns:subgrid; align-items:center; }
-.publishing-fields .publishing-wide textarea { font-family:monospace; }
-.publishing-fields > .publishing-field-help { grid-column: 1 / -1; }
-.publishing-checkbox { display: flex; align-items: center; min-height: 44px; gap: 9px; }
-.publishing-checkbox input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
-.publishing-comparison pre { max-height: 32rem; overflow-wrap: anywhere; margin-top: 6px; font-size: .875rem; }
-@media (max-width: 700px) {
-  .publishing-summary { grid-template-columns: 12px minmax(0, 1fr); }
-  .publishing-record-status { grid-column: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; text-align: start; }
-}
-'''

@@ -12,6 +12,7 @@ from types import ModuleType
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
+from common.service_tools import web_panel_agent_requests as agent_requests
 from common.service_tools import web_panel_service as panel
 from common.service_tools.web_panel_features import PanelFeatures
 from lib.agent_tasks import AgentTasks
@@ -57,7 +58,7 @@ class AgentTaskFlowRouteTests(unittest.TestCase):
                 })
                 with patch.dict(sys.modules, {"lib.agent_task_followups": self.followups_module(decide)}), \
                      patch.object(self.state.agent_tasks, "action") as ordinary, \
-                     patch.object(panel, "render_agents", return_value="Service review") as render:
+                     patch.object(agent_requests, "render_agents", return_value="Service review") as render:
                     handler.do_POST()
                 decide.assert_called_once_with(self.state.agent_tasks, "a" * 32, "b" * 32, decision)
                 ordinary.assert_not_called()
@@ -123,7 +124,7 @@ class AgentTaskFlowRouteTests(unittest.TestCase):
             "interval": "once", "submit": "draft", "writable_directories": "/srv/data",
             "keep": "1",
         })
-        with patch.object(panel, "render_agents", return_value="Correct the form") as render:
+        with patch.object(agent_requests, "render_agents", return_value="Correct the form") as render:
             handler.do_POST()
         self.assertEqual(handler._send.call_args.args[0].value, 422)
         submitted = render.call_args.kwargs["submitted"]
@@ -144,7 +145,7 @@ class AgentTaskFlowRouteTests(unittest.TestCase):
                 error = ServiceApprovalUnavailable("Broker unavailable") if unavailable else ServiceApprovalPending("Open service approval")
                 decide = Mock(side_effect=error)
                 with patch.dict(sys.modules, {"lib.agent_task_followups": self.followups_module(decide)}), \
-                     patch.object(panel, "render_agents", return_value="Awaiting approval") as render:
+                     patch.object(agent_requests, "render_agents", return_value="Awaiting approval") as render:
                     handler.do_POST()
                 self.assertEqual(handler._send.call_args.args[0], 503 if unavailable else 200)
                 self.assertEqual(render.call_args.kwargs["error" if unavailable else "notice"], str(error))
@@ -163,7 +164,7 @@ class AgentTaskFlowRouteTests(unittest.TestCase):
                 })
                 decide = Mock(side_effect=error)
                 with patch.dict(sys.modules, {"lib.agent_task_followups": self.followups_module(decide)}), \
-                     patch.object(panel, "render_agents", return_value="Decision failed") as render:
+                     patch.object(agent_requests, "render_agents", return_value="Decision failed") as render:
                     handler.do_POST()
                 self.assertEqual(handler._send.call_args.args[0], status)
                 if status == 422:
@@ -209,7 +210,7 @@ class AgentTaskFlowRouteTests(unittest.TestCase):
                     "source_task_id": "a" * 32, "source_run_id": "b" * 32, **change,
                 }))
                 with patch.dict(sys.modules, {"lib.agent_task_followups": self.followups_module(decide)}), \
-                     patch.object(panel, "render_agents", return_value="Invalid form"), \
+                     patch.object(agent_requests, "render_agents", return_value="Invalid form"), \
                      patch.object(self.state.agent_tasks, "create") as create, \
                      patch.object(self.state.agent_tasks, "update") as update:
                     handler.do_POST()
@@ -225,7 +226,7 @@ class AgentTaskFlowRouteTests(unittest.TestCase):
             operator_requirements=" Review window ", service_restarts=" app.service ",
         ))
         with patch.dict(sys.modules, {"lib.agent_task_followups": self.followups_module(decide)}), \
-             patch.object(panel, "render_agents", return_value="Invalid form") as render:
+             patch.object(agent_requests, "render_agents", return_value="Invalid form") as render:
             handler.do_POST()
         self.assertEqual(handler._send.call_args.args[0], 422)
         submitted = render.call_args.kwargs["submitted"]
@@ -241,7 +242,7 @@ class AgentTaskFlowRouteTests(unittest.TestCase):
                     submit=choice, service_restarts=" app.service \n",
                     id="a" * 32 if choice == "save" else "",
                 ))
-                with patch.object(panel, "render_agents", return_value="Invalid form"), \
+                with patch.object(agent_requests, "render_agents", return_value="Invalid form"), \
                      patch.object(self.state.agent_tasks, "create") as create, \
                      patch.object(self.state.agent_tasks, "update") as update:
                     handler.do_POST()
@@ -276,7 +277,7 @@ class AgentTaskFlowRouteTests(unittest.TestCase):
                                ([("keep", "yes")], 422)):
             with self.subTest(fields=fields):
                 handler = self.handler("/actions/agent-task/save", [*self.settings().items(), *fields])
-                with patch.object(panel, "render_agents", return_value="Invalid form"), \
+                with patch.object(agent_requests, "render_agents", return_value="Invalid form"), \
                      patch.object(self.state.agent_tasks, "create") as create:
                     handler.do_POST()
                 self.assertEqual(handler._send.call_args.args[0], status)

@@ -5,10 +5,12 @@ from __future__ import annotations
 import subprocess
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
-from common.service_tools.web_panel_publishing import (
-    IMPORT_PATH, _checkbox, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input,
-    _itch_channel_help, _link, _publishing_screen, _screen_intro, _select,
+from common.service_tools.web_panel_publishing_components import (
+    _checkbox, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input,
+    _itch_channel_help, _link, _screen_intro, _select,
 )
+from common.service_tools.web_panel_publishing_destinations import IMPORT_PATH
+from common.service_tools.web_panel_publishing_layout import render_screen
 from lib.publishing import DestinationExists, target
 from lib.publishing_archive import archive_directory
 from lib.publishing_artifacts import checked_directory
@@ -197,7 +199,7 @@ def render_import(state, page_style: str, content: str | None = None) -> str:
 .publishing-import .publishing-facts dd { overflow-wrap: anywhere; }
 """
     intro = _screen_intro(_link("Back to projects"), "", [])
-    return _publishing_screen(state, page_style + style, "Add from itch.io", "project",
+    return render_screen(state, page_style + style, "Add from itch.io", "project",
                               intro + '<div class="publishing-import">' + (_start(state) if content is None else content) + '</div>',
                               steam="steamcmd" in state.features().tools)
 

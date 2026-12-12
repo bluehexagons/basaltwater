@@ -112,6 +112,7 @@ const test = base.extend({
     const downloads = new Set();
     const optional = [];
     const cancelledStatus = [];
+    const developmentOrigins = new Set(developmentServer ? [developmentServer.url] : []);
     const authChallenges = new Set();
     await context.route('**/*', route => {
       const url = new URL(route.request().url());
@@ -138,14 +139,15 @@ const test = base.extend({
       if (response.ok()) authChallenges.delete(response.url());
       if (response.status() >= 400 && !allowed.has(response.url())) errors.push(`HTTP ${response.status()}: ${response.url()}`);
     });
-    await use({ allowed, expectedConsole });
+    await use({ allowed, expectedConsole, developmentOrigins });
     for (const failure of failures) {
       // The status controller cancels passive reads on navigation, pause and
       // hidden tabs. status.spec.cjs verifies cancellation and resumption.
       const panelStatus = /^\/api\/panel\/v1\/(host|web|audit|proxmox|agents|storage|services)$/.test(new URL(failure.url).pathname);
       // Navigation can also supersede the development-only reload script or its status read.
-      const developmentRefresh = developmentServer && ['/__dev__/status', '/__dev__/reload.js']
-        .some(route => failure.url === developmentServer.url + route);
+      const url = new URL(failure.url);
+      const developmentRefresh = developmentOrigins.has(url.origin) &&
+        ['/__dev__/status', '/__dev__/reload.js'].includes(url.pathname);
       if (failure.method === 'GET' && (panelStatus || developmentRefresh) && /ERR_ABORTED|NS_BINDING_ABORTED/.test(failure.error)) {
         cancelledStatus.push(failure);
         continue;
@@ -454,6 +456,7 @@ test('panel development forms, scenarios, reload, reset and cleanup', async ({ p
       return stateDirectory && fs.existsSync(path.join(stateDirectory, 'ready.json'));
     }, { timeout: 30000, message: 'Development server starts' }).toBe(true);
     const settings = JSON.parse(fs.readFileSync(path.join(stateDirectory, 'settings.json')));
+    diagnostics.developmentOrigins.add(new URL(settings.url).origin);
     const authorization = 'Basic ' + Buffer.from(`${settings.username}:${settings.password}`).toString('base64');
     // Use this disposable server's credentials without modifying the fixture login.
     await page.route(settings.url + '/**', route => route.continue({ headers: { ...route.request().headers(), authorization } }));

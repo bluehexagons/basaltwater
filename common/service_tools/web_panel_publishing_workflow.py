@@ -5,10 +5,10 @@ from __future__ import annotations
 from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
-from common.service_tools.web_panel_publishing import (
-    _checkbox, _destination, _disclose, _escape, _hidden, _input, _link, _panel, _publishing_screen, _screen_intro, _select, _status,
+from common.service_tools.web_panel_publishing_components import (
+    _checkbox, _destination, _disclose, _escape, _hidden, _input, _link, _panel, _screen_intro, _select, _status,
 )
-from common.service_tools.web_panel_publishing_layout import STYLE as FLOW_STYLE, destination_row, rows
+from common.service_tools.web_panel_publishing_layout import STYLE as FLOW_STYLE, destination_row, render_screen, rows
 from common.service_tools.web_panel_publishing_rollouts import itch_first_upload_guidance, rollout_href
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
@@ -108,7 +108,7 @@ def _form(state, group: str, step: str, content: str, label: str, *, primary: bo
 
 def _page(state, style: str, group: dict, title: str, content: str, *, actions: list[str] | None = None) -> str:
     intro = _screen_intro(_link(group["title"], "project", group=group["id"]), _escape(group["github_repository"]), actions or [])
-    return _publishing_screen(state, style + FLOW_STYLE + _STYLE, title, "project",
+    return render_screen(state, style + FLOW_STYLE + _STYLE, title, "project",
                               intro + '<div class="publishing-flow">' + content + '</div>',
                               steam="steamcmd" in state.features().tools)
 

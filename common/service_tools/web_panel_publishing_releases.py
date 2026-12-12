@@ -7,9 +7,10 @@ import subprocess
 from urllib.parse import quote
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
-from common.service_tools.web_panel_publishing import (
-    _disclose, _escape, _fact, _hidden, _input, _link, _panel, _publishing_form, _publishing_screen, _screen_intro, _select, _time,
+from common.service_tools.web_panel_publishing_components import (
+    _disclose, _escape, _fact, _hidden, _input, _link, _panel, _publishing_form, _screen_intro, _select, _time,
 )
+from common.service_tools.web_panel_publishing_layout import render_screen
 from common.service_tools.web_panel_publishing_navigation import href
 from lib.publishing import project_revision, steam_depots
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError, expand_asset_pattern, release_archive_choices, suggest_asset_pattern
@@ -146,7 +147,7 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "", t
                 content += form("browse-releases", project_field + _hidden("tag", tag), "Show all archives for " + tag)
             content += '</section>'
     content += _panel("Find a release by tag", find_tag + (refresh if not load_failed or requested_tag else ""))
-    return _publishing_screen(state, page_style, "Choose GitHub release", "project", content, steam="steamcmd" in state.features().tools)
+    return render_screen(state, page_style, "Choose GitHub release", "project", content, steam="steamcmd" in state.features().tools)
 
 
 def render_itch_channels(state, page_style: str, project_id: str) -> str:
@@ -180,5 +181,5 @@ def render_itch_channels(state, page_style: str, project_id: str) -> str:
                 content += '</dl></section>'
     content += form("itch-channels", _hidden("project", project_id), "Refresh channels")
     back = _screen_intro(_link("Back to destination", "destination", destination=project_id), "", [])
-    return _publishing_screen(state, page_style, "itch.io channels", "destination", back + content,
+    return render_screen(state, page_style, "itch.io channels", "destination", back + content,
                               steam="steamcmd" in state.features().tools)

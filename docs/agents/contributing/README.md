@@ -9,6 +9,7 @@ machine, start with the [agent systems index](../README.md).
 | Design or change an agent-facing CLI, MCP tool, or evidence handoff | [Agent tool interface contracts](tool-interface-contracts.md) |
 | Debug a failed setup or check | [Troubleshooting](troubleshooting.md) |
 | Change builder admission, delivery, or target activation | [Build implementation map](build-architecture.md) |
+| Change the web panel, publishing or task screens | [Panel implementation map](web-panel.md) |
 | Change persistent state or managed systemd units | [Transaction safety](transaction-safety.md) |
 | Add or maintain tests | [Test design and fixtures](test-design.md) |
 | Diagnose CI, package checks, or runner compatibility | [CI and packaging](ci.md) |

@@ -1828,9 +1828,10 @@ class PublishingPanelTests(unittest.TestCase):
         revision = re.search(r'name="revision" value="([a-f0-9]+)"', exact).group(1)
         selection = {f"depot_{depot}": re.search(r'value="([a-f0-9]+\|' + re.escape(name) + ')"', exact).group(1)
                      for depot, name in (("124", "windows.zip"), ("125", "linux.tar.gz"))}
-        with patch.object(self.publisher, "start_worker"):
+        with patch.object(self.state.publishing, "start_worker") as worker:
             handler = self.handler("/actions/publishing/prepare-depots", {**lookup, **selection, "revision": revision})
             handler.do_POST()
+        worker.assert_called_once_with(queue="preparation")
         handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
         snapshot = self.publisher.status()
         source = snapshot["preparations"][0]["source"]

@@ -6,12 +6,12 @@ import subprocess
 from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
-from common.service_tools.web_panel_publishing import (
+from common.service_tools.web_panel_publishing_components import (
     _checkbox, _destination, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input, _itch_channel_help,
-    _panel, _publishing_screen, _screen_intro, _select,
+    _panel, _screen_intro, _select,
 )
 from common.service_tools.web_panel_publishing_import import _button, _notice, _release_picker, _safe_address
-from common.service_tools.web_panel_publishing_layout import STYLE as FLOW_STYLE, destination_row, rows
+from common.service_tools.web_panel_publishing_layout import STYLE as FLOW_STYLE, destination_row, render_screen, rows
 from common.service_tools.web_panel_publishing_navigation import record_href
 from common.service_tools import web_panel_publishing_quick_setup as quick_setup
 from common.service_tools.web_panel_publishing_workflow import href as release_href
@@ -340,7 +340,7 @@ def render_destination(state, page_style: str, group: dict, service: str, values
 def _document(state, page_style: str, title: str, content: str, back: str, *, project: dict | None = None) -> str:
     intro = _screen_intro('<a href="' + _escape(back) + '">' + (_escape(project["title"]) if project else 'Back to publishing') + '</a>',
                           _escape(project["github_repository"]) if project else "", [])
-    return _publishing_screen(state, page_style + FLOW_STYLE + _STYLE_SETUP, title, "project",
+    return render_screen(state, page_style + FLOW_STYLE + _STYLE_SETUP, title, "project",
                               intro + '<div class="publishing-flow publishing-setup">' + content + '</div>',
                               steam="steamcmd" in state.features().tools)
 

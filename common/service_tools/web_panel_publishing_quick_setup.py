@@ -6,7 +6,7 @@ import json
 import re
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
-from common.service_tools.web_panel_publishing import _disclose, _escape, _hidden, _input, _panel, _select
+from common.service_tools.web_panel_publishing_components import _disclose, _escape, _hidden, _input, _panel, _select
 from common.service_tools.web_panel_publishing_import import _button, _notice, _safe_address
 from common.service_tools.web_panel_publishing_layout import destination_row, rows
 from common.service_tools.web_panel_publishing_navigation import record_href

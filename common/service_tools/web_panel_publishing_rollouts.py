@@ -5,10 +5,11 @@ from __future__ import annotations
 from collections import Counter
 from urllib.parse import quote, urlencode
 
-from common.service_tools.web_panel_publishing import (
+from common.service_tools.web_panel_publishing_components import (
     _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input, _link,
-    _panel, _publishing_form, _publishing_screen, _screen_intro, _select, _source_fact, _status, _web_build_check,
+    _panel, _publishing_form, _screen_intro, _select, _source_fact, _status, _web_build_check,
 )
+from common.service_tools.web_panel_publishing_layout import render_screen
 from common.service_tools.web_panel_publishing_navigation import record_href
 from common.service_tools.web_panel_publishing_releases import archive_size_label, github_release_error
 from lib.publishing_github import BROWSE_ASSETS_PER_RELEASE, ReleaseImportError, expand_asset_pattern, published_release_archives
@@ -315,7 +316,7 @@ def render_track_releases(state, page_style: str, track_id: str, *, tag: str = "
         content += _disclose("Enter a tag manually", retry, opened=True) if repository else retry
     content += '</div>'
     title = "Choose a GitHub release" if repository else "Prepare rollout"
-    return _publishing_screen(state, page_style + _STYLE_ROLLOUTS, title, "project", content,
+    return render_screen(state, page_style + _STYLE_ROLLOUTS, title, "project", content,
                               steam="steamcmd" in state.features().tools)
 
 
@@ -752,5 +753,5 @@ def render_rollout(state, page_style: str, details: dict, *, secure: bool, error
     content += (f'<div data-rollout-status="{_escape(url)}">' + render_status(state, details, secure=secure) +
                 '<p data-rollout-status-error role="status"></p>'
                 f'<p><a href="{rollout_href(rollout["id"])}">Refresh rollout</a></p></div></div>')
-    return _publishing_screen(state, page_style + _STYLE_ROLLOUTS, heading, "project", intro + content,
+    return render_screen(state, page_style + _STYLE_ROLLOUTS, heading, "project", intro + content,
                               steam="steamcmd" in state.features().tools)
