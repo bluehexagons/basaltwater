@@ -331,16 +331,25 @@ for terminal sign-in and session removal.
 
 1. Open **Publishing → Projects → Import from GitHub** after signing in under
    **Git & credentials**. Search the VM account’s repositories or paste a
-   GitHub URL. **Import project** opens the saved project. To use a project you
+   GitHub URL. Press Enter in the search box to use a single match. With
+   several matches, use the arrow keys in the results and press Enter to
+   fill the repository field. **Import project** opens the saved project.
+   To use a project you
    already organized, choose **Project settings → Link a GitHub repository**.
 2. Select **Set up publishing**. If the repository has a publishing plan,
    review its mappings and apply them. Otherwise choose the itch.io projects
    and Steam apps, then check the suggested archives. For Steam, enter the
    depot for each desktop build that goes to the selected app. Add the
    restricted itch.io playtest page and Steam beta in the same form.
+   If GitHub becomes unavailable, **Retry release lookup** keeps the setup
+   choices for that tag. **Use latest release** checks the choices against
+   the current release instead. **Save and open releases** opens the tag
+   used for setup. Uploads need their own approval.
 3. Choose **Open GitHub releases** on the project. By default, the release
    includes the full game and demo where configured. Choose one edition in
-   **Include** for a demo-only or full-game-only update. Prepare the selected
+   **Include** for a demo-only or full-game-only update. After changing the
+   tag or edition, select **Show destinations**. Check the tag, archives
+   and storefronts in the updated preview. Prepare the selected
    version, then approve its testing uploads together. After playing the builds,
    use **Prepare tested build for Live** and approve the live uploads when
    ready. The live review carries the tested archive selections forward.

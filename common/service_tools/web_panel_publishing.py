@@ -86,7 +86,7 @@ def _github_repository_field(value: str, *, browse: bool, required: bool = False
 <label>Matching repositories<select size="5" data-github-results disabled></select></label>
 <p data-github-results-status role="status"></p>
 <div class="publishing-actions">
-<button class="publishing-button secondary" type="button" data-github-use disabled>Use selected repository</button>
+<button class="publishing-button primary" type="button" data-github-use disabled>Use selected repository</button>
 <button class="publishing-button secondary" type="button" data-github-retry hidden>Reload repositories</button>
 </div>
 <a href="/credentials#github-token" target="_blank" rel="noopener">Manage GitHub sign-in in a new tab</a>
@@ -141,7 +141,7 @@ def _publishing_screen(state, page_style: str, title: str, view: str, content: s
         for tab in tabs
     ) + '</nav>'
     return render_document(title=title + " · Publishing", style=page_style + _STYLE, navigation=state.navigation("publishing"),
-                           header='<header class="dashboard-header"><h1>' + _escape(title) + '</h1></header>',
+                           header='<header class="dashboard-header"><div><p class="eyebrow">Publishing</p><h1>' + _escape(title) + '</h1></div></header>',
                            content='<div class="publishing publishing-screen" data-publishing-screen>' + navigation + content + '</div>',
                            footer="")
 
@@ -1724,11 +1724,11 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
 _STYLE = '''
 .publishing { --publishing-padding: clamp(12px, 2vw, 20px); }
 .publishing a { color: var(--accent); text-underline-offset: .18em; }
-.publishing-nav, .publishing-activity, .publishing-links {
+.publishing-nav, .publishing-activity, .publishing-links, .publishing-actions {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
 }
 .publishing-nav {
-  gap: 4px; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+  gap: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--divider);
 }
 .publishing-nav a, .publishing-activity a {
   display: inline-flex; align-items: center; min-height: 44px; padding: 6px 10px;
@@ -1736,7 +1736,31 @@ _STYLE = '''
 }
 .publishing-nav a { text-decoration: none; }
 .publishing-nav a:hover { text-decoration: underline; background: var(--accent-soft); }
-.publishing-nav a[aria-current="page"] { background: var(--accent-soft); box-shadow: inset 0 -2px var(--accent); }
+.publishing-nav a[aria-current="page"] { color:var(--workspace); background:var(--workspace-soft); box-shadow:inset 0 -2px var(--workspace); }
+.publishing-links a, .publishing-breadcrumb a, .publishing-github-picker a {
+  display:inline-flex; align-items:center; min-height:44px; max-width:100%;
+}
+.publishing-screen :is(label, .publishing-form, .publishing-card, .publishing-flow) { min-width:0; }
+.publishing-screen .publishing-card { border-color:var(--divider); }
+.publishing-screen .publishing-disclosure { border-color:var(--divider); }
+.publishing-screen .publishing-disclosure > summary { min-height:44px; align-content:center; }
+.publishing-screen .publishing-form :is(input:not([type=checkbox]),textarea,select) { min-width:0; font-weight:400; }
+.publishing-screen .publishing-form select { width:100%; }
+.publishing-fields > label:not(.publishing-checkbox) { align-self:end; }
+.publishing-screen .publishing-form .publishing-actions { gap:10px; }
+.publishing-screen .publishing-github-picker { grid-template-columns:minmax(0,1fr); padding:12px; background:var(--bg); border-radius:8px; }
+.publishing-github-picker select[size] { padding:4px; background-image:none; }
+.publishing-github-picker option { padding:5px 6px; }
+.publishing-github-picker [data-github-results-status] { color:var(--muted); font-size:.9rem; }
+.publishing-github-picker [data-github-results-status][data-error] { color:var(--bad); }
+.publishing-github-picker :is(label,select)[hidden] { display:none; }
+.publishing-github-picker [data-github-retry][hidden] { display:none; }
+.publishing-screen [role=alert]:focus { outline:3px solid var(--accent); outline-offset:2px; }
+@media(max-width:35rem) {
+  .publishing-nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); font-size:.875rem; }
+  .publishing-nav a { padding:5px 7px; }
+  .publishing-screen .publishing-github-picker { padding:10px; }
+}
 .publishing-screen { max-width: 72rem; margin-inline: auto; overflow-wrap: anywhere; }
 .publishing-screen > .publishing-nav { margin-bottom: 20px; }
 .publishing-screen-intro, .publishing-list-row {

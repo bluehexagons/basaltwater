@@ -7,7 +7,7 @@ import re
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing import _disclose, _escape, _hidden, _input, _panel, _select
-from common.service_tools.web_panel_publishing_import import _button, _notice
+from common.service_tools.web_panel_publishing_import import _button, _notice, _safe_address
 from common.service_tools.web_panel_publishing_layout import destination_row, rows
 from common.service_tools.web_panel_publishing_navigation import record_href
 from common.service_tools.web_panel_publishing_workflow import href
@@ -84,7 +84,7 @@ def _storefront_fields(values: dict, tools: frozenset[str], *, games=(), apps=()
     html = ""
     if "butler" in tools:
         def game(key, label, hint=""):
-            return _input(key, label, values.get(key, ""), required=False, hint=hint, suggestions="quick-itch-games" if games else "")
+            return _input(key, label, _safe_address(values.get(key, "")), required=False, hint=hint, suggestions="quick-itch-games" if games else "")
 
         itch = game("itch_live", "Public project", "Game URL or owner/game") + game("itch_test", "Restricted testing project", "Optional")
         itch += _disclose("Use separate pages for the demo", '<div class="publishing-form publishing-setup-fields">' +
@@ -103,20 +103,34 @@ def _storefront_fields(values: dict, tools: frozenset[str], *, games=(), apps=()
                              suggestions="quick-steam-apps" if apps else "")
             fields += _input("beta_" + edition, label + " beta branch", values.get("beta_" + edition, ""), required=False)
         hint = '<span role="status" class="publishing-muted">Type in an AppID field to see your Steam apps.</span>' if apps else ''
-        html += _panel("Steam", '<p>Use the signed-in Steam build account. <a href="/publishing?view=accounts#account-steamcmd">Open publishing accounts</a></p>'
+        html += _panel("Steam", '<p>Use the signed-in Steam build account. <a href="/publishing?view=accounts#account-steamcmd" target="_blank" rel="noopener noreferrer">Open publishing accounts (new tab)</a></p>'
                        '<div class="publishing-form publishing-setup-fields">' + fields + _catalog("quick-steam-apps", apps) +
                        '<div class="publishing-flow-actions">' + _button("Find my Steam apps", "quick-steam-catalog") + hint + "</div></div>")
     return html
+
+
+def _draft(values: dict) -> str:
+    return "".join(_hidden(key, _safe_address(value) if key.startswith("itch_") else value)
+                   for key, value in values.items() if key in FIELDS)
 
 
 def render_manual(state, group: dict, values: dict, form, *, error: str = "", games=(), apps=()) -> str:
     message = _notice(error, error=True) if error else ""
     try:
         tag, _, assets = _latest(state, group, values.get("tag", ""))
-    except GitHubSignInRequired as exc:
-        return message + _notice(str(exc), error=True) + '<p>' + GITHUB_SIGN_IN_LINK + ' to load release files.</p>'
     except (ReleaseImportError, RolloutError) as exc:
-        return message + _notice(str(exc), error=True)
+        notice = _notice(str(exc), error=True)
+        if isinstance(exc, GitHubSignInRequired):
+            notice += '<p>' + GITHUB_SIGN_IN_LINK + ', then retry here.</p>'
+        tag = values.get("tag", "")
+        fields = _draft(values)
+        if tag:
+            notice += '<p>Retry with your selections for <strong>' + _escape(tag) + '</strong> or check them against the latest release.</p>'
+            fields += _hidden("tag", tag)
+        retry = form(state, fields + _button("Retry release lookup", "quick-edit", primary=True), group=group["id"])
+        if tag:
+            retry += form(state, _draft(values) + _button("Use latest release", "quick-edit"), group=group["id"])
+        return notice + retry
     for role in ROLES:
         previous = values.get("role_" + role)
         if previous and previous not in assets:
@@ -147,8 +161,11 @@ def render_manual(state, group: dict, values: dict, form, *, error: str = "", ga
         visible += _disclose("Add another build" if visible else "Choose builds", optional)
         fields += '<fieldset class="publishing-setup-edition"><legend>' + label + '</legend>' + visible + '</fieldset>'
     releases_url = 'https://github.com/' + _escape(group["github_repository"]) + '/releases'
-    content = (_storefront_fields(values, tools, games=games, apps=apps) + _panel("Build archives",
-               '<p class="publishing-muted">Suggestions from <a href="' + releases_url + '">' + _escape(tag) + '</a></p>' + fields))
+    content = ('<p class="publishing-setup-note">Choose the storefronts you use. Leave the others blank. '
+               'Review the suggested files from <a target="_blank" rel="noopener noreferrer" href="' + releases_url +
+               '">' + _escape(tag) + ' on GitHub (new tab)</a> before saving.</p>' +
+               _storefront_fields(values, tools, games=games, apps=apps) + _panel("Build archives",
+               '<p class="publishing-muted">Choose Skip this build for any files you want to leave out.</p>' + fields))
     submit = '<button type="submit" name="step" value="quick-review" hidden></button>'
     form_body = submit + _hidden("tag", tag) + content + '<div>' + _button("Review publishing setup", "quick-review", primary=True) + '</div>'
     return message + form(state, form_body, group=group["id"], layout="publishing-flow")
@@ -166,7 +183,8 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
         except RepositoryFileMissing:
             return page(render_manual(state, group, {}, form))
         except GitHubSignInRequired as exc:
-            return page(_notice(str(exc), error=True) + '<p>' + GITHUB_SIGN_IN_LINK + ' to check the repository setup.</p>')
+            return page(_notice(str(exc), error=True) + '<p>' + GITHUB_SIGN_IN_LINK + ' to check the repository setup.</p>' +
+                        form(state, _button("Retry setup", "quick-open", primary=True), group=group["id"]))
         except (ReleaseImportError, RolloutError) as exc:
             return page(render_manual(state, group, {}, form, error=str(exc)))
         try:
@@ -207,7 +225,7 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
     except (ReleaseImportError, RolloutError, ValueError) as exc:
         return page(render_manual(state, group, values, form, error=str(exc)))
     if step == "quick-save":
-        return "", href(group["id"])
+        return "", href(group["id"], tag=tag)
     audiences = {"Testing": "", "Live": ""}
     for track in tracks:
         destinations = [(item["target"], item["archive"]) for item in track["itch"]]
@@ -217,8 +235,9 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
         audience = "Testing" if track["name"].endswith("Testing") else "Live"
         audiences[audience] += "".join(destination_row(destination, archive, note=EDITIONS[track["edition"]])
                                        for destination, archive in destinations)
-    saved = "".join(_hidden(key, value) for key, value in values.items() if key in FIELDS)
-    summary = '<div class="publishing-setup-review">' + ''.join(
+    saved = _draft(values)
+    summary = ('<p>Based on <strong>' + _escape(tag) + '</strong>. Saving connects these destinations. '
+               'You’ll approve uploads separately.</p><div class="publishing-setup-review">') + ''.join(
         '<div><h3>' + audience + '</h3>' + rows(items) + '</div>' for audience, items in audiences.items() if items) + '</div>'
     return page(_panel("Storefronts and archives", summary) + form(state, saved + _hidden("tag", tag) + _hidden("plan_review", archive_review + "." + reviewed) +
                 _button("Save and open releases", "quick-save", primary=True) + _button("Edit selections", "quick-edit"),

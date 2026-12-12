@@ -47,11 +47,13 @@ _STYLE_SETUP = """
 .publishing-setup [data-publishing-setup-picker] { min-width:0; }
 .publishing-setup [data-publishing-setup-picker] select { display:block; width:100%; margin-top:6px; }
 .publishing-setup .publishing-setup-fields { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr));
-  gap:8px 12px; margin:10px 0 0; }
+  gap:8px 16px; margin:10px 0 0; }
+.publishing-setup-note { margin:0; color:var(--muted); font-size:.9375rem; }
+.publishing-setup .publishing-setup-fields > label { align-self:end; }
 .publishing-setup-fields > :is(details,.publishing-flow-actions), .publishing-setup-fields > .publishing-wide { grid-column:1/-1; }
 .publishing-setup-fields > label:only-child { grid-column:1/-1; }
 .publishing-setup-fields > .publishing-flow-actions { margin-top:0; }
-.publishing-setup .release-setup-row { padding-block:10px; border-top:1px solid var(--line); }
+.publishing-setup .release-setup-row { padding-block:10px; border-top:1px solid var(--divider); }
 .publishing-setup .release-setup-row select { display:block; margin-top:6px; width:100%; }
 .publishing-setup-edition { border:0; padding:0; margin:14px 0 0; min-width:0; }
 .publishing-setup-edition legend { padding:0; font-weight:700; }
@@ -111,8 +113,8 @@ def render_import(state, page_style: str, *, group: str = "", repository: str = 
     content = '<section class="publishing-card"><h2>Choose a GitHub repository</h2>'
     if error:
         content += _notice(error, error=True)
-    content += ('<p>Use the VM’s GitHub login to find a repository, or paste its address. '
-                '<a href="/credentials#github-token">Manage GitHub sign-in</a></p>' +
+    content += ('<p>Connect the project to GitHub releases. You’ll choose storefronts and approve uploads separately.</p>' +
+                '<noscript><p>' + GITHUB_SIGN_IN_LINK + ' to access private repositories.</p></noscript>' +
                 _form(state, _github_repository_field(_safe_address(repository), browse=True, required=True, opened=True) +
                       _button("Link repository" if group else "Import project", "import", primary=True), group=group) + "</section>")
     return _document(state, page_style, title, content, project_href(group) if group else "/publishing")

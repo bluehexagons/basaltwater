@@ -100,6 +100,9 @@ security boundaries and recovery.
 ## Git and credential settings
 
 Open **Git & credentials** to set the setup account's commit name and email.
+The **Git commit identity** summary shows whether both author fields are
+configured. Expand it to edit them. If a save fails, correct the highlighted
+fields and retry. The summary continues to reflect the saved configuration.
 Changes apply immediately to its global Git config; repository overrides still
 take precedence. New agent VMs receive missing author fields from the controller
 even when GitHub credentials are not copied. Use `--git-name` and `--git-email`
@@ -112,6 +115,8 @@ With GitHub CLI installed (`--gh`), open the HTTPS panel and select **Sign in to
 GitHub**. Open GitHub from the panel, enter the one-time code, and authorize
 GitHub CLI. The panel updates when the VM saves the login. Publishing uses this
 account for release imports and for **Browse GitHub repositories**. The
+**Import from GitHub** link appears after verification on publishing VMs.
+Finish or cancel sign-in before editing a stored token. The
 browser sign-in saves a GitHub CLI session. To configure the Git HTTPS credential
 helper for that session as well, run `gh auth setup-git --hostname github.com` on
 the VM. See [GitHub CLI sign-in](https://cli.github.com/manual/gh_auth_login).

@@ -45,9 +45,26 @@ _STYLE = """
 .release-steps li { color:var(--muted); padding:5px 9px; border-radius:6px; font-size:.875rem; }
 .release-steps [aria-current=step] { color:var(--accent); background:var(--accent-soft); font-weight:700; }
 .release-select select { width:100%; }
+.release-change { display:none; }
+/* A preparation belongs only to the server-rendered tag and edition. */
+.publishing-flow:has(.release-select option:checked:not([selected])) > .release-preview { display:none; }
+.publishing-flow:has(.release-select option:checked:not([selected])) > .release-change { display:block; }
+.release-preview > .release-selection { margin:0 0 14px; display:flex; gap:6px 12px; align-items:center; flex-wrap:wrap; }
+.release-preview .publishing-form { margin-bottom:0; }
+.release-preview > h2 { font-size:1.05rem; }
+.release-preview .publishing-flow-rows { margin-block:8px 16px; }
+.release-preview .publishing-flow-row { border-color:var(--divider); }
+.release-confirm { margin:6px 0; font-size:.9375rem; }
+.release-select { align-items:end; }
+.release-steps { counter-reset:stage; }
+.release-steps li::before { counter-increment:stage; content:counter(stage); padding-inline-end:6px; }
 .release-history .publishing-flow-row { grid-template-columns:minmax(0,1fr) auto; align-items:center; }
 .release-history .publishing-flow-row > .publishing-button { justify-self:end; }
 .release-cards .publishing-card { margin:0; }
+@media(max-width:38rem) {
+  .release-history .publishing-flow-row { grid-template-columns:minmax(0,1fr); }
+  .release-history .publishing-flow-row > .publishing-button { justify-self:start; }
+}
 """
 
 
@@ -97,7 +114,7 @@ def _page(state, style: str, group: dict, title: str, content: str, *, actions: 
 
 
 def _notice(error: str) -> str:
-    return '<p class="status failed" role="alert">' + _escape(error) + "</p>" if error else ""
+    return '<p class="status failed" role="alert" tabindex="-1" autofocus>' + _escape(error) + "</p>" if error else ""
 
 
 def _itch_page(target: str) -> str:
@@ -114,8 +131,8 @@ def _preview_rows(proposal: dict) -> str:
         items = ""
         for entry in entries:
             for row in entry["rows"]:
-                items += destination_row(row["label"], row["name"], note=EDITIONS[entry["edition"]],
-                                         status=row["error"], tone="attention")
+                items += destination_row(row["label"], row["name"], status=row["error"] or EDITIONS[entry["edition"]],
+                                         tone="attention" if row["error"] else "neutral")
         if stage == "live" and proposal["entries"]["testing"]:
             content += _disclose("Live destinations", rows(items), opened=any(row["error"] for entry in entries for row in entry["rows"]))
         else:
@@ -135,7 +152,9 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
         releases = release_catalog(manager, group_id)
         if tag and not any(item[0] == tag for item in releases):
             releases.extend(release_catalog(manager, group_id, tag))
-        if releases:
+        if tag and not any(item[0] == tag for item in releases):
+            error = error or "GitHub did not return this tag. Choose another release or check the tag spelling."
+        elif releases:
             chosen = next((item for item in releases if item[0] == tag), None) if tag else next(
                 (item for item in releases if not item[1] and item[2]), releases[0])
             if chosen:
@@ -144,8 +163,10 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
         error = error or str(exc)
         sign_in = isinstance(exc, GitHubSignInRequired)
     content = _notice(error)
-    if sign_in:
-        content += "<p>" + GITHUB_SIGN_IN_LINK + " to load releases.</p>"
+    if error and not proposal:
+        links = GITHUB_SIGN_IN_LINK if sign_in else _link("Project settings", "project-settings", group=group_id)
+        retry = _escape(href(group_id, tag=tag, scope=scope))
+        content += f'<div class="publishing-flow-actions">{links}<a class="publishing-button secondary" href="{retry}">Retry release lookup</a></div>'
     if releases:
         selected = proposal["tag"] if proposal else tag
         choices = [(key, key + (" · prerelease" if pre else "")) for key, pre, _ in releases]
@@ -156,9 +177,14 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
         content += _panel("Select a release", '<form class="publishing-form release-select" method="get" action="' + PATH + '">' +
                           _hidden("group", group_id) + picker + _button("Show destinations") + "</form>")
     elif not error:
-        content += "<p>Publish a GitHub release with your game archives to get started.</p>"
+        content += '<p class="empty">No published releases found. Publish a GitHub release with your game archives to get started.</p>'
     if proposal:
-        content += '<section class="publishing-card publishing-screen-card">' + _preview_rows(proposal)
+        content += ('<p class="status release-change" role="status">Selection changed. Choose <strong>Show destinations</strong> '
+                    'to review the new files and storefronts.</p>'
+                    '<section class="publishing-card publishing-screen-card release-preview" aria-label="Selected release">'
+                    '<p class="release-selection"><strong>' + _escape(proposal["tag"]) + '</strong>' +
+                    _status(scopes[scope], "active") + (_status("Prerelease", "attention") if proposal["prerelease"] else "") +
+                    '</p>' + _preview_rows(proposal))
         if proposal["blocked"]:
             content += _notice(proposal["plan_error"])
             content += '<p>' + _link("Project settings", "project-settings", group=group_id) + '</p>'
@@ -170,11 +196,14 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
                 content += '<p class="publishing-flow-actions"><a class="publishing-button primary" href="' + _escape(href(group_id, existing["id"])) + '">Open release review</a></p>'
             else:
                 fields = _hidden("tag", proposal["tag"]) + _hidden("scope", scope) + _hidden("revision", proposal["id"])
+                content += '<p class="publishing-muted">Preparation checks the archives on this VM. Uploads require a separate approval.</p>'
                 content += _form(state, group_id, "prepare", fields, "Prepare for testing" if proposal["plan"]["testing"]
                                  else "Prepare for release", primary=True)
         content += "</section>"
+    editions = (_select("scope", "Editions for this tag", list(scopes.items()), selected=scope)
+                if len(scopes) > 1 else _hidden("scope", "all"))
     content += _disclose("Find an older release by tag", f'<form class="publishing-form" method="get" action="{PATH}">' +
-                         _hidden("group", group_id) + _hidden("scope", scope) + _input("tag", "GitHub tag", tag) +
+                         _hidden("group", group_id) + _input("tag", "GitHub tag", tag) + editions +
                          _button("Find release") + "</form>", opened=bool(tag and not proposal and not sign_in))
     if previous:
         items = "".join('<li class="publishing-flow-row"><div><strong>' + _escape(item["tag"]) + '</strong><small class="publishing-muted">' +
@@ -299,8 +328,10 @@ def render_status(state, view: dict) -> str:
         if details["release"] and steam:
             links += (f' · <a href="steam://run/{_escape(steam["project"]["target"])}">Open in Steam</a>')
         content += '<div class="publishing-flow-actions">' + links + '</div></section>'
+    selection = '<p class="release-confirm"><strong>' + _escape(release["tag"]) + '</strong> · ' + _escape(release["label"]) + '</p>'
     if view["complete"] and stage == "testing" and release["plan"]["live"]:
         content += '<section class="publishing-approval"><h2>Ready for playtesting</h2>'
+        content += selection + '<p>Preparing Live keeps the tested archives. You’ll review the live destinations before approving uploads.</p>'
         content += _form(state, group_id, "promote", fields + _checkbox("confirmation", "I tested these builds and want to use them for Live", required=True),
                          "Prepare tested build for Live", primary=True) + "</section>"
     elif view["review"]:
@@ -308,6 +339,7 @@ def render_status(state, view: dict) -> str:
         label = ("Approve remaining uploads" if retry else "Send to testing" if stage == "testing" else
                  "Publish tested builds" if release.get("tested_by") else "Publish these builds")
         content += '<section class="publishing-approval"><h2>' + ("Approve testing uploads" if stage == "testing" else "Approve live uploads") + "</h2>"
+        content += selection
         content += _form(state, group_id, "approve", fields + _hidden("revision", view["review"]) +
                          _checkbox("confirmation", "I reviewed these files and storefronts", required=True), label, primary=True) + '</section>'
     if release.get("tested_by"):
@@ -318,11 +350,14 @@ def render_status(state, view: dict) -> str:
     return content + '</div>'
 
 
-def render_workspace(state, style: str, group: str, workspace: str, *, error: str = "") -> str:
+def render_workspace(state, style: str, group: str, workspace: str, *, error: str = "", reconnect: bool = False) -> str:
     view = workspace_details(state.publishing, group, workspace)
     release = view["workspace"]
     url = STATUS_PATH + "?" + urlencode({"group": group, "id": workspace})
-    content = _notice(error) + f'<div data-rollout-status="{_escape(url)}">' + render_status(state, view)
+    content = _notice(error)
+    if reconnect:
+        content += '<p>' + GITHUB_SIGN_IN_LINK + ', then retry preparation here.</p>'
+    content += f'<div data-rollout-status="{_escape(url)}">' + render_status(state, view)
     content += '<p data-rollout-status-error role="status"></p></div><p><a href="' + _escape(href(group, workspace)) + '">Refresh release</a></p>'
     back = _escape(href(group, tag=release["tag"], scope=release["scope"]))
     return _page(state, style, view["group"], release["tag"] + " · " + release["label"], content,
@@ -405,6 +440,8 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
                 allow_rollout_itch_retry(manager, rollout, identifier(values["run"]), values["observed"], principal)
             else:
                 raise ValueError("Invalid release action")
-    except RolloutError as exc:
+    except GitHubSignInRequired as exc:
+        return render_workspace(state, style, group, workspace, error=str(exc), reconnect=True), ""
+    except (RolloutError, ReleaseImportError) as exc:
         return render_workspace(state, style, group, workspace, error=str(exc)), ""
     return "", href(group, workspace)

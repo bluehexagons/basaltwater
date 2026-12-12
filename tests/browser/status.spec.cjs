@@ -131,6 +131,27 @@ with TemporaryDirectory() as directory:
                         print(render_status(state, details, secure=True))
                     else:
                         print(render_rollout(state, _PAGE_STYLE, details, secure=True))
+        elif mode.startswith("combined-"):
+            from common.service_tools import web_panel_publishing_workflow as workflow
+            from common.service_tools import web_panel_publishing_quick_setup as setup
+            from lib.publishing_github import RepositoryFileMissing
+            from tests.test_publishing_release_workflow import release_fixture
+            fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
+            fields.pop("csrf", None)
+            with patch.object(publisher.store, "new_id", return_value="fixture-project"):
+                group = import_github_group(publisher, "Studio/Game", 42, True)
+            catalog = [release_fixture(tag=tag) for tag in ("v2.0", "v1.2.3")]
+            with (patch.object(setup, "release_catalog", return_value=catalog),
+                  patch.object(setup, "read_plan", side_effect=RepositoryFileMissing("No plan")),
+                  patch.object(workflow, "release_catalog", return_value=catalog)):
+                if mode == "combined-setup":
+                    print(github_project.action(state, _PAGE_STYLE, fields)[0])
+                else:
+                    tracks = setup._tracks({"itch_live": "studio/game", "itch_test": "studio/game-test",
+                        "role_windows": "game-windows.zip", "role_demo-web": "game-demo-web.zip"}, catalog[0][0], catalog[0][2])
+                    token = setup.review_plan(publisher, group, tracks, state.features().tools)
+                    setup.review_plan(publisher, group, tracks, state.features().tools, expected=token)
+                    print(workflow.render_picker(state, _PAGE_STYLE, group["id"], **fields))
         elif mode.startswith("github-project-"):
             state.publishing_auth = SimpleNamespace(views=lambda: [])
             original_id = publisher.store.new_id
@@ -978,7 +999,65 @@ test('Steam destination uses the same GitHub repository picker', async ({page}) 
   await expect(form.getByLabel('GitHub repository', {exact: false})).toHaveValue('owner/steam-game');
 });
 
-test('GitHub sign-in verifies the saved login after authorization without a page refresh', async ({page}) => {
+for (const scripts of [true, false]) test.describe('combined release picker with scripts ' + scripts, () => {
+  test.use({javaScriptEnabled: scripts});
+  test('changing a tag or edition retires the previous preparation until review', async ({page}, info) => {
+    const headers = (await page.request.get(origin + '/')).headers();
+    const url = origin + '/publishing/release';
+    await page.route(url + '?**', route => {
+      const fields = new URL(route.request().url()).searchParams;
+      fields.delete('group');
+      return route.fulfill({headers, body: publishingFragment('combined-picker', fields.toString())});
+    });
+    await page.goto(url + '?group=fixture-project');
+    const prepare = page.getByRole('button', {name: 'Prepare for testing'});
+    await expect(prepare).toBeVisible();
+    await page.screenshot({path: info.outputPath('picker.png'), fullPage: true});
+    const tag = page.getByRole('combobox', {name: 'GitHub release', exact: true});
+    const scope = page.getByRole('combobox', {name: 'Include', exact: true});
+    await tag.selectOption('v1.2.3');
+    await expect(prepare).toBeHidden();
+    await scope.selectOption('demo');
+    await page.getByRole('button', {name: 'Show destinations'}).click();
+    await expect(prepare).toBeVisible();
+    const form = page.locator('form').filter({has: prepare});
+    await expect(form.locator('[name=tag]')).toHaveValue('v1.2.3');
+    await expect(form.locator('[name=scope]')).toHaveValue('demo');
+    await expect(page.getByText('game-windows.zip')).toHaveCount(0);
+    await page.setViewportSize({width: 360, height: 820});
+    await page.screenshot({path: info.outputPath('picker-mobile.png'), fullPage: true});
+    await scope.selectOption('full');
+    await expect(prepare).toBeHidden();
+    await scope.selectOption('demo');
+    await expect(prepare).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  });
+});
+
+test('GitHub quick setup keeps archive and storefront choices through review and editing', async ({page}, info) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  await page.route(origin + '/publishing?group=fixture-project', route =>
+    route.fulfill({headers, body: publishingFragment('github-project-saved')}));
+  await page.route(origin + '/actions/publishing/github-project', route =>
+    route.fulfill({headers, body: publishingFragment('combined-setup', route.request().postData())}));
+  await page.goto(origin + '/publishing?group=fixture-project');
+  await page.getByRole('button', {name: 'Set up publishing'}).click();
+  await page.getByLabel('Restricted testing project').fill('studio/game-test');
+  await page.getByRole('button', {name: 'Review publishing setup'}).click();
+  await page.screenshot({path: info.outputPath('setup.png'), fullPage: true});
+  await expect(page.getByRole('alert')).toContainText('main itch.io project');
+  await expect(page.getByRole('alert')).toBeFocused();
+  await page.getByLabel('Public project').fill('studio/game');
+  await page.getByRole('button', {name: 'Review publishing setup'}).click();
+  await expect(page.getByRole('heading', {name: 'Review publishing setup'})).toBeVisible();
+  await expect(page.getByText('v2.0', {exact: true})).toBeVisible();
+  await page.screenshot({path: info.outputPath('review.png'), fullPage: true});
+  await page.getByRole('button', {name: 'Edit selections'}).click();
+  await expect(page.getByLabel('Restricted testing project')).toHaveValue('studio/game-test');
+  await expect(page.locator('[name=role_windows]')).toHaveValue('game-windows.zip');
+});
+
+test('GitHub sign-in verifies the saved login after authorization without a page refresh', async ({page}, info) => {
   let phase = 'idle';
   let posted;
   await page.route(origin + '/credentials', async route => {
@@ -999,6 +1078,11 @@ test('GitHub sign-in verifies the saved login after authorization without a page
   await page.getByRole('button', {name: 'Sign in to GitHub'}).click();
   expect(posted.get('csrf')).toBe('fixture');
   await expect(page.getByText('ABCD-1234', {exact: true})).toBeVisible();
+  await page.screenshot({path: info.outputPath('github-code.png'), fullPage: true});
+  await page.getByText('Advanced GitHub credential settings', {exact: true}).click();
+  const token = page.getByLabel('New GitHub access token');
+  await expect(token).toBeDisabled();
+  await expect(page.getByText('Finish or cancel GitHub sign-in before changing stored access.')).toBeVisible();
   const authorize = page.getByRole('link', {name: 'Open GitHub to authorize'});
   await expect(authorize).toHaveAttribute('href', 'https://github.com/login/device');
   await expect(authorize).toHaveAttribute('target', '_blank');
@@ -1007,10 +1091,19 @@ test('GitHub sign-in verifies the saved login after authorization without a page
   await expect(page.getByText('ABCD-1234', {exact: true})).toHaveCount(0);
   phase = 'complete';
   await expect(page.getByRole('status').filter({hasText: 'GitHub accepted the VM’s login for fixture-user'})).toBeVisible();
+  await expect(token).toBeEnabled();
+  await expect(page.getByRole('link', {name: 'Import from GitHub'})).toHaveAttribute('href', '/publishing/github-project');
   await expect(page.getByRole('textbox', {name: 'Author name'})).toBeHidden();
+  await page.setViewportSize({width: 320, height: 900});
+  await page.emulateMedia({colorScheme: 'dark'});
+  await page.locator('#git-identity summary').first().click();
+  await page.getByText('Remove stored GitHub access', {exact: true}).click();
+  await page.screenshot({path: info.outputPath('github-mobile.png'), fullPage: true});
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });
 
-test('GitHub project import leads to storefront setup on a narrow screen', async ({page}) => {
+test('GitHub project import leads to storefront setup on a narrow screen', async ({page}, info) => {
   await page.setViewportSize({width: 390, height: 900});
   const url = origin + '/publishing/github-project';
   const headers = (await page.request.get(origin + '/')).headers();
@@ -1045,9 +1138,14 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
     return route.fulfill({headers, body: publishingFragment('github-project-' + project)});
   });
   await page.goto(url);
+  await page.getByRole('searchbox', {name: 'Search repositories'}).fill('nothing');
+  await expect(page.getByText('No repositories match that search.')).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Use selected repository'})).toBeDisabled();
   await page.getByRole('searchbox', {name: 'Search repositories'}).fill('snake');
   await expect(page.getByRole('option', {name: 'owner/snake-game · Private'})).toBeVisible();
-  await page.getByRole('button', {name: 'Use selected repository'}).click();
+  await page.screenshot({path: info.outputPath('github-import.png'), fullPage: true});
+  await page.getByRole('searchbox', {name: 'Search repositories'}).press('Enter');
+  await expect(page.getByRole('textbox', {name: /^GitHub repository/})).toBeFocused();
   await page.getByRole('button', {name: 'Import project'}).click();
   await expect(page.getByRole('button', {name: 'Set up publishing'})).toBeVisible();
   await page.getByRole('link', {name: 'Project settings'}).click();
@@ -1089,7 +1187,7 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
   await expect(page.getByRole('group', {name: 'GitHub release archive'})).toBeVisible();
 });
 
-test('publishing projects can be searched and opened at their build settings', async ({page}) => {
+test('publishing projects can be searched and opened at their build settings', async ({page}, info) => {
   await page.setViewportSize({width: 390, height: 900});
   const headers = (await page.request.get(origin + '/')).headers();
   await page.route(url => url.origin === origin && url.pathname === '/publishing', route =>
@@ -1097,6 +1195,7 @@ test('publishing projects can be searched and opened at their build settings', a
   await page.goto(origin + '/publishing');
   const search = page.locator('[data-publishing-project-search] input');
   await expect(search).toBeVisible();
+  await page.screenshot({path: info.outputPath('projects-mobile.png'), fullPage: true});
   await search.fill('not found');
   await expect(page.getByText('No projects match.')).toBeVisible();
   await search.fill('SNAKE web');
@@ -1112,6 +1211,7 @@ test('publishing projects can be searched and opened at their build settings', a
   expect(mobileTracks[0].y).toBeLessThan(mobileTracks[1].y);
   await page.setViewportSize({width: 1180, height: 850});
   const wideTracks = await Promise.all([live.boundingBox(), testing.boundingBox()]);
+  await page.screenshot({path: info.outputPath('project-tracks.png'), fullPage: true});
   expect(wideTracks[0].y).toBe(wideTracks[1].y);
   expect(wideTracks[0].x).toBeLessThan(wideTracks[1].x);
   await page.setViewportSize({width: 390, height: 900});

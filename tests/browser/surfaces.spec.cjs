@@ -507,13 +507,15 @@ test('panel development forms, scenarios, reload, reset and cleanup', async ({ p
     await page.setViewportSize({ width: 390, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.setViewportSize({ width: 1440, height: 900 });
-    const identity = page.getByText('Git commit identity', { exact: true });
+    const identity = page.locator('#git-identity > details > summary');
     if (await page.getByLabel('Author name', { exact: true }).isHidden()) await identity.click();
     diagnostics.allowed.add(settings.url + '/actions/credentials/identity');
     await page.getByLabel('Author name', { exact: true }).fill('Browser <Developer>');
     await page.getByLabel('Author email', { exact: true }).fill('browser@example.test');
     await page.getByRole('button', { name: 'Save commit identity' }).click();
     await expect(page.getByRole('alert')).toBeFocused();
+    await expect(page.getByLabel('Author name')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByLabel('Author email')).not.toHaveAttribute('aria-invalid', 'true');
     await page.keyboard.press('Tab');
     await expect(page.getByLabel('Author name')).toBeFocused();
     await expect(page.getByLabel('Author name')).toHaveValue('Browser <Developer>');

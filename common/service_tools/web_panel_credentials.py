@@ -9,6 +9,7 @@ import urllib.parse
 from common.service_tools.web_panel_diagnostics import _redact_log_message
 from common.service_tools.web_panel_templates import render_document, render_heading
 from lib.agent_github import ACTIVE_LOGIN
+from lib.validation import validate_git_author_email, validate_git_author_name
 
 
 GITHUB_LOGIN_ACTION = "/actions/credentials/github-login"
@@ -20,18 +21,40 @@ GITHUB_SIGN_IN_LINK = ('<a href="/credentials#github-token" target="_blank" rel=
                        'Open GitHub sign-in (new tab)</a>')
 
 _STYLE = """
-.account-section { padding:16px 18px; border:1px solid var(--line); border-left:3px solid var(--sea);
+.account-section { padding:16px 18px; border:1px solid var(--divider); border-left:3px solid var(--sea);
   border-radius:10px; background:var(--panel); }
 .account-section h2 { margin-bottom:8px; }
 .account-section > details:first-child { margin-top:0; }
 .account-section > details:first-child > summary { font-size:1.05rem; font-weight:700; }
 .account-section .status { margin:8px 0; }
 .account-section .status:focus { outline:3px solid var(--accent); outline-offset:2px; }
-.account-section p { margin:8px 0; color:var(--muted); font-size:.85rem; }
+.account-section p { margin:8px 0; color:var(--muted); font-size:.9375rem; }
+.account-section :is([role=status],.status p) { color:var(--text); }
+.account-section summary { font-weight:650; }
+.account-section summary .badge { margin-inline-start:8px; vertical-align:middle; }
+.account-section details + details, .account-section > details:not(:first-child) { border-top:1px solid var(--divider); }
+.account-section .account-token { min-width:0; border:0; margin:0; padding:0; }
+.account-section .account-token:disabled { opacity:.75; }
+.account-section .account-token:enabled + .account-wait { display:none; }
+.account-section .account-confirm { display:flex; gap:10px; align-items:center; min-height:44px; cursor:pointer; }
+.account-confirm input { width:18px; height:18px; flex:none; margin:0; accent-color:var(--accent); }
+.account-section .account-remove { background:var(--panel); color:var(--bad); border:1px solid var(--bad); }
+.account-section .account-actions a { display:inline-flex; align-items:center; min-height:44px; }
+.account-section .account-device { padding:14px; margin:12px 0; background:var(--bg); border-radius:8px; }
+.account-device [data-github-device-code] { display:block; margin-top:4px; color:var(--text); font-size:1.55rem; letter-spacing:.09em; user-select:all; }
+.account-device .account-actions { margin:4px 0 0; }
+.account-device .account-authorize { padding:8px 14px; background:var(--accent); color:var(--panel); border-radius:8px; font-weight:700; text-decoration:none; }
+.account-device .account-authorize:hover { text-decoration:underline; }
+.account-section [data-github-login-error]:empty { margin:0; }
+.account-section [data-github-login-error]:not(:empty) { color:var(--bad); }
+.account-section .account-actions form, .account-section .account-actions p { margin:0; }
+.account-section .account-actions:empty { display:none; }
+.account-section .account-form .account-actions { margin-top:0; }
 .account-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:14px; }
 .account-form label { font-size:.85rem; font-weight:650; }
 .account-form input { display:block; width:100%; min-height:44px; padding:8px 10px; margin-top:5px;
-  border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--text); font:inherit; }
+  border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--text); font:inherit; font-weight:400; font-size:1rem; }
+.account-form input[aria-invalid] { border-color:var(--bad); }
 .account-form .account-wide { grid-column:1/-1; }
 .account-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:12px; }
 .account-actions p { flex:1; min-width:min(100%,240px); }
@@ -40,6 +63,8 @@ _STYLE = """
 .account-section button { min-height:44px; }
 .account-note { margin:14px 0; }
 @media(max-width:650px) { .account-form { grid-template-columns:minmax(0,1fr); }
+  .account-section summary .badge { display:block; width:fit-content; margin:6px 0 0; }
+  .account-actions > form { width:100%; }
   .account-section { padding:14px; } .account-actions { align-items:stretch; } }
 """
 _MESSAGES = {
@@ -68,8 +93,8 @@ def _github_account_label(snapshot: dict) -> str:
     return "Saved token" if snapshot.get("github_present") else "GitHub sign-in is optional for public releases"
 
 
-def render_github_login(state, snapshot: dict | None = None) -> str:
-    phase, detail = state.git_settings.github_login.snapshot()
+def render_github_login(state, snapshot: dict | None = None, *, login: tuple[str, str] | None = None) -> str:
+    phase, detail = login or state.git_settings.github_login.snapshot()
     active = phase in ACTIVE_LOGIN
     csrf = f'<input type="hidden" name="csrf" value="{html.escape(state.csrf_token, quote=True)}">'
     messages = {
@@ -99,10 +124,10 @@ def render_github_login(state, snapshot: dict | None = None) -> str:
         messages[phase] = html.escape(saved) + (". Check access to verify it." if has_login else ".")
     message = f'<p role="status" tabindex="-1">{messages[phase]}</p>'
     if phase == "authorize":
-        message += (f'<p>One-time code <strong><code data-github-device-code>{html.escape(detail)}</code></strong></p>'
+        message += (f'<div class="account-device"><p>One-time code <strong><code data-github-device-code>{html.escape(detail)}</code></strong></p>'
                     '<div class="account-actions"><button class="account-secondary" type="button" data-github-copy-code hidden>Copy code</button>'
-                    '<a href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">Open GitHub to authorize</a>'
-                    '<span data-github-copy-status role="status"></span></div>')
+                    '<a class="account-authorize" href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">Open GitHub to authorize</a>'
+                    '<span data-github-copy-status role="status"></span></div></div>')
 
     def button(action: str, label: str, *, primary: bool = False) -> str:
         style = "" if primary else ' class="account-secondary"'
@@ -119,6 +144,8 @@ def render_github_login(state, snapshot: dict | None = None) -> str:
         actions = check + login if prefer_check else login
         if not prefer_check and (saved or snapshot.get("github_error") or phase == "unavailable"):
             actions += check
+    if phase == "complete" and "publishing" in state.features().pages:
+        actions += '<a href="/publishing/github-project">Import from GitHub</a>'
     return (f'<div data-github-login-state="{"running" if active else "ready"}">{message}'
             f'<div class="account-actions">{actions}</div></div>')
 
@@ -134,11 +161,23 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
     username = escape(state.manifest["username"])
     host = escape(state.manifest["host"])
     status = ""
+    invalid = {}
+    if identity_draft is not None:
+        for key, check, value, hint in (
+            ("name", validate_git_author_name, identity_draft[0], "Enter a name without angle brackets or leading or trailing spaces."),
+            ("email", validate_git_author_email, identity_draft[1], "Enter a valid author email without spaces."),
+        ):
+            try:
+                check(value)
+            except ValueError:
+                invalid[key] = hint
+        if invalid:
+            error = " ".join(invalid.values())
     if error:
         status = f'<aside class="status failed" role="alert" tabindex="-1" autofocus><strong>{escape(error_heading)}</strong><p>{escape(error)}</p></aside>'
     elif query.get("saved") in _MESSAGES:
         status = f'<aside class="status complete" role="status"><p>{_MESSAGES[query["saved"]]}</p></aside>'
-    header = f'''<header><p class="eyebrow">Basaltwater web panel</p><h1>Git &amp; credentials</h1>
+    header = f'''<header><p class="eyebrow">Workspace</p><h1>Git &amp; credentials</h1>
 <p class="lede">Account settings for <strong>{username}</strong> on <code>{host}</code>.</p></header>'''
     content = status
     if not snapshot["available"]:
@@ -147,10 +186,11 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
         author, address = identity_draft or (str(snapshot["name"]), str(snapshot["email"]))
         name = escape(_redact_log_message(author), quote=True)
         email = escape(_redact_log_message(address), quote=True)
-        identity_error = ""
-        if identity_draft is not None:
-            identity_error = status
-            content = ""
+        identity_status = ""
+        if identity_draft is not None or query.get("saved") == "identity":
+            identity_status, content = status, ""
+        name_invalid = ' aria-invalid="true"' if "name" in invalid else ""
+        email_invalid = ' aria-invalid="true"' if "email" in invalid else ""
         git_error = f'<p role="status">{escape(str(snapshot["git_error"]))}</p>' if snapshot["git_error"] else ""
         github_error = f'<p role="status">{escape(str(snapshot["github_error"]))}</p>' if snapshot["github_error"] else ""
         disabled = ' disabled aria-describedby="github-transport-help"' if not state.credential_transport_available() else ""
@@ -158,14 +198,17 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
             '<p id="github-transport-help">Token changes require this panel over HTTPS. Add <code>--ssl</code> through setup, or configure the account’s GitHub CLI over SSH.</p>'
             if disabled else '<p id="github-transport-help">Tokens are written privately on this VM and are never displayed after submission.</p>'
         )
-        identity_open = ' open' if "gh" not in features.tools or query.get("saved") == "identity" or identity_draft is not None else ""
+        identity_open = ' open' if "gh" not in features.tools or identity_status or git_error else ""
+        identity_state = ("Check settings" if git_error else "Configured" if snapshot["name"] and snapshot["email"]
+                          else "Incomplete" if snapshot["name"] or snapshot["email"] else "Not set")
+        identity_tone = "warning" if git_error else "success" if identity_state == "Configured" else ""
         identity = f'''
 <section class="account-section" id="git-identity">
-<details{identity_open}><summary>Git commit identity</summary>
-<p>Used when creating commits on this VM.</p>{git_error}{identity_error}
+<details{identity_open}><summary>Git commit identity <span class="badge {identity_tone}">{identity_state}</span></summary>
+<p>New commits use this name and email unless a repository overrides them. Publishing does not require a commit identity.</p>{git_error}{identity_status}
 <form class="account-form" method="post" action="/actions/credentials/identity">{csrf}
-<label>Author name<input name="name" value="{name}" maxlength="256" autocomplete="name" required></label>
-<label>Author email<input name="email" type="email" value="{email}" maxlength="320" autocomplete="email" required></label>
+<label>Author name<input name="name" value="{name}" maxlength="256" autocomplete="name" required{name_invalid}></label>
+<label>Author email<input name="email" type="email" value="{email}" maxlength="320" autocomplete="email" required{email_invalid}></label>
 <div class="account-wide account-actions"><button type="submit">Save commit identity</button></div></form>
 <details><summary>Controller defaults and per-VM overrides</summary>
 <p>Setup fills missing name and email from the controller even without a GitHub credential transfer. Existing VM values are retained.</p>
@@ -174,24 +217,34 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
         if "gh" in features.tools:
             readiness = '<a href="/agents?view=diagnostics">Agent readiness</a> provides additional diagnostics.' if features.agents else ""
             login_controls = '<p>Open this panel over authenticated HTTPS to sign in from your browser.</p>'
+            busy = ""
             if github_sign_in:
-                login_controls = (f'<div data-github-login="{GITHUB_LOGIN_STATUS}">{render_github_login(state, snapshot)}'
+                login_state = state.git_settings.github_login.snapshot()
+                busy = " disabled" if login_state[0] in ACTIVE_LOGIN else ""
+                login_controls = (f'<div data-github-login="{GITHUB_LOGIN_STATUS}">{render_github_login(state, snapshot, login=login_state)}'
                                   '<p data-github-login-error role="status"></p>'
                                   '<noscript><p><a href="/credentials#github-token">Refresh sign-in status</a></p></noscript></div>')
+            token_error = ""
+            if failed_token_action:
+                token_error, content = status, ""
             content += f'''<section class="account-section" id="github-token" aria-labelledby="github-token-heading">
 {render_heading("GitHub access", "access", heading_id="github-token-heading")}
 <p>Connect this VM to browse your GitHub repositories and prepare private releases.</p>{github_error}
 {login_controls}
 <details{" open" if failed_token_action else ""}><summary>Advanced GitHub credential settings</summary>
+<fieldset class="account-token" aria-label="Stored GitHub access"{busy}>
 <p>Use a fine-grained token limited to the repositories this VM needs. Contents read permits cloning; Contents write permits pushing. Other GitHub operations may need more permissions.</p>
+{token_error if failed_token_action == "github" else ""}
 <form class="account-form" method="post" action="/actions/credentials/github" autocomplete="off">{csrf}
 <label class="account-wide">New GitHub access token<input name="token" type="password" maxlength="8192" autocomplete="new-password" spellcheck="false" required{disabled}></label>
 <div class="account-wide account-actions"><button type="submit"{disabled}>Save or replace token</button><p>Replaces the stored github.com entry for this account and configures Git to use GitHub CLI. Other hosts are retained.</p></div></form>
 {transport_help}
 <details{" open" if failed_token_action == "github-remove" else ""}><summary>Remove stored GitHub access</summary><p>This removes the github.com entry from this VM's credential file. Credentials in a keyring or environment remain separate. It does not revoke the token at GitHub.</p>
 <form method="post" action="/actions/credentials/github-remove">{csrf}
-<label><input name="confirmation" type="checkbox" value="remove" required> Remove the stored github.com entry</label>
-<div class="account-actions"><button class="account-secondary" type="submit"{disabled}>Remove stored entry</button></div></form></details>
+{token_error if failed_token_action == "github-remove" else ""}
+<label class="account-confirm"><input name="confirmation" type="checkbox" value="remove" required{disabled}> Remove the stored github.com entry</label>
+<div class="account-actions"><button class="account-remove" type="submit"{disabled}>Remove stored entry</button></div></form></details>
+</fieldset><p class="account-wait">Finish or cancel GitHub sign-in before changing stored access.</p>
 <p>Inspect authenticated access from the VM with <code>gh auth status --hostname github.com</code>, then test the intended repository. {readiness}</p></details></section>'''
         content += identity
     login = shlex.join(["basaltw", "agent", "auth", "login", state.manifest["host"], state.manifest["username"]])

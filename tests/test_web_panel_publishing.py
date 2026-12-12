@@ -28,7 +28,7 @@ from lib.publishing_archive import complete_archive
 from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import PublishingAuth, credential_paths
 from lib.publishing_build_status import project_build_sources
-from lib.publishing_github import ReleaseImportError
+from lib.publishing_github import GitHubSignInRequired, ReleaseImportError
 from lib.publishing_itch import queue_check, work_check
 from lib.publishing_preparation import work_preparations
 from lib.publishing_rollouts import approve_rollout, confirm_steam, import_github_group, remove_track, review_token, rollout_details, save_group, save_track, start_rollout
@@ -209,7 +209,7 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertIn("Save and open releases", html)
             saved = self.handler(github_projects.ACTION, {**setup, "step": "quick-save", "plan_review": confirmation})
             saved.do_POST()
-        location = panel.publishing_workflow.href(group["id"])
+        location = panel.publishing_workflow.href(group["id"], tag=catalog[0][0])
         self.assertEqual(saved._send.call_args.kwargs["headers"]["Location"], location)
         with patch.object(panel.publishing_workflow, "release_catalog", return_value=catalog):
             page = self.handler(location)
@@ -233,6 +233,48 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("Back to GitHub releases", html)
         self.assertNotIn("Send to testing", html)
         self.assertEqual(self.publisher.status(include_tools=False)["runs"], [])
+
+    def test_quick_setup_recovers_private_archive_selections_without_saving(self):
+        group = import_github_group(self.publisher, "Studio/Game", 123, True)
+        before = self.publisher.status(include_tools=False)["projects"]
+        values = {"group": group["id"], "tag": "v1.2.3", "role_windows": "game-windows.zip",
+                  "itch_live": "studio/game", "itch_test": "studio/game-test", "step": "quick-review"}
+        with patch.object(github_projects.quick_setup, "release_catalog", side_effect=GitHubSignInRequired("Sign in again")):
+            body, location = github_projects.action(self.state, panel._PAGE_STYLE, values)
+        self.assertEqual(location, "")
+        self.assertIn("Open GitHub sign-in (new tab)", body)
+        self.assertIn("Retry release lookup", body)
+        self.assertIn('name="itch_test" value="studio/game-test"', body)
+        self.assertIn('name="role_windows" value="game-windows.zip"', body)
+        self.assertNotIn("Save and open releases", body)
+        with patch.object(github_projects.quick_setup, "release_catalog", return_value=[release_fixture()]) as lookup:
+            body, _ = github_projects.action(self.state, panel._PAGE_STYLE, {**values, "step": "quick-edit"})
+        lookup.assert_called_once_with(self.state.publishing, group["id"], "v1.2.3")
+        self.assertIn('value="game-windows.zip" selected', body)
+        self.assertIn('value="studio/game-test"', body)
+        self.assertEqual(self.publisher.status(include_tools=False)["projects"], before)
+
+    def test_release_picker_retry_keeps_the_requested_tag_without_falling_back(self):
+        group = import_github_group(self.publisher, "Studio/Game", 123, True)
+        workflow = panel.publishing_workflow
+        for result in ([], GitHubSignInRequired("Sign in again")):
+            with patch.object(workflow, "release_catalog", side_effect=[[release_fixture()], result]):
+                body = workflow.render_picker(self.state, panel._PAGE_STYLE, group["id"], tag="older")
+            self.assertIn('href="' + html.escape(workflow.href(group["id"], tag="older")) + '">Retry release lookup', body)
+            self.assertNotIn('name="step" value="prepare"', body)
+            self.assertIn('value="older" selected', body)
+
+    def test_empty_projects_offer_only_available_setup_routes(self):
+        group = save_group(self.publisher, "Sample project", "")
+        fields = {"view": "project", "group_id": group["id"]}
+        with patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"butler", "git", "gh"}))):
+            body = view.render_publishing(self.state, panel._PAGE_STYLE, **fields)
+            self.assertIn('href="/publishing/github-project?group=' + group["id"] + '"', body)
+            self.assertIn("Add a standalone destination", body)
+            readonly = view.render_publishing(self.state, panel._PAGE_STYLE, read_only=True, **fields)
+            self.assertIn("No release tracks", readonly)
+            self.assertNotIn("Link a GitHub repository", readonly)
+        self.assertNotIn("Link a GitHub repository", view.render_publishing(self.state, panel._PAGE_STYLE, **fields))
 
     def test_github_import_requires_proxy_csrf_and_single_value_fields(self):
         self.enterContext(patch.object(self.state, "features", return_value=PanelFeatures(

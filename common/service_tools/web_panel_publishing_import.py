@@ -42,7 +42,7 @@ def _form(state, content: str) -> str:
 
 
 def _notice(message: str, *, error: bool = False) -> str:
-    return ('<p class="status failed" role="alert">' if error else '<p class="status" role="status">') + _escape(message) + '</p>'
+    return ('<p class="status failed" role="alert" tabindex="-1" autofocus>' if error else '<p class="status" role="status">') + _escape(message) + '</p>'
 
 
 def _safe_address(value: str) -> str:

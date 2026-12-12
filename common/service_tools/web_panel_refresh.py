@@ -462,6 +462,8 @@ SCRIPT = r'''(() => {
         if (current.isEqualNode(next)) return;
         const focused = current.contains(document.activeElement);
         current.replaceWith(next);
+        const stored = document.querySelector('.account-token');
+        if (stored) stored.disabled = next.dataset.githubLoginState === 'running';
         if (focused) (next.querySelector('button:not([hidden]), a') || next.querySelector('[role="status"]'))
           ?.focus({preventScroll: true});
       }, githubLogin.querySelector('[data-github-login-error]'));
@@ -498,6 +500,7 @@ SCRIPT = r'''(() => {
     const retry = picker.querySelector('[data-github-retry]');
     let repos, loading = false;
     function renderRepos() {
+      if (!repos) return;
       const selected = results.value;
       const query = search.value.trim().toLowerCase();
       const matches = repos.filter(repo => repo.name.toLowerCase().includes(query));
@@ -506,6 +509,7 @@ SCRIPT = r'''(() => {
       if (matches.slice(0, 50).some(repo => repo.name === selected)) results.value = selected;
       if (!results.value && matches.length) results.selectedIndex = 0;
       results.disabled = use.disabled = !matches.length;
+      results.closest('label').hidden = !matches.length;
       status.textContent = matches.length > 50 ? `Showing the first 50 of ${matches.length} matches. Refine your search to see others.`
         : matches.length ? `${matches.length} ${matches.length === 1 ? 'repository' : 'repositories'} found.`
         : query ? 'No repositories match that search.' : 'This account has no repositories available.';
@@ -513,12 +517,17 @@ SCRIPT = r'''(() => {
     async function loadRepos() {
       if (loading) return;
       loading = true;
+      repos = undefined;
+      results.replaceChildren();
+      results.closest('label').hidden = true;
+      status.removeAttribute('data-error');
       search.disabled = results.disabled = use.disabled = retry.disabled = true;
       status.textContent = 'Loading repositories from the VM’s GitHub account…';
       try {
         const result = await githubRepositories(picker.dataset.githubRepositoryPicker);
         if (result.error) {
           status.textContent = result.error;
+          status.setAttribute('data-error', '');
         } else {
           repos = result.repositories;
           search.disabled = false;
@@ -533,10 +542,22 @@ SCRIPT = r'''(() => {
     picker.addEventListener('toggle', () => { if (picker.open && !repos) loadRepos(); });
     retry.addEventListener('click', () => { repositoryRequest = undefined; loadRepos(); });
     search.addEventListener('input', renderRepos);
-    search.addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
+    search.addEventListener('keydown', event => {
+      if (event.isComposing || !['Enter', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      if (results.disabled) return;
+      if (event.key === 'Enter' && results.options.length === 1) use.click();
+      else results.focus();
+    });
+    results.addEventListener('keydown', event => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      use.click();
+    });
     use.addEventListener('click', () => {
       if (!results.value) return;
       field.value = results.value;
+      field.dispatchEvent(new Event('input', {bubbles: true}));
       picker.open = false;
       field.focus();
     });
@@ -643,11 +664,8 @@ SCRIPT = r'''(() => {
         const replacement = restoreFocus && focused.matches('a')
           ? Array.from(next.querySelectorAll('a')).find(link => link.href === focused.href && link.textContent === focused.textContent)
           : null;
-        const confirmation = current.querySelector('[name="confirmation"]');
-        const revision = current.querySelector('[name="revision"]');
-        if (confirmation?.checked && revision?.value === next.querySelector('[name="revision"]')?.value) {
-          next.querySelector('[name="confirmation"]').checked = true;
-        }
+        preserveDisclosures(current, next);
+        preserveForms(current, next);
         current.replaceWith(next);
         if (restoreFocus) (replacement ?? next).focus({preventScroll: true});
       }, rollout.querySelector('[data-rollout-status-error]'), () => rolloutState().active === 'true' ? 2500 : 10000);

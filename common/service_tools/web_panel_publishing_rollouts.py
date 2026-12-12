@@ -49,6 +49,14 @@ _STYLE_ROLLOUTS = """
 .publishing-track-choices > div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr)); gap:4px 12px; }
 .publishing-track-choices label { overflow-wrap:anywhere; }
 .publishing-list-row[hidden] { display:none; }
+.publishing-list-row { border-color:var(--divider); background:var(--panel); gap:12px 22px; }
+.publishing-list-row > div { min-width:0; flex:1 1 18rem; }
+.publishing-list-row p { font-size:.9rem; }
+.publishing-list-row .publishing-status { display:inline-block; margin-top:6px; }
+.publishing-list-row:focus-within { background:var(--accent-soft); }
+.publishing-list-row:first-of-type { border-radius:10px 10px 0 0; }
+.publishing-list-row:last-of-type { border-radius:0 0 10px 10px; }
+.publishing-project-toolbar a:not(.publishing-button) { display:inline-flex; align-items:center; min-height:44px; }
 .publishing-project-search { flex:1 1 14rem; max-width:28rem; margin:0; }
 .publishing-project-search[hidden] { display:none; }
 .publishing-project-search p { flex-basis:100%; margin:0; }
@@ -346,8 +354,20 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
             actions,
         )
         if primary:
-            content += '<section class="publishing-card"><h2>Release from GitHub</h2>' + primary + '</section>'
+            help_text = ("Choose a tag and review the archives for each storefront before preparing a build." if own_tracks else
+                         "Review the repository’s publishing plan or match GitHub archives to your storefronts. Setup does not upload builds.")
+            content += _panel("Release from GitHub", '<p>' + help_text + '</p>' + primary)
         if not own_tracks:
+            if not primary:
+                links = []
+                if secure:
+                    if "gh" in tools and not repository:
+                        links.append(f'<a class="publishing-button primary" href="{GITHUB_IMPORT}?group={group_id}">Link a GitHub repository</a>')
+                    if tools.intersection({"butler", "steamcmd"}):
+                        links.append(_link("Add a standalone destination", "new-destination", style="secondary"))
+                guidance = ('Use Project settings to group saved destinations into a release track.' if secure else
+                            'This project has no release tracks yet.')
+                content += _panel("No release tracks", '<p>' + guidance + '</p><div class="publishing-links">' + ''.join(links) + '</div>')
             return title, content
         cards = []
         for track in own_tracks:
@@ -419,7 +439,12 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
             toolbar += _link("Add a standalone destination", "new-destination")
     content = '<div class="publishing-project-toolbar">' + toolbar + '</div>' if toolbar else ""
     if not groups and not projects:
-        content += '<p class="empty">Import a GitHub repository or create a project to connect your storefronts.</p>'
+        if secure:
+            start = "Import a GitHub repository or create a project" if "gh" in tools else "Create a project"
+            content += _panel("Connect your first storefront", '<p>' + start + ' to group destinations for the same game. '
+                              'For a single channel or Steam app, add a standalone destination.</p>')
+        else:
+            content += '<p class="empty">No publishing projects or destinations yet.</p>'
     for group in sorted(groups, key=lambda item: item["title"].casefold()):
         group_tracks = [track for track in tracks if track["group"] == group["id"]]
         repository = group.get("github_repository", "")
@@ -430,9 +455,10 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
                                  if any(projects[key]["provider"] == provider for key in destinations))
         names = ", ".join(track["name"] for track in sorted(group_tracks, key=lambda item: item["name"].casefold()))
         details = " · ".join(filter(None, (repository, storefronts, names))) or "No destinations connected"
+        setup = _status("Needs setup", "attention") if not group_tracks else ""
         content += (f'<article class="publishing-list-row" data-publishing-project="{_escape(search)}">'
                     '<div><h2>' + _link(group["title"], "project", group=group["id"]) + '</h2>'
-                    '<p>' + _escape(details) + '</p></div>'
+                    '<p>' + _escape(details) + '</p>' + setup + '</div>'
                     + _link("Open project", "project", group=group["id"], style="secondary") + '</article>')
     standalone = sorted((item for key, item in projects.items() if key not in owners),
                         key=lambda item: (item.get("title", item["id"]).casefold(), item["target"]))
