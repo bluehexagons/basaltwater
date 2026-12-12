@@ -12,6 +12,39 @@ from common.service_tools import t3code_admin_pair
 
 
 class T3CodeAdministrativePairingTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.running = self.enterContext(patch.object(
+            t3code_admin_pair, "read_t3_running_version", return_value="0.1.16",
+        ))
+        self.cli = self.enterContext(patch.object(
+            t3code_admin_pair, "_run_t3", return_value=MagicMock(stdout="t3 v0.1.16\n"),
+        ))
+
+    def test_offline_or_mismatched_server_never_opens_the_database(self) -> None:
+        with tempfile.TemporaryDirectory() as base_dir:
+            binary = os.path.join(base_dir, "t3")
+            with open(binary, "w", encoding="utf-8"):
+                pass
+            for running in (None, "0.1.15"):
+                with self.subTest(running=running):
+                    self.running.return_value = running
+                    self.cli.reset_mock()
+                    with self.assertRaisesRegex(RuntimeError, "running T3 server|versions to match"):
+                        t3code_admin_pair.issue_administrative_pairing(
+                            binary, base_dir, "http://127.0.0.1:3773", "https://agent.example", "Remote app",
+                        )
+                    if running is None:
+                        self.cli.assert_not_called()
+                    else:
+                        self.cli.assert_called_once_with([binary, "--version"], "T3 version check")
+
+    def test_localhost_pairing_uses_the_verified_address_family(self) -> None:
+        self.running.side_effect = [None, "0.1.16"]
+        self.assertEqual(
+            t3code_admin_pair._verified_pairing_server("/fixture/t3", "http://localhost:3773"),
+            "http://[::1]:3773",
+        )
+
     def test_remote_server_urls_fail_before_issuing_credentials(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             t3_binary = os.path.join(temporary, "t3")
@@ -118,6 +151,7 @@ class T3CodeAdministrativePairingTest(unittest.TestCase):
             "https://agent.example:3773/pair#token=one-time-secret",
         )
         self.assertIn("access:write", result["scopes"])
+        self.running.assert_called_once_with("::1", 3773)
         request_pairing.assert_called_once_with(
             "http://[::1]:3773",
             "temporary-secret",

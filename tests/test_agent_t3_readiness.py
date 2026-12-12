@@ -457,10 +457,11 @@ class T3ReadinessTests(unittest.TestCase):
 
     def test_connect_flag_is_live_and_advisory(self):
         connect = {'status': 'unreachable', 'cause': 'dns_failed'}
+        self.running_version.return_value = '0.0.45'
         with patch.object(agent_cli, 'inspect_t3_connect', return_value=connect) as probe:
-            regular, _, _ = self.inspect()
+            regular, _, _ = self.inspect(standalone=True)
             probe.assert_not_called()
-            result, record, _ = self.inspect(check_connect=True)
+            result, record, _ = self.inspect(standalone=True, check_connect=True)
             probe.assert_called_once()
         self.assertNotIn('connect', regular)
         self.assertEqual(result['connect'], connect)
@@ -477,6 +478,17 @@ class T3ReadinessTests(unittest.TestCase):
         inspect.assert_called_once_with(fix=False, wait_for_startup=False, check_connect=True)
         tools.assert_called_once_with([])
         self.assertIn('T3 Connect: unreachable (dns failed)', output.getvalue())
+
+    def test_connect_does_not_open_an_offline_or_mismatched_database(self):
+        for endpoint, version in ((False, None), (True, None), (True, '0.0.44')):
+            with self.subTest(endpoint=endpoint, version=version), \
+                    patch.object(agent_cli, 'inspect_t3_connect') as probe:
+                self.running_version.return_value = version
+                result, record, _ = self.inspect(standalone=True, endpoint=endpoint, check_connect=True)
+                probe.assert_not_called()
+                self.assertEqual(result['connect'], {'status': 'unavailable'})
+                self.assertEqual(result['healthy'], endpoint)
+                self.assertNotIn('connect', record['capabilities'][0])
 
     def test_running_version_uses_loopback_and_warns_about_a_staged_update(self):
         self.running_version.side_effect = [None, '0.0.44']

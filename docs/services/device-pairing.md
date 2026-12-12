@@ -127,6 +127,13 @@ created. Pairing URLs are returned only to the authenticated request. They are
 not written to setup output, Nginx access logs, the broker journal, provider
 configuration, or saved Basaltwater commands.
 
+Before issuing the temporary session, Basaltwater checks that the selected CLI
+matches the server version reported on loopback. If the service is offline,
+the version is unavailable, or an update is still staged, check
+`basaltw agent doctor --capability t3code` and finish any arranged service
+activation before retrying. T3 authentication commands can migrate an offline
+database.
+
 The original SSH-based path remains available:
 
 ```bash
@@ -167,6 +174,12 @@ withdraw a pending request, or `t3 connect status` to check relay access.
 Compatible clients connect to the account's environments automatically. To
 leave one out on a device, disable or remove it in **Settings → Environments**.
 
+On 0.1.16, a route discovered through Connect still depends on Connect for
+sign-in. To keep the route usable through a relay outage, choose **Pair directly**
+on that route while connected. Revoke the resulting device session on the host
+under **Sharing & access**. Signing out or switching accounts removes the
+discovered routes from the client.
+
 For earlier hosts or to sign in directly from the host:
 
 ```bash
@@ -179,8 +192,8 @@ Wait for active turns to finish before restarting; a service restart interrupts
 them. The native command handles relay-install confirmation and authorization.
 Inspect the resulting relay status and verify a client connection. To turn
 Connect off, run `t3 connect unlink`, then `t3 service restart`.
-See upstream [remote access](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/remote-access.md)
-and [Connect troubleshooting](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/t3-connect-troubleshooting.md).
+See upstream [remote access](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/remote-access.md)
+and [Connect troubleshooting](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/t3-connect-troubleshooting.md).
 
 For a shareable Connect status alongside the local T3 service checks, run
 `basaltw agent doctor --t3-connect` as the service account. It reports relay
@@ -248,12 +261,13 @@ basaltw patch 192.168.0.41 agent --no-device-pairing
 This removes the standalone broker service, Nginx site, pairing-port firewall
 rule, provider definition, and portal password file. Use the main HTTPS panel
 or SSH for further enrollment. T3's native access commands inspect or revoke
-existing sessions:
+existing sessions. Use the managed CLI after confirming the running and
+selected versions match.
 
 ```bash
-npx t3@latest auth pairing list
-npx t3@latest auth session list
-npx t3@latest auth --help
+~/.local/bin/basaltwater-t3code-pairing-provider auth pairing list
+~/.local/bin/basaltwater-t3code-pairing-provider auth session list
+~/.local/bin/basaltwater-t3code-pairing-provider auth --help
 ```
 
 ## Security boundary

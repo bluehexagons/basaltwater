@@ -193,6 +193,9 @@ leaves T3 readiness unhealthy.
 
 Add `--t3-connect` to include T3 Code readiness and ask the installed T3 CLI
 to check its Connect relay. The flag works locally and with `doctor HOST USER`.
+The probe requires a running service whose reported version matches the selected
+runtime. Otherwise it returns `unavailable` without invoking Connect. A newer
+CLI can migrate an offline database even when checking status.
 The T3 capability's `connect` JSON object reports a status such as `reachable`,
 `unreachable`, `unchecked`, or `disabled`, with the relay client, reachability
 cause, or enrollment state when available. It excludes account information,

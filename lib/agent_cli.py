@@ -2631,7 +2631,13 @@ def inspect_t3code(
         "fixes": fixes,
     }
     if check_connect:
-        report["connect"] = inspect_t3_connect(user_home, t3_binary, node, _run_check, environment)
+        # Even "connect status" can migrate an offline database. Never let
+        # a staged CLI perform that upgrade as part of a readiness check.
+        report["connect"] = (
+            inspect_t3_connect(user_home, t3_binary, node, _run_check, environment)
+            if running_version and running_version == selected_version
+            else {"status": "unavailable"}
+        )
     return report
 
 

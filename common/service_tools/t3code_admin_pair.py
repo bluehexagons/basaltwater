@@ -18,6 +18,7 @@ SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(_
 if SOURCE_ROOT not in sys.path:
     sys.path.insert(0, SOURCE_ROOT)
 
+from lib.t3code_runtime import read_t3_running_version
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_host
 
@@ -149,6 +150,25 @@ def _run_t3(command: list[str], label: str) -> subprocess.CompletedProcess[str]:
     if result.returncode != 0:
         raise RuntimeError(f"{label} failed")
     return result
+
+
+def _verified_pairing_server(t3_binary: str, local_url: str) -> str:
+    """Check the live server before auth can migrate an offline database."""
+    parsed = urllib.parse.urlsplit(local_url)
+    host, port = parsed.hostname, parsed.port
+    if not host or not port:
+        raise ValueError("Invalid local T3 server URL")
+    for address in ("127.0.0.1", "::1") if host == "localhost" else (host,):
+        running = read_t3_running_version(address, port)
+        if running is None:
+            continue
+        version = _run_t3([t3_binary, "--version"], "T3 version check")
+        selected = version.stdout.strip().removeprefix("t3 ").removeprefix("v")
+        if selected != running:
+            raise RuntimeError("T3 pairing requires the selected CLI and running server versions to match")
+        authority = f"[{address}]" if ":" in address else address
+        return f"http://{authority}:{port}"
+    raise RuntimeError("Could not verify the running T3 server for pairing")
 
 
 def _issue_temporary_session(
@@ -323,6 +343,7 @@ def issue_administrative_pairing(
     public_url = _validated_url(base_url, "public T3 base URL")
     pairing_label = _validated_label(label)
 
+    local_url = _verified_pairing_server(t3_binary, local_url)
     session_id, token, scopes = _issue_temporary_session(t3_binary, base_dir)
     pairing_id: str | None = None
     try:
