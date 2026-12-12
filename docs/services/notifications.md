@@ -18,6 +18,7 @@ basaltw setup server_lite fileserver admin \
 | Target | Value | Delivery |
 | --- | --- | --- |
 | `webhook` | `http://` or `https://` URL | Schema-version-2 JSON `POST` |
+| `lan-panel` | HTTPS panel bearer link with a private IP | Same webhook delivery, with first-use enrollment during setup |
 | `mailbox` | Email address | Target machine's `mail` command and local mail transport |
 
 Use `basaltw info HOST` to check the saved target count and delivery level.
@@ -172,6 +173,28 @@ the unauthenticated download.
 Local Debian refresh replays the target's saved pin. A separate controller
 can still have an older token-only link. Update that controller's saved
 configuration with the same patch before using it to manage the sender again.
+
+### Enroll on a trusted LAN
+
+For a panel you control on a trusted LAN, setup can enroll its CA from a
+token-only link. The link must use a private IPv4 or unique-local IPv6 address
+covered by the panel's certificate. Update Basaltwater, then run setup with
+`--notify lan-panel -` and paste the link at the hidden prompt. To change the
+setting on a saved Debian sender, use `basaltw patch sender.example agent --notify lan-panel -`
+and include all other destinations you want to keep. On CachyOS, use
+`basaltw refresh --notify lan-panel -`.
+
+The sender fetches the public CA over port 8442 and verifies the HTTPS
+listener against it before saving a pin for that address and port. This
+first connection relies on the LAN to reach the intended receiver. Use the
+independently verified hash when the network is shared or untrusted. Links
+that already include a hash continue to use it.
+
+Debian stores LAN pins under `/etc/basaltwater/notification-trust`. User
+setup stores them under `~/.local/state/basaltwater/notification-trust`.
+Scheduled jobs require an existing pin, and setup reuses it on reruns.
+After a CA rotation, supply a full link with the newly verified hash. The
+system trust store is unaffected.
 
 ### 3. Verify delivery
 

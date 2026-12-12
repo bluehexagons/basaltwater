@@ -1745,7 +1745,8 @@ def add_setup_arguments(
     
     parser.add_argument("--notify", dest="notify_specs",
                        action="append", nargs=2, metavar=("TYPE", "TARGET"),
-                       help="Repeat for each webhook URL or mailbox address. Use --notify webhook - to enter a URL at a hidden terminal prompt.")
+                       help=("Repeat for each webhook URL or mailbox address. Use --notify webhook - for hidden entry. "
+                             "Use --notify lan-panel - to enroll a private-IP panel CA on first use."))
     parser.add_argument(
         "--notification-level",
         choices=NOTIFICATION_LEVELS,

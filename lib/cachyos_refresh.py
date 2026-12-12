@@ -77,7 +77,7 @@ def _replay_arguments(config: SetupConfig, *, include_one_shot: bool = False) ->
 def _merge_webhooks(saved: list[list[str]], additions: list[list[str]]) -> list[list[str]]:
     """Keep unrelated destinations, replacing credentials for a pinned panel."""
     from common.web_panel_events import WEB_PANEL_NOTIFICATION_ENDPOINT
-    from lib.notification_trust import CA_SUFFIX
+    from lib.notification_trust import LAN_FIRST_USE, split_panel_fragment
     from lib.notifications import validate_notification_args
 
     validate_notification_args(additions)
@@ -96,9 +96,13 @@ def _merge_webhooks(saved: list[list[str]], additions: list[list[str]]) -> list[
         origin = panel(spec)
         if origin:
             prior = [item for item in result if panel(item) == origin]
-            if CA_SUFFIX in spec[1].partition("#")[2]:
+            _, pin = split_panel_fragment(spec[1].partition("#")[2])
+            prior_pins = {split_panel_fragment(item[1].partition("#")[2])[1] for item in prior}
+            if pin == LAN_FIRST_USE and prior_pins - {None, LAN_FIRST_USE}:
+                raise ValueError("Use the full link with the panel CA hash to retain verified trust")
+            if pin is not None:
                 result = [item for item in result if item not in prior]
-            elif any(CA_SUFFIX in item[1].partition("#")[2] for item in prior):
+            elif prior_pins - {None}:
                 raise ValueError("Use the full link with the panel CA hash, or run setup to remove the pin")
         if spec not in result:
             result.append(spec)

@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 import urllib.request
+from contextlib import nullcontext
 from email.message import Message
 from urllib.error import HTTPError, URLError
 from unittest.mock import patch
@@ -851,6 +852,80 @@ class TestPanelTrust(unittest.TestCase):
                 validate_notification_args([["webhook", target]])
         self.connection.assert_not_called()
         self.post.assert_not_called()
+
+    def test_lan_panel_requires_private_ip_panel_link(self):
+        from lib.interactive_setup import prompt_for_webhook_targets
+
+        for url in (
+            self.url,
+            self.url.replace("panel.example", "203.0.113.1"),
+            self.url.replace("panel.example", "192.168.1.42").replace("/api/v1/notifications", "/hook"),
+            self.url.replace("panel.example", "192.168.1.42") + "?secret=example",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                prompt_for_webhook_targets([["lan-panel", url + "#" + self.token]])
+        for host in ("192.168.1.42", "[fd12::1]"):
+            target = self.url.replace("panel.example", host) + "#" + self.token
+            specs = [["lan-panel", "-"]]
+            with patch("sys.stdin.isatty", return_value=True), patch("getpass.getpass", return_value=target):
+                prompt_for_webhook_targets(specs)
+            self.assertEqual(specs, [["webhook", target + ".ca-lan"]])
+            pinned = [["lan-panel", target + ".ca-sha256=" + self.digest]]
+            prompt_for_webhook_targets(pinned)
+            self.assertEqual(pinned, [["webhook", target + ".ca-sha256=" + self.digest]])
+        self.connection.assert_not_called()
+
+    def test_lan_panel_enrolls_only_during_setup_then_reuses_its_pin(self):
+        target = f"https://192.168.1.42:8443/api/v1/notifications#{self.token}.ca-lan"
+        specs = [["webhook", target]]
+        state = self.cache / "local" / "panel.json"
+        configs = notification_configs_from_state({"notify_specs": specs})
+        event = Notification("test", "sync", "warning", "Fixture alert")
+        failures = set()
+        sender = NotificationSender(configs, webhook_failures=failures)
+        with patch("lib.notification_trust._lan_pin_path", return_value=(state, os.geteuid())), \
+                patch("lib.notification_trust.resource_lock", return_value=nullcontext()), \
+                patch("lib.notification_trust.http.client.HTTPSConnection") as probe, \
+                patch.object(ssl.SSLContext, "load_verify_locations"):
+            self.assertFalse(sender.send(event))
+            self.assertEqual(failures, {WebhookFailure.PANEL_CA})
+            self.connection.assert_not_called()
+            self.post.assert_not_called()
+            self.assertFalse(state.exists())
+
+            self.assertTrue(send_setup_notification(specs, "server_lite", "vm.example", True))
+            self.connection.return_value.request.assert_called_once_with("GET", "/basaltwater-ca.crt")
+            probe.assert_called_once()
+            self.assertEqual(probe.call_args.args, ("192.168.1.42", 8443))
+            probe.return_value.connect.assert_called_once()
+            probe.return_value.request.assert_not_called()
+            self.assertEqual(json.loads(state.read_text()), {"certificate": self.pem.decode(), "sha256": self.digest})
+            self.assertTrue(sender.send(event))
+            self.assertEqual(self.post.call_count, 2)
+            request = self.post.call_args.args[0]
+            self.assertEqual(request.get_header("Authorization"), "Bearer " + self.token)
+            self.assertEqual(request.full_url, target.partition("#")[0])
+            tls = self.post.call_args.kwargs["panel_tls"]
+            self.assertTrue(tls.check_hostname)
+            self.assertEqual(tls.verify_mode, ssl.CERT_REQUIRED)
+            self.connection.assert_called_once()
+
+            state.write_text(json.dumps({"certificate": "changed", "sha256": self.digest}))
+            self.assertFalse(send_setup_notification(specs, "server_lite", "vm.example", True))
+            self.connection.assert_called_once()
+            self.assertEqual(self.post.call_count, 2)
+
+    def test_lan_panel_tls_failure_prevents_pinning_and_delivery(self):
+        target = f"https://192.168.1.42/api/v1/notifications#{self.token}.ca-lan"
+        state = self.cache / "panel.json"
+        with patch("lib.notification_trust._lan_pin_path", return_value=(state, os.geteuid())), \
+                patch("lib.notification_trust.resource_lock", return_value=nullcontext()), \
+                patch("lib.notification_trust.http.client.HTTPSConnection") as probe, \
+                patch.object(ssl.SSLContext, "load_verify_locations"):
+            probe.return_value.connect.side_effect = ssl.SSLCertVerificationError("certificate failure")
+            self.assertFalse(send_setup_notification([["webhook", target]], "server_lite", "vm.example", True))
+            self.assertFalse(state.exists())
+            self.post.assert_not_called()
 
 
 class TestSendSetupNotification(unittest.TestCase):

@@ -25,7 +25,16 @@ import urllib.error
 import urllib.parse
 
 from lib.logging_utils import log_event
-from lib.notification_trust import CA_SUFFIX, PanelTrustError, panel_context, validate_panel_pin
+from lib.notification_trust import (
+    LAN_FIRST_USE,
+    LAN_SUFFIX,
+    PanelTrustError,
+    lan_panel_context,
+    panel_context,
+    split_panel_fragment,
+    validate_lan_panel,
+    validate_panel_pin,
+)
 from lib.types import JSONDict
 from lib.validation import validate_filesystem_path
 
@@ -66,11 +75,11 @@ class WebhookFailure(StrEnum):
 
 
 _WEBHOOK_FAILURE_GUIDANCE = {
-    WebhookFailure.PANEL_CA: "Panel CA enrollment failed. Check port 8442, the saved CA hash and the sender cache.",
+    WebhookFailure.PANEL_CA: "Panel CA enrollment failed. Check port 8442, the receiver certificate and saved CA trust.",
     WebhookFailure.CA_FILE: "The sender could not load the configured CA file. Check --notification-ca-file.",
     WebhookFailure.CERTIFICATE: "HTTPS certificate verification failed. Check the receiver hostname and chain. "
     "For a private CA, verify it independently and supply its PEM with --notification-ca-file. "
-    "For a saved Debian panel target, use patch --notification-panel-ca-sha256 PANEL_HOST HASH.",
+    "For a Basaltwater panel, use its full link with the CA hash or choose --notify lan-panel - on a trusted LAN.",
     WebhookFailure.TLS: "The HTTPS handshake failed. Check the receiver's TLS configuration.",
     WebhookFailure.HTTP: "The receiver returned an unsuccessful HTTP status. Check the endpoint and token.",
     WebhookFailure.CONNECTION: "The connection failed. Check DNS, routing, and receiver availability.",
@@ -126,7 +135,10 @@ class NotificationConfig:
 
     @property
     def has_panel_pin(self) -> bool:
-        return self.type == "webhook" and isinstance(self.target, str) and CA_SUFFIX in self.target.partition("#")[2]
+        if self.type != "webhook" or not isinstance(self.target, str):
+            return False
+        _, pin = split_panel_fragment(self.target.partition("#")[2])
+        return pin is not None
     
     def __str__(self) -> str:
         return f"{self.type}:{notification_target_summary(self.type, self.target)}"
@@ -305,7 +317,9 @@ class NotificationSender:
     ) -> None:
         """Send webhook notification via HTTP POST."""
         request_url, bearer_token, digest = _webhook_request_target(url)
-        panel_tls = _panel_context_for_target(request_url, digest)
+        panel_tls = _panel_context_for_target(
+            request_url, digest, enroll=notification.job == "setup",
+        )
         data = json.dumps(notification.to_dict()).encode('utf-8')
         headers = {
             'Content-Type': 'application/json',
@@ -643,11 +657,14 @@ def _webhook_request_target(target: str) -> tuple[str, str | None, str | None]:
         or (port is not None and not 1 <= port <= 65535)
     ):
         raise ValueError("Webhook URL is malformed")
-    token, separator, digest = parsed.fragment.partition(CA_SUFFIX)
-    if separator:
+    token, digest = split_panel_fragment(parsed.fragment)
+    if digest is not None:
         if not token or parsed.scheme != "https":
             raise ValueError("Panel trust requires an HTTPS bearer target")
-        validate_panel_pin(parsed.hostname, digest)
+        if parsed.fragment.endswith(LAN_SUFFIX):
+            validate_lan_panel(target)
+        else:
+            validate_panel_pin(parsed.hostname, digest)
     bearer_token = token or None
     if bearer_token is not None:
         if parsed.scheme != "https" or not _BEARER_TOKEN_PATTERN.fullmatch(
@@ -657,9 +674,13 @@ def _webhook_request_target(target: str) -> tuple[str, str | None, str | None]:
     return parsed._replace(fragment="").geturl(), bearer_token, digest or None
 
 
-def _panel_context_for_target(request_url: str, digest: str | None) -> ssl.SSLContext | None:
+def _panel_context_for_target(
+    request_url: str, digest: str | None, *, enroll: bool = False,
+) -> ssl.SSLContext | None:
     if not digest:
         return None
+    if digest == LAN_FIRST_USE:
+        return lan_panel_context(request_url, enroll=enroll)
     host = urllib.parse.urlsplit(request_url).hostname
     assert host is not None
     return panel_context(host, digest)
@@ -1018,7 +1039,7 @@ def _open_webhook_request(
 def _probe_pinned_webhook(target: str) -> None:
     """Verify the pinned HTTPS origin without sending notification data."""
     request_url, _, digest = _webhook_request_target(target)
-    context = _panel_context_for_target(request_url, digest)
+    context = _panel_context_for_target(request_url, digest, enroll=True)
     parsed = urllib.parse.urlsplit(request_url)
     origin = parsed._replace(path="/", query="").geturl()
     request = urllib.request.Request(origin, method="HEAD")
