@@ -313,11 +313,11 @@ def _render_run_summary(tasks: list[dict[str, Any]], runs: list[dict[str, Any]],
     ) + '</dl>'
 
 
-def render_agent_activity(state: Any) -> str:
+def render_agent_activity(state: Any, *, summary: str = "") -> str:
     """Summarize saved panel activity without invoking tools or diagnostics."""
 
     heading = f'''<section aria-labelledby="agent-activity-heading"><div class="section-heading">
-{render_heading("Agent activity", "agents", heading_id="agent-activity-heading")}<a class="refresh-link" href="/agents">Manage prompt tasks →</a></div>'''
+{render_heading("Agent activity", "agents", heading_id="agent-activity-heading")}<a class="refresh-link" href="/agents?view=tasks">Manage prompt tasks →</a></div>{summary}'''
     manager = state.agent_tasks
     try:
         snapshot = manager.snapshot()
@@ -532,18 +532,19 @@ def _render_templates(selected: str, templates: dict[str, dict[str, Any]]) -> st
             f'{len(links)} templates</summary>{"".join(links)}</details>')
 
 
-def render_agents(state: Any, style: str, query: dict[str, str], *, error: str = "", notice: str = "", submitted: dict[str, Any] | None = None, prepared: bool = False) -> str:
+def render_agents(state: Any, style: str, query: dict[str, str], *, error: str = "", notice: str = "",
+                  submitted: dict[str, Any] | None = None, prepared: bool = False, summary: str = "") -> str:
     """Render forms, diagnostics, schedules, and history without running agents."""
 
     features = state.features()
     if query.get("view") == "t3":
         return agent_document(state, style + _STYLE, title="T3 Code", current="t3",
             description="Your coding workspace, managed by T3 Code.",
-            content=render_workspace(state) or '<p class="empty">T3 Code is not configured on this host.</p>')
+            content=summary + (render_workspace(state) or '<p class="empty">T3 Code is not configured on this host.</p>'))
     if query.get("view") == "diagnostics" or not features.prompts and query:
         return agent_document(state, style + _STYLE, title="Agent readiness", current="diagnostics",
             description="Inspect installed runtimes, sign-in readiness, and maintenance holds.",
-            content=render_workspace(state) + _render_diagnostics(state.agent_diagnostics.snapshot(), state.csrf_token))
+            content=summary + render_workspace(state) + _render_diagnostics(state.agent_diagnostics.snapshot(), state.csrf_token))
     manager: AgentTasks = state.agent_tasks
     snapshot = {"tasks": [], "runs": []}
     storage_error = False
@@ -562,7 +563,7 @@ def render_agents(state: Any, style: str, query: dict[str, str], *, error: str =
             pending_by_task[task["id"]] = [run for run in runs if run["task"]["id"] == task["id"]
                 and run.get("follow_up") and _follow_up_status(manager, run)["status"] == "pending"]
     if (not query or query.get("view") == "dashboard") and submitted is None and not prepared:
-        return _render_dashboard(state, style, tasks, runs, pending_by_task, error=error)
+        return _render_dashboard(state, style, tasks, runs, pending_by_task, error=error, summary=summary)
     history_view = query.get("view") == "history" or bool(set(query) & {"run", "receipt", "context"})
     if "run" in query and not any(run["id"] == query["run"] for run in runs):
         error = error or "This run is no longer in retained history. Open a recent run below."
@@ -876,12 +877,12 @@ def render_agents(state: Any, style: str, query: dict[str, str], *, error: str =
         main = overview + context_html + f'''<section aria-labelledby="agent-history-heading"><div class="section-heading">{render_heading("Run history", "jobs", heading_id="agent-history-heading")}<span class="count">{history_count}</span></div><div class="agent-history">{''.join(history) or '<p class="empty">' + history_empty + '</p>'}</div></section>'''
     actions = '<a class="refresh-link" href="/agents?view=templates">Templates</a><a class="refresh-link agent-primary" href="/agents?view=new">New task</a>'
     return agent_document(state, style + _STYLE, title="Run history" if history_view else "Task templates" if query.get('view') == 'templates' else "Prompt tasks",
-        current="history" if history_view else "tasks", content=alert + main, actions=actions,
+        current="history" if history_view else "tasks", content=alert + summary + main, actions=actions,
         description="Reports, evidence, and follow-up decisions." if history_view else "Run once, schedule a routine, or continue a bounded goal.")
 
 
 def _render_dashboard(state: Any, style: str, tasks: list[dict[str, Any]], runs: list[dict[str, Any]],
-                      pending: dict[str, list[dict[str, Any]]], *, error: str = "") -> str:
+                      pending: dict[str, list[dict[str, Any]]], *, error: str = "", summary: str = "") -> str:
     """Summarize saved evidence without running tools or rendering other tabs."""
     from common.service_tools import web_panel_maintenance as maintenance
     from lib.agent_inbox import AgentInbox
@@ -949,7 +950,7 @@ def _render_dashboard(state: Any, style: str, tasks: list[dict[str, Any]], runs:
         actions += '<a class="refresh-link agent-primary" href="/agents?view=new">New task</a>'
     return agent_document(state, style + _STYLE, title="Agents dashboard", current="dashboard", actions=actions,
         description="Current work, findings, maintenance, and feedback in one place.",
-        content=alert + render_workspace(state) + metrics + '<div class="agent-dashboard-grid"><div>' + left + '</div><div>' + right + '</div></div>')
+        content=alert + summary + render_workspace(state) + metrics + '<div class="agent-dashboard-grid"><div>' + left + '</div><div>' + right + '</div></div>')
 
 
 def _render_task_context(manager: AgentTasks, identifier: str) -> str:

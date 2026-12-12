@@ -476,6 +476,20 @@ class CredentialViewTests(unittest.TestCase):
         self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
         token.assert_not_called()
 
+    def test_failed_identity_edit_keeps_only_escaped_nonsecret_fields_for_retry(self):
+        handler = self.handler("/actions/credentials/identity", {
+            "csrf": self.state.csrf_token, "name": 'Developer <"Test">', "email": "new@example.test",
+        })
+        with patch.object(self.state.git_settings, "set_identity", side_effect=ValueError("private error")):
+            handler.do_POST()
+        status, page, _ = handler._send.call_args.args
+        self.assertEqual(status, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertIn('<details open><summary>Git commit identity', page)
+        self.assertIn('value="Developer &lt;&quot;Test&quot;&gt;"', page)
+        self.assertIn('value="new@example.test"', page)
+        self.assertNotIn("private error", page)
+        self.assertIn('href="/agents?view=diagnostics">Agent readiness', page)
+
     def test_error_response_never_echoes_secret_or_vendor_output(self):
         with patch.object(self.state.git_settings, "set_github_token", side_effect=RuntimeError("private vendor token=fixture-secret")):
             handler = self.handler("/actions/credentials/github", {"csrf": self.state.csrf_token, "token": "fixture-secret"})
@@ -484,6 +498,7 @@ class CredentialViewTests(unittest.TestCase):
         self.assertEqual(status, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
         self.assertNotIn("fixture-secret", page)
         self.assertNotIn("private vendor", page)
+        self.assertIn('<details open><summary>Advanced GitHub credential settings', page)
         self.assertIn("re-enter a token", page)
 
     def test_root_panel_displays_controller_guidance_without_edit_controls(self):

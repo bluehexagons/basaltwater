@@ -111,8 +111,10 @@ Use semantic tokens instead of copying color values into each screen.
 | `stone`, `stone-soft` | Copper for administration, maintenance and storage tools |
 | `sea`, `sea-soft` | Green for access, trust and published sites |
 
-Category accents appear on navigation icons, headers, section icon tiles,
-resource-card edges, service surfaces, and tool/admin row edges. Use `tone-water`,
+Category accents appear on navigation icons, active tabs, headers, section icon
+tiles, service surfaces, and tool/admin row edges. Group related metrics on one
+surface with subtle dividers. Reserve warning and failure colors for readings
+that need attention. Use `tone-water`,
 `tone-workspace`, `tone-stone` or `tone-sea` with `--section-ink` and
 `--section-soft` to reuse these accents. Status labels continue to use the
 separate `ok`, `warning` and `bad` tokens, with explicit text.

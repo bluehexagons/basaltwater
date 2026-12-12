@@ -16,6 +16,19 @@ SCRIPT = r'''(() => {
   let paused = false;
   try { paused = sessionStorage.getItem(key) === '1'; } catch (_) {}
   const regions = [];
+  const sectionToggle = document.querySelector('#dashboard-sections button');
+  if (sectionToggle) {
+    sectionToggle.setAttribute('aria-expanded', 'false');
+    sectionToggle.addEventListener('click', () => {
+      sectionToggle.setAttribute('aria-expanded', String(sectionToggle.getAttribute('aria-expanded') !== 'true'));
+    });
+    document.getElementById('dashboard-sections').addEventListener('keydown', event => {
+      if (event.key === 'Escape' && sectionToggle.offsetWidth && sectionToggle.getAttribute('aria-expanded') === 'true') {
+        sectionToggle.setAttribute('aria-expanded', 'false');
+        sectionToggle.focus();
+      }
+    });
+  }
   const text = (root, selector, value) => {
     const element = root.querySelector(selector);
     if (element && element.textContent !== String(value)) element.textContent = value;
@@ -104,7 +117,8 @@ SCRIPT = r'''(() => {
     if (region.name === 'agents') {
       if (!['running', 'queued', 'saved', 'paused'].every(key => Number.isInteger(data[key]) && data[key] >= 0 && data[key] <= 40)
           || !['running', 'completed', 'failed', 'cancelled', 'interrupted', 'not-run'].includes(data.latest)) throw Error('Invalid agent summary');
-      text(root, '[data-panel-summary]', `${data.running} running · ${data.queued} queued · ${data.saved} saved · ${data.paused} auto-paused · latest ${data.latest}`
+      const latest = data.latest === 'not-run' ? 'No runs yet' : 'Latest run ' + data.latest;
+      text(root, '[data-panel-summary]', `${data.running} running · ${data.queued} queued · ${data.saved} saved · ${data.paused} auto-paused · ${latest}`
         + (data.scheduler_error ? ' · Scheduler needs attention' : ''));
     }
     if (region.name === 'storage') {
@@ -162,7 +176,16 @@ SCRIPT = r'''(() => {
   }
   async function refresh(region, manual = false) {
     if (document.hidden || region.inflight || (!manual && (paused || region.authorization))) return;
-    if (Date.now() < region.retryAt) { schedule(region, region.retryAt - Date.now()); return; }
+    if (Date.now() < region.retryAt) {
+      const remaining = region.retryAt - Date.now();
+      if (manual) {
+        const message = `Retry after ${new Date(region.retryAt).toLocaleTimeString()}. Last values retained.`;
+        transport(region, 'connection-error', message);
+        announce(region, region.label + ': ' + message);
+      }
+      schedule(region, remaining);
+      return;
+    }
     region.authorization = false;
     region.inflight = true;
     region.cancelled = false;
@@ -207,7 +230,8 @@ SCRIPT = r'''(() => {
       if (!region.cancelled) {
         region.failures += 1;
         region.retryAt = Date.now() + (Number.isFinite(retry) ? retry : 0);
-        transport(region, 'connection-error', 'Status delayed · retrying; last values retained');
+        transport(region, 'connection-error', paused ? 'Status delayed · updates paused · last values retained'
+          : 'Status delayed · retrying · last values retained');
         if (region.failures === 1) announce(region, `${region.label}: status delayed; last values retained.`);
       }
     } finally {
@@ -700,20 +724,29 @@ def render_log_time(original: str) -> str:
 
 
 STYLE = """
-.panel-status {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:10px 0 14px;
- padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:.8rem;color:var(--muted)}
-.panel-status [data-source-health] {font-weight:750;color:var(--text)}
+.panel-status {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:8px 0;
+ font-size:.8rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.panel-status [data-source-health] {display:inline-flex;gap:6px;align-items:center;font-weight:700}
+.panel-status [data-source-health]::before {content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+[data-source-health=fresh] > .panel-status [data-source-health] {color:var(--ok)}
 [data-source-health=stale] > .panel-status [data-source-health],
-[data-source-health=incomplete] > .panel-status [data-source-health] {color:var(--warning)}
-[data-source-health=unavailable] > .panel-status [data-source-health] {color:var(--bad)}
-.panel-status button {min-height:44px;padding:8px 12px;font-size:.8rem}
+[data-source-health=incomplete] > .panel-status [data-source-health],
+[data-transport=connection-error] [data-panel-transport], [data-transport=paused] [data-panel-transport] {color:var(--warning)}
+[data-source-health=unavailable] > .panel-status [data-source-health],
+[data-transport=authorization-error] [data-panel-transport] {color:var(--bad)}
+.panel-status button {min-height:44px;padding:8px 10px;font-size:.8rem;background:var(--panel);
+ border:1px solid var(--line);color:var(--accent);border-radius:7px}
 .panel-status [data-update-controls] {display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}
 .panel-status [hidden],.panel-live [hidden] {display:none}
-.panel-status [data-panel-pause] {background:var(--accent-soft);color:var(--accent)}
-.panel-status [data-source-warnings]:not(:empty) {flex-basis:100%}
-.panel-summary {margin:8px 0;color:var(--text);font-size:.85rem}
+.panel-status [data-panel-pause] {background:transparent;border-color:transparent;text-decoration:underline;text-underline-offset:3px}
+.panel-status [data-source-warnings]:empty {display:none}
+.panel-status [data-source-warnings]:not(:empty) {flex-basis:100%;border-left:3px solid;
+ padding:8px 12px;color:var(--warning);background:var(--stone-soft)}
+.panel-summary {margin:6px 0;color:var(--text);font-size:.85rem;font-weight:650}
+.panel-live > .filesystem-note {margin:4px 0 12px;color:var(--muted);font-size:.8rem}
+.panel-live > [data-panel-elapsed]:not([hidden]) {font-size:.85rem;color:var(--accent)}
 .panel-announcement {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-@media(max-width:560px){.panel-status [data-update-controls]{margin-left:0;flex-basis:100%}.panel-status button{width:auto}}
+@media(max-width:700px){.panel-status [data-update-controls]{margin-left:0;flex-basis:100%}.panel-status button{width:auto}}
 """
 
 
@@ -725,10 +758,14 @@ def region(resource: str, label: str, content: str, value: dict[str, Any] | None
     time_html = (f'<time data-source-time datetime="{html.escape(stamp, quote=True)}" title="{html.escape(stamp, quote=True)}">Observed {html.escape(stamp)}</time>'
                  if stamp else '<time data-source-time>Observation time unknown</time>')
     warnings = " ".join(value.get("warnings", [])) if value else ""
+    refresh_label = {
+        "agents": "Refresh summary", "proxmox": "Refresh summary", "audit": "Refresh summary",
+        "storage": "Check progress", "storage-cleanup": "Check progress",
+    }.get(resource, "Refresh status")
     return f'''<div class="panel-live" data-panel-resource="{html.escape(resource, quote=True)}" data-panel-label="{html.escape(label, quote=True)}" data-panel-snapshot="{escaped}" data-source-health="{health}">
-<div class="panel-status"><span data-source-health>{health.capitalize()}</span>{time_html}
+<div class="panel-status" role="group" aria-label="{html.escape(label, quote=True)} updates"><span data-source-health>{health.capitalize()}</span>{time_html}
 <span data-panel-transport>Snapshot on page load</span><span data-update-controls hidden>
-<button type="button" data-panel-refresh>Refresh status</button><button type="button" data-panel-pause>Pause updates</button></span>
+<button type="button" data-panel-refresh>{refresh_label}</button><button type="button" data-panel-pause title="Applies to all status updates in this tab">Pause updates</button></span>
 <span data-source-warnings>{html.escape(warnings)}</span><span class="panel-announcement" data-panel-announcement aria-live="polite" aria-atomic="true"></span></div>{content}</div>'''
 
 
@@ -742,8 +779,9 @@ def state_region(state: Any, resource: str, label: str, content: str) -> str:
         data = value["data"]
         summary = None
         if resource == "agents":
+            latest = "No runs yet" if data["latest"] == "not-run" else "Latest run " + data["latest"]
             summary = (f'{data["running"]} running · {data["queued"]} queued · {data["saved"]} saved · '
-                       f'{data["paused"]} auto-paused · latest {data["latest"]}'
+                       f'{data["paused"]} auto-paused · {latest}'
                        + (' · Scheduler needs attention' if data["scheduler_error"] else ''))
         elif resource == "proxmox":
             summary = (f'{data["running"]} running · {data["guests"]} reported guests and templates'
@@ -760,13 +798,10 @@ def state_region(state: Any, resource: str, label: str, content: str) -> str:
     return region(resource, label, content, value)
 
 
-def agent_document(state: Any, document: str) -> str:
-    """Add only a safe activity summary alongside existing manual agent views."""
+def agent_summary(state: Any) -> str:
+    """Keep the live activity summary separate from static reports and forms."""
     if not state.features().prompts:
-        return document
-    content = state_region(state, "agents", "Agent activity",
+        return ""
+    return state_region(state, "agents", "Agent activity",
         '<p class="panel-summary" data-panel-summary>Saved agent activity</p><span data-panel-elapsed hidden></span>'
-        '<p class="filesystem-note">Only the activity summary updates. Inspect changed runs or review requests again before deciding; forms and reports remain as loaded.</p>')
-    return (document.replace('</header>', '</header>' + content, 1)
-            .replace('</head>', '<style>' + STYLE + '</style></head>', 1)
-            .replace('</body>', SCRIPT_TAG + '</body>', 1))
+        '<p class="filesystem-note">Only this summary updates. Inspect changed runs or review requests again before deciding.</p>')

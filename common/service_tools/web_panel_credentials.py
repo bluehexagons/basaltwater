@@ -23,6 +23,10 @@ _STYLE = """
 .account-section { padding:16px 18px; border:1px solid var(--line); border-left:3px solid var(--sea);
   border-radius:10px; background:var(--panel); }
 .account-section h2 { margin-bottom:8px; }
+.account-section > details:first-child { margin-top:0; }
+.account-section > details:first-child > summary { font-size:1.05rem; font-weight:700; }
+.account-section .status { margin:8px 0; }
+.account-section .status:focus { outline:3px solid var(--accent); outline-offset:2px; }
 .account-section p { margin:8px 0; color:var(--muted); font-size:.85rem; }
 .account-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:14px; }
 .account-form label { font-size:.85rem; font-weight:650; }
@@ -120,7 +124,8 @@ def render_github_login(state, snapshot: dict | None = None) -> str:
 
 
 def render_credentials(state, page_style: str, query: dict[str, str], *, error: str = "",
-                       error_heading: str = "Settings could not be saved", github_sign_in: bool = False) -> str:
+                       error_heading: str = "Settings could not be saved", github_sign_in: bool = False,
+                       identity_draft: tuple[str, str] | None = None, failed_token_action: str = "") -> str:
     features = state.features()
     agent_tools = features.tools & {"codex", "claude", "opencode"}
     snapshot = state.git_settings.snapshot()
@@ -130,7 +135,7 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
     host = escape(state.manifest["host"])
     status = ""
     if error:
-        status = f'<aside class="status failed" role="alert"><strong>{escape(error_heading)}</strong><p>{escape(error)}</p></aside>'
+        status = f'<aside class="status failed" role="alert" tabindex="-1" autofocus><strong>{escape(error_heading)}</strong><p>{escape(error)}</p></aside>'
     elif query.get("saved") in _MESSAGES:
         status = f'<aside class="status complete" role="status"><p>{_MESSAGES[query["saved"]]}</p></aside>'
     header = f'''<header><p class="eyebrow">Basaltwater web panel</p><h1>Git &amp; credentials</h1>
@@ -139,8 +144,13 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
     if not snapshot["available"]:
         content += '<p class="empty">Account editing requires a panel running as the non-root setup user with an owned home. Root-profile panels use a dedicated service account; configure Git and credentials through the controller for the intended user.</p>'
     else:
-        name = escape(_redact_log_message(str(snapshot["name"])), quote=True)
-        email = escape(_redact_log_message(str(snapshot["email"])), quote=True)
+        author, address = identity_draft or (str(snapshot["name"]), str(snapshot["email"]))
+        name = escape(_redact_log_message(author), quote=True)
+        email = escape(_redact_log_message(address), quote=True)
+        identity_error = ""
+        if identity_draft is not None:
+            identity_error = status
+            content = ""
         git_error = f'<p role="status">{escape(str(snapshot["git_error"]))}</p>' if snapshot["git_error"] else ""
         github_error = f'<p role="status">{escape(str(snapshot["github_error"]))}</p>' if snapshot["github_error"] else ""
         disabled = ' disabled aria-describedby="github-transport-help"' if not state.credential_transport_available() else ""
@@ -148,11 +158,11 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
             '<p id="github-transport-help">Token changes require this panel over HTTPS. Add <code>--ssl</code> through setup, or configure the account’s GitHub CLI over SSH.</p>'
             if disabled else '<p id="github-transport-help">Tokens are written privately on this VM and are never displayed after submission.</p>'
         )
-        identity_open = ' open' if "gh" not in features.tools or query.get("saved") == "identity" or error_heading == "Could not save commit identity" else ""
+        identity_open = ' open' if "gh" not in features.tools or query.get("saved") == "identity" or identity_draft is not None else ""
         identity = f'''
 <section class="account-section" id="git-identity">
 <details{identity_open}><summary>Git commit identity</summary>
-<p>Used when creating commits on this VM.</p>{git_error}
+<p>Used when creating commits on this VM.</p>{git_error}{identity_error}
 <form class="account-form" method="post" action="/actions/credentials/identity">{csrf}
 <label>Author name<input name="name" value="{name}" maxlength="256" autocomplete="name" required></label>
 <label>Author email<input name="email" type="email" value="{email}" maxlength="320" autocomplete="email" required></label>
@@ -162,7 +172,7 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
 <pre><code>basaltw patch HOST USER --git-name 'Author Name' --git-email author@example.net</code></pre>
 <p>Explicit controller overrides are saved per VM and reapplied on setup reruns. Update an explicit controller override to retain a panel edit.</p></details></details></section>'''
         if "gh" in features.tools:
-            readiness = '<a href="/agents">Agent readiness</a> provides additional diagnostics.' if features.agents else ""
+            readiness = '<a href="/agents?view=diagnostics">Agent readiness</a> provides additional diagnostics.' if features.agents else ""
             login_controls = '<p>Open this panel over authenticated HTTPS to sign in from your browser.</p>'
             if github_sign_in:
                 login_controls = (f'<div data-github-login="{GITHUB_LOGIN_STATUS}">{render_github_login(state, snapshot)}'
@@ -172,13 +182,13 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
 {render_heading("GitHub access", "access", heading_id="github-token-heading")}
 <p>Connect this VM to browse your GitHub repositories and prepare private releases.</p>{github_error}
 {login_controls}
-<details><summary>Advanced GitHub credential settings</summary>
+<details{" open" if failed_token_action else ""}><summary>Advanced GitHub credential settings</summary>
 <p>Use a fine-grained token limited to the repositories this VM needs. Contents read permits cloning; Contents write permits pushing. Other GitHub operations may need more permissions.</p>
 <form class="account-form" method="post" action="/actions/credentials/github" autocomplete="off">{csrf}
 <label class="account-wide">New GitHub access token<input name="token" type="password" maxlength="8192" autocomplete="new-password" spellcheck="false" required{disabled}></label>
 <div class="account-wide account-actions"><button type="submit"{disabled}>Save or replace token</button><p>Replaces the stored github.com entry for this account and configures Git to use GitHub CLI. Other hosts are retained.</p></div></form>
 {transport_help}
-<details><summary>Remove stored GitHub access</summary><p>This removes the github.com entry from this VM's credential file. Credentials in a keyring or environment remain separate. It does not revoke the token at GitHub.</p>
+<details{" open" if failed_token_action == "github-remove" else ""}><summary>Remove stored GitHub access</summary><p>This removes the github.com entry from this VM's credential file. Credentials in a keyring or environment remain separate. It does not revoke the token at GitHub.</p>
 <form method="post" action="/actions/credentials/github-remove">{csrf}
 <label><input name="confirmation" type="checkbox" value="remove" required> Remove the stored github.com entry</label>
 <div class="account-actions"><button class="account-secondary" type="submit"{disabled}>Remove stored entry</button></div></form></details>
@@ -191,7 +201,7 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
         content += f'''<section class="account-section" id="provider-sign-in" aria-labelledby="provider-sign-in-heading">
 {render_heading("Agent sign-in", "agent-tools", heading_id="provider-sign-in-heading")}
 {codex_login}{other_login}
-<a class="refresh-link" href="/agents">View tool credentials and readiness</a></section>'''
+<a class="refresh-link" href="/agents?view=diagnostics">View tool credentials and readiness</a></section>'''
     footer = '<footer><a href="/">Back to dashboard</a><span>Settings apply to this VM account</span></footer>'
     return render_document(title="Git & credentials", style=page_style + _STYLE, header=header, content=content,
                            navigation=state.navigation("credentials"), footer=footer)

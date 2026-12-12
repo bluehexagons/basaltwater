@@ -215,6 +215,20 @@ test('panel navigation, keyboard focus, layout, theme and disclosures', async ({
     }
   }
   expect(backgrounds[0]).not.toEqual(backgrounds[1]);
+  const sections = page.getByRole('navigation', { name: 'Dashboard sections' });
+  const jump = sections.getByRole('button', { name: 'On this page' });
+  await jump.focus();
+  await page.keyboard.press('Enter');
+  await expect(sections.getByRole('link', { name: 'System overview' })).toBeVisible();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Escape');
+  await expect(jump).toBeFocused();
+  await expect(jump).toHaveAttribute('aria-expanded', 'false');
+  await jump.click();
+  await sections.getByRole('link', { name: 'Security activity' }).click();
+  await expect(page.locator('#audit-heading')).toBeInViewport();
+  await page.getByRole('link', { name: 'Back to sections' }).click();
+  await expect(sections).toBeFocused();
   await page.locator('.nav-mobile > summary').focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('.nav-mobile')).toHaveAttribute('open', '');
@@ -405,7 +419,7 @@ test('Guacamole embed/session boundary with disposable protocol service', async 
   expect(rejected).toBe(403);
 });
 
-test('panel development forms, scenarios, reload, reset and cleanup', async ({ page }) => {
+test('panel development forms, scenarios, reload, reset and cleanup', async ({ page, diagnostics }) => {
   test.setTimeout(90000);
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'basaltwater-panel-watch-'));
   const watched = path.join(temporary, 'extra.css');
@@ -480,8 +494,16 @@ test('panel development forms, scenarios, reload, reset and cleanup', async ({ p
     await page.setViewportSize({ width: 1440, height: 900 });
     const identity = page.getByText('Git commit identity', { exact: true });
     if (await page.getByLabel('Author name', { exact: true }).isHidden()) await identity.click();
-    await page.getByLabel('Author name', { exact: true }).fill('Browser Developer');
+    diagnostics.allowed.add(settings.url + '/actions/credentials/identity');
+    await page.getByLabel('Author name', { exact: true }).fill('Browser <Developer>');
     await page.getByLabel('Author email', { exact: true }).fill('browser@example.test');
+    await page.getByRole('button', { name: 'Save commit identity' }).click();
+    await expect(page.getByRole('alert')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByLabel('Author name')).toBeFocused();
+    await expect(page.getByLabel('Author name')).toHaveValue('Browser <Developer>');
+    await expect(page.getByLabel('Author email')).toHaveValue('browser@example.test');
+    await page.getByLabel('Author name').fill('Browser Developer');
     await page.getByRole('button', { name: 'Save commit identity' }).click();
     await expect(page.getByLabel('Author name', { exact: true })).toHaveValue('Browser Developer');
     let previous = await generation();

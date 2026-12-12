@@ -902,30 +902,35 @@ body {
 main { max-width: 1560px; margin: 0 auto 0 248px; padding: 24px 28px 48px; }
 body { overflow-wrap: anywhere; }
 .sidebar {
-  position: fixed; inset: 0 auto 0 0; width: 248px; padding: 28px 16px;
-  background: var(--panel); border-right: 1px solid var(--accent-soft); overflow-y: auto;
+  position: fixed; inset: 0 auto 0 0; width: 248px; padding: 20px 14px;
+  background: var(--panel); border-right: 1px solid var(--divider); overflow-y: auto;
 }
 .sidebar a { display: flex; align-items: center; gap: 11px; min-height: 44px; padding: 10px 12px;
-  margin: 3px 0; color: var(--muted); text-decoration: none; border-radius: 8px; font-size: .83rem; }
+  margin: 1px 0; color: var(--muted); text-decoration: none; border-radius: 8px; font-size: .86rem; }
 .sidebar a svg { flex: none; }
-.nav-group { margin: 24px 12px 8px; color: var(--muted); font-size: .66rem; font-weight: 750;
+.nav-group { margin: 16px 12px 6px; color: var(--muted); font-size: .69rem; font-weight: 750;
   letter-spacing: .12em; text-transform: uppercase; }
+.nav-group:not(:first-child) { padding-top: 16px; border-top: 1px solid var(--divider); }
 .sidebar a:hover { background: var(--accent-soft); color: var(--accent); }
+a { color: var(--accent); text-underline-offset: .2em; }
+a:hover { text-decoration-thickness: 2px; }
 a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .skip-link { position: fixed; top: -100px; left: 16px; padding: 12px; background: var(--panel); z-index: 3; }
 .skip-link:focus { top: 12px; }
-h2, #trust { scroll-margin-top: 24px; }
+h2, h3, #trust, #dashboard-sections { scroll-margin-top: 18px; }
+h2:target, h3:target, #trust:target h2 { color: var(--section-ink); }
 .refresh-link { color: var(--accent); display: inline-block; padding: 10px 0; text-underline-offset: 4px; }
-header .refresh-link { padding: 9px 14px; margin-top: 18px; min-height: 44px; border: 1px solid var(--accent);
-  border-radius: 8px; text-decoration: none; font-size: .8rem; font-weight: 650; }
-header .refresh-link:hover { background: var(--accent-soft); }
+header .refresh-link { padding: 10px 14px; margin-top: 18px; min-height: 44px; border: 1px solid var(--accent);
+  border-radius: 8px; text-decoration: none; font-size: .83rem; font-weight: 650; }
+header .refresh-link:not(.agent-primary) { background: var(--panel); }
+header .refresh-link:not(.agent-primary):hover { background: var(--accent-soft); }
 .metric-value.active { color: var(--ok); }
 .metric-value.failed, .metric-value.unavailable { color: var(--bad); }
 .history > summary { margin: 10px 0; }
 .diagnostic-filters {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: 14px; align-items: end; padding: 18px; margin-bottom: 18px;
-  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel); border: 1px solid var(--divider); border-radius: 12px;
 }
 .diagnostic-filters label { min-width: 0; font-weight: 650; }
 .diagnostic-filters > div { min-width: 0; }
@@ -940,16 +945,14 @@ select:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
 .job-facts dd { margin: 4px 0 0; }
 .job-load { margin-bottom: 14px; }
 .badge.success { color: var(--ok); }
-header { margin-bottom: 18px; padding: 16px 20px; border: 1px solid var(--accent-soft);
-  border-top: 3px solid var(--accent); border-radius: 12px;
-  background: radial-gradient(ellipse at top right, var(--accent-soft), transparent 65%), var(--panel); }
-.dashboard-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+header { margin-bottom: 18px; padding: 20px 22px; border: 1px solid var(--divider); border-radius: 12px; }
+.dashboard-header { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; }
 .dashboard-header > div { min-width: 0; }
-.dashboard-header h1 { font-size: clamp(1.6rem, 3vw, 2rem); }
 .dashboard-header .meta { margin-top: 12px; }
 .dashboard-header .meta div { padding: 0; border-radius: 0; background: none; }
 .dashboard-header .meta div + div { border-left: 1px solid var(--line); padding-left: 12px; }
-.dashboard-header .refresh-link { margin: 0; flex: none; }
+.dashboard-header .refresh-link { margin: 0; flex: none; max-width: 100%; }
+.dashboard-header .data-header-links { justify-content: end; gap: 8px; }
 .eyebrow {
   margin: 0 0 6px;
   color: var(--accent);
@@ -960,11 +963,11 @@ header { margin-bottom: 18px; padding: 16px 20px; border: 1px solid var(--accent
 }
 h1 {
   margin: 0;
-  font-size: clamp(2rem, 4vw, 2.75rem);
-  letter-spacing: -.045em;
-  line-height: 1.06;
+  font-size: clamp(1.55rem, 3vw, 2rem);
+  letter-spacing: -.035em;
+  line-height: 1.16;
 }
-.lede { max-width: 620px; margin: 12px 0 0; color: var(--muted); }
+.lede { max-width: 65ch; margin: 6px 0 0; color: var(--muted); font-size: .9rem; }
 .meta {
   display: flex;
   flex-wrap: wrap;
@@ -984,16 +987,31 @@ h1 {
 section { margin-top: 20px; }
 .section-heading {
   display: flex;
-  align-items: end;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 10px;
 }
 h2 { margin: 0; font-size: 1.2rem; letter-spacing: -.015em; }
-.count { color: var(--muted); font-size: .75rem; }
+.count { color: var(--muted); font-size: .8rem; }
 .catalog-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px;
   margin: 14px 0 0; color: var(--muted); font-size: .85rem; }
 .catalog-nav a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); text-underline-offset: 4px; }
+#dashboard-sections { margin: -6px 0 22px; border-bottom: 1px solid var(--divider); }
+#dashboard-sections > span { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+#dashboard-links { display: flex; flex-wrap: wrap; gap: 0 18px; }
+#dashboard-links a { text-decoration: none; font-weight: 600; font-size: .8rem; }
+#dashboard-links a:hover { text-decoration: underline; }
+#dashboard-sections button { display: none; }
+@media (max-width: 700px) {
+  #dashboard-sections:has(button[aria-expanded]) > span { display: none; }
+  #dashboard-sections button[aria-expanded] { display: flex; justify-content: space-between; gap: 8px;
+    width: 100%; background: transparent; color: var(--accent); padding: 10px 0; }
+  #dashboard-sections button[aria-expanded]::after { content: "+"; }
+  #dashboard-sections button[aria-expanded=true]::after { content: "−"; }
+  #dashboard-sections button[aria-expanded=false] + #dashboard-links { display: none; }
+  #dashboard-links { width: 100%; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,9rem),1fr)); }
+}
 .action-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line);
   border-radius: 10px; background: var(--panel); }
 .action-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto;
@@ -1037,7 +1055,7 @@ h2 { margin: 0; font-size: 1.2rem; letter-spacing: -.015em; }
   color: var(--text);
   text-decoration: none;
 }
-.card:hover { border-color: var(--accent); background: linear-gradient(var(--accent-soft), var(--panel)); }
+a.card:hover { border-color: var(--accent); background: linear-gradient(var(--accent-soft), var(--panel)); }
 .card strong { font-size: .9rem; letter-spacing: -.02em; }
 .card-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .service-title { display: flex; flex: 1; min-width: 0; flex-direction: column; }
@@ -1078,9 +1096,18 @@ h2 { margin: 0; font-size: 1.2rem; letter-spacing: -.015em; }
 }
 .metric dt { color: var(--muted); font-size: .82rem; }
 .metric dd { margin: 3px 0 0; }
-.metric-value { display: block; font-size: 1.15rem; font-weight: 750; letter-spacing: -.035em; }
-.metric-description { display: block; margin-top: 4px; color: var(--muted); font-size: .75rem; }
+.metric-value { display: block; font-size: 1.2rem; font-weight: 750; letter-spacing: -.025em; }
+.metric-description { display: block; margin-top: 4px; color: var(--muted); font-size: .8rem; }
 .host-overview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.host-overview, .agent-summary, section[aria-labelledby="agent-activity-heading"] .overview-grid {
+  gap: 1px; border: 1px solid var(--divider); border-radius: 12px; overflow: hidden;
+  background: var(--divider); box-shadow: var(--shadow);
+}
+.host-overview .metric, .agent-summary .metric, section[aria-labelledby="agent-activity-heading"] .metric {
+  border: 0; border-radius: 0; box-shadow: none; padding: 15px 18px; }
+.host-overview .metric-value { font-size: 1.4rem; line-height: 1.3; }
+.host-overview .metric-description { margin-top: 6px; }
+.host-overview dt { font-weight: 650; }
 meter { display: block; width: 100%; height: 6px; margin: 8px 0; border: 0; border-radius: 999px;
   background: var(--accent-soft); accent-color: var(--accent); }
 meter::-webkit-meter-bar { height: 6px; border: 0; border-radius: 999px; background: var(--accent-soft); }
@@ -1266,9 +1293,12 @@ button {
   font-weight: 750;
   padding: 10px 14px;
   cursor: pointer;
-  white-space: nowrap;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-button:disabled { opacity: .58; cursor: wait; }
+button:disabled { opacity: .65; cursor: not-allowed; }
 .status {
   margin: 0 0 30px;
   padding: 15px 17px;
@@ -1303,11 +1333,7 @@ footer {
 }
 @media (max-width: 900px) {
   main { margin: 0; padding: 24px 20px 48px; }
-  .sidebar { position: static; width: auto; padding: 12px 16px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .sidebar .nav-links { display: flex; overflow-x: auto; gap: 4px; padding-bottom: 6px;
-    scrollbar-width: thin; scrollbar-color: var(--line) var(--panel); }
-  .sidebar a { padding: 10px 12px; flex: none; white-space: nowrap; }
-  .nav-group { display: none; }
+  .sidebar { position: static; width: auto; padding: 8px 16px; border-right: 0; border-bottom: 1px solid var(--divider); }
 }
 @media (min-width: 901px) and (max-width: 1150px) {
   .host-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1319,14 +1345,15 @@ footer {
   .host-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
-  main { padding: 20px 16px 40px; }
+  main { padding: 14px 16px 40px; }
   header { padding: 16px; }
   .dashboard-header { align-items: start; flex-direction: column; gap: 12px; }
+  .dashboard-header .data-header-links { justify-content: start; }
   .dashboard-header .meta { gap: 4px 12px; }
   .dashboard-header .meta div + div { border: 0; padding: 0; }
   .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .metric { padding: 12px; }
-  .metric-value { font-size: 1.15rem; }
+  .metric, .host-overview .metric, section[aria-labelledby="agent-activity-heading"] .metric { padding: 12px; }
+  .metric-value, .host-overview .metric-value { font-size: 1.12rem; }
   .section-heading, .event-head { align-items: start; flex-direction: column; gap: 6px; }
   .meta div { flex-wrap: wrap; border-radius: 12px; }
   .access-list li { grid-template-columns: 1fr; }
@@ -1335,6 +1362,7 @@ footer {
   button { width: 100%; }
   footer { flex-direction: column; }
 }
+@media (max-width: 21rem) { .overview-grid { grid-template-columns: minmax(0,1fr); } }
 """.strip()
 
 _ROUTE_ACCESS_STYLE = """
@@ -1914,14 +1942,17 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     if trust_section:
         dashboard_sections.append(("trust", "Certificate trust"))
     dashboard_sections.append(("maintenance-heading", "Maintenance"))
-    section_nav = '<nav class="catalog-nav" aria-label="Dashboard sections"><span>On this page</span>' + "".join(
+    section_nav = ('<nav class="catalog-nav" id="dashboard-sections" aria-label="Dashboard sections" tabindex="-1">'
+                   '<span>On this page</span><button type="button" aria-controls="dashboard-links">On this page</button>'
+                   '<div id="dashboard-links">') + "".join(
         f'<a href="#{anchor}">{label}</a>' for anchor, label in dashboard_sections
-    ) + '</nav>'
-    services_section = f'''<section aria-labelledby="services-heading"><div class="section-heading"><div>
-{render_heading("Web services", "web-services", heading_id="services-heading")}</div>
-<span class="count" data-web-summary>{service_count}</span></div><div class="grid service-grid">{service_cards}</div></section>''' if services else ""
-    if services_section:
-        services_section = refresh_ui.region("web", "Web services", services_section, status_model.web_snapshot(web_reading))
+    ) + '</div></nav>'
+    services_section = ""
+    if services:
+        cards = f'<p class="count" data-web-summary>{service_count}</p><div class="grid service-grid">{service_cards}</div>'
+        services_section = f'''<section aria-labelledby="services-heading">
+{render_heading("Web services", "web-services", heading_id="services-heading")}
+{refresh_ui.region("web", "Web services", cards, status_model.web_snapshot(web_reading))}</section>'''
     access_section = f'''<section aria-labelledby="access-heading"><div class="section-heading"><div>
 {render_heading("Access", "access", heading_id="access-heading")}</div>
 <span class="count">{access_label}</span></div>{access_content}</section>''' if access_rows else ""
@@ -1930,12 +1961,12 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
 <span class="count">Host readings · cached up to 30 seconds</span></div>
 {refresh_ui.region("host", "System overview", '<dl class="overview-grid host-overview">' + overview_cards + '</dl>' + pressure_section, status_model.host_snapshot(overview_reading))}</section>
 {t3_section}{proxmox_section}{filesystem_section}
-{refresh_ui.state_region(state, "agents", "Agent activity", '<p class="panel-summary" data-panel-summary>Saved agent activity</p><span data-panel-elapsed hidden></span><p class="filesystem-note">Summary updates automatically. Activity cards and run links reflect the page-load snapshot. Open Agents to inspect changed runs and review decisions.</p>' + render_agent_activity(state)) if features.prompts else ""}
+{render_agent_activity(state, summary=refresh_ui.agent_summary(state)) if features.prompts else ""}
 {services_section}
 {audit_section}{notification_section}
 {access_section}{'<div id="trust">' + trust_section + '</div>' if trust_section else ""}{action}
 '''
-    footer = f'<footer><span>Managed by Basaltwater</span><span>Authenticated as {username}</span></footer>'
+    footer = f'<footer><a href="#dashboard-sections">↑ Back to sections</a><span>Authenticated as {username}</span></footer>'
     return render_document(
         title=f"Web panel · {title}",
         style=(_PAGE_STYLE + FILESYSTEM_STYLE + CA_STYLE + (PROXMOX_STYLE if proxmox_section else "")
@@ -2174,8 +2205,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             except ValueError:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid agent view\n", "text/plain")
                 return
-            body = render_agents(self.state, _PAGE_STYLE, query)
-            self._send(HTTPStatus.OK, refresh_ui.agent_document(self.state, body), "text/html")
+            body = render_agents(self.state, _PAGE_STYLE, query, summary=refresh_ui.agent_summary(self.state))
+            self._send(HTTPStatus.OK, body, "text/html")
             return
         if path == t3_panel.PAIRING_PAGE:
             if parsed.query:
@@ -3005,12 +3036,14 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
             # Submitted secrets and command output must never reach a response.
             errors = {
-                "identity": "Use a non-empty name without angle brackets and a valid email address. Check Git installation and account file permissions, then retry.",
+                "identity": "Check the name for angle brackets or extra spaces and enter a valid email address. If both look right, check Git and account file permissions, then retry.",
                 "github": "Use a non-empty single-line token. Check Git/GitHub CLI installation and account file permissions. Existing tokens are never shown; re-enter a token to retry.",
                 "github-remove": "Confirm removal and check credential file ownership, mode 0600, and symlinks, then retry.",
             }
             self._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_credentials(
                 self.state, _PAGE_STYLE, {}, error=errors[action], github_sign_in=self._https_operator(),
+                identity_draft=(values["name"][0], values["email"][0]) if action == "identity" else None,
+                failed_token_action=action if action != "identity" else "",
                 error_heading="Could not save commit identity" if action == "identity" else "Settings could not be saved"), "text/html")
             return
         self.send_response(HTTPStatus.SEE_OTHER)

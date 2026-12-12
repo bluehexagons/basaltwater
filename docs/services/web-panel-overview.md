@@ -39,7 +39,10 @@ the notification API contract.
 
 Every page uses the same grouped sidebar, containing only destinations with
 their own pages. The dashboard's **On this page** links navigate its visible
-sections. On smaller screens, **Panel menu** shows the current section and opens
+sections. On smaller screens with JavaScript, **On this page** expands the
+links and Escape returns focus to the button. Without JavaScript, the links
+stay visible. **Back to sections** returns to the list from the footer.
+On smaller screens, **Panel menu** shows the current section and opens
 the full grouped list. The menu works with touch and keyboard without JavaScript;
 destinations wrap to fit enlarged text.
 Light and dark themes follow
@@ -159,8 +162,11 @@ visible alongside any retained values.
 
 **Pause updates** applies to all eligible regions in the current tab and survives
 page navigation. **Resume updates** resumes them; other tabs keep their own
-preference. **Refresh status** reads one region immediately, including while
-paused. Hidden pages suspend polling and read again when visible. Requests have
+preference. In the update controls, **Refresh status** reads one region,
+**Refresh summary** checks only the summary above the saved details, and
+**Check progress** reads a storage operation's state. All three work while
+paused. The separate page refresh links reload the full view, including
+reports and forms. Hidden pages suspend polling and read again when visible. Requests have
 jitter, a 30-second timeout and bounded retry backoff; server retry hints also
 apply to manual requests. A delayed connection retains the last values and
 their increasing source age. Authorization errors stop automatic retries until

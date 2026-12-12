@@ -10,12 +10,9 @@ from common.service_tools.web_panel_templates import render_document
 
 STYLE = """
 .agent-header { padding:18px 22px; margin-bottom:0; }
-.agent-header h1 { font-size:1.65rem; margin:4px 0; }
-.agent-header .lede { margin:0; font-size:.9rem; }
-.agent-tabs { display:flex; flex-wrap:wrap; gap:2px 6px; margin:10px 0 18px; border-bottom:1px solid var(--line); }
-.agent-tabs a { display:inline-flex; align-items:center; min-height:44px; padding:8px 12px; color:var(--muted); text-decoration:none; border-bottom:3px solid transparent; }
-.agent-tabs a[aria-current=page] { border-color:var(--workspace); color:var(--workspace); font-weight:700; }
-.agent-tabs a:hover { background:var(--workspace-soft); color:var(--workspace); }
+.agent-header .agent-actions { display:flex; flex-wrap:wrap; gap:8px; justify-content:end; }
+.agent-tabs { display:flex; flex-wrap:wrap; }
+.agent-tabs a { display:inline-flex; align-items:center; min-height:44px; text-decoration:none; }
 .agent-tabs a:focus-visible { outline:3px solid var(--accent); outline-offset:-3px; }
 .agent-hub section { margin:18px 0; }
 .agent-hub h2 { font-size:1.05rem; margin:0 0 10px; }
@@ -52,7 +49,7 @@ STYLE = """
 .agent-inline-status { display:flex; flex-wrap:wrap; gap:6px 16px; color:var(--muted); font-size:.85rem; }
 @media(min-width:1100px) { .agent-hub .agent-fields { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:800px) { .agent-dashboard-grid { grid-template-columns:minmax(0,1fr); gap:0; } }
-@media(max-width:560px) { .agent-header { padding:14px; } .agent-tabs { gap:0; } .agent-tabs a { padding:7px 9px; font-size:.82rem; } }
+@media(max-width:560px) { .agent-header { padding:14px; } .agent-header .agent-actions { justify-content:start; } }
 """
 
 
@@ -77,6 +74,8 @@ def agent_tabs(state: Any, current: str) -> str:
 
 def agent_document(state: Any, style: str, *, title: str, current: str, content: str,
                    description: str, actions: str = "") -> str:
+    if actions:
+        actions = f'<div class="agent-actions">{actions}</div>'
     header = f'''<header class="dashboard-header agent-header"><div><p class="eyebrow">Agents · {escape(state.manifest.get('host', 'This host'))}</p>
 <h1>{escape(title)}</h1><p class="lede">{escape(description)}</p></div>{actions}</header>'''
     return render_document(title=title, style=style + STYLE, header=header,
