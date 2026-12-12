@@ -26,7 +26,8 @@ from common.service_tools.web_panel_publishing_navigation import SCREENS, TOOL_S
 from common.service_tools.web_panel_publishing_rollouts import _STYLE_ROLLOUTS, render_projects, rollout_href
 from common.service_tools.web_panel_publishing_writing import render_writing
 from common.service_tools.web_panel_templates import render_notice
-from lib.publishing_release_workflow import recent_workspaces
+from lib.publishing_dashboard import dashboard
+from common.service_tools.web_panel_publishing_dashboard import activity_list
 from lib.publishing_rollouts import destination_removable, project_organization, removal_review
 from lib.publishing_steam import api_key_saved
 
@@ -48,6 +49,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
     steam = "steamcmd" in features.tools
     steam_key = steam and secure and api_key_saved(state.publishing)
     form = _publishing_form(state, secure)
+    summaries = {}
     organization = ([], [], [], {})
     try:
         if view == "accounts" and not workflow_only:
@@ -59,8 +61,10 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
                                                all_destinations=not workflow_only and view in {
                                                    "projects", "project-settings", "track-settings", "destination", "destination-settings"})
         if not workflow_only and view in {"projects", "project", "project-settings", "track-settings",
-                                         "destination", "destination-settings", "history"}:
+                                         "destination", "destination-settings", "history", "activity"}:
             organization = project_organization(state.publishing)
+            if organization[0] and view in {"projects", "project", "activity"}:
+                summaries = dashboard(state.publishing, group_id)
     except (OSError, RuntimeError, ValueError):
         if workflow_only:
             raise
@@ -114,11 +118,10 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
                 schedules() + "".join(project_progress(activity).values()))
 
     if view in {"projects", "project", "project-settings", "track-settings", "new-project"}:
-        recent = recent_workspaces(state.publishing, group_id) if secure and group_id and view == "project" else []
         removal = removal_review(state.publishing, group_id) if secure and group_id and view == "project-settings" else None
         title, content = render_projects(organization, projects, project_progress(activity), form, features.tools,
                                          secure=secure, view=view, group_id=group_id, track_id=track_id, draft=settings_draft,
-                                         recent=recent, removal=removal)
+                                         summaries=summaries, removal=removal)
         return screen(title, intro + content)
     if view in {"destination", "destination-settings", "new-destination"}:
         title, content = render_destination(snapshot, projects, organization, project_progress(activity), form, features.tools,
@@ -127,6 +130,8 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
                                             removable=secure and view == "destination-settings" and destination_id in projects
                                             and destination_removable(state.publishing, destination_id))
         return screen(title, intro + content)
+    if view == "activity":
+        return screen("Publishing activity", intro + activity_list(organization[0], summaries, secure))
     if view == "builds":
         return screen("Review build" if artifact_id or preparation_id else "Prepared builds", intro + builds())
     if view == "history":

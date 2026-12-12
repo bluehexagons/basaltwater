@@ -9,7 +9,7 @@ from lib.publishing_store import identifier
 
 MAIN = "/publishing"
 SCREENS = {
-    "projects": "Projects", "builds": "Prepared builds", "history": "Publish history", "releases": "Steam releases",
+    "projects": "Projects", "activity": "Activity", "builds": "Prepared builds", "history": "Publish history", "releases": "Steam releases",
     "accounts": "Accounts", "tools": "Tools", "new-project": "Create project", "git-import": "Import from Git", "project": "Project",
     "project-settings": "Project settings", "track-settings": "Track settings", "destination": "Destination",
     "destination-settings": "Destination settings", "new-destination": "Add a destination", "build-jobs": "Build jobs",

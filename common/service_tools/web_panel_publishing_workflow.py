@@ -10,6 +10,8 @@ from common.service_tools.web_panel_publishing_components import (
 )
 from common.service_tools.web_panel_publishing_layout import STYLE as FLOW_STYLE, destination_row, render_screen, rows
 from common.service_tools.web_panel_publishing_rollouts import itch_first_upload_guidance, rollout_href, testing_setup
+from common.service_tools.web_panel_publishing_dashboard import comparison
+from lib.publishing_dashboard import dashboard
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
 from lib.publishing_release_workflow import (
@@ -359,12 +361,21 @@ def render_status(state, view: dict) -> str:
         links = '<a href="' + _escape(rollout_href(rollout["id"])) + '">Build and upload history</a>'
         steam = next((item for item in details["members"] if item["member"]["project"] == track["steam"]), None)
         if details["release"] and steam:
-            links += (f' · <a href="steam://run/{_escape(steam["project"]["target"])}">Open in Steam</a>')
+            links += (f'<a href="steam://run/{_escape(steam["project"]["target"])}">Open in Steam</a>')
+        if details["release"] and steam and stage == "testing":
+            content += '<p>Select <strong>' + _escape(track["branch"]) + '</strong> under Properties → Betas in Steam before launching.</p>'
         content += '<div class="publishing-flow-actions">' + links + '</div></section>'
     selection = '<p class="release-confirm"><strong>' + _escape(release["tag"]) + '</strong> · ' + _escape(release["label"]) + '</p>'
+    changes = ""
+    if (stage == "testing" and view["complete"] or stage == "live" and view["review"]) and release["plan"]["live"]:
+        info = dashboard(state.publishing, group_id).get(group_id, {})
+        with state.publishing.store.transaction() as db:
+            tracks = {t["id"]: t for t in state.publishing.store.records(db, "publishing_tracks") if t["group"] == group_id}
+            projects = {k: state.publishing.store.get(db, "projects", k) for t in tracks.values() for k in t["destinations"]}
+        changes = comparison(release, info, tracks, projects)
     if view["complete"] and stage == "testing" and release["plan"]["live"]:
-        content += '<section class="publishing-approval"><h2>Ready for playtesting</h2>'
-        content += selection + '<p>Try the build on Testing. When it passes, prepare the same build for Default. You’ll approve uploads separately.</p>'
+        content += '<section id="promote" class="publishing-approval"><h2>Ready for playtesting</h2>'
+        content += selection + changes + '<p>Try the build on Testing. When it passes, prepare the same build for Default. You’ll approve uploads separately.</p>'
         content += _form(state, group_id, "promote", fields + _checkbox("confirmation", "I tested these builds and want to use them for Default", required=True),
                          "Prepare for Default", primary=True) + "</section>"
     elif view["review"]:
@@ -372,7 +383,7 @@ def render_status(state, view: dict) -> str:
         label = ("Approve remaining uploads" if retry else "Send to testing" if stage == "testing" else
                  "Publish to Default")
         content += '<section class="publishing-approval"><h2>' + ("Approve testing uploads" if stage == "testing" else "Approve Default uploads") + "</h2>"
-        content += selection
+        content += selection + changes
         content += _form(state, group_id, "approve", fields + _hidden("revision", view["review"]) +
                          _checkbox("confirmation", "I reviewed these files and storefronts", required=True), label, primary=True) + '</section>'
     if release.get("tested_by"):

@@ -172,7 +172,7 @@ with TemporaryDirectory() as directory:
                 print(render_publishing(state, _PAGE_STYLE, **publishing_save_feedback("project", fields, exc)))
             else:
                 print(render_publishing(state, _PAGE_STYLE, view="destination", destination_id=fields["id"]))
-        elif mode == "steam-switches":
+        elif mode in {"steam-switches", "release-project", "release-promote", "release-activity"}:
             from common.service_tools import web_panel_publishing_workflow as workflow
             from tests.test_publishing_release_workflow import ReleaseWorkflowTests
             fixture = ReleaseWorkflowTests()
@@ -188,7 +188,13 @@ with TemporaryDirectory() as directory:
                         fixture.manager.store.put(db, "runs", {**run, "state": "uploaded", "receipt": str(index),
                                                                "itch_observation": {"result": "current"}})
                 with patch.object(workflow, "api_key_saved", return_value=True):
-                    print(workflow.render_workspace(state, _PAGE_STYLE, fixture.group["id"], workspace["id"]))
+                    if mode != "steam-switches":
+                        fixture.finish(workspace)
+                    if mode in {"release-project", "release-activity"}:
+                        print(render_publishing(state, _PAGE_STYLE, group_id=fixture.group["id"],
+                                                view="project" if mode == "release-project" else "activity"))
+                    else:
+                        print(workflow.render_workspace(state, _PAGE_STYLE, fixture.group["id"], workspace["id"]))
             finally:
                 fixture.doCleanups()
         elif mode.startswith("combined-"):
@@ -1247,6 +1253,27 @@ test('GitHub quick setup keeps archive and storefront choices through review and
   await page.getByRole('button', {name: 'Edit selections'}).click();
   await expect(page.getByLabel('Restricted testing project')).toHaveValue('studio/game-test');
   await expect(page.locator('[name=role_windows]')).toHaveValue('game-windows.zip');
+});
+
+test('publishing project shows storefront observations and a direct promotion review', async ({page}, info) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  await page.route(origin + '/publishing/release?**', route =>
+    route.fulfill({headers, body: publishingFragment('release-promote')}));
+  await page.route(origin + '/publishing?view=activity', route =>
+    route.fulfill({headers, body: publishingFragment('release-activity')}));
+  await page.route(origin + '/publishing', route =>
+    route.fulfill({headers, body: publishingFragment('release-project')}));
+  await page.goto(origin + '/publishing');
+  await expect(page.getByRole('heading', {name: 'Default', exact: true}).first()).toBeVisible();
+  await page.screenshot({path: info.outputPath('project-release.png'), fullPage: true});
+  await page.setViewportSize({width: 360, height: 800});
+  await page.getByRole('link', {name: 'Activity', exact: true}).click();
+  await page.getByRole('link', {name: 'Review promotion'}).click();
+  await expect(page.locator('#promote')).toBeInViewport();
+  await expect(page.locator('#promote')).toContainText('Changes on Default');
+  await expect(page.locator('#promote input[type=checkbox]')).not.toBeChecked();
+  await page.screenshot({path: info.outputPath('promote.png'), fullPage: true});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });
 
 test('Steam switch refresh keeps a manual BuildID on its own edition', async ({page}) => {

@@ -1,0 +1,95 @@
+"""Local release summaries. Only the release workflow decides whether an action is safe."""
+
+from __future__ import annotations
+
+from json import loads
+
+from lib.publishing_itch import rollout_channel_status
+from lib.publishing_release_workflow import _stage
+from lib.publishing_rollouts import ACTIVE, SUCCESS, _find
+from lib.publishing_store import digest
+
+
+def _observation(db, member, switch):
+    run = _find(db, "runs", member["run"]) if member.get("run") else None
+    if not run:
+        preparation = _find(db, "preparations", member["preparation"]) or {}
+        if preparation.get("state") in ACTIVE:
+            return "Preparing", 0
+        return ("Review files" if preparation.get("artifact") else "Needs attention"), 0
+    if run["state"] in ACTIVE:
+        return "Uploading", 0
+    if run["state"] not in SUCCESS:
+        return "Needs attention", 0
+    if member["provider"] == "steamcmd":
+        if not switch:
+            return "Switch Steam branch", 0
+        return ("Verified" if switch.get("verified_with") else "Recorded"), switch["confirmed_at"]
+    status = rollout_channel_status(run)
+    if status not in {"current", "unverified"}:
+        return ("Processing" if status in {"processing", "checking"} else "Needs attention"), 0
+    return ("Verified" if status == "current" else "Recorded"), run.get("finished") or run["created"]
+
+
+def _summary(db, rollout, tracks):
+    track = rollout["track"]
+    switch = _find(db, "releases", rollout["release"]) if rollout.get("release") else None
+    observations = []
+    for member in rollout["members"]:
+        status, when = _observation(db, member, switch)
+        observations.append(dict(target=member["target"], provider=member["provider"], status=status, when=when))
+    states = {item["status"] for item in observations}
+    status = next((key for key in ("Needs attention", "Preparing", "Uploading", "Processing", "Review files",
+                                   "Switch Steam branch", "Recorded", "Verified") if key in states), "Needs attention")
+    return dict(id=rollout["id"], track=track, stage=_stage(track), tag=rollout["version"], created=rollout["created"],
+                changed=tracks.get(track["id"]) != track, status=status, targets=observations,
+                complete=status in {"Recorded", "Verified"}, workspace=rollout.get("workspace"))
+
+
+def dashboard(manager, group_id: str = "") -> dict:
+    """Keep unfinished reviews separate from the last recorded switch or channel upload."""
+    with manager.store.transaction() as db:
+        tracks = {track["id"]: track for track in manager.store.records(db, "publishing_tracks")}
+        results = {}
+        summaries = {}
+
+        def summarize(key, record=None):
+            if key not in summaries:
+                summaries[key] = _summary(db, record or manager.store.get(db, "rollouts", key), tracks)
+            return summaries[key]
+
+        query = "SELECT document FROM records WHERE kind='rollouts'"
+        if group_id:
+            query += " AND json_extract(document, '$.track.group')=?"
+        for row in db.execute(query + " ORDER BY rowid DESC", (group_id,) if group_id else ()):
+            rollout = loads(row[0])
+            key = rollout["track"]["group"]
+            project = results.setdefault(key, {"history": [], "recorded": {}})
+            item = summarize(rollout["id"], rollout)
+            if not item["changed"]:
+                for target in item["targets"]:
+                    if target["when"]:
+                        slot = item["track"]["id"], target["target"], target["provider"]
+                        if target["when"] > project["recorded"].get(slot, {}).get("when", 0):
+                            project["recorded"][slot] = {**target, "tag": item["tag"]}
+            if not item["workspace"]:
+                project["history"].append(dict(item, label=item["track"]["name"], tracks=[item], promote=False))
+                continue
+            if item["workspace"] in project.setdefault("reviews", {}):
+                continue
+            workspace = _find(db, "publishing_workspaces", item["workspace"])
+            if not workspace:
+                continue
+            stage = "live" if workspace["rollouts"].get("live") else "testing"
+            current = [summarize(rid) for rid in workspace["rollouts"][stage]]
+            complete = all(entry["complete"] for entry in current)
+            changed = any(digest(tracks.get(entry["track"])) != entry["revision"]
+                          for entries in workspace["plan"].values() for entry in entries)
+            promote = complete and not changed and stage == "testing" and bool(workspace["plan"]["live"])
+            review = dict(workspace, workspace=workspace["id"], stage=stage, tracks=current,
+                          promote=promote, changed=changed, complete=complete,
+                          status="Ready to playtest" if promote else "Complete" if complete else
+                          next(entry["status"] for entry in current if not entry["complete"]))
+            project["reviews"][workspace["id"]] = review
+            project["history"].append(review)
+        return results

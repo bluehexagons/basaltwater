@@ -1,0 +1,136 @@
+"""Project versions, next steps and release history."""
+
+from __future__ import annotations
+
+from common.service_tools.web_panel_publishing_components import _disclose, _escape, _link, _panel, _status, _time
+from lib.publishing_release_workflow import STAGES, _stage
+from lib.publishing_rollouts import EDITIONS
+
+
+def _action(group, item, primary=False):
+    from common.service_tools.web_panel_publishing_rollouts import rollout_href
+    from common.service_tools.web_panel_publishing_workflow import href
+
+    url = href(group, item["workspace"]) if item["workspace"] else rollout_href(item["id"])
+    label = "Open review" if item["complete"] or item["changed"] else "Resume release"
+    if item["promote"] and primary:
+        label = "Review promotion"
+        url += "#promote"
+    style = "primary" if primary else "secondary"
+    return f'<a class="publishing-button {style}" href="{_escape(url)}">{label}</a>'
+
+
+def next_action(info):
+    history = info.get("history", [])
+    if history and not history[0]["changed"] and (history[0]["promote"] or not history[0]["complete"]):
+        return history[0]
+    return None
+
+
+def _versions(info, tracks):
+    versions = dict.fromkeys(target["tag"] for (key, _, _), target in info.get("recorded", {}).items() if key in tracks)
+    return ", ".join(versions) or "No release recorded"
+
+
+def summary(group, tracks, info, secure):
+    if not info:
+        return "", ""
+    statuses = []
+    for stage, label in STAGES.items():
+        ids = {track["id"] for track in tracks if _stage(track) == stage}
+        if ids:
+            statuses.append(_status(label + " · " + _versions(info, ids)))
+    action = ""
+    if pending := next_action(info):
+        statuses.append(_status(pending["tag"] + " · " + pending["status"], "active"))
+        if secure:
+            action = _action(group, pending, True)
+    return '<div class="publishing-links">' + "".join(statuses) + '</div>', action
+
+
+def _storefront(provider, target, branch):
+    if provider == "steamcmd":
+        return (f'<a href="https://partner.steamgames.com/apps/builds/{_escape(target)}">Steam · App {_escape(target)}</a>'
+                f' · {_escape(branch)}')
+    game, _, channel = target.partition(":")
+    owner, _, slug = game.partition("/")
+    return f'<a href="https://{_escape(owner)}.itch.io/{_escape(slug)}">itch.io · {_escape(game)}:{_escape(channel)}</a>'
+
+
+def stage_cards(tracks, projects, info):
+    cards = ""
+    for stage, label in STAGES.items():
+        body = ""
+        for track in tracks:
+            if _stage(track) != stage:
+                continue
+            for key in track["destinations"]:
+                project = projects.get(key)
+                if not project:
+                    continue
+                provider, target = project["provider"], project["target"]
+                link = _storefront(provider, target, track["branch"])
+                record = info.get("recorded", {}).get((track["id"], target, provider))
+                status = "No release recorded"
+                if record:
+                    status = ('<strong>' + _escape(record["tag"]) + '</strong> · ' + record["status"] + ' · ' + _time(record["when"]))
+                body += ('<li>' + EDITIONS[track.get("edition", "full")] + " · " + link +
+                         '<div class="publishing-muted">' + status + '</div></li>')
+        if body:
+            cards += _panel(label, '<ul class="publishing-versions">' + body + '</ul>')
+    if not cards:
+        return ""
+    return ('<div class="publishing-track-grid">' + cards + '</div>'
+            '<p class="publishing-muted">Recorded means an upload or branch switch was logged. Verified means the storefront confirmed it at the last check.</p>')
+
+
+def history_row(group, item, *, title="", secure=True):
+    from common.service_tools.web_panel_publishing_workflow import href
+
+    name = _link(title, "project", group=group) + " · " if title else ""
+    stage = STAGES.get(item["stage"], "Track")
+    actions = _action(group, item, primary=bool(title and item["promote"])) if secure or not item["workspace"] else ""
+    if secure and item["workspace"] and item["complete"] and not title:
+        url = href(group, tag=item["tag"], scope=item["scope"])
+        actions += '<a href="' + _escape(url) + '">Review this version</a>'
+    return ('<article class="publishing-list-row"><div><h3>' + name + _escape(item["tag"]) + '</h3><p>' +
+            _escape(item["label"]) + ' · ' + stage + ' · ' + _time(item["created"]) + '</p>' +
+            _status("Settings changed" if item["changed"] else item["status"], "success" if item["complete"] else "neutral") +
+            '</div><div class="publishing-links">' + actions + '</div></article>')
+
+
+def project_history(group, info):
+    versions = {}
+    for item in info.get("history", []):
+        versions.setdefault(item["tag"], []).append(history_row(group, item))
+    if not versions:
+        return ""
+    items = [rows[0] if len(rows) == 1 else _disclose(tag + f" · {len(rows)} reviews", "".join(rows))
+             for tag, rows in versions.items()]
+    older = _disclose("Earlier versions", "".join(items[4:])) if len(items) > 4 else ""
+    return _panel("Release history", "".join(items[:4]) + older)
+
+
+def activity_list(groups, summaries, secure):
+    entries = [(item, group) for group in groups for item in summaries.get(group["id"], {}).get("history", [])]
+    entries.sort(key=lambda pair: pair[0]["created"], reverse=True)
+    return "".join(history_row(group["id"], item, title=group["title"], secure=secure) for item, group in entries[:50]) or (
+        '<p class="empty">No project releases yet. Open Prepared builds or Publish history for individual destinations.</p>')
+
+
+def comparison(release, info, tracks, projects):
+    lines = ""
+    for entry in release["plan"]["live"]:
+        key = entry["track"]
+        track = tracks.get(key)
+        if not track:
+            continue
+        for destination in track["destinations"]:
+            project = projects.get(destination)
+            if project:
+                target = project["target"]
+                provider = project["provider"]
+                before = info.get("recorded", {}).get((key, target, provider), {}).get("tag", "No release recorded")
+                lines += ('<li>' + EDITIONS[entry["edition"]] + ' · ' + _storefront(provider, target, track["branch"]) +
+                          '<div>' + _escape(before) + ' → <strong>' + _escape(release["tag"]) + '</strong></div></li>')
+    return '<h3>Changes on Default</h3><ul class="publishing-versions">' + lines + '</ul>' if lines else ""

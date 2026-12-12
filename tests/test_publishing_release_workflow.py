@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from lib.publishing import Publishing
+from lib.publishing_dashboard import dashboard
 from lib.publishing_plan import parse_plan, review_plan
 from lib.publishing_release_workflow import approve_stage, prepare_live, release_preview, start_release, workspace_details
 from lib.publishing_rollouts import RolloutError, approve_rollout, confirm_steam, import_github_group, review_token
@@ -62,7 +63,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                     source = request["source"]
                     key = self.manager.store.new_id()
                     filename = "index.html" if project["provider"] == "butler" and "web" in project["target"] and web else "game.bin"
-                    artifact = {"id": key, "project": project["id"], "build_id": self.release[0],
+                    artifact = {"id": key, "created": request["created"], "project": project["id"], "build_id": self.release[0],
                                 "project_revision": request["project_revision"], "entries": [{"path": filename}],
                                 "public_text": [], "digest": digest([source["asset"], filename]),
                                 "github_provenance": {"commit": "a" * 40}, "source": source}
@@ -108,6 +109,24 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.finish(workspace)
         self.assertEqual(self.read(workspace)["stage"], "live")
         self.assertTrue(self.read(workspace)["complete"])
+
+    def test_dashboard_keeps_recorded_versions_separate_from_the_latest_attempt(self):
+        preview = self.preview()
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        group = self.group["id"]
+        self.assertFalse(dashboard(self.manager)[group]["recorded"])
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.finish(workspace)
+        summary = dashboard(self.manager, group)[group]
+        self.assertTrue(summary["history"][0]["promote"])
+        self.assertEqual({r["status"] for r in summary["recorded"].values()}, {"Recorded", "Verified"})
+        newer = self.preview(release=release_fixture(tag="v2"))
+        start_release(self.manager, newer, newer["id"], self.tools)
+        summary = dashboard(self.manager)[group]
+        self.assertEqual([item["tag"] for item in summary["history"]], ["v2", "v1.2.3"])
+        self.assertEqual({r["tag"] for r in summary["recorded"].values()}, {"v1.2.3"})
+        self.assertFalse(summary["history"][0]["promote"])
 
     def test_changed_asset_requires_testing_again_and_missing_demo_can_be_excluded(self):
         tag, pre, assets = self.release

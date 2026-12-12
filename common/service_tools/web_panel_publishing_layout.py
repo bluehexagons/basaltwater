@@ -8,13 +8,19 @@ from common.service_tools.web_panel_templates import render_document
 
 
 def render_screen(state, page_style: str, title: str, view: str, content: str, *, steam: bool = False) -> str:
-    active = view if view in {"builds", "history", "accounts", "releases"} else "tools" if (
-        view in TOOL_SCREENS or view == "tools") else "projects"
-    tabs = ["projects", "builds", "history", *(["releases"] if steam else []), "accounts", "tools"]
+    activity = ["activity", "builds", "history", *(["releases"] if steam else []), "build-jobs", "release-overview"]
+    active = "activity" if view in activity else "tools" if view in TOOL_SCREENS or view == "tools" else (
+        "accounts" if view == "accounts" else "projects")
+    tabs = ["projects", "activity", "accounts", "tools"]
     navigation = '<nav class="publishing-nav" aria-label="Publishing screens">' + "".join(
         f'<a href="{_escape(href(tab))}"' + (' aria-current="page"' if tab == active else "") + f'>{SCREENS[tab]}</a>'
         for tab in tabs
     ) + '</nav>'
+    if active == "activity":
+        navigation += '<nav class="publishing-nav" aria-label="Activity filters">' + "".join(
+            f'<a href="{_escape(href(tab))}"' + (' aria-current="page"' if tab == view else "") +
+            ('Project releases' if tab == 'activity' else SCREENS[tab]) + '</a>' for tab in activity
+        ) + '</nav>'
     return render_document(client="live", title=title + " · Publishing", style=page_style + _PAGE_STYLE, navigation=state.navigation("publishing"),
                            header='<header class="dashboard-header"><div><p class="eyebrow">Publishing</p><h1>' + _escape(title) + '</h1></div></header>',
                            content='<div class="publishing publishing-screen" data-publishing-screen>' + navigation + content + '</div>',
@@ -92,6 +98,10 @@ _PAGE_STYLE = '''
 
 .publishing { --publishing-padding: clamp(12px, 2vw, 20px); }
 .publishing a { color: var(--accent); text-underline-offset: .18em; }
+.publishing-versions { margin:0; list-style:none; padding:0; }
+.publishing-versions li { border-top:1px solid var(--line); padding:10px 0; overflow-wrap:anywhere; }
+.publishing-versions li > div { margin-top:4px; }
+.publishing-versions li:last-child { padding-bottom:0; }
 .publishing-nav, .publishing-activity, .publishing-links, .publishing-actions {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
 }

@@ -9,6 +9,9 @@ from common.service_tools.web_panel_publishing_components import (
     _PROVIDERS, _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input, _journey, _link,
     _panel, _publishing_form, _screen_intro, _select, _source_fact, _status, _web_build_check,
 )
+from common.service_tools.web_panel_publishing_dashboard import (
+    _action, next_action, project_history, stage_cards, summary,
+)
 from common.service_tools.web_panel_publishing_layout import render_screen
 from common.service_tools.web_panel_publishing_navigation import record_href
 from common.service_tools.web_panel_publishing_releases import archive_size_label, github_release_error
@@ -369,16 +372,17 @@ def _track_order(track: dict) -> tuple[bool, bool, str]:
 
 def render_projects(organization: tuple[list, list, list, dict], projects: dict, progress: dict[str, str],
                     form, tools, *, secure: bool, view: str, group_id: str = "", track_id: str = "",
-                    draft: dict | None = None, recent: list[dict] | None = None,
+                    draft: dict | None = None, summaries: dict | None = None,
                     removal: dict | None = None) -> tuple[str, str]:
     from common.service_tools.web_panel_publishing_github import PATH as GITHUB_IMPORT, plan_href
     from common.service_tools.web_panel_publishing_workflow import href as release_href
 
+    summaries = summaries or {}
     groups, tracks, _, latest_by_track = organization
     draft = draft or {}
     owners = {key: track["group"] for track in tracks for key in track["destinations"]}
     if view == "projects":
-        return "Projects", _project_index(groups, tracks, projects, owners, tools, form, secure=secure)
+        return "Projects", _project_index(groups, tracks, projects, owners, tools, form, summaries, secure=secure)
     if view == "new-project":
         content = _link("Projects", "projects") + _panel(
             "Project details", form("group-save", _input("title", "Project name", draft.get("title", ""),
@@ -399,11 +403,13 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
     git = group.get("git_source", "")
     testing = testing_setup(group, own_tracks, projects, form, draft=draft) if secure and view != "track-settings" else ""
     if view == "project":
+        info = summaries.get(group_id, {})
+        pending = next_action(info) if secure else None
         actions = []
         primary = ""
         if secure:
             actions.append(_link("Project settings", "project-settings", group=group_id))
-            style = "secondary" if recent else "primary"
+            style = "secondary" if pending else "primary"
             if git and workspace_route_available(own_tracks):
                 primary = f'<a class="publishing-button {style}" href="{_escape(release_href(group_id))}">Choose completed build</a>'
             if repository:
@@ -419,13 +425,10 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
         )
         if archived:
             content += _panel("Archived project", "<p>Hidden from the active project list. Schedules and uploads continue.</p>" + restore)
-        if recent:
-            last = recent[0]
-            stage = "Default" if last["rollouts"].get("live") else "Testing"
-            content += _panel("Latest release", '<div class="publishing-links"><strong>' + _escape(last["tag"]) +
-                              '</strong> · ' + _escape(last["label"]) + ' · ' + stage +
-                              f'<a class="publishing-button primary" href="{_escape(release_href(group_id, last["id"]))}">'
-                              'Open release</a></div>')
+        if pending:
+            content += _panel(pending["tag"] + " · " + pending["status"],
+                              '<div class="publishing-links">' + _escape(pending["label"]) + ' · ' +
+                              _escape(pending["tracks"][0]["track"]["name"]) + _action(group_id, pending, True) + '</div>')
         if primary:
             help_text = ("Choose a tag and review the archives for each storefront before preparing a build." if own_tracks else
                          "Review the repository’s publishing plan or match GitHub archives to your storefronts. Setup does not upload builds.")
@@ -453,6 +456,9 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
         tracks_html = '<div class="publishing-track-grid">' + "".join(cards) + '</div>'
         if primary:
             tracks_html = _disclose("Manage release tracks and channels", tracks_html, opened=bool(selected_track))
+        content += stage_cards(own_tracks, projects, info)
+        if secure:
+            content += project_history(group_id, info)
         return title, content + tracks_html
 
     back = _screen_intro(_link(title, "project", group=group_id), "", [])
@@ -553,7 +559,7 @@ def _destination_row(item: dict, form, secure: bool) -> str:
             '<div class="publishing-links">' + actions + '</div></article>')
 
 
-def _project_index(groups: list, tracks: list, projects: dict, owners: dict, tools, form, *, secure: bool) -> str:
+def _project_index(groups: list, tracks: list, projects: dict, owners: dict, tools, form, summaries, *, secure: bool) -> str:
     from common.service_tools.web_panel_publishing_github import PATH as GITHUB_IMPORT
 
     standalone = sorted((item for key, item in projects.items() if key not in owners),
@@ -597,13 +603,14 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
                                  if any(projects[key]["provider"] == provider for key in destinations))
         names = ", ".join(track["name"] for track in sorted(group_tracks, key=_track_order))
         details = " · ".join(filter(None, (repository, storefronts, names))) or "No destinations connected"
+        versions, action = summary(group["id"], group_tracks, summaries.get(group["id"], {}), secure)
         setup = _status("Needs setup", "attention") if not group_tracks else ""
         content += (f'<article class="publishing-list-row" data-publishing-project="{_escape(search)}">'
                     '<div><h2>' + _link(group["title"], "project", group=group["id"]) + '</h2>'
-                    '<p>' + _escape(details) + '</p>' + setup + '</div>'
+                    '<p>' + _escape(details) + '</p>' + setup + versions + '</div>'
                     + '<div class="publishing-links">'
                     + (_link("Settings", "project-settings", group=group["id"]) if secure else "")
-                    + _link("Open project", "project", group=group["id"], style="secondary") + '</div></article>')
+                    + _link("Open project", "project", group=group["id"], style="secondary") + action + '</div></article>')
     if standalone:
         content += '<section class="publishing-section" data-publishing-standalone><h2>Standalone destinations</h2>'
         content += "".join(_destination_row(item, form, secure) for item in standalone) + '</section>'
