@@ -5,6 +5,7 @@ Supports webhook and email notifications for important events.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -250,11 +251,9 @@ class NotificationSender:
             try:
                 validate_notification_config(config)
                 if not _should_deliver(notification, config.level):
-                    # Error-only senders should not need bootstrap access for
-                    # the first time during an incident.
+                    # Check trust and reachability before the first alert.
                     if notification.job == "setup" and config.level != "off" and config.has_panel_pin:
-                        request_url, _, digest = _webhook_request_target(config.target)
-                        _panel_context_for_target(request_url, digest)
+                        _probe_pinned_webhook(config.target)
                     suppressed_levels.add(config.level)
                     continue
                 eligible_count += 1
@@ -364,7 +363,7 @@ class NotificationSender:
                     ) from exc
                 failure = f"HTTP {exc.code}"
                 delay = _webhook_retry_delay(exc, attempt)
-            except (urllib.error.URLError, TimeoutError) as exc:
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
                 reason = getattr(exc, "reason", exc)
                 if (
                     isinstance(reason, ssl.SSLError)
@@ -983,7 +982,7 @@ def notification_target_summary(notification_type: str, target: str) -> str:
 
 
 class _RejectWebhookRedirects(urllib.request.HTTPRedirectHandler):
-    """Prevent POST redirects from forwarding notification credentials."""
+    """Keep delivery and setup probes on the configured origin."""
 
     def redirect_request(
         self,
@@ -1014,6 +1013,23 @@ def _open_webhook_request(
         )
     opener = urllib.request.build_opener(*handlers)
     return opener.open(request, timeout=NETWORK_TIMEOUT_SECONDS)
+
+
+def _probe_pinned_webhook(target: str) -> None:
+    """Verify the pinned HTTPS origin without sending notification data."""
+    request_url, _, digest = _webhook_request_target(target)
+    context = _panel_context_for_target(request_url, digest)
+    parsed = urllib.parse.urlsplit(request_url)
+    origin = parsed._replace(path="/", query="").geturl()
+    request = urllib.request.Request(origin, method="HEAD")
+    try:
+        _open_webhook_request(request, panel_tls=context).close()
+    except urllib.error.HTTPError as exc:
+        # Any response from the verified listener confirms TLS. The panel
+        # may require authentication or redirect from its root page.
+        exc.close()
+    except (OSError, http.client.HTTPException) as exc:
+        raise RuntimeError("Could not verify the panel HTTPS listener") from exc
 
 
 def _webhook_ssl_context(strict_https: bool | None = None, ca_file: str | None = None) -> ssl.SSLContext:

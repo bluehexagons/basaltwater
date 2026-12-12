@@ -132,8 +132,11 @@ is disabled for other targets. Only the token goes into the bearer header.
 The entire fragment stays out of the request path.
 
 With a `warning` or `error` threshold, successful setup still checks and
-caches the CA. It sends no event and does not test the bearer token or the
-HTTPS listener until an event qualifies. Dry runs and `off` skip enrollment.
+caches the CA. Setup checks the HTTPS listener with a HEAD request to the
+origin root. The probe carries no event, bearer token, or webhook query.
+Any HTTP response confirms the verified HTTPS connection. Setup reports
+connection or certificate failures, and the first qualifying event tests
+the bearer token and ingest path. Dry runs and `off` skip the check.
 
 The sender saves only the public PEM in a hash-named JSON cache under
 `/var/cache` for root setup or `~/.cache/basaltwater` for user setup.

@@ -109,12 +109,12 @@ target count, timestamp, a digest of the target selection and policy, and fixed
 failure categories when delivery fails. It contains no endpoint URLs, tokens,
 or exception text. Run `basaltw local cachyos-doctor` to inspect it without contacting
 receivers. Delivered means every configured target accepted the setup event;
-failed can include partial delivery or failed CA enrollment. Successful
-setup at `warning` or `error` still enrolls a pinned CA without posting an
-event. The doctor defers records from different selections or older
-completed setups. Setups made before this record was introduced have no
-historical delivery evidence. The setup report marks its own notification
-pending because delivery happens after the report is saved.
+failed can include partial delivery, failed CA enrollment, or a failed HTTPS
+check. Successful setup at `warning` or `error` enrolls a pinned CA and checks
+the HTTPS listener without posting an event. The doctor defers records from
+different selections or older completed setups. Setups made before this
+record was introduced have no historical delivery evidence. The setup report
+marks its own notification pending because delivery happens after it is saved.
 
 For an HTTPS certificate verification failure, check the receiver hostname and
 certificate chain. For a private CA, obtain and verify the CA through a trusted

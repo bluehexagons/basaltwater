@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import json
 import logging
@@ -482,6 +483,23 @@ class TestNotificationSender(unittest.TestCase):
 
     @patch('lib.notifications.time.sleep')
     @patch('lib.notifications._open_webhook_request')
+    def test_webhook_retries_a_disconnect_before_the_response(self, mock_open, mock_sleep):
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.status = 202
+        mock_open.side_effect = [http.client.RemoteDisconnected("Response connection closed"), response]
+        sender = NotificationSender([NotificationConfig(type="webhook", target="https://hooks.example.com/hook")])
+        event = Notification("test", "sync", "warning", "retry me")
+
+        self.assertTrue(sender.send(event))
+
+        first, second = (call.args[0] for call in mock_open.call_args_list)
+        self.assertEqual(first.data, second.data)
+        self.assertEqual(first.get_header("X-basaltwater-event-id"), event.event_id)
+        self.assertEqual(second.get_header("X-basaltwater-event-id"), event.event_id)
+        mock_sleep.assert_called_once_with(1.0)
+
+    @patch('lib.notifications.time.sleep')
+    @patch('lib.notifications._open_webhook_request')
     def test_webhook_does_not_retry_permanent_http_failure(
         self, mock_open, mock_sleep
     ):
@@ -774,18 +792,57 @@ class TestPanelTrust(unittest.TestCase):
                 self.assertEqual(list(self.cache.iterdir()), [])
                 self.post.assert_not_called()
 
-    def test_quiet_setup_enrolls_without_posting_and_off_stays_offline(self):
+    def test_quiet_setup_enrolls_and_probes_without_credentials_and_off_stays_offline(self):
+        specs = [["webhook", self.target.replace("#", "?secret=example#")]]
         with patch.object(ssl.SSLContext, "load_verify_locations"):
             for level in ("off", "warning", "error"):
+                self.post.reset_mock()
                 self.assertTrue(send_setup_notification(
-                    self.specs, "server_lite", "vm.example", True, notification_level=level,
+                    specs, "server_lite", "vm.example", True, notification_level=level,
                 ))
                 if level == "off":
                     self.connection.assert_not_called()
+                    self.post.assert_not_called()
                 else:
                     self.connection.assert_called_once()
                     self.assertTrue((self.cache / "ca.json").is_file())
-        self.post.assert_not_called()
+                    self.post.assert_called_once()
+                    self.post.return_value.close.assert_called_once()
+                    request = self.post.call_args.args[0]
+                    self.assertEqual(request.full_url, "https://panel.example:8443/")
+                    self.assertEqual(request.get_method(), "HEAD")
+                    self.assertIsNone(request.data)
+                    self.assertEqual(request.header_items(), [])
+                    context = self.post.call_args.kwargs["panel_tls"]
+                    self.assertTrue(context.check_hostname)
+                    self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+
+    @patch.object(ssl.SSLContext, "load_verify_locations")
+    def test_quiet_setup_checks_tls_without_requiring_http_success(self, _load):
+        body = io.BytesIO()
+        self.post.side_effect = HTTPError(self.url, 401, "Unauthorized", Message(), body)
+        self.assertTrue(send_setup_notification(
+            self.specs, "server_lite", "vm.example", True, notification_level="warning",
+        ))
+        self.assertTrue(body.closed)
+
+    @patch.object(ssl.SSLContext, "load_verify_locations")
+    def test_quiet_setup_surfaces_listener_failures(self, _load):
+        for error, category in (
+            (ssl.SSLCertVerificationError("Wrong hostname"), WebhookFailure.CERTIFICATE),
+            (ConnectionRefusedError(), WebhookFailure.CONNECTION),
+        ):
+            with self.subTest(category=category):
+                self.post.reset_mock()
+                self.post.side_effect = URLError(error)
+                failures = set()
+                self.assertFalse(send_setup_notification(
+                    self.specs, "server_lite", "vm.example", True, notification_level="error",
+                    webhook_failures=failures,
+                ))
+                self.assertEqual(failures, {category})
+                self.post.assert_called_once()
+                self.assertEqual(self.post.call_args.args[0].get_method(), "HEAD")
 
     def test_invalid_or_insecure_pins_fail_validation_offline(self):
         for target in (self.target[:-1], self.target + "z", self.target.replace("https:", "http:"),
