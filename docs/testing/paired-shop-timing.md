@@ -178,3 +178,42 @@ median native resolver time fell from 225.4 to 100.6 ms. The 124.7 ms saving
 exceeded the 75 ms threshold and both ranges (under 8 ms). All six JSON
 replies matched byte for byte. These measurements exclude image presentation
 and use a separate comparison from the controller trials above.
+
+## Desktop parser cost
+
+**BW-QT-1212-PARSER** compared the managed launcher at `3ab6dea1` (K)
+with the code committed as `e65e1df7` (N). A native mapping process built
+108 subparsers at K and four at N. Direct screenshot, mapping and input
+calls now skip development, session and evidence parser setup. Saved
+preview resolution keeps the evidence commands. The helper, runner,
+controller, paired reply, monitor, crop and settle were unchanged.
+
+The controller compacted after the N1 move call. N2 through N3 used the
+recovered history. Each condition therefore has one long-history and two
+post-compaction samples. The order below is chronological. The last two
+columns use the host markers defined in the first comparison.
+
+| ID | Input tokens | D→F | F→A | A→R | R→M | M→N | F→N | Image→auth | Auth→call |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| K1 | 239321 | 830 | 251 | 13 | 3155 | 204 | 3623 | 151 | 2879 |
+| N1 | 239973 | 854 | 253 | 11 | 2528 | 163 | 2954 | 159 | 2252 |
+| N2 | 20597 | 839 | 247 | 11 | 2625 | 158 | 3040 | 164 | 2331 |
+| K2 | 21247 | 822 | 249 | 13 | 2543 | 202 | 3007 | 163 | 2253 |
+| K3 | 21777 | 762 | 249 | 13 | 2920 | 202 | 3384 | 156 | 2637 |
+| N3 | 22429 | 752 | 251 | 11 | 2713 | 156 | 3130 | 166 | 2421 |
+| K median | | 822 | 249 | 13 | 2920 | 202 | 3384 | 156 | 2637 |
+| N median | | 839 | 251 | 11 | 2625 | 158 | 3040 | 164 | 2331 |
+
+Median map-to-dispatch time fell 43.6 ms (22%), exceeding the preselected
+40 ms threshold and the 2.2 and 7.1 ms ranges. The purchase itself showed
+a similar drop from 202.3 to 156.8 ms for this stage. Median frame-to-dispatch
+time fell 344 ms, within K's 616 ms range and short of one second. Most time
+remains between the authentication marker and the next call. The data cannot
+separate provider processing from other work in this interval.
+
+All six pairs passed observation and hash checks. All 12 presented crops
+matched the saved preview pixels. Each profile recorded one press, release
+and purchase, exited cooperatively with code zero and verified three
+captures. Mapping a superseded receipt returned no effect. An alternating
+offline replay of the six purchase receipts reduced median native preview
+resolution from 105.1 to 86.7 ms with byte-identical JSON.
