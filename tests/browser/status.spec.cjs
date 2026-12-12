@@ -1480,6 +1480,9 @@ test('an itch.io track can ship a GitHub release without an archive pattern', as
   await expect(page.getByText('owner/snake:web-test', {exact: true})).toBeVisible();
   await expect(page.getByRole('combobox', {name: 'Archive for v1.2.3'})).toHaveValue(/snake-web-v1\.2\.3\.zip$/);
   await page.getByRole('button', {name: 'Prepare build for review'}).click();
+  // The fixture returns a document in place of the production redirect.
+  // Let its deferred script finish before opening the preparation URL.
+  await page.waitForURL(origin + '/actions/publishing/prepare', {waitUntil: 'load'});
   await page.goto(preparation);
   await expect(page.getByText('Review and approve the upload here when preparation finishes.')).toBeVisible();
   expect(uploads).toBe(0);
