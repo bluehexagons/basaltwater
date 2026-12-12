@@ -1721,6 +1721,25 @@ test.describe('status agent review', () => {
 
 test.describe('status Proxmox snapshot', () => {
   test.use({scenario: 'proxmox'});
+  test('Proxmox copies the chosen address and selects it when clipboard access fails', async ({page, development: dev}) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => {
+        if (window.copiedAddress) throw new Error('Clipboard unavailable');
+        window.copiedAddress = text;
+      }}});
+    });
+    await page.goto(dev.url + '/?pve_q=build');
+    const rows = page.locator('.pve-address');
+    await rows.first().getByRole('button', {name: 'Copy'}).click();
+    await expect(rows.first().getByRole('status')).toHaveText('Address copied.');
+    expect(await page.evaluate(() => window.copiedAddress)).toBe('192.0.2.100');
+    await rows.last().getByRole('button', {name: 'Copy'}).click();
+    await expect(rows.last().getByRole('status')).toContainText('Address selected');
+    const field = rows.last().getByRole('textbox');
+    await expect(field).toBeFocused();
+    expect(await field.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd))).toBe('2001:db8::100');
+  });
+
   test('status inventory summaries preserve filters and the detailed page-load snapshot', async ({page, development: dev}) => {
     await page.goto(dev.url + '/?pve_q=build');
     const resource = page.locator('[data-panel-resource="proxmox"]');
