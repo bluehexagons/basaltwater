@@ -1450,6 +1450,46 @@ class PublishingPanelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.publisher.export(en["id"])
 
+    def test_rejected_translation_keeps_text_and_links_for_correction_without_approval(self):
+        source = self.publisher.draft("game", "en", "Source", "Original")
+        body = "¡Hola! </textarea><script>alert(1)</script>\n" + "Texto " * 1200
+        fields = {"project": "game", "language": "es", "source": source["id"], "title": "Una <prueba>",
+                  "body": body, "late_minutes": "30", "csrf": self.state.csrf_token}
+        for stamp in ("2027-03-12T16:00:00", "0001-01-01T00:00:00+01:00"):
+            with self.subTest(stamp=stamp):
+                handler = self.handler("/actions/publishing/draft", {**fields, "publish_at": stamp})
+                handler.do_POST()
+                status, page = handler._send.call_args.args[:2]
+                self.assertEqual(status, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+                self.assertIn("Include a time zone", page)
+                self.assertIn("open><summary>Import a draft or translation", page)
+                self.assertIn(f'value="{source["id"]}" selected', page)
+                self.assertIn('value="Una &lt;prueba&gt;"', page)
+                self.assertIn('value="es"', page)
+                self.assertIn('value="30"', page)
+                self.assertIn(html.escape(body) + "</textarea>", page)
+                self.assertNotIn("<script>alert", page)
+                self.assertEqual(len(self.publisher.status()["drafts"]), 1)
+        handler = self.handler("/actions/publishing/draft", {**fields, "publish_at": "2027-03-12T16:00:00Z"})
+        handler.do_POST()
+        handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
+        saved = self.publisher.status()["drafts"][0]
+        self.assertEqual(saved["body"], body)
+        self.assertEqual(saved["state"], "needs-review")
+        self.assertIsNone(saved["review"])
+
+    def test_failed_writing_task_preserves_instructions_without_echoing_credentials(self):
+        fields = {"csrf": self.state.csrf_token, "project": "game", "language": "es",
+                  "instructions": "Translate this update. token=fixture-private-value"}
+        handler = self.handler("/actions/publishing/writing-task", fields)
+        handler.do_POST()
+        status, body = handler._send.call_args.args[:2]
+        self.assertEqual(status, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertIn("open><summary>Draft with an agent", body)
+        self.assertIn("Translate this update.", body)
+        self.assertIn("Possible credentials were redacted", body)
+        self.assertNotIn("fixture-private-value", body)
+
     def test_spanish_draft_within_text_limit_survives_form_encoding(self):
         source = self.publisher.draft("game", "en", "Source", "Translate this revision")
         body = "¡sí! " * 8000

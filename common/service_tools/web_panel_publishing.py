@@ -134,4 +134,4 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
     if view == "build-jobs":
         return screen("Build jobs", intro + render_build_job_section(state, snapshot["projects"]))
     return screen("Writing and translations", intro + render_writing(snapshot, projects, form, secure=secure,
-                                                                     prompts=features.prompts))
+                                                                     prompts=features.prompts, submitted=settings_draft))

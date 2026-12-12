@@ -162,7 +162,8 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
                 body = publishing_rollouts.render_rollout(handler.state, PAGE_STYLE, details, secure=True, error=message)
                 handler._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
                 return
-        if action in {"group-save", "track-save"} or (action == "project" and values.get("provider", [""])[0] in {"steamcmd", "butler"}):
+        if action in {"group-save", "track-save", "draft", "writing-task"} or (
+                action == "project" and values.get("provider", [""])[0] in {"steamcmd", "butler"}):
             fields = {key: entry[0] for key, entry in values.items() if key != "csrf"}
             feedback = publishing_save_feedback(action, fields, exc)
         elif action in _ACCOUNT_ERRORS:
@@ -187,9 +188,6 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
             else:
                 handler._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
                 return
-        elif action in {"draft", "writing-task"}:
-            feedback = {"error": "Could not save the draft. Check the project, language and revision links." if action == "draft"
-                        else "Could not prepare the writing task. Check the project, language and source revision.", "view": "writing"}
         elif action == "prepare":
             feedback = {"error": "Could not start preparation. Check the build source and wait for any active preparation to finish."}
         elif action in {"schedule", "job-edit"}:

@@ -384,6 +384,17 @@ with TemporaryDirectory() as directory:
                         "state": "in_progress" if mode == "build-jobs-running" else "success",
                         "url": "https://github.com/example/game/actions/runs/42"}]}}}
             print(render_publishing(state, _PAGE_STYLE, **selection) if mode == "build-jobs-start" else render_build_jobs(state))
+        elif mode == "writing":
+            publisher.save_project("demo", "", "butler", "example/demo:web", github_repository="example/demo")
+            fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
+            feedback = {}
+            if fields:
+                fields.pop("csrf")
+                try:
+                    publishing_action(state, "draft", fields)
+                except ValueError as exc:
+                    feedback = publishing_save_feedback("draft", fields, exc)
+            print(render_publishing(state, _PAGE_STYLE, **(feedback or {"view": "writing"})))
         elif mode.startswith("schedule-"):
             root = Path(directory) / "project"
             export = root / "export"
@@ -2229,4 +2240,39 @@ test.describe('status no JavaScript fallback', () => {
     await expect(page.getByText('Synthetic service', {exact: true})).toBeVisible();
     expect(requests).toBe(0);
   });
+});
+
+test('publishing writing keeps a draft editable after a time zone error and still requires review', async ({page}, info) => {
+  await page.setViewportSize({width: 390, height: 900});
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing?view=writing';
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('writing')}));
+  await page.route(origin + '/actions/publishing/draft', route => {
+    const posted = route.request().postData();
+    const stamp = new URLSearchParams(posted).get('publish_at');
+    return route.fulfill({headers, status: stamp ? 422 : 200, body: publishingFragment('writing', posted)});
+  });
+  await page.goto(url);
+  await page.getByText('Import a draft or translation', {exact: true}).click();
+  const body = page.locator('textarea[name="body"]');
+  const time = page.locator('[name="publish_at"]');
+  const save = page.getByRole('button', {name: 'Save draft for review'});
+  const text = '\nAn update <with markup> & a second line.\nMore changes.';
+  await page.getByLabel('Final title').fill('A new demo');
+  await body.fill(text);
+  await time.fill('2027-03-12T16:00');
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText('Include a time zone');
+  await expect(body).toHaveValue(text);
+  await expect(time).toHaveValue('2027-03-12T16:00');
+  await expect(page.getByRole('button', {name: 'Record human review'})).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await page.screenshot({path: info.outputPath('draft-retry.png'), fullPage: true});
+  await time.clear();
+  await save.click();
+  await page.getByText('A new demo', {exact: true}).click();
+  await expect(page.getByText('Needs review', {exact: true})).toBeVisible();
+  await expect(page.locator('pre')).toContainText('An update <with markup>');
+  await expect(page.getByLabel('Human review decision')).toHaveValue('');
+  await expect(page.getByRole('button', {name: 'Begin storefront editor handoff'})).toHaveCount(0);
 });

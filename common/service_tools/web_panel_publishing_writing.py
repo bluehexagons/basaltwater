@@ -14,7 +14,7 @@ _DRAFT_STATES = {"needs-review": "Needs review", "changes-requested": "Changes r
                  "superseded": "Replaced", "stale": "Re-review required", "window-expired": "Handoff window expired"}
 
 
-def render_writing(snapshot: dict, projects: dict, form, *, secure: bool, prompts: bool) -> str:
+def render_writing(snapshot: dict, projects: dict, form, *, secure: bool, prompts: bool, submitted: dict | None = None) -> str:
     drafts = {item["id"]: item for item in snapshot["drafts"]}
     project_options = [(item["id"], item.get("title", item["id"]) + " → " + item["target"]) for item in snapshot["projects"]]
     linked_reviews = {draft_id for artifact in snapshot["artifacts"] for draft_id in artifact.get("text_reviews", {}).values()}
@@ -23,22 +23,34 @@ def render_writing(snapshot: dict, projects: dict, form, *, secure: bool, prompt
     release_ids = {key for key, _ in release_options}
     content = '<section id="writing" class="publishing-section"><h2>Writing and translations</h2><p>Review the final text for each language and destination before opening the storefront editor.</p>'
     if secure and project_options:
+        entry = submitted if submitted and submitted["action"] == "draft" else {}
+        task = submitted if submitted and submitted["action"] == "writing-task" else {}
+        revision = _select("source", "Source revision (required for translations)", source_options,
+                           optional=True, selected=entry.get("source", ""))
+        revision += _select("replaces", "Replaces revision", draft_options(snapshot["drafts"]),
+                            optional=True, selected=entry.get("replaces", ""))
+        handoff = _select("release", "Wait for release", release_options, optional=True, selected=entry.get("release", ""))
+        handoff += _input("publish_at", "Scheduled handoff time", entry.get("publish_at", ""), required=False,
+                          hint="Use ISO 8601 with Z or an offset. Leave blank for a manual handoff.")
+        handoff += _input("late_minutes", "Allowed lateness (minutes)", entry.get("late_minutes", "60"),
+                          kind="number", hint="Enter 1 to 1,440 minutes.")
+        fields = _select("project", "Project", project_options, selected=entry.get("project", ""))
+        fields += _input("language", "Language", entry.get("language", "en"))
+        fields += _input("title", "Final title", entry.get("title", ""), hint="Up to 200 characters.")
+        fields += ('<label class="publishing-wide">Final body<small>Up to 64 KiB of UTF-8 text.</small>'
+                   '<textarea name="body" rows="10" required>\n' + _escape(entry.get("body", "")) + '</textarea></label>')
+        fields += _fieldset("Revision links", revision) + _fieldset("Handoff options", handoff)
         content += '<div class="publishing-card">'
-        content += _disclose("Import a draft or translation", form("draft", _select("project", "Project", project_options) +
-                             _input("language", "Language", "en") + _input("title", "Final title") +
-                             '<label class="publishing-wide">Final body<textarea name="body" rows="10" required></textarea></label>' +
-                             _fieldset("Revision links", _select("source", "Source revision (required for translations)", source_options, optional=True) +
-                                       _select("replaces", "Replaces revision", draft_options(snapshot["drafts"]), optional=True)) +
-                             _fieldset("Handoff options", _select("release", "Wait for release", release_options, optional=True) +
-                                       _input("publish_at", "Scheduled handoff time", required=False,
-                                              hint="Use ISO 8601 with Z or an offset. Leave blank for a manual handoff.") +
-                                       _input("late_minutes", "Allowed lateness (minutes)", "60", kind="number")),
-                             "Save draft for review", fragment="writing", style="primary"))
+        content += _disclose("Import a draft or translation", form("draft", fields, "Save draft for review", style="primary"),
+                             opened=bool(entry))
         if prompts:
-            content += _disclose("Draft with an agent", form("writing-task", _select("project", "Project", project_options) +
-                                 _input("language", "Draft or translation language", "es") +
-                                 _select("source", "Source revision for translation", source_options, optional=True) +
-                                 _input("instructions", "Writing instructions and facts to use"), "Prepare agent writing task"))
+            fields = _select("project", "Project", project_options, selected=task.get("project", ""))
+            fields += _input("language", "Draft or translation language", task.get("language", "es"))
+            fields += _select("source", "Source revision for translation", source_options, optional=True,
+                              selected=task.get("source", ""))
+            fields += _input("instructions", "Writing instructions and facts to use", task.get("instructions", ""))
+            content += _disclose("Draft with an agent", form("writing-task", fields, "Prepare agent writing task"),
+                                 opened=bool(task))
         content += '</div>'
     if not snapshot["drafts"]:
         content += '<p class="empty">No release drafts yet.</p>'

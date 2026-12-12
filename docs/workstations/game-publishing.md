@@ -739,9 +739,15 @@ See [schedule behavior, channel promotion, and recovery](game-publishing-operati
 
 ## Write, translate, review and publish posts
 
-Use **Writing & translations** to import drafts, review the final text for each
+Open **Tools → Writing and translations** to import drafts, review the final text for each
 language and destination, and open the provider's editor. The panel tracks the
-handoff and the published URL you record. See [release writing and bundled
+handoff and the published URL you record.
+
+For a scheduled handoff, include a time zone, for example `2027-03-12T16:00:00Z`.
+Leave the time blank for a manual handoff. If validation fails, correct the
+reopened form before leaving the page. Check for any redacted text. The
+panel only saves the draft after a successful submission, and it still
+requires human review. See [release writing and bundled
 notes](game-publishing-operations.md#write-translate-review-and-publish-posts).
 
 ## State, limits and recovery

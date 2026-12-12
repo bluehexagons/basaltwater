@@ -50,7 +50,10 @@ def utc_instant(value: str) -> float:
     instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if instant.tzinfo is None:
         raise ValueError("Publication time must include a UTC offset or Z")
-    return instant.astimezone(timezone.utc).timestamp()
+    try:
+        return instant.astimezone(timezone.utc).timestamp()
+    except OverflowError as exc:
+        raise ValueError("Publication time is out of range") from exc
 
 
 def _destination_error(values: dict[str, str], exc: Exception, validate_source: Callable[[dict[str, str]], None]) -> str:
@@ -83,10 +86,28 @@ def _destination_error(values: dict[str, str], exc: Exception, validate_source: 
     return "Could not save the destination. Check the build source, repository settings and storefront details, then retry."
 
 
+def _writing_feedback(action: str, values: dict[str, str]) -> dict:
+    """Keep editable writing in the response only, excluding credentials and review fields."""
+    draft = {key: redact_diagnostic_text(values[key]) for key in FIELDS[action].intersection(values)}
+    if action == "writing-task":
+        message = "Could not prepare the writing task. Check the local checkout, language and source revision."
+    else:
+        message = "Could not save the draft. Check the project language, source revision and handoff options."
+        try:
+            utc_instant(draft.get("publish_at", ""))
+        except ValueError:
+            message = "Enter a valid handoff time. Include a time zone, for example 2027-03-12T16:00:00Z, or leave the field blank."
+    if any(value != values[key] for key, value in draft.items()):
+        message += " Possible credentials were redacted. Check the text before submitting again."
+    return {"error": message, "view": "writing", "settings_draft": {"action": action, **draft}}
+
+
 def save_feedback(action: str, values: dict[str, str], exc: Exception, validate_source: Callable[[dict[str, str]], None]) -> dict:
     """Redisplay editable fields only. A failed create must never turn into an edit."""
     from lib.publishing_rollouts import RolloutError
 
+    if action in {"draft", "writing-task"}:
+        return _writing_feedback(action, values)
     draft = {}
     for key in FIELDS[action].intersection(values) - {"create", "provider", "github_private"}:
         value = values[key]
