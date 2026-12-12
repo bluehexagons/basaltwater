@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from desktop import run_checkpoint
 from lib.atomic_io import write_json_atomic
@@ -17,11 +18,14 @@ from lib.desktop_cli import add_desktop_subparser, run_desktop_command
 
 
 class SeatHandoffTest(unittest.TestCase):
-    def run_cli(self, *args, expected_status=0):
+    def run_cli(self, *args, expected_status=0, native=False):
         parser = argparse.ArgumentParser()
         add_desktop_subparser(parser.add_subparsers())
-        with redirect_stdout(stdout := StringIO()):
-            status = run_desktop_command(parser.parse_args(["desktop", "evidence", "run", *args]))
+        backend = "desktop.native_session" if native else "desktop.client.runtime"
+        with redirect_stdout(stdout := StringIO()), patch(f"{backend}.request") as request:
+            prefix = ["desktop", "--native"] if native else ["desktop"]
+            status = run_desktop_command(parser.parse_args([*prefix, "evidence", "run", *args]))
+        request.assert_not_called()
         self.assertEqual(status, expected_status, stdout.getvalue())
         return json.loads(stdout.getvalue())
 
@@ -47,25 +51,35 @@ class SeatHandoffTest(unittest.TestCase):
     def test_recovery_keeps_original_clocks_and_durable_result(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for delivery in ("completed", "unknown"):
-                phase = "play" if delivery == "completed" else "settings-restoration"
-                started = run_checkpoint.start("run", "match", phase, output=str(root / delivery), hard_seconds=300)
+            for phase, delivery in (("play", "completed"), ("play", "unknown"), ("settings-restoration", "unknown")):
+                native = phase == "play"
+                started = run_checkpoint.start("run", "match", phase, output=str(root / f"{phase}-{delivery}"),
+                                               hard_seconds=300)
                 ledger = started["artifact"]
                 receipt = Path(ledger).with_name("action.json")
                 checkpoint = Path(ledger).with_name("checkpoint.json")
                 intent = Path(ledger).with_name("intent.json")
                 write_json_atomic(str(receipt), {"input_id": "last-returned", "input_delivery": "completed"})
-                write_json_atomic(str(checkpoint), {"phase": phase, "next": "Inspect before any action"})
+                write_json_atomic(str(checkpoint), {
+                    "phase": phase, "turn": "shop-23" if phase == "play" else None, "next": "Inspect before any action"})
                 write_json_atomic(str(intent), {"action": "apply", "input_id": "reply-missing"})
                 run_checkpoint.update(ledger, "context", context="seat-one", expect_events=1)
                 with self.assertRaisesRegex(ValueError, "changed before handoff"):
                     run_checkpoint.update(ledger, "context", context="seat-two", expect_events=1)
                 recovery = self.run_cli("context", ledger, "--context", "recovery", "--expect-events", "2",
                     "--worker-failure", "opaque", "stopped" if delivery == "completed" else "unknown", delivery,
-                    "--worker-checkpoint", str(checkpoint), "--last-action", str(receipt), "--artifact", str(intent))
-                run_checkpoint.update(ledger, "checkpoint", note="Coordinator inspected the saved settings baseline")
+                    "--worker-checkpoint", str(checkpoint), "--last-action", str(receipt), "--artifact", str(intent),
+                    native=native)
+                frame = Path(ledger).with_name("fresh.json")
+                observed = "shop-24" if phase == "play" else "settings"
+                write_json_atomic(str(frame), {"observation_id": "a" * 32, "scene": observed})
+                inspected = self.run_cli("checkpoint", ledger, "--artifact", str(frame), "--game-clock", observed,
+                    "--note", "Discard prior shop anchor" if phase == "play" else "Inspect settings baseline",
+                    native=native)
+                self.assertEqual(inspected["latest"]["artifacts"], [str(frame)])
+                self.assertEqual(inspected["latest"]["game_clock_observed"], observed)
                 run_checkpoint.update(ledger, "context", context="coordinator", expect_events=4)
-                shown = self.run_cli("show", ledger)
+                shown = self.run_cli("show", ledger, native=native)
                 self.assertEqual(shown["started"], started["started"])
                 self.assertEqual((shown["run_id"], shown["match_id"]), ("run", "match"))
                 self.assertEqual(shown["hard_limit_seconds"], 300)

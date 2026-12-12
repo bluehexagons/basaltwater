@@ -31,12 +31,29 @@ class LocalViewTest(unittest.TestCase):
             artifacts = [{"kind": "capture_receipt", "path": str(capture)},
                          {"kind": "screenshot_preview", "path": str(png), "sha256": digest}]
             result = root / "result.json"
-            result.write_text(json.dumps({"ok": True, "observation": receipt, "artifacts": artifacts}))
+            action = {"ok": True, "input_id": "c" * 32, "input_delivery": "completed",
+                      "observation_id": "b" * 32, "observation": receipt, "artifacts": artifacts}
+            result.write_text(json.dumps(action))
             for status in ("unattempted", "seen", "refused"):
                 report = local_view(str(result), status)
+                self.assertTrue(report["ok"])
                 self.assertEqual(report["presentation_reported"], status)
+                self.assertEqual(report["observation_id"], receipt["observation_id"])
+                self.assertEqual(report["geometry"], [1, 1])
                 self.assertEqual(report["artifacts"], artifacts)
+                self.assertEqual(json.loads(Path(report["capture_result"]).read_text()), action)
+                self.assertEqual(json.loads(capture.read_text()), receipt)
                 self.assertFalse(report["input_authority"])
+            preview["geometry"] = [2, 1]
+            result.write_text(json.dumps(action))
+            with self.assertRaisesRegex(ValueError, "do not match"):
+                local_view(str(result), "seen")
+            capture.write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError, "PNG geometry"):
+                local_view(str(result), "seen")
+            preview["geometry"] = [1, 1]
+            result.write_text(json.dumps(action))
+            capture.write_text(json.dumps(receipt))
             png.write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "hash/size"):
                 local_view(str(result))
