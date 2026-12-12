@@ -44,6 +44,8 @@ STYLE = """
 .cleanup-ranges dt {color:var(--muted);font-size:.85rem}
 .cleanup-ranges dd {margin:4px 0;font-weight:650;font-variant-numeric:tabular-nums}
 .cleanup-review {border-left:4px solid var(--warning)}
+.cleanup-review.complete {border-left-color:var(--ok)}
+.cleanup-review.failed {border-left-color:var(--bad)}
 .cleanup-arm {display:flex;align-items:end;flex-wrap:wrap;gap:12px}
 .cleanup-arm label {font-size:.9rem;font-weight:650;width:16rem;max-width:100%}
 .cleanup-arm input {width:100%;min-width:0;font:inherit;padding:8px 12px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px}
@@ -259,6 +261,24 @@ def _projects(inventory: dict, csrf: str, running: bool) -> str:
             '<p>No discovered projects declare cleanup policies visible to this account.</p>'))
 
 
+def _result_paths(result: dict) -> str:
+    removed = set(result.get("removed", []))
+    rows = []
+    for item in result["items"]:
+        if item["path"] in removed:
+            label = f'Removed · {_size(item["allocated_bytes"])} before cleanup'
+        elif item["status"] == "absent":
+            label = "Not present at inspection"
+        elif result["kind"] == "preview":
+            label = _size(item["allocated_bytes"])
+        elif result.get("effect") == "none":
+            label = "Not removed"
+        else:
+            label = "Removal unconfirmed"
+        rows.append(f'<li><code>{_escape(item["path"])}</code><strong>{label}</strong></li>')
+    return f'<ul class="cleanup-paths">{"".join(rows)}</ul>' if rows else ""
+
+
 def _result(result: dict, csrf: str) -> str:
     kind = result.get("kind")
     if kind == "cancel":
@@ -269,9 +289,6 @@ def _result(result: dict, csrf: str) -> str:
     if kind not in {"preview", "apply"}:
         return f'<div class="storage-status failed" role="alert">{_escape(result["error"])}</div>'
     project, rule = result["target"]
-    items = "".join(f'<li><code>{_escape(item["path"])}</code>'
-                    f'<strong>{_size(item["allocated_bytes"]) if item["status"] != "absent" else "Not present"}</strong></li>'
-                    for item in result["items"])
     review = ""
     if result.get("ticket"):
         ticket = f'<input type="hidden" name="ticket" value="{result["ticket"]}">'
@@ -290,22 +307,25 @@ def _result(result: dict, csrf: str) -> str:
     if not result["ok"]:
         heading = "Cleanup could not be completed" if kind == "apply" else "Preview refused"
         message = f'<p role="alert">{_escape(result["error"])}</p>'
-        if result.get("effect") == "unknown":
+        if result.get("effect") == "partial":
+            heading = "Some output was removed"
+            message += '<p>Cleanup stopped before it finished. Inspect the paths before retrying.</p>'
+        elif result.get("effect") == "unknown":
             message += '<p>Inspect the paths before retrying. Some changes may have occurred.</p>'
+        elif kind == "apply" and result.get("effect") == "none":
+            message += '<p>No files were removed. Preview the rule again before retrying.</p>'
         if result.get("recovery_path"):
             message += f'<p>Retained for recovery at <code>{_escape(result["recovery_path"])}</code>.</p>'
     elif kind == "apply":
-        heading = "Generated output removed"
-        message = '<p><a href="/storage">Run another Storage diagnostic</a> to measure current available space.</p>'
+        heading = "Generated output removed" if result.get("removed") else "No files were removed"
+        message = '<p><a href="/storage?view=projects">Run another Storage diagnostic</a> to measure current available space.</p>'
     else:
         heading = "Review generated output"
         message = ""
-    if result.get("removed"):
-        removed = "".join(f'<li><code>{_escape(path)}</code></li>' for path in result["removed"])
-        message += f'<p>Removed directories</p><ul class="cleanup-paths">{removed}</ul>'
-    return (f'<section class="cleanup-section cleanup-review" aria-labelledby="cleanup-result">'
+    tone = "failed" if not result["ok"] else "complete" if kind == "apply" else "pending"
+    return (f'<section class="cleanup-section cleanup-review {tone}" aria-labelledby="cleanup-result">'
             f'<h2 id="cleanup-result">{heading}</h2><p><code>{_escape(project)}</code> · {_escape(rule)}</p>'
-            f'{message}<ul class="cleanup-paths">{items}</ul>{warning}{review}</section>')
+            f'{message}{_result_paths(result)}{warning}{review}</section>')
 
 
 def render_storage_cleanup(state, base_style: str, *, error: str = "") -> str:

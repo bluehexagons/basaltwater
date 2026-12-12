@@ -170,6 +170,16 @@ const test = base.extend({
   }, { auto: true }],
 });
 
+async function switchPanelScenario(page, dev, scenario) {
+  const toolbar = page.locator('#panel-development');
+  await toolbar.getByLabel('Scenario').selectOption(scenario);
+  await dev.restart(() => toolbar.getByRole('button', { name: 'Switch scenario' }).click());
+  // Worker readiness can precede the browser finishing the redirected dashboard.
+  await expect(toolbar).toHaveAttribute('data-generation', dev.generation());
+  await page.waitForLoadState('load');
+  await expect(toolbar.getByLabel('Scenario')).toHaveValue(scenario);
+}
+
 async function postForm(page, destination, fields) {
   const url = new URL(destination, page.url()).href;
   const response = page.waitForResponse(response => response.url() === url && response.request().method() === 'POST');
@@ -1055,10 +1065,8 @@ test.describe('host inspection', () => {
     await page.getByRole('link', { name: 'Back to filters' }).click();
     await expect(page.locator('#service-filter')).toBeInViewport();
 
-    const toolbar = page.locator('#panel-development');
     for (const scenario of ['empty', 'degraded']) {
-      await toolbar.getByLabel('Scenario').selectOption(scenario);
-      await dev.restart(() => toolbar.getByRole('button', { name: 'Switch scenario' }).click());
+      await switchPanelScenario(page, dev, scenario);
       await page.goto(dev.url + '/jobs');
       await expect(page.locator('.job-card')).toHaveCount(0);
       await page.getByRole('button', { name: 'Load scheduled jobs', exact: true }).click();
@@ -1410,10 +1418,8 @@ test.describe('Shares & Data', () => {
       }
     }
     await page.screenshot({ path: info.outputPath('shares-data-mobile-dark.png'), fullPage: true });
-    const toolbar = page.locator('#panel-development');
     for (const scenario of ['empty', 'degraded']) {
-      await toolbar.getByLabel('Scenario').selectOption(scenario);
-      await dev.restart(() => toolbar.getByRole('button', { name: 'Switch scenario' }).click());
+      await switchPanelScenario(page, dev, scenario);
       await page.goto(dev.url + '/shares-data?view=scrubs');
       if (scenario === 'empty') await expect(page.getByText('No scrub tasks configured.', { exact: true })).toBeVisible();
       else await expect(page.getByText('Report unavailable', { exact: true })).toBeVisible();
@@ -1623,9 +1629,7 @@ test.describe('integration layout and data overview', () => {
       await page.getByRole('link', { name: 'Cancel edit', exact: true }).click();
       await tabs.getByRole('link', { name: 'Overview', exact: true }).click();
     }
-    const toolbar = page.locator('#panel-development');
-    await toolbar.getByLabel('Scenario').selectOption('empty');
-    await dev.restart(() => toolbar.getByRole('button', { name: 'Switch scenario' }).click());
+    await switchPanelScenario(page, dev, 'empty');
     await page.goto(dev.url + '/shares-data');
     await expect(tabs.getByRole('link', { name: 'Backups & sync', exact: true })).toHaveCount(0);
     await expect(tabs.getByRole('link', { name: 'Scrubs & findings', exact: true })).toHaveCount(0);
@@ -1638,9 +1642,7 @@ test.describe('Proxmox inventory', () => {
   test.use({ developmentSurface: 'panel', javaScriptEnabled: false });
   test('filter, refresh and reset guests and navigate the inventory at narrow widths', async ({ page, developmentServer: dev }) => {
     await page.goto(dev.url);
-    const toolbar = page.locator('#panel-development');
-    await toolbar.getByLabel('Scenario').selectOption('proxmox');
-    await dev.restart(() => toolbar.getByRole('button', { name: 'Switch scenario' }).click());
+    await switchPanelScenario(page, dev, 'proxmox');
     const inventory = page.getByRole('navigation', { name: 'Proxmox inventory' });
     const filters = page.getByRole('form', { name: 'Proxmox filters' });
     const query = filters.getByLabel('Search name or VMID');
@@ -1721,7 +1723,11 @@ test.describe('storage dashboard', () => {
     await expect(confirmation).toHaveValue('');
     await confirmation.fill('REMOVE OUTPUT');
     await runCleanup('Remove reviewed output');
-    await expect(page.getByRole('heading', {name: 'Generated output removed'})).toBeVisible();
+    const outcome = page.getByRole('region', {name: 'Generated output removed'});
+    await expect(outcome.locator('li')).toHaveCount(1);
+    await expect(outcome.locator('li')).toContainText('Removed · 256.0 MiB before cleanup');
+    await expect(outcome.getByRole('link', {name: 'Run another Storage diagnostic'})).toHaveAttribute('href', '/storage?view=projects');
+    await page.screenshot({path: info.outputPath('cleanup-outcome.png'), fullPage: true});
     await expect(button('Remove reviewed output')).toHaveCount(0);
     await page.goto('about:blank');
   });
@@ -1769,9 +1775,7 @@ test.describe('storage dashboard', () => {
       }
     }
     await page.screenshot({ path: info.outputPath('storage-mobile-dark.png'), fullPage: true });
-    const toolbar = page.locator('#panel-development');
-    await toolbar.getByLabel('Scenario').selectOption('degraded');
-    await dev.restart(() => toolbar.getByRole('button', { name: 'Switch scenario' }).click());
+    await switchPanelScenario(page, dev, 'degraded');
     await page.goto(dev.url + '/storage');
     await page.getByRole('button', { name: 'Run diagnostic', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('Partial estimate');

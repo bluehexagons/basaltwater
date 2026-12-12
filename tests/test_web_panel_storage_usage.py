@@ -271,6 +271,55 @@ class StorageDashboardTests(unittest.TestCase):
             self.assertEqual(report["state_bytes"], database.stat().st_blocks * 512)
             self.assertTrue(report["partial"])
 
+    def test_partial_cleanup_labels_only_confirmed_removals_and_keeps_recovery_instructions(self) -> None:
+        result = {
+            "kind": "apply", "target": ("/work", "build"), "ok": False, "error": "Output changed",
+            "effect": "partial", "removed": ["/work/dist"], "recovery_path": "/work/recover<1>",
+            "items": [
+                {"path": "/work/dist", "status": "measured", "allocated_bytes": 2048},
+                {"path": "/work/build", "status": "measured", "allocated_bytes": 1024},
+                {"path": "/work/cache", "status": "absent", "allocated_bytes": 0},
+            ],
+        }
+        document = cleanup._result(result, "test-csrf")
+        self.assertIn("Some output was removed", document)
+        self.assertEqual(document.count("/work/dist"), 1)
+        self.assertIn("/work/dist</code><strong>Removed · 2.0 KiB before cleanup", document)
+        self.assertIn("/work/build</code><strong>Removal unconfirmed", document)
+        self.assertIn("/work/cache</code><strong>Not present at inspection", document)
+        self.assertIn("/work/recover&lt;1&gt;", document)
+        self.assertIn("Inspect the paths before retrying", document)
+        self.assertNotIn("Remove reviewed output", document)
+
+    def test_rejected_cleanup_avoids_empty_list_and_explains_unchanged_files(self) -> None:
+        result = {"kind": "apply", "target": ("/work", "build"), "ok": False, "error": "Output changed",
+                  "effect": "none", "removed": [], "items": []}
+        document = cleanup._result(result, "test-csrf")
+        self.assertIn("No files were removed", document)
+        self.assertNotIn("cleanup-paths", document)
+        self.assertNotIn("Generated output removed", document)
+
+    def test_review_deadline_expires_both_actions_even_if_the_wall_clock_moves_back(self) -> None:
+        manager = cleanup.StorageCleanup("/work")
+        preview = {"ok": True, "revision": "fixture", "items": [
+            {"path": "/work/dist", "status": "measured", "allocated_bytes": 2048},
+        ]}
+        with patch.object(cleanup, "time") as clock, patch.object(cleanup, "generated_cleanup", return_value=preview) as run:
+            clock.time.return_value = 1767225600
+            clock.monotonic.return_value = 100
+            manager._run("preview", ("/work", "build", None))
+            review = manager.snapshot()["result"]
+            self.assertEqual(review["expires_at"], "2026-01-01T00:05:00+00:00")
+            clock.time.return_value -= 60
+            clock.monotonic.return_value += 300
+            expired = manager.snapshot()["result"]
+            self.assertNotIn("ticket", expired)
+            self.assertIn("Review expired", cleanup._result(expired, "test-csrf"))
+            for command in ("cancel", "apply"):
+                with self.assertRaisesRegex(ValueError, "expired"):
+                    manager.start({"command": command, "ticket": review["ticket"]}, diagnostics=self.manager)
+            run.assert_called_once_with("/work", "build", apply=False, expected_revision=None)
+
     def test_cleanup_review_apply_replay_and_managed_dispatch_in_development(self) -> None:
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             state = WebPanelState({"host": "example.test", "username": "operator", "services": [], "features": {}},

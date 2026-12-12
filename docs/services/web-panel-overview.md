@@ -267,7 +267,10 @@ intact. A cancelled or expired review requires a new preview.
 The review fingerprints file contents within the
 inspection budget. Applying uses the guarded CLI remover, checks the policy,
 paths, file metadata, contents and active use, and verifies isolated files
-again before deleting them. Changed output found after isolation is retained
+again before deleting them. Each confirmed removal shows the allocation
+measured before cleanup. Rerun the diagnostic to check available space.
+If cleanup stops partway through, check the paths marked **Removal
+unconfirmed** before retrying. Changed output found after isolation is retained
 at the recovery path shown in the result. Close any builds and reviews that
 need the selected output before confirming. Script and agent-curated rules
 use their project's own review process.
