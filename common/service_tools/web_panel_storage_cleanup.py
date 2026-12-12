@@ -377,6 +377,6 @@ def render_storage_cleanup(state, base_style: str, *, error: str = "") -> str:
                f'<section class="cleanup-section"><h2 id="project-output">Generated project output</h2>{projects}</section>'
                f'<section class="cleanup-section"><h2 id="managed-jobs">Managed cleanup jobs</h2>{managed}</section>')
     header = f'<header class="dashboard-header"><div><p class="eyebrow">Inspect</p><h1>Storage</h1><p class="meta">{_escape(state.manifest["host"])}</p></div></header>'
-    return render_document(title="Storage · Cleanup", style=base_style + USAGE_STYLE + STYLE, header=header,
+    return render_document(client="live", title="Storage · Cleanup", style=base_style + USAGE_STYLE + STYLE, header=header,
                            content=content, navigation=state.navigation("storage"),
                            footer='<footer><a href="#cleanup-start">↑ Back to cleanup controls</a></footer>')

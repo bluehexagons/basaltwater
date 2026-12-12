@@ -185,6 +185,7 @@ def render_runner_page(load: bool, style: str, host: str, *, navigation: Iterabl
     if error:
         content = '<p class="status failed" role="alert" tabindex="-1" autofocus>' + html.escape(error) + '</p>' + content
     return render_document(
+        client="enhance" if load else "static",
         title=f"GitHub runner · {host}", style=style + INSPECTION_STYLE + STYLE,
         header=inspection_header("GitHub runner", "Self-hosted workflow runners", host, "/github-runner",
                                  "Refresh runner status" if load else "Load runner status"),

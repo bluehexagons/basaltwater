@@ -5,7 +5,7 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 
-from common.service_tools.web_panel_templates import render_document
+from common.service_tools.web_panel_templates import PanelClient, render_document
 
 
 STYLE = """
@@ -73,12 +73,12 @@ def agent_tabs(state: Any, current: str) -> str:
 
 
 def agent_document(state: Any, style: str, *, title: str, current: str, content: str,
-                   description: str, actions: str = "") -> str:
+                   description: str, actions: str = "", client: PanelClient = "static") -> str:
     if actions:
         actions = f'<div class="agent-actions">{actions}</div>'
     header = f'''<header class="dashboard-header agent-header"><div><p class="eyebrow">Agents · {escape(state.manifest.get('host', 'This host'))}</p>
 <h1>{escape(title)}</h1><p class="lede">{escape(description)}</p></div>{actions}</header>'''
-    return render_document(title=title, style=style + STYLE, header=header,
+    return render_document(client=client, title=title, style=style + STYLE, header=header,
         content='<div class="agent-hub">' + agent_tabs(state, current) + content + '</div>',
         navigation=state.navigation("agents"),
         footer='<footer><a href="/">Host dashboard</a><span>Refresh to see current status · all times UTC</span></footer>')

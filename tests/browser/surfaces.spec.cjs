@@ -579,6 +579,36 @@ test('panel development forms, scenarios, reload, reset and cleanup', async ({ p
   }
 });
 
+test.describe('development gallery', () => {
+  test.use({ developmentSurface: 'panel' });
+
+  test('shared controls retain focus, contrast cues and reflow at double text size', async ({ page, developmentServer: dev }, info) => {
+    await page.goto(dev.url + '/');
+    await page.getByRole('link', { name: 'Component gallery' }).click();
+    const gallery = page.locator('.samples');
+    await expect(gallery).toBeVisible();
+    const email = gallery.getByLabel('Author email');
+    await expect(email).toHaveAccessibleDescription(/Enter an address/);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.screenshot({ path: info.outputPath('gallery-dark.png'), fullPage: true });
+    await page.emulateMedia({ forcedColors: 'active' });
+    await email.focus();
+    await page.keyboard.press('Tab');
+    const save = gallery.getByRole('button', { name: 'Save changes' });
+    await expect(save).toBeFocused();
+    await expect(save).toHaveCSS('outline-style', 'solid');
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    await gallery.locator('summary').click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    for (const control of await gallery.locator('button, input, select, summary').all()) {
+      const box = await control.boundingBox();
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x + box.width).toBeLessThanOrEqual(320);
+    }
+  });
+});
+
 test.describe('admin controls', () => {
   test.use({ developmentSurface: 'panel', javaScriptEnabled: false });
 

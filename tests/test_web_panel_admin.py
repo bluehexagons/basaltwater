@@ -111,6 +111,7 @@ class AdminScreenTests(unittest.TestCase):
         for text in ("Command index", "Command exited unsuccessfully", "Setup phase", "RuntimeError"):
             self.assertIn(text, document)
         self.assertNotIn("root-secret", document)
+        self.assertIn('href="/admin?view=requests">approval request', document)
         latest.update(stage="root-secret", failure="root-secret", command_index=True)
         latest["setup_context"]["job_id"] = "b" * 32
         with patch("common.service_tools.web_panel_admin.exchange", return_value={**status(), "latest": latest}):
@@ -118,6 +119,13 @@ class AdminScreenTests(unittest.TestCase):
         self.assertIn("Unavailable", document)
         self.assertNotIn("root-secret", document)
         self.assertNotIn("Setup phase", document)
+
+    def test_running_job_points_back_to_activity_without_resubmitting(self):
+        latest = {"action": "refresh", "status": "running"}
+        with patch("common.service_tools.web_panel_admin.exchange", return_value={**status(), "latest": latest}):
+            document = render_admin(self.state, _PAGE_STYLE, {"view": "activity"})
+        self.assertIn('href="/admin?view=activity">Check again', document)
+        self.assertNotIn("Check the failure details", document)
 
     def test_busy_or_unavailable_host_disables_action_links(self):
         for state in ("active", "activating", "deactivating", "unavailable"):

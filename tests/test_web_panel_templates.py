@@ -22,6 +22,22 @@ from common.service_tools.web_panel_templates import (
 
 
 class WebPanelTemplateTest(unittest.TestCase):
+    def test_view_opts_into_script_and_live_styles_independently_of_markup(self) -> None:
+        from common.service_tools.web_panel_refresh import SCRIPT_TAG, STYLE
+
+        def document(**options):
+            return render_document(title="Sample", style="", navigation=[], header="", footer="", **options)
+
+        sample = document(content='<code>data-panel-resource=</code><time data-local-time datetime=""></time>')
+        self.assertNotIn(SCRIPT_TAG, sample)
+        self.assertNotIn(STYLE, sample)
+        enhanced = document(content="", client="enhance")
+        self.assertEqual(enhanced.count(SCRIPT_TAG), 1)
+        self.assertNotIn(STYLE, enhanced)
+        live = document(content="", client="live")
+        self.assertEqual(live.count(SCRIPT_TAG), 1)
+        self.assertIn(STYLE, live)
+
     def test_palette_keeps_text_controls_and_status_readable_in_both_themes(self) -> None:
         def luminance(color: str) -> float:
             values = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]

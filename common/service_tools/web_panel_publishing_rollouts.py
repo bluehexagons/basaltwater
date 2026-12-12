@@ -58,6 +58,7 @@ _STYLE_ROLLOUTS = """
 .publishing-list-row:last-of-type { border-radius:0 0 10px 10px; }
 .publishing-project-toolbar a:not(.publishing-button) { display:inline-flex; align-items:center; min-height:44px; }
 .publishing-project-search { flex:1 1 14rem; max-width:28rem; margin:0; }
+.publishing-project-search button { width:auto; }
 .publishing-project-search[hidden] { display:none; }
 .publishing-project-search p { flex-basis:100%; margin:0; }
 .publishing-project-search p:empty { display:none; }
@@ -439,6 +440,7 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
     if len(groups) > 1:
         toolbar += ('<div class="publishing-form publishing-project-search" data-publishing-project-search hidden>'
                     '<label>Search projects<input type="search" autocomplete="off" placeholder="Name, repo, track, or channel"></label>'
+                    '<button type="button" class="publishing-button secondary" data-project-clear hidden>Clear search</button>'
                     '<p class="publishing-muted" role="status"></p></div>')
     if secure:
         if "gh" in tools:

@@ -487,6 +487,8 @@ class CredentialViewTests(unittest.TestCase):
         self.assertIn('<details open><summary>Git commit identity', page)
         self.assertIn('value="Developer &lt;&quot;Test&quot;&gt;"', page)
         self.assertIn('value="new@example.test"', page)
+        self.assertEqual(page.count('aria-invalid="true" aria-describedby="git-identity-error"'), 1)
+        self.assertIn('role="alert" tabindex="-1" autofocus id="git-identity-error"', page)
         self.assertNotIn("private error", page)
         self.assertIn('href="/agents?view=diagnostics">Agent readiness', page)
 

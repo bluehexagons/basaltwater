@@ -199,6 +199,7 @@ def render_service_status(state: WebPanelState, load: bool) -> str:
 {content}{tool_link("checkup", "Prepare a system checkup") if prompts and not load else ""}'''
     footer = '<footer><a href="/">Back to dashboard</a><span>Fixed process state updates after loading</span></footer>' if load else '<footer><a href="/">Back to dashboard</a><span>Loaded on request · no automatic refresh</span></footer>'
     return render_document(
+        client="live" if load else "static",
         title=f"Local service status · {host}",
         style=PAGE_STYLE + INSPECTION_STYLE + _SERVICE_STYLE,
         header=header,
@@ -299,7 +300,7 @@ def _render_audit_section(state: WebPanelState) -> str:
     return f'''<section aria-labelledby="audit-heading"><div class="section-heading"><div>
 {render_heading("System audit log", "security", heading_id="audit-heading")}</div>
 <span class="count">{count} event{"" if count == 1 else "s"}{warning_label} · {status_label}</span>
-</div>{refresh_ui.state_region(state, "audit", "Audit snapshot", '<p class="panel-summary" data-panel-summary>Audit snapshot summary</p><p class="filesystem-note">Event history and header totals reflect the page-load snapshot. Reload the dashboard to inspect a newer export.</p>')}
+</div>{refresh_ui.state_region(state, "audit", "Audit snapshot", '<p class="filesystem-note">Event history and header totals reflect the page-load snapshot. Reload the dashboard to inspect a newer export.</p>', summary="Audit snapshot summary")}
 {issue_html}{suppression_html}{content}</section>'''
 
 
@@ -566,8 +567,8 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     )
     if proxmox_section:
         inventory = refresh_ui.state_region(state, "proxmox", "Proxmox snapshot",
-            '<p class="panel-summary" data-panel-summary>Proxmox snapshot summary</p>'
-            '<p class="filesystem-note">Only this summary updates automatically. Reload to see newer inventory details.</p>' + proxmox_section)
+            '<p class="filesystem-note">Only this summary updates automatically. Reload to see newer inventory details.</p>' + proxmox_section,
+            summary="Proxmox snapshot summary")
         proxmox_section = f'''<section aria-labelledby="proxmox-heading">
 {render_heading("Proxmox overview", "dashboard", heading_id="proxmox-heading")}{inventory}</section>'''
     if filesystem_section:
@@ -663,6 +664,7 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
 '''
     footer = f'<footer><a href="#dashboard-sections">↑ Back to sections</a><span>Authenticated as {username}</span></footer>'
     return render_document(
+        client="live",
         title=f"Web panel · {title}",
         style=(PAGE_STYLE + FILESYSTEM_STYLE + CA_STYLE + (PROXMOX_STYLE if proxmox_section else "")
                + (_ROUTE_ACCESS_STYLE if gateway_routes else "")),

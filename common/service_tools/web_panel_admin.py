@@ -7,7 +7,7 @@ import html
 from urllib.parse import parse_qs, urlsplit
 from typing import Any
 
-from common.service_tools.web_panel_templates import render_document, render_heading, render_icon
+from common.service_tools.web_panel_templates import render_document, render_notice, render_heading, render_icon
 from lib.admin_actions import ADMIN_ACTIONS, action_spec
 from lib.admin_status import FAILURE_LABELS, STAGE_LABELS, job_diagnostics
 from lib.privilege_client import exchange
@@ -212,7 +212,7 @@ def render_admin(state: Any, style: str, query: dict[str, str], *, error: str = 
     header = f'''<header class="dashboard-header"><div><p class="eyebrow">Host administration</p><h1>Admin controls</h1>
 <p class="lede">Updates, service maintenance, and power controls for <code>{host}</code>.</p></div>
 <a class="refresh-link" href="{current_url}">Refresh status</a></header>'''
-    body = f'<aside class="status failed" role="alert">{escape(error)}</aside>' if error else ""
+    body = render_notice(error, failed=True) if error else ""
     body += '<nav class="admin-views" aria-label="Administration views">'
     for key, label in (("actions", "Host actions"), ("requests", "Requests"), ("activity", "Activity & diagnostics")):
         selected = ' aria-current="page"' if key == view else ''
@@ -244,7 +244,14 @@ def render_admin(state: Any, style: str, query: dict[str, str], *, error: str = 
                             ("Error class", setup["error_type"] or "Unavailable")))
         for label, value in details:
             body += f'<div><dt>{label}</dt><dd>{escape(str(value))}</dd></div>'
-        body += '</dl><details><summary>What these results mean</summary><p>The result covers the latest maintenance job only. Dispatch means the service started; it does not confirm completion. Power actions report scheduling, not the subsequent reboot or shutdown. Failed or interrupted work is never retried automatically.</p></details></aside>'
+        body += '</dl>'
+        if tone == "failed":
+            body += ('<p>Check the failure details above and the corresponding '
+                     '<a href="/admin?view=requests">approval request</a> before starting another job.</p>')
+        elif status in {"dispatched", "running", "pending"}:
+            body += ('<p>Completion is unconfirmed. <a href="/admin?view=activity">Check again</a> '
+                     'before starting another job.</p>')
+        body += '<details><summary>What these results mean</summary><p>The result covers the latest maintenance job only. Dispatch means the service started; it does not confirm completion. Power actions report scheduling, not the subsequent reboot or shutdown. Failed or interrupted work is never retried automatically.</p></details></aside>'
     if view == "activity" and not latest:
         body += '<p class="empty">No maintenance job has run yet.</p>'
     records = snapshot.get("privilege_requests")

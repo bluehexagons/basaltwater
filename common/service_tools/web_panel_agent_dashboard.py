@@ -168,4 +168,5 @@ def render_dashboard(state: Any, style: str, tasks: list[dict[str, Any]], runs: 
     active = render_active(tasks, runs, time.time()) if features.prompts else ''
     return agent_document(state, style, title="Agents dashboard", current="dashboard", actions=actions,
         description="Current work, findings, maintenance, and feedback in one place.",
+        client="live" if summary else "static",
         content=alert + summary + render_workspace(state) + metrics + active + '<div class="agent-dashboard-grid"><div>' + left + '</div><div>' + right + '</div></div>')

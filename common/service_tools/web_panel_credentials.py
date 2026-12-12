@@ -7,7 +7,7 @@ import shlex
 import urllib.parse
 
 from common.service_tools.web_panel_diagnostics import _redact_log_message
-from common.service_tools.web_panel_templates import render_document, render_heading
+from common.service_tools.web_panel_templates import render_document, render_notice, render_heading
 from lib.agent_github import ACTIVE_LOGIN
 from lib.validation import validate_git_author_email, validate_git_author_name
 
@@ -27,7 +27,6 @@ _STYLE = """
 .account-section > details:first-child { margin-top:0; }
 .account-section > details:first-child > summary { font-size:1.05rem; font-weight:700; }
 .account-section .status { margin:8px 0; }
-.account-section .status:focus { outline:3px solid var(--accent); outline-offset:2px; }
 .account-section p { margin:8px 0; color:var(--muted); font-size:.9375rem; }
 .account-section :is([role=status],.status p) { color:var(--text); }
 .account-section summary { font-weight:650; }
@@ -38,7 +37,6 @@ _STYLE = """
 .account-section .account-token:enabled + .account-wait { display:none; }
 .account-section .account-confirm { display:flex; gap:10px; align-items:center; min-height:44px; cursor:pointer; }
 .account-confirm input { width:18px; height:18px; flex:none; margin:0; accent-color:var(--accent); }
-.account-section .account-remove { background:var(--panel); color:var(--bad); border:1px solid var(--bad); }
 .account-section .account-actions a { display:inline-flex; align-items:center; min-height:44px; }
 .account-section .account-device { padding:14px; margin:12px 0; background:var(--bg); border-radius:8px; }
 .account-device [data-github-device-code] { display:block; margin-top:4px; color:var(--text); font-size:1.55rem; letter-spacing:.09em; user-select:all; }
@@ -50,17 +48,11 @@ _STYLE = """
 .account-section .account-actions form, .account-section .account-actions p { margin:0; }
 .account-section .account-actions:empty { display:none; }
 .account-section .account-form .account-actions { margin-top:0; }
-.account-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:14px; }
-.account-form label { font-size:.85rem; font-weight:650; }
-.account-form input { display:block; width:100%; min-height:44px; padding:8px 10px; margin-top:5px;
-  border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--text); font:inherit; font-weight:400; font-size:1rem; }
-.account-form input[aria-invalid] { border-color:var(--bad); }
+.account-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--control-gap); margin-top:14px; }
 .account-form .account-wide { grid-column:1/-1; }
-.account-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:12px; }
+.account-actions { display:flex; flex-wrap:wrap; align-items:center; gap:var(--control-gap); margin-top:12px; }
 .account-actions p { flex:1; min-width:min(100%,240px); }
 .account-section + .account-section { margin-top:16px; }
-.account-secondary { background:var(--sea-soft); color:var(--sea); }
-.account-section button { min-height:44px; }
 .account-note { margin:14px 0; }
 @media(max-width:650px) { .account-form { grid-template-columns:minmax(0,1fr); }
   .account-section summary .badge { display:block; width:fit-content; margin:6px 0 0; }
@@ -160,6 +152,7 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
     csrf = f'<input type="hidden" name="csrf" value="{escape(state.csrf_token, quote=True)}">'
     username = escape(state.manifest["username"])
     host = escape(state.manifest["host"])
+    client = "static"
     status = ""
     invalid = {}
     if identity_draft is not None:
@@ -174,9 +167,10 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
         if invalid:
             error = " ".join(invalid.values())
     if error:
-        status = f'<aside class="status failed" role="alert" tabindex="-1" autofocus><strong>{escape(error_heading)}</strong><p>{escape(error)}</p></aside>'
+        status = render_notice(error, heading=error_heading, failed=True,
+                               notice_id="git-identity-error" if invalid else "")
     elif query.get("saved") in _MESSAGES:
-        status = f'<aside class="status complete" role="status"><p>{_MESSAGES[query["saved"]]}</p></aside>'
+        status = render_notice(_MESSAGES[query["saved"]])
     header = f'''<header><p class="eyebrow">Workspace</p><h1>Git &amp; credentials</h1>
 <p class="lede">Account settings for <strong>{username}</strong> on <code>{host}</code>.</p></header>'''
     content = status
@@ -189,8 +183,9 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
         identity_status = ""
         if identity_draft is not None or query.get("saved") == "identity":
             identity_status, content = status, ""
-        name_invalid = ' aria-invalid="true"' if "name" in invalid else ""
-        email_invalid = ' aria-invalid="true"' if "email" in invalid else ""
+        invalid_attrs = ' aria-invalid="true" aria-describedby="git-identity-error"'
+        name_invalid = invalid_attrs if "name" in invalid else ""
+        email_invalid = invalid_attrs if "email" in invalid else ""
         git_error = f'<p role="status">{escape(str(snapshot["git_error"]))}</p>' if snapshot["git_error"] else ""
         github_error = f'<p role="status">{escape(str(snapshot["github_error"]))}</p>' if snapshot["github_error"] else ""
         disabled = ' disabled aria-describedby="github-transport-help"' if not state.credential_transport_available() else ""
@@ -219,6 +214,7 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
             login_controls = '<p>Open this panel over authenticated HTTPS to sign in from your browser.</p>'
             busy = ""
             if github_sign_in:
+                client = "live"
                 login_state = state.git_settings.github_login.snapshot()
                 busy = " disabled" if login_state[0] in ACTIVE_LOGIN else ""
                 login_controls = (f'<div data-github-login="{GITHUB_LOGIN_STATUS}">{render_github_login(state, snapshot, login=login_state)}'
@@ -257,4 +253,4 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
 <a class="refresh-link" href="/agents?view=diagnostics">View tool credentials and readiness</a></section>'''
     footer = '<footer><a href="/">Back to dashboard</a><span>Settings apply to this VM account</span></footer>'
     return render_document(title="Git & credentials", style=page_style + _STYLE, header=header, content=content,
-                           navigation=state.navigation("credentials"), footer=footer)
+                           client=client, navigation=state.navigation("credentials"), footer=footer)

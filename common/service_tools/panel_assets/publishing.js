@@ -21,6 +21,7 @@
         const count = projectSearch?.querySelector('[role="status"]');
         if (!(projectSearch instanceof HTMLElement) || !projectFilter || !count)
             return;
+        const clear = projectSearch.querySelector('[data-project-clear]');
         const cards = document.querySelectorAll('[data-publishing-project]');
         const filterProjects = () => {
             const query = projectFilter.value.trim().toLowerCase();
@@ -32,9 +33,23 @@
                 if (!card.hidden)
                     matches += 1;
             }
+            if (clear)
+                clear.hidden = !projectFilter.value;
             count.textContent = !query ? '' : matches === 0 ? 'No projects match.'
                 : `${matches} ${matches === 1 ? 'project' : 'projects'} found`;
         };
+        const clearSearch = () => {
+            projectFilter.value = '';
+            filterProjects();
+            projectFilter.focus();
+        };
+        clear?.addEventListener('click', clearSearch);
+        projectFilter.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !event.isComposing && projectFilter.value) {
+                event.preventDefault();
+                clearSearch();
+            }
+        });
         projectFilter.addEventListener('input', filterProjects);
         projectSearch.hidden = false;
         filterProjects();

@@ -1368,6 +1368,15 @@ test('publishing projects can be searched and opened at their build settings', a
   await page.screenshot({path: info.outputPath('projects-mobile.png'), fullPage: true});
   await search.fill('not found');
   await expect(page.getByText('No projects match.')).toBeVisible();
+  const clear = page.getByRole('button', {name: 'Clear search', exact: true});
+  await clear.click();
+  await expect(search).toBeFocused();
+  await expect(clear).toBeHidden();
+  await expect(page.locator('[data-publishing-project]:visible')).toHaveCount(2);
+  await search.fill('another');
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(page.getByRole('heading', {name: 'another game'})).toBeVisible();
   await search.fill('SNAKE web');
   await expect(page.getByText('1 project found')).toBeVisible();
   await expect(page.getByRole('heading', {name: 'another game'})).toBeHidden();

@@ -22,6 +22,13 @@ script, Playwright tests and third-party Guacamole client have separate lifecycl
 
 ## Delivery contract
 
+Each view declares its needs in [render_document](../../common/service_tools/web_panel_templates.py).
+The default `client="static"` leaves out the shared script. Use `"enhance"`
+for local timestamps and `"live"` for views with status regions or publishing
+workflows. A sample data attribute in text never opts a page into scripting.
+The [development tests](../../tests/test_web_panel_dev.py) check the requests
+that should include the script.
+
 The [refresh renderer](../../common/service_tools/web_panel_refresh.py) loads
 the first four compiled scripts in the order above. Each runs in its own
 function. The [resource loader](../../common/service_tools/web_panel_assets.py)
@@ -42,6 +49,11 @@ The [wheel check](../../scripts/check_wheel_artifact.py) skips installed npm
 dependencies and requires all six compiled assets.
 
 ## Verification
+
+`make panel-check` also exercises the compiled code with Node’s built-in
+test runner. The checks cover snapshot shapes, retained data, unchanged
+responses, legacy bookmarks and recovery after a polling failure. The browser
+suite covers DOM integration and behavior with JavaScript disabled.
 
 The conversion used TypeScript 7.0.2 on Node 24 and 26. Both produced the
 same bytes. In a disposable checkout, the check rejected missing, extra,

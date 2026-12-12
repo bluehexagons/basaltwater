@@ -36,6 +36,7 @@ from common.service_tools import web_panel_t3 as t3
 from lib import setup_release_notice
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.validation import validate_filesystem_path, validate_network_port
+from scripts.panel_components import render_components
 from scripts.panel_scenarios import SCENARIOS, Scenario
 
 SURFACES = ("panel", "pairing", "approval", "desktop", "console")
@@ -79,7 +80,7 @@ def development_html(body: str, settings: dict, generation: str, csrf: str) -> s
     options = "".join(f'<option{" selected" if name == settings["scenario"] else ""}>{name}</option>' for name in SCENARIOS)
     button_style = "flex:1 1 10rem;width:auto;min-width:0;min-height:44px;margin:0;padding:10px 14px;white-space:normal;line-height:1.4"
     toolbar = f'''<aside id="panel-development" data-generation="{generation}" style="display:grid;gap:14px;padding:16px;border:1px solid var(--line,#667085);border-radius:12px;margin-bottom:20px;overflow-wrap:anywhere">
-<strong>Local development · simulated operations</strong>
+<div><strong>Local development · simulated operations</strong> · <a href="/__dev__/components">Component gallery</a></div>
 <form method="post" action="/__dev__/control" style="display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:0"><input type="hidden" name="csrf" value="{html.escape(csrf, quote=True)}">
 <label style="display:grid;gap:6px;flex:1 1 14rem;min-width:0;margin:0">Scenario <select name="scenario" style="width:100%;min-width:0;min-height:44px;margin:0">{options}</select></label>
 <div style="display:flex;flex-wrap:wrap;gap:8px;flex:2 1 22rem;min-width:0">
@@ -247,6 +248,8 @@ def development_handler(state: panel.WebPanelState, settings: dict, generation: 
                 self._send_json(HTTPStatus.OK, {"generation": generation, "scenario": settings["scenario"]})
             elif self.path == "/__dev__/reload.js":
                 self._send(HTTPStatus.OK, RELOAD_SCRIPT, "application/javascript")
+            elif self.path == "/__dev__/components":
+                self._send(HTTPStatus.OK, render_components(state), "text/html")
             elif self.path == "/__dev__/project":
                 self._send(HTTPStatus.OK, "<!doctype html><title>Synthetic project</title><h1>Synthetic project</h1>", "text/html")
             else:

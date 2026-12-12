@@ -212,5 +212,5 @@ def render_storage_usage(state, base_style: str, view: str = "areas") -> str:
     else:
         content += '''<section class="storage-empty"><h2>What the scan covers</h2><p>See root filesystem capacity and compare estimated usage by host area, service and project.</p><p>The scan uses file metadata accessible to this account. It does not read file contents or remove data. Results stay in memory until the panel restarts.</p></section>'''
     header = f'<header class="dashboard-header"><div><p class="eyebrow">Inspect</p><h1>Storage</h1><p class="lede">Capacity, usage estimates and the places taking up space.</p><p class="meta">{_escape(state.manifest["host"])}</p></div></header>'
-    return render_document(title="Storage", style=base_style + STYLE, header=header, content=content,
+    return render_document(client="live", title="Storage", style=base_style + STYLE, header=header, content=content,
                            navigation=state.navigation("storage"), footer='<footer><a href="#storage-scan">↑ Back to scan controls</a><span>Read-only diagnostic · Estimates reflect the last requested scan.</span></footer>')

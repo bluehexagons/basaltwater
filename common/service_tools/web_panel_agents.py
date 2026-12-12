@@ -222,6 +222,7 @@ def render_agents(state: Any, style: str, query: dict[str, str], *, error: str =
     if query.get("view") == "t3":
         return agent_document(state, style + _STYLE, title="T3 Code", current="t3",
             description="Your coding workspace, managed by T3 Code.",
+            client="live" if summary else "static",
             content=summary + (render_workspace(state) or '<p class="empty">T3 Code is not configured on this host.</p>'))
     if query.get("view") == "diagnostics" or not features.prompts and query:
         return agent_document(state, style + _STYLE, title="Agent readiness", current="diagnostics",
@@ -289,5 +290,6 @@ def render_agents(state: Any, style: str, query: dict[str, str], *, error: str =
         alert += '<p class="empty">Install and sign in to Codex as the panel account to run prompts. T3 Code is optional.</p>'
     actions = '<a class="refresh-link" href="/agents?view=templates">Templates</a><a class="refresh-link agent-primary" href="/agents?view=new">New task</a>'
     return agent_document(state, style + _STYLE, title="Run history" if history_view else "Task templates" if query.get('view') == 'templates' else "Prompt tasks",
-        current="history" if history_view else "tasks", content=alert + summary + main, actions=actions,
+        current="history" if history_view else "tasks", client="live" if summary else "static",
+        content=alert + summary + main, actions=actions,
         description="Reports, evidence, and follow-up decisions." if history_view else "Run once, schedule a routine, or continue a bounded goal.")

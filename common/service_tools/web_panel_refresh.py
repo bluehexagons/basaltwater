@@ -89,15 +89,14 @@ def region(resource: str, label: str, content: str, value: dict[str, Any] | None
 <span data-source-warnings>{html.escape(warnings)}</span><span class="panel-announcement" data-panel-announcement aria-live="polite" aria-atomic="true"></span></div>{content}</div>'''
 
 
-def state_region(state: Any, resource: str, label: str, content: str) -> str:
+def state_region(state: Any, resource: str, label: str, content: str, *, summary: str | None = None) -> str:
     from common.service_tools.web_panel_status import StatusBusy
     try:
         value = state.status.read(resource)
     except (StatusBusy, OSError, RuntimeError, ValueError):
         value = None
-    if value and value["freshness"] != "unavailable":
+    if summary is not None and value and value["freshness"] != "unavailable":
         data = value["data"]
-        summary = None
         if resource == "agents":
             latest = "No runs yet" if data["latest"] == "not-run" else "Latest run " + data["latest"]
             summary = (f'{data["running"]} running · {data["queued"]} queued · {data["saved"]} saved · '
@@ -110,11 +109,8 @@ def state_region(state: Any, resource: str, label: str, content: str) -> str:
             summary = ('Kernel audit not applicable' if not data["applicable"] else
                        f'{data["events"]} events in the exported snapshot' if data["events"] is not None else
                        'Audit collection unavailable')
-        if summary is not None:
-            start = content.find('data-panel-summary>') + len('data-panel-summary>')
-            end = content.find('</p>', start)
-            if start >= len('data-panel-summary>') and end >= start:
-                content = content[:start] + html.escape(summary) + content[end:]
+    if summary is not None:
+        content = f'<p class="panel-summary" data-panel-summary>{html.escape(summary)}</p>' + content
     return region(resource, label, content, value)
 
 
@@ -123,5 +119,6 @@ def agent_summary(state: Any) -> str:
     if not state.features().prompts:
         return ""
     return state_region(state, "agents", "Agent activity",
-        '<p class="panel-summary" data-panel-summary>Saved agent activity</p><span data-panel-elapsed hidden></span>'
-        '<p class="filesystem-note">Only this summary updates. Inspect changed runs or review requests again before deciding.</p>')
+        '<span data-panel-elapsed hidden></span>'
+        '<p class="filesystem-note">Only this summary updates. Inspect changed runs or review requests again before deciding.</p>',
+        summary="Saved agent activity")

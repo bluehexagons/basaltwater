@@ -107,7 +107,19 @@ class PanelDevelopmentTests(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertIn('id="panel-development"', body)
                 self.assertIn("connect-src 'self'", headers["Content-Security-Policy"])
+                enhanced = {"/", "/agents", "/maintenance-agent", "/publishing", "/logs?load=1",
+                            "/services?load=1", "/github-runner?load=1"}
+                self.assertEqual(body.count("/assets/panel-refresh.js"), int(route in enhanced))
         self.assertFalse(self.state.credential_transport_available())
+
+    def test_component_gallery_uses_non_submitting_examples(self) -> None:
+        self.serve()
+        status, _, body = self.request("/__dev__/components")
+        self.assertEqual(status, 200)
+        self.assertIn("<h1>Component gallery</h1>", body)
+        self.assertIn('aria-describedby="sample-error"', body)
+        self.assertNotIn("autofocus", body)
+        self.assertNotIn('action="/actions/', body)
 
     def test_admin_displays_release_information_from_check(self) -> None:
         self.serve()
@@ -147,7 +159,7 @@ class PanelDevelopmentTests(unittest.TestCase):
 
     def test_dev_controls_authentication_host_and_csrf_are_required(self) -> None:
         self.serve()
-        for path in ("/", "/__dev__/status", "/__dev__/reload.js"):
+        for path in ("/", "/__dev__/status", "/__dev__/reload.js", "/__dev__/components"):
             self.assertEqual(self.request(path, authenticated=False)[0], 401)
         self.assertEqual(self.request("/", headers={"Host": "attacker.example"})[0], 403)
         fields = {"csrf": "forged", "scenario": "minimal", "action": "scenario"}

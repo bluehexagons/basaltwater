@@ -415,6 +415,7 @@ def render_diagnostics(
         body += f'<p class="endpoint">Uses {html.escape(query.service)}, {WINDOWS[query.window].lower()} and {PRIORITIES[query.priority].lower()}. Message search text is excluded.</p>'
     footer = '<footer><a href="#service-filter">↑ Back to filters</a><a href="/">Back to dashboard</a><span>Loaded on request · no automatic refresh</span></footer>'
     return render_document(
+        client="enhance" if query.load else "static",
         title=f"Service diagnostics · {host}",
         style=style + STYLE,
         header=header,

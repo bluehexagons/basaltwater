@@ -3,7 +3,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="favicon.svg" type="image/svg+xml" sizes="any">
-<title>Web panel · Workshop · Basaltwater</title><style>* { box-sizing: border-box; }
+<title>Web panel · Workshop · Basaltwater</title><style>:root {
+  --control-height: 44px;
+  --control-radius: 8px;
+  --control-gap: 12px;
+  --focus-ring: 3px solid var(--accent);
+}
+* { box-sizing: border-box; }
 body {
   margin: 0;
   background: var(--bg);
@@ -25,7 +31,9 @@ body { overflow-wrap: anywhere; }
 .sidebar a:hover { background: var(--accent-soft); color: var(--accent); }
 a { color: var(--accent); text-underline-offset: .2em; }
 a:hover { text-decoration-thickness: 2px; }
-a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+:is(a, button, summary, input, select, textarea):focus-visible, .status:focus {
+  outline: var(--focus-ring); outline-offset: 3px;
+}
 h2, h3, #trust, #dashboard-sections { scroll-margin-top: 18px; }
 h2:target, h3:target, #trust:target h2 { color: var(--section-ink); }
 .refresh-link { color: var(--accent); display: inline-block; padding: 10px 0; text-underline-offset: 4px; }
@@ -43,9 +51,14 @@ header .refresh-link:not(.agent-primary):hover { background: var(--accent-soft);
 }
 .diagnostic-filters label { min-width: 0; font-weight: 650; }
 .diagnostic-filters > div { min-width: 0; }
-select, .diagnostic-filters input { display: block; width: 100%; min-height: 44px; margin-top: 6px; padding: 8px;
-  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font: inherit; }
-select:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+select, .diagnostic-filters input, .account-form input,
+.publishing-form :is(input:not([type="checkbox"], [type="hidden"], [type="radio"]), textarea) {
+  display: block; width: 100%; min-width: 0; min-height: var(--control-height);
+  margin-top: 6px; padding: 8px 10px; font: inherit; font-size: 1rem; font-weight: 400;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--control-radius);
+}
+:is(.account-form, .publishing-form) [aria-invalid=true] { border-color: var(--bad); border-inline-start-width: 4px; }
+:is(.account-form, .publishing-form) label { min-width: 0; font-weight: 650; }
 .sidebar a[aria-current="page"] { background: var(--accent-soft); color: var(--accent);
   box-shadow: inset 3px 0 var(--accent); font-weight: 700; }
 .metric a { display: inline-block; min-height: 44px; padding-top: 10px; color: var(--accent); font-size: .85rem; }
@@ -171,10 +184,6 @@ a.card:hover { border-color: var(--accent); background: linear-gradient(var(--ac
 .service-kind { color: var(--muted); font-size: .72rem; }
 .service-detail { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .service-arrow { color: var(--accent); font-size: 1.2rem; }
-.card:focus-visible, button:focus-visible, summary:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 3px;
-}
 .card-description { color: var(--muted); font-size: .8rem; }
 .card-status { display: flex; align-items: center; gap: 6px; font-size: .75rem; font-weight: 700; }
 .card-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
@@ -394,20 +403,32 @@ main > .catalog-nav { margin-bottom: 18px; }
 }
 .action p { max-width: 590px; margin: 4px 0 0; color: var(--muted); }
 button {
-  border: 0;
-  border-radius: 9px;
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
   background: var(--accent);
   color: var(--panel);
   font: inherit;
   font-weight: 750;
   padding: 10px 14px;
   cursor: pointer;
-  min-height: 44px;
+  min-height: var(--control-height);
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.account-secondary, .publishing-button.secondary {
+  background: var(--panel); color: var(--accent); border: 1px solid var(--accent);
+}
+.account-section .account-remove, .publishing-button.danger {
+  background: var(--panel); color: var(--bad); border: 1px solid var(--bad);
+}
 button:disabled { opacity: .65; cursor: not-allowed; }
+@media (forced-colors: active) {
+  :root { --focus-ring: 3px solid Highlight; }
+  button { border-color: ButtonText; }
+  button:disabled { border-color: GrayText; opacity: 1; }
+}
+
 .status {
   margin: 0 0 30px;
   padding: 15px 17px;
@@ -574,7 +595,7 @@ footer {
 <div class="panel-status" role="group" aria-label="Agent activity updates"><span data-source-health>Fresh</span><time data-source-time datetime="2026-01-01T09:00:00Z" title="2026-01-01T09:00:00Z">Observed 2026-01-01 09:00:00 UTC</time>
 <span data-panel-transport>Snapshot on page load</span><span data-update-controls hidden>
 <button type="button" data-panel-refresh>Refresh summary</button><button type="button" data-panel-pause title="Applies to all status updates in this tab">Pause updates</button></span>
-<span data-source-warnings></span><span class="panel-announcement" data-panel-announcement aria-live="polite" aria-atomic="true"></span></div><p class="panel-summary" data-panel-summary>0 running · 0 queued · 1 saved · 0 auto-paused · Latest run completed</p><span data-panel-elapsed hidden></span><p class="filesystem-note">Only this summary updates. Inspect changed runs or review requests again before deciding.</p></div><dl class="overview-grid"><div class="metric"><dt>Work queue</dt><dd><span class="metric-value ">Idle</span><span class="metric-description">0 queued · one run at a time</span></dd></div><div class="metric"><dt>Schedules</dt><dd><span class="metric-value ">0 repeating</span><span class="metric-description">0 drafts · 1 saved task</span></dd></div><div class="metric"><dt>Needs review</dt><dd><span class="metric-value ">0 auto-paused</span><span class="metric-description">0 saved tasks last failed or interrupted · retained history</span></dd></div><div class="metric"><dt>Latest finished run</dt><dd><span class="metric-value ">Complete</span><span class="metric-description">Review backup readiness</span></dd></div></dl><div class="agent-activity-notes"><p class="endpoint"><a class="refresh-link" href="agents.html?run=cccccccccccccccccccccccccccccccc#run-cccccccccccccccccccccccccccccccc">Review latest run</a> · 2026-01-01 09:15 UTC · 15m 00s duration</p><a class="refresh-link" href="tools.html">Prepare a system checkup or data task →</a></div></section>
+<span data-source-warnings></span><span class="panel-announcement" data-panel-announcement aria-live="polite" aria-atomic="true"></span></div><p class="panel-summary" data-panel-summary>0 running · 0 queued · 1 saved · 0 auto-paused · Latest run completed</p><span data-panel-elapsed hidden></span><p class="filesystem-note">Only this summary updates. Inspect changed runs or review requests again before deciding.</p></div><dl class="overview-grid"><div class="metric"><dt>Work queue</dt><dd><span class="metric-value ">Idle</span><span class="metric-description">0 queued · one run at a time</span></dd></div><div class="metric"><dt>Schedules</dt><dd><span class="metric-value ">0 repeating</span><span class="metric-description">0 drafts · 1 saved task</span></dd></div><div class="metric"><dt>Needs review</dt><dd><span class="metric-value ">0 auto-paused</span><span class="metric-description">0 saved tasks last failed or interrupted · 0 blocked · retained history</span></dd></div><div class="metric"><dt>Latest finished run</dt><dd><span class="metric-value ">Complete</span><span class="metric-description">Review backup readiness</span></dd></div></dl><div class="agent-activity-notes"><p class="endpoint"><a class="refresh-link" href="agents.html?run=cccccccccccccccccccccccccccccccc#run-cccccccccccccccccccccccccccccccc">Review latest run</a> · 2026-01-01 09:15 UTC · 15m 00s duration</p><a class="refresh-link" href="tools.html">Prepare a system checkup or data task →</a></div></section>
 <section aria-labelledby="services-heading">
 <h2 id="services-heading" class="section-title"><span class="section-icon tone-water"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18v18H3Z M3 8h18 M7 5.5h.01 M10 5.5h.01 M12 11l4 2v4l-4 2-4-2v-4Z"/></svg></span>Web services</h2>
 <div class="panel-live" data-panel-resource="web" data-panel-label="Web services" data-panel-snapshot="{&quot;schema&quot;:1,&quot;resource&quot;:&quot;web&quot;,&quot;observed_at&quot;:&quot;2026-01-01T09:00:00Z&quot;,&quot;freshness&quot;:&quot;fresh&quot;,&quot;interval_seconds&quot;:60,&quot;stale_after_seconds&quot;:180,&quot;warnings&quot;:[],&quot;data&quot;:{&quot;counts&quot;:{&quot;ready&quot;:2,&quot;attention&quot;:0,&quot;unavailable&quot;:1,&quot;unchecked&quot;:1},&quot;total&quot;:4,&quot;services&quot;:[{&quot;id&quot;:&quot;4d604493974fb3656cb93fd8&quot;,&quot;status&quot;:&quot;unchecked&quot;,&quot;text&quot;:&quot;Not checked&quot;},{&quot;id&quot;:&quot;eff02bf2ad3ecefe04eac912&quot;,&quot;status&quot;:&quot;ready&quot;,&quot;text&quot;:&quot;Responding&quot;},{&quot;id&quot;:&quot;94b249e2c794db2f9c58c1e3&quot;,&quot;status&quot;:&quot;ready&quot;,&quot;text&quot;:&quot;Responding&quot;},{&quot;id&quot;:&quot;c134005a583a04d256465f63&quot;,&quot;status&quot;:&quot;unavailable&quot;,&quot;text&quot;:&quot;Not responding&quot;}]},&quot;revision&quot;:&quot;a8f301fe6b6d03d66afb46c495cf64db1efc102e5e138d2f29c2e262feea915c&quot;}" data-source-health="fresh">

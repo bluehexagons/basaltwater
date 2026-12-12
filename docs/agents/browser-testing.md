@@ -78,6 +78,20 @@ verification or add this CA to the host trust store. The certificate and login
 survive source reloads; all CA material is removed when the development session
 ends. The same TLS option is available for pairing and approval development.
 
+### Component gallery
+
+Follow **Component gallery** in the development toolbar to open
+`/__dev__/components`. The page uses production styles, notices and controls
+with inert examples. It requires the same disposable login as other local
+pages. The installed service has no gallery route.
+
+After changing shared components, run
+`make browser-test BROWSER_ARGS='--grep "development gallery"'` to check
+keyboard focus, accessible descriptions, forced colors and reflow at 320 CSS
+pixels with double text size. Inspect the dark gallery capture in the private
+run directory. Regenerate the public examples with
+`.venv/bin/python scripts/export_brand.py` and check them with `make brand-check`.
+
 ### Specialized panels
 
 Select a first-party surface with the same command:

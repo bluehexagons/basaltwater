@@ -27,7 +27,7 @@ from common.service_tools.web_panel_publishing_history import (
 )
 from common.service_tools.web_panel_publishing_navigation import SCREENS, TOOL_SCREENS, href
 from common.service_tools.web_panel_publishing_writing import render_writing
-from common.service_tools.web_panel_templates import render_document
+from common.service_tools.web_panel_templates import render_document, render_notice
 from lib.publishing_rollouts import project_organization
 from lib.publishing_steam import api_key_saved
 
@@ -47,7 +47,7 @@ def _publishing_screen(state, page_style: str, title: str, view: str, content: s
         f'<a href="{_escape(href(tab))}"' + (' aria-current="page"' if tab == active else "") + f'>{SCREENS[tab]}</a>'
         for tab in tabs
     ) + '</nav>'
-    return render_document(title=title + " · Publishing", style=page_style + _STYLE, navigation=state.navigation("publishing"),
+    return render_document(client="live", title=title + " · Publishing", style=page_style + _STYLE, navigation=state.navigation("publishing"),
                            header='<header class="dashboard-header"><div><p class="eyebrow">Publishing</p><h1>' + _escape(title) + '</h1></div></header>',
                            content='<div class="publishing publishing-screen" data-publishing-screen>' + navigation + content + '</div>',
                            footer="")
@@ -85,7 +85,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         snapshot = {key: [] for key in ("projects", "tools", "accounts", "artifacts", "runs", "jobs", "drafts", "releases", "preparations")}
         sessions = []
         error = "Publishing state is unavailable. Check the VM account's private state directory and permissions."
-    notice = '<aside class="status failed" role="alert" tabindex="-1" autofocus>' + _escape(error) + '</aside>' if error else ""
+    notice = render_notice(error, failed=True) if error else ""
     if not secure:
         notice += '<p class="status">Read-only access. Open the panel over HTTPS as a non-root account to sign in or make changes.</p>'
     show_steam_releases = bool(steam or snapshot.get("releases") or view == "releases")
@@ -215,7 +215,7 @@ _STYLE = '''
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
   margin: 0; padding: 12px var(--publishing-padding); font-size: 1.1rem;
 }
-a.publishing-button { display: inline-flex; align-items: center; padding: 8px 12px; border-radius: 6px; text-decoration: none; font-weight: 700; }
+a.publishing-button { min-height: var(--control-height); max-width: 100%; display: inline-flex; align-items: center; padding: 8px 12px; border-radius: var(--control-radius); text-decoration: none; font-weight: 700; }
 .publishing a.publishing-button.primary { color: var(--bg); background: var(--accent); }
 .publishing a.publishing-button:hover { text-decoration: underline; }
 .publishing-activity { list-style: none; padding: 0; margin: 12px 0 0; }
@@ -310,7 +310,7 @@ a.publishing-button { display: inline-flex; align-items: center; padding: 8px 12
 .publishing-older { padding-inline: 4px; }
 .publishing-block { margin-bottom: 12px; padding-bottom: 8px; }
 .publishing-form {
-  display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 12px 0 16px;
+  display: flex; flex-wrap: wrap; align-items: end; gap: var(--control-gap); margin: 12px 0 16px;
 }
 .publishing-form > label { flex: 1 1 210px; }
 .publishing-form > .publishing-wide, .publishing-form > .publishing-checkbox { flex: 1 1 100%; }
@@ -320,15 +320,8 @@ a.publishing-button { display: inline-flex; align-items: center; padding: 8px 12
 .publishing-github-picker label { display:grid; gap:4px; }
 .publishing-github-picker select { max-width:100%; }
 .publishing-github-picker [data-github-results-status] { margin:0; }
-.publishing-form label { min-width: 0; font-weight: 650; }
 .publishing-form small { display: block; color: var(--muted); font-weight: 400; }
-.publishing-form input:not([type="checkbox"], [type="hidden"]), .publishing-form textarea {
-  display: block; width: 100%; min-height: 44px; margin-top: 6px; padding: 8px; font: inherit;
-  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
-}
-.publishing-form select { min-width: 0; }
 .publishing-form textarea { resize: vertical; }
-.publishing :is(summary, button, textarea):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .publishing-fields {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px;
   flex: 1 1 100%; min-width: 0; padding: 10px 12px 12px; margin: 0;
@@ -346,10 +339,6 @@ a.publishing-button { display: inline-flex; align-items: center; padding: 8px 12
 .publishing-fields > .publishing-field-help { grid-column: 1 / -1; }
 .publishing-checkbox { display: flex; align-items: center; min-height: 44px; gap: 9px; }
 .publishing-checkbox input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
-.publishing-button { min-height: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; border: 1px solid var(--accent); }
-.publishing-button.secondary { background: var(--panel); color: var(--accent); }
-.publishing-button.danger { background: var(--panel); color: var(--bad); border-color: var(--bad); }
-.publishing-button:hover { filter: brightness(.94); }
 .publishing-comparison pre { max-height: 32rem; overflow-wrap: anywhere; margin-top: 6px; font-size: .875rem; }
 @media (max-width: 700px) {
   .publishing-summary { grid-template-columns: 12px minmax(0, 1fr); }

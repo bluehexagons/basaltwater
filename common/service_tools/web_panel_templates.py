@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import html
 from collections.abc import Iterable
+from typing import Literal
+
+PanelClient = Literal["static", "enhance", "live"]
 
 
 NavigationItem = tuple[str, str, str | None]
@@ -390,6 +393,21 @@ def render_sidebar(items: Iterable[NavigationItem]) -> str:
     )
 
 
+def render_notice(message: str, *, heading: str = "", failed: bool = False, notice_id: str = "",
+                  focus: bool = True) -> str:
+    """Render plain-text feedback for a submission without taking focus on success."""
+    attrs = 'class="status failed" role="alert"' if failed else 'class="status complete" role="status"'
+    if failed and focus:
+        attrs += ' tabindex="-1" autofocus'
+    if notice_id:
+        attrs += f' id="{html.escape(notice_id, quote=True)}"'
+    title = f'<strong>{html.escape(heading)}</strong>' if heading else ""
+    body = html.escape(message)
+    if title or not failed:
+        body = f"<p>{body}</p>"
+    return f'<aside {attrs}>{title}{body}</aside>'
+
+
 def render_document(
     *,
     title: str,
@@ -399,6 +417,7 @@ def render_document(
     navigation: Iterable[NavigationItem],
     footer: str,
     refresh: str = "",
+    client: PanelClient = "static",
     favicon_href: str = "/favicon.svg",
 ) -> str:
     """Render the shared no-JavaScript document frame used by every panel view."""
@@ -411,14 +430,10 @@ def render_document(
     header = header.replace("</header>", render_texture(PAGE_TEXTURES.get(current, "basalt"), pattern_id="brand-header") + "</header>", 1)
     footer = footer.replace("</footer>", render_texture("water", pattern_id="brand-footer") + "</footer>", 1)
     enhancement = ""
-    live_content = any(marker in content for marker in (
-        'data-panel-resource=', 'data-publishing-announcement', 'data-workflow-announcement',
-        'data-publishing-build-jobs=', 'data-github-login=', 'data-github-repository-picker=',
-        'data-rollout-status=', 'data-publishing-screen', 'data-publishing-setup-picker=',
-    ))
-    if live_content or '<time data-local-time ' in content:
+    # The view owns its client contract. Time-only views need the script without live region styles.
+    if client != "static":
         from common.service_tools.web_panel_refresh import SCRIPT_TAG, STYLE
-        if live_content:
+        if client == "live":
             style += STYLE
         enhancement = SCRIPT_TAG
     return f'''<!doctype html>
