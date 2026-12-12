@@ -868,6 +868,8 @@ def _uploads_ready(details: dict, *, for_republication: bool = False) -> bool:
         run = item["run"]
         if not run or run["id"] != item["member"].get("run") or run["state"] not in SUCCESS:
             return False
+        if item.get("superseded") and not for_republication:
+            return False
         if item["member"]["provider"] == "butler" and rollout_channel_status(run) not in accepted:
             return False
         if item["member"]["provider"] == "steamcmd":
@@ -891,6 +893,7 @@ def replaced_uploads(details: list[dict]) -> bool:
     """A replaced channel can prevent the Steam switch that would finish this stage."""
     return all(not item["active"] and not item["commit_mismatch"] and _uploads_ready(item, for_republication=True)
                for item in details) and any(
+        member.get("superseded") or
         member["member"]["provider"] == "butler" and rollout_channel_status(member["run"]) == "different-build"
         for item in details for member in item["members"])
 

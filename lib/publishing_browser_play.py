@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from lib.publishing_itch import rollout_channel_status
 from lib.publishing_platforms import itch_browser_channel
+from lib.publishing_playtest import itch_uploads
 from lib.publishing_project_import import DiscoveryError, list_itch_games
 from lib.publishing_rollouts import SUCCESS, RolloutError, _require
 from lib.publishing_store import digest, now, safe_text
@@ -31,24 +32,16 @@ def editor_url(manager, run_id: str) -> str:
     return "https://itch.io/dashboard"
 
 
-def browser_setups(manager, db=None) -> dict:
+def browser_setups(manager, db=None, *, channels=None) -> dict:
     """Index the latest successful upload per web channel, including older installations."""
     if db is None:
         with manager.store.transaction() as connection:
-            return browser_setups(manager, connection)
+            return browser_setups(manager, connection, channels=channels)
     confirmed = {item["target"]: item for item in manager.store.records(db, "browser_play")}
-    rows = db.execute("""
-        SELECT id, json_extract(document, '$.project_config.target')
-        FROM records WHERE kind='runs' AND json_extract(document, '$.operation')='upload'
-        AND json_extract(document, '$.project_config.provider')='butler'
-        AND json_extract(document, '$.state') IN ('uploaded','operator-confirmed')
-        ORDER BY json_extract(document, '$.created') DESC, rowid DESC
-        """)
-    latest = {}
-    for run_id, target in rows:
-        if target not in latest and itch_browser_channel(target):
-            latest[target] = {"run": run_id, "confirmed": confirmed.get(target)}
-    return latest
+    if channels is None:
+        channels = itch_uploads(db)
+    return {target: {"run": run_id, "confirmed": confirmed.get(target)}
+            for target, (run_id, _) in channels.items() if itch_browser_channel(target)}
 
 
 def setup_for(run: dict | None, setups: dict) -> dict | None:

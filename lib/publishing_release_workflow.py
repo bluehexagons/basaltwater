@@ -5,9 +5,10 @@ from __future__ import annotations
 from lib.publishing import Publishing, destination_revision, target
 from lib.publishing_github import expand_asset_pattern, published_release_archives
 from lib.publishing_platforms import itch_browser_channel, suggest_itch_archive
+from lib.publishing_playtest import PlaytestBuilds
 from lib.publishing_project_import import itch_game
 from lib.publishing_rollouts import (
-    EDITIONS, RolloutError, _find, _require, _source_revisions, _track_sources, approve_rollout, destination_matches_group, github_group,
+    EDITIONS, SUCCESS, RolloutError, _find, _require, _source_revisions, _track_sources, approve_rollout, destination_matches_group, github_group,
     ready_to_approve, replaced_uploads, review_token, rollout_archive_fields, rollout_complete, rollout_details, save_track, start_rollout,
 )
 from lib.publishing_store import digest, now, safe_text
@@ -258,7 +259,7 @@ def start_release(manager: Publishing, preview: dict, expected: str, tools: froz
             previous = prior["workspace"]
             if (not (prior["replaced"] or prior["stage"] == "live" and prior["complete"]) or
                     previous.get("original", previous["id"]) != expected or previous["plan"] != preview["plan"]):
-                raise RolloutError("Choose a completed Default release or a replaced itch.io build with the same files and settings.")
+                raise RolloutError("Choose a completed Default release or a replaced build with the same files and settings.")
         group = _require(db, "publishing_groups", preview["group"]["id"], "project")
         current = _track_set(manager, db, group, tools, preview["scope"])
         revisions = {stage: [(digest(item["track"]), digest(item["revisions"])) for item in tracks]
@@ -318,6 +319,19 @@ def workspace_details(manager: Publishing, group_id: str, workspace_id: str, *, 
     initial = not any(details["rollout"].get("approved_by") for details in current)
     ready = eligible if not (blocked or web_missing or initial and len(eligible) != len(current)) else []
     token = digest([(item["rollout"]["id"], review_token(item)) for item in ready]) if ready else ""
+    historical = []
+    if not blocked and not initial:
+        builds = PlaytestBuilds(db)
+        for details in current:
+            for item in details["members"]:
+                member, run = item["member"], item["run"]
+                if (run and member.get("run") == run["id"] and run["state"] in SUCCESS
+                        and builds.changed(member, run, details["release"])):
+                    if stage == "testing":
+                        item["superseded"] = True
+                    else:
+                        # A finished Default review remains a receipt for that release.
+                        historical.append(member["target"])
     complete = bool(current) and not blocked and all(rollout_complete(details) for details in current)
     replaced = not blocked and not complete and replaced_uploads(current)
     default_changed = False
@@ -326,7 +340,7 @@ def workspace_details(manager: Publishing, group_id: str, workspace_id: str, *, 
         default_changed = plan_changed(db, workspace, tracks, {}, stage="live")
     return {"workspace": workspace, "group": group, "stage": stage, "stages": stages, "current": current, "ready": ready,
             "review": token, "blocked": blocked, "mismatch": mismatch, "web_missing": web_missing,
-            "complete": complete, "replaced": replaced, "default_changed": default_changed}
+            "complete": complete, "replaced": replaced, "default_changed": default_changed, "historical": historical}
 
 
 def approve_stage(manager: Publishing, group_id: str, workspace_id: str, expected: str,
@@ -342,6 +356,8 @@ def approve_stage(manager: Publishing, group_id: str, workspace_id: str, expecte
 
 def prepare_live(manager: Publishing, group_id: str, workspace_id: str, principal: str, tools: frozenset[str]) -> None:
     view = workspace_details(manager, group_id, workspace_id)
+    if view["stage"] == "testing" and view["replaced"]:
+        raise RolloutError("A Testing build changed. Restart Testing and playtest this version again.")
     if view["default_changed"]:
         raise RolloutError("Default storefronts changed. Review the current release before publishing.")
     if view["stage"] == "testing" and not view["group"].get("git_source"):
@@ -364,6 +380,8 @@ def prepare_live(manager: Publishing, group_id: str, workspace_id: str, principa
         workspace = view["workspace"]
         if view["stage"] == "live":
             return
+        if view["replaced"]:
+            raise RolloutError("A Testing build changed. Restart Testing and playtest this version again.")
         if not view["complete"] or not workspace["plan"]["live"]:
             raise RolloutError("Finish the testing uploads and required storefront switches before preparing the Default release.")
         if view["default_changed"]:

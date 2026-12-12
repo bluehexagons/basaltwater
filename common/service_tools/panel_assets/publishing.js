@@ -142,6 +142,27 @@
             }
         });
     }
+    function enablePageCopy(root) {
+        if (!navigator.clipboard?.writeText)
+            return;
+        for (const card of root.querySelectorAll('[data-storefront]')) {
+            const button = card.querySelector('[data-copy-page]');
+            const page = card.querySelector('a');
+            const status = card.querySelector('[role="status"]');
+            if (!(button instanceof HTMLButtonElement) || !page || !status)
+                continue;
+            button.hidden = false;
+            button.addEventListener('click', async () => {
+                try {
+                    await navigator.clipboard.writeText(page.href);
+                    status.textContent = 'Page link copied.';
+                }
+                catch {
+                    status.textContent = 'Copy the link manually from the itch.io page above.';
+                }
+            });
+        }
+    }
     // Each live region owns one timer and at most one request. Pausing for a
     // hidden page cancels the request without counting it as a failure.
     function watchPublishing(root, update) {
@@ -427,6 +448,7 @@
         if (current.isEqualNode(next))
             return;
         preserveForms(current, next);
+        enablePageCopy(next);
         current.replaceWith(next);
         if (wasFocused)
             restoreFocus(next, focused, next);
@@ -484,6 +506,7 @@
             });
         const rollout = document.querySelector('[data-rollout-status]');
         if (rollout instanceof HTMLElement) {
+            enablePageCopy(rollout);
             const state = () => rollout.querySelector('[data-rollout-content]')?.dataset;
             watchPublishing(rollout, {
                 url: rollout.dataset.rolloutStatus, interval: 2500,

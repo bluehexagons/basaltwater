@@ -377,12 +377,22 @@ at the last check. Open the storefront to confirm what players see now.
 For a Steam playtest, select the testing branch under **Properties → Betas**
 before launching.
 
-Use **Review promotion** after Testing finishes. Compare the previous Default
-versions with the proposed release and playtest the selected builds. Preparing
-Default and approving its uploads are separate steps.
+Use **Review promotion** after Testing finishes. **Test this release** groups
+each itch.io page with its channels and lists the Steam apps, branches and
+BuildIDs to try. **Copy page link** copies the itch.io URL. Anyone opening
+a restricted page still needs access. Expand **Upload receipts and storefront
+checks** to recheck an itch.io upload or inspect its history.
+
+After playtesting, choose **Review changes on Default** to compare versions.
+Preparing Default and approving its uploads are separate steps. After the
+release, check the Default pages and opt out of Steam betas before launching.
 If Default settings change during Testing, open **Review this version**
 to check the new destinations and files. If itch.io reports another build
 on a Testing channel, choose **Review this version → Restart Testing**.
+Use the same steps if Basaltwater records a newer upload to that channel
+or a different BuildID on the same Steam testing branch. The panel checks
+its local records again before it prepares Default. Changes made outside
+Basaltwater may only be visible on the storefront.
 Approve the new uploads and playtest again before preparing Default.
 
 For updates, expand **Release notifications** on a GitHub project. Choose
@@ -393,7 +403,10 @@ prerelease when available. Checks pause while archived. **Turn off checks**
 clears the saved notice. A preparation schedule is a separate feature.
 
 **Release history** groups previous reviews by version. Open the review to
-resume an interrupted upload. To publish an earlier completed Default version
+resume an interrupted upload. **Past release** keeps the original receipts
+when a newer build is recorded on a Default destination. Choose **View
+current destinations** to see the latest recorded versions.
+To publish an earlier completed Default version
 again, choose **Review this version → Republish this version**. Confirm the
 files and storefront settings, then prepare again. This requires the original
 sources to remain available. For local exports, restore the original completed

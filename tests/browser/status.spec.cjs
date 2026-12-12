@@ -183,7 +183,8 @@ with TemporaryDirectory() as directory:
             else:
                 print(render_publishing(state, _PAGE_STYLE, view="destination", destination_id=fields["id"]))
         elif mode in {"steam-switches", "release-project", "release-promote", "release-activity", "release-replaced",
-                      "testing-replaced", "testing-restart", "default-changed", "browser-project", "browser-review", "browser-confirmed"}:
+                      "testing-replaced", "testing-restart", "testing-newer", "default-changed", "default-finished", "default-past",
+                      "browser-project", "browser-review", "browser-confirmed", "browser-update"}:
             from common.service_tools import web_panel_publishing_workflow as workflow
             from tests.test_publishing_release_workflow import ReleaseWorkflowTests
             fixture = ReleaseWorkflowTests()
@@ -205,20 +206,32 @@ with TemporaryDirectory() as directory:
                 with patch.object(workflow, "api_key_saved", return_value=True):
                     if mode not in {"steam-switches", "testing-replaced", "testing-restart"}:
                         fixture.finish(workspace)
-                    if mode in {"release-project", "release-promote", "release-activity", "browser-confirmed"}:
+                    if mode in {"release-project", "release-promote", "release-activity", "browser-confirmed", "browser-update"}:
                         web = next(row for row in fixture.records("runs") if row["project_config"]["target"].endswith(":demo-web"))
                         publishing_action(state, "itch-browser-play", {"run":web["id"], "confirmation":"yes"})
+                        if mode == "browser-update":
+                            with fixture.manager.store.transaction() as db:
+                                prior, = fixture.manager.store.records(db, "browser_play")
+                                fixture.manager.store.put(db, "browser_play", {**prior, "run": "previous", "version": "v1.1"})
+                                fixture.manager.store.put(db, "runs", {**web, "itch_observation": {}})
                     if mode == "default-changed":
                         with fixture.manager.store.transaction() as db:
                             track = fixture.manager.store.get(db, "publishing_tracks", preview["plan"]["live"][0]["track"])
                             destination = fixture.manager.store.get(db, "projects", track["destinations"][-1])
                             fixture.manager.store.put(db, "projects", {**destination, "github_asset": "another.zip"})
-                    if mode == "release-replaced":
+                    if mode in {"release-replaced", "default-finished", "default-past"}:
                         with patch("lib.publishing_release_workflow.release_catalog", return_value=[fixture.release]):
                             workflow.prepare_live(fixture.manager, fixture.group["id"], workspace["id"], "operator", fixture.tools)
                         fixture.prepare(workspace)
                         fixture.approve(workspace)
                         fixture.finish(workspace)
+                    if mode in {"testing-newer", "default-past"}:
+                        with fixture.manager.store.transaction() as db:
+                            target = "studio/game:demo-web" if mode == "default-past" else "studio/game-test:demo-web"
+                            upload = next(r for r in fixture.manager.store.records(db, "runs")
+                                          if r["project_config"]["target"] == target)
+                            fixture.manager.store.put(db, "runs", {**upload, "id": "newer", "receipt": "789",
+                                                                  "created": upload["created"] + 1})
                     if mode in {"release-replaced", "testing-replaced", "testing-restart"}:
                         run = next(item["run"] for item in fixture.read(workspace)["current"][0]["members"]
                                    if item["member"]["provider"] == "butler")
@@ -1300,6 +1313,9 @@ test('GitHub quick setup keeps archive and storefront choices through review and
 });
 
 test('publishing project shows storefront observations and a direct promotion review', async ({page}, info) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { window.copiedPage = text; }}});
+  });
   const headers = (await page.request.get(origin + '/')).headers();
   await page.route(origin + '/publishing/release?**', route =>
     route.fulfill({headers, body: publishingFragment('release-promote')}));
@@ -1314,10 +1330,81 @@ test('publishing project shows storefront observations and a direct promotion re
   await page.getByRole('link', {name: 'Activity', exact: true}).click();
   await page.getByRole('link', {name: 'Review promotion'}).click();
   await expect(page.locator('#promote')).toBeInViewport();
-  await expect(page.locator('#promote')).toContainText('Changes on Default');
-  await expect(page.locator('#promote input[type=checkbox]')).not.toBeChecked();
+  const launch = page.locator('#promote');
+  await expect(launch.getByRole('link', {name: /itch.io/})).toHaveAttribute('href', 'https://studio.itch.io/game-test');
+  await expect(launch.getByRole('link', {name: 'Open demo in Steam'})).toHaveAttribute('href', 'steam://run/200');
+  await launch.getByRole('button', {name: 'Copy page link'}).click();
+  await expect(launch.getByRole('status')).toHaveText('Page link copied.');
+  expect(await page.evaluate(() => window.copiedPage)).toBe('https://studio.itch.io/game-test');
+  await launch.getByRole('link', {name: /Review changes/}).click();
+  await expect(page.locator('#default-review')).toBeInViewport();
+  await expect(page.locator('#default-review')).toContainText('Changes on Default');
+  await expect(page.locator('#default-review input[type=checkbox]')).not.toBeChecked();
   await page.screenshot({path: info.outputPath('promote.png'), fullPage: true});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await page.getByText('Upload receipts and storefront checks').click();
+  await expect(page.getByRole('button', {name: 'Check itch.io again'})).toHaveCount(2);
+});
+
+test('Default release links arrive with the final poll and survive clipboard denial', async ({page}, info) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText: async () => { throw Error('denied'); }}});
+  });
+  const url = origin + '/publishing/release?group=fixture';
+  const waiting = publishingFragment('steam-switches').replace('data-rollout-content data-active="false"',
+    'data-rollout-content data-active="true"');
+  const finished = publishingFragment('default-finished');
+  await page.route(url, route => route.fulfill({headers, body: waiting}));
+  await page.route(origin + '/publishing/release-status?*', route =>
+    route.fulfill({contentType: 'text/html', body: finished}));
+  await page.goto(url);
+  const launch = page.getByRole('region', {name: 'Check the Default release'});
+  await expect(launch.getByRole('link', {name: /itch.io/})).toHaveAttribute('href', 'https://studio.itch.io/game');
+  await launch.getByRole('button', {name: 'Copy page link'}).click();
+  await expect(launch.getByRole('status')).toContainText('Copy the link manually');
+  await expect(page.locator('#default-review')).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Confirm browser play'})).toBeVisible();
+  await page.screenshot({path: info.outputPath('default-complete.png'), fullPage: true});
+});
+
+test('a past Default release retains receipts without offering the current build for playtesting', async ({page}) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/release?group=fixture';
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('default-past')}));
+  await page.goto(url);
+  await expect(page.getByText('Past release', {exact: true})).toBeVisible();
+  await expect(page.getByRole('link', {name: 'View current destinations'})).toBeVisible();
+  await expect(page.getByText(/A newer Default build was recorded for studio\/game:demo-web/)).toBeVisible();
+  await expect(page.getByRole('link', {name: 'Upload details'})).toHaveCount(4);
+  await expect(page.locator('[data-copy-page]')).toHaveCount(0);
+});
+
+test('a newer Testing upload removes launch and promotion actions from the older review', async ({page}) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/release?group=fixture';
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('testing-newer')}));
+  await page.goto(url);
+  await expect(page.getByRole('alert')).toContainText('Restart Testing');
+  await expect(page.getByRole('link', {name: 'Review this version'})).toHaveAttribute('href', /tag=v1\.2\.3/);
+  await expect(page.getByRole('button', {name: 'Prepare for Default'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Copy page link'})).toHaveCount(0);
+});
+
+test('an earlier browser playtest keeps the new unverified upload visible for review', async ({page}) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/release?group=fixture';
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('browser-update')}));
+  await page.goto(url);
+  await expect(page.getByText(/could not verify studio\/game-test:demo-web/)).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Check itch.io', exact: true})).toBeVisible();
+  const retest = page.locator('summary').filter({hasText: 'Playtest this build'});
+  await expect(retest).toContainText('v1.1');
+  await retest.click();
+  await expect(page.getByRole('link', {name: /Play on itch.io/})).toBeVisible();
+  await page.getByRole('button', {name: 'Confirm this build'}).click();
+  await expect(page.getByRole('checkbox', {name: /I played/})).toBeFocused();
+  await expect(page.getByRole('checkbox', {name: /I tested/})).not.toBeChecked();
 });
 
 test('Steam switch refresh keeps a manual BuildID on its own edition', async ({page}) => {
@@ -2536,5 +2623,5 @@ test('browser setup distinguishes uploads from a confirmed itch.io playtest', as
   expect(fields.get('run')).toBeTruthy();
   expect(fields.get('rollout')).toBeTruthy();
   await expect(setup).toHaveCount(0);
-  await expect(page.locator('#promote input[type=checkbox]')).not.toBeChecked();
+  await expect(page.locator('#default-review input[type=checkbox]')).not.toBeChecked();
 });

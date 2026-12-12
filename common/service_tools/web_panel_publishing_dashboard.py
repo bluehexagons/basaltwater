@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from common.service_tools.web_panel_publishing_activity import WORKFLOW_STATUS_PATH
 from common.service_tools.web_panel_publishing_components import _disclose, _escape, _hidden, _link, _panel, _status, _time
+from common.service_tools.web_panel_publishing_playtest import itch_page
 from lib.publishing_release_workflow import STAGES, _stage, workspace_route_available
 from lib.publishing_rollouts import EDITIONS, git_build_source
 
@@ -127,8 +128,8 @@ def _storefront(provider, target, branch):
         return (f'<a href="https://partner.steamgames.com/apps/builds/{_escape(target)}">Steam · App {_escape(target)}</a>'
                 f' · {_escape(branch)}')
     game, _, channel = target.partition(":")
-    owner, _, slug = game.partition("/")
-    return f'<a href="https://{_escape(owner)}.itch.io/{_escape(slug)}">Open {_escape(game)} on itch.io</a> · {_escape(channel)}'
+    return (f'<a href="{_escape(itch_page(game))}" target="_blank" rel="noopener noreferrer">'
+            f'Open {_escape(game)} on itch.io</a> · {_escape(channel)}')
 
 
 def stage_cards(tracks, projects, info, *, secure):

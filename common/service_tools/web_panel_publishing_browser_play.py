@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from common.service_tools.web_panel_publishing_components import _checkbox, _escape, _hidden, _status, _time
-from lib.publishing import editor_link
+from common.service_tools.web_panel_publishing_playtest import itch_page
 from lib.publishing_browser_play import setup_for
 
 
@@ -14,7 +14,7 @@ def setup_card(run, setups, form, *, rollout=""):
     config = run["project_config"]
     game, _, channel = config["target"].partition(":")
     anchor = "browser-" + run["id"]
-    page = _escape(editor_link(config).removesuffix("/devlog"))
+    page = _escape(itch_page(game))
     editor = "/publishing/itch-editor?run=" + _escape(run["id"])
     external = 'target="_blank" rel="noopener noreferrer"'
     steps = (
@@ -31,8 +31,12 @@ def setup_card(run, setups, form, *, rollout=""):
         summary = (_status("Browser setup confirmed", "success") + " " + _escape(confirmed["by"]) +
                    version + " · " + _time(confirmed["at"]))
         if confirmed["run"] != run["id"]:
+            summary += ' · Playtest this build'
+            steps = ('<p>The page was set up earlier. Play this upload to check it still works.</p>'
+                     f'<a href="{page}" {external}>Play on itch.io ↗</a>'
+                     '<details><summary>Review browser settings</summary>' + steps + '</details>')
             steps += form("itch-browser-play", fields, "Confirm this build", fragment=anchor)
-        return (f'<details id="{anchor}" class="publishing-disclosure"><summary>{summary}</summary>' +
+        return (f'<details id="{anchor}" data-publishing-card="{anchor}" class="publishing-disclosure"><summary>{summary}</summary>' +
                 steps + '</details>')
     return (f'<section class="publishing-approval publishing-browser-play" id="{anchor}" aria-labelledby="{anchor}-title">'
             f'<h3 id="{anchor}-title">Set up browser play on itch.io</h3>'

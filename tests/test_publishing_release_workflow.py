@@ -147,6 +147,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(prior, self.records("runs")[-6:])
         self.assertTrue(self.read(original)["complete"])
         self.assertTrue(self.read(review)["complete"])
+        self.assertIn("studio/game:demo-web", self.read(original)["historical"])
+        self.assertFalse(self.read(review)["historical"])
+        history = dashboard(self.manager)[self.group["id"]]["reviews"]
+        self.assertEqual(history[original["id"]]["status"], "Past release")
+        self.assertTrue(history[original["id"]]["complete"])
         self.assertEqual(len(self.records("releases")), 8)
 
     def test_replaced_itch_channel_can_be_prepared_again_but_cannot_be_promoted(self):
@@ -212,6 +217,53 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertTrue(all(row["project_config"]["provider"] == "butler" for row in queued))
         self.finish(review)
         self.assertTrue(dashboard(self.manager)[group]["history"][0]["promote"])
+
+    def test_new_testing_upload_during_github_lookup_prevents_promotion_and_allows_restart(self):
+        preview = self.preview()
+        group = self.group["id"]
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.finish(workspace)
+        run = next(row for row in self.records("runs") if row["project_config"]["target"].endswith(":windows"))
+
+        def upload(*args):
+            with self.manager.store.transaction() as db:
+                self.manager.store.put(db, "runs", {**run, "id": "standalone", "created": run["created"] + 1,
+                                                     "receipt": "789", "build_id": "v2"})
+            return [self.release]
+
+        with patch("lib.publishing_release_workflow.release_catalog", side_effect=upload):
+            with self.assertRaises(RolloutError):
+                prepare_live(self.manager, group, workspace["id"], "operator", self.tools)
+        self.assertEqual(self.read(workspace)["stage"], "testing")
+        self.assertTrue(self.read(workspace)["replaced"])
+        summary = dashboard(self.manager)[group]["history"][0]
+        self.assertFalse(summary["promote"])
+        self.assertTrue(summary["replaced"])
+        with patch("lib.publishing_release_workflow.release_catalog") as lookup:
+            with self.assertRaisesRegex(RolloutError, "Restart Testing"):
+                prepare_live(self.manager, group, workspace["id"], "operator", self.tools)
+            lookup.assert_not_called()
+        restarted = start_release(self.manager, preview, preview["id"], self.tools, repeat=workspace["id"])
+        self.assertNotEqual(restarted["id"], workspace["id"])
+        self.assertEqual(len(self.records("runs")), 5)
+
+    def test_only_a_new_build_on_the_same_steam_branch_invalidates_testing(self):
+        preview = self.preview()
+        group = self.group["id"]
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.finish(workspace)
+        switch = self.records("releases")[0]
+        for branch, build, changed in [("default", "789", False), ("Testing", switch["build_id"], False),
+                                       ("testing", "789", True)]:
+            with self.manager.store.transaction() as db:
+                self.manager.store.put(db, "releases", {**switch, "id": "later", "branch": branch,
+                                                        "build_id": build, "confirmed_at": switch["confirmed_at"] + 1})
+            self.assertEqual(self.read(workspace)["replaced"], changed)
+            self.assertEqual(dashboard(self.manager)[group]["history"][0]["promote"], not changed)
 
     def test_default_mapping_change_invalidates_promotion_before_github_lookup(self):
         preview = self.preview()
