@@ -87,7 +87,17 @@ SCRIPT = r'''(() => {
     if (['host', 'services'].includes(region.name)) metrics(root, data.metrics);
     if (region.name === 'services') {
       const attention = data.metrics.filter(row => row.value !== 'active').length;
-      text(root, '[data-service-summary]', `${data.metrics.length} records${attention ? ` · ${attention} inactive or unavailable` : ''} · cached up to 30 seconds`);
+      const total = data.metrics.length;
+      const cards = root.querySelectorAll('[data-panel-metric]');
+      const changed = total !== cards.length || Array.from(cards).some(card =>
+        !data.metrics.some(row => row.label === card.dataset.panelMetric));
+      root.querySelector('[data-service-change]').hidden = !changed;
+      const empty = root.querySelector('[data-service-empty]');
+      if (empty) {
+        empty.hidden = changed;
+        if (!changed) empty.textContent = 'No supported local services were found.';
+      }
+      text(root, '[data-service-summary]', `${total} ${total === 1 ? 'record' : 'records'}${attention ? ` · ${attention} inactive or unavailable` : ''} · cached up to 30 seconds`);
     }
     if (region.name === 'web') {
       const counts = data.counts;

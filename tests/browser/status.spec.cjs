@@ -1738,12 +1738,23 @@ test('status polling preserves scan forms and filters and updates only explicitl
   ]})}));
   await localServices.locator('[data-panel-refresh]').click();
   await expect(localServices.locator('.metric-value')).toHaveText('failed');
-  await expect(localServices.locator('[data-service-summary]')).toHaveText('1 records · 1 inactive or unavailable · cached up to 30 seconds');
+  await expect(localServices.locator('[data-service-summary]')).toHaveText('1 record · 1 inactive or unavailable · cached up to 30 seconds');
+  const changed = localServices.locator('[data-service-change]');
+  await expect(changed).toBeHidden();
+  await page.route(api + 'services', route => route.fulfill({json: observation('services', {metrics: [
+    {label: 'Replacement', value: 'active', description: 'New service'},
+  ]})}));
+  await localServices.locator('[data-panel-refresh]').click();
+  await expect(changed.getByRole('link')).toBeVisible();
+  await expect(changed.getByRole('link')).toHaveAttribute('href', '/services?load=1');
   await page.route(api + 'services', route => route.fulfill({json: observation('services', {metrics: []})}));
   await localServices.locator('[data-panel-refresh]').click();
   await expect(localServices.locator('.metric-value')).toHaveText('Unavailable');
   await expect(localServices.locator('.metric-description')).toContainText('Not reported in the latest snapshot');
   await expect(localServices.locator('[data-service-summary]')).toHaveText('0 records · cached up to 30 seconds');
+  await changed.getByRole('link').click();
+  await expect(changed).toBeHidden();
+  await expect(localServices.locator('.metric-value')).toHaveText('active');
 });
 
 test.describe('status no JavaScript fallback', () => {

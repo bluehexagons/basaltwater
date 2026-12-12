@@ -148,7 +148,7 @@ class Scenario:
         self.replace(state, "notification_events", return_value=[])
         self.replace(panel, "collect_service_health", return_value=[] if self.name == "empty" else [
             {"label": "Synthetic web service", "value": "failed" if self.name == "degraded" else "active",
-             "description": "Simulated service; no host query"},
+             "description": "nginx.service · simulated", "unit": "nginx.service"},
         ])
         sources = {"nginx.service": "Synthetic web service"}
         if self.features.t3:

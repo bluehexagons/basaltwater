@@ -10,7 +10,9 @@ from dataclasses import dataclass
 
 from lib.systemd_timers import format_timer_next_trigger
 
-from common.service_tools.web_panel_templates import NavigationItem, panel_navigation, render_document, render_heading
+from common.service_tools.web_panel_templates import (
+    BRAND_NETWORK, INSPECTION_STYLE, NavigationItem, inspection_header, panel_navigation, render_document, render_heading,
+)
 from common.service_tools.web_panel_diagnostics import JOB_SERVICES, _bounded_command
 from common.service_tools.web_panel_storage import render_storage
 from common.service_tools.web_panel_agent_tools import tool_link
@@ -22,6 +24,22 @@ _PROPERTIES = (
     "Result", "ExecMainStartTimestamp", "ExecMainExitTimestamp", "ExecMainStatus",
 )
 _COLLECTOR = threading.BoundedSemaphore(1)
+STYLE = """
+section.job-card {border:1px solid var(--divider);border-left:4px solid var(--line);box-shadow:none;
+  padding:16px 18px 6px;margin-top:14px;scroll-margin-top:16px}
+section.job-card.error {border-left-color:var(--bad)}
+section.job-card.warning {border-left-color:var(--warning)}
+section.job-card .event-head {align-items:center;flex-wrap:wrap;gap:6px 12px}
+.job-badges {display:flex;flex-wrap:wrap;gap:6px}
+.job-card .job-facts {margin:12px 0;gap:10px 20px;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
+.job-card .inspection-actions {border-top:1px solid var(--divider)}
+.job-card details {margin:0 auto 0 0}
+.job-card details[open] {width:100%}
+.job-card details[open] dl {margin-top:0}
+.job-index {margin:0}
+.job-index nav.catalog-nav {margin:0;padding:0 0 10px}
+@media(max-width:560px){section.job-card .event-head {align-items:start}.job-card .inspection-actions details {width:100%}}
+"""
 
 
 @dataclass(frozen=True)
@@ -115,12 +133,29 @@ def render_jobs(
     navigation: Iterable[NavigationItem] | None = None,
     agent_tools: bool = False,
 ) -> str:
-    content = '<p class="empty">Select Load scheduled jobs to inspect maintenance timers and their last runs.</p>'
+    content = f'<div class="empty-art">{BRAND_NETWORK}<p>Select Load scheduled jobs to inspect maintenance timers and their last runs.</p></div>'
+    plan = tool_link("maintenance", "Prepare an agent maintenance plan") if agent_tools else ""
     if load:
         snapshot = collect_jobs()
         notices = "".join(f"<li>{html.escape(issue)}</li>" for issue in snapshot.issues)
         content = f'<aside class="audit-issues" role="status"><strong>Collection notice</strong><ul>{notices}</ul></aside>' if notices else ""
-        content += f'<p class="count">{len(snapshot.jobs)} installed jobs · {snapshot.absent} timers not installed · attention items first</p>'
+        storage = any(job["service"] == "storage-ops.service" for job in snapshot.jobs)
+        if snapshot.jobs:
+            total = len(snapshot.jobs)
+            attention = sum(job["tone"] != "info" for job in snapshot.jobs)
+            summary = f'{total} installed {"job" if total == 1 else "jobs"}'
+            if attention:
+                summary += f' · {attention} {"needs" if attention == 1 else "need"} attention'
+            links = "".join(f'<a href="#job-{html.escape(job["service"])}">{html.escape(job["label"])}</a>'
+                            for job in snapshot.jobs)
+            if storage:
+                links += '<a href="#storage-heading">Storage integrity</a>'
+            content += (f'<div class="inspection-bar"><p><strong>{summary}</strong></p>'
+                        f'<details class="job-index"><summary>Jump to a job</summary>'
+                        f'<nav class="catalog-nav" aria-label="Installed jobs">{links}</nav></details>{plan}</div>')
+            plan = ""
+        elif snapshot.issues:
+            content += '<p class="empty">No timer details were returned. Refresh scheduled jobs to try again.</p>'
         for job in snapshot.jobs:
             result_tone = "success" if job["status"] == "Last run succeeded" else job["tone"]
             timer_badge = (
@@ -139,23 +174,26 @@ def render_jobs(
             }
             primary_facts = "".join(facts.pop(key) for key in ("next", "finished", "enabled"))
             url = "/logs?" + urllib.parse.urlencode({"service": job["service"], "window": "24h", "priority": "7"})
-            content += f'''<section class="event job-card" aria-label="{html.escape(job['label'], quote=True)}">
-<div class="event-head">{render_heading(job['label'], "jobs")}<div>{timer_badge}<span class="badge {result_tone}">{html.escape(job['status'])}</span></div></div>
-<dl class="job-facts">{primary_facts}</dl><details><summary>Run and timer details</summary><dl class="job-facts">{"".join(facts.values())}</dl></details><a class="refresh-link" href="{html.escape(url, quote=True)}">Inspect job logs</a>
-{tool_link("job", "Prepare agent job review", service=job["service"], window="168h", priority="7") if agent_tools else ""}</section>'''
+            content += f'''<section class="event job-card {job["tone"]}" id="job-{html.escape(job["service"])}" tabindex="-1" aria-label="{html.escape(job['label'], quote=True)}">
+<div class="event-head">{render_heading(job['label'], "jobs")}<div class="job-badges">{timer_badge}<span class="badge {result_tone}">{html.escape(job['status'])}</span></div></div>
+<dl class="job-facts">{primary_facts}</dl><div class="inspection-actions"><details><summary>Run and timer details</summary><dl class="job-facts">{"".join(facts.values())}</dl></details><a href="{html.escape(url, quote=True)}">Inspect job logs</a>
+{tool_link("job", "Prepare agent job review", service=job["service"], window="168h", priority="7") if agent_tools else ""}</div></section>'''
         if not snapshot.jobs and not snapshot.issues:
             content += '<p class="empty">No supported maintenance timers are installed.</p>'
-        if any(job["service"] == "storage-ops.service" for job in snapshot.jobs):
+        if snapshot.absent:
+            content += f'<p class="inspection-note">{snapshot.absent} supported {"timer is" if snapshot.absent == 1 else "timers are"} not installed.</p>'
+        if storage:
             content += render_storage()
-    header = f'''<header><p class="eyebrow">Basaltwater web panel</p><h1>Scheduled jobs</h1>
-<p class="lede">Update, security, and housekeeping jobs on <code>{html.escape(host)}</code>.</p></header>'''
-    body = f'''<form class="job-load" method="get" action="/jobs"><button name="load" value="1">Load scheduled jobs</button></form>
-<p class="endpoint">A snapshot of managed system timers. Times use the host timezone; interval deadlines are approximate. Inactive job services are normal between runs. Results may reset after a reboot or service-manager reload.</p>
-{tool_link("maintenance", "Prepare an agent maintenance plan") if agent_tools else ""}{content}'''
-    footer = '<footer><a href="/">Back to dashboard</a><span>Loaded on request · no automatic refresh</span></footer>'
+    content += plan
+    header = inspection_header("Scheduled jobs", "Updates, security and housekeeping", host, "/jobs",
+                               "Refresh scheduled jobs" if load else "Load scheduled jobs")
+    body = (('<p class="inspection-note">Times use the host timezone. Interval deadlines are approximate. '
+             'An inactive service is normal between runs. Results may reset after a reboot or service-manager reload.</p>'
+             if load else "") + content)
+    footer = '<footer><a href="#inspection">↑ Back to jobs</a><a href="/">Back to dashboard</a><span>Loaded on request · no automatic refresh</span></footer>'
     return render_document(
         title=f"Scheduled jobs · {host}",
-        style=style,
+        style=style + INSPECTION_STYLE + STYLE,
         header=header,
         content=body,
         navigation=panel_navigation(current="jobs") if navigation is None else navigation,

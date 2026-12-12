@@ -57,6 +57,13 @@ class RunnerPanelTests(unittest.TestCase):
         self.assertEqual(len(snapshot.issues), 3)
         self.assertEqual(snapshot.outcomes, [])
         self.assertNotIn("secret", str(snapshot))
+        with patch.object(runner, "collect_runner_status", return_value=snapshot):
+            page = runner.render_runner_page(True, "", "host", navigation=(), secure=True, csrf="csrf")
+        self.assertIn("Registration unavailable", page)
+        self.assertIn("Query timed out", page)
+        self.assertNotIn(">Enabled<", page)
+        self.assertNotIn(">Default<", page)
+        self.assertNotIn('name="token"', page)
 
     def test_collector_handles_real_corrupt_oversized_and_nonregular_history(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

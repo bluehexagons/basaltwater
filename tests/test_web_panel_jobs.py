@@ -160,6 +160,11 @@ class JobTest(unittest.TestCase):
             snapshot = jobs.collect_jobs()
         command.assert_not_called()
         self.assertIn("inspection is running", snapshot.issues[0])
+        with patch.object(jobs, "collect_jobs", return_value=snapshot):
+            page = jobs.render_jobs(True, "", "host")
+        self.assertIn("No timer details were returned", page)
+        self.assertNotIn("No supported maintenance timers are installed", page)
+        self.assertNotIn("0 installed jobs", page)
 
 
 if __name__ == "__main__":

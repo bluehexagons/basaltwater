@@ -94,6 +94,11 @@ connectivity. Outcomes are runner-writable telemetry,
 not an audit trail. No runner credentials, full event payloads or workflow logs
 are displayed.
 
+Use **Runner destinations** to jump to a pending registration or another
+runner on the host. Expand **Configuration and allowed users** to check the
+scope, labels and account list. **Recent gate outcomes** shows the reported
+and denied counts before you expand the newest decisions.
+
 Pending runners accept a one-time registration token through authenticated HTTPS
 `POST /actions/github-runner/register`, with CSRF and an 8 KiB form limit. A fixed
 privileged helper receives the token over a volatile Unix socket; it is never
@@ -105,13 +110,18 @@ Nginx, SSH, Gogs, HomeBox, Docker, Samba, xrdp, fail2ban, auditd, and the
 panel user's T3 Code unit. It does no collection until selected, limits each
 service-manager call to two seconds, and caches results for 30 seconds. It
 does not prove public connectivity, application readiness, or the state of
-services owned by another user.
+services owned by another user. If the reported list changes during live
+updates, **Reload the service list** refreshes the cards and diagnostic links.
+The current cards stay in place until you reload.
 
 **Scheduled jobs** reads managed timer state on demand. It shows boot state,
 next and previous triggers, last result, and available job details. An inactive
 job service is normal between runs. A timer trigger without retained service
 details is reported as unavailable rather than successful. Current systemd
-state can reset after reboot or service-manager reload.
+state can reset after reboot or service-manager reload. Use **Jump to a job**
+to go straight to an installed timer. Open **Run and timer details** for the
+last process exit status and timer history. **Inspect job logs** opens the
+diagnostics form with the service selected.
 Interval deadlines include systemd's month and year spans on hosts with long
 uptimes; calendar and interval deadlines remain visible together when both apply.
 

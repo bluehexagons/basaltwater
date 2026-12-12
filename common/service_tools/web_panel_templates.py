@@ -141,6 +141,31 @@ def render_favicon() -> str:
     return opening + ">" + svg_theme_styles() + artwork
 
 
+INSPECTION_STYLE = """
+.inspection-header {flex-wrap:wrap}
+.inspection-header form {margin:0;max-width:100%}
+.inspection-header button {font-size:.9rem}
+.inspection-note {font-size:.875rem;color:var(--muted);margin:8px 0 12px}
+.inspection-bar {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  gap:4px 20px;margin-bottom:14px;border-bottom:1px solid var(--divider);font-size:.875rem}
+.inspection-bar p {margin:10px 0}
+.inspection-bar .catalog-nav {margin:0}
+.inspection-bar strong {font-variant-numeric:tabular-nums}
+.inspection-actions {display:flex;flex-wrap:wrap;align-items:center;gap:0 22px;font-size:.875rem}
+.inspection-actions a {display:inline-flex;align-items:center;min-height:44px;padding:6px 0}
+.inspection-header:target {scroll-margin-top:16px}
+@media(max-width:560px){.inspection-header form {width:100%}}
+"""
+
+
+def inspection_header(title: str, description: str, host: str, path: str, action: str) -> str:
+    """Keep explicit collection in the same place on the host inspection pages."""
+    return f'''<header class="dashboard-header inspection-header" id="inspection" tabindex="-1">
+<div><p class="eyebrow">Inspect</p><h1>{html.escape(title)}</h1>
+<p class="lede">{html.escape(description)} on <code>{html.escape(host)}</code>.</p></div>
+<form method="get" action="{html.escape(path)}"><button name="load" value="1">{html.escape(action)}</button></form></header>'''
+
+
 def render_heading(label: str, icon: str, *, heading_id: str | None = None) -> str:
     """Pair a visible section title with a decorative category icon."""
     identifier = f' id="{html.escape(heading_id, quote=True)}"' if heading_id else ""

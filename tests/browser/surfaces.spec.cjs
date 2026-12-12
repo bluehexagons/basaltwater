@@ -964,8 +964,87 @@ test.describe('agent task workflow', () => {
   });
 });
 
+test.describe('runner inspection', () => {
+  test.use({ developmentSurface: 'panel', developmentHttps: true, javaScriptEnabled: false });
+  test('runner registration keeps each destination distinct and recovers from a rejected sample token', async ({ page, developmentServer: dev, diagnostics }, info) => {
+    await page.goto(dev.url + '/github-runner');
+    const load = page.getByRole('button', { name: 'Load runner status' });
+    await expect(page.locator('input[name=token]')).toHaveCount(0);
+    await load.click();
+    await expect(page.locator('input[name=token]')).toHaveCount(1);
+    await page.screenshot({ path: info.outputPath('runner-desktop.png'), fullPage: true });
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.screenshot({ path: info.outputPath('runner-mobile.png'), fullPage: true });
+    const target = name => page.getByRole('region', { name: 'example/' + name, exact: true });
+    const first = target('private-project');
+    const second = target('second-project');
+    const third = target('third-project');
+    await first.getByText('Configuration and allowed users').click();
+    await expect(first.getByText('operator, maintainer')).toBeVisible();
+    await first.locator('.runner-history summary').focus();
+    await page.keyboard.press('Enter');
+    await expect(first.locator('.runner-history li')).toHaveCount(2);
+    await expect(first.locator('.runner-history li').first()).toContainText('actor-denied');
+    await expect(first.locator('.runner-history time').first()).toHaveText('2026-01-01 09:00:00 UTC');
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    await page.getByRole('link', { name: 'Register example/second-project' }).click();
+    await expect(second.locator('#registration')).toBeFocused();
+    await expect(third.locator('form')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('runner-enlarged.png'), fullPage: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    const token = page.getByLabel('One-time registration token');
+    const submit = page.getByRole('button', { name: 'Register runner', exact: true });
+    const endpoint = dev.url + '/actions/github-runner/register';
+    diagnostics.allowed.add(endpoint);
+    diagnostics.expectedConsole.push('the server responded with a status of 422');
+    await token.fill('reject-sample-runner-token');
+    const rejection = page.waitForResponse(endpoint);
+    await submit.click();
+    expect((await rejection).status()).toBe(422);
+    await expect(page.getByRole('alert')).toBeFocused();
+    await expect(token).toHaveValue('');
+    expect(await page.content()).not.toContain('reject-sample-runner-token');
+    diagnostics.allowed.delete(endpoint);
+    for (const runner of [second, third]) {
+      await expect(runner.locator('form')).toHaveCount(1);
+      await token.fill('sample-runner-registration-token');
+      const accepted = page.waitForResponse(endpoint);
+      await submit.click();
+      expect((await accepted).status()).toBe(303);
+      await expect(runner.getByText('Registered', { exact: true })).toBeVisible();
+      await expect(runner.locator('form')).toHaveCount(0);
+    }
+    await page.reload();
+    await expect(token).toHaveCount(0);
+    await expect(page.getByText('Registered', { exact: true })).toHaveCount(3);
+    await switchPanelScenario(page, dev, 'degraded');
+    await page.goto(dev.url + '/github-runner?load=1');
+    await expect(first.getByRole('status')).toContainText('Synthetic runner inspection incomplete');
+    await expect(first.locator('dd').first()).toHaveText('failed');
+    await page.goto('about:blank');
+  });
+});
+
 test.describe('host inspection', () => {
   test.use({ developmentSurface: 'panel', javaScriptEnabled: false });
+  test('local services link to the selected unit without loading its logs', async ({ page, developmentServer: dev }, info) => {
+    await page.setViewportSize({width: 375, height: 850});
+    await page.goto(dev.url + '/services');
+    await page.getByRole('button', {name: 'Load local service status'}).click();
+    const service = page.locator('.service-records .metric').filter({hasText: 'Synthetic web service'});
+    await expect(service.getByRole('link', {name: 'Prepare agent review'})).toHaveAttribute('href', /service=nginx\.service/);
+    await page.screenshot({path: info.outputPath('services-mobile.png'), fullPage: true});
+    await page.setViewportSize({width: 320, height: 900});
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await service.getByRole('link', {name: 'Inspect service'}).click();
+    await expect(page.locator('#service-filter')).toHaveValue('nginx.service');
+    await expect(page.getByText(/No log query has run yet/)).toBeVisible();
+    await page.goto('about:blank');
+  });
+
   test('jobs and logs load on request, preserve filters and explain incomplete results', async ({ page, developmentServer: dev }, info) => {
     test.setTimeout(90000);
     await page.goto(dev.url + '/jobs');
@@ -974,8 +1053,20 @@ test.describe('host inspection', () => {
     await page.getByRole('button', { name: 'Load scheduled jobs', exact: true }).focus();
     await page.keyboard.press('Enter');
     await expect(page.locator('.job-card')).toHaveCount(3);
-    const failedJob = page.getByRole('region', { name: 'Package updates', exact: true });
+    await page.screenshot({ path: info.outputPath('jobs-desktop.png'), fullPage: true });
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.screenshot({ path: info.outputPath('jobs-compact.png'), fullPage: true });
     const inactiveJob = page.getByRole('region', { name: 'System cleanup', exact: true });
+    await expect(page.getByText('3 installed jobs · 2 need attention')).toBeVisible();
+    await page.getByText('Jump to a job').click();
+    await page.getByRole('link', { name: 'System cleanup', exact: true }).click();
+    await expect(inactiveJob).toBeFocused();
+    await expect(inactiveJob).toBeInViewport();
+    await page.setViewportSize({width: 320, height: 900});
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const failedJob = page.getByRole('region', { name: 'Package updates', exact: true });
     await expect(failedJob.getByText('Last run failed', { exact: true })).toBeVisible();
     await expect(failedJob).toContainText('In about 45 minutes');
     await expect(inactiveJob.getByText('Last run succeeded', { exact: true })).toBeVisible();

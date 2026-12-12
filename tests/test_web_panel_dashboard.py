@@ -355,6 +355,13 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("1 inactive or unavailable", loaded)
         self.assertIn('/logs?service=homebox.service', loaded)
 
+    def test_unavailable_service_read_does_not_claim_no_services_are_installed(self) -> None:
+        state = panel.WebPanelState({"host": "example.test", "features": {}})
+        with patch.object(state, "service_health", return_value=panel.status_model.Reading(None, None, True)):
+            page = panel.render_service_status(state, True)
+        self.assertIn("Service status could not be loaded", page)
+        self.assertNotIn("No supported local services were found", page)
+
     def test_service_status_route_rejects_bad_query_without_probe(self) -> None:
         handler = object.__new__(panel.WebPanelHandler)
         handler.path = "/services?load=1&load=1"

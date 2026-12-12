@@ -82,7 +82,8 @@ from common.service_tools.web_panel_agents import AgentDiagnostics, parse_agent_
 from common.service_tools import web_panel_t3 as t3_panel
 from common.service_tools.device_pairing_service import PairingError
 from common.service_tools.web_panel_templates import (
-    BRAND_NETWORK, NavigationItem, panel_navigation, render_document, render_favicon, render_heading, render_icon,
+    BRAND_NETWORK, INSPECTION_STYLE, NavigationItem, inspection_header, panel_navigation, render_document,
+    render_favicon, render_heading, render_icon,
 )
 from common.service_tools.web_panel_admin import PanelAdmin, parse_admin_query, render_admin
 from common.service_tools.web_panel_agent_tools import FORM_FIELDS, parse_tools_query, prepare_tool, render_tools, tool_link
@@ -1465,15 +1466,27 @@ def _render_event_history(rows: list[str]) -> str:
     return content
 
 
+_SERVICE_STYLE = """
+.service-records {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:14px;margin:0}
+.service-records .metric {border-color:var(--divider);box-shadow:none;padding:14px 16px 6px;min-width:0}
+.service-records dt {color:var(--text);font-weight:700;font-size:1rem}
+.service-records .metric-value {font-size:.9rem;letter-spacing:0}
+.service-records .metric-description {font-size:.875rem;margin:2px 0 10px}
+.service-records .inspection-actions {border-top:1px solid var(--divider)}
+.service-records .metric:has(.failed,.unavailable) {border-left:4px solid var(--bad)}
+.service-records .metric:has(.metric-value:not(.active,.failed,.unavailable)) {border-left:4px solid var(--warning)}
+.service-change {margin-bottom:12px}
+"""
+
+
 def render_service_status(state: WebPanelState, load: bool) -> str:
     """Render service state separately so the dashboard remains fast to open."""
 
-    host = html.escape(state.manifest["host"])
+    host = state.manifest["host"]
     features = state.features()
     prompts = features.prompts
     content = (
-        f'<div class="empty-art">{BRAND_NETWORK}<p>Select Load local service status to inspect fixed '
-        'system and current-user services.</p></div>'
+        f'<div class="empty-art">{BRAND_NETWORK}<p>Load status to see process states and open logs for individual services.</p></div>'
     )
     if load:
         reading = state.service_health()
@@ -1486,33 +1499,37 @@ def render_service_status(state: WebPanelState, load: bool) -> str:
                 {"active": "active", "failed": "failed", "Unavailable": "unavailable"}.get(record["value"], ""),
                 html.escape(record["value"]),
                 html.escape(record["description"]),
-                '<a href="/logs?service={}">Inspect service</a>'.format(
+                '<span class="inspection-actions"><a href="/logs?service={}">Inspect service</a>'.format(
                     urllib.parse.quote(record["unit"], safe=""),
-                ) + (tool_link("logs", "Prepare agent review", service=record["unit"]) if prompts else "")
+                ) + (tool_link("logs", "Prepare agent review", service=record["unit"]) if prompts else "") + '</span>'
                 if record.get("unit") else "",
             )
             for record in health
         )
         attention = sum(record["value"] != "active" for record in health)
-        summary = f"{len(health)} records"
+        summary = f'{len(health)} {"record" if len(health) == 1 else "records"}'
         if attention:
             summary += f" · {attention} inactive or unavailable"
-        content = f'<p class="count" data-service-summary>{summary} · cached up to 30 seconds</p>'
+        content = (f'<div class="inspection-bar"><p data-service-summary>{summary} · cached up to 30 seconds</p>'
+                   f'{tool_link("checkup", "Prepare a system checkup") if prompts else ""}</div>'
+                   '<div class="audit-issues service-change" data-service-change role="status" hidden>'
+                   'The list of services changed. <a href="/services?load=1">Reload the service list</a> to update the cards and links.</div>')
+        empty = ("Service status could not be loaded. Try refreshing the list." if reading.value is None else
+                 "No supported local services were found.")
         content += (
-            f'<dl class="overview-grid">{cards}</dl>' if cards else
-            '<p class="empty">No supported local services were found.</p>'
+            f'<dl class="service-records">{cards}</dl>' if cards else
+            f'<p class="empty" data-service-empty>{empty}</p>'
         )
         content = refresh_ui.region("services", "Local service status", content, status_model.service_snapshot(reading))
-    header = f'''<header><p class="eyebrow">Basaltwater web panel</p><h1>Local service status</h1>
-<p class="lede">Process state for supported services on <code>{host}</code>.</p></header>'''
+    header = inspection_header("Local service status", "Process state for supported services", host, "/services",
+                               "Reload service list" if load else "Load local service status")
     scope = "fixed system services and the panel user's T3 Code service" if features.t3 else "fixed system services"
-    body = f'''<form class="job-load" method="get" action="/services"><button name="load" value="1">Load local service status</button></form>
-<p class="endpoint">This checks {scope}. It does not prove public DNS, TLS, or application readiness.</p>
-{tool_link("checkup", "Prepare a system checkup") if prompts else ""}{content}'''
+    body = f'''<p class="inspection-note">This checks {scope}. It does not prove public DNS, TLS, or application readiness.</p>
+{content}{tool_link("checkup", "Prepare a system checkup") if prompts and not load else ""}'''
     footer = '<footer><a href="/">Back to dashboard</a><span>Fixed process state updates after loading</span></footer>' if load else '<footer><a href="/">Back to dashboard</a><span>Loaded on request · no automatic refresh</span></footer>'
     return render_document(
-        title=f"Local service status · {state.manifest['host']}",
-        style=_PAGE_STYLE,
+        title=f"Local service status · {host}",
+        style=_PAGE_STYLE + INSPECTION_STYLE + _SERVICE_STYLE,
         header=header,
         content=body,
         navigation=state.navigation("services"),
