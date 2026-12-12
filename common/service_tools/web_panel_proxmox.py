@@ -15,7 +15,6 @@ SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(_
 if SOURCE_ROOT not in sys.path:
     sys.path.insert(0, SOURCE_ROOT)
 
-from common.service_tools.web_panel_templates import render_heading
 from common.service_tools.web_panel_proxmox_views import (
     SCRIPT, SCRIPT_CSP, ProxmoxQuery, filter_guests, render_allocations,
     render_filters, render_guest_details, render_health, render_tasks,
@@ -25,24 +24,66 @@ from lib.validators import validate_host
 
 
 STYLE = """
-.proxmox-panel .section-heading { align-items: center; }
-.proxmox-panel .section-heading .refresh-link { flex: none; }
+.proxmox-panel { container-type: inline-size; }
+.proxmox-panel .catalog-nav { margin: 0; gap: 4px 16px; }
+.proxmox-panel .catalog-nav .refresh-link { margin-left: auto; }
 .proxmox-panel .overview-grid { margin-bottom: 16px; }
-.proxmox-table .row-action { white-space: normal; }
+.proxmox-panel .diagnostic-filters { grid-template-columns: repeat(auto-fit,minmax(min(100%,13rem),1fr));
+  gap: 12px; font-size: .85rem; }
+.proxmox-panel .diagnostic-filters > div { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.proxmox-panel .diagnostic-filters p { grid-column: 1 / -1; margin: 0; }
+.proxmox-panel .diagnostic-filters :is(input,select) { font-weight: 400; }
+.proxmox-table { background: var(--panel); font-variant-numeric: tabular-nums; }
+.proxmox-table caption { background: var(--bg); color: var(--muted); font-size: .8rem; }
+.proxmox-table thead { background: var(--accent-soft); }
+.proxmox-table tbody tr:focus-within { background: var(--bg); }
+.proxmox-table :is(th,td) { border-color: var(--divider); }
+.proxmox-table .row-action { white-space: normal; max-width: 100%; }
 .proxmox-table a { color: var(--accent); text-underline-offset: 4px; }
-.proxmox-panel .badge { text-transform: none; }
-.proxmox-panel td .badge { white-space: nowrap; }
-.proxmox-panel h3 { margin: 28px 0 10px; font-size: 1rem; }
+.proxmox-panel .badge { text-transform: none; max-width: 100%; }
+.proxmox-panel h3 { margin: 24px 0 12px; font-size: 1.1rem; padding-top: 14px; border-top: 1px solid var(--divider); }
+.proxmox-panel .pve-return { display: block; width: fit-content; margin-left: auto; font-size: .82rem; }
 .proxmox-panel h4 { margin: 18px 0 8px; }
 .proxmox-panel .pve-address { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
-.proxmox-panel .pve-address input { width: 100%; min-width: 0; max-width: 23rem; padding: 8px;
+.proxmox-panel .pve-address input { flex: 1 1 8rem; width: 100%; min-width: 0; max-width: 23rem; padding: 8px;
   border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
-.proxmox-panel .pve-address button { min-height: 44px; padding: 8px; font-size: .8rem; }
-.proxmox-panel .pve-address [role="status"] { flex-basis: 100%; }
+.proxmox-panel .pve-address button { width: auto; min-height: 44px; padding: 8px; font-size: .8rem; }
+.proxmox-panel .pve-address [role="status"]:not(:empty) { flex-basis: 100%; }
 .proxmox-panel .proxmox-table tbody th { width: auto; }
 .proxmox-panel .pve-tags { margin-top: 4px; }
-@media (max-width: 560px) {
-  .proxmox-panel .section-heading { align-items: start; }
+@container (min-width: 58rem) {
+  .proxmox-panel .diagnostic-filters { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .proxmox-panel .diagnostic-filters > div { grid-column: span 2; }
+  .proxmox-table :is(th,td) { padding-inline: 8px; }
+  .proxmox-table[data-pve-guests] { table-layout: fixed; }
+  .proxmox-table[data-pve-guests] thead th:nth-child(1) { width: 20%; }
+  .proxmox-table[data-pve-guests] thead :is(th:nth-child(2),th:nth-child(6)) { width: 10%; }
+  .proxmox-table[data-pve-guests] thead :is(th:nth-child(3),th:nth-child(4)) { width: 11%; }
+  .proxmox-table[data-pve-guests] thead th:nth-child(5) { width: 14%; }
+}
+@container (max-width: 58rem) {
+  .proxmox-table, .proxmox-table tbody, .proxmox-table caption { display: block; background: transparent; }
+  .proxmox-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .proxmox-table tbody { display: grid; gap: 12px; }
+  .proxmox-table tbody tr { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,10rem),1fr));
+    background: var(--panel); margin: 0; padding: 0; border: 1px solid var(--divider); border-radius: 10px; }
+  .proxmox-table tbody th, .proxmox-table td { display: block; border: 0; padding: 8px 12px; min-width: 0; }
+  .proxmox-table tbody th { grid-column: 1 / -1; background: var(--accent-soft); border-radius: 9px 9px 0 0; }
+  .proxmox-table td::before { content: attr(data-label); display: block; color: var(--muted);
+    font-size: .75rem; margin-bottom: 4px; font-weight: 650; }
+  .proxmox-table td[data-label="Addresses / applications"] { grid-column: 1/-1; }
+  .proxmox-panel .pve-tags .badge { background: var(--panel); }
+}
+@container (max-width: 34rem) {
+  .proxmox-panel .catalog-nav .refresh-link { margin-left: 0; }
+  .proxmox-panel .overview-grid .metric:last-child { grid-column: 1/-1; min-height: auto; }
+  .proxmox-panel .diagnostic-filters { padding: 12px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .proxmox-panel .diagnostic-filters :is(label:first-child,label:last-of-type,div) { grid-column: 1/-1; }
+  .proxmox-panel .diagnostic-filters button { width: auto; }
+  .proxmox-table tbody tr { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@container (max-width: 19rem) {
+  .proxmox-panel .diagnostic-filters, .proxmox-table tbody tr { grid-template-columns: minmax(0,1fr); }
 }
 """
 
@@ -133,10 +174,12 @@ def render_proxmox(snapshot: dict, manifest: dict, format_size: Callable[[int], 
         content += _metric("Proxmox VE", snapshot["version"] or "Unavailable", "Local collector version") + '</dl>'
         if cluster is not None and (cluster["quorate"] is False or cluster["online"] != cluster["nodes"]):
             content += '<p class="audit-issues" role="status">Cluster needs attention. Review quorum and node status in Proxmox VE.</p>'
-        content += render_filters(snapshot, query)
-        content += render_allocations(snapshot, query, lambda resource, kind, label: _link(base, resource, kind, label), _badge, format_size)
+        content += ('<nav class="catalog-nav" id="pve-sections" aria-label="Proxmox inventory" tabindex="-1">'
+                    '<a href="#pve-guests">Guests</a><a href="#pve-nodes">Nodes</a><a href="#pve-storage">Storage pools</a>'
+                    '<a href="#pve-tasks">Tasks</a><a href="#pve-health">Storage health</a>' + open_panel + '</nav>')
+        back = '<a class="refresh-link pve-return" href="#pve-sections">↑ Back to inventory</a>'
         filtered = filter_guests(guests, query)
-        content += '<h3>Guests</h3>'
+        content += '<h3 id="pve-guests">Guests</h3>' + render_filters(snapshot, query)
         content += f'<p class="count">Showing {len(filtered)} of {len(guests)} reported guests and templates{" · partial inventory" if not complete else ""}</p>'
         content += f'<p class="filesystem-note">Addresses and saved Notes links cover local node <code>{html.escape(snapshot["node"])}</code> only. Remote guests have no readings here. Addresses are selectable for copying.</p>'
         rows = []
@@ -162,11 +205,13 @@ def render_proxmox(snapshot: dict, manifest: dict, format_size: Callable[[int], 
                         f'<td data-label="Memory">{memory}</td><td data-label="Uptime">{uptime}</td>'
                         f'<td data-label="Addresses / applications">{render_guest_details(guest, snapshot)}</td></tr>')
         if rows:
-            content += '<table class="filesystem-table proxmox-table" role="table"><caption>VMs, containers and templates</caption><thead><tr><th scope="col">Guest</th><th scope="col">Node</th><th scope="col">State</th><th scope="col">CPU</th><th scope="col">Memory</th><th scope="col">Uptime</th><th scope="col">Addresses / applications</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table>'
+            content += '<table class="filesystem-table proxmox-table" role="table" data-pve-guests><caption>VMs, containers and templates</caption><thead><tr><th scope="col">Guest</th><th scope="col">Node</th><th scope="col">State</th><th scope="col">CPU</th><th scope="col">Memory</th><th scope="col">Uptime</th><th scope="col">Addresses / applications</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table>'
             content += '<p class="filesystem-note">CPU is a share of the guest’s assigned vCPUs. Memory is Proxmox-reported use / allocation; disk capacity is allocated size, not free space inside the guest.</p>'
         elif snapshot["inventory"]:
             content += '<p class="empty">No VMs or containers match these filters.</p>' if guests else '<p class="empty">No VMs or containers were reported.</p>'
-        content += '<h3>Proxmox storage</h3>'
+        content += back + '<h3 id="pve-nodes">Nodes</h3>'
+        content += render_allocations(snapshot, query, lambda resource, kind, label: _link(base, resource, kind, label), _badge, format_size)
+        content += back + '<h3 id="pve-storage">Proxmox storage</h3>'
         rows = []
         for pool in storage:
             if query.node != "all" and pool["node"] != query.node:
@@ -197,15 +242,16 @@ def render_proxmox(snapshot: dict, manifest: dict, format_size: Callable[[int], 
                 return html.escape(label)
             url = _resource_url(base, resource, kind, tasks=True)
             return f'<a class="row-action" href="{html.escape(url, quote=True)}">{html.escape(label)} · Tasks ↗</a>'
-        content += render_tasks(snapshot, query, task_link, _badge)
-        content += render_health(snapshot, query, _badge)
+        content += back + render_tasks(snapshot, query, task_link, _badge)
+        content += back + render_health(snapshot, query, _badge) + back
         content += f'<script>{SCRIPT}</script>'
+    else:
+        content = open_panel
     notices = ''.join(f'<li>{html.escape(issue)}</li>' for issue in snapshot["issues"])
     if notices:
         content = f'<aside class="audit-issues" role="status"><strong>Proxmox collection needs attention</strong><ul>{notices}</ul></aside>' + content
-    return f'''<section class="proxmox-panel" aria-labelledby="proxmox-heading"><div class="section-heading"><div>
-{render_heading("Proxmox overview", "dashboard", heading_id="proxmox-heading")}</div>{open_panel}</div>
-{content}<p class="filesystem-note">Open a guest or pool in Proxmox VE for management. Proxmox uses its own login and certificate.</p></section>'''
+    return f'''<div class="proxmox-panel">{content}
+<p class="filesystem-note">Open a guest or pool in Proxmox VE for management. Proxmox uses its own login and certificate.</p></div>'''
 
 
 if __name__ == "__main__":

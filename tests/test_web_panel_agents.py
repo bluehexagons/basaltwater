@@ -1082,7 +1082,7 @@ class AgentScreenTest(unittest.TestCase):
             self.state.agent_tasks.tick(now=100)
         page = agents.render_agents(self.state, panel._PAGE_STYLE, {})
         self.assertIn("0 drafts · 1 paused after failures", page)
-        self.assertIn("1 failed/interrupted · 0 cancelled · latest 1 finished runs", page)
+        self.assertIn("1 failed or interrupted · 0 cancelled · 1 finished run", page)
         self.assertNotIn("private-value", page)
         history = agents.render_agents(self.state, panel._PAGE_STYLE, {"view": "history"})
         self.assertIn("2m 05s duration · exit code 2", history)

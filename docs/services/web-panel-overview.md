@@ -88,6 +88,12 @@ The dashboard header identifies the host, profile and account. Service and audit
 totals reuse displayed records, distinguish unchecked endpoints and retain
 collection warnings.
 
+On Proxmox hosts, use the inventory links to jump between guests, nodes,
+storage pools, tasks and storage health. **Apply filters** returns to the guest
+list. The node selection also limits allocations, pools and tasks. **Refresh
+dashboard** keeps your filters, and **Reset** clears them. On narrow screens
+each record shows its own labels for the readings.
+
 Kernel audit activity shows **Not applicable** on containers and WSL, matching
 the auditd setup policy for VMs and hardware. The panel detects this capability
 without reading root-only setup state. On applicable machines, missing tools,

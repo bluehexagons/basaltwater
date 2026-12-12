@@ -108,15 +108,16 @@ def render_filters(snapshot: dict, query: ProxmoxQuery) -> str:
         return f'<label>{label}<select name="pve_{name}">{tags}</select></label>'
     nodes = [("all", "All nodes"), *((node, node) for node in known_nodes(snapshot))]
     tags = sorted({tag for row in snapshot["guests"] for tag in row.get("tags", [])})
-    return ('<form class="diagnostic-filters" method="get" action="/#proxmox-heading" aria-label="Proxmox filters">'
-            f'<label>Search name or VMID<input name="pve_q" maxlength="128" value="{html.escape(query.q, quote=True)}"></label>'
+    return ('<form class="diagnostic-filters" method="get" action="/#pve-guests" aria-label="Proxmox filters">'
+            f'<label>Search name or VMID<input type="search" name="pve_q" maxlength="128" value="{html.escape(query.q, quote=True)}"></label>'
             + select("node", "Node", nodes)
             + select("type", "Guest type", [("all", "All types"), ("qemu", "QEMU VMs"), ("lxc", "LXC containers"), ("template", "Templates")])
             + select("state", "State", [(key, key.capitalize()) for key in ("all", "running", "stopped", "paused", "unknown")])
             + select("tag", "Tag", [("", "All tags"), *((tag, tag) for tag in tags)])
             + select("sort", "Sort guests", [("name", "Name · A–Z"), ("vmid", "VMID · ascending"), ("cpu", "CPU use · highest first"), ("memory", "Memory use · highest first")])
-            + '<div><button type="submit">Apply filters</button> <a class="refresh-link" href="/#proxmox-heading">Reset</a></div></form>'
-            '<p class="filesystem-note">Name search ignores case; tags match exact case. Node filters also apply to allocations, pools and tasks. Other filters affect only guests.</p>')
+            + '<div><button type="submit">Apply filters</button> <a class="refresh-link" href="/#pve-guests">Reset</a></div>'
+            '<p class="filesystem-note">Node also filters allocations, pools and tasks. Other filters affect only guests. '
+            'Name search ignores case. Tags match exactly.</p></form>')
 
 
 def table(caption: str, headings: tuple[str, ...], rows: list[str]) -> str:
@@ -213,7 +214,7 @@ def timestamp(value: int | float | None) -> str:
 
 def render_tasks(snapshot: dict, query: ProxmoxQuery, task_link: Callable, badge: Callable) -> str:
     tasks = snapshot.get("tasks", {})
-    output = '<h3>Recent task activity</h3><p class="filesystem-note">Latest small cached task list across the cluster; not a complete archive.</p>'
+    output = '<h3 id="pve-tasks">Recent task activity</h3><p class="filesystem-note">Only the most recent cached tasks appear here.</p>'
     if not tasks.get("available"):
         if not tasks.get("items"):
             return output + '<p class="empty">Task activity unavailable.</p>'
@@ -238,7 +239,7 @@ def render_tasks(snapshot: dict, query: ProxmoxQuery, task_link: Callable, badge
 def render_health(snapshot: dict, query: ProxmoxQuery, badge: Callable) -> str:
     health = snapshot.get("health", {})
     zfs, ceph = health.get("zfs", {}), health.get("ceph", {})
-    output = '<h3>Storage health</h3>'
+    output = '<h3 id="pve-health">Storage health</h3>'
     local = html.escape(snapshot["node"])
     output += f'<h4>ZFS · local node {local}</h4>'
     if query.node not in {"all", snapshot["node"]}:

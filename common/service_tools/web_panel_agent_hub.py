@@ -17,7 +17,7 @@ STYLE = """
 .agent-hub section { margin:18px 0; }
 .agent-hub h2 { font-size:1.05rem; margin:0 0 10px; }
 .agent-hub .section-heading { margin-bottom:10px; gap:10px; }
-.agent-hub .overview-grid { gap:10px; margin:12px 0; }
+.agent-hub .overview-grid { margin:12px 0; }
 .agent-hub .metric { padding:12px 14px; }
 .agent-hub .metric-value { font-size:1.4rem; }
 .agent-hub .metric-description { margin-top:4px; }

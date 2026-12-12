@@ -301,10 +301,14 @@ def _render_run_summary(tasks: list[dict[str, Any]], runs: list[dict[str, Any]],
     completed = sum(run["status"] == "completed" and run.get("outcome") not in {"blocked", "failed"} for run in finished)
     failed = sum(run["status"] in {"failed", "interrupted"} or run.get("outcome") in {"blocked", "failed"} for run in finished)
     cancelled = sum(run["status"] == "cancelled" for run in finished)
+    drafts = sum(task.get("draft", False) for task in tasks)
+    draft_label = "1 draft" if drafts == 1 else f"{drafts} drafts"
+    total = "1 finished run" if len(finished) == 1 else f"{len(finished)} finished runs"
+    outcomes = f"{failed} failed or interrupted · {cancelled} cancelled · {total}" if finished else "No finished runs yet"
     cards = (
         ("Work queue", f'{sum(run["status"] == "running" for run in runs)} running', f'{sum(task["queued"] for task in tasks)} queued · executes one at a time'),
-        ("Schedules", f'{sum(task["enabled"] and bool(repeat_seconds(task)) for task in tasks)} repeating', f'{sum(task.get("draft", False) for task in tasks)} drafts · {sum(task.get("auto_paused", False) for task in tasks)} paused after failures' + _other_schedules(tasks)),
-        ("Recent outcomes", f"{completed} completed", f"{failed} failed/interrupted · {cancelled} cancelled · latest {len(finished)} finished runs"),
+        ("Schedules", f'{sum(task["enabled"] and bool(repeat_seconds(task)) for task in tasks)} repeating', f'{draft_label} · {sum(task.get("auto_paused", False) for task in tasks)} paused after failures' + _other_schedules(tasks)),
+        ("Recent outcomes", f"{completed} completed", outcomes),
         ("Needs review", str(sum(_task_needs_review(task, runs, pending) for task in tasks)), "Pending follow-up, auto-paused or latest result failed, blocked or interrupted"),
     )
     return '<dl class="overview-grid agent-summary" aria-label="Agent workflow summary">' + "".join(

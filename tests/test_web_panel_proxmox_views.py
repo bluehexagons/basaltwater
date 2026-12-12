@@ -59,8 +59,8 @@ class ProxmoxViewTests(unittest.TestCase):
         self.assertEqual(query.q, "<script>")
         form = views.render_filters(self.snapshot, query)
         self.assertIn('value="&lt;script&gt;"', form)
-        self.assertIn('action="/#proxmox-heading"', form)
-        self.assertIn('href="/#proxmox-heading"', form)
+        self.assertIn('action="/#pve-guests"', form)
+        self.assertIn('href="/#pve-guests"', form)
         self.assertIn('value="production" selected', form)
         for raw in ("pve_q=x&pve_q=y", "extra=1", "pve_node=../node", "pve_node=" + "a" * 254,
                     "pve_tag=" + "a" * 65, "pve_q=" + "x" * 129, "pve_q=%0A", "pve_q=%C2%85",
@@ -68,6 +68,14 @@ class ProxmoxViewTests(unittest.TestCase):
                     "pve_q=x&", "pve_q"):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 views.parse_proxmox_query(raw)
+
+    def test_inventory_links_reach_each_section_and_filters_lead_to_results(self) -> None:
+        page = self.render(q="missing")
+        for anchor in ("guests", "nodes", "storage", "tasks", "health"):
+            self.assertIn(f'href="#pve-{anchor}"', page)
+            self.assertEqual(page.count(f'id="pve-{anchor}"'), 1)
+        self.assertLess(page.index('aria-label="Proxmox filters"'), page.index("Showing 0 of 7"))
+        self.assertLess(page.index("No VMs or containers match"), page.index('id="pve-nodes"'))
 
     def test_allocations_exclude_templates_use_all_guests_and_keep_unknowns_partial(self) -> None:
         allocations = self.allocations(node="pve1")

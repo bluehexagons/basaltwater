@@ -1598,6 +1598,42 @@ test.describe('integration layout and data overview', () => {
   });
 });
 
+test.describe('Proxmox inventory', () => {
+  test.use({ developmentSurface: 'panel', javaScriptEnabled: false });
+  test('filter, refresh and reset guests and navigate the inventory at narrow widths', async ({ page, developmentServer: dev }) => {
+    await page.goto(dev.url);
+    const toolbar = page.locator('#panel-development');
+    await toolbar.getByLabel('Scenario').selectOption('proxmox');
+    await dev.restart(() => toolbar.getByRole('button', { name: 'Switch scenario' }).click());
+    const inventory = page.getByRole('navigation', { name: 'Proxmox inventory' });
+    const filters = page.getByRole('form', { name: 'Proxmox filters' });
+    const query = filters.getByLabel('Search name or VMID');
+    const guests = page.getByRole('table', { name: 'VMs, containers and templates' });
+    await inventory.getByRole('link', { name: 'Guests' }).click();
+    await query.fill('BUILD');
+    await filters.getByRole('button', { name: 'Apply filters' }).click();
+    await expect(page).toHaveURL(/#pve-guests$/);
+    await expect(guests.locator('tbody tr')).toHaveCount(1);
+    await expect(guests).toContainText('build-agent');
+    await page.getByRole('link', { name: 'Refresh dashboard' }).click();
+    await expect(query).toHaveValue('BUILD');
+    await query.fill('unmatched');
+    await filters.getByRole('button', { name: 'Apply filters' }).click();
+    await expect(page.getByText('No VMs or containers match these filters.')).toBeVisible();
+    await filters.getByRole('link', { name: 'Reset' }).click();
+    await expect(guests.locator('tbody tr')).toHaveCount(7);
+    for (const width of [1440, 920, 375, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      if (width === 320) await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+      await expect(guests.locator('tbody tr').first()).toHaveCSS('display', width === 1440 ? 'table-row' : 'grid');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), String(width)).toBe(true);
+    }
+    await inventory.getByRole('link', { name: 'Tasks' }).click();
+    await expect(page.locator('#pve-tasks')).toBeInViewport();
+    await page.goto('about:blank');
+  });
+});
+
 test.describe('storage dashboard', () => {
   test.use({ developmentSurface: 'panel', javaScriptEnabled: false });
   test('storage diagnostic, alternate views, partial coverage and responsive charts', async ({ page, developmentServer: dev }, info) => {
@@ -1610,6 +1646,7 @@ test.describe('storage dashboard', () => {
     await page.keyboard.press('Enter');
     expect((await response).status()).toBe(303);
     await expect(page.getByRole('status')).toContainText('Diagnostic complete');
+    await expect(page.locator('[data-panel-results]')).toBeHidden();
     await expect(page.getByRole('img', { name: /Root filesystem:/ })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Allocated', exact: true })).toBeVisible();
     const depth = page.getByRole('combobox', { name: 'Scan depth', exact: true });
@@ -1635,6 +1672,8 @@ test.describe('storage dashboard', () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${colorScheme}, ${width}px`).toBe(true);
         await expect(page.getByRole('button', { name: 'Run again', exact: true })).toBeVisible();
         await expect(depth).toBeVisible();
+        await expect(page.locator('.storage-table tbody tr').first()).toHaveCSS('display', 'grid');
+        expect(await page.locator('.storage-table-wrap').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
         expect(await depth.evaluate(element => element.getBoundingClientRect().right <= innerWidth + 1)).toBe(true);
       }
     }

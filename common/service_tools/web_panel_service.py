@@ -1098,8 +1098,8 @@ a.card:hover { border-color: var(--accent); background: linear-gradient(var(--ac
 .metric dd { margin: 3px 0 0; }
 .metric-value { display: block; font-size: 1.2rem; font-weight: 750; letter-spacing: -.025em; }
 .metric-description { display: block; margin-top: 4px; color: var(--muted); font-size: .8rem; }
-.host-overview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .host-overview, .agent-summary, section[aria-labelledby="agent-activity-heading"] .overview-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1px; border: 1px solid var(--divider); border-radius: 12px; overflow: hidden;
   background: var(--divider); box-shadow: var(--shadow);
 }
@@ -1335,14 +1335,12 @@ footer {
   main { margin: 0; padding: 24px 20px 48px; }
   .sidebar { position: static; width: auto; padding: 8px 16px; border-right: 0; border-bottom: 1px solid var(--divider); }
 }
-@media (min-width: 901px) and (max-width: 1150px) {
-  .host-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 901px) and (max-width: 1150px), (max-width: 700px) {
+  .host-overview, .agent-summary, section[aria-labelledby="agent-activity-heading"] .overview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (min-width: 1151px) {
   .host-overview:has(> .metric:nth-child(6):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (max-width: 700px) {
-  .host-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
   main { padding: 14px 16px 40px; }
@@ -1362,7 +1360,9 @@ footer {
   button { width: 100%; }
   footer { flex-direction: column; }
 }
-@media (max-width: 21rem) { .overview-grid { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 21rem) {
+  .overview-grid, section[aria-labelledby="agent-activity-heading"] .overview-grid { grid-template-columns: minmax(0,1fr); }
+}
 """.strip()
 
 _ROUTE_ACCESS_STYLE = """
@@ -1879,9 +1879,11 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
         if manifest["system_type"] == "server_proxmox" else ""
     )
     if proxmox_section:
-        proxmox_section = refresh_ui.state_region(state, "proxmox", "Proxmox snapshot",
+        inventory = refresh_ui.state_region(state, "proxmox", "Proxmox snapshot",
             '<p class="panel-summary" data-panel-summary>Proxmox snapshot summary</p>'
-            '<p class="filesystem-note">Summary updates automatically. Filtered inventory and details below reflect the page-load snapshot; reload to inspect a newer export.</p>' + proxmox_section)
+            '<p class="filesystem-note">Only this summary updates automatically. Reload to see newer inventory details.</p>' + proxmox_section)
+        proxmox_section = f'''<section aria-labelledby="proxmox-heading">
+{render_heading("Proxmox overview", "dashboard", heading_id="proxmox-heading")}{inventory}</section>'''
     if filesystem_section:
         filesystem_section += '<p class="filesystem-note">Mounted storage reflects the page-load readings. Reload the dashboard for new filesystem details.</p><p><a class="refresh-link" href="/storage">Explore storage usage →</a></p>'
     trust = state.certificate_trust()
@@ -1918,11 +1920,18 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
         if isinstance(record, dict) and record.get("value")
     )
     access_label = f"{access_count} method" + ("" if access_count == 1 else "s")
+    refresh_url = "/"
+    if proxmox_query:
+        defaults = ProxmoxQuery()
+        filters = {"pve_" + key: value for key, value in vars(proxmox_query).items()
+                   if value != getattr(defaults, key)}
+        if filters:
+            refresh_url += "?" + urllib.parse.urlencode(filters)
     header = f'''<header class="dashboard-header"><div><p class="eyebrow">Basaltwater web panel</p><h1>{html.escape(title)}</h1>
 <dl class="meta"><div><dt>Host</dt><dd><code>{host}</code></dd></div>
 <div><dt>System</dt><dd>{system_type}</dd></div>
 <div><dt>User</dt><dd>{username}</dd></div></dl></div>
-<a class="refresh-link" href="/">Refresh dashboard</a></header>'''
+<a class="refresh-link" href="{html.escape(refresh_url, quote=True)}">Refresh dashboard</a></header>'''
     dashboard_sections = [("overview-heading", "System overview")]
     if t3_section:
         dashboard_sections.append(("t3-health-heading", "T3 Code"))

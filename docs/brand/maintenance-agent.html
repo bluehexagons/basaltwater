@@ -209,8 +209,8 @@ a.card:hover { border-color: var(--accent); background: linear-gradient(var(--ac
 .metric dd { margin: 3px 0 0; }
 .metric-value { display: block; font-size: 1.2rem; font-weight: 750; letter-spacing: -.025em; }
 .metric-description { display: block; margin-top: 4px; color: var(--muted); font-size: .8rem; }
-.host-overview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .host-overview, .agent-summary, section[aria-labelledby="agent-activity-heading"] .overview-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1px; border: 1px solid var(--divider); border-radius: 12px; overflow: hidden;
   background: var(--divider); box-shadow: var(--shadow);
 }
@@ -446,14 +446,12 @@ footer {
   main { margin: 0; padding: 24px 20px 48px; }
   .sidebar { position: static; width: auto; padding: 8px 16px; border-right: 0; border-bottom: 1px solid var(--divider); }
 }
-@media (min-width: 901px) and (max-width: 1150px) {
-  .host-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 901px) and (max-width: 1150px), (max-width: 700px) {
+  .host-overview, .agent-summary, section[aria-labelledby="agent-activity-heading"] .overview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (min-width: 1151px) {
   .host-overview:has(> .metric:nth-child(6):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (max-width: 700px) {
-  .host-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
   main { padding: 14px 16px 40px; }
@@ -473,7 +471,9 @@ footer {
   button { width: 100%; }
   footer { flex-direction: column; }
 }
-@media (max-width: 21rem) { .overview-grid { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 21rem) {
+  .overview-grid, section[aria-labelledby="agent-activity-heading"] .overview-grid { grid-template-columns: minmax(0,1fr); }
+}
 .maintenance-form { display:grid; gap:16px; max-width:850px; padding:20px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
 .maintenance-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:16px; }
 .maintenance-form label { display:block; font-weight:650; }
@@ -505,7 +505,7 @@ footer {
 .agent-hub section { margin:18px 0; }
 .agent-hub h2 { font-size:1.05rem; margin:0 0 10px; }
 .agent-hub .section-heading { margin-bottom:10px; gap:10px; }
-.agent-hub .overview-grid { gap:10px; margin:12px 0; }
+.agent-hub .overview-grid { margin:12px 0; }
 .agent-hub .metric { padding:12px 14px; }
 .agent-hub .metric-value { font-size:1.4rem; }
 .agent-hub .metric-description { margin-top:4px; }

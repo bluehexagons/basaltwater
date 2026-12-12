@@ -126,7 +126,7 @@ SCRIPT = r'''(() => {
       const labels = {idle: 'Ready to inspect', running: 'Diagnostic running', complete: 'Diagnostic complete', partial: 'Partial estimate', failed: 'Diagnostic could not finish'};
       text(root, '[data-panel-summary]', labels[data.state]);
       const link = root.querySelector('[data-panel-results]');
-      if (link) link.hidden = data.state === 'running' || data.state === 'idle';
+      if (link) link.hidden = data.state === 'running' || data.state === 'idle' || data.finished_at === link.dataset.loadedAt;
     }
     if (region.name === 'storage-cleanup') {
       const states = {idle: 'Ready to inspect', complete: 'Cleanup action finished', failed: 'Cleanup action needs attention'};
