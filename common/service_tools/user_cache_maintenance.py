@@ -20,6 +20,7 @@ from typing import Literal
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
 
+from lib.agent_disposable_artifacts import CACHE as ARTIFACT_CACHE, clean_artifacts
 from lib.agent_storage import (
     cleanup_codex_standalone_releases as reconcile_codex_standalone_releases,
     cleanup_codex_update_backups as reconcile_codex_update_backups,
@@ -445,7 +446,7 @@ def cache_needs_eviction(path: str, usage: CacheUsage, max_bytes: int) -> bool:
 
 def _cache_activity(path: str, process_names: tuple[str, ...]) -> Literal["active", "incomplete", "idle"]:
     """Distinguish known references from gaps in open-file coverage."""
-    if tool_is_active(process_names):
+    if process_names and tool_is_active(process_names):
         log_event(logger, "User cache cleanup deferred while in use", path=path)
         return "active"
 
@@ -1291,6 +1292,13 @@ def cleanup_podman_images(context: UserContext, *, dry_run: bool) -> list[str]:
 def run_user_cache_maintenance(context: UserContext, *, dry_run: bool) -> list[str]:
     """Run each independent user cache policy and collect failures."""
     failures = cleanup_agent_storage(context, dry_run=dry_run)
+    artifacts = clean_artifacts(
+        context.home, dry_run=dry_run,
+        busy=lambda path: defer_active_cache(path, (), observed_cache=ARTIFACT_CACHE),
+    )
+    log_event(logger, "Disposable artifact cleanup", dry_run=dry_run,
+              selected=artifacts["selected"], deferred=artifacts["deferred"])
+    failures.extend(artifacts["failures"])
     failures.extend(cleanup_podman_images(context, dry_run=dry_run))
     failures.extend(cleanup_electron_downloads(context, dry_run=dry_run))
     failures.extend(cleanup_uv_cache(context, dry_run=dry_run))

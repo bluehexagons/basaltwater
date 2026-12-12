@@ -8,6 +8,15 @@ failure to obtain a smaller reply.
 When adding or changing a Basaltwater tool, use the shared conventions for
 requests, results, job status and evidence handoffs. [Agent tool interface contracts](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/contributing/tool-interface-contracts.md)
 
+## Disposable scratch output
+
+On managed Linux accounts, `basaltw agent storage register-artifact --keep-days 7 --json`
+creates a private directory for throwaway downloads, extractions or build
+intermediates. Use the returned `path` for output that can safely expire.
+Keep evidence, recovery copies, source and handoffs elsewhere. To cancel
+automatic cleanup, run `basaltw agent storage keep-artifact ID --json` with
+the returned `id`. [Retention and inspection](https://github.com/bluehexagons/basaltwater/blob/main/docs/reference/cli-agent-diagnostics.md#disposable-output)
+
 ## Capture and inspect
 
 With an existing Python 3.11+ interpreter, use the scripts shipped with this skill:

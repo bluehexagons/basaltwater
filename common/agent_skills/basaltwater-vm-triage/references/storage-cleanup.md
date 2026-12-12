@@ -8,6 +8,11 @@ for metadata-only size, age, and owner evidence, then read the full
 Use `--summary --json` for the initial inventory, then inspect selected `--path`
 roots without `--summary` for ownership and other details before cleanup.
 
+Use `basaltw agent storage list-artifacts --json` to review scratch directories
+already registered for daily cleanup. Cancel a registration with
+`basaltw agent storage keep-artifact ID --json` before relying on its contents.
+For new disposable work use [registered scratch storage](https://github.com/bluehexagons/basaltwater/blob/main/docs/reference/cli-agent-diagnostics.md#disposable-output).
+
 Read `inspection_context` before comparing owners across CLI/MCP views. Numeric
 owners and ID maps describe the observer and its parent namespace, not
 necessarily the host. A `1000 0 1` map alone does not prove host-root ownership.

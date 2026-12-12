@@ -22,6 +22,7 @@ basaltw agent doctor --all-capabilities --json
 basaltw agent doctor --capability development --json
 basaltw agent resources --json
 basaltw agent storage inspect --json
+basaltw agent storage list-artifacts --json
 basaltw agent storage clean-podman --json
 basaltw agent containers inspect --engine podman --json
 basaltw agent graphics doctor --context xvfb --json
@@ -252,6 +253,30 @@ accepts 1–60 seconds. Partial and unavailable evidence is explicit; allocated
 usage is not a savings guarantee. See [storage cleanup](../agents/storage-cleanup.md)
 for retention checks and approved follow-ups.
 
+## Disposable output
+
+Use `basaltw agent storage register-artifact --keep-days 7 --json` as the
+managed login account to create a new private directory for reproducible
+scratch output. Write into the returned absolute `path` or move only approved
+disposable items inside it. The whole directory is eligible for removal.
+Keep source, unique data, handoffs and retained evidence elsewhere.
+
+The JSON result includes the account-local `id`, `keep_days` (1–90, default
+7) and `eligible_after` (earliest Unix time in seconds). The daily job waits
+at least that many days after registration, directory modification and the
+latest regular file update. Activity or incomplete inspection can delay it
+further. The directory requires local storage with user extended attributes.
+
+- `basaltw agent storage list-artifacts --json` returns up to 256 registrations
+  in `items` and flags additional registrations with `truncated`.
+- `basaltw agent storage keep-artifact ID --json` cancels cleanup in place.
+  Save the returned directory somewhere durable if you need it long term.
+  Cancellation cannot recover removed files.
+
+See [maintenance safeguards](../operations/maintenance-state.md#disposable-agent-output).
+
+## Podman images
+
 `agent storage clean-podman` previews by default and operates only on the
 current user's local, nonroot rootless Podman image cache. Use `--apply` after
 reviewing the candidate IDs; `--dry-run` explicitly selects preview and `--json`
@@ -290,6 +315,8 @@ preflight remain readonly. Daily full user-cache maintenance invokes this
 helper automatically; its `--agent-storage-only` mode does not.
 See [authorized Podman cleanup](../agents/storage-cleanup.md#podman-image-cleanup).
 
+## Project cleanup
+
 `agent storage project ABSOLUTE_PROJECT` reads optional project cleanup JSON
 and measures declared roots without executing any repository command. The
 default path is `.basaltwater/cleanup.json`; `--policy` selects another literal
@@ -315,6 +342,8 @@ using an isolated checkout. Existing script and agent rules remain supported.
 See [project cleanup](../agents/project-cleanup.md) for policy and strategy
 details, and [session retention](../agents/session-retention.md) for app-owned
 cleanup.
+
+## Container storage and tool capabilities
 
 `agent containers inspect` observes local storage; repeat `--engine` to narrow
 the inventory. `preflight` compares graph-root space with an explicit estimated

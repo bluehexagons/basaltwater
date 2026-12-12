@@ -27,7 +27,7 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_PROCESSES = 100000
 SCAN_SECONDS = 10
 MAX_FDS = 4096
-_CACHE_NAMES = ("electron", "pip", "uv")
+_CACHE_NAMES = ("electron", "pip", "uv", "basaltwater-artifacts")
 _Observation = TypeVar("_Observation")
 
 
@@ -163,6 +163,10 @@ def _active_caches(uid: int, home: str) -> list[str]:
         def record(target: str) -> None:
             target = target.removesuffix(" (deleted)")
             for name, root in roots.items():
+                # Maintenance holds the pool directory open for locking. Only
+                # its children are candidates, never the pool itself.
+                if name == "basaltwater-artifacts" and target == root:
+                    continue
                 if target == root or target.startswith(root + "/"):
                     active.add(name)
 

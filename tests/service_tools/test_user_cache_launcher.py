@@ -208,8 +208,11 @@ class ProcessInspectionTests(unittest.TestCase):
             (proc / "fd").mkdir()
         (account / "fd/3").symlink_to("/home/agent/.cache/electron/hash/download.zip (deleted)")
         (account / "fd/4").symlink_to("/home/agent/.cache/pip-other/download")
+        (account / "fd/5").symlink_to("/home/agent/.cache/basaltwater-artifacts")
         (other / "fd/3").symlink_to("/home/agent/.cache/uv/wheel")
         self.assertEqual(launcher._active_caches(1000, "/home/agent"), ["electron"])
+        (account / "fd/6").symlink_to("/home/agent/.cache/basaltwater-artifacts/id/output")
+        self.assertEqual(launcher._active_caches(1000, "/home/agent"), ["basaltwater-artifacts", "electron"])
         with patch.object(launcher, "MAX_FDS", 1):
             with self.assertRaisesRegex(OSError, "descriptor inventory limit"):
                 launcher._active_caches(1000, "/home/agent")

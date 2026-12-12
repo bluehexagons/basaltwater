@@ -10,7 +10,7 @@ import re
 import stat
 import time
 
-from lib.tool_results import add_json_to_leaves, exception_issue, failure, from_report, write_result
+from lib.tool_results import add_json_to_leaves, exception_issue, failure, from_report, success, write_result
 from lib.validation import validate_filesystem_path
 
 
@@ -446,6 +446,11 @@ def _summarize_inventory(result: dict) -> dict:
 def add_storage_parser(commands: argparse._SubParsersAction) -> None:
     parser = commands.add_parser("storage", help="Inspect storage and preview or apply bounded cache/generated-output cleanup")
     actions = parser.add_subparsers(dest="agent_storage_command", required=True)
+    register = actions.add_parser("register-artifact", help="Create a private directory for disposable output")
+    register.add_argument("--keep-days", type=int, default=7, help="Minimum retention in days (1-90, default 7)")
+    actions.add_parser("list-artifacts", help="List disposable directories and earliest cleanup times")
+    keep = actions.add_parser("keep-artifact", help="Cancel one registration without deleting files")
+    keep.add_argument("id", metavar="ID", help="Artifact ID returned by register-artifact")
     inspect = actions.add_parser("inspect", help="Measure caches, temporary data and project artifacts without deleting")
     inspect.add_argument("--path", action="append", help="Inspect one exact absolute directory instead of default candidates; repeat up to eight times")
     inspect.add_argument("--max-entries", type=int, default=250000)
@@ -475,6 +480,17 @@ def add_storage_parser(commands: argparse._SubParsersAction) -> None:
 
 def run_storage_command(args: argparse.Namespace) -> int:
     try:
+        if args.agent_storage_command in ("register-artifact", "list-artifacts", "keep-artifact"):
+            from lib.agent_disposable_artifacts import keep_artifact, list_artifacts, register_artifact
+
+            home = pwd.getpwuid(os.geteuid()).pw_dir
+            if args.agent_storage_command == "register-artifact":
+                result = register_artifact(home, args.keep_days)
+            elif args.agent_storage_command == "keep-artifact":
+                result = keep_artifact(home, args.id)
+            else:
+                result = list_artifacts(home)
+            return write_result(success(**result))
         if args.agent_storage_command == "clean-podman":
             from lib.podman_cleanup import clean_podman_images
 
@@ -507,7 +523,7 @@ def run_storage_command(args: argparse.Namespace) -> int:
                                         issue="storage_inspection_incomplete", error="Inspect storage issues and candidate status"))
     except (OSError, ValueError) as exc:
         issue = exception_issue(exc)
-        applying = bool(getattr(args, "apply", False))
+        applying = bool(getattr(args, "apply", False)) or args.agent_storage_command in ("register-artifact", "keep-artifact")
         details = {"stage": args.agent_storage_command.replace("-", "_"),
                    "effect": "none" if issue == "invalid_input" else "unknown"} if applying else {}
         return write_result(failure(issue, str(exc), read_only=not applying, **details))

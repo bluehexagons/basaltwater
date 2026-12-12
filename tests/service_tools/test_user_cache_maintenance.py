@@ -455,6 +455,9 @@ class TestUserCachePolicies(unittest.TestCase):
 
     def test_full_maintenance_aggregates_podman_and_other_policy_failures(self):
         with patch.object(user_cache_maintenance, "cleanup_agent_storage", return_value=[]), patch.object(
+            user_cache_maintenance, "clean_artifacts",
+            return_value={"selected": 1, "deferred": 0, "failures": ["artifact failed"]},
+        ) as artifacts, patch.object(
             user_cache_maintenance, "cleanup_podman_images", return_value=["Podman failed"],
         ) as podman, patch.object(
             user_cache_maintenance, "cleanup_electron_downloads", return_value=[],
@@ -465,8 +468,10 @@ class TestUserCachePolicies(unittest.TestCase):
         ), patch.object(user_cache_maintenance, "cleanup_agent_caches", return_value=[]):
             self.assertEqual(
                 user_cache_maintenance.run_user_cache_maintenance(self.context, dry_run=True),
-                ["Podman failed", "npm failed"],
+                ["artifact failed", "Podman failed", "npm failed"],
             )
+        self.assertEqual(artifacts.call_args.args, (self.context.home,))
+        self.assertTrue(artifacts.call_args.kwargs["dry_run"])
         podman.assert_called_once_with(self.context, dry_run=True)
 
     def test_exact_restricted_deferral_is_informational_and_explicitly_skipped(self):
@@ -763,6 +768,8 @@ class TestUserCacheMain(unittest.TestCase):
             with self.subTest(other_errors=other_errors), ExitStack() as stack:
                 stack.enter_context(patch.object(user_cache_maintenance, "resolve_user_context", return_value=context))
                 stack.enter_context(patch("lib.podman_cleanup.clean_podman_images", return_value=result))
+                stack.enter_context(patch.object(user_cache_maintenance, "clean_artifacts",
+                                                 return_value={"selected": 0, "deferred": 0, "failures": []}))
                 log = stack.enter_context(patch.object(user_cache_maintenance, "log_event"))
                 for policy in ("cleanup_agent_storage", "cleanup_electron_downloads", "cleanup_uv_cache",
                                "cleanup_pip_cache", "cleanup_go_cache", "cleanup_agent_caches"):

@@ -237,7 +237,7 @@ Cache eviction is deferred while a matching tool or referencing process is
 running, including processes that reference the cache only through an open file.
 Descriptor inspection is bounded; unavailable coverage, including protected
 account processes, defers broader cache maintenance. For the default Electron,
-pip, and uv cache paths, the managed launcher also checks protected account
+pip, uv and disposable artifact paths, the managed launcher also checks protected account
 processes. It returns only the labels of caches with an open file, working
 directory, or executable inside them. Known references, scan failures, and
 custom paths with incomplete coverage still defer deletion.
@@ -253,6 +253,23 @@ never followed or removed. OpenCode data under `.local/share/opencode` and Codex
 memories, credentials, plugins, and unrecognized package layouts are persistent
 state and are not cleanup targets. Root-only setups retain system cleanup but
 intentionally skip the user-cache timer.
+
+### Disposable agent output
+
+Full user-cache maintenance honors [explicit registrations](../reference/cli-agent-diagnostics.md#disposable-output)
+under `~/.cache/basaltwater-artifacts`. The reduced `--agent-storage-only`
+pass skips them. Each new directory has a random ID and a user extended
+attribute bound to its ID and inode. Missing, malformed or copied registrations
+do not authorize removal. A directory lock serializes registration, cancellation
+and cleanup. Disk pressure never shortens the requested retention.
+
+The worker defers removal for recent files, nested mounts, other owners,
+special files, incomplete inventory or active use. Interior symbolic links
+are unlinked without following their targets. A protected process using any
+child of the pool can defer the whole pool. Dry runs report selections and
+deferrals without creating or removing directories.
+
+### Disposal safeguards
 
 Standalone Codex release, T3 runtime, numbered T3 log rotation, Electron download,
 generic rebuildable-cache, stale-tool-temp, named Basaltwater-temp and crash-file
