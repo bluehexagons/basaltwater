@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
+from common.service_tools import web_panel_agent_diagnostics as readiness
 from common.service_tools import web_panel_agents as agents
 from common.service_tools import web_panel_maintenance as maintenance
 from common.service_tools import web_panel_service as panel
@@ -717,7 +718,7 @@ class AgentScreenTest(unittest.TestCase):
         self.state.manifest.update({"services": [None, "Gogs", {"label": []}],
                                     "access": [{"label": None}],
                                     "features": {"t3code": False, "notification_ingest": "true"}})
-        with patch.object(agents, "inspect_agent_tools") as inspect_tools, patch.object(agents, "inspect_t3code") as inspect_t3:
+        with patch.object(readiness, "inspect_agent_tools") as inspect_tools, patch.object(readiness, "inspect_t3code") as inspect_t3:
             page = agents.render_agents(self.state, panel._PAGE_STYLE, {"view": "templates"})
         inspect_tools.assert_not_called()
         inspect_t3.assert_not_called()
@@ -810,10 +811,10 @@ class AgentScreenTest(unittest.TestCase):
     def test_unselected_leftover_t3_and_github_are_not_probed_or_exposed(self) -> None:
         with patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"codex"}), t3=False)), \
              patch.object(agents, "_tool_path", side_effect=lambda name, home: "/leftover" if name in {"gh", "git", "codex"} else None) as find_tool, \
-             patch.object(agents, "inspect_agent_tools", return_value=[]) as inspect_tools, \
-             patch.object(agents, "inspect_t3code") as inspect_t3, \
-             patch.object(agents, "inspect_agent_maintenance", return_value={"status": "inactive", "active": False}), \
-             patch.object(agents, "load_agent_readiness_record", return_value=None):
+             patch.object(readiness, "inspect_agent_tools", return_value=[]) as inspect_tools, \
+             patch.object(readiness, "inspect_t3code") as inspect_t3, \
+             patch.object(readiness, "inspect_agent_maintenance", return_value={"status": "inactive", "active": False}), \
+             patch.object(readiness, "load_agent_readiness_record", return_value=None):
             (Path(self.temporary.name) / ".t3/runtime").mkdir(parents=True)
             templates = agents._available_templates(self.state.manifest, self.temporary.name, self.state.features())
             page = agents.render_agents(self.state, panel._PAGE_STYLE, {})
@@ -1090,6 +1091,8 @@ class AgentScreenTest(unittest.TestCase):
         self.assertIn('>Auto-paused</span>', page)
         self.assertIn('<dt>Schedule</dt><dd>Every 24 hours</dd>', page)
         self.assertIn("1 consecutive failure · pause at 1", page)
+        self.assertIn("Run once keeps the schedule paused", page)
+        self.assertIn("Resume clears the failure count", page)
         self.assertIn(f'href="/agents?copy={identifier}"', page)
         self.assertIn("Reuse run settings", history)
         self.assertNotIn("private-value", page)
@@ -1195,6 +1198,9 @@ class AgentScreenTest(unittest.TestCase):
         ):
             page = agents.render_agents(self.state, panel._PAGE_STYLE, {})
         self.assertIn("Unreadable &lt;tasks&gt;", page)
+        self.assertIn("Retry task storage", page)
+        self.assertNotIn("No saved tasks need review", page)
+        self.assertNotIn("No runs recorded", page)
         self.assertIn("Maintenance state unavailable", page)
         self.assertIn("Inbox state unavailable", page)
         self.assertNotIn('aria-label="Agent workflow summary"', page)
@@ -1279,6 +1285,16 @@ class AgentScreenTest(unittest.TestCase):
         self.assertEqual(request_form._send.call_args.args[0].value, 200, request_form._send.call_args.args[1])
         broker.assert_called_once()
 
+        self.state.agent_tasks.action(source_task_id, "run")
+        with patch.object(tasks, "MAX_RUNS", 1), patch.object(tasks, "execute_prompt", return_value={
+            "status": "completed", "message": "A newer result", "output": "",
+        }):
+            self.assertTrue(self.state.agent_tasks.tick())
+        dashboard = agents.render_agents(self.state, "", {})
+        attention = dashboard.split("Needs attention</h2>")[1].split("</section>")[0]
+        self.assertIn(proposal["reason"], attention)
+        self.assertNotIn("A newer result", attention)
+
         later_task_id = self.state.agent_tasks.create({
             "title": "Later task", "prompt": "Inspect current state.", "directory": self.home,
             "mode": "inspect", "interval": "once", "history_limit": 1,
@@ -1290,6 +1306,16 @@ class AgentScreenTest(unittest.TestCase):
         snapshot = self.state.agent_tasks.snapshot()
         self.assertEqual([run["task"]["id"] for run in snapshot["runs"]], [later_task_id])
         self.assertEqual(self.state.agent_tasks.contexts.receipt(source_task_id, source_run_id)["id"], source_run_id)
+        with patch("lib.agent_task_followups.exchange") as exchange:
+            dashboard = agents.render_agents(self.state, "", {})
+            page = agents.render_agents(self.state, "", {"view": "tasks"})
+        exchange.assert_not_called()
+        self.assertIn(f'href="/agents?view=tasks#task-{source_task_id}"', dashboard)
+        self.assertIn(proposal["reason"], dashboard)
+        self.assertIn(f'href="/agents?receipt={source_task_id}.{source_run_id}">Review source evidence', page)
+        self.assertIn("Check approval and launch", page)
+        self.assertIn("last saved check", page)
+        self.assertEqual(self.state.agent_tasks.snapshot(), snapshot)
 
         block_form = self.handler("/actions/agent-task", {
             "csrf": self.state.csrf_token, "id": source_task_id, "run_id": source_run_id,
@@ -1436,17 +1462,109 @@ class AgentScreenTest(unittest.TestCase):
     def test_active_run_timing_and_remaining_cap_are_snapshots_not_auto_reload(self) -> None:
         settings = {"title": "Long review", "prompt": "Inspect", "directory": self.temporary.name,
                     "mode": "inspect", "interval": "daily", "timeout_minutes": 10}
-        self.state.agent_tasks.create(settings, run_now=True, now=100)
-        def inspect_running(*_args: object) -> dict[str, str]:
-            with patch.object(agents.time, "time", return_value=225):
-                page = agents.render_agents(self.state, panel._PAGE_STYLE, {"view": "tasks"})
+        manager = self.state.agent_tasks
+        identifier = manager.create(settings, run_now=True, now=100)
+        with patch.object(tasks, "execute_prompt", return_value={"status": "running", "output": "", "message": "Running"}):
+            manager.tick(now=100)
+        snapshot = manager.snapshot()
+        run = snapshot["runs"][0]
+        run["finished_at"] = None
+        with patch.object(manager, "snapshot", return_value=snapshot), patch.object(agents.time, "time", return_value=225):
+            page = agents.render_agents(self.state, panel._PAGE_STYLE, {"view": "tasks"})
             self.assertIn("Running: Long review", page)
             self.assertIn("2m 05s elapsed · 7m 55s remaining at page load", page)
             self.assertIn("1 running", page)
             self.assertNotIn('http-equiv="refresh"', page)
-            return {"status": "completed", "output": "", "message": "Done"}
-        with patch.object(tasks, "execute_prompt", side_effect=inspect_running):
-            self.state.agent_tasks.tick(now=100)
+            run["task"]["deadline_at"] = 250
+            snapshot["tasks"][0]["cancel_requested"] = True
+            for query in ({}, {"view": "tasks"}, {"run": run["id"]}):
+                with self.subTest(query=query):
+                    page = agents.render_agents(self.state, panel._PAGE_STYLE, query)
+                    self.assertIn("Cancellation requested", page)
+                    self.assertIn("25s remaining at page load", page)
+                    self.assertIn(f'href="/agents?view=tasks#task-{identifier}"', page)
+                    self.assertNotIn("Finished —", page)
+            self.assertIn("25s remaining at page load", agents.render_agent_activity(self.state))
+            run["task"]["deadline_at"] = 220
+            page = agents.render_agents(self.state, panel._PAGE_STYLE, {"run": run["id"]})
+            self.assertIn("deadline reached", page)
+            self.assertIn("awaiting final status", page)
+
+    def test_queue_distinguishes_immediate_deferred_and_event_work(self) -> None:
+        manager = self.state.agent_tasks
+        settings = {"title": "Timed", "prompt": "Inspect", "directory": self.home,
+                    "mode": "inspect", "interval": "daily", "daily_limit": 1}
+        identifier = manager.create(settings, run_now=True, now=100)
+        manager.create({**settings, "title": "Event", "interval": "event"}, run_now=False)
+        with (patch.object(agents.time, "time", return_value=200),
+              patch.object(agents, "worker_status", return_value={"installed": True, "running": False}),
+              patch.object(tasks, "execute_prompt", return_value={"status": "completed", "output": "", "message": "Done"}) as execute):
+            page = agents.render_agents(self.state, "", {"view": "tasks"})
+            self.assertIn("Waiting in queue", page)
+            self.assertIn("Waiting for an external event", page)
+            self.assertIn("Check the worker service", page)
+            manager.tick(now=100)
+            manager.action(identifier, "run")
+            manager.tick(now=200)
+            page = agents.render_agents(self.state, "", {"view": "tasks"})
+            self.assertIn("Daily limit reached", page)
+            self.assertIn("1970-01-02 00:00 UTC", page)
+            self.assertIn("Cancel queued run</button>", page)
+            execute.assert_called_once()
+
+    def test_failed_one_time_tasks_stay_visible_and_link_to_retained_evidence(self) -> None:
+        manager = self.state.agent_tasks
+        settings = {"title": "Check <host>", "prompt": "Inspect", "directory": self.home,
+                    "mode": "inspect", "interval": "once"}
+        for status, outcome in (("completed", "complete"), ("failed", "blocked"), ("failed", "failed"),
+                                ("interrupted", None), ("completed", "waiting")):
+            manager.create(settings, run_now=True)
+            with patch.object(tasks, "execute_prompt", return_value={
+                "status": status, "outcome": outcome, "output": "", "message": "password=private-value",
+            }):
+                manager.tick()
+        before = manager.snapshot()
+        with (patch.object(agents, "codex_models", side_effect=AssertionError("Unrelated editor data")),
+              patch.object(agents, "_available_templates", side_effect=AssertionError("Unrelated catalog"))):
+            dashboard = agents.render_agents(self.state, "", {})
+            page = agents.render_agents(self.state, "", {"view": "tasks"})
+            with patch.object(manager.contexts, "pending_follow_ups", side_effect=AssertionError("Unrelated receipts")):
+                history = agents.render_agents(self.state, "", {"view": "history"})
+        visible, archived = page.split('<details class="agent-completed">')
+        self.assertIn(before["tasks"][0]["id"], archived)
+        self.assertIn("1 completed", dashboard)
+        self.assertIn("1 blocked", dashboard)
+        self.assertIn("1 waiting", dashboard)
+        self.assertIn("No automatic retry", visible)
+        self.assertIn("partial changes", visible)
+        self.assertIn("<dd>Blocked", visible)
+        self.assertIn("missing access", visible)
+        for run in before["runs"][1:4]:
+            identifier = run["task"]["id"]
+            self.assertIn(f'href="/agents?view=tasks#task-{identifier}"', dashboard)
+            self.assertIn(f'id="task-{identifier}"', visible)
+            self.assertIn(f'href="/agents?receipt={identifier}.{run["id"]}"', history)
+        self.assertNotIn("private-value", dashboard + page + history)
+        self.assertEqual(manager.snapshot(), before)
+
+    def test_evicted_failure_keeps_a_path_to_the_last_receipt(self) -> None:
+        settings = {"title": "Check", "prompt": "Inspect", "directory": self.home,
+                    "mode": "inspect", "interval": "once"}
+        manager = self.state.agent_tasks
+        with patch.object(tasks, "MAX_RUNS", 1), patch.object(tasks, "execute_prompt", side_effect=[
+            {"status": "failed", "output": "", "message": "Access failed"},
+            {"status": "completed", "output": "", "message": "Done"},
+        ]):
+            identifier = manager.create(settings, run_now=True)
+            manager.tick()
+            receipt = identifier + "." + manager.snapshot()["runs"][0]["id"]
+            manager.create(settings, run_now=True)
+            manager.tick()
+        page = agents.render_agents(self.state, "", {"view": "tasks"})
+        visible = page.split('<details class="agent-completed">')[0]
+        self.assertIn(f'href="/agents?receipt={receipt}"', visible)
+        self.assertIn("Outside recent history", visible)
+        self.assertIn("Retained run receipt", agents.render_agents(self.state, "", {"receipt": receipt}))
 
     def test_invalid_csrf_duplicate_fields_and_unknown_actions_do_not_mutate(self) -> None:
         for body, status in (
@@ -1583,10 +1701,10 @@ class AgentScreenTest(unittest.TestCase):
 
     def test_diagnostics_skip_t3_when_absent_and_do_not_repair_when_present(self) -> None:
         with (
-            patch.object(agents, "inspect_agent_tools", return_value=[]) as tools_check,
-            patch.object(agents, "inspect_agent_maintenance", return_value={"status": "inactive", "active": False}),
-            patch.object(agents, "load_agent_readiness_record", return_value=None),
-            patch.object(agents, "inspect_t3code", return_value={"status": "healthy", "checks": {}}) as t3_check,
+            patch.object(readiness, "inspect_agent_tools", return_value=[]) as tools_check,
+            patch.object(readiness, "inspect_agent_maintenance", return_value={"status": "inactive", "active": False}),
+            patch.object(readiness, "load_agent_readiness_record", return_value=None),
+            patch.object(readiness, "inspect_t3code", return_value={"status": "healthy", "checks": {}}) as t3_check,
         ):
             self.state.agent_diagnostics._collect()
             t3_check.assert_not_called()
@@ -1607,10 +1725,10 @@ class AgentScreenTest(unittest.TestCase):
                 PanelFeatures(tools=frozenset({"codex", "gh"}), t3=True),
                 PanelFeatures(tools=frozenset({"codex"})),
             ]) as discover,
-            patch.object(agents, "inspect_agent_tools", return_value=[]) as inspect_tools,
-            patch.object(agents, "inspect_t3code", return_value={"status": "healthy", "checks": {}}) as inspect_t3,
-            patch.object(agents, "inspect_agent_maintenance", return_value={"status": "inactive", "active": False}),
-            patch.object(agents, "load_agent_readiness_record", return_value=None),
+            patch.object(readiness, "inspect_agent_tools", return_value=[]) as inspect_tools,
+            patch.object(readiness, "inspect_t3code", return_value={"status": "healthy", "checks": {}}) as inspect_t3,
+            patch.object(readiness, "inspect_agent_maintenance", return_value={"status": "inactive", "active": False}),
+            patch.object(readiness, "load_agent_readiness_record", return_value=None),
         ):
             state.agent_diagnostics._collect()
             self.assertIsNotNone(state.agent_diagnostics.snapshot()["t3"])

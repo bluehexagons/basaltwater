@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
 from common.service_tools import web_panel_agent_tools as tools
+from common.service_tools import web_panel_agent_followups as followups
 from common.service_tools import web_panel_agents as agents
 from common.service_tools import web_panel_diagnostics as diagnostics
 from common.service_tools import web_panel_jobs as jobs
@@ -327,7 +328,7 @@ class AgentPanelToolsTest(unittest.TestCase):
                     "directory": self.home, "mode": "workspace", "workspace": "existing",
                     "network": False, "temporary_files": False, "writable_directories": [],
                     "operator_requirements": [], "service_restarts": [], "storage_operation": operation}}
-                with patch.object(agents, "_follow_up_status", return_value={"status": "pending", "requests": {}}):
+                with patch.object(followups, "_follow_up_status", return_value={"status": "pending", "requests": {}}):
                     page = agents._render_follow_up(run, self.state.agent_tasks, self.state.csrf_token)
                 for phrase in (*phrases, operation, "non-root host worker", "without model commands", "inert until approved"):
                     self.assertIn(phrase, page)
