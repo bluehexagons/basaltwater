@@ -160,7 +160,8 @@ model request that would only select the viewer. Keep the next input in a
 separate decision after inspection. Runners that already verify and pair
 their images can keep that route.
 
-For Codex hosts exposing `functions.exec`, use this JavaScript in one call.
+For Codex hosts exposing `functions.exec` with `jq` installed, use this
+JavaScript in one call.
 Set `workdir` to a new private directory outside Git. Choose a qualified
 monitor or add a native crop for the intended area. To observe an authorized
 action, substitute the already mapped `input ... --observe --preview-width
@@ -174,7 +175,8 @@ const result = await tools.exec_command({
   cmd: `set -euC
 umask 077
 basaltw desktop --native screenshot --compact --next-frame --preview-width 1050 --json > result.json
-basaltw desktop evidence records view "$PWD/result.json" --json`,
+basaltw desktop evidence records view "$PWD/result.json" --json > view.json
+jq --slurpfile view view.json '{delivery: .input_delivery, view: $view[0]}' result.json`,
   yield_time_ms: 30000
 })
 if (result.session_id != null) {
@@ -182,15 +184,15 @@ if (result.session_id != null) {
 } else if (result.exit_code !== 0) {
   text("Inspect result.json before continuing. Do not repeat the action.")
 } else {
-  const view = JSON.parse(result.output)
+  const {delivery, view} = JSON.parse(result.output)
   const pathFor = kind => view.artifacts.find(item => item.kind === kind)?.path
   const receipt = pathFor("capture_receipt")
   const path = pathFor("screenshot_preview")
   if (!view.ok || !receipt || !path) throw Error("Incomplete preview")
-  store("currentView", view)
-  text({observation: view.observation_id, geometry: view.geometry})
+  text({delivery, observation: view.observation_id, geometry: view.geometry})
   try {
     image((await tools.view_image({path})).image_url)
+    store("currentView", view)
   } catch {
     text("Presentation failed. Keep the saved result and pause input.")
   }
@@ -198,7 +200,10 @@ if (result.session_id != null) {
 ```
 
 If pending, finish the same session with `tools.write_stdin` and process
-its completed output. A stored view establishes only local verification.
+its completed output. A screenshot normally has null delivery. For observed
+input require `completed` before continuing. If delivery is missing or
+uncertain, inspect the saved result and stay idle. A stored view establishes
+only local verification.
 Check that the image arrived, inspect the effect and confirm its displayed
 size before mapping. Recover the private receipt from the `capture_receipt`
 artifact in `load("currentView")`. If a runner retained a copy, compare its

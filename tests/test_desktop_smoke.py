@@ -11,13 +11,53 @@ import runpy
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from desktop import smoke
 from lib.desktop_cli import add_desktop_subparser, run_desktop_command
 
 
 class DesktopLauncherTests(unittest.TestCase):
+    def test_completion_marker_keeps_direct_input_on_completion_route(self):
+        import basaltwater
+
+        completion = Mock()
+        completion.autocomplete.side_effect = SystemExit(0)
+        argv = [basaltwater.__file__, "desktop", "--native", "input", "move", "--x", "10", "--y", "20"]
+        with (
+            patch.dict(os.environ, {"_ARGCOMPLETE": ""}),
+            patch.dict(sys.modules, {"argcomplete": completion}),
+            patch.object(sys, "argv", argv),
+            patch.object(sys, "path", sys.path.copy()),
+            patch("lib.desktop_cli.run_desktop_command") as dispatch,
+            self.assertRaises(SystemExit),
+        ):
+            runpy.run_path(basaltwater.__file__, run_name="__main__")
+        completion.autocomplete.assert_called_once()
+        dispatch.assert_not_called()
+
+    def test_invalid_direct_input_never_reaches_batch_or_dispatch(self):
+        import basaltwater
+
+        for option in ("--unknown-option", "--settle-ms=invalid"):
+            argv = [basaltwater.__file__, "desktop", "--native", "input", "move",
+                    "--x", "10", "--y", "20", "--observe", option]
+            with (
+                patch.dict(os.environ),
+                patch.object(sys, "argv", argv),
+                patch.object(sys, "path", sys.path.copy()),
+                patch("lib.batch.track_command") as track,
+                patch("lib.desktop_cli.run_desktop_command") as dispatch,
+                contextlib.redirect_stderr(io.StringIO()) as errors,
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                os.environ.pop("_ARGCOMPLETE", None)
+                runpy.run_path(basaltwater.__file__, run_name="__main__")
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn(option.split("=")[0], errors.getvalue())
+            track.assert_not_called()
+            dispatch.assert_not_called()
+
     def test_direct_desktop_commands_keep_full_parser_arguments_and_batch_boundary(self):
         import basaltwater
         from desktop.qa_cli import add_qa_parser
@@ -34,7 +74,7 @@ class DesktopLauncherTests(unittest.TestCase):
             expected = parser.parse_args(argv)
             with self.subTest(command=words):
                 with (
-                    patch.dict(os.environ, {"_ARGCOMPLETE": ""}),
+                    patch.dict(os.environ),
                     patch.object(sys, "argv", [basaltwater.__file__, *argv]),
                     patch.object(sys, "path", sys.path.copy()),
                     patch("lib.batch.track_command", side_effect=lambda args, action: action()) as track,
@@ -44,6 +84,7 @@ class DesktopLauncherTests(unittest.TestCase):
                     patch("desktop.qa_cli.add_qa_parser", wraps=add_qa_parser) as qa,
                     self.assertRaises(SystemExit) as stopped,
                 ):
+                    os.environ.pop("_ARGCOMPLETE", None)
                     runpy.run_path(basaltwater.__file__, run_name="__main__")
                 self.assertEqual(stopped.exception.code, 7)
                 self.assertEqual(qa.call_count, int("evidence" in words))

@@ -47,7 +47,7 @@ def _direct_desktop_command(argv: list[str]) -> str | None:
 
 
 # Keep completion and diagnostics for unrecognized arguments on the full tree.
-if __name__ == "__main__" and not os.environ.get("_ARGCOMPLETE") and (direct := _direct_desktop_command(sys.argv[1:])):
+if __name__ == "__main__" and "_ARGCOMPLETE" not in os.environ and (direct := _direct_desktop_command(sys.argv[1:])):
     from lib.batch import track_command
     from lib.desktop_cli import add_desktop_subparser, run_desktop_command
     from lib.orchestrator_bootstrap import LAUNCHER_NAME
