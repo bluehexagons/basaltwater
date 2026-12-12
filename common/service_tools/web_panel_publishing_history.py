@@ -6,6 +6,7 @@ import time
 from urllib.parse import quote
 
 from common.service_tools.web_panel_publishing_activity import PublishingActivity, _IN_PROGRESS, _RECONCILE
+from common.service_tools.web_panel_publishing_browser_play import setup_card
 from common.service_tools.web_panel_publishing_components import (
     _PROVIDERS, _checkbox, _destination, _disclose, _escape, _fact, _hidden, _input, _link, _record,
     _record_start, _run_href, _select, _source_details, _source_fact, _time,
@@ -13,6 +14,7 @@ from common.service_tools.web_panel_publishing_components import (
 from common.service_tools.web_panel_publishing_navigation import record_href
 from lib.publishing import editor_link, project_revision
 from lib.publishing_itch import failed_check, status_build_id
+from lib.publishing_platforms import itch_browser_channel
 from lib.publishing_steam import BETA_REVIEW_SECONDS
 from lib.publishing_store import digest
 
@@ -190,12 +192,13 @@ def render_history(records: RunHistory, form, tools, *, secure: bool, steam_key:
         else:
             content += '<p><a href="' + _escape(editor_link(config).removesuffix("/devlog")) + '">Open itch.io game</a></p>'
             content += _run_detail(run)
+            content += setup_card(run, records.activity.snapshot.get("browser_setups", {}), form)
             if status_build_id(run):
                 if "butler" in tools and run.get("itch_check", {}).get("state") not in _IN_PROGRESS:
                     content += form("itch-status", _hidden("run", run["id"]), "Check this BuildID on itch.io", fragment=fragment)
-                content += ('<p class="publishing-muted">After the first upload, configure browser play or platform tags in '
-                            '<a href="https://itch.io/dashboard" target="_blank" rel="noopener">the itch.io dashboard (new tab)</a>. '
-                            'Open the game page to test browser play or download access.</p>')
+                if not itch_browser_channel(config["target"]):
+                    content += ('<p class="publishing-muted">After the first upload, check platform tags in '
+                                '<a href="https://itch.io/dashboard" target="_blank" rel="noopener">the itch.io dashboard (new tab)</a>.</p>')
             failure = failed_check(run)
             if failure:
                 content += form("itch-allow-retry", _hidden("run", run["id"]) + _hidden("observed_at", str(failure["at"])),

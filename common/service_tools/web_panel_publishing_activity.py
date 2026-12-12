@@ -5,7 +5,8 @@ from __future__ import annotations
 from urllib.parse import urlencode
 
 from common.service_tools.web_panel_publishing_components import _escape, _link, _run_href
-from common.service_tools.web_panel_publishing_navigation import record_href
+from common.service_tools.web_panel_publishing_navigation import href as screen_href, record_href
+from lib.publishing_browser_play import setup_for
 
 
 WORKFLOW_STATUS_PATH = "/publishing/workflow-status"
@@ -100,6 +101,7 @@ def project_progress(activity: PublishingActivity) -> dict[str, str]:
         if preparation and build and preparation.get("finished", preparation["created"]) < build["created"]:
             preparation = None
         upload = latest_uploads.get(project_id)
+        setup = setup_for(upload, snapshot.get("browser_setups", {}))
         target = (project["provider"], project["target"])
         label = href = ""
         if active := activity.preparing_projects.get(project_id):
@@ -110,6 +112,9 @@ def project_progress(activity: PublishingActivity) -> dict[str, str]:
             label, href = "View upload progress", _run_href(upload["id"])
         elif preparation and preparation["state"] == "failed":
             label, href = "Review preparation failure", record_href("preparation-" + preparation["id"])
+        elif setup and not setup["confirmed"] and (not build or build["id"] == upload.get("artifact")):
+            label = "Finish browser setup"
+            href = screen_href("history", run=upload["id"], anchor="browser-" + upload["id"])
         else:
             if preparation and preparation["state"] == "prepared":
                 prepared = artifacts.get(preparation.get("artifact"))

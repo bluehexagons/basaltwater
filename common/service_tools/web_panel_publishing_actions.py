@@ -29,6 +29,7 @@ FIELDS = {
     "artifact-draft": {"artifact", "path"}, "artifact-restore": {"artifact"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
     "reconcile": {"run", "outcome", "receipt"}, "itch-status": {"run"}, "itch-allow-retry": {"run", "observed_at"},
     "itch-preview": {"artifact"}, "steam-preview": {"artifact"},
+    "itch-browser-play": {"run", "rollout", "confirmation"},
     "release": {"run", "branch"}, "release-confirm": {"release", "build_id"},
     "schedule": {"project", "interval", "source"}, "job": {"job", "action"}, "job-edit": {"job", "interval"}, "writing-task": {"project", "language", "source", "instructions"},
     "draft": {"project", "language", "title", "body", "source", "replaces", "release", "publish_at", "late_minutes"},
@@ -400,6 +401,14 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
     elif action == "reconcile":
         manager.reconcile_from_panel(values["run"], values["outcome"], values["receipt"], principal)
         return {"run": values["run"]}
+    elif action == "itch-browser-play":
+        from lib.publishing_browser_play import confirm_browser_play
+        from lib.publishing_rollouts import RolloutError
+
+        if values.get("confirmation") != "yes":
+            raise RolloutError("Play the game on itch.io and check the confirmation box first.")
+        return confirm_browser_play(manager, identifier(values["run"]), principal,
+                                    rollout=identifier(values["rollout"]) if "rollout" in values else "")
     elif action == "itch-status":
         if "butler" not in state.features().tools:
             raise ValueError("Install Butler before checking itch.io status")

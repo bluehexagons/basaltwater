@@ -38,6 +38,28 @@ if TYPE_CHECKING:
     from common.service_tools.web_panel_service import WebPanelHandler
 
 
+def open_itch_editor(handler: WebPanelHandler, query: str) -> None:
+    from lib.publishing_browser_play import editor_url
+
+    if not handler._require_https_operator() or not handler._secure_publishing_discovery():
+        return
+    if not handler.state.status.requests.acquire(blocking=False):
+        handler._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try again shortly.\n", "text/plain")
+        return
+    try:
+        fields = urllib.parse.parse_qs(query, strict_parsing=True, max_num_fields=1)
+        location = editor_url(handler.state.publishing, identifier(fields["run"][0]))
+    except (KeyError, ValueError):
+        handler._send(HTTPStatus.BAD_REQUEST, "Choose a browser upload from Publish history.\n", "text/plain")
+        return
+    except (OSError, RuntimeError):
+        handler._send(HTTPStatus.SERVICE_UNAVAILABLE, "Could not open the itch.io editor. Try again shortly.\n", "text/plain")
+        return
+    finally:
+        handler.state.status.requests.release()
+    handler._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": location})
+
+
 def handle_publishing_import(handler: WebPanelHandler, values: dict[str, list[str]]) -> None:
     if not handler._secure_publishing_discovery():
         return
@@ -240,7 +262,11 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
             handler._send_json(HTTPStatus.OK, result)
         return
     handler.send_response(HTTPStatus.SEE_OTHER)
-    if result is not None and "rollout" in result:
+    if result is not None and "workspace" in result:
+        from common.service_tools.web_panel_publishing_workflow import href
+
+        location = href(result["group"], result["workspace"])
+    elif result is not None and "rollout" in result:
         location = publishing_rollouts.rollout_href(result["rollout"])
     elif result is not None and "picker" in result:
         from common.service_tools.web_panel_publishing_workflow import href

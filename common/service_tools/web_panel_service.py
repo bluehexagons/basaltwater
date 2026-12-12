@@ -867,6 +867,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             publishing_rollouts.PATH: "publishing", publishing_rollouts.STATUS_PATH: "publishing",
             publishing_rollouts.RELEASES_ACTION: "publishing",
             publishing_workflow.PATH: "publishing", publishing_workflow.STATUS_PATH: "publishing",
+            "/publishing/itch-editor": "publishing",
             publishing_workflow.ACTION: "publishing", publishing_git.ACTION: "publishing",
             publishing_github.PATH: "publishing", publishing_github.PLAN_PATH: "publishing", publishing_github.ACTION: "publishing",
             PUBLISHING_BUILD_STATUS_PATH: "publishing",
@@ -1156,6 +1157,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if path == "/publishing":
             https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
             self._send(HTTPStatus.OK, render_publishing(self.state, _PAGE_STYLE, read_only=not https, **selection), "text/html")
+            return
+        if path == "/publishing/itch-editor":
+            publishing_requests.open_itch_editor(self, parsed.query)
             return
         if path in {publishing_workflow.PATH, publishing_workflow.STATUS_PATH}:
             if not self._require_https_operator() or not self._secure_publishing_discovery():

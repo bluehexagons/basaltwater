@@ -2878,6 +2878,135 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual(details["members"][0]["artifact"]["id"], artifact["id"])
         self.assertEqual([run["state"] for run in self.publisher.status()["runs"]], ["preflight-failed"])
 
+    def web_upload(self, key="web", page="owner/game", channel="web", version="v1"):
+        self.publisher.save_project(key, str(self.repo), "butler", page + ":" + channel)
+        (self.output / "index.html").write_text("<p>Game</p>")
+        complete_record(str(self.repo), "build", version, self.project["record"])
+        run = self.publisher.upload(self.publisher.prepare(key)["id"], principal="operator")
+        run.update(state="uploaded", receipt="42", itch_observation={"result": "current", "at": 1})
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "runs", run)
+        return run
+
+    def test_browser_confirmation_is_local_scoped_to_the_embed_and_requires_an_active_upload(self):
+        path = "/actions/publishing/itch-browser-play"
+        run = self.web_upload()
+        fields = {"csrf": self.state.csrf_token, "run": run["id"], "confirmation": "yes"}
+
+        def post(expected, *, proto="https", **changes):
+            request = self.handler(path, {**fields, **changes}, proto=proto)
+            request.do_POST()
+            if expected == 303:
+                request.send_response.assert_called_once_with(303)
+            else:
+                self.assertEqual(request._send.call_args.args[0], expected)
+
+        def history(selected):
+            return view.render_publishing(self.state, "", run_id=selected["id"])
+
+        with patch.object(self.state.publishing, "start_worker") as worker, patch(
+                "lib.publishing_browser_play.list_itch_games") as catalog:
+            self.assertIn(f'#browser-{run["id"]}">Finish browser setup', view.render_publishing(self.state, ""))
+            self.assertIn("This file will be played in the browser", history(run))
+            self.assertNotIn(path, view.render_publishing(self.state, "", read_only=True, run_id=run["id"]))
+            post(403, proto="http")
+            post(403, csrf="wrong")
+            post(400, confirmation=["yes", "yes"])
+            post(422, confirmation="no")
+            post(422, rollout="missing")
+            for outcome in ("processing", "failed", "not-reported"):
+                with self.publisher.store.transaction() as db:
+                    self.publisher.store.put(db, "runs", {**run, "itch_observation": {"result": outcome, "head_build_id": "456", "at": 2}})
+                self.assertNotIn(path, history(run))
+                post(422)
+            with self.publisher.store.transaction() as db:
+                self.publisher.store.put(db, "runs", run)
+            post(303)
+            post(303)
+            with self.publisher.store.transaction() as db:
+                saved, = self.publisher.store.records(db, "browser_play")
+                self.assertEqual((saved["by"], saved["run"], saved["target"]), ("operator", run["id"], "owner/game:web"))
+                self.assertEqual(self.publisher.store.get(db, "runs", run["id"]), run)
+            newer = self.web_upload(version="v2")
+            self.assertIn("Browser setup confirmed", history(newer))
+            self.assertIn("Confirm this build", history(newer))
+            post(422)
+            testing = self.web_upload("testing", "owner/game-test")
+            self.assertIn("Confirm browser play", history(testing))
+            post(303, run=testing["id"])
+            self.assertNotIn("Confirm browser play", history(newer))
+            alternate = self.web_upload("alternate", channel="demo-web")
+            post(303, run=alternate["id"])
+            with self.publisher.store.transaction() as db:
+                self.assertEqual({item["target"] for item in self.publisher.store.records(db, "browser_play")},
+                                 {"owner/game-test:web", "owner/game:demo-web"})
+            worker.assert_not_called()
+            catalog.assert_not_called()
+
+    def test_browser_editor_resolves_the_exact_game_or_falls_back_to_the_dashboard(self):
+        self.enterContext(patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True))
+        web = self.web_upload()
+        path = "/publishing/itch-editor?run=" + web["id"]
+        key = credential_paths("butler", self.home)
+        key.parent.mkdir(parents=True, exist_ok=True)
+        key.write_text("fixture-itch-key\n")
+        key.chmod(0o600)
+        with patch("lib.publishing_project_import.http.client.HTTPSConnection") as connection:
+            for url, proto, expected in [(path, "http", 403), (path + "&run=extra", "https", 400),
+                                         ("/publishing/itch-editor?run=missing", "https", 400)]:
+                request = self.handler(url, proto=proto)
+                request.do_GET()
+                self.assertEqual(request._send.call_args.args[0], expected)
+            connection.assert_not_called()
+            for game_id, destination in [(123, "game/edit/123"), (True, "dashboard"), ("bad", "dashboard")]:
+                response = BytesIO(json.dumps({"games": [
+                    {"url": "https://owner.itch.io/game-test", "id": 555},
+                    {"url": "https://owner.itch.io/game", "id": game_id}]}).encode())
+                response.status = 200
+                connection.return_value.getresponse.return_value = response
+                request = self.handler(path)
+                request.do_GET()
+                request._send.assert_called_once_with(303, "", "text/plain", headers={"Location": "https://itch.io/" + destination})
+            connection.return_value.getresponse.side_effect = OSError("private diagnostic")
+            request = self.handler(path)
+            request.do_GET()
+            request._send.assert_called_once_with(303, "", "text/plain", headers={"Location": "https://itch.io/dashboard"})
+
+    def test_browser_setup_returns_to_the_shared_review_and_default_has_its_own_checklist(self):
+        from tests.test_publishing_release_workflow import ReleaseWorkflowTests
+
+        fixture = ReleaseWorkflowTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.state.publishing = fixture.manager
+        workflow = panel.publishing_workflow
+        preview = fixture.preview()
+        group = fixture.group["id"]
+        release = workflow.start_release(fixture.manager, preview, preview["id"], fixture.tools)
+        for stage in ("testing", "live"):
+            if stage == "live":
+                with patch("lib.publishing_release_workflow.release_catalog", return_value=[fixture.release]):
+                    workflow.prepare_live(fixture.manager, group, release["id"], "operator", fixture.tools)
+            fixture.prepare(release)
+            fixture.approve(release)
+            fixture.finish(release)
+            current = fixture.read(release)
+            review = workflow.render_status(self.state, current)
+            self.assertIn("Finish browser setup", review)
+            self.assertNotIn("Release complete", review)
+            self.assertIn("Browser setup pending", view.render_publishing(self.state, ""))
+            rollout = current["current"][1]["rollout"]
+            run = next(item["run"] for item in rollout["members"] if item["provider"] == "butler")
+            fields = {"csrf": self.state.csrf_token, "run": run, "rollout": rollout["id"], "confirmation": "yes"}
+            request = self.handler("/actions/publishing/itch-browser-play", fields)
+            request.do_POST()
+            request.send_header.assert_any_call("Location", workflow.href(group, release["id"]))
+            reviewed = workflow.render_status(self.state, fixture.read(release))
+            self.assertIn("Browser setup confirmed", reviewed)
+            self.assertNotIn("Finish browser setup", reviewed)
+            self.assertIn("Release complete" if stage == "live" else "Prepare for Default", reviewed)
+        self.assertEqual(len(fixture.records("browser_play")), 2)
+
     def test_history_checks_exact_itch_receipt_and_shows_pending_and_observed_status(self):
         artifact = self.publisher.prepare("game")
         run = self.publisher.upload(artifact["id"], principal="operator")

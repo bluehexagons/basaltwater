@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from json import loads
 
+from lib.publishing_browser_play import browser_setups
 from lib.publishing_itch import rollout_channel_status
 from lib.publishing_release_workflow import STAGES, _stage, plan_changed
 from lib.publishing_rollouts import ACTIVE, SUCCESS, _find
@@ -32,24 +33,29 @@ def _observation(db, member, switch):
     return ("Verified" if status == "current" else "Recorded"), run.get("confirmed_at") or run.get("finished") or run["created"]
 
 
-def _summary(db, rollout, tracks):
+def _summary(db, rollout, tracks, setups):
     track = rollout["track"]
     switch = _find(db, "releases", rollout["release"]) if rollout.get("release") else None
     observations = []
     for member in rollout["members"]:
         status, when = _observation(db, member, switch)
-        observations.append(dict(target=member["target"], provider=member["provider"], status=status, when=when))
+        setup = setups.get(member["target"]) if when else None
+        observations.append(dict(target=member["target"], provider=member["provider"], status=status, when=when,
+                                 browser=setup if setup and setup["run"] == member.get("run") else None))
     states = {item["status"] for item in observations}
     status = next((key for key in ("Needs attention", "Preparing", "Uploading", "Processing", "Review files",
                                    "Switch Steam branch", "Replaced on itch.io", "Recorded", "Verified") if key in states), "Needs attention")
-    return dict(id=rollout["id"], track=track, stage=_stage(track), tag=rollout["version"], created=rollout["created"],
+    pending = next((item["browser"]["run"] for item in observations if item["browser"] and not item["browser"]["confirmed"]), "")
+    return dict(id=rollout["id"], track=track, stage=_stage(track), tag=rollout["version"], created=rollout["created"], browser=pending,
                 changed=tracks.get(track["id"]) != track, status=status, targets=observations,
                 complete=status in {"Recorded", "Verified"}, workspace=rollout.get("workspace"))
 
 
-def dashboard(manager, group_id: str = "") -> dict:
+def dashboard(manager, group_id: str = "", *, setups=None) -> dict:
     """Keep unfinished reviews separate from the last recorded switch or channel upload."""
     with manager.store.transaction() as db:
+        if setups is None:
+            setups = browser_setups(manager, db)
         tracks = {track["id"]: track for track in manager.store.records(db, "publishing_tracks")}
         sources = {}
         results = {}
@@ -57,7 +63,7 @@ def dashboard(manager, group_id: str = "") -> dict:
 
         def summarize(key, record=None):
             if key not in summaries:
-                summaries[key] = _summary(db, record or manager.store.get(db, "rollouts", key), tracks)
+                summaries[key] = _summary(db, record or manager.store.get(db, "rollouts", key), tracks, setups)
             return summaries[key]
 
         query = "SELECT document FROM records WHERE kind='rollouts'"
@@ -90,13 +96,17 @@ def dashboard(manager, group_id: str = "") -> dict:
                         and statuses <= {"Recorded", "Verified", "Replaced on itch.io", "Switch Steam branch"})
             changed = any(plan_changed(db, workspace, tracks, sources, stage=audience) for audience in STAGES)
             promote = complete and not changed and stage == "testing" and bool(workspace["plan"]["live"])
+            browser = next((entry["browser"] for entry in current if entry["browser"]), "")
             review = dict(workspace, workspace=workspace["id"], stage=stage, tracks=current,
-                          promote=promote, changed=changed, complete=complete, replaced=replaced,
+                          promote=promote, changed=changed, complete=complete, replaced=replaced, browser=browser,
                           status="Ready to playtest" if promote else "Complete" if complete else "Replaced on itch.io" if replaced else
                           next(entry["status"] for entry in current if not entry["complete"]))
             project["reviews"][workspace["id"]] = review
             project["history"].append(review)
         for project in results.values():
+            for item in project["history"]:
+                if item["complete"] and item["browser"]:
+                    item["status"] = "Browser setup pending"
             project["history"].sort(key=lambda item: item.get("tested_at", item["created"]), reverse=True)
         for watch in manager.store.records(db, "publishing_watches"):
             if not group_id or group_id == watch["id"]:

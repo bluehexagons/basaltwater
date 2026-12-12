@@ -193,6 +193,12 @@ a.publishing-button { min-height: var(--control-height); max-width: 100%; displa
 }
 .publishing-session, .publishing-approval { border-inline-start: 3px solid var(--accent); }
 .publishing-approval { background: color-mix(in srgb, var(--accent-soft) 45%, var(--panel)); }
+.publishing-browser-play { margin-block: 12px; overflow-wrap: anywhere; }
+.publishing-browser-play h3 { margin: 0; font-size: 1.1rem; }
+.publishing-browser-play ol { padding-inline-start: 1.5em; }
+.publishing-browser-play li + li { margin-top: 8px; }
+.publishing-browser-play li::marker { color: var(--accent); font-weight: 700; }
+.publishing-browser-play p:last-child { margin-bottom: 0; }
 .publishing-heading, .publishing-subheading {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px;
 }

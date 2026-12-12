@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from urllib.parse import quote, urlencode
 
+from common.service_tools.web_panel_publishing_browser_play import setup_card
 from common.service_tools.web_panel_publishing_components import (
     _PROVIDERS, _catalog, _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input, _journey, _link,
     _panel, _publishing_form, _screen_intro, _select, _source_fact, _status, _web_build_check,
@@ -16,6 +17,7 @@ from common.service_tools.web_panel_publishing_layout import render_screen
 from common.service_tools.web_panel_publishing_navigation import record_href
 from common.service_tools.web_panel_publishing_releases import archive_size_label, github_release_error
 from lib.publishing import destination_revision
+from lib.publishing_browser_play import browser_setups
 from lib.publishing_github import BROWSE_ASSETS_PER_RELEASE, ReleaseImportError, expand_asset_pattern, published_release_archives
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
 from lib.publishing_platforms import suggest_itch_archive
@@ -395,7 +397,7 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
     draft = draft or {}
     owners = {key: track["group"] for track in tracks for key in track["destinations"]}
     if view == "projects":
-        return "Projects", _project_index(groups, tracks, projects, owners, tools, form, summaries, secure=secure)
+        return "Projects", _project_index(groups, tracks, projects, owners, tools, form, summaries, progress, secure=secure)
     if view == "new-project":
         content = _link("Projects", "projects") + _panel(
             "Project details", form("group-save", _input("title", "Project name", draft.get("title", ""),
@@ -474,7 +476,7 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
         tracks_html = '<div class="publishing-track-grid">' + "".join(cards) + '</div>'
         if primary:
             tracks_html = _disclose("Manage release tracks and channels", tracks_html, opened=bool(selected_track))
-        content += stage_cards(own_tracks, projects, info)
+        content += stage_cards(own_tracks, projects, info, secure=secure)
         if secure:
             content += project_history(group_id, info)
         return title, content + tracks_html
@@ -561,7 +563,7 @@ def _destination_search(item: dict) -> str:
                      _PROVIDERS[item["provider"]], _destination(item)))
 
 
-def _destination_row(item: dict, form, secure: bool) -> str:
+def _destination_row(item: dict, form, secure: bool, progress: str = "") -> str:
     key = item["id"]
     name = item.get("title", key)
     attrs = ""
@@ -575,11 +577,11 @@ def _destination_row(item: dict, form, secure: bool) -> str:
     source = item.get("github_repository") or ("Shared ZIP" if item.get("archive_root") else "Completed build")
     return (f'<article class="publishing-list-row"{attrs}><div><h3>' + _link(name, "destination", destination=key) +
             '</h3><p>' + _PROVIDERS[item["provider"]] + ' · ' + _escape(_destination(item)) + '</p>' +
-            '<p class="publishing-muted">' + _escape(source) + '</p></div>' +
+            '<p class="publishing-muted">' + _escape(source) + '</p>' + progress + '</div>' +
             '<div class="publishing-links">' + actions + '</div></article>')
 
 
-def _project_index(groups: list, tracks: list, projects: dict, owners: dict, tools, form, summaries, *, secure: bool) -> str:
+def _project_index(groups: list, tracks: list, projects: dict, owners: dict, tools, form, summaries, progress, *, secure: bool) -> str:
     from common.service_tools.web_panel_publishing_github import PATH as GITHUB_IMPORT
 
     standalone = sorted((item for key, item in projects.items() if key not in owners),
@@ -633,7 +635,7 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
                     + _link("Open project", "project", group=group["id"], style="secondary") + action + '</div></article>')
     if standalone:
         content += '<section class="publishing-section" data-publishing-standalone><h2>Standalone destinations</h2>'
-        content += "".join(_destination_row(item, form, secure) for item in standalone) + '</section>'
+        content += "".join(_destination_row(item, form, secure, progress.get(item["id"], "")) for item in standalone) + '</section>'
     if inactive:
         content += _disclose(f"Archived destinations ({len(inactive)})",
                              "".join(_destination_row(item, form, secure) for item in inactive))
@@ -817,14 +819,15 @@ def _next_track_actions(state, details: dict, form) -> str:
     return content + '</div></section>'
 
 
-def itch_first_upload_guidance(uploaded: list[dict], edition: str) -> str:
-    steps = []
-    if any(item.get("web_entry") for item in uploaded):
-        steps.append('set the web upload to <strong>Play in browser</strong>')
-    if edition == "demo" and any(item.get("web_entry") is None for item in uploaded):
-        steps.append("mark the demo downloads as demos")
-    return ('<p>After the first upload, ' + ' and '.join(steps) + ' in <strong>Edit game</strong> on the '
-            '<a href="https://itch.io/dashboard" target="_blank" rel="noopener noreferrer">itch.io dashboard</a>.</p>') if steps else ""
+def itch_first_upload_guidance(details, setups, form) -> str:
+    rollout = details["rollout"]
+    uploaded = [item for item in details["members"] if item["member"]["provider"] == "butler"
+                and item["run"] and item["run"]["state"] in SUCCESS and item["member"].get("run") == item["run"]["id"]]
+    content = "".join(setup_card(item["run"], setups, form, rollout=rollout["id"]) for item in uploaded)
+    if rollout["track"].get("edition") == "demo" and any(item["web_entry"] is None for item in uploaded):
+        content += ('<p>After the first upload, mark the demo downloads as demos in <strong>Edit game</strong> on the '
+                    '<a href="https://itch.io/dashboard" target="_blank" rel="noopener noreferrer">itch.io dashboard</a>.</p>')
+    return content
 
 
 def render_status(state, details: dict, *, secure: bool) -> str:
@@ -856,9 +859,8 @@ def render_status(state, details: dict, *, secure: bool) -> str:
     ) + '</div>')
     if rollout.get("approved_by"):
         content += '<p>Uploads approved by ' + _escape(rollout["approved_by"]) + '.</p>'
-        itch_uploaded = [item for item in details["members"] if item["member"]["provider"] == "butler"
-                         and (item["run"] or {}).get("state") in SUCCESS]
-        content += itch_first_upload_guidance(itch_uploaded, track.get("edition", "full"))
+        if secure:
+            content += itch_first_upload_guidance(details, browser_setups(state.publishing), form)
     if can_approve:
         handoff = " Any Steam branch change happens in Steamworks after upload." if track["steam"] else ""
         upload_message = ("Queue the remaining uploads. In-progress and completed uploads are kept."

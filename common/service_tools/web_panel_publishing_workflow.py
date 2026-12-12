@@ -13,6 +13,7 @@ from common.service_tools.web_panel_publishing_rollouts import itch_first_upload
 from common.service_tools.web_panel_publishing_dashboard import comparison
 from common.service_tools.web_panel_publishing_readiness import readiness
 from lib.publishing_platforms import archive_role
+from lib.publishing_browser_play import browser_setups, setup_for
 from lib.publishing_dashboard import dashboard
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
@@ -352,6 +353,10 @@ def render_status(state, view: dict) -> str:
     release, group, stage = view["workspace"], view["group"], view["stage"]
     current = view["current"]
     group_id = group["id"]
+    setups = browser_setups(state.publishing)
+    pending = [item["run"]["id"] for details in current for item in details["members"]
+               if (setup := setup_for(item["run"], setups)) and not setup["confirmed"]
+               and item["member"].get("run") == setup["run"]]
     can_verify_steam = any(item["rollout"]["track"]["steam"] for item in current) and api_key_saved(state.publishing)
     fields = _hidden("id", release["id"])
     watching = any(item["active"] and not item["changed"] for item in current)
@@ -366,7 +371,10 @@ def render_status(state, view: dict) -> str:
     content += '<div class="release-progress"><ol class="release-steps" aria-label="Release stages">' + "".join(
         ("<li aria-current=\"step\">" if key == step else "<li>") + value + "</li>" for key, value in steps) + "</ol>"
     if view["complete"]:
-        if stage == "live":
+        if pending:
+            content += _status("Uploads complete", "success")
+            content += f'<a class="publishing-button primary" href="#browser-{_escape(pending[0])}">Finish browser setup</a>'
+        elif stage == "live":
             content += _status("Release complete", "success")
             content += f'<a href="{_escape(href(group_id))}">Start another release</a>'
         elif not release["plan"]["live"]:
@@ -395,7 +403,7 @@ def render_status(state, view: dict) -> str:
         content += rows("".join(_row(state, group_id, context, details, item) for item in details["members"]))
         itch_uploads = [item for item in details["members"] if item["member"]["provider"] == "butler"
                         and (item["run"] or {}).get("state") in SUCCESS]
-        content += itch_first_upload_guidance(itch_uploads, track.get("edition", "full"))
+        content += itch_first_upload_guidance(details, setups, _publishing_form(state, True))
         if details["release"]:
             text = "Steam switch verified" if details["release"].get("verified_with") else "Steam switch recorded"
             content += '<p>' + text + ' · BuildID <code>' + _escape(details["release"]["build_id"]) + '</code></p>'
@@ -424,7 +432,7 @@ def render_status(state, view: dict) -> str:
     changes = ""
     promote = stage == "testing" and view["complete"] and release["plan"]["live"] and not view["default_changed"]
     if promote or stage == "live" and view["review"]:
-        info = dashboard(state.publishing, group_id).get(group_id, {})
+        info = dashboard(state.publishing, group_id, setups=setups).get(group_id, {})
         with state.publishing.store.transaction() as db:
             tracks = {t["id"]: t for t in state.publishing.store.records(db, "publishing_tracks") if t["group"] == group_id}
             projects = {k: state.publishing.store.get(db, "projects", k) for t in tracks.values() for k in t["destinations"]}

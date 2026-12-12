@@ -28,6 +28,7 @@ from common.service_tools.web_panel_publishing_rollouts import _STYLE_ROLLOUTS, 
 from common.service_tools.web_panel_publishing_writing import render_writing
 from common.service_tools.web_panel_templates import render_notice
 from lib.publishing_dashboard import dashboard
+from lib.publishing_browser_play import browser_setups, browser_upload
 from lib.publishing_rollouts import destination_removable, project_organization, removal_review
 from lib.publishing_steam import api_key_saved
 
@@ -66,11 +67,14 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
                                                artifact_id=artifact_id, preparation_id=preparation_id,
                                                all_destinations=not workflow_only and view in {
                                                    "projects", "project-settings", "track-settings", "destination", "destination-settings"})
+        if (secure and (workflow_only or view in {"projects", "project", "destination", "history", "activity", "project-settings"})
+                and any(map(browser_upload, snapshot.get("runs", [])))):
+            snapshot["browser_setups"] = browser_setups(state.publishing)
         if not workflow_only and view in {"projects", "project", "project-settings", "track-settings",
                                          "destination", "destination-settings", "history", "activity"}:
             organization = project_organization(state.publishing)
             if organization[0] and view in {"projects", "project", "activity", "project-settings"}:
-                summaries = dashboard(state.publishing, group_id)
+                summaries = dashboard(state.publishing, group_id, setups=snapshot.get("browser_setups"))
                 if secure and view in {"projects", "project"} and any(g.get("git_source") for g in organization[0]):
                     add_completed_versions(state.publishing_build_status, organization[0], summaries, group_id)
     except (OSError, RuntimeError, ValueError):

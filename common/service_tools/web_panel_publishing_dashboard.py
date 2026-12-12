@@ -14,7 +14,10 @@ def _action(group, item, primary=False):
 
     url = href(group, item["workspace"]) if item["workspace"] else rollout_href(item["id"])
     label = "Open review" if item["complete"] or item["changed"] or item.get("replaced") else "Resume release"
-    if item["promote"] and primary:
+    if item.get("browser") and item["complete"] and not item["changed"]:
+        label = "Finish browser setup"
+        url += "#browser-" + item["browser"]
+    elif item["promote"] and primary:
         label = "Review promotion"
         url += "#promote"
     style = "primary" if primary else "secondary"
@@ -24,7 +27,7 @@ def _action(group, item, primary=False):
 def next_action(info):
     history = info.get("history", [])
     if history and not history[0]["changed"] and not history[0].get("replaced") and (
-            history[0]["promote"] or not history[0]["complete"]):
+            history[0]["promote"] or history[0].get("browser") or not history[0]["complete"]):
         return history[0]
     return None
 
@@ -128,7 +131,7 @@ def _storefront(provider, target, branch):
     return f'<a href="https://{_escape(owner)}.itch.io/{_escape(slug)}">Open {_escape(game)} on itch.io</a> · {_escape(channel)}'
 
 
-def stage_cards(tracks, projects, info):
+def stage_cards(tracks, projects, info, *, secure):
     cards = ""
     for stage, label in STAGES.items():
         body = ""
@@ -145,6 +148,13 @@ def stage_cards(tracks, projects, info):
                 status = "No release recorded"
                 if record:
                     status = ('<strong>' + _escape(record["tag"]) + '</strong> · ' + record["status"] + ' · ' + _time(record["when"]))
+                    if setup := record.get("browser"):
+                        if setup["confirmed"]:
+                            status += " · Browser setup confirmed"
+                        elif secure:
+                            status += " · " + _link("Finish browser setup", "history", run=setup["run"], anchor="browser-" + setup["run"])
+                        else:
+                            status += " · Browser setup pending"
                 body += ('<li>' + EDITIONS[track.get("edition", "full")] + " · " + link +
                          '<div class="publishing-muted">' + status + '</div></li>')
         if body:
@@ -166,7 +176,8 @@ def history_row(group, item, *, title="", secure=True):
         actions += '<a href="' + _escape(url) + '">Review this version</a>'
     return ('<article class="publishing-list-row"><div><h3>' + name + _escape(item["tag"]) + '</h3><p>' +
             _escape(item["label"]) + ' · ' + stage + ' · ' + _time(item["created"]) + '</p>' +
-            _status("Settings changed" if item["changed"] else item["status"], "success" if item["complete"] else "neutral") +
+            _status("Settings changed" if item["changed"] else item["status"],
+                    "attention" if item.get("browser") else "success" if item["complete"] else "neutral") +
             '</div><div class="publishing-links">' + actions + '</div></article>')
 
 

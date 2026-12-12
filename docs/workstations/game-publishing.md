@@ -611,11 +611,26 @@ at the root of the prepared build. The option is available under **Advanced
 destination settings** when adding a GitHub destination. Basaltwater unpacks
 the archive and Butler uploads its contents. [itch.io’s HTML5 guide](https://itch.io/docs/creators/html5)
 
-After the first approved upload, open **Edit game** on itch.io. Set **Kind of
-project** to **HTML**, mark the web upload **This file will be played in the
-browser**, choose an embed size or fullscreen launch, and save. Open the game
-page and run the embed to check that it loads and that controls and assets
-work. Continue publishing updates to the same `web` channel.
+After the first upload finishes processing, choose **Finish browser setup**
+on the project or open the latest web upload in **Publish history**. This
+also works for a game you uploaded before the checklist was available.
+
+1. Choose **Edit game on itch.io**. The panel looks up the exact game in
+   your itch.io account. If the dashboard opens instead, pick the game
+   shown in the checklist and select **Edit game**.
+2. Set **Kind of project** to **HTML**, mark the indicated upload **This
+   file will be played in the browser**, choose an embed size or fullscreen
+   launch, and save.
+3. Select **Play on itch.io**. Check that the game loads and that controls
+   and assets work. Return to the panel, tick the playtest box and select
+   **Confirm browser play**.
+
+The confirmation records the operator, time and version in Basaltwater.
+It does not edit itch.io or approve a release. Later uploads to the same
+channel keep the setup record. Expand **Browser setup confirmed** to
+review the steps or record a newer playtest. Confirm a separate Testing
+page independently. Switching the browser embed to another channel on
+the same page replaces its previous setup confirmation.
 [Butler’s browser setup](https://itch.io/docs/butler/pushing.html#html-playable-in-browser-games)
 
 **Downloads.** Package each platform’s runnable build and all the files it

@@ -183,13 +183,17 @@ with TemporaryDirectory() as directory:
             else:
                 print(render_publishing(state, _PAGE_STYLE, view="destination", destination_id=fields["id"]))
         elif mode in {"steam-switches", "release-project", "release-promote", "release-activity", "release-replaced",
-                      "testing-replaced", "testing-restart", "default-changed"}:
+                      "testing-replaced", "testing-restart", "default-changed", "browser-project", "browser-review", "browser-confirmed"}:
             from common.service_tools import web_panel_publishing_workflow as workflow
             from tests.test_publishing_release_workflow import ReleaseWorkflowTests
             fixture = ReleaseWorkflowTests()
             try:
                 fixture.setUp()
                 state.publishing = fixture.manager
+                if mode.startswith("browser-"):
+                    # Keep upload anchors stable across independently rendered pages.
+                    fixture.enterContext(patch.object(fixture.manager.store, "new_id",
+                                                      side_effect=(f"record-{i}" for i in range(100))))
                 preview = fixture.preview()
                 workspace = workflow.start_release(fixture.manager, preview, preview["id"], fixture.tools)
                 fixture.prepare(workspace)
@@ -201,6 +205,9 @@ with TemporaryDirectory() as directory:
                 with patch.object(workflow, "api_key_saved", return_value=True):
                     if mode not in {"steam-switches", "testing-replaced", "testing-restart"}:
                         fixture.finish(workspace)
+                    if mode in {"release-project", "release-promote", "release-activity", "browser-confirmed"}:
+                        web = next(row for row in fixture.records("runs") if row["project_config"]["target"].endswith(":demo-web"))
+                        publishing_action(state, "itch-browser-play", {"run":web["id"], "confirmation":"yes"})
                     if mode == "default-changed":
                         with fixture.manager.store.transaction() as db:
                             track = fixture.manager.store.get(db, "publishing_tracks", preview["plan"]["live"][0]["track"])
@@ -221,9 +228,9 @@ with TemporaryDirectory() as directory:
                     if mode in {"release-replaced", "testing-restart"}:
                         with patch.object(workflow, "release_catalog", return_value=[fixture.release]):
                             print(workflow.render_picker(state, _PAGE_STYLE, fixture.group["id"]))
-                    elif mode in {"release-project", "release-activity"}:
+                    elif mode in {"release-project", "release-activity", "browser-project"}:
                         print(render_publishing(state, _PAGE_STYLE, group_id=fixture.group["id"],
-                                                view="project" if mode == "release-project" else "activity"))
+                                                view="activity" if mode == "release-activity" else "project"))
                     else:
                         print(workflow.render_workspace(state, _PAGE_STYLE, fixture.group["id"], workspace["id"]))
             finally:
@@ -749,6 +756,7 @@ test.describe('publishing live updates', () => {
     await expect(run.getByText('Unavailable', {exact: true})).toBeVisible();
     finish();
     await expect(run.getByText('42', {exact: true})).toBeVisible();
+    await expect(run.getByRole('button', {name: 'Confirm browser play'})).toBeVisible();
     await page.unroute(origin + '/publishing?build=build-fixture');
     await page.route(origin + '/publishing?build=*', route =>
       route.fulfill({headers: response.headers(), body: publishingFragment('upload-review', '', new URL(route.request().url()).search.slice(1))}));
@@ -2491,4 +2499,42 @@ test('a changed Default mapping sends playtesters back to the selected version',
   await expect(page.locator('#promote')).toHaveCount(0);
   await expect(page.getByRole('link', {name: 'Review this version'})).toHaveAttribute('href', /tag=v1\.2\.3/);
   await expect(page.getByRole('button', {name: 'Check itch.io again'})).toHaveCount(2);
+});
+
+test('browser setup distinguishes uploads from a confirmed itch.io playtest', async ({page}, info) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  const review = publishingFragment('browser-review');
+  const confirmed = publishingFragment('browser-confirmed');
+  let fields;
+  await page.route(origin + '/publishing', route =>
+    route.fulfill({headers, body: publishingFragment('browser-project')}));
+  await page.route(origin + '/publishing/release?**', route => route.fulfill({headers, body: review}));
+  await page.route(origin + '/actions/publishing/itch-browser-play', route => {
+    fields = new URLSearchParams(route.request().postData());
+    return route.fulfill({headers, body: confirmed});
+  });
+  await page.goto(origin + '/publishing');
+  await page.getByRole('link', {name: 'Finish browser setup'}).first().click();
+  const setup = page.getByRole('region', {name: 'Set up browser play on itch.io'});
+  await expect(setup).toBeInViewport();
+  expect(new URL(page.url()).hash).toBe('#' + await setup.getAttribute('id'));
+  await expect(setup).toContainText('studio/game-test:demo-web');
+  await expect(setup.getByRole('link', {name: /Edit game/})).toHaveAttribute('href', /^\/publishing\/itch-editor\?run=/);
+  await expect(setup.getByRole('link', {name: /Play on itch.io/})).toHaveAttribute('href', 'https://studio.itch.io/game-test');
+  await setup.screenshot({path: info.outputPath('browser-setup.png')});
+  await page.setViewportSize({width: 360, height: 800});
+  await setup.screenshot({path: info.outputPath('browser-setup-mobile.png')});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  const confirm = setup.getByRole('button', {name: 'Confirm browser play'});
+  await confirm.click();
+  await expect(setup.getByRole('checkbox')).toBeFocused();
+  expect(fields).toBeUndefined();
+  await page.keyboard.press('Space');
+  await confirm.click();
+  await expect(page.getByText('Browser setup confirmed', {exact: true})).toBeVisible();
+  expect(fields.get('confirmation')).toBe('yes');
+  expect(fields.get('run')).toBeTruthy();
+  expect(fields.get('rollout')).toBeTruthy();
+  await expect(setup).toHaveCount(0);
+  await expect(page.locator('#promote input[type=checkbox]')).not.toBeChecked();
 });

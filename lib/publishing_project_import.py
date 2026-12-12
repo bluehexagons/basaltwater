@@ -137,6 +137,9 @@ def list_itch_games(publishing: Publishing) -> list[dict]:
         except ValueError:
             title = game
         games[game] = {"game": game, "title": title, "unpublished": record.get("published") is False}
+        game_id = record.get("id")
+        if type(game_id) is int and 0 < game_id < 2**63:
+            games[game]["id"] = game_id
     return sorted(games.values(), key=lambda item: (item["title"].casefold(), item["game"]))
 
 
