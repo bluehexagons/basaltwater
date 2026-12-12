@@ -39,6 +39,7 @@ REQUIRED_WHEEL_PATHS = (
     "common/service_tools/ca_install/install.sh",
     "common/service_tools/web_panel_admin.py",
     "common/service_tools/web_panel_agent_tools.py",
+    "common/service_tools/panel_assets/github-picker.js",
     "common/agent_skills/basaltwater-project-development/SKILL.md",
     "common/agent_skills/basaltwater-project-development/references/collaborative-preview.md",
     "common/agent_skills/basaltwater-project-development/references/t3-workflows.md",
@@ -121,6 +122,7 @@ SOURCE_COPY_IGNORE = shutil.ignore_patterns(
     ".nox",
     ".tox",
     ".venv",
+    "node_modules",
     "__pycache__",
     "*.egg-info",
     "*.py[cod]",
@@ -372,6 +374,7 @@ def _smoke_installed_wheel(
                 "; import common.service_tools.admin_job"
                 "; import common.service_tools.web_panel_admin"
                 "; import common.service_tools.web_panel_agent_tools"
+                "; import common.service_tools.web_panel_refresh"
                 "; from lib.agent_models import _TEMPLATE, validate_model_policy"
                 "; from lib.atomic_io import read_json_file"
                 "; validate_model_policy(read_json_file(str(_TEMPLATE)))"

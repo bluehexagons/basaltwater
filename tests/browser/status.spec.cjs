@@ -1202,6 +1202,31 @@ test('GitHub sign-in verifies the saved login after authorization without a page
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });
 
+test('GitHub pickers share discovery, reject malformed rows and keep manual choices independent', async ({page}) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/github-project';
+  const body = publishingFragment('github-project-import');
+  const form = body.match(/<form [^>]*action="\/actions\/publishing\/github-project"[^>]*>[\s\S]*?<\/form>/)[0];
+  await page.route(url, route => route.fulfill({headers, body: body.replace(form, () => form + form)}));
+  let requests = 0;
+  await page.route(origin + '/publishing/github-repositories', route =>
+    route.fulfill({json: {repositories: ++requests === 1 ? [{name: 42, private: false}] :
+      [{name: 'studio/first', private: false}, {name: 'studio/second', private: true}]}}));
+  await page.goto(url);
+  const pickers = page.locator('[data-github-repository-picker]');
+  await expect(pickers.locator('[data-github-results-status][data-error]')).toHaveCount(2);
+  expect(requests).toBe(1);
+  const fields = page.locator('[name=github_repository]');
+  await fields.first().fill('studio/manual');
+  await pickers.last().getByRole('button', {name: 'Reload repositories'}).click();
+  const search = pickers.last().getByRole('searchbox');
+  await search.fill('second');
+  await search.press('Enter');
+  await expect(fields.last()).toHaveValue('studio/second');
+  await expect(fields.first()).toHaveValue('studio/manual');
+  expect(requests).toBe(2);
+});
+
 test('GitHub project import leads to storefront setup on a narrow screen', async ({page}, info) => {
   await page.setViewportSize({width: 390, height: 900});
   const url = origin + '/publishing/github-project';

@@ -1,0 +1,7 @@
+{
+  "name": "basaltwater-panel-client",
+  "private": true,
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

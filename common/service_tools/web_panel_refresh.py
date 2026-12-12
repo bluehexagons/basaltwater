@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import html
 import json
 from datetime import datetime, timezone
 from typing import Any
+
+from common.service_tools.web_panel_assets import integrity, script
 
 SCRIPT = r'''(() => {
   'use strict';
@@ -473,101 +473,6 @@ SCRIPT = r'''(() => {
       }, githubLogin.querySelector('[data-github-login-error]'));
   }
 
-  let repositoryRequest;
-  const repositoryError = 'Could not list repositories. Try again or enter a repository URL.';
-  function githubRepositories(url) {
-    repositoryRequest ||= fetch(url, {credentials: 'same-origin', cache: 'no-store', redirect: 'error'})
-      .then(async response => {
-        if (!(response.headers.get('Content-Type') || '').startsWith('application/json')) {
-          return {error: repositoryError};
-        }
-        const body = await response.json();
-        if (!response.ok || !Array.isArray(body?.repositories)) {
-          return {error: typeof body?.error === 'string' ? body.error : repositoryError};
-        }
-        return body;
-      }).then(result => {
-        if (result.error) repositoryRequest = undefined;
-        return result;
-      }).catch(() => {
-        repositoryRequest = undefined;
-        return {error: repositoryError};
-      });
-    return repositoryRequest;
-  }
-  for (const picker of document.querySelectorAll('[data-github-repository-picker]')) {
-    const field = picker.parentElement.querySelector('[name="github_repository"]');
-    const search = picker.querySelector('[data-github-search]');
-    const results = picker.querySelector('[data-github-results]');
-    const status = picker.querySelector('[data-github-results-status]');
-    const use = picker.querySelector('[data-github-use]');
-    const retry = picker.querySelector('[data-github-retry]');
-    let repos, loading = false;
-    function renderRepos() {
-      if (!repos) return;
-      const selected = results.value;
-      const query = search.value.trim().toLowerCase();
-      const matches = repos.filter(repo => repo.name.toLowerCase().includes(query));
-      results.replaceChildren(...matches.slice(0, 50).map(repo =>
-        new Option(repo.name + (repo.private ? ' · Private' : ''), repo.name)));
-      if (matches.slice(0, 50).some(repo => repo.name === selected)) results.value = selected;
-      if (!results.value && matches.length) results.selectedIndex = 0;
-      results.disabled = use.disabled = !matches.length;
-      results.closest('label').hidden = !matches.length;
-      status.textContent = matches.length > 50 ? `Showing the first 50 of ${matches.length} matches. Refine your search to see others.`
-        : matches.length ? `${matches.length} ${matches.length === 1 ? 'repository' : 'repositories'} found.`
-        : query ? 'No repositories match that search.' : 'This account has no repositories available.';
-    }
-    async function loadRepos() {
-      if (loading) return;
-      loading = true;
-      repos = undefined;
-      results.replaceChildren();
-      results.closest('label').hidden = true;
-      status.removeAttribute('data-error');
-      search.disabled = results.disabled = use.disabled = retry.disabled = true;
-      status.textContent = 'Loading repositories from the VM’s GitHub account…';
-      try {
-        const result = await githubRepositories(picker.dataset.githubRepositoryPicker);
-        if (result.error) {
-          status.textContent = result.error;
-          status.setAttribute('data-error', '');
-        } else {
-          repos = result.repositories;
-          search.disabled = false;
-          renderRepos();
-        }
-      } finally {
-        loading = false;
-        retry.disabled = false;
-        retry.hidden = false;
-      }
-    }
-    picker.addEventListener('toggle', () => { if (picker.open && !repos) loadRepos(); });
-    retry.addEventListener('click', () => { repositoryRequest = undefined; loadRepos(); });
-    search.addEventListener('input', renderRepos);
-    search.addEventListener('keydown', event => {
-      if (event.isComposing || !['Enter', 'ArrowDown'].includes(event.key)) return;
-      event.preventDefault();
-      if (results.disabled) return;
-      if (event.key === 'Enter' && results.options.length === 1) use.click();
-      else results.focus();
-    });
-    results.addEventListener('keydown', event => {
-      if (event.key !== 'Enter') return;
-      event.preventDefault();
-      use.click();
-    });
-    use.addEventListener('click', () => {
-      if (!results.value) return;
-      field.value = results.value;
-      field.dispatchEvent(new Event('input', {bubbles: true}));
-      picker.open = false;
-      field.focus();
-    });
-    picker.hidden = false;
-    if (picker.open) loadRepos();
-  }
   for (const picker of document.querySelectorAll('[data-publishing-setup-picker]')) {
     const select = picker.querySelector('select');
     const field = select.form.elements.namedItem(picker.dataset.publishingSetupPicker);
@@ -746,9 +651,9 @@ SCRIPT = r'''(() => {
     if (paused) suspend(); else resume();
   });
   setInterval(() => { if (!document.hidden) for (const region of regions) renderAge(region); }, 1000);
-})();'''
+})();''' + "\n;\n" + script("github-picker.js")
 
-SCRIPT_HASH = "sha256-" + base64.b64encode(hashlib.sha256(SCRIPT.encode()).digest()).decode()
+SCRIPT_HASH = integrity(SCRIPT)
 SCRIPT_CSP = "'" + SCRIPT_HASH + "'"
 SCRIPT_TAG = f'<script src="/assets/panel-refresh.js" integrity="{SCRIPT_HASH}" defer></script>'
 

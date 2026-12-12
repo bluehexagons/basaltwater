@@ -69,6 +69,34 @@ result with the runtime parser. These commands do not establish native Windows
 support for the Linux controller, full test suite or Make targets; full checks
 still require the documented Debian environment.
 
+## Panel TypeScript
+
+The installed panel serves committed JavaScript. Python development, panel
+startup and wheel creation work without a TypeScript toolchain. For browser
+code changes, use Node 24 or 26 and run these commands at the checkout root.
+
+```bash
+npm ci --prefix panel-client --ignore-scripts --no-audit --no-fund
+make panel-build
+make panel-check
+```
+
+Edit `panel-client/src/*.ts`. Run `make panel-watch` alongside `make panel-dev`
+for automatic compilation and reload. Use `make panel-typecheck` for diagnostics
+without changing outputs. The local compiler needs its platform-specific
+optional dependency. Avoid global compilers and npm installs on target VMs.
+
+Keep entry points self-contained in immediately invoked functions. The panel
+loads them as classic scripts, so avoid runtime imports, exports and shared
+globals. Keep manual controls usable when JavaScript is unavailable. Validate
+network data and DOM element types before enabling enhanced controls.
+
+Stage the corresponding `common/service_tools/panel_assets/*.js` with each
+source change. Remove obsolete outputs when renaming files. Run
+`make panel-check` after staging new paths. It compares a clean compilation
+against the output directory and Git file list without rewriting the checkout.
+Branch and release CI run that check separately from the Python suites.
+
 ## Browser development
 
 First-party Chromium/Firefox application checks are a separate developer-machine

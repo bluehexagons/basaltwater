@@ -50,6 +50,12 @@ jobs:
           node-version: '24.x'
           check-latest: true
 
+      - name: Verify generated panel scripts
+        if: matrix.python-version == '3.13'
+        run: |
+          npm ci --prefix panel-client --ignore-scripts --no-audit --no-fund
+          make panel-check
+
       - name: Run Debian checks
         env:
           BASALTWATER_CI_PYTHON: ${{ steps.python.outputs.python-path }}
