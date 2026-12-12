@@ -319,7 +319,7 @@ def render_status(state, view: dict) -> str:
                         _escape(steam["project"]["target"]) + '">Steamworks</a>.</p>')
             if can_verify_steam:
                 content += _form(state, group_id, "verify-steam", context, "Verify Steam switch", primary=True)
-                content += '<details><summary>Record the switch manually</summary>'
+                content += '<details data-publishing-card="switch-' + _escape(rollout["id"]) + '"><summary>Record the switch manually</summary>'
             content += _form(state, group_id, "steam", context + _input("build_id", "Live Steam BuildID"), "Record Steam switch")
             if can_verify_steam:
                 content += '</details>'

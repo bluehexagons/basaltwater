@@ -458,8 +458,12 @@ SCRIPT = r'''(() => {
         const next = fragment.querySelector('[data-github-login-state]');
         const current = githubLogin.querySelector('[data-github-login-state]');
         if (!next) throw Error('Sign-in status is unavailable');
-        enableCodeCopy(next);
+        const code = next.querySelector('[data-github-device-code]');
+        // Leave clipboard feedback, text selection and keyboard focus in place during authorization.
+        if (code && code.textContent === current.querySelector('[data-github-device-code]')?.textContent &&
+            current.querySelector('[name=csrf]')?.value === next.querySelector('[name=csrf]')?.value) return;
         if (current.isEqualNode(next)) return;
+        enableCodeCopy(next);
         const focused = current.contains(document.activeElement);
         current.replaceWith(next);
         const stored = document.querySelector('.account-token');
@@ -660,11 +664,16 @@ SCRIPT = r'''(() => {
         if (!next) throw Error('Rollout status is unavailable');
         const focused = document.activeElement;
         const restoreFocus = current.contains(focused);
-        if (current.isEqualNode(next) || (restoreFocus && focused.closest('form'))) return;
-        const replacement = restoreFocus && focused.matches('a')
-          ? Array.from(next.querySelectorAll('a')).find(link => link.href === focused.href && link.textContent === focused.textContent)
-          : null;
         preserveDisclosures(current, next);
+        if (current.isEqualNode(next) || (restoreFocus && focused.closest('form'))) return;
+        let replacement;
+        if (restoreFocus && focused.matches('a')) {
+          replacement = Array.from(next.querySelectorAll('a')).find(link =>
+            link.getAttribute('href') === focused.getAttribute('href') && link.textContent === focused.textContent);
+        } else if (restoreFocus && focused.matches('summary') && focused.parentElement.dataset.publishingCard) {
+          replacement = Array.from(next.querySelectorAll('details[data-publishing-card] > summary')).find(summary =>
+            summary.parentElement.dataset.publishingCard === focused.parentElement.dataset.publishingCard);
+        }
         preserveForms(current, next);
         current.replaceWith(next);
         if (restoreFocus) (replacement ?? next).focus({preventScroll: true});

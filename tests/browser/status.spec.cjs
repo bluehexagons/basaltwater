@@ -146,6 +146,25 @@ with TemporaryDirectory() as directory:
                 print(render_publishing(state, _PAGE_STYLE, **publishing_save_feedback("project", fields, exc)))
             else:
                 print(render_publishing(state, _PAGE_STYLE, view="destination", destination_id=fields["id"]))
+        elif mode == "steam-switches":
+            from common.service_tools import web_panel_publishing_workflow as workflow
+            from tests.test_publishing_release_workflow import ReleaseWorkflowTests
+            fixture = ReleaseWorkflowTests()
+            try:
+                fixture.setUp()
+                state.publishing = fixture.manager
+                preview = fixture.preview()
+                workspace = workflow.start_release(fixture.manager, preview, preview["id"], fixture.tools)
+                fixture.prepare(workspace)
+                fixture.approve(workspace)
+                with fixture.manager.store.transaction() as db:
+                    for index, run in enumerate(fixture.manager.store.records(db, "runs"), 1):
+                        fixture.manager.store.put(db, "runs", {**run, "state": "uploaded", "receipt": str(index),
+                                                               "itch_observation": {"result": "current"}})
+                with patch.object(workflow, "api_key_saved", return_value=True):
+                    print(workflow.render_workspace(state, _PAGE_STYLE, fixture.group["id"], workspace["id"]))
+            finally:
+                fixture.doCleanups()
         elif mode.startswith("combined-"):
             from common.service_tools import web_panel_publishing_workflow as workflow
             from common.service_tools import web_panel_publishing_quick_setup as setup
@@ -1098,7 +1117,39 @@ test('GitHub quick setup keeps archive and storefront choices through review and
   await expect(page.locator('[name=role_windows]')).toHaveValue('game-windows.zip');
 });
 
+test('Steam switch refresh keeps a manual BuildID on its own edition', async ({page}) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  const html = publishingFragment('steam-switches');
+  // Start a poll with both editions ready and let the operator edit before it returns.
+  const waiting = html.replace('data-rollout-content data-active="false"', 'data-rollout-content data-active="true"');
+  const url = origin + '/publishing/release?group=example';
+  let finish;
+  const ready = new Promise(resolve => { finish = resolve; });
+  await page.route(origin + '/publishing/release-status?*', async route => {
+    await ready;
+    await route.fulfill({contentType: 'text/html', body: html});
+  });
+  await page.route(url, route => route.fulfill({headers, body: waiting}));
+  await page.goto(url);
+  const manual = page.getByText('Record the switch manually', {exact: true});
+  await expect(manual).toHaveCount(2);
+  await manual.first().click();
+  const build = page.getByRole('textbox', {name: 'Live Steam BuildID'});
+  await build.fill('123');
+  await manual.first().focus();
+  finish();
+  await expect(page.locator('[data-rollout-content]')).toHaveAttribute('data-active', 'false');
+  await expect(manual.first()).toBeFocused();
+  await expect(build).toHaveCount(1);
+  await expect(build).toHaveValue('123');
+  await manual.last().click();
+  await expect(build.last()).toHaveValue('');
+});
+
 test('GitHub sign-in verifies the saved login after authorization without a page refresh', async ({page}, info) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { window.copiedCode = text; }}});
+  });
   let phase = 'idle';
   let posted;
   await page.route(origin + '/credentials', async route => {
@@ -1127,6 +1178,13 @@ test('GitHub sign-in verifies the saved login after authorization without a page
   const authorize = page.getByRole('link', {name: 'Open GitHub to authorize'});
   await expect(authorize).toHaveAttribute('href', 'https://github.com/login/device');
   await expect(authorize).toHaveAttribute('target', '_blank');
+  await page.getByRole('button', {name: 'Copy code'}).click();
+  expect(await page.evaluate(() => window.copiedCode)).toBe('ABCD-1234');
+  await authorize.focus();
+  await page.waitForResponse(origin + '/credentials/github-status');
+  await page.waitForResponse(origin + '/credentials/github-status');
+  await expect(page.getByText('Code copied.', {exact: true})).toBeVisible();
+  await expect(authorize).toBeFocused();
   phase = 'verifying';
   await expect(page.getByRole('status').filter({hasText: 'Checking GitHub access for publishing'})).toBeVisible();
   await expect(page.getByText('ABCD-1234', {exact: true})).toHaveCount(0);
