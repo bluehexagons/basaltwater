@@ -1598,6 +1598,36 @@ test('publishing track links channels and reviews a coordinated rollout', async 
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 });
 
+test('rollout refresh keeps a focused approval only for the same reviewed revision', async ({page}) => {
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/rollout?id=fixture-review';
+  const html = publishingFragment('rollout-review');
+  const initial = html.replace('data-rollout-content data-active="false"', 'data-rollout-content data-active="true"');
+  const revision = 'f'.repeat(64);
+  const changed = html.replace(/name="revision" value="[^"]+"/, `name="revision" value="${revision}"`);
+  let polls = 0;
+  await page.route(url, route => route.fulfill({headers, body: initial}));
+  await page.route(origin + '/publishing/rollout-status?*', async route => {
+    const same = initial.replace('data-rollout-content', 'data-rollout-content data-refreshed');
+    await route.fulfill({contentType: 'text/html', body: ++polls === 1 ? same : changed});
+  });
+  await page.goto(url);
+  const content = page.locator('[data-rollout-content]');
+  const approval = content.getByRole('checkbox', {name: 'I reviewed this version and these storefront destinations'});
+  await approval.check();
+  await approval.focus();
+  await page.clock.runFor(501);
+  await expect(content).toHaveAttribute('data-refreshed', '');
+  await expect(approval).toBeChecked();
+  await expect(approval).toBeFocused();
+  await page.clock.runFor(2501);
+  await expect(content.locator('form:has([name=confirmation]) [name=revision]')).toHaveValue(revision);
+  await expect(approval).not.toBeChecked();
+  await expect(content).toBeFocused();
+});
+
 test('publishing rollout resumes review after an earlier upload is reconciled', async ({page}) => {
   const headers = (await page.request.get(origin + '/')).headers();
   const url = origin + '/publishing/rollout?id=fixture-recovery';

@@ -94,7 +94,9 @@
     const remaining = Array.from(previous.querySelectorAll('form'));
     for (const form of next.querySelectorAll('form')) {
       const index = remaining.findIndex(old => old.isEqualNode(form));
-      if (index >= 0) form.replaceWith(remaining.splice(index, 1)[0]);
+      if (index < 0) continue;
+      const [match] = remaining.splice(index, 1);
+      if (match) form.replaceWith(match);
     }
   }
 
@@ -278,16 +280,19 @@
       const screens: Record<string, string> = {accounts: 'accounts', builds: 'builds', history: 'history', releases: 'releases', jobs: 'jobs',
         'new-destination': 'new-destination', 'build-jobs': 'build-jobs', 'build-preparations': 'builds',
         'release-overview': 'release-overview', 'publishing-tools': 'tools', writing: 'writing', 'steamworks-api': 'accounts'};
-      if (Object.hasOwn(screens, anchor)) query.set('view', screens[anchor]);
-      else if (record) {
+      const screen = Object.hasOwn(screens, anchor) && screens[anchor];
+      if (screen) query.set('view', screen);
+      else if (record?.[1] && record[2]) {
         const fields: Record<string, string> = {'publishing-project': 'group', 'publishing-track': 'track', 'destination-settings': 'destination',
           project: 'destination', preparation: 'preparation', build: 'build', run: 'run'};
         if (record[1] === 'destination-settings') query.set('view', 'destination-settings');
-        query.set(fields[record[1]], record[2]);
+        const field = fields[record[1]];
+        if (field) query.set(field, record[2]);
       } else {
         const oldSection = /^(account|release|draft|job)-[\w-]+$/.exec(anchor);
         const views: Record<string, string> = {account: 'accounts', release: 'releases', draft: 'writing', job: 'jobs'};
-        if (oldSection) query.set('view', views[oldSection[1]]);
+        const view = oldSection?.[1] && views[oldSection[1]];
+        if (view) query.set('view', view);
       }
       if (query.size) location.replace('/publishing?' + query + location.hash);
       return;
@@ -345,7 +350,7 @@
         const focused = document.activeElement;
         const wasFocused = focused && current.contains(focused);
         preserveDisclosures(current, next);
-        if (current.isEqualNode(next) || (wasFocused && focused.closest('form'))) return;
+        if (current.isEqualNode(next)) return;
         let replacement: HTMLElement | undefined;
         if (wasFocused && focused.matches('a')) {
           replacement = Array.from(next.querySelectorAll('a')).find(link =>
@@ -357,7 +362,12 @@
         }
         preserveForms(current, next);
         current.replaceWith(next);
-        if (wasFocused) (replacement ?? next).focus({preventScroll: true});
+        if (wasFocused) {
+          // A retained form keeps the actual control. A changed review must
+          // display its new revision and require a fresh confirmation.
+          if (next.contains(focused)) restoreFocus(next, focused);
+          else (replacement ?? next).focus({preventScroll: true});
+        }
       }, rollout.querySelector('[data-rollout-status-error]'), () => rolloutState()?.active === 'true' ? 2500 : 10000);
   }
 })();
