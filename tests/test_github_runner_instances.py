@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import shlex
 import stat
 import subprocess
@@ -193,4 +194,8 @@ class MultiplePanelTests(unittest.TestCase):
             self.assertIn(name, page)
         self.assertEqual(page.count('name="token"'), 1)
         self.assertIn("owner/first/settings/actions/runners/new", page)
-        self.assertIn("One workflow job runs on this host at a time", page)
+        self.assertNotIn("owner/second/settings/actions/runners/new", page)
+        notice = re.search(r"One workflow job runs [^.<]+", page)
+        self.assertIsNotNone(notice)
+        self.assertIn("at a time", notice.group())
+        self.assertIn("on this host", notice.group())
