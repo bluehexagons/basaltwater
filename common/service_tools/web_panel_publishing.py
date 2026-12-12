@@ -12,7 +12,8 @@ from urllib.parse import quote, urlencode
 from common.service_tools.web_panel_credentials import GITHUB_REPOSITORIES
 from common.service_tools.web_panel_publishing_navigation import SCREENS, TOOL_SCREENS, href, record_href
 from common.service_tools.web_panel_templates import render_document
-from lib.publishing import editor_link, project_revision, steam_depots
+from lib.diagnostic_redaction import redact_diagnostic_text
+from lib.publishing import DestinationExists, editor_link, project_revision, steam_depots, target
 from lib.publishing_build_reports import ACTIVE, STALE_AFTER
 from lib.publishing_build_status import project_build_sources
 from lib.publishing_itch import allow_retry_from_panel, failed_check, queue_check, queue_preview, status_build_id
@@ -20,7 +21,8 @@ from lib.publishing_steam import (
     BETA_REVIEW_SECONDS, api_key_saved, check_unknown_beta, prepare_beta, queue_beta, refresh_branches, set_api_key_from_panel,
 )
 from lib.publishing_steam_preview import queue_steam_preview
-from lib.publishing_store import digest
+from lib.publishing_store import digest, identifier
+from lib.validators import validate_steam_account_name
 
 
 _RECONCILE = {"unknown", "uploaded-unverified"}
@@ -506,9 +508,70 @@ def _render_accounts(snapshot, sessions, form, tools, *, secure: bool, account_e
     return content + '</section>'
 
 
-def _destination_fields(service: str, project: dict, *, target_locked: bool, tools, snapshot: dict, steam_catalog) -> str:
+def _destination_error(values: dict[str, str], exc: Exception) -> str:
+    from common.service_tools.web_panel_publishing_import import validate_destination_source
+    from lib.publishing_project_import import DiscoveryError
+    from lib.publishing_rollouts import RolloutError
+
+    if isinstance(exc, (DestinationExists, DiscoveryError, RolloutError)):
+        return str(exc)
+    try:
+        identifier(values.get("id"))
+    except ValueError:
+        return "Use 1–80 letters, numbers, hyphens or underscores for the destination ID. Start with a letter or number."
+    service = values["provider"]
+    try:
+        target(values.get("target", ""), service)
+        if service == "steamcmd":
+            target(values.get("depot", ""), service)
+    except ValueError:
+        return ("Enter the itch.io channel as owner/game:channel in lowercase." if service == "butler" else
+                "Enter the numeric Steam AppID and DepotID shown in Steamworks.")
+    if service == "steamcmd" and not validate_steam_account_name(values.get("username", "")):
+        return "Enter the Steam account name using 2–64 letters, numbers or underscores."
+    if isinstance(exc, ValueError):
+        try:
+            validate_destination_source(values.copy())
+        except DiscoveryError as error:
+            return str(error)
+    if values.get("extra_depots") or values.get("github_depot_assets"):
+        return "Check the Steam depot IDs and GitHub build source. If you enter archive filenames, map each depot to a distinct file."
+    return "Could not save the destination. Check the build source, repository settings and storefront details, then retry."
+
+
+def publishing_save_feedback(action: str, values: dict[str, str], exc: Exception) -> dict:
+    """Redisplay editable fields only. A failed create must never turn into an edit."""
+    from lib.publishing_rollouts import RolloutError
+
+    draft = {}
+    for key in FIELDS[action].intersection(values) - {"create", "provider", "github_private"}:
+        value = values[key]
+        if (key in {"github_repository", "gogs_repository"} and any(c in value for c in "@?#%")
+                or len(value) > 4096 or redact_diagnostic_text(value) != value):
+            value = ""
+        draft[key] = value
+    if action in {"group-save", "track-save"}:
+        group, track = values.get("group", ""), values.get("track", "")
+        view = "track-settings" if track else "project-settings" if group else "new-project"
+        message = str(exc) if isinstance(exc, RolloutError) else "Could not save these settings. Check your entries and try again."
+        return {"view": view, "group_id": group, "track_id": track, "error": message, "settings_draft": draft}
+    creating = values.get("create") == "yes"
+    for key in ("github_prerelease", "github_unwrap", "github_attest", "hidden"):
+        draft[key] = values.get(key) == "yes"
+    return {"error": _destination_error(values, exc), "settings_draft": draft, "storefront": values["provider"],
+            "view": "new-destination" if creating else "destination-settings",
+            "destination_id": "" if creating else values.get("id", "")}
+
+
+def _destination_fields(service: str, project: dict, *, target_locked: bool, tools, snapshot: dict, steam_catalog,
+                        draft: dict | None = None) -> str:
+    draft = draft or {}
+    creating = not project
     identity = _hidden("id", project["id"]) if project else _input(
-        "id", "Destination ID", hint="Start with a letter or number. Hyphens and underscores are allowed.")
+        "id", "Destination ID", draft.get("id", ""), hint="Start with a letter or number. Hyphens and underscores are allowed.")
+    if target_locked:
+        draft = {**draft, "target": project["target"]}
+    project = {**project, **draft}
     destination = identity + _hidden("provider", service) + _input(
         "title", "Destination name", project.get("title", ""), required=False)
     target_hint = "Unlink this destination from its release tracks to change the target." if target_locked else ""
@@ -518,12 +581,14 @@ def _destination_fields(service: str, project: dict, *, target_locked: bool, too
                         _itch_channel_help())
         destination += _checkbox("hidden", "Create a new channel as hidden", checked=project.get("hidden", False))
     else:
-        if steam_catalog and not project:
+        if steam_catalog and creating:
             destination += _select("target", "Steam app", [("", "Choose a Steam app"), *steam_catalog])
         else:
             destination += _input("target", "Steam AppID", project.get("target", ""), hint=target_hint, readonly=target_locked)
         destination += _input("depot", "Steam DepotID", project.get("depot", ""))
-        destination += _input("extra_depots", "Additional Steam depot IDs", ", ".join(project.get("extra_depots", [])),
+        extra_depots = project.get("extra_depots", [])
+        destination += _input("extra_depots", "Additional Steam depot IDs",
+                              extra_depots if isinstance(extra_depots, str) else ", ".join(extra_depots),
                               required=False, hint="Optional, comma-separated. Choose one GitHub release archive per depot.")
         destination += _input("username", "Steam account name", project.get("username", ""), hint="Use the account’s sign-in name.")
     exports = (_input("archive_root", "Shared ZIP directory", project.get("archive_root", ""), required=False,
@@ -532,7 +597,7 @@ def _destination_fields(service: str, project: dict, *, target_locked: bool, too
                       hint="Use this for unpacked exports when the shared ZIP directory is blank.") +
                _input("record", "Completion record", project.get("record", ".basaltwater/publishing-complete.json"),
                       hint="For unpacked exports. Relative to the export directory or checkout."))
-    setup_mount = snapshot.get("github_archive_default", "") if not project else ""
+    setup_mount = snapshot.get("github_archive_default", "") if creating and not draft else ""
     storage_hint = ("Prefilled from VM setup. Clear to use local storage or enter another mount." if setup_mount
                     else "Optional. Keep compressed builds on a writable HDD or SMB mount. Leave blank for local storage.")
     github = (_github_repository_field(project.get("github_repository", ""), browse="gh" in tools) +
@@ -540,26 +605,31 @@ def _destination_fields(service: str, project: dict, *, target_locked: bool, too
                      hint="Enter a filename such as release.yml, or leave blank to show all workflows.") +
               _input("github_asset", "Release asset filename", project.get("github_asset", ""), required=False,
                      hint="Use a .zip or .tar.gz filename. Use {tag} for v1.2.3 or {version} for 1.2.3.") +
+              _input("github_storage", "Archive storage mount", project.get("github_storage", setup_mount), required=False,
+                     hint=storage_hint) +
+              '<div class="publishing-options">' +
               _checkbox("github_prerelease", "Track prereleases", checked=project.get("github_prerelease", False)) +
               _checkbox("github_unwrap", "Remove the outer archive folder", checked=project.get("github_unwrap", False)) +
               _checkbox("github_attest", "Require signed GitHub artifact attestations", checked=project.get("github_attest", False)) +
-              _input("github_storage", "Archive storage mount", project.get("github_storage", setup_mount), required=False,
-                     hint=storage_hint))
+              '</div>')
     if service == "steamcmd":
-        saved_mappings = "\n".join(depot + "=" + filename for depot, filename in project.get("github_depot_assets", {}).items())
-        github += ('<label class="publishing-wide">Steam depot archive filenames '
-                   '<span class="publishing-muted">Optional. Enter one DEPOT_ID=filename per line for manual or scheduled preparation. '
-                   'Example: 1234=game-windows-{tag}.zip</span><textarea name="github_depot_assets" rows="3" maxlength="1500">\n' +
-                   _escape(saved_mappings) + '</textarea></label>')
-    return (_fieldset("Destination", destination) + _fieldset("GitHub releases", github) + _fieldset("Local or shared builds", exports) +
-            _input("gogs_repository", "Gogs repository URL", project.get("gogs_repository", ""), required=False,
-                   hint="Optional. Link the builder’s repository or mirror.") +
-            _input("repository", "Local project checkout", project.get("repository", ""), required=False,
-                   hint="Optional. Use it for release writing or as the base directory for completed exports."))
+        mappings = project.get("github_depot_assets", {})
+        if isinstance(mappings, dict):
+            mappings = "\n".join(depot + "=" + filename for depot, filename in mappings.items())
+        github += ('<label class="publishing-wide">Steam depot archive filenames'
+                   '<small>Optional for multiple depots. Enter one mapping per line, such as 1234=game-windows-{tag}.zip.</small>'
+                   '<textarea name="github_depot_assets" rows="3" maxlength="1500">\n' + _escape(mappings) + '</textarea></label>')
+    exports += (_input("repository", "Local project checkout", project.get("repository", ""), required=False,
+                       hint="Optional. Use for release writing or as the base directory for completed exports.") +
+                _input("gogs_repository", "Gogs repository URL", project.get("gogs_repository", ""), required=False,
+                       hint="Optional. Link the builder’s repository or mirror."))
+    return (_fieldset("Destination", destination) +
+            '<p class="publishing-source-hint">Add at least one build source below. Saving a destination does not upload a build.</p>' +
+            _fieldset("GitHub releases", github) + _fieldset("Local or shared builds", exports))
 
 
 def _render_destination(snapshot, projects, organization, progress, form, tools, *, secure: bool, view: str,
-                        destination_id: str, storefront: str, steam_key: bool, steam_catalog) -> tuple[str, str]:
+                        destination_id: str, storefront: str, steam_key: bool, steam_catalog, draft: dict | None) -> tuple[str, str]:
     providers = [service for service in _PROVIDERS if service in tools]
     if view == "new-destination":
         title = "Add a destination"
@@ -570,7 +640,8 @@ def _render_destination(snapshot, projects, organization, progress, form, tools,
             title = "Add " + _PROVIDERS[storefront] + " destination"
             if storefront == "steamcmd" and steam_key and not steam_catalog:
                 content += form("steam-catalog", "", "Find Steam apps")
-            fields = _destination_fields(storefront, {}, target_locked=False, tools=tools, snapshot=snapshot, steam_catalog=steam_catalog)
+            fields = _destination_fields(storefront, {}, target_locked=False, tools=tools, snapshot=snapshot,
+                                         steam_catalog=steam_catalog, draft=draft)
             return title, content + _panel("Destination and build source", form(
                 "project", _hidden("create", "yes") + fields, "Save destination", style="primary"))
         options = []
@@ -599,7 +670,7 @@ def _render_destination(snapshot, projects, organization, progress, form, tools,
     else:
         content = _screen_intro(_link(name, "destination", destination=destination_id), _escape(target), [])
         fields = _destination_fields(service, project, target_locked=bool(linked_tracks), tools=tools,
-                                     snapshot=snapshot, steam_catalog=()) if can_edit else ""
+                                     snapshot=snapshot, steam_catalog=(), draft=draft if service == storefront else None) if can_edit else ""
         return "Destination settings", content + (
             _panel("Destination and build sources", form("project", fields, "Save changes", style="primary")) if fields else "")
 
@@ -857,7 +928,8 @@ def _release_overview(snapshot: dict, projects: dict) -> str:
 def render_publishing(state, page_style: str, *, error: str = "", account_error: str = "", beta_review_error: str = "",
                       workflow_only: bool = False, read_only: bool = False, steam_catalog=(), run_id: str = "",
                       open_release_id: str = "", artifact_id: str = "", preparation_id: str = "", view: str = "",
-                      group_id: str = "", track_id: str = "", destination_id: str = "", storefront: str = "") -> str:
+                      group_id: str = "", track_id: str = "", destination_id: str = "", storefront: str = "",
+                      settings_draft: dict | None = None) -> str:
     """Render saved observations and exact text only; GET never runs a tool."""
     secure = not read_only and state.credential_transport_available() and os.geteuid() != 0
     from common.service_tools.web_panel_publishing_rollouts import _STYLE_ROLLOUTS, render_projects, rollout_href
@@ -887,7 +959,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
         snapshot = {key: [] for key in ("projects", "tools", "accounts", "artifacts", "runs", "jobs", "drafts", "releases", "preparations")}
         sessions = []
         error = "Publishing state is unavailable. Check the VM account's private state directory and permissions."
-    notice = '<aside class="status failed" role="alert">' + _escape(error) + '</aside>' if error else ""
+    notice = '<aside class="status failed" role="alert" tabindex="-1" autofocus>' + _escape(error) + '</aside>' if error else ""
     if not secure:
         notice += '<p class="status">Read-only access. Open the panel over HTTPS as a non-root account to sign in or make changes.</p>'
     show_steam_releases = bool(steam or snapshot.get("releases") or view == "releases")
@@ -958,12 +1030,12 @@ def render_publishing(state, page_style: str, *, error: str = "", account_error:
     if not workflow_only:
         if view in {"projects", "project", "project-settings", "track-settings", "new-project"}:
             title, content = render_projects(organization, projects, progress, form, features.tools, secure=secure,
-                                             view=view, group_id=group_id, track_id=track_id)
+                                             view=view, group_id=group_id, track_id=track_id, draft=settings_draft)
             return screen(title, intro + content)
         if view in {"destination", "destination-settings", "new-destination"}:
             title, content = _render_destination(snapshot, projects, organization, progress, form, features.tools,
                                                  secure=secure, view=view, destination_id=destination_id, storefront=storefront,
-                                                 steam_key=steam_key, steam_catalog=steam_catalog)
+                                                 steam_key=steam_key, steam_catalog=steam_catalog, draft=settings_draft)
             return screen(title, intro + content)
     focused_build = artifact_id
     if preparation_id:
@@ -1898,6 +1970,14 @@ a.publishing-button { display: inline-flex; align-items: center; padding: 8px 12
   border: 1px solid var(--line); border-radius: 8px;
 }
 .publishing-fields legend { padding: 0 4px; font-weight: 650; }
+.publishing-form[action="/actions/publishing/project"] .publishing-fields {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:14px 18px; padding:12px 16px 16px;
+  border-color:var(--divider);
+}
+.publishing-source-hint { flex-basis:100%; margin:6px 0 0; }
+.publishing-fields > :is(.publishing-wide,.publishing-options) { grid-column:1/-1; }
+.publishing-options { display:grid; grid-template-columns:subgrid; align-items:center; }
+.publishing-fields .publishing-wide textarea { font-family:monospace; }
 .publishing-fields > .publishing-field-help { grid-column: 1 / -1; }
 .publishing-checkbox { display: flex; align-items: center; min-height: 44px; gap: 9px; }
 .publishing-checkbox input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }

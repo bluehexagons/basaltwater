@@ -96,7 +96,7 @@ def _steam_label(branch: str) -> str:
     return "default branch" if branch == "default" else "beta · " + branch
 
 
-def _track_fields(group: dict, track: dict, projects: dict, owners: dict[str, str], used_itch: set[str], tools) -> str:
+def _track_fields(group: dict, track: dict, projects: dict, owners: dict[str, str], used_itch: set[str], tools, draft: dict) -> str:
     available = [item for item in projects.values() if owners.get(item["id"], group["id"]) == group["id"]
                  and (destination_matches_repository(item, group.get("github_repository", "")) or item["id"] in track.get("destinations", ()))
                  and (item["provider"] in tools or item["id"] in track.get("destinations", ()))]
@@ -106,6 +106,11 @@ def _track_fields(group: dict, track: dict, projects: dict, owners: dict[str, st
     fields = _hidden("group", group["id"])
     if track:
         fields += _hidden("track", track["id"]) + _hidden("revision", digest(track))
+    # Only carry edits across a retry of the same revision. Available choices
+    # and hidden identifiers always come from the current saved configuration.
+    if ("name" in draft and draft.get("group") == group["id"] and draft.get("track") == track.get("id")
+            and (not track or draft.get("revision") == digest(track))):
+        track = {**draft, "destinations": draft.get("itch", "").split()}
     fields += _input("name", "Track name", track.get("name", ""), hint="For example, Default or Testing.")
     fields += _select("edition", "Edition", list(EDITIONS.items()), selected=track.get("edition", "full"))
     if steam:
@@ -314,17 +319,20 @@ def render_track_releases(state, page_style: str, track_id: str, *, tag: str = "
 
 
 def render_projects(organization: tuple[list, list, list, dict], projects: dict, progress: dict[str, str],
-                    form, tools, *, secure: bool, view: str, group_id: str = "", track_id: str = "") -> tuple[str, str]:
+                    form, tools, *, secure: bool, view: str, group_id: str = "", track_id: str = "",
+                    draft: dict | None = None) -> tuple[str, str]:
     from common.service_tools.web_panel_publishing_github import PATH as GITHUB_IMPORT, plan_href
     from common.service_tools.web_panel_publishing_workflow import href as release_href
 
     groups, tracks, _, latest_by_track = organization
+    draft = draft or {}
     owners = {key: track["group"] for track in tracks for key in track["destinations"]}
     if view == "projects":
         return "Projects", _project_index(groups, tracks, projects, owners, tools, secure=secure)
     if view == "new-project":
         content = _link("Projects", "projects") + _panel(
-            "Project details", form("group-save", _input("title", "Project name"), "Create project", style="primary"))
+            "Project details", form("group-save", _input("title", "Project name", draft.get("title", ""),
+                                                        hint="Use up to 100 characters."), "Create project", style="primary"))
         return "Create project", content
 
     selected_track = next((track for track in tracks if track["id"] == track_id), None)
@@ -383,7 +391,7 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
         return ("Track settings" if selected_track else "Project settings"), back
     used_itch = {key for key in owners if key in projects and projects[key]["provider"] == "butler"}
     if selected_track:
-        edit = form("track-save", _track_fields(group, selected_track, projects, owners, used_itch, tools),
+        edit = form("track-save", _track_fields(group, selected_track, projects, owners, used_itch, tools, draft),
                     "Save track", style="primary")
         links = _destination_setup_links(group_id, tools, track=selected_track) if repository else []
         channels = '<p class="publishing-links">' + "".join(links) + '</p>' if links else ""
@@ -392,7 +400,8 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
         return selected_track["name"] + " settings", back + _panel("Track and channels", edit + channels) + _panel(
             "Unlink track", '<p>Its destinations and rollout history will remain available.</p>' + unlink)
 
-    settings = form("group-save", _hidden("group", group_id) + _input("title", "Project name", title), "Save name", style="primary")
+    settings = form("group-save", _hidden("group", group_id) + _input("title", "Project name", draft.get("title", title)),
+                    "Save name", style="primary")
     if repository:
         settings += f'<p>GitHub repository <strong>{_escape(repository)}</strong></p>'
         settings += f'<p><a href="{_escape(plan_href(group_id))}">Import repository publishing plan</a></p>'
@@ -403,7 +412,7 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
     if any(owners.get(item["id"], group_id) == group_id and item["provider"] in tools and item["id"] not in used_itch
            and destination_matches_repository(item, repository) for item in projects.values()):
         content += _panel("Add a track with saved destinations", form(
-            "track-save", _track_fields(group, {}, projects, owners, used_itch, tools), "Add track", style="primary"))
+            "track-save", _track_fields(group, {}, projects, owners, used_itch, tools, draft), "Add track", style="primary"))
     if not own_tracks:
         content += _panel("Remove empty project", form("group-remove", _hidden("group", group_id),
                                                       "Remove project", style="danger"))

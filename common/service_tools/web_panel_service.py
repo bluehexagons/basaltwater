@@ -104,6 +104,7 @@ from common.service_tools.web_panel_publishing import (
     STEAM_API_ACTIONS,
     STEAM_LOOKUPS,
     WORKFLOW_STATUS_PATH as PUBLISHING_WORKFLOW_STATUS_PATH,
+    publishing_save_feedback,
     publishing_action,
     render_build_jobs,
     render_publishing,
@@ -2887,7 +2888,10 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                     body = publishing_rollouts.render_rollout(self.state, _PAGE_STYLE, details, secure=True, error=message)
                     self._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
                     return
-            if action == "itch-key":
+            if action in {"group-save", "track-save"} or (action == "project" and values.get("provider", [""])[0] in {"steamcmd", "butler"}):
+                fields = {key: entry[0] for key, entry in values.items() if key != "csrf"}
+                feedback = publishing_save_feedback(action, fields, exc)
+            elif action == "itch-key":
                 feedback = {"account_error": "Could not verify and save the itch.io key. Check the key and VM connection to itch.io, and wait for any active Butler operation to finish before retrying."}
             elif action == "steam-api":
                 feedback = {"account_error": "Could not save the Steamworks key. Check the key format and wait for any active Steam operation to finish."}

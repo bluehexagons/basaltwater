@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from common.service_tools.web_panel_credentials import render_credentials, render_github_login
 from common.service_tools.web_panel_features import PanelFeatures
-from common.service_tools.web_panel_publishing import publishing_action, render_build_jobs, render_publishing, render_publishing_account_status
+from common.service_tools.web_panel_publishing import publishing_action, publishing_save_feedback, render_build_jobs, render_publishing, render_publishing_account_status
 from common.service_tools.web_panel_publishing_navigation import parse_query
 from common.service_tools import web_panel_publishing_github as github_project
 from common.service_tools import web_panel_publishing_import as importer
@@ -73,6 +73,12 @@ with TemporaryDirectory() as directory:
                 complete_record(str(root), "export", "v1", project["record"])
             if mode == "rollout-project":
                 print(render_publishing(state, _PAGE_STYLE, **selection))
+            elif mode == "rollout-track" and not fields.get("branch"):
+                fields.pop("csrf")
+                try:
+                    publishing_action(state, "track-save", fields)
+                except ValueError as exc:
+                    print(render_publishing(state, _PAGE_STYLE, **publishing_save_feedback("track-save", fields, exc)))
             else:
                 track = save_track(publisher, group["id"], fields.get("name", "Testing"),
                                    fields.get("steam", "steam"), fields.get("branch", "testing"), [fields.get("itch", "qa")])
@@ -131,6 +137,15 @@ with TemporaryDirectory() as directory:
                         print(render_status(state, details, secure=True))
                     else:
                         print(render_rollout(state, _PAGE_STYLE, details, secure=True))
+        elif mode == "destination-save":
+            fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
+            fields.pop("csrf")
+            try:
+                publishing_action(state, "project", fields)
+            except ValueError as exc:
+                print(render_publishing(state, _PAGE_STYLE, **publishing_save_feedback("project", fields, exc)))
+            else:
+                print(render_publishing(state, _PAGE_STYLE, view="destination", destination_id=fields["id"]))
         elif mode.startswith("combined-"):
             from common.service_tools import web_panel_publishing_workflow as workflow
             from common.service_tools import web_panel_publishing_quick_setup as setup
@@ -980,7 +995,10 @@ test('publishing project import supports keyboard entry and review on a narrow s
   await expect(page.getByRole('button', {name: 'Save destination'})).toHaveCount(0);
 });
 
-test('Steam destination uses the same GitHub repository picker', async ({page}) => {
+test('Steam destination keeps the GitHub repository and depot choices after a failed save', async ({page}, info) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  await page.route(origin + '/actions/publishing/project', route =>
+    route.fulfill({headers, body: publishingFragment('destination-save', route.request().postData())}));
   await page.route(url => url.origin === origin && url.pathname === '/publishing', async route => {
     const response = await page.request.get(origin + '/');
     const query = new URL(route.request().url()).search.slice(1);
@@ -997,6 +1015,29 @@ test('Steam destination uses the same GitHub repository picker', async ({page}) 
   await form.getByRole('searchbox', {name: 'Search repositories'}).fill('steam');
   await form.getByRole('button', {name: 'Use selected repository'}).click();
   await expect(form.getByLabel('GitHub repository', {exact: false})).toHaveValue('owner/steam-game');
+  await form.getByLabel('Destination ID').fill('steam game');
+  await form.getByLabel('Destination name').fill('Demo build');
+  await form.getByLabel('Steam AppID').fill('650');
+  await form.getByLabel('Steam DepotID').fill('651');
+  await form.getByLabel('Additional Steam depot IDs').fill('652');
+  await form.getByLabel('Steam account name').fill('publisher');
+  await form.getByLabel('Track prereleases').check();
+  await form.getByLabel('Steam depot archive filenames').fill('651=windows.zip\n652=linux.zip');
+  await page.screenshot({path: info.outputPath('manual.png'), fullPage: true});
+  await page.setViewportSize({width: 360, height: 840});
+  const save = form.getByRole('button', {name: 'Save destination'});
+  await save.click();
+  await expect(page.getByRole('alert')).toBeFocused();
+  await expect(page.getByRole('alert')).toContainText('destination ID');
+  await expect(form.getByLabel('GitHub repository', {exact: false})).toHaveValue('owner/steam-game');
+  await expect(form.getByLabel('Track prereleases')).toBeChecked();
+  await expect(form.getByLabel('Steam depot archive filenames')).toHaveValue('651=windows.zip\n652=linux.zip');
+  await page.screenshot({path: info.outputPath('retry.png'), fullPage: true});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await form.getByLabel('Destination ID').fill('steam-game');
+  await save.click();
+  await expect(page.getByRole('heading', {name: 'Demo build'})).toBeVisible();
+  await expect(page.getByRole('link', {name: 'Destination settings'})).toHaveAttribute('href', '/publishing?view=destination-settings&destination=steam-game');
 });
 
 for (const scripts of [true, false]) test.describe('combined release picker with scripts ' + scripts, () => {
@@ -1436,8 +1477,13 @@ test('publishing track links channels and reviews a coordinated rollout', async 
   const project = page.getByRole('main');
   await project.getByRole('textbox', {name: 'Track name'}).fill('Testing');
   await project.getByRole('combobox', {name: 'Steam destination'}).selectOption('steam');
-  await project.getByRole('textbox', {name: 'Steam branch'}).fill('testing');
   await project.getByRole('checkbox', {name: 'owner/game:test', exact: true}).check();
+  await project.getByRole('button', {name: 'Add track'}).click();
+  await expect(page.getByRole('alert')).toContainText('enter its branch');
+  await expect(project.getByRole('textbox', {name: 'Track name'})).toHaveValue('Testing');
+  await expect(project.getByRole('combobox', {name: 'Steam destination'})).toHaveValue('steam');
+  await expect(project.getByRole('checkbox', {name: 'owner/game:test', exact: true})).toBeChecked();
+  await project.getByRole('textbox', {name: 'Steam branch'}).fill('testing');
   await project.getByRole('button', {name: 'Add track'}).click();
   await expect(project.getByRole('link', {name: 'Steam · beta · testing · App 123'})).toBeVisible();
   await expect(project.getByRole('link', {name: 'itch.io · owner/game:test'})).toHaveAttribute('href', '/publishing?destination=qa');

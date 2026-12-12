@@ -222,7 +222,7 @@ def _suggest_destination(manager, destination: str) -> tuple[str, str]:
     return candidate, ""
 
 
-def _validate_source(values: dict[str, str]) -> None:
+def validate_destination_source(values: dict[str, str]) -> None:
     if values.get("title"):
         try:
             values["title"] = safe_text(values["title"].strip(), limit=160)
@@ -246,7 +246,7 @@ def _validate_source(values: dict[str, str]) -> None:
                 values["github_storage"] = release_mount(safe_text(mount, limit=4096))
             except ValueError:
                 raise DiscoveryError("Enter the absolute HDD or SMB mount path for GitHub archives.") from None
-    elif any(values.get(key) for key in ("github_asset", "github_prerelease", "github_unwrap", "github_workflow")):
+    elif any(values.get(key) for key in ("github_asset", "github_prerelease", "github_unwrap", "github_workflow", "github_attest")):
         raise DiscoveryError("Enter a GitHub repository to use release asset settings.")
     if values.get("gogs_repository"):
         values["gogs_repository"] = gogs_repository(values["gogs_repository"])
@@ -341,7 +341,7 @@ def import_action(state, values: dict[str, str]) -> tuple[str, str]:
             suggested_id = available_id
         else:
             suggested_id = ""
-        _validate_source(values)
+        validate_destination_source(values)
         if step == "review":
             return _review(state, values, suggested_id), ""
         project_id = project_id or suggested_id

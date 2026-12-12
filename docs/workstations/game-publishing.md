@@ -491,6 +491,12 @@ the same GitHub release. See
 [multi-depot considerations](game-publishing-operations.md#configure-a-project-and-completed-builds)
 if your releases require several depots in one build.
 
+If a destination ID is already taken, choose another ID in the same form.
+The existing destination stays unchanged. After a failed save, review your
+entries before retrying. The panel clears repository URLs containing credentials
+or query parameters. If a release track changed in another tab, the panel
+shows the latest saved settings so you can review them before editing again.
+
 ### Set up browser play and downloads on itch.io
 
 Choose a separate destination and build archive for each delivery format.

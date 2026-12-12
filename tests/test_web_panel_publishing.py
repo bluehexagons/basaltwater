@@ -308,6 +308,42 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('name="key" type="password" value=""', accounts._send.call_args.args[1])
         self.state.publishing_auth.begin.assert_not_called()
 
+    def test_project_and_track_errors_restore_only_the_current_revision(self):
+        csrf = self.state.csrf_token
+        title = "A" * 101
+        create = self.handler("/actions/publishing/group-save", {"csrf": csrf, "title": title})
+        create.do_POST()
+        page = create._send.call_args.args[1]
+        self.assertIn("up to 100 characters", page)
+        self.assertIn('name="title" type="text" value="' + title + '"', page)
+        self.assertIn("Create project", page)
+
+        group = save_group(self.publisher, "Example")
+        self.publisher.save_project("beta", str(self.repo), "butler", "owner/game:beta")
+        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
+        track = save_track(self.publisher, group["id"], "Testing", "", "", ["beta"])
+        fields = {"csrf": csrf, "group": group["id"], "track": track["id"], "name": "Draft",
+                  "edition": "demo", "steam": "steam", "branch": "", "revision": digest(track)}
+        edit = self.handler("/actions/publishing/track-save", fields)
+        edit.do_POST()
+        page = edit._send.call_args.args[1]
+        self.assertIn("enter its branch", page)
+        self.assertIn('value="Draft"', page)
+        self.assertIn('value="demo" selected', page)
+        self.assertIn('value="steam" selected', page)
+        self.assertNotIn('name="itch" value="beta" checked', page)
+
+        current = save_track(self.publisher, group["id"], "Changed elsewhere", "", "", ["beta"],
+                             track_id=track["id"], expected=digest(track))
+        stale = self.handler("/actions/publishing/track-save", {**fields, "branch": "beta"})
+        stale.do_POST()
+        page = stale._send.call_args.args[1]
+        self.assertIn("This track changed", page)
+        self.assertNotIn('value="Draft"', page)
+        self.assertIn('value="Changed elsewhere"', page)
+        self.assertIn('name="itch" value="beta" checked', page)
+        self.assertIn('name="revision" value="' + digest(current) + '"', page)
+
     def test_links_multiple_channels_and_opens_the_authenticated_rollout(self):
         group = save_group(self.publisher, "Example game")
         for key in ("beta-web", "beta-linux"):
@@ -1831,6 +1867,67 @@ class PublishingPanelTests(unittest.TestCase):
         duplicate.do_POST()
         self.assertEqual(duplicate._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
         self.assertEqual([project["id"] for project in self.publisher.status()["projects"]], ["game"])
+
+    def test_failed_destination_creation_keeps_create_only_and_does_not_edit_a_duplicate(self):
+        path = "/actions/publishing/project"
+        fields = {"csrf": self.state.csrf_token, "create": "yes", "id": "game", "provider": "steamcmd",
+                  "title": "A & B", "target": "650", "depot": "651", "extra_depots": "652", "username": "publisher",
+                  "record": "build.json", "github_repository": "studio/example", "github_prerelease": "yes",
+                  "github_depot_assets": "651=windows.zip\n652=linux.zip"}
+        before = self.publisher.status()["projects"]
+        handler = self.handler(path, fields)
+        handler.do_POST()
+        response, page, _ = handler._send.call_args.args
+        self.assertEqual(response, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertIn("already in use", page)
+        self.assertIn("Add Steam destination", page)
+        self.assertIn('name="create" value="yes"', page)
+        self.assertIn('name="id" type="text" value="game"', page)
+        self.assertIn('value="A &amp; B"', page)
+        self.assertIn('value="650"', page)
+        self.assertIn('value="652"', page)
+        self.assertIn(fields["github_depot_assets"], page)
+        self.assertRegex(page, r'name="github_prerelease"[^>]+ checked')
+        self.assertNotIn("Save changes", page)
+        self.assertEqual(self.publisher.status()["projects"], before)
+        retry = self.handler(path, {**fields, "id": "demo"})
+        retry.do_POST()
+        self.assertEqual(retry.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
+        self.assertEqual(len(self.publisher.status()["projects"]), len(before) + 1)
+        self.assertFalse(self.publisher.status()["runs"])
+
+    def test_destination_validation_preserves_unsaved_fields_and_discards_credentials(self):
+        path = "/actions/publishing/project"
+        fields = {"csrf": self.state.csrf_token, "create": "yes", "id": "web", "provider": "butler",
+                  "target": "studio/example:web", "hidden": "yes", "record": "build.json",
+                  "github_repository": "https://user:SECRET@github.com/studio/example",
+                  "gogs_repository": "https://example.test/game/web?token=SECRET", "github_asset": "game-{tag}.zip"}
+        before = self.publisher.status()["projects"]
+        handler = self.handler(path, fields)
+        handler.do_POST()
+        response, page, _ = handler._send.call_args.args
+        self.assertEqual(response, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertNotIn("Destination unavailable", page)
+        self.assertIn("Use a GitHub repository URL", page)
+        self.assertNotIn("SECRET", page)
+        self.assertIn('value="game-{tag}.zip"', page)
+        self.assertRegex(page, r'name="hidden"[^>]+ checked')
+        self.assertEqual(self.publisher.status()["projects"], before)
+
+        self.publisher.save_project("web", "", "butler", fields["target"], github_repository="studio/example", hidden=True)
+        edit = self.handler(path, {"csrf": self.state.csrf_token, "id": "web", "provider": "butler",
+                                  "target": "studio/example:bad channel", "title": "Revised", "record": "build.json",
+                                  "github_repository": "studio/demo"})
+        edit.do_POST()
+        response, page, _ = edit._send.call_args.args
+        self.assertEqual(response, panel.HTTPStatus.UNPROCESSABLE_ENTITY)
+        self.assertIn("Save changes", page)
+        self.assertIn('name="id" value="web"', page)
+        self.assertIn('value="Revised"', page)
+        self.assertIn('value="studio/demo"', page)
+        self.assertNotRegex(page, r'name="hidden"[^>]+ checked')
+        self.assertNotIn('name="create"', page)
+        self.assertTrue(next(p for p in self.publisher.status()["projects"] if p["id"] == "web")["hidden"])
 
     def test_itch_channel_overview_and_preview_are_read_only(self):
         manager = self.state.publishing
