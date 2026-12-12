@@ -9,6 +9,7 @@ import os
 import subprocess
 import tempfile
 from collections.abc import Callable
+from typing import Any
 
 from common.service_tools.web_panel_templates import render_heading
 from lib.validation import validate_filesystem_path
@@ -243,3 +244,36 @@ def render_filesystems(records: list[dict[str, str]], format_size: Callable[[int
 <table class="filesystem-table" role="table"><caption class="filesystem-note">Local filesystems · available space excludes reserved blocks · shared volumes can report the same capacity</caption>
 <thead><tr><th scope="col">Mount / device</th><th scope="col">Space</th><th scope="col">Inodes</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
 {notes}<p class="filesystem-note">Network mounts, virtual filesystems, and container layers are not probed. Read-only mounts may be intentional. Usage at 80% needs review; at 95% it is critical.</p></section>'''
+
+
+def _format_bytes(value: int) -> str:
+    size = float(max(0, value))
+    for suffix in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if size < 1024 or suffix == "TiB":
+            precision = 0 if suffix in {"B", "KiB", "MiB"} else 1
+            return f"{size:.{precision}f} {suffix}"
+        size /= 1024
+    return "0 B"
+
+
+def _format_uptime(seconds: float) -> str:
+    total_minutes = max(0, int(seconds // 60))
+    days, remaining_minutes = divmod(total_minutes, 24 * 60)
+    hours, minutes = divmod(remaining_minutes, 60)
+    if days:
+        return f"{days}d {hours}h"
+    if hours:
+        return f"{hours}h {minutes}m"
+    return f"{minutes}m"
+
+
+def _homebox_probe_port(record: dict[str, Any]) -> int | None:
+    """Return a validated local HomeBox probe port from a service record."""
+
+    probe = record.get("probe")
+    if not isinstance(probe, dict) or probe.get("kind") != "homebox":
+        return None
+    port = probe.get("port")
+    if isinstance(port, bool) or not isinstance(port, int):
+        return None
+    return port if 1024 <= port <= 65535 else None

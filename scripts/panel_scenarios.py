@@ -23,6 +23,7 @@ from common.service_tools import web_panel_github_runner as github_runner
 from common.service_tools import web_panel_jobs as jobs
 from common.service_tools import web_panel_maintenance as maintenance
 from common.service_tools import web_panel_service as panel
+from common.service_tools import web_panel_publishing_requests as publishing_requests
 from common.service_tools import web_panel_storage as storage
 from common.service_tools import web_panel_storage_cleanup as cleanup
 from common.service_tools import web_panel_shares_data as shares_data
@@ -223,7 +224,7 @@ class Scenario:
             key: [] for key in ("projects", "tools", "accounts", "artifacts", "runs", "jobs", "drafts", "releases")
         })
         self.replace(state.publishing_auth, "views", return_value=[])
-        self.replace(panel, "publishing_action", side_effect=ValueError("Publishing provider operations are unavailable in the development fixture"))
+        self.replace(publishing_requests, "publishing_action", side_effect=ValueError("Publishing provider operations are unavailable in the development fixture"))
         # Exercise the real scheduler and task store with an entirely synthetic executor.
         self.replace(agent_tasks, "execute_prompt", side_effect=self.execute)
         self.replace(state.agent_tasks.contexts, "prepare", side_effect=lambda task, run: {

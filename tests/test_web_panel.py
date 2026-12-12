@@ -1047,7 +1047,7 @@ class WebPanelRenderingTest(unittest.TestCase):
             read=lambda _limit: b'{"health": true, "allowRegistration": false}',
         )
         with patch(
-            "common.service_tools.web_panel_service.http.client.HTTPConnection"
+            "lib.local_http.http.client.HTTPConnection"
         ) as connection_type:
             connection_type.return_value.getresponse.return_value = response
             status = _probe_homebox(7745)
@@ -1065,7 +1065,7 @@ class WebPanelRenderingTest(unittest.TestCase):
             read=lambda _limit: b'{"health": true, "allowRegistration": true}',
         )
         with patch(
-            "common.service_tools.web_panel_service.http.client.HTTPConnection"
+            "lib.local_http.http.client.HTTPConnection"
         ) as connection_type:
             connection_type.return_value.getresponse.return_value = response
             self.assertEqual(

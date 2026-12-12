@@ -177,7 +177,7 @@ class HostSnapshotTest(unittest.TestCase):
                 patch.object(panel, "discover_certificate_trust", return_value=None),
                 patch.object(state, "audit_snapshot", return_value={"events": [], "status": "ok"}),
                 patch.object(state.agent_tasks, "snapshot", return_value={"tasks": [], "runs": []}),
-                patch.object(panel.time, "monotonic", return_value=100),
+                patch("common.service_tools.web_panel_status.time.monotonic", return_value=100),
             ):
                 rendered = panel.render_page(state)
                 panel.render_page(state)
@@ -202,7 +202,7 @@ class HostSnapshotTest(unittest.TestCase):
             failed = [host._issue("Filesystem query timed out")]
             with (
                 patch.object(panel, "collect_system_overview", return_value=failed) as collect,
-                patch.object(panel.time, "monotonic", side_effect=[0, 0, 1, 31, 31]),
+                patch("common.service_tools.web_panel_status.time.monotonic", side_effect=[0, 0, 1, 31, 31]),
             ):
                 for _ in range(3):
                     self.assertEqual(state.system_overview().value, failed)

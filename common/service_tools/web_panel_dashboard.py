@@ -1,0 +1,673 @@
+"""Dashboard, service status, certificate and event views."""
+
+from __future__ import annotations
+
+import html
+import re
+import urllib.parse
+from typing import TYPE_CHECKING, Any
+
+from lib.notification_trust import CA_SUFFIX
+from common.service_tools import web_panel_status as status_model
+from common.service_tools import web_panel_refresh as refresh_ui
+from common.service_tools.web_panel_notification_details import render_security_findings
+from common.service_tools.web_panel_ca_ui import PRESET_BUTTONS, STYLE as CA_STYLE
+from common.service_tools.web_panel_ca_install import _certificate_scripts, certificate_ip_url
+from common.service_tools.web_panel_host import FILESYSTEM_STYLE, render_filesystems
+from common.service_tools.web_panel_proxmox import STYLE as PROXMOX_STYLE, render_proxmox
+from common.service_tools.web_panel_proxmox_views import ProxmoxQuery
+from common.service_tools.web_panel_agents import render_agent_activity
+from common.service_tools import web_panel_t3 as t3_panel
+from common.service_tools.web_panel_templates import (
+    BRAND_NETWORK,
+    INSPECTION_STYLE,
+    inspection_header,
+    render_document,
+    render_heading,
+    render_icon,
+)
+from common.service_tools.web_panel_agent_tools import tool_link
+from common.web_panel_events import WEB_PANEL_NOTIFICATION_ENDPOINT, unresolved_notification_alerts
+from common.service_tools.web_panel_styles import PAGE_STYLE
+from common.service_tools.web_panel_host import _format_bytes, _format_uptime, _homebox_probe_port
+
+if TYPE_CHECKING:
+    from common.service_tools.web_panel_service import WebPanelState
+
+
+_ROUTE_ACCESS_STYLE = """
+.route-access { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.route-access a { overflow-wrap: anywhere; }
+.route-access button { min-height: 44px; }
+.route-access button[hidden] { display: none; }
+"""
+
+
+def _system_type_label(value: str) -> str:
+    if value == "server_proxmox":
+        return "Proxmox"
+    words = value.replace("_", " ").replace("-", " ").split()
+    return " ".join("VM" if word.lower() == "vm" else word.capitalize() for word in words)
+
+
+def _render_certificate_trust(
+    trust: dict[str, str | bool],
+    *,
+    fallback_ip: object = None,
+) -> str:
+    host_command = str(trust.get("host_command", "basaltwater-web ca"))
+    escaped_host_command = html.escape(host_command)
+    if trust.get("publicly_trusted") is True:
+        return f'''<section aria-labelledby="trust-heading">
+<div class="section-heading"><div>
+{render_heading("Certificate trust", "certificate", heading_id="trust-heading")}</div></div>
+<div class="trust-panel-public"><strong>No certificate installation required</strong>
+<p>The web certificate is issued by a publicly trusted authority.</p></div></section>'''
+    if trust.get("status") == "unknown":
+        reason = trust.get("reason")
+        reason_html = (
+            f'<p><strong>Gateway diagnostic:</strong> {html.escape(reason)}</p>'
+            if isinstance(reason, str) and reason else ""
+        )
+        recovery = ""
+        if reason == "configured CA certificate is missing" and host_command == "basaltwater-web ca":
+            recovery = '''<p>The gateway's public CA file is missing or inaccessible. This is a VM configuration problem; installing a certificate on this device will not repair it.</p>
+<details><summary>Repair an older VM</summary>
+<p>Shared gateway setup in older versions could omit the public CA copy. On a Debian VM with a saved setup, review and run a refresh over SSH or the VM console:</p>
+<pre><code>sudo /opt/basaltwater/basaltwater.py refresh --dry-run
+sudo /opt/basaltwater/basaltwater.py refresh
+basaltwater-web ca --json</code></pre>
+<p>Refresh updates Basaltwater and repeats the saved setup, including package and service updates. Gateway setup republishes the existing public CA without replacing its private key. If the diagnostic persists, check the configured CA path and permissions on the VM.</p></details>'''
+        return f'''<section aria-labelledby="trust-heading">
+<div class="section-heading"><div>
+{render_heading("Certificate trust", "certificate", heading_id="trust-heading")}</div></div>
+<div class="trust-panel-public status failed"><strong>Certificate trust could not be verified</strong>
+{reason_html}{recovery}
+<p>Check the certificate and CA on the host with <code>{escaped_host_command}</code> and rerun setup if they need repair. Once verification succeeds, reload this page for certificate download and installation instructions.</p></div></section>'''
+
+    download_url = str(trust["url"])
+    trust_url = html.escape(download_url, quote=True)
+    ip_url = certificate_ip_url(download_url, fallback_ip)
+    ip_download = (
+        f'<a class="trust-download" href="{html.escape(ip_url)}">Download via server IP</a>' if ip_url else ""
+    )
+    fingerprint = str(trust["sha256"])
+    scripts = _certificate_scripts(fingerprint, download_url, fallback_ip=fallback_ip)
+    escaped_fingerprint = html.escape(fingerprint)
+    return f'''<section aria-labelledby="trust-heading">
+<div class="section-heading"><div>
+{render_heading("Certificate trust", "certificate", heading_id="trust-heading")}</div>{PRESET_BUTTONS}</div>
+<details class="trust-disclosure"><summary><span><span class="trust-summary-label">Certificate trust</span>
+<span class="trust-summary-note">One-time setup for browsers and other devices</span></span></summary>
+<div class="trust-panel"><strong>Trust this machine on your device</strong>
+<p>Choose the operating system and shell on the computer where you will run the script. Install the public CA once for the panel, hosted sites, and managed HTTPS services.</p>
+<p>Confirm the independently obtained fingerprint with <code>{escaped_host_command}</code> over SSH or the host console. A fingerprint or script from a page opened past a certificate warning is not proof of authenticity.</p>
+<code class="fingerprint">SHA-256 {escaped_fingerprint}</code>
+<h3>Download, verify, and install with a script</h3>
+<p class="trust-intro">For first enrollment, the script downloads the public certificate over HTTP and checks SHA-256 before installing. If the download fails, copy <code>/srv/basaltwater/web/basaltwater-ca.crt</code> through SSH and choose Local certificate file.</p>
+{scripts}
+<p class="trust-next"><strong>After installation:</strong> fully quit and reopen your browser or desktop client, then retry the server URL. If only one application still fails, check its separate certificate store.</p>
+<div class="trust-actions"><a class="trust-download" href="{trust_url}">Download VM CA certificate</a>{ip_download}</div>
+<details><summary>Manual / GUI installation</summary>
+<ol class="trust-gui">
+<li>Get <code>basaltwater-ca.crt</code> using the HTTPS link on a device that already trusts the server, or copy it over SSH.</li>
+<li>Compare the file's SHA-256 with the fingerprint obtained over SSH or at the host console. For a phone or tablet, transfer the verified file from a trusted computer.</li>
+<li>Install the verified file using the instructions for your device.</li>
+</ol>
+<ul class="trust-gui">
+<li><strong>Windows.</strong> Open the file and choose <strong>Install Certificate → Current User</strong>. Choose <strong>Place all certificates in the following store</strong> and select <strong>Trusted Root Certification Authorities</strong>.</li>
+<li><strong>macOS.</strong> Import the file into the <strong>System</strong> keychain in Keychain Access. Open the imported certificate, expand <strong>Trust</strong>, and set <strong>Secure Sockets Layer (SSL)</strong> to <strong>Always Trust</strong>.</li>
+<li><strong>Linux.</strong> Select your distribution and <strong>Local certificate file</strong> above. Select Chrome / Chromium for the browser's NSS store or Firefox for its import steps.</li>
+<li><strong>Firefox on Linux.</strong> Open <strong>Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import</strong>, select the verified file, and enable website trust.</li>
+<li><strong>ChromeOS.</strong> Open <code>chrome://certificate-manager</code>, choose <strong>Authorities → Import</strong>, and enable website trust.</li>
+<li><strong>Android.</strong> Open <strong>Security &amp; privacy → More security settings → Encryption &amp; credentials → Install a certificate → CA certificate</strong> and select the verified file.</li>
+<li><strong>iPhone / iPad.</strong> Open the transferred certificate and install it under <strong>Profile Downloaded</strong> in Settings. Then enable full trust under <strong>General → About → Certificate Trust Settings</strong>.</li>
+</ul></details>
+<p class="trust-intro">Transfer only the public certificate. Keep the CA private key on the VM.</p>
+</div></details></section>'''
+
+
+def _render_event_history(rows: list[str]) -> str:
+    content = f'<ol class="event-list">{"".join(rows[:5])}</ol>'
+    if len(rows) > 5:
+        content += (
+            f'<details class="history"><summary>Show {len(rows) - 5} more events</summary>'
+            f'<ol class="event-list" start="6">{"".join(rows[5:])}</ol></details>'
+        )
+    return content
+
+
+_SERVICE_STYLE = """
+.service-records {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:14px;margin:0}
+.service-records .metric {border-color:var(--divider);box-shadow:none;padding:14px 16px 6px;min-width:0}
+.service-records dt {color:var(--text);font-weight:700;font-size:1rem}
+.service-records .metric-value {font-size:.9rem;letter-spacing:0}
+.service-records .metric-description {font-size:.875rem;margin:2px 0 10px}
+.service-records .inspection-actions {border-top:1px solid var(--divider)}
+.service-records .metric:has(.failed,.unavailable) {border-left:4px solid var(--bad)}
+.service-records .metric:has(.metric-value:not(.active,.failed,.unavailable)) {border-left:4px solid var(--warning)}
+.service-change {margin-bottom:12px}
+"""
+
+
+def render_service_status(state: WebPanelState, load: bool) -> str:
+    """Render service state separately so the dashboard remains fast to open."""
+
+    host = state.manifest["host"]
+    features = state.features()
+    prompts = features.prompts
+    content = (
+        f'<div class="empty-art">{BRAND_NETWORK}<p>Load status to see process states and open logs for individual services.</p></div>'
+    )
+    if load:
+        reading = state.service_health()
+        health = reading.value or []
+        cards = "".join(
+            '<div class="metric" data-panel-metric="{}"><dt>{}</dt><dd><span class="metric-value {}">{}</span>'
+            '<span class="metric-description">{}</span>{}</dd></div>'.format(
+                html.escape(record["label"]),
+                html.escape(record["label"]),
+                {"active": "active", "failed": "failed", "Unavailable": "unavailable"}.get(record["value"], ""),
+                html.escape(record["value"]),
+                html.escape(record["description"]),
+                '<span class="inspection-actions"><a href="/logs?service={}">Inspect service</a>'.format(
+                    urllib.parse.quote(record["unit"], safe=""),
+                ) + (tool_link("logs", "Prepare agent review", service=record["unit"]) if prompts else "") + '</span>'
+                if record.get("unit") else "",
+            )
+            for record in health
+        )
+        attention = sum(record["value"] != "active" for record in health)
+        summary = f'{len(health)} {"record" if len(health) == 1 else "records"}'
+        if attention:
+            summary += f" · {attention} inactive or unavailable"
+        content = (f'<div class="inspection-bar"><p data-service-summary>{summary} · cached up to 30 seconds</p>'
+                   f'{tool_link("checkup", "Prepare a system checkup") if prompts else ""}</div>'
+                   '<div class="audit-issues service-change" data-service-change role="status" hidden>'
+                   'The list of services changed. <a href="/services?load=1">Reload the service list</a> to update the cards and links.</div>')
+        empty = ("Service status could not be loaded. Try refreshing the list." if reading.value is None else
+                 "No supported local services were found.")
+        content += (
+            f'<dl class="service-records">{cards}</dl>' if cards else
+            f'<p class="empty" data-service-empty>{empty}</p>'
+        )
+        content = refresh_ui.region("services", "Local service status", content, status_model.service_snapshot(reading))
+    header = inspection_header("Local service status", "Process state for supported services", host, "/services",
+                               "Reload service list" if load else "Load local service status")
+    scope = "fixed system services and the panel user's T3 Code service" if features.t3 else "fixed system services"
+    body = f'''<p class="inspection-note">This checks {scope}. It does not prove public DNS, TLS, or application readiness.</p>
+{content}{tool_link("checkup", "Prepare a system checkup") if prompts and not load else ""}'''
+    footer = '<footer><a href="/">Back to dashboard</a><span>Fixed process state updates after loading</span></footer>' if load else '<footer><a href="/">Back to dashboard</a><span>Loaded on request · no automatic refresh</span></footer>'
+    return render_document(
+        title=f"Local service status · {host}",
+        style=PAGE_STYLE + INSPECTION_STYLE + _SERVICE_STYLE,
+        header=header,
+        content=body,
+        navigation=state.navigation("services"),
+        footer=footer,
+    )
+
+
+def _render_audit_section(state: WebPanelState) -> str:
+    snapshot = state.status_cache.read("audit", 300, state.audit_snapshot).value or {}
+    events = snapshot.get("events", [])
+    status = str(snapshot.get("status", "unavailable"))
+    generated_at = str(snapshot.get("generated_at", ""))
+    issues = snapshot.get("issues", [])
+    suppressed_setup_events = snapshot.get("suppressed_setup_events", 0)
+    issue_html = ""
+    if isinstance(issues, list) and issues:
+        issue_rows = "".join(
+            f"<li>{html.escape(str(issue))}</li>" for issue in issues
+        )
+        issue_html = (
+            '<aside class="audit-issues" role="status">'
+            "<strong>Audit coverage needs attention</strong>"
+            f"<ul>{issue_rows}</ul></aside>"
+        )
+    suppression_html = ""
+    if (
+        isinstance(suppressed_setup_events, int)
+        and not isinstance(suppressed_setup_events, bool)
+        and suppressed_setup_events > 0
+    ):
+        event_label = "event" if suppressed_setup_events == 1 else "events"
+        suppression_html = (
+            '<p class="endpoint">'
+            f"Omitted {suppressed_setup_events:,} routine audit {event_label} "
+            "recorded during a managed Basaltwater setup.</p>"
+        )
+    if status == "not_applicable":
+        content = '<p class="empty">Kernel audit collection is not applicable to this machine type. Basaltwater configures auditd only on VMs and hardware.</p>'
+    elif events:
+        rows = []
+        for event in events:
+            values: list[str] = []
+            for label, name in (
+                ("Path", "paths"),
+                ("Operation", "operations"),
+                ("Actor", "actors"),
+                ("Executable", "executables"),
+            ):
+                entries = event.get(name)
+                if isinstance(entries, list) and entries:
+                    values.append(f"{label}: {', '.join(str(item) for item in entries)}")
+            value_html = (
+                f'<p class="event-values">{html.escape(" · ".join(values))}</p>'
+                if values
+                else ""
+            )
+            severity = str(event.get("severity", "info"))
+            rows.append(
+                '<li class="event"><div class="event-head"><strong>{}</strong>'
+                '<span class="badge {}">{}</span></div>'
+                '<p class="event-meta">{} · audit key <code>{}</code></p>{}</li>'.format(
+                    html.escape(str(event.get("meaning", "Audit event"))),
+                    html.escape(severity, quote=True),
+                    html.escape(severity),
+                    refresh_ui.render_log_time(str(event.get("timestamp", "Unknown time"))),
+                    html.escape(str(event.get("key", "unknown"))),
+                    value_html,
+                )
+            )
+        content = _render_event_history(rows)
+    elif status == "unavailable":
+        content = (
+            '<p class="empty">Audit data is unavailable. This is not a clean '
+            'result; review the coverage warning and audit service status.</p>'
+        )
+    elif status == "degraded":
+        content = (
+            '<p class="empty">No matching audit events were returned, but '
+            'collection is incomplete. This is not a clean result.</p>'
+        )
+    else:
+        content = '<p class="empty">No matching audit events were recorded in the last 24 hours.</p>'
+    if status == "not_applicable":
+        status_label = "Not applicable"
+    elif status == "unavailable":
+        status_label = "Collection unavailable"
+    elif status == "degraded":
+        status_label = "Collection incomplete"
+    else:
+        status_label = f"Snapshot {refresh_ui.render_log_time(generated_at)}" if generated_at else "Latest 24 hours"
+    count = len(events) if isinstance(events, list) else 0
+    warning_count = sum(
+        event.get("severity") in {"warning", "error"} for event in events
+    ) if isinstance(events, list) else 0
+    warning_label = f" · {warning_count} warning/error event" + ("s" if warning_count != 1 else "")
+    return f'''<section aria-labelledby="audit-heading"><div class="section-heading"><div>
+{render_heading("System audit log", "security", heading_id="audit-heading")}</div>
+<span class="count">{count} event{"" if count == 1 else "s"}{warning_label} · {status_label}</span>
+</div>{refresh_ui.state_region(state, "audit", "Audit snapshot", '<p class="panel-summary" data-panel-summary>Audit snapshot summary</p><p class="filesystem-note">Event history and header totals reflect the page-load snapshot. Reload the dashboard to inspect a newer export.</p>')}
+{issue_html}{suppression_html}{content}</section>'''
+
+
+def _render_notification_row(
+    record: dict[str, Any], *, count: int | None = None, first_received: str = "",
+) -> str:
+    notification = record["notification"]
+    event = notification["event"]
+    operator = notification["operator"]
+    severity = html.escape(event["status"])
+    sender = html.escape(operator["system"])
+    source = html.escape(record["source_ip"])
+    received = refresh_ui.render_log_time(record["received_at"])
+    timing = []
+    if occurred_at := event.get("occurred_at"):
+        timing.append(f"<span>Reported occurrence {refresh_ui.render_log_time(occurred_at)}</span>")
+    if count is None:
+        meta = f"{html.escape(operator['job'])} · {html.escape(event['state'])} · reported system {sender} · from {source}"
+        timing.append(f"<span>Received {received}</span>")
+    elif count == 1:
+        meta = f"Reported system {sender} · from {source} · 1 report"
+        timing.append(f"<span>Received {received}</span>")
+    else:
+        meta = f"Reported system {sender} · from {source} · {count} reports"
+        timing.append(f"<span>First received {refresh_ui.render_log_time(first_received)}</span>")
+        timing.append(f"<span>Latest received {received}</span>")
+    action_html = ""
+    if actions := operator.get("suggested_actions"):
+        items = "".join(f"<li>{html.escape(action)}</li>" for action in actions)
+        action_html = f'<ul class="event-actions" aria-label="Suggested actions">{items}</ul>'
+    summary, findings = render_security_findings(notification)
+    detail_html = findings
+    if details := operator.get("details"):
+        label = "Sender's full report" if findings else "Report details"
+        detail_html += f"<details><summary>{label}</summary><pre>{html.escape(details)}</pre></details>"
+    message = operator["what_happened"]
+    if summary and message.startswith("Security monitor found activity or source coverage"):
+        message = summary
+    return (
+        f'<li class="event"><div class="event-head"><strong>{html.escape(operator["subject"])}</strong>'
+        f'<span class="badge {severity}">{severity}</span></div>'
+        f'<p class="event-meta">{meta}</p>'
+        f'<p class="event-meta event-timing">{"".join(timing)}</p>'
+        f'<p class="event-detail">{html.escape(message)}</p>{action_html}{detail_html}</li>'
+    )
+
+
+def _render_notification_section(
+    state: WebPanelState, trust: dict[str, str | bool] | None = None,
+) -> str:
+    if not state.notification_ingest_enabled():
+        return ""
+    events = state.notification_events()
+    alerts = unresolved_notification_alerts(events)
+    alert_rows = [
+        _render_notification_row(
+            alert["record"], count=alert["count"], first_received=alert["first_received_at"],
+        )
+        for alert in alerts
+    ]
+    alert_content = (
+        _render_event_history(alert_rows) if alert_rows else
+        '<p class="empty">No unresolved warning or error reports in retained history.</p>'
+    )
+    if not events:
+        content = '<p class="empty">No remote notifications have been received.</p>'
+    else:
+        rows = [_render_notification_row(record) for record in events]
+        content = '<details class="history"><summary>Notification history ({} received)</summary>{}</details>'.format(
+            len(events), _render_event_history(rows),
+        )
+    count = len(events)
+    full_link = state.notification_ingest_url()
+    link_help = ""
+    if full_link:
+        enrollment = ""
+        if trust and trust.get("publicly_trusted") is False:
+            digest = trust.get("sha256")
+            if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):
+                full_link += CA_SUFFIX + digest
+                enrollment = (
+                    "<p>Confirm the CA SHA-256 below over SSH or at the host console. "
+                    "The sender downloads the public CA on port 8442 once and checks that hash "
+                    "before sending notifications. Use this link only from a trusted panel session.</p>"
+                )
+        link_help = f'''<details class="notification-link"><summary>Reveal full sender link</summary>
+<p>This link includes the bearer token. Reveal it only on this administrator panel and treat it as a credential.</p>
+{enrollment}<pre><code>{html.escape(full_link)}</code></pre>
+<p>Paste this complete URL at the hidden <code>--notify webhook -</code> prompt. Keep it out of shell history.</p></details>'''
+    return f'''<section aria-labelledby="notifications-heading"><div class="section-heading"><div>
+{render_heading("Notifications", "notifications", heading_id="notifications-heading")}</div>
+<span class="count">{len(alerts)} unresolved · {count} received</span></div>
+<p class="endpoint">Latest warning and error reports, grouped by sender and alert key. Recovery reports clear matching alerts. This summary covers only the latest 100 receipts; it is not a live health check.</p>
+{alert_content}
+<p class="endpoint">Ingest endpoint: <code>{WEB_PANEL_NOTIFICATION_ENDPOINT}</code>. Sender names are self-reported; use the receipt address when investigating.</p>
+{link_help}
+<details class="notification-help"><summary>Configure a Basaltwater sender</summary>
+<p>Choose a sender that can reach this panel on the local network or over HTTPS elsewhere. Adjust the profile, host and account for the sender, then paste the full sender link at the hidden prompt.</p>
+<pre><code>basaltw setup server_lite SENDER_HOST SENDER_USER \\
+  --notify webhook -</code></pre>
+<p>For an existing Debian sender, use <code>basaltw patch SENDER_HOST SENDER_USER --notify webhook -</code>. Include every other notification target you want to keep. On CachyOS use <code>basaltw refresh --notify webhook -</code>.</p>
+<p>Only the token becomes a bearer header. The fragment stays out of the request path. Keep the full URL private. A token-only link requires a trusted receiver certificate.</p></details>
+{content}</section>'''
+
+
+def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = None) -> str:
+    """Render the dashboard with progressively enhanced certificate help."""
+
+    manifest = state.manifest
+    features = state.features()
+    web_reading = state.web_services()
+    t3_section = t3_panel.render_dashboard(
+        state.status_cache, web_reading, pairing_available=state.credential_transport_available(),
+    ) if features.t3 else ""
+    services = web_reading.value or []
+    service_cards = ""
+    gateway_routes = False
+    service_states = {"ready": 0, "attention": 0, "unavailable": 0, "unchecked": 0}
+    for record in services:
+        status_html = ""
+        status_class = "unchecked"
+        description = record["description"] or "Open this service"
+        label = record["label"]
+        kind = "Web service"
+        for prefix, service_kind in (
+            ("HTTPS service: ", "HTTPS service"),
+            ("Published site: ", "Published site"),
+        ):
+            if label.startswith(prefix):
+                label = label.removeprefix(prefix)
+                kind = service_kind
+                break
+        upstream = record.get("upstream")
+        if record.get("published_site"):
+            kind = "Published site"
+        if record.get("project"):
+            kind = "Project preview"
+        if description in {"live", "not responding"}:
+            tone, text = (
+                ("ready", "Responding") if description == "live"
+                else ("unavailable", "Not responding")
+            )
+            status_html = f'<span class="card-status {tone}">{text}</span>'
+            status_class = tone
+            description = ""
+        if (probe_port := _homebox_probe_port(record)) is not None:
+            status_class, status_text = record["status"], record["status_text"]
+            status_html = '<span class="card-status {}">{}</span>'.format(
+                status_class, html.escape(status_text)
+            )
+        if not status_html:
+            status_html = '<span class="card-status unchecked">{}</span>'.format(html.escape(record["status_text"]))
+        service_states[status_class] += 1
+        icon, category = {
+            "Published site": ("web-services", "sea"),
+            "HTTPS service": ("service-status", "workspace"),
+            "Project preview": ("web-services", "workspace"),
+        }.get(kind, ("web-services", "water"))
+        if upstream or kind == "Published site":
+            gateway_routes = True
+            url = html.escape(record["url"], quote=True)
+            hostname = urllib.parse.urlsplit(record["url"]).hostname
+            host_only = record.get("access_scope") == "host" or hostname in {"localhost", "127.0.0.1", "::1"}
+            url_label = "Host URL" if host_only else "LAN URL"
+            project = f'<span class="card-description">Project <strong>{html.escape(record["project"])}</strong></span>' if record.get("project") else ""
+            target = html.escape(upstream or "")
+            if record.get("unit"):
+                target += f' · {html.escape(record["unit"])}'
+            target_line = f'<span class="card-description">Forwards to <code>{target}</code></span>' if upstream else ""
+            origin = ""
+            if upstream:
+                check = "HTTP health check" if _homebox_probe_port(record) is not None else "TCP connection check"
+                origin = f'<span class="card-description">{check} from this host · Client device untested</span>'
+            service_cards += f'''<article class="card service-card tone-{category}" data-panel-service="{record["id"]}">
+<div class="card-top"><span class="action-icon">{render_icon(icon)}</span>
+<span class="service-title"><strong>{html.escape(label)}</strong><span class="service-kind">{kind}</span></span></div>
+{project}{target_line}<div class="service-detail">{status_html}{origin}</div>
+<div class="card-url route-access" data-route-access><span>{url_label}</span> <a data-route-url href="{url}">{url}</a>
+<button type="button" data-route-copy hidden>Copy URL</button> <span data-route-copy-status role="status"></span>
+<a href="#trust">Certificate trust instructions</a></div></article>'''
+            continue
+        service_cards += (
+            '<a class="card service-card tone-{}" data-panel-service="{}" href="{}"><span class="card-top"><span class="action-icon">{}</span>'
+            '<span class="service-title"><strong>{}</strong><span class="service-kind">{}</span></span>'
+            '<span class="service-arrow" aria-hidden="true">&#8599;</span></span>'
+            '<span class="service-detail">{}{}</span><span class="card-url">{}</span></a>'
+        ).format(
+            category,
+            record["id"],
+            html.escape(record["url"], quote=True),
+            render_icon(icon),
+            html.escape(label),
+            kind,
+            status_html,
+            f'<span class="card-description">{html.escape(description)}</span>' if description else "",
+            html.escape(record["url"]),
+        )
+
+    access_rows = "".join(
+        "<li><strong>{}</strong><code>{}</code><span>{}</span></li>".format(
+            html.escape(str(record.get("label", "Access"))),
+            html.escape(str(record.get("value", ""))),
+            html.escape(str(record.get("description", ""))),
+        )
+        for record in manifest["access"]
+        if isinstance(record, dict) and record.get("value")
+    )
+    access_content = f'<ul class="access-list">{access_rows}</ul>' if access_rows else ""
+
+    overview_reading = state.system_overview()
+    overview = overview_reading.value or []
+    overview_cards = ""
+    pressure_cards = ""
+    has_root_filesystem = any(
+        record.get("kind") == "filesystem" and record["label"] == "/"
+        and record["percent"] and (record["inode_percent"] or record["inode_status"] == "Not reported")
+        for record in overview
+    )
+    for record in overview:
+        if record.get("kind") in {"filesystem", "filesystem_issue"}:
+            continue
+        if has_root_filesystem and record["label"] in {"Root disk", "Root inodes"}:
+            continue
+        value = record["value"]
+        tone = record.get("status", "") if record.get("status") in {"warning", "unavailable"} else ""
+        meter = ""
+        percent = value.removesuffix("% used")
+        if (
+            record["label"] in {"Memory", "Root disk", "Swap", "Root inodes"} and value.endswith("% used")
+            and 1 <= len(percent) <= 3 and percent.isascii() and percent.isdigit()
+            and 0 <= int(percent) <= 100
+        ):
+            tone = "warning" if int(percent) >= 80 else ""
+            meter = (
+                f'<meter min="0" max="100" low="80" high="95" optimum="0" value="{int(percent)}" '
+                f'aria-label="{html.escape(record["label"], quote=True)} used">{int(percent)}%</meter>'
+            )
+        elif value == "Reboot required":
+            tone = "warning"
+        elif value == "Unavailable":
+            tone = "unavailable"
+        card = (
+            '<div class="metric" data-panel-metric="{}"><dt>{}</dt><dd><span class="metric-value {}">{}</span>{}'
+            '<span class="metric-description">{}</span></dd></div>'
+        ).format(
+            html.escape(record["label"], quote=True), html.escape(record["label"]), tone, html.escape(value), meter,
+            html.escape(record["description"]),
+        )
+        if record.get("kind") == "pressure":
+            pressure_cards += card
+        else:
+            overview_cards += card
+    pressure_section = (
+        '<h3>Resource pressure</h3><p class="filesystem-note">Share of time when tasks waited for CPU, memory, or I/O. '
+        'These kernel averages measure stalls, not utilization.</p>'
+        f'<dl class="overview-grid">{pressure_cards}</dl>'
+        if pressure_cards else ""
+    )
+    filesystem_section = render_filesystems(overview, _format_bytes)
+    proxmox_section = (
+        render_proxmox(state.status_cache.read("proxmox", 60, state.proxmox_snapshot).value or {"available": False, "issues": []},
+                       manifest, _format_bytes, _format_uptime, query=proxmox_query)
+        if manifest["system_type"] == "server_proxmox" else ""
+    )
+    if proxmox_section:
+        inventory = refresh_ui.state_region(state, "proxmox", "Proxmox snapshot",
+            '<p class="panel-summary" data-panel-summary>Proxmox snapshot summary</p>'
+            '<p class="filesystem-note">Only this summary updates automatically. Reload to see newer inventory details.</p>' + proxmox_section)
+        proxmox_section = f'''<section aria-labelledby="proxmox-heading">
+{render_heading("Proxmox overview", "dashboard", heading_id="proxmox-heading")}{inventory}</section>'''
+    if filesystem_section:
+        filesystem_section += '<p class="filesystem-note">Mounted storage reflects the page-load readings. Reload the dashboard for new filesystem details.</p><p><a class="refresh-link" href="/storage">Explore storage usage →</a></p>'
+    trust = state.certificate_trust()
+    if trust:
+        trust_section = _render_certificate_trust(
+            trust, fallback_ip=manifest.get("ca_fallback_ip", manifest.get("host")),
+        )
+    elif gateway_routes:
+        trust_section = _render_certificate_trust({"status": "unknown"})
+    else:
+        trust_section = ""
+    audit_section = _render_audit_section(state)
+    notification_section = _render_notification_section(state, trust)
+
+    action = f'''<section aria-labelledby="maintenance-heading"><div class="section-heading"><div>
+{render_heading("Maintenance", "maintenance", heading_id="maintenance-heading")}</div></div>
+<div class="action"><div><strong>Scheduled maintenance</strong><p>Review update timers, housekeeping jobs, and their last results.</p></div>
+<a class="refresh-link" href="/jobs">View scheduled jobs <span aria-hidden="true">→</span></a></div></section>'''
+    title = str(manifest.get("title") or "Managed machine")
+    host = html.escape(manifest["host"])
+    username = html.escape(manifest["username"])
+    system_type = html.escape(_system_type_label(manifest["system_type"]))
+    service_count = f"{len(services)} service" + ("" if len(services) == 1 else "s")
+    if services:
+        service_count += f" · {service_states['ready']} responding"
+        attention_count = service_states["attention"] + service_states["unavailable"]
+        if attention_count:
+            service_count += f" · {attention_count} {'needs' if attention_count == 1 else 'need'} attention"
+        if service_states["unchecked"]:
+            service_count += f" · {service_states['unchecked']} not checked"
+    access_count = sum(
+        1
+        for record in manifest["access"]
+        if isinstance(record, dict) and record.get("value")
+    )
+    access_label = f"{access_count} method" + ("" if access_count == 1 else "s")
+    refresh_url = "/"
+    if proxmox_query:
+        defaults = ProxmoxQuery()
+        filters = {"pve_" + key: value for key, value in vars(proxmox_query).items()
+                   if value != getattr(defaults, key)}
+        if filters:
+            refresh_url += "?" + urllib.parse.urlencode(filters)
+    header = f'''<header class="dashboard-header"><div><p class="eyebrow">Basaltwater web panel</p><h1>{html.escape(title)}</h1>
+<dl class="meta"><div><dt>Host</dt><dd><code>{host}</code></dd></div>
+<div><dt>System</dt><dd>{system_type}</dd></div>
+<div><dt>User</dt><dd>{username}</dd></div></dl></div>
+<a class="refresh-link" href="{html.escape(refresh_url, quote=True)}">Refresh dashboard</a></header>'''
+    dashboard_sections = [("overview-heading", "System overview")]
+    if t3_section:
+        dashboard_sections.append(("t3-health-heading", "T3 Code"))
+    if proxmox_section:
+        dashboard_sections.append(("proxmox-heading", "Proxmox"))
+    if filesystem_section:
+        dashboard_sections.append(("filesystems-heading", "Mounted storage"))
+    if features.prompts:
+        dashboard_sections.append(("agent-activity-heading", "Agent activity"))
+    if services:
+        dashboard_sections.append(("services-heading", "Web services"))
+    dashboard_sections.append(("audit-heading", "Security activity"))
+    if notification_section:
+        dashboard_sections.append(("notifications-heading", "Notifications"))
+    if access_rows:
+        dashboard_sections.append(("access-heading", "Access"))
+    if trust_section:
+        dashboard_sections.append(("trust", "Certificate trust"))
+    dashboard_sections.append(("maintenance-heading", "Maintenance"))
+    section_nav = ('<nav class="catalog-nav" id="dashboard-sections" aria-label="Dashboard sections" tabindex="-1">'
+                   '<span>On this page</span><button type="button" aria-controls="dashboard-links">On this page</button>'
+                   '<div id="dashboard-links">') + "".join(
+        f'<a href="#{anchor}">{label}</a>' for anchor, label in dashboard_sections
+    ) + '</div></nav>'
+    services_section = ""
+    if services:
+        cards = f'<p class="count" data-web-summary>{service_count}</p><div class="grid service-grid">{service_cards}</div>'
+        services_section = f'''<section aria-labelledby="services-heading">
+{render_heading("Web services", "web-services", heading_id="services-heading")}
+{refresh_ui.region("web", "Web services", cards, status_model.web_snapshot(web_reading))}</section>'''
+    access_section = f'''<section aria-labelledby="access-heading"><div class="section-heading"><div>
+{render_heading("Access", "access", heading_id="access-heading")}</div>
+<span class="count">{access_label}</span></div>{access_content}</section>''' if access_rows else ""
+    body = f'''{section_nav}<section aria-labelledby="overview-heading"><div class="section-heading"><div>
+{render_heading("System overview", "dashboard", heading_id="overview-heading")}</div>
+<span class="count">Host readings · cached up to 30 seconds</span></div>
+{refresh_ui.region("host", "System overview", '<dl class="overview-grid host-overview">' + overview_cards + '</dl>' + pressure_section, status_model.host_snapshot(overview_reading))}</section>
+{t3_section}{proxmox_section}{filesystem_section}
+{render_agent_activity(state, summary=refresh_ui.agent_summary(state)) if features.prompts else ""}
+{services_section}
+{audit_section}{notification_section}
+{access_section}{'<div id="trust">' + trust_section + '</div>' if trust_section else ""}{action}
+'''
+    footer = f'<footer><a href="#dashboard-sections">↑ Back to sections</a><span>Authenticated as {username}</span></footer>'
+    return render_document(
+        title=f"Web panel · {title}",
+        style=(PAGE_STYLE + FILESYSTEM_STYLE + CA_STYLE + (PROXMOX_STYLE if proxmox_section else "")
+               + (_ROUTE_ACCESS_STYLE if gateway_routes else "")),
+        header=header,
+        content=body,
+        navigation=state.navigation("dashboard"),
+        footer=footer,
+    )
