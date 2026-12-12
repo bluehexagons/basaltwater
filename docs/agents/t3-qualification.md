@@ -4,12 +4,12 @@
 
 ## Stable feature baseline
 
-As checked on **2026-12-08 UTC**, GitHub and npm both report **0.1.15** as
+As checked on **2026-12-12 UTC**, GitHub and npm both report **0.1.16** as
 stable. Check AUR/WinGet availability and the installed desktop version
 separately. This release retains Orchestrator V2 and service launcher protocol
 4, with support for protocol 3 launchers during remote updates. Use compatible
 V2 releases for the server and its desktop and mobile clients.
-[Upstream release notes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.15)
+[Upstream release notes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.16)
 
 The Basaltwater v2.0.0 qualification starts with fresh T3 installations and
 existing Orchestrator V2 installations. See the
@@ -18,33 +18,25 @@ for legacy T3 state.
 
 The release's recommended provider versions are Codex **0.159+**, Claude Code
 **2.1.301+**, OpenCode 2 **2.0.18+**, and Pi **1.0+**.
-The [provider compatibility manifest](https://github.com/pingdotgg/t3code/blob/v0.1.15/apps/server/src/provider/model-manifest.json)
+The [provider compatibility manifest](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/provider/model-manifest.json)
 also marks Codex 0.156+, Claude Code 2.1.280+ and Pi 0.84.3+ supported; distinguish recommended
 versions from minimum support. Inspect **Settings → Providers** for the selected account,
 binary, version, and readiness. Setup manages only selected Basaltwater
 providers; T3's additional Pi, Muse Code, Grok Build, and ACP Registry choices
 do not imply that Basaltwater installed, authenticated, or qualified them.
 Antigravity recommends **1.5.22 to below 2**. The manifest marks
-Antigravity versions below **1.5.1** broken.
+Antigravity versions below **1.5.1** broken. The bundled Codex chat default
+is `gpt-6.3-astra`, which requires Codex **0.177.3+**. Check the selected
+instance's live catalog before requesting that model.
 
-On a host with Codex 0.169.1 and T3 0.1.10, the live
-`orchestrator_capabilities` catalog showed `gpt-6.2-sol` and `gpt-6.2-astra`
-on November 17. Both advertised `low` through `xhigh` alongside higher-cost
-options. The bundled T3 manifest
-predates these IDs. Use the selected environment and provider instance's live
-catalog to check which models it lists. This check exercised model discovery only.
 See [model selection](agent-subagents.md) for Standard service and context
 guidance.
 
-A T3 session on November 19 exposed `gpt-6-luna` with medium reasoning and
-Standard service. That setting ran bounded documentation review workers.
-This verifies availability for that session. Check the selected environment
-again before assigning work.
-
 ### Agent workflow integration
 
-The [0.1.15 integration](t3-releases/0.1.15.md) records the current runtime,
+The [0.1.16 integration](t3-releases/0.1.16.md) records the current runtime,
 feature coverage and disposable upgrade checks. Earlier checks are in the
+[0.1.15](t3-releases/0.1.15.md),
 [0.1.14](t3-releases/0.1.14.md), [0.1.13](t3-releases/0.1.13.md),
 [0.1.12](t3-releases/0.1.12.md), [0.1.11](t3-releases/0.1.11.md), [0.1.10](t3-releases/0.1.10.md),
 [0.1.9](t3-releases/0.1.9.md), and [0.1.8](t3-releases/0.1.8.md) records.
@@ -121,7 +113,7 @@ part of an ordinary integration refresh.
 
 ### Stable feature qualification
 
-The shared [client workflow reference](../../common/agent_skills/basaltwater-project-development/references/t3-workflows.md#shared-0110-client-workflows)
+The shared [client workflow reference](../../common/agent_skills/basaltwater-project-development/references/t3-workflows.md)
 ships in the existing project-development bundle on Debian, CachyOS, native
 Windows, and Ubuntu WSL. The shared scheduling reference also covers 0.1.7's
 one-time triggers and 0.1.8's fresh-session mode. No additional skill catalog entry is needed.
@@ -151,6 +143,8 @@ blocked step. Mocked tests and service HTTP readiness cannot qualify these paths
 | Case | Required evidence |
 | --- | --- |
 | Providers and updates | Fresh stable setup and a supported V2-to-V2 update with a matching client, selected Codex/Claude combinations, private recovery copy, pairing permissions, authenticated provider turn, and terminal. Qualify OpenCode 2 separately before claiming support. |
+| 0.1.16 client and relay | On disposable peers, test direct pairing through Connect, access during a relay outage, revocation, automatic transport fallback and an explicit transport override. Verify thread groups, desktop thread windows, the subagent panel, terminal search and quoting file selections. Check attachment limits on local, direct Tailscale and managed HTTPS routes separately. |
+| 0.1.16 handoff and schedules | Test LFS pointer transfer and trusted fetch, child branches with staged and unstaged changes, and the report of work left behind. Exercise passing, failing and timed-out schedule gates, a missing bound checkout, manual dispatch and webhooks. |
 | 0.1.15 Connect and policy | Use a disposable account and host to verify enrollment approval and cancellation, automatic connection and per-device opt-out. Confirm that policy disables a saved peer link while revocation remains available. |
 | 0.1.15 updates and workflows | Exercise a managed failed update with a symlinked WAL database and verify recovery. Test handoff with initialized submodules and the destination's **Skip** setting, restart recovery of a fixed-time task and workflow, and saved custom review links with and without supported checks. Verify Antigravity discovery, fallback and sign-in on the selected environment. |
 | 0.1.14 tools and provider access | On the owning environment, verify the MCP gateway opt-in, import without copying credentials, project override, private sign-in, and effective tools after session restart. Confirm provider usage history and account matching honor each provider's consent. |
@@ -167,7 +161,7 @@ blocked step. Mocked tests and service HTTP readiness cannot qualify these paths
 | 0.1.9 workflows | Verify Connect account approval, environment-local code/browser fallback, selected grants and revocation. Check ordinary send during uploads plus failure/reload recovery and question/approval attachment blocking. Verify Claude MCP session grants and fresh-session behavior, OpenCode 2.2.5+ goal status/pause/resume/clear and cross-client synchronization, anchored PR links, an explicitly requested GitLab revert, background command results and screen-reader announcements. Qualify provider status checks without mise downloads and safe default-branch PR creation separately. |
 | Project promotion and release tracks | Promote a stopped No project folder in place; retain its files, all associated threads and schedules, then initialize Git. Exercise a deliberate Stable/Nightly switch on disposable installations, including offline/unsupported machines, incompatible or unreadable databases, and an incomplete switch whose requested track differs from its running version. Preserve database compatibility refusals. |
 | Delegation | Same-provider and cross-provider child results, explicit model/options, fresh review rounds, async wake, nested completion state, pending question, cancellation, and restart interruption without duplicated work. |
-| Linked environments | On deliberately linked disposable peers, verify beta gates on both sides, server reachability/trust, read-only and narrower-mode denials, repository matching, missing/ambiguous project selection, remote result/restart/cancel, rejected worktree isolation/attachments, thread links, launch retry deduplication, expiry and peer revocation. Confirm forgetting a link does not claim to stop remote edits. |
+| Linked environments | On deliberately linked disposable peers, verify policy restrictions and older peers' Labs settings, server reachability/trust, read-only and narrower-mode denials, repository matching, missing/ambiguous project selection, remote result/restart/cancel, rejected worktree isolation/attachments, thread links, launch retry deduplication, expiry and peer revocation. Confirm forgetting a link does not claim to stop remote edits. |
 | Workspace/context | Child worktree starts from committed local base; blocking setup completes before the first turn, while async setup is checked before dependent work. Uncommitted edits stay in parent. Explicit launch/handoff binding works, historical context stays distinguishable from native tool state, and cleanup/settle actions preserve unrelated work. |
 | Queues and limits | Queue order and attachments survive restart, queue awaits user resume, steering reaches the intended turn, auto-continuation is controlled, and usage-limit/reset recovery does not duplicate edits. |
 | Scheduling | Interval and server-time fixed schedules, current-thread and requested fresh-thread binding, one-thread fresh sessions, safe model/options, unified update/pause/resume/delete, UI and MCP run-now results/permission denials, and restart recovery. Confirm bound runs follow current thread settings and MCP-created unbound runs resolve the primary remote's default branch with `main`/`master` fallbacks, using stored task settings until bound. Check local-only and nonstandard-default repositories too. For webhooks, signature rejection, private secret entry, filters, replay/coalescing and missing keys, stale deliveries, and caller/Connect URL eligibility. |

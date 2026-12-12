@@ -157,6 +157,12 @@ preferences as a side effect of scheduling. See the
 
 ## Pairing and browser sessions
 
+Check `basaltw agent doctor --capability t3code` before running native
+authentication commands. A newer CLI can migrate a stopped server's
+database. Basaltwater pairing and the optional `--t3-connect` probe require
+a matching running version. Resolve a pending update at the arranged
+restart time before retrying.
+
 From the control system, request a one-time URL:
 
 ```bash
@@ -195,6 +201,11 @@ failure. Leave cloud sign-in unverified when it fails. Preserve managed
 TLS/authentication policy and upstream assets.
 
 ## Connect device approval
+
+On 0.1.16, a route found through Connect still needs Connect to sign in.
+For requested independent access, use **Pair directly** while connected
+and verify the new device in **Sharing & access**. A relay health check
+does not test this direct session.
 
 T3 0.1.11 requires `relay:configure` for initial Connect linking and relay
 configuration. Basaltwater-issued links carry the standard client grant,
@@ -267,12 +278,12 @@ the link. Review the thread before sharing it. See the
 
 ## Linked environments
 
-Stable 0.1.4 adds an opt-in **Linked environments** beta in **Settings → Labs**
-on both machines. For a requested connection, use **Settings → Environments →
+On 0.1.16, linking is available outside Labs. Older peers may still require
+the **Linked environments** beta. For a requested connection, use **Settings → Environments →
 Linked environments → Link**, or the `t3_environment_link` approval card for a
 machine the user named. Approve only the initiated link and needed access;
-never copy pairing codes into chat. Basaltwater setup does not enable the beta
-or create links. Keep existing TLS and source allowlists in place.
+never copy pairing codes into chat. Basaltwater setup does not create links.
+Keep existing TLS and source allowlists in place.
 
 The initiating environment stores the peer credential in its secret store and
 calls the peer's `/mcp` endpoint. The server must reach and trust that URL;
@@ -285,11 +296,10 @@ skill's [T3 reference](https://github.com/bluehexagons/basaltwater/blob/main/com
 On 0.1.11, links between compatible environments renew while agents use them.
 After 30 days unused, or after 30 days with an older peer, link again using a
 new code. **Forget** removes the local link and credential. Revocation in
-the peer's **Settings → Sharing & access** ends its grant there. Turning the
-beta off pauses link use and result delivery from that peer while existing
-work continues. Do not treat
+the peer's **Settings → Sharing & access** ends its grant there. A managed
+policy can disable an existing link while remote work continues. Do not treat
 a forgotten link or unavailable result as proof that remote edits stopped.
-See the [tagged link guide](https://github.com/pingdotgg/t3code/blob/v0.1.11/docs/user/remote-access.md#link-another-environment).
+See the [tagged link guide](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/remote-access.md#link-another-environment).
 
 ## Server-side Git
 

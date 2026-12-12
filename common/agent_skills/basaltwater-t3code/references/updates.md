@@ -131,6 +131,15 @@ Basaltwater and rerun the saved setup command to apply the readiness fix.
 
 ## Release tracks and archive layout
 
+Stable 0.1.16 keeps launcher protocol 4 and accepts protocol 3 for remote
+updates. The V2 database advances from migration 133 to 135. Even native
+Connect status and authentication commands can migrate an offline database.
+Check the running version before using them. For missing runtime state,
+the launcher needs the complete installation, including the installer's
+matching `.install-complete` marker. Rerun setup to repair an incomplete
+installation. Do not fabricate the marker.
+[0.1.16 operator record](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-releases/0.1.16.md)
+
 Stable 0.1.15 retains launcher protocol 4 and accepts protocol 3 during remote
 updates. Its V2 database advances from migration 130 to 133. The 0.1.15 launcher
 resolves symlinked SQLite databases when backing up and restoring their WAL

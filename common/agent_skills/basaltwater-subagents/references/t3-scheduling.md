@@ -21,6 +21,15 @@ fresh-session task also waits for the prior occurrence's background work.
 Inspect the task's run history after an interruption before running it manually.
 [Scheduler fixes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.15)
 
+On 0.1.16, a timed task can have a **Gate script**. Inspect it on the
+owning server before changing a schedule. It runs a shell command before
+dispatch with a 60-second timeout. Only exit zero lets the timed run proceed.
+**Run now** and webhooks bypass this check, so a manual run can do work
+that the timer would skip. Keep the check free of side effects. Verify the
+working directory inside it, since a missing bound worktree can cause a
+retry in the project root.
+[Scheduler implementation](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/scheduledTasks/ScheduledTaskService.ts#L1125-L1275)
+
 A bound schedule follows the thread's provider, model, options, and modes at
 dispatch. Review the schedule when those settings change. For unbound jobs,
 inspect the saved workspace and provider settings in T3's task settings if

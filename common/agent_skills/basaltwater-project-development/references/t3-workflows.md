@@ -2,7 +2,7 @@
 
 Use these integrations when the active T3 session exposes the relevant tools.
 Follow its injected instructions and live schemas. This reference follows
-[T3 Code 0.1.14](https://github.com/pingdotgg/t3code/releases/tag/v0.1.14).
+[T3 Code 0.1.16](https://github.com/pingdotgg/t3code/releases/tag/v0.1.16).
 
 ## Establish the execution environment
 
@@ -11,6 +11,13 @@ Before diagnosing tools, skills or paths, identify the selected connection,
 provider account, shell and repository from the active session. Compare the
 terminal's current directory and Git checkout with T3's bound workspace.
 A shell `cd` changes that shell only; it does not rebind the thread or its tools.
+
+In 0.1.16, **Thread groups** can span projects and machines. Check the
+destination when starting a thread from a group. A desktop pop-out window
+keeps the existing thread and checkout. Both features are optional under
+**Settings → Labs**. Use the **Subagents** panel to inspect child activity
+separately. Delegated tasks and side chats do not join the group.
+[Thread organization](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/thread-sidebar.md#thread-groups-beta)
 
 | Provider environment | Host integration |
 | --- | --- |
@@ -138,6 +145,14 @@ Contract: [project file schema](https://github.com/pingdotgg/t3code/blob/v0.1.9/
 and [settings and cleanup](https://github.com/pingdotgg/t3code/blob/v0.1.8/docs/user/project-settings.md).
 
 ## Files and prompts
+
+In 0.1.16, quote selected lines from the Files viewer and search terminal
+output in place. Check quoted lines against the current checkout before
+editing. Web and desktop clients accept non-image attachments up to 2 GiB
+per file locally or directly over Tailscale. Other connections have a
+50 MiB limit or a lower environment limit. Check the route before retrying
+a large transfer.
+[Attachment limits](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/composer.md)
 
 T3 0.1.14 can download files from the Files panel and chat file links, preview
 rendered Markdown from the file tree, and annotate images in the composer.

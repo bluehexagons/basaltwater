@@ -156,7 +156,13 @@ check outbound connectivity to the Cloudflare Tunnel edge. QUIC uses UDP port
 evidence of an intermittent failure on that path. Keep raw relay logs private.
 [Cloudflare connectivity checks](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/troubleshoot-tunnels/connectivity-prechecks/)
 
-For a host with recurring QUIC stalls and verified TCP reachability, set
+On 0.1.16, check for automatic HTTP/2 fallback first. T3 can switch after
+three QUIC outages within five minutes or repeated startup timeouts.
+It remembers a successful fallback for up to 24 hours. An explicit
+`TUNNEL_TRANSPORT_PROTOCOL` overrides this behavior.
+[T3 automatic fallback](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/cloud/ManagedEndpointRuntime.ts)
+
+If the host still needs a fixed transport and TCP reachability is verified, set
 `TUNNEL_TRANSPORT_PROTOCOL=http2` in the T3 service account's `~/.t3/service.env`.
 Keep other entries intact and keep the file private. T3 0.1.13 passes the
 setting to its managed tunnel client on the next service start. After an
@@ -199,7 +205,7 @@ version is not necessarily running, and an older launcher can remain down
 after a crash or reboot until that restart. The local updater checks
 the candidate against the database before switching. Preserve update-policy
 and downgrade refusals. See the tagged
-[native update guide](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/updating.md#update-a-connected-server-manually).
+[native update guide](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/updating.md#update-a-connected-server-manually).
 
 The native command and Basaltwater setup operate on the same upstream-managed
 user service. To update through setup, rerun the saved command with its
@@ -212,6 +218,9 @@ that passed, including when `statev2.sqlite` links to a relocated file.
 An incompatible or unreadable database stops T3 setup before service
 reconciliation. This applies to reinstalling a missing user unit as well.
 Keep the database and use a T3 release that accepts its migration history.
+Even `t3 connect status` and `t3 auth session list` can apply migrations while
+the server is offline. Verify the running and selected versions before using
+these commands. See the [0.1.16 upgrade checks](t3-releases/0.1.16.md#verification).
 
 During an automatic setup update, an upstream updater failure does not take
 down a previously working installation. If the managed service file and active
@@ -319,8 +328,11 @@ same runtime as the service. Host npm must not rebuild a standalone archive
 against a different Node runtime. A failed archive probe is reported without
 stopping an active service; restore the damaged
 version from its matching upstream release archive and rerun setup. Basaltwater
-applies the supported 50 MiB request-body limit to T3's managed HTTPS route while leaving
-the pairing route at its deliberately small limit. See the upstream
+keeps the managed HTTPS route at 50 MiB per request and the pairing route
+at its smaller limit. The 0.1.16 web and desktop clients allow attachments
+up to 2 GiB on local and direct Tailscale connections. That allowance does
+not raise a reverse proxy's request limit. See the upstream
+[attachment limits](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/composer.md),
 [background-service documentation](https://github.com/pingdotgg/t3code/blob/main/docs/user/background-service.md),
 [update documentation](https://github.com/pingdotgg/t3code/blob/main/docs/user/updating.md),
 and [release process](https://github.com/pingdotgg/t3code/blob/main/docs/operations/release.md).
