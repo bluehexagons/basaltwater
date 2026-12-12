@@ -18,11 +18,51 @@ from http.server import ThreadingHTTPServer
 from common.service_tools.device_pairing_service import PairingRequestHandler, PairingState
 from common.service_tools.privilege_approval import ApprovalServer
 from lib.privilege_auth import password_record
-from scripts import run_browser_tests
+from scripts import check_panel_vm, run_browser_tests
 from tests.browser import fixtures
 
 
 PLAYWRIGHT_VERSION = "1.2.3"
+
+
+class InstalledPanelChecks(unittest.TestCase):
+    def test_password_is_private_bounded_and_single_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            password = Path(directory) / "login"
+            password.write_text(" sample password \r\n")
+            password.chmod(0o600)
+            self.assertEqual(check_panel_vm.read_password(password), " sample password ")
+            alias = password.with_suffix(".link")
+            alias.symlink_to(password)
+            with self.assertRaises(OSError):
+                check_panel_vm.read_password(alias)
+            password.chmod(0o640)
+            with self.assertRaises(ValueError):
+                check_panel_vm.read_password(password)
+            password.chmod(0o600)
+            for value in ("", "first\nsecond", "x" * 4097):
+                password.write_text(value)
+                with self.assertRaises(ValueError):
+                    check_panel_vm.read_password(password)
+
+    def test_check_uses_stdin_for_credentials_and_defaults_to_dashboard_and_inspection(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"CI": ""}):
+            ca, password = Path(directory) / "ca.crt", Path(directory) / "login"
+            ca.touch()
+            password.write_text("sample-password")
+            password.chmod(0o600)
+            args = ["192.0.2.10", "tester", "--ca", str(ca), "--password-file", str(password)]
+            with patch.object(check_panel_vm, "_runtime", return_value={"root": directory, "module": directory}), \
+                    patch.object(check_panel_vm, "verify_playwright_release"), \
+                    patch.object(check_panel_vm, "browser_node", return_value="node"), \
+                    patch.object(check_panel_vm.subprocess, "run", return_value=Mock(returncode=0)) as launch:
+                self.assertEqual(check_panel_vm.main(args), 0)
+            config = json.loads(launch.call_args.kwargs["input"])
+            self.assertEqual(config["password"], "sample-password")
+            self.assertFalse(config["publishing"])
+            self.assertNotIn("sample-password", str(launch.call_args.args))
+            self.assertNotIn("sample-password", str(launch.call_args.kwargs["env"]))
+            self.assertFalse(Path(launch.call_args.kwargs["env"]["HOME"]).exists())
 
 
 class BrowserHarnessSafeguards(unittest.TestCase):

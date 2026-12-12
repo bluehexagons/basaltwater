@@ -335,6 +335,32 @@ service, render, and harness preflight checks. `make browser-test` is a separate
 explicit command and refuses to run when `CI` is set. Keep intensive browser
 qualification on developer machines; do not add it to ordinary CI by accident.
 
+## Check an installed panel on a test VM
+
+Use [check_panel_vm.py](../../scripts/check_panel_vm.py) from the same checkout
+used for setup or patch. The test requires the managed Playwright installation,
+Chromium, Firefox and `certutil`. Choose a disposable HTTPS panel with Basic Auth
+and an IPv4 address on its certificate. Copy the public CA through trusted SSH
+and place the test account's password in an owner-only file outside Git.
+
+```bash
+.venv/bin/python scripts/check_panel_vm.py 192.0.2.10 tester \
+    --ca "$private/panel-ca.crt" --password-file "$private/login"
+```
+
+The [installed checks](../../tests/browser/installed.cjs) run in temporary
+profiles with certificate checks enabled. They check the script version,
+pause and manual host refresh, then open services and storage at a narrow
+viewport. Use `--port` for a non-default HTTPS port. Add `--publishing` on
+a VM with GitHub CLI and publishing configured to verify credentials,
+projects and manual repository entry during repository discovery. That page
+can query the VM's configured GitHub account. Use a test account or a signed-out VM.
+
+Browser requests are restricted to GET on the selected origin. The check
+submits no forms and retains no screenshots, profiles or traces. Repeat after
+a guest reboot to check startup and deployed assets again. Remove the private
+test files and disposable guest when finished.
+
 ## Native Debian Firefox ESR release qualification
 
 Use a disposable Debian development desktop with the release candidate's
