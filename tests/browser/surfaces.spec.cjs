@@ -535,7 +535,7 @@ test('panel development forms, scenarios, reload, reset and cleanup', async ({ p
       await toolbar.getByRole('button', { name: 'Switch scenario' }).click();
       await page.waitForLoadState('load');
       await waitForRestart(previous);
-      await page.goto(settings.url);
+      await expect(toolbar).toHaveAttribute('data-generation', await generation());
       await expect(toolbar.getByLabel('Scenario')).toHaveValue(scenario);
       if (scenario === 'minimal') await expect(page.locator('.sidebar a[href="/agents"]')).toHaveCount(0);
       if (scenario === 'empty') {

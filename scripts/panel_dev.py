@@ -262,6 +262,10 @@ def development_handler(state: panel.WebPanelState, settings: dict, generation: 
             except (ValueError, UnicodeError):
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid development controls\n", "text/plain")
                 return
+            # Stop accepting on this worker before redirecting. The supervisor
+            # keeps the listener open so the new scenario serves the next GET,
+            # including its feature-specific status endpoints and CSRF token.
+            self.server.shutdown()
             self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/"})
 
     Handler.state = state
