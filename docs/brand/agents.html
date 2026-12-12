@@ -531,8 +531,18 @@ footer {
 .agent-template-group > summary { width: 100%; font-weight: 700; }
 .agent-runtime { margin: 14px 0 0; display: grid; gap: 8px; }
 .agent-runtime div { display: flex; justify-content: space-between; gap: 12px; }
-.agent-runtime dt { color: var(--muted); flex: none; }
+.agent-runtime dt { color: var(--muted); }
 .agent-runtime dd { margin: 0; text-align: right; }
+.readiness-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr)); margin:12px 0; }
+.readiness-grid .agent-panel { min-width:0; border-color:var(--divider); overflow-wrap:anywhere; }
+.readiness-grid .badge { margin-left:auto; }
+.readiness-grid .agent-help { margin:8px 0; }
+.readiness-grid .agent-buttons { column-gap:18px; }
+@media(max-width:36rem) {
+  .agent-runtime div { flex-direction:column; gap:2px; }
+  .agent-runtime dd { text-align:left; }
+  .readiness-grid .badge { margin-left:0; }
+}
 .agent-run summary { width: 100%; }
 .agent-run .event-head { align-items: center; }
 .agent-run p { margin: 4px 0; }

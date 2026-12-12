@@ -185,6 +185,13 @@ def report_summary(report: dict[str, Any]) -> str:
     parts.extend(issue["message"] for issue in issues[:5])
     if len(issues) > 5:
         parts.append(f"{len(issues) - 5} additional findings are listed in this record.")
+    return " ".join([*parts, *report_guidance(report)])
+
+
+def report_guidance(report: dict[str, Any]) -> list[str]:
+    """Share next steps with views that already list each finding separately."""
+    issues = report["issues"]
+    parts = []
     if report["routines"]:
         parts.append("Housekeeping: " + ", ".join(item["unit"] + ": " + item["status"] for item in report["routines"]) + ". Requested jobs are not verified complete; inspect Scheduled jobs and check available space afterward.")
     keys = [issue["key"] for issue in issues]
@@ -194,7 +201,7 @@ def report_summary(report: dict[str, Any]) -> str:
         parts.append("Next: review web hosting, recheck route ownership and current use, then approve exact repair or retirement. Unreachable upstreams alone do not authorize removal.")
     if issues and not any(key in {"root-disk", "root-inodes"} or key.startswith("gateway-") for key in keys):
         parts.append("Next: use the maintenance task to prepare and verify a bounded repair for the listed findings.")
-    return " ".join(parts)
+    return parts
 
 
 def _command(arguments: list[str]) -> subprocess.CompletedProcess[str]:

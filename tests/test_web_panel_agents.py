@@ -1557,6 +1557,30 @@ class AgentScreenTest(unittest.TestCase):
         self.assertIn('Cancel queued run</button>', page)
         self.assertIn('class="agent-task agent-task-attention"', page)
 
+    def test_readiness_refresh_and_results_distinguish_missing_and_unchecked_tools(self) -> None:
+        snapshot = {"status": "running"}
+        with (patch.object(self.state.agent_diagnostics, "snapshot", return_value=snapshot),
+              patch.object(self.state.agent_diagnostics, "trigger") as trigger):
+            page = agents.render_agents(self.state, panel._PAGE_STYLE, {"view": "diagnostics"})
+            self.assertIn('href="/agents?view=diagnostics">Refresh status', page)
+            self.assertIn('role="status">Checks are running', page)
+            self.assertNotIn('action="/actions/agent-diagnostics"', page)
+            snapshot.update(status="failed", message="Failed <check>")
+            page = agents.render_agents(self.state, panel._PAGE_STYLE, {"view": "diagnostics"})
+            self.assertIn('role="alert">Failed &lt;check&gt;', page)
+            self.assertIn('action="/actions/agent-diagnostics"', page)
+            trigger.assert_not_called()
+        snapshot.update(status="loaded", t3=None, checked_at=1, maintenance={"status": "inactive", "active": False},
+                        record=None, record_error="", tools=[{"tool": "codex", "installed": False},
+                            {"tool": "gh", "installed": True, "credential": None}])
+        results = agents._render_diagnostics(snapshot, "fixture", maintenance=False)
+        self.assertIn("Codex", results)
+        self.assertIn("Not installed", results)
+        self.assertIn("GitHub CLI", results)
+        self.assertIn("Not checked", results)
+        self.assertNotIn("No credential file", results)
+        self.assertNotIn("/maintenance-agent", results)
+
     def test_diagnostics_skip_t3_when_absent_and_do_not_repair_when_present(self) -> None:
         with (
             patch.object(agents, "inspect_agent_tools", return_value=[]) as tools_check,

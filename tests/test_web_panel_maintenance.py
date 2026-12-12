@@ -125,6 +125,8 @@ class WebPanelMaintenanceTest(unittest.TestCase):
         body = self.request("/maintenance-agent")[1]
         for text in ("700 bytes available", "Prepare storage cleanup", "Prepare gateway repair or retirement", "Daily limit"):
             self.assertIn(text, body)
+        self.assertEqual(body.count("Gateway old is unreachable"), 1)
+        self.assertIn("Unreachable upstreams alone do not authorize removal", body)
 
     def prepare_gateway_page(self, target: str) -> tuple[int, str, str | None]:
         self.state.manifest.update(username="agent", services=[{"label": "Web server"}])
@@ -279,6 +281,17 @@ class WebPanelMaintenanceTest(unittest.TestCase):
         status, body, _ = self.request("/actions/maintenance-agent", {"csrf": self.state.csrf_token, "submit": "hold", "hours": "73"})
         self.assertEqual(status, 422)
         self.assertIn('value="73" required', body)
+
+    def test_browser_line_breaks_and_utf8_limit_are_checked_on_the_stored_message(self) -> None:
+        fields = {"csrf": self.state.csrf_token, "submit": "send", "sender": "worker", "recipient": "operator"}
+        path = "/actions/agent-inbox"
+        status, body, _ = self.request(path, fields | {"message": "é" * 2001})
+        self.assertEqual(status, 422)
+        self.assertIn("4002 UTF-8 bytes. Remove at least 2 bytes", body)
+        self.assertIn("é" * 2001, body)
+        self.assertEqual(self.request(path, fields | {"message": "Note\rother"})[0], 422)
+        self.assertEqual(self.request(path, fields | {"message": "Note" + "\r\n" * 3996})[0], 303)
+        self.assertEqual([item["message"] for item in AgentInbox(self.home).list("operator")], ["Note" + "\n" * 3996])
 
     def test_inbox_routes_deliver_and_acknowledge_messages_across_instances(self) -> None:
         values = {"csrf": self.state.csrf_token, "submit": "send", "recipient": "parent", "sender": "operator", "message": "Worker complete"}

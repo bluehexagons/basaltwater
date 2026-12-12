@@ -81,6 +81,12 @@ exact text for later runs.
 
 ## Maintenance agents and inbox
 
+Open **Agents → Readiness** and select **Check agent readiness** to inspect
+the selected tools and the current restart hold. **Refresh status** reads
+the latest results without starting another check. A missing installation
+is listed separately from an unchecked credential. Local credential checks
+cannot confirm sign-in with the provider.
+
 Open **Agents → Maintenance** to enable the installed supervisor, set its check
 interval, model choices, reasoning effort and daily attempt limits, or request
 a check. Panel setup prepares disabled supervision; `--maintenance-agent`
@@ -97,7 +103,8 @@ open it to edit automatic schedules, housekeeping, model choices, and review
 limits. The maintenance records section follows the settings. Incomplete checks
 retain a warning even when they recorded no findings. Failed submissions
 preserve entered settings for correction while the status summary continues to
-show the saved policy.
+show the saved policy. Custom IDs stay visible after a failed save. Use
+**Discard edits** to return to the saved settings.
 
 Model dropdown choices come from the panel account's local Codex model cache.
 Saved model IDs remain selectable even when absent from that cache, and an
@@ -114,11 +121,12 @@ extends a hold. The controls require a writable home owned by the panel
 account; locked service accounts cannot create holds for another user.
 
 Open **Agent inbox** to read a mailbox, send a message, or acknowledge one after
-handling it. Unread messages appear first with sender labels and UTC timestamps;
-**Mark read** explicitly acknowledges a handled message. **Write message** opens
-the composer without JavaScript. If sending fails, the mailbox, recipient,
-sender, and draft text remain available for correction. Messages are limited
-to 4,000 UTF-8 bytes, so non-ASCII text can reach the limit in fewer characters.
+handling it. Use **Unread** or **Archived** to jump to either list. **Archive**
+acknowledges a handled message and **Restore** returns it to unread.
+**Write message** opens the composer without JavaScript. If validation fails,
+the recipient, sender, and draft text remain available for correction.
+Each line break counts as one byte toward the 4,000 UTF-8 byte limit.
+Non-ASCII text can reach the limit in fewer characters.
 Terminal workers can use `basaltw agent inbox wait` between tasks
 for cooperative wake. Messages survive restarts and reading never acknowledges
 them. Mailboxes share the panel account's trust boundary; root-profile panels

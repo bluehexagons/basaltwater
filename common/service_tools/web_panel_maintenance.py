@@ -12,6 +12,7 @@ from typing import Any
 
 from common.service_tools.web_panel_diagnostics import _redact_log_message
 from common.service_tools.web_panel_agent_hub import agent_document
+from common.service_tools.web_panel_refresh import render_log_time
 from common.service_tools.web_panel_templates import render_heading
 from lib.agent_tasks import MAX_PROMPT_BYTES, codex_models
 from lib.agent_inbox import AgentInbox, MAX_MESSAGE_BYTES, mailbox_name
@@ -19,22 +20,36 @@ from lib.agent_maintenance import (
     DEFAULT_HOLD_HOURS, MAX_HOLD_HOURS, hold_agent_maintenance,
     inspect_agent_maintenance, release_agent_maintenance,
 )
-from lib.maintenance_agent import configure_policy, load_policy, load_reports, report_summary, request_check
+from lib.maintenance_agent import configure_policy, load_policy, load_reports, report_guidance, request_check
 from lib.maintenance_agent_config import DEFAULTS, EFFORTS, LIMITS
 from lib.validators import validate_username
 
 
 STYLE = """
-.maintenance-form { display:grid; gap:16px; max-width:850px; padding:20px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
+.maintenance-form { display:grid; gap:16px; max-width:850px; padding:20px; border:1px solid var(--divider); border-radius:12px; background:var(--panel); font-size:.9375rem; scroll-margin-top:16px; }
 .maintenance-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:16px; }
-.maintenance-form label { display:block; font-weight:650; }
+.maintenance-form label { display:block; font-weight:650; min-width:0; }
+.maintenance-form :is(select,textarea,input:not([type=checkbox])) { min-width:0; }
+.maintenance-form label:has(input[type=checkbox]) { display:flex; align-items:center; min-height:44px; cursor:pointer; }
 .maintenance-form input:not([type=checkbox]),.maintenance-form textarea { width:100%; min-height:44px; display:block; margin-top:6px; padding:9px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--text); font:inherit; }
+.maintenance-form label :is(select,textarea,input:not([type=checkbox])) {font-weight:400}
 .maintenance-form textarea { min-height:140px; }
-.maintenance-form input[type=checkbox] { margin-right:10px; }
+.maintenance-form input[type=checkbox] { flex:none; width:18px; height:18px; margin:0 10px 0 0; accent-color:var(--accent); }
 .maintenance-form textarea:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
-.maintenance-form fieldset { min-width:0; margin:0; padding:16px; border:1px solid var(--line); border-radius:8px; }
+.maintenance-form fieldset { min-width:0; margin:0; padding:16px; border:1px solid var(--divider); border-radius:8px; }
 .maintenance-form legend { font-weight:700; padding:0 6px; }
-.maintenance-form p { margin:0; color:var(--muted); }
+.maintenance-form p { margin:0; color:var(--muted); font-size:.875rem; }
+.maintenance-form p.failed {color:var(--text);scroll-margin-top:18px}
+.maintenance-form .maintenance-fields {align-items:end}
+.maintenance-form .schedule-pair {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));
+  gap:8px 20px;align-items:center;margin:12px 0;padding-top:12px;border-top:1px solid var(--divider)}
+.maintenance-form .schedule-pair > label:last-child {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,7rem);align-items:center;gap:6px}
+.maintenance-form .schedule-pair input[type=number] {margin:0}
+.maintenance-form .custom-models {margin-top:0}
+.maintenance-form .custom-models p {margin-top:8px}
+.maintenance-form .custom-models .failed {margin-bottom:12px}
+.maintenance-form .form-end {display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}
+.maintenance-form button[type=reset] {background:var(--accent-soft);color:var(--accent)}
 .maintenance-form + .maintenance-form { margin-top: 18px; }
 .maintenance-form button, .maintenance-actions button { min-height:44px; white-space:normal; justify-self:start; }
 .maintenance-toolbar { display:flex; flex-wrap:wrap; align-items:end; gap:12px; max-width:850px; margin:16px 0; }
@@ -42,10 +57,30 @@ STYLE = """
 .maintenance-toolbar button { width:auto; }
 .maintenance-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 20px; margin:12px 0; }
 .maintenance-actions form { margin:0; }
-.maintenance-status { padding:16px 18px; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px; background:var(--panel); }
+.maintenance-status { padding:16px 18px; border:1px solid var(--divider); border-left:4px solid var(--accent); border-radius:10px; background:var(--panel); }
 .maintenance-status p { margin:6px 0; }
 .maintenance-settings > summary { font-weight:700; width:100%; }
-.inbox-message pre { max-height:none; }
+.inbox-message pre { max-height:none; font:inherit; font-size:.9375rem; margin:6px 0 0; background:none; padding:0; }
+.inbox-message {border-color:var(--divider);box-shadow:none;min-width:0}
+.inbox-message .event-head {align-items:center;flex-direction:row;gap:4px 16px;flex-wrap:wrap}
+.inbox-message time {margin:0}
+.inbox-message form {margin-left:auto}
+.inbox-message button {min-height:44px;background:var(--accent-soft);color:var(--accent);font-size:.875rem}
+.inbox-unread .inbox-message {border-left:4px solid var(--accent)}
+.inbox-nav {border-bottom:1px solid var(--divider);margin:0}
+.inbox-help {font-size:.875rem;color:var(--muted);margin-top:8px}
+.inbox-message .event-head strong {max-width:100%}
+.maintenance-record {border-color:var(--divider);box-shadow:none}
+.maintenance-record > details {margin:0}
+.maintenance-record > details > summary {padding:6px 0}
+.maintenance-record .badge {margin:2px 8px}
+.maintenance-record .event-meta {font-size:.875rem}
+@media(max-width:36rem) {
+  .maintenance-form .schedule-pair > label:last-child {grid-template-columns:minmax(0,1fr)}
+  .inbox-message form {margin-left:0}
+  .maintenance-record .badge {margin:6px 0}
+  .maintenance-record .event-meta {display:block}
+}
 @media (max-width:560px) { .maintenance-form { padding:14px; } .maintenance-form fieldset { padding:12px; } }
 """
 LABELS = {"enabled": "Run automatic maintenance", "host_checks": "Schedule routine host checks",
@@ -54,11 +89,15 @@ LABELS = {"enabled": "Run automatic maintenance", "host_checks": "Schedule routi
           "audit_days": "Security audit interval (days)", "daily_calls": "Model attempts per UTC day",
           "daily_escalations": "Stronger-model attempts per UTC day", "timeout": "AI review limit (minutes)",
           "model": "Routine model", "effort": "Routine reasoning effort",
-          "escalation_model": "Stronger model (empty disables escalation)", "escalation_effort": "Stronger-model reasoning effort"}
+          "escalation_model": "Stronger model", "escalation_effort": "Stronger-model reasoning effort"}
 
 
 def _escape(value: object) -> str:
     return html.escape(str(value), quote=True)
+
+
+def _alert(error: str) -> str:
+    return f'<p class="status failed" tabindex="-1" autofocus role="alert">{_escape(error)}</p>' if error else ""
 
 
 def maintenance_record_id(report: dict[str, Any]) -> str:
@@ -165,19 +204,27 @@ it does not pause checks, package updates, housekeeping, or manual restarts.</p>
 
 
 def render_maintenance(state: Any, style: str, *, error: str = "", submitted: dict[str, str] | None = None) -> str:
-    content = f'<p class="status failed" role="alert">{_escape(error)}</p>' if error else ""
+    editing = submitted is not None and submitted.get("submit") == "save"
+    content = "" if editing else _alert(error)
     try:
         hold_html = render_maintenance_hold(state.csrf_token, submitted)
     except (OSError, RuntimeError, ValueError):
-        hold_html = '<p class="empty">Restart hold controls are unavailable. Inspect the account\'s maintenance hold permissions.</p>'
+        hold_html = '<p id="restart-hold-heading" class="empty">Restart hold controls are unavailable. Inspect the account\'s maintenance hold permissions.</p>'
     try:
         policy = load_policy()
         reports = load_reports()
     except (OSError, RuntimeError, ValueError) as exc:
+        if editing:
+            content += _alert(error)
         content += '<p class="empty">Maintenance controls are unavailable. Rerun setup with <code>--web-panel</code> or <code>--maintenance-agent</code>, then inspect the managed service.</p>'
         content += f'<p class="endpoint">{_escape(exc)}</p>'
     else:
-        editing = submitted is not None and submitted.get("submit") == "save"
+        custom = editing and (submitted.get("custom_model") or submitted.get("custom_escalation_model"))
+        model_error = custom and "model" in error.lower()
+        if error == "Invalid escalation_model":
+            error = "Invalid stronger model ID. Check the custom ID and try again."
+        elif error == "Invalid model":
+            error = "Invalid model ID. Check the routine model and try again."
         displayed = {key: submitted.get(key) == "1" if type(default) is bool else submitted.get(key, policy[key])
                      for key, default in DEFAULTS.items()} if editing else policy
         models = [(model["slug"], model["name"]) for model in codex_models(state.agent_tasks.home)]
@@ -192,7 +239,7 @@ def render_maintenance(state: Any, style: str, *, error: str = "", submitted: di
                 minimum, maximum = LIMITS[key]
                 fields[key] = f'<label>{LABELS[key]}<input type="number" name="{key}" min="{minimum}" max="{maximum}" value="{_escape(displayed[key])}" required></label>'
             else:
-                choices = ([("auto", "Auto · cached economy model")] if key == "model" else [("", "Disabled")]) + models
+                choices = ([("auto", "Auto · economy")] if key == "model" else [("", "Disabled")]) + models
                 if displayed[key] not in {value for value, _ in choices}:
                     choices.append((displayed[key], str(displayed[key]) + " · saved/custom model"))
                 options = "".join(f'<option value="{_escape(value)}"{" selected" if value == displayed[key] else ""}>{_escape(label)}</option>' for value, label in choices)
@@ -202,17 +249,25 @@ def render_maintenance(state: Any, style: str, *, error: str = "", submitted: di
 <p>Automatic host checks: {'every ' + str(policy['interval']) + ' minutes' if policy['enabled'] and policy['host_checks'] else 'off'} · security audits: {'every ' + str(policy['audit_days']) + ' days' if policy['enabled'] and policy['security'] else 'off'} · daily housekeeping: {'on' if policy['enabled'] and policy['routines'] else 'off'}.</p>
 <div class="maintenance-actions"><form method="post" action="/actions/maintenance-agent"><input type="hidden" name="csrf" value="{_escape(state.csrf_token)}"><button name="submit" value="run">Check once now</button></form><a class="refresh-link" href="/maintenance-agent">Refresh status</a></div>
 <p class="event-meta">A one-time check works with automatic maintenance off. It checks the host and includes a fresh security audit when selected below; it never runs housekeeping. Requests wait for an active check to finish. Checks continue independently of this panel.</p>
-<details><summary>Run cleanup once</summary><p>Request the installed package, log, temporary-file and user-cache cleanup jobs under their existing retention and active-use rules. This includes APT autoremove of unused packages where configured. Inspect Scheduled jobs for completion, then check available space. This leaves automatic schedules unchanged.</p>
+<details><summary>Run cleanup once</summary><p>Request the installed package, log, temporary-file and user-cache cleanup jobs under their existing retention and active-use rules. This includes APT autoremove of unused packages where configured. Inspect <a href="/jobs">Scheduled jobs</a> for completion, then check <a href="/storage">available space</a>. This leaves automatic schedules unchanged.</p>
 <form method="post" action="/actions/maintenance-agent"><input type="hidden" name="csrf" value="{_escape(state.csrf_token)}"><button name="submit" value="cleanup">Run managed cleanup once</button></form></details></section>'''
+        discard = ('<a class="refresh-link" href="/maintenance-agent#maintenance-settings-form">Discard edits</a>'
+                   if editing else '<button type="reset">Discard edits</button>')
         settings = f'''<section><details id="maintenance-settings" class="maintenance-settings"{' open' if editing else ''}><summary>Settings · {_escape(policy['model'])} · {policy['daily_calls']} AI attempts/day</summary>
 <form id="maintenance-settings-form" class="maintenance-form" method="post" action="/actions/maintenance-agent">
 <input type="hidden" name="csrf" value="{_escape(state.csrf_token)}">
-<fieldset><legend>Automatic schedules</legend>{fields['enabled']}<p>Turn this off for manual checks only. The individual preferences below are retained.</p><div class="maintenance-fields">{''.join(fields[key] for key in ('host_checks', 'interval', 'security', 'audit_days', 'routines'))}</div></fieldset>
+{_alert(error) if editing and not model_error else ""}
+<fieldset><legend>Automatic schedules</legend>{fields['enabled']}<p>Turn this off for manual checks only. The individual preferences below are retained.</p>
+<div class="schedule-pair">{fields['host_checks']}{fields['interval']}</div>
+<div class="schedule-pair">{fields['security']}{fields['audit_days']}</div>
+{fields['routines']}</fieldset>
 <fieldset><legend>AI review and limits</legend><div class="maintenance-fields">{''.join(fields[key] for key in ('model', 'effort', 'daily_calls', 'timeout', 'escalation_model', 'escalation_effort', 'daily_escalations'))}</div></fieldset>
-<details><summary>Custom model IDs</summary><div class="maintenance-fields"><label>Custom routine model<input name="custom_model" maxlength="100" value="{_escape(submitted.get('custom_model', '') if submitted else '')}" placeholder="Optional provider model ID"></label><label>Custom stronger model<input name="custom_escalation_model" maxlength="100" value="{_escape(submitted.get('custom_escalation_model', '') if submitted else '')}" placeholder="Optional provider model ID"></label></div><p>A nonempty custom ID overrides its dropdown. Choices use this account's local Codex cache; availability depends on the account.</p></details>
+<details class="custom-models"{' open' if custom else ''}><summary>Custom model IDs</summary>
+{_alert(error) if model_error else ""}
+<div class="maintenance-fields"><label>Custom routine model<input name="custom_model" maxlength="100" value="{_escape(submitted.get('custom_model', '') if submitted else '')}" placeholder="Optional provider model ID"></label><label>Custom stronger model<input name="custom_escalation_model" maxlength="100" value="{_escape(submitted.get('custom_escalation_model', '') if submitted else '')}" placeholder="Optional provider model ID"></label></div><p>A custom ID overrides its dropdown. Use letters, digits, dots, underscores, colons, slashes or hyphens, starting with a letter or digit.</p></details>
 <p>Healthy checks use no AI. Auto selects a cached economy model supporting the chosen effort; select a model ID to pin your policy. Daily attempt limits include failed reviews. Runtime and attempt limits do not measure exact spending.</p>
 <p>A stronger model is used for critical or repeatedly unresolved findings, within both daily limits. Housekeeping triggers existing managed cleanup jobs; AI supplies recommendations. Reboots and repairs follow the existing host policy.</p>
-<button name="submit" value="save">Save maintenance settings</button></form>
+<div class="form-end"><button name="submit" value="save">Save maintenance settings</button>{discard}</div></form>
 <p class="endpoint">AI identity: <code>{_escape(reports.get('username', 'Unknown'))}</code> · profile {_escape(reports.get('context', {}).get('system_type', 'Unknown'))}. Codex installation and sign-in are needed for AI review.</p></details></section>'''
         rows = []
         for index, report in enumerate(reversed(reports["reports"])):
@@ -236,12 +291,13 @@ def render_maintenance(state: Any, style: str, *, error: str = "", submitted: di
                 if keys and not templates:
                     templates.append(("/agents?template=maintenance", "Prepare a maintenance repair"))
                 actions = '<p class="catalog-nav">' + ' '.join(f'<a href="{_escape(target)}">{_escape(label)}</a>' for target, label in templates) + '</p>' if templates else ''
-            rows.append(f'''<li class="event"><details{' open' if index == 0 and (count or not complete) else ''}><summary><strong>{_escape(report['checked_at'])}</strong> <span class="badge {tone}">{'Incomplete check · ' if not complete else ''}{count} finding{'s' if count != 1 else ''}</span> <span class="event-meta">{_escape(report.get('source', 'scheduled/legacy'))} · AI {_escape(review.get('status', 'unknown'))}</span></summary>
-<p>{_escape(report_summary(report))}</p>{actions}
-{'<ul>' + findings + '</ul>' if findings else '<p>No findings in the checks performed.</p>' if complete else '<p>No findings recorded; this check did not complete.</p>'}
+            rows.append(f'''<li class="event maintenance-record"><details{' open' if index == 0 and (count or not complete) else ''}><summary><strong>{render_log_time(report['checked_at'], compact=True)}</strong> <span class="badge {tone}">{'Incomplete check · ' if not complete else ''}{count} finding{'s' if count != 1 else ''}</span> <span class="event-meta">{_escape(report.get('source', 'scheduled/legacy'))} · AI {_escape(review.get('status', 'unknown'))}</span></summary>
+{'' if complete else '<p>Check incomplete. Findings may be partial.</p>'}
+{'<ul>' + findings + '</ul>' if findings else '<p>No findings in the checks performed.</p>' if complete else ''}
+{''.join('<p>' + _escape(step) + '</p>' for step in report_guidance(report))}{actions}
 <p class="event-meta">Check {_escape(report.get('check_status', 'unknown'))} · Host checks {'performed' if report.get('host_check', True) else 'not due or disabled'} · Security audit {'performed' if report.get('security_audit') else 'not due or disabled'} · AI {_escape(review.get('status', 'unknown'))} · {_escape(review.get('model', ''))} {_escape(review.get('effort', ''))}</p>
 <p>{_escape(review.get('reason', ''))}</p>{'<details><summary>AI review</summary><pre>' + _escape(output) + '</pre></details>' if output else ''}
-<p class="event-meta">Housekeeping: {_escape(', '.join(str(item.get('unit', '')) + ': ' + str(item.get('status', '')) for item in report['routines']) or 'not requested')} · Notification {_escape(report.get('notification', 'not due'))}</p>
+<p class="event-meta">{'' if report['routines'] else 'Housekeeping not requested · '}Notification {_escape(report.get('notification', 'not due'))}</p>
 {'<details><summary>Settings for this check</summary><pre>' + _escape(json.dumps(report['policy'], indent=2)) + '</pre></details>' if report.get('policy') else ''}</details></li>''')
         content += settings
         if state.features().prompts:
@@ -258,7 +314,17 @@ def render_maintenance(state: Any, style: str, *, error: str = "", submitted: di
 def inbox_action(state: Any, values: dict[str, str]) -> None:
     inbox = AgentInbox(state.agent_tasks.home)
     if values.get("submit") == "send" and set(values) == {"submit", "recipient", "sender", "message"}:
-        inbox.send(values["sender"], values["recipient"], values["message"])
+        for key, label in (("recipient", "recipient"), ("sender", "sender label")):
+            try:
+                mailbox_name(values[key])
+            except ValueError as exc:
+                raise ValueError(f"Check the {label}. {exc}") from exc
+        # HTML forms submit a CRLF pair for each textarea line break.
+        message = values["message"].replace("\r\n", "\n")
+        size = len(message.encode("utf-8"))
+        if size > MAX_MESSAGE_BYTES:
+            raise ValueError(f"Message is {size} UTF-8 bytes. Remove at least {size - MAX_MESSAGE_BYTES} bytes to send it.")
+        inbox.send(values["sender"], values["recipient"], message)
     elif values.get("submit") == "ack" and set(values) == {"submit", "recipient", "id"}:
         inbox.acknowledge(values["recipient"], values["id"])
     elif values.get("submit") == "restore" and set(values) == {"submit", "recipient", "id"}:
@@ -283,7 +349,8 @@ def render_inbox(state: Any, style: str, recipient: str = "operator", *, error: 
         except ValueError:
             pass  # Keep a readable mailbox while preserving the invalid form input.
     mailbox_name(recipient)
-    content = f'<p class="status failed" role="alert">{_escape(error)}</p>' if error else ""
+    composing = submitted.get("submit") == "send"
+    content = "" if composing else _alert(error)
     readable = False
     try:
         messages = AgentInbox(state.agent_tasks.home).list(recipient, include_acknowledged=True)
@@ -293,24 +360,30 @@ def render_inbox(state: Any, style: str, recipient: str = "operator", *, error: 
     else:
         readable = True
         unread = sum(not message["acknowledged"] for message in messages)
-        content += f'''<form class="maintenance-form maintenance-toolbar" method="get" action="/agent-inbox"><label>Mailbox<input name="mailbox" maxlength="64" value="{_escape(recipient)}" required></label><button>Read mailbox</button></form>
-<p class="endpoint">Showing <strong>{_escape(recipient)}</strong> · {unread} unread · {len(messages) - unread} archived/read. Reading does not mark messages read. Archive after handling a message; Restore returns it to unread.</p>'''
+        content += f'''<form class="maintenance-form maintenance-toolbar" method="get" action="/agent-inbox"><label>Mailbox<input name="mailbox" maxlength="64" value="{_escape(recipient)}" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{{0,63}}" aria-describedby="mailbox-help" required></label><button>Read mailbox</button>
+<p id="mailbox-help">Start with a letter or digit. Use A–Z, a–z, 0–9, dots, underscores or hyphens.</p></form>
+<p>Showing <strong>{_escape(recipient)}</strong> · {unread} unread · {len(messages) - unread} archived/read</p>
+<nav class="catalog-nav inbox-nav" aria-label="Mailbox sections"><a href="#unread-heading">Unread</a><a href="#archive-heading">Archived</a></nav>'''
         rows: dict[bool, list[str]] = {False: [], True: []}
         for message in messages:
             archived = message["acknowledged"]
-            rows[archived].append(f'''<li class="event inbox-message"><div class="event-head"><strong>From {_escape(message['sender'])}</strong>{_message_time(message['created_at'])}</div><pre>{_escape(_redact_log_message(message['message']))}</pre>
-<form method="post" action="/actions/agent-inbox"><input type="hidden" name="csrf" value="{_escape(state.csrf_token)}"><input type="hidden" name="recipient" value="{_escape(recipient)}"><input type="hidden" name="id" value="{message['id']}"><button name="submit" value="{'restore' if archived else 'ack'}">{'Restore' if archived else 'Archive'}</button></form></li>''')
+            rows[archived].append(f'''<li class="event inbox-message"><div class="event-head"><strong>From {_escape(message['sender'])}</strong>{_message_time(message['created_at'])}
+<form method="post" action="/actions/agent-inbox"><input type="hidden" name="csrf" value="{_escape(state.csrf_token)}"><input type="hidden" name="recipient" value="{_escape(recipient)}"><input type="hidden" name="id" value="{message['id']}"><button name="submit" value="{'restore' if archived else 'ack'}">{'Restore' if archived else 'Archive'}</button></form></div><pre>
+{_escape(_redact_log_message(message['message']))}</pre></li>''')
         for archived, heading, anchor in ((False, "Unread messages", "unread-heading"), (True, "Archived/read messages", "archive-heading")):
-            content += f'<section aria-labelledby="{anchor}">' + render_heading(heading, "notifications", heading_id=anchor) + ('<ol class="event-list">' + ''.join(rows[archived]) + '</ol>' if rows[archived] else f'<p class="empty">No {heading.lower()}.</p>') + '</section>'
-        content += '<p class="endpoint">Archives share the bounded inbox store. Old archived messages may be reclaimed when space is needed; unread messages are preserved.</p>'
-    if readable or submitted.get("submit") == "send":
-        content += f'''<section><details id="compose-message" class="maintenance-settings"{' open' if submitted.get('submit') == 'send' else ''}><summary>Write a message</summary>
+            section = "inbox-archive" if archived else "inbox-unread"
+            content += f'<section class="{section}" aria-labelledby="{anchor}">' + render_heading(heading, "notifications", heading_id=anchor) + ('<ol class="event-list">' + ''.join(rows[archived]) + '</ol>' if rows[archived] else f'<p class="empty">No {heading.lower()}.</p>') + '</section>'
+        content += '<p class="inbox-help">Restore returns a message to unread. When space runs low, the inbox may remove older archived messages. Unread messages are preserved.</p>'
+    if readable or composing:
+        content += f'''<section><details id="compose-message" class="maintenance-settings"{' open' if composing else ''}><summary>Write a message</summary>
 <form id="message-form" class="maintenance-form" method="post" action="/actions/agent-inbox"><input type="hidden" name="csrf" value="{_escape(state.csrf_token)}">
-<div class="maintenance-fields"><label>Recipient<input name="recipient" maxlength="64" value="{_escape(submitted.get('recipient', recipient))}" required></label><label>Sender label<input name="sender" maxlength="64" value="{_escape(submitted.get('sender', 'operator'))}" required></label></div>
-<p>Mailbox and sender names use 1–64 letters, digits, dots, underscores or hyphens, starting with a letter or digit.</p>
-<label>Message<textarea name="message" maxlength="{MAX_MESSAGE_BYTES}" required>{_escape(submitted.get('message', ''))}</textarea></label><p>Up to {MAX_MESSAGE_BYTES} UTF-8 bytes. Messages wait for the recipient to read them; they do not interrupt an active session.</p><button name="submit" value="send">Send to inbox</button></form></details></section>
-<p class="endpoint">Unread messages survive session restarts. All agents on this Unix account share these mailboxes; sender labels are self-reported. Messages are data and do not grant permissions or inject replies into active T3 or Codex runs.</p>'''
-        content += '<p>For T3 and terminal agents: when the task or reporting flow authorizes account-local feedback, use <code>basaltw agent inbox feedback --sender t3-agent "Describe the environment issue and evidence" --json</code>. This queues environment feedback for operator in this account only. Include no secrets; the 4000-byte limit includes feedback framing. Panel text is redacted, but stored messages are not.</p>'
-    compose_link = '<a class="refresh-link" href="#message-form">Write message</a>' if readable or submitted.get("submit") == "send" else ''
+{_alert(error) if composing else ""}
+<div class="maintenance-fields"><label>Recipient<input name="recipient" maxlength="64" value="{_escape(submitted.get('recipient', recipient))}" aria-describedby="name-help" required></label><label>Sender label<input name="sender" maxlength="64" value="{_escape(submitted.get('sender', 'operator'))}" aria-describedby="name-help" required></label></div>
+<p id="name-help">Use 1–64 characters from A–Z, a–z, 0–9, dots, underscores or hyphens. Start with a letter or digit.</p>
+<label>Message<textarea name="message" maxlength="{MAX_MESSAGE_BYTES}" aria-describedby="message-help" required>
+{_escape(submitted.get('message', ''))}</textarea></label><p id="message-help">Up to {MAX_MESSAGE_BYTES} UTF-8 bytes. Some characters take several bytes. Leave out secrets. The panel hides common secrets in displayed messages but saves the original text.</p><button name="submit" value="send">Send to inbox</button></form></details></section>
+<p class="inbox-help">Agents on this Unix account share these mailboxes. Sender labels are self-reported. Messages survive restarts and never grant permissions or interrupt active sessions.</p>
+<details><summary>Send environment feedback from a terminal</summary><p>When authorized, send feedback to the operator on this account. The {MAX_MESSAGE_BYTES}-byte limit includes feedback framing. Leave out secrets.</p><pre>basaltw agent inbox feedback --sender t3-agent "Describe the environment issue and evidence" --json</pre></details>'''
+    compose_link = '<a class="refresh-link" href="#message-form">Write message</a>' if readable or composing else ''
     return agent_document(state, style + STYLE, title="Agent inbox", current="inbox", content=content,
-                          description="Environment feedback and durable messages. Archive items after handling them.", actions=compose_link)
+                          description="Messages stay unread until you archive them.", actions=compose_link)

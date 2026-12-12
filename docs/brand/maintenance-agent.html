@@ -472,16 +472,30 @@ footer {
 @media (max-width: 21rem) {
   .overview-grid, section[aria-labelledby="agent-activity-heading"] .overview-grid { grid-template-columns: minmax(0,1fr); }
 }
-.maintenance-form { display:grid; gap:16px; max-width:850px; padding:20px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
+.maintenance-form { display:grid; gap:16px; max-width:850px; padding:20px; border:1px solid var(--divider); border-radius:12px; background:var(--panel); font-size:.9375rem; scroll-margin-top:16px; }
 .maintenance-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:16px; }
-.maintenance-form label { display:block; font-weight:650; }
+.maintenance-form label { display:block; font-weight:650; min-width:0; }
+.maintenance-form :is(select,textarea,input:not([type=checkbox])) { min-width:0; }
+.maintenance-form label:has(input[type=checkbox]) { display:flex; align-items:center; min-height:44px; cursor:pointer; }
 .maintenance-form input:not([type=checkbox]),.maintenance-form textarea { width:100%; min-height:44px; display:block; margin-top:6px; padding:9px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--text); font:inherit; }
+.maintenance-form label :is(select,textarea,input:not([type=checkbox])) {font-weight:400}
 .maintenance-form textarea { min-height:140px; }
-.maintenance-form input[type=checkbox] { margin-right:10px; }
+.maintenance-form input[type=checkbox] { flex:none; width:18px; height:18px; margin:0 10px 0 0; accent-color:var(--accent); }
 .maintenance-form textarea:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
-.maintenance-form fieldset { min-width:0; margin:0; padding:16px; border:1px solid var(--line); border-radius:8px; }
+.maintenance-form fieldset { min-width:0; margin:0; padding:16px; border:1px solid var(--divider); border-radius:8px; }
 .maintenance-form legend { font-weight:700; padding:0 6px; }
-.maintenance-form p { margin:0; color:var(--muted); }
+.maintenance-form p { margin:0; color:var(--muted); font-size:.875rem; }
+.maintenance-form p.failed {color:var(--text);scroll-margin-top:18px}
+.maintenance-form .maintenance-fields {align-items:end}
+.maintenance-form .schedule-pair {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));
+  gap:8px 20px;align-items:center;margin:12px 0;padding-top:12px;border-top:1px solid var(--divider)}
+.maintenance-form .schedule-pair > label:last-child {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,7rem);align-items:center;gap:6px}
+.maintenance-form .schedule-pair input[type=number] {margin:0}
+.maintenance-form .custom-models {margin-top:0}
+.maintenance-form .custom-models p {margin-top:8px}
+.maintenance-form .custom-models .failed {margin-bottom:12px}
+.maintenance-form .form-end {display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}
+.maintenance-form button[type=reset] {background:var(--accent-soft);color:var(--accent)}
 .maintenance-form + .maintenance-form { margin-top: 18px; }
 .maintenance-form button, .maintenance-actions button { min-height:44px; white-space:normal; justify-self:start; }
 .maintenance-toolbar { display:flex; flex-wrap:wrap; align-items:end; gap:12px; max-width:850px; margin:16px 0; }
@@ -489,10 +503,30 @@ footer {
 .maintenance-toolbar button { width:auto; }
 .maintenance-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 20px; margin:12px 0; }
 .maintenance-actions form { margin:0; }
-.maintenance-status { padding:16px 18px; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px; background:var(--panel); }
+.maintenance-status { padding:16px 18px; border:1px solid var(--divider); border-left:4px solid var(--accent); border-radius:10px; background:var(--panel); }
 .maintenance-status p { margin:6px 0; }
 .maintenance-settings > summary { font-weight:700; width:100%; }
-.inbox-message pre { max-height:none; }
+.inbox-message pre { max-height:none; font:inherit; font-size:.9375rem; margin:6px 0 0; background:none; padding:0; }
+.inbox-message {border-color:var(--divider);box-shadow:none;min-width:0}
+.inbox-message .event-head {align-items:center;flex-direction:row;gap:4px 16px;flex-wrap:wrap}
+.inbox-message time {margin:0}
+.inbox-message form {margin-left:auto}
+.inbox-message button {min-height:44px;background:var(--accent-soft);color:var(--accent);font-size:.875rem}
+.inbox-unread .inbox-message {border-left:4px solid var(--accent)}
+.inbox-nav {border-bottom:1px solid var(--divider);margin:0}
+.inbox-help {font-size:.875rem;color:var(--muted);margin-top:8px}
+.inbox-message .event-head strong {max-width:100%}
+.maintenance-record {border-color:var(--divider);box-shadow:none}
+.maintenance-record > details {margin:0}
+.maintenance-record > details > summary {padding:6px 0}
+.maintenance-record .badge {margin:2px 8px}
+.maintenance-record .event-meta {font-size:.875rem}
+@media(max-width:36rem) {
+  .maintenance-form .schedule-pair > label:last-child {grid-template-columns:minmax(0,1fr)}
+  .inbox-message form {margin-left:0}
+  .maintenance-record .badge {margin:6px 0}
+  .maintenance-record .event-meta {display:block}
+}
 @media (max-width:560px) { .maintenance-form { padding:14px; } .maintenance-form fieldset { padding:12px; } }
 
 .agent-header { padding:18px 22px; margin-bottom:0; }
@@ -545,22 +579,29 @@ footer {
 <p>Automatic host checks: off · security audits: off · daily housekeeping: off.</p>
 <div class="maintenance-actions"><form method="post" action="/actions/maintenance-agent"><input type="hidden" name="csrf" value="brand-preview-not-a-runtime-token"><button name="submit" value="run">Check once now</button></form><a class="refresh-link" href="maintenance-agent.html">Refresh status</a></div>
 <p class="event-meta">A one-time check works with automatic maintenance off. It checks the host and includes a fresh security audit when selected below; it never runs housekeeping. Requests wait for an active check to finish. Checks continue independently of this panel.</p>
-<details><summary>Run cleanup once</summary><p>Request the installed package, log, temporary-file and user-cache cleanup jobs under their existing retention and active-use rules. This includes APT autoremove of unused packages where configured. Inspect Scheduled jobs for completion, then check available space. This leaves automatic schedules unchanged.</p>
+<details><summary>Run cleanup once</summary><p>Request the installed package, log, temporary-file and user-cache cleanup jobs under their existing retention and active-use rules. This includes APT autoremove of unused packages where configured. Inspect <a href="jobs.html">Scheduled jobs</a> for completion, then check <a href="/storage">available space</a>. This leaves automatic schedules unchanged.</p>
 <form method="post" action="/actions/maintenance-agent"><input type="hidden" name="csrf" value="brand-preview-not-a-runtime-token"><button name="submit" value="cleanup">Run managed cleanup once</button></form></details></section><section><details id="maintenance-settings" class="maintenance-settings"><summary>Settings · auto · 2 AI attempts/day</summary>
 <form id="maintenance-settings-form" class="maintenance-form" method="post" action="/actions/maintenance-agent">
 <input type="hidden" name="csrf" value="brand-preview-not-a-runtime-token">
-<fieldset><legend>Automatic schedules</legend><label><input type="checkbox" name="enabled" value="1">Run automatic maintenance</label><p>Turn this off for manual checks only. The individual preferences below are retained.</p><div class="maintenance-fields"><label><input type="checkbox" name="host_checks" value="1" checked>Schedule routine host checks</label><label>Host check interval (minutes)<input type="number" name="interval" min="15" max="10080" value="60" required></label><label><input type="checkbox" name="security" value="1" checked>Schedule security audits</label><label>Security audit interval (days)<input type="number" name="audit_days" min="1" max="30" value="7" required></label><label><input type="checkbox" name="routines" value="1">Run managed housekeeping daily</label></div></fieldset>
-<fieldset><legend>AI review and limits</legend><div class="maintenance-fields"><label>Routine model<select name="model"><option value="auto" selected>Auto · cached economy model</option></select></label><label>Routine reasoning effort<select name="effort"><option value="minimal">minimal</option><option value="low">low</option><option value="medium">medium</option><option value="high" selected>high</option><option value="xhigh">xhigh</option></select></label><label>Model attempts per UTC day<input type="number" name="daily_calls" min="0" max="24" value="2" required></label><label>AI review limit (minutes)<input type="number" name="timeout" min="1" max="60" value="10" required></label><label>Stronger model (empty disables escalation)<select name="escalation_model"><option value="" selected>Disabled</option></select></label><label>Stronger-model reasoning effort<select name="escalation_effort"><option value="minimal">minimal</option><option value="low">low</option><option value="medium">medium</option><option value="high" selected>high</option><option value="xhigh">xhigh</option></select></label><label>Stronger-model attempts per UTC day<input type="number" name="daily_escalations" min="0" max="4" value="1" required></label></div></fieldset>
-<details><summary>Custom model IDs</summary><div class="maintenance-fields"><label>Custom routine model<input name="custom_model" maxlength="100" value="" placeholder="Optional provider model ID"></label><label>Custom stronger model<input name="custom_escalation_model" maxlength="100" value="" placeholder="Optional provider model ID"></label></div><p>A nonempty custom ID overrides its dropdown. Choices use this account's local Codex cache; availability depends on the account.</p></details>
+
+<fieldset><legend>Automatic schedules</legend><label><input type="checkbox" name="enabled" value="1">Run automatic maintenance</label><p>Turn this off for manual checks only. The individual preferences below are retained.</p>
+<div class="schedule-pair"><label><input type="checkbox" name="host_checks" value="1" checked>Schedule routine host checks</label><label>Host check interval (minutes)<input type="number" name="interval" min="15" max="10080" value="60" required></label></div>
+<div class="schedule-pair"><label><input type="checkbox" name="security" value="1" checked>Schedule security audits</label><label>Security audit interval (days)<input type="number" name="audit_days" min="1" max="30" value="7" required></label></div>
+<label><input type="checkbox" name="routines" value="1">Run managed housekeeping daily</label></fieldset>
+<fieldset><legend>AI review and limits</legend><div class="maintenance-fields"><label>Routine model<select name="model"><option value="auto" selected>Auto · economy</option></select></label><label>Routine reasoning effort<select name="effort"><option value="minimal">minimal</option><option value="low">low</option><option value="medium">medium</option><option value="high" selected>high</option><option value="xhigh">xhigh</option></select></label><label>Model attempts per UTC day<input type="number" name="daily_calls" min="0" max="24" value="2" required></label><label>AI review limit (minutes)<input type="number" name="timeout" min="1" max="60" value="10" required></label><label>Stronger model<select name="escalation_model"><option value="" selected>Disabled</option></select></label><label>Stronger-model reasoning effort<select name="escalation_effort"><option value="minimal">minimal</option><option value="low">low</option><option value="medium">medium</option><option value="high" selected>high</option><option value="xhigh">xhigh</option></select></label><label>Stronger-model attempts per UTC day<input type="number" name="daily_escalations" min="0" max="4" value="1" required></label></div></fieldset>
+<details class="custom-models"><summary>Custom model IDs</summary>
+
+<div class="maintenance-fields"><label>Custom routine model<input name="custom_model" maxlength="100" value="" placeholder="Optional provider model ID"></label><label>Custom stronger model<input name="custom_escalation_model" maxlength="100" value="" placeholder="Optional provider model ID"></label></div><p>A custom ID overrides its dropdown. Use letters, digits, dots, underscores, colons, slashes or hyphens, starting with a letter or digit.</p></details>
 <p>Healthy checks use no AI. Auto selects a cached economy model supporting the chosen effort; select a model ID to pin your policy. Daily attempt limits include failed reviews. Runtime and attempt limits do not measure exact spending.</p>
 <p>A stronger model is used for critical or repeatedly unresolved findings, within both daily limits. Housekeeping triggers existing managed cleanup jobs; AI supplies recommendations. Reboots and repairs follow the existing host policy.</p>
-<button name="submit" value="save">Save maintenance settings</button></form>
-<p class="endpoint">AI identity: <code>operator</code> · profile server_dev. Codex installation and sign-in are needed for AI review.</p></details></section><section><h2 class="section-title"><span class="section-icon tone-workspace"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2l5 3v6l-5 3-5-3V5Z M7 6v4 M5 8h4 M17 10l5 3v6l-5 3-5-3v-6Z M15 16h4"/></svg></span>Optional one-time reviews</h2><p class="catalog-nav"><a href="agents.html?template=updates">Updates and reboot</a> <a href="agents.html?template=backups">Backup coverage</a> <a href="agents.html?template=network">Network and DNS</a> <a href="agents.html?template=storage">Storage pressure</a> <a href="agents.html?template=web-hosting">Gateway and preview sites</a> <a href="agents.html?template=certificates">Certificates</a></p><p class="event-meta">Open a prepared prompt to review its scope before running. These reviews do not enable a schedule.</p></section><section aria-labelledby="maintenance-records-heading"><h2 id="maintenance-records-heading" class="section-title"><span class="section-icon tone-stone"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3l-3 3 4 4 3-3 3 3V4Z M12 9l-9 9v3h3l9-9 M5 18h.01"/></svg></span>Maintenance records</h2><ol class="event-list"><li class="event"><details open><summary><strong>2026-01-01T09:00:00+00:00</strong> <span class="badge warning">1 finding</span> <span class="event-meta">scheduled/legacy · AI completed</span></summary>
-<p>1 maintenance finding. Root filesystem is 88% used Housekeeping: cleanup-maintenance: requested. Requested jobs are not verified complete; inspect Scheduled jobs and check available space afterward. Next: run the storage cleanup task to select an exact cleanup and approve its apply-and-verify follow-up. Managed housekeeping can also be requested once with basaltw agent maintenance-agent clean --json.</p><p class="catalog-nav"><a href="agents.html?template=storage">Prepare storage cleanup</a></p>
+<div class="form-end"><button name="submit" value="save">Save maintenance settings</button><button type="reset">Discard edits</button></div></form>
+<p class="endpoint">AI identity: <code>operator</code> · profile server_dev. Codex installation and sign-in are needed for AI review.</p></details></section><section><h2 class="section-title"><span class="section-icon tone-workspace"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2l5 3v6l-5 3-5-3V5Z M7 6v4 M5 8h4 M17 10l5 3v6l-5 3-5-3v-6Z M15 16h4"/></svg></span>Optional one-time reviews</h2><p class="catalog-nav"><a href="agents.html?template=updates">Updates and reboot</a> <a href="agents.html?template=backups">Backup coverage</a> <a href="agents.html?template=network">Network and DNS</a> <a href="agents.html?template=storage">Storage pressure</a> <a href="agents.html?template=web-hosting">Gateway and preview sites</a> <a href="agents.html?template=certificates">Certificates</a></p><p class="event-meta">Open a prepared prompt to review its scope before running. These reviews do not enable a schedule.</p></section><section aria-labelledby="maintenance-records-heading"><h2 id="maintenance-records-heading" class="section-title"><span class="section-icon tone-stone"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3l-3 3 4 4 3-3 3 3V4Z M12 9l-9 9v3h3l9-9 M5 18h.01"/></svg></span>Maintenance records</h2><ol class="event-list"><li class="event maintenance-record"><details open><summary><strong><time data-local-time datetime="2026-01-01T09:00:00+00:00" title="2026-01-01T09:00:00+00:00">2026-01-01 09:00:00 UTC</time></strong> <span class="badge warning">1 finding</span> <span class="event-meta">scheduled/legacy · AI completed</span></summary>
+
 <ul><li><strong>warning</strong>: Root filesystem is 88% used</li></ul>
+<p>Housekeeping: cleanup-maintenance: requested. Requested jobs are not verified complete; inspect Scheduled jobs and check available space afterward.</p><p>Next: run the storage cleanup task to select an exact cleanup and approve its apply-and-verify follow-up. Managed housekeeping can also be requested once with basaltw agent maintenance-agent clean --json.</p><p class="catalog-nav"><a href="agents.html?template=storage">Prepare storage cleanup</a></p>
 <p class="event-meta">Check completed · Host checks performed · Security audit performed · AI completed · example-mini high</p>
 <p>Changed findings</p><details><summary>AI review</summary><pre>Review retention settings and identify the growing directory before removing files.</pre></details>
-<p class="event-meta">Housekeeping: cleanup-maintenance: requested · Notification processed by host notification policy</p>
+<p class="event-meta">Notification processed by host notification policy</p>
 </details></li></ol></section><section aria-labelledby="restart-hold-heading"><h2 id="restart-hold-heading" class="section-title"><span class="section-icon tone-stone"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3l-3 3 4 4 3-3 3 3V4Z M12 9l-9 9v3h3l9-9 M5 18h.01"/></svg></span>Automatic restart hold</h2>
 <p role="status">No active automatic restart hold.</p>
 <p>Defer managed automatic restarts while working. This account's hold expires automatically;

@@ -2229,7 +2229,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             except ValueError:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid agent view\n", "text/plain")
                 return
-            body = render_agents(self.state, _PAGE_STYLE, query, summary=refresh_ui.agent_summary(self.state))
+            summary = "" if query.get("view") == "diagnostics" else refresh_ui.agent_summary(self.state)
+            body = render_agents(self.state, _PAGE_STYLE, query, summary=summary)
             self._send(HTTPStatus.OK, body, "text/html")
             return
         if path == t3_panel.PAIRING_PAGE:
@@ -2550,8 +2551,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         elif path in publishing_paths:
             # Percent encoding can triple a 64 KiB draft before transport.
             request_limit = 256 * 1024
-        elif path in {"/actions/agent-task/save", "/actions/data/review", VERIFY_ACTION, COMPARE_ACTION}:
-            # Allow encoded recovery paths and batches up to the proxy limit.
+        elif path in {"/actions/agent-task/save", "/actions/agent-inbox", "/actions/data/review", VERIFY_ACTION, COMPARE_ACTION}:
+            # Allow encoded paths, batches and textarea line breaks (%0D%0A) up to the proxy limit.
             request_limit = 32 * 1024
         if not 0 <= length <= request_limit:
             self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Invalid request\n", "text/plain")
@@ -2648,7 +2649,13 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
                 return
             self.send_response(HTTPStatus.SEE_OTHER)
-            self.send_header("Location", "/maintenance-agent" if path.endswith("maintenance-agent") else "/agent-inbox?mailbox=" + urllib.parse.quote(submitted.get("recipient", "operator"), safe=""))
+            if path.endswith("maintenance-agent"):
+                location = "/maintenance-agent"
+                if submitted.get("submit") in {"hold", "release"}:
+                    location += "#restart-hold-heading"
+            else:
+                location = "/agent-inbox?mailbox=" + urllib.parse.quote(submitted.get("recipient", "operator"), safe="")
+            self.send_header("Location", location)
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             return

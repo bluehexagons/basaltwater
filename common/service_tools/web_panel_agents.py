@@ -242,8 +242,18 @@ _STYLE = """
 .agent-template-group > summary { width: 100%; font-weight: 700; }
 .agent-runtime { margin: 14px 0 0; display: grid; gap: 8px; }
 .agent-runtime div { display: flex; justify-content: space-between; gap: 12px; }
-.agent-runtime dt { color: var(--muted); flex: none; }
+.agent-runtime dt { color: var(--muted); }
 .agent-runtime dd { margin: 0; text-align: right; }
+.readiness-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr)); margin:12px 0; }
+.readiness-grid .agent-panel { min-width:0; border-color:var(--divider); overflow-wrap:anywhere; }
+.readiness-grid .badge { margin-left:auto; }
+.readiness-grid .agent-help { margin:8px 0; }
+.readiness-grid .agent-buttons { column-gap:18px; }
+@media(max-width:36rem) {
+  .agent-runtime div { flex-direction:column; gap:2px; }
+  .agent-runtime dd { text-align:left; }
+  .readiness-grid .badge { margin-left:0; }
+}
 .agent-run summary { width: 100%; }
 .agent-run .event-head { align-items: center; }
 .agent-run p { margin: 4px 0; }
@@ -548,7 +558,9 @@ def render_agents(state: Any, style: str, query: dict[str, str], *, error: str =
     if query.get("view") == "diagnostics" or not features.prompts and query:
         return agent_document(state, style + _STYLE, title="Agent readiness", current="diagnostics",
             description="Inspect installed runtimes, sign-in readiness, and maintenance holds.",
-            content=summary + render_workspace(state) + _render_diagnostics(state.agent_diagnostics.snapshot(), state.csrf_token))
+            actions='<a class="refresh-link" href="/agents?view=diagnostics">Refresh status</a>',
+            content=_render_diagnostics(state.agent_diagnostics.snapshot(), state.csrf_token,
+                                        maintenance="maintenance-agent" in features.pages) + render_workspace(state))
     manager: AgentTasks = state.agent_tasks
     snapshot = {"tasks": [], "runs": []}
     storage_error = False
@@ -1074,19 +1086,34 @@ def _render_follow_up(run: dict[str, Any], manager: AgentTasks, csrf: str) -> st
 <p class="agent-help">Approval queues one attempt. Service requests need their own privilege review and must succeed before launch. Blocking stops this proposal; it cannot cancel a request without its recorded ID or undo an action already claimed.</p></aside>'''
 
 
-def _render_diagnostics(snapshot: dict[str, Any], csrf: str) -> str:
-    form = f'''<form class="job-load" method="post" action="/actions/agent-diagnostics"><input type="hidden" name="csrf" value="{_escape(csrf)}"><button{' disabled' if snapshot['status'] == 'running' else ''}>Check agent readiness</button></form>'''
+def _render_diagnostics(snapshot: dict[str, Any], csrf: str, *, maintenance: bool) -> str:
+    if snapshot["status"] == "running":
+        return '<p class="status" role="status">Checks are running. Refresh status to see results.</p>'
+    form = f'''<form class="job-load" method="post" action="/actions/agent-diagnostics"><input type="hidden" name="csrf" value="{_escape(csrf)}"><button>Check agent readiness</button></form>'''
+    if snapshot["status"] == "failed":
+        return f'<p class="status failed" role="alert">{_escape(snapshot["message"])}</p>' + form
     if snapshot["status"] != "loaded":
-        return form + '<p class="empty">' + _escape(snapshot.get("message") or ("Checks are running. Refresh status to see results." if snapshot["status"] == "running" else "Check selected agent installation versions, credential metadata, configured T3 Code, and maintenance holds. Checks do not run prompts or repair the host.")) + '</p>'
+        return '<p>Check selected tools, local credentials, T3 Code and restart holds. Checks never run prompts or repair the host.</p>' + form
     cards = []
+    names = {"codex": "Codex", "claude": "Claude Code", "opencode": "OpenCode", "gh": "GitHub CLI"}
     for tool in snapshot["tools"]:
-        installed = tool["installed"]
-        if not installed:
+        title = _escape(names[tool["tool"]])
+        if not tool["installed"]:
+            cards.append(f'''<div class="agent-panel"><div class="agent-buttons"><strong>{title}</strong>
+<span class="badge warning">Not installed</span></div><p class="agent-help">Check the installation and executable path for this account.</p></div>''')
             continue
-        credential = "Needs attention" if tool.get("credential_healthy") is False else "File present; authentication not verified" if tool.get("credential") else "No credential file"
-        if tool["tool"] == "codex" and tool.get("credential_healthy") is True:
+        if tool.get("credential_healthy") is False:
+            credential = "Needs attention"
+        elif tool["tool"] == "codex" and tool.get("credential_healthy") is True:
             credential = "Local credential check passed"
-        cards.append(f'''<div class="agent-panel"><strong>{_escape({'codex': 'Codex', 'claude': 'Claude Code', 'opencode': 'OpenCode', 'gh': 'GitHub CLI'}[tool['tool']])}</strong><dl class="agent-runtime"><div><dt>Installation</dt><dd>{'Installed' if installed else 'Not installed'}</dd></div><div><dt>Version</dt><dd>{_escape(tool.get('version') or 'Unavailable' if installed else '—')}</dd></div><div><dt>Credentials</dt><dd>{credential if installed else '—'}</dd></div></dl></div>''')
+        elif tool.get("credential") is None:
+            credential = "Not checked"
+        else:
+            credential = "File present" if tool["credential"] else "No credential file"
+        cards.append(f'''<div class="agent-panel"><div class="agent-buttons"><strong>{title}</strong>
+<span class="badge success">Installed</span></div><dl class="agent-runtime">
+<div><dt>Version</dt><dd>{_escape(tool.get('version') or 'Unavailable')}</dd></div>
+<div><dt>Credentials</dt><dd>{credential}</dd></div></dl></div>''')
     t3 = snapshot["t3"]
     if t3:
         checks = "".join(f'<div><dt>{_escape(name.replace("_", " "))}</dt><dd>{"Passed" if result is True else "Needs attention"}</dd></div>' for name, result in t3["checks"].items())
@@ -1094,5 +1121,8 @@ def _render_diagnostics(snapshot: dict[str, Any], csrf: str) -> str:
     hold = snapshot["maintenance"]
     record = snapshot["record"]
     record_note = f'Last saved readiness {_escape(record.get("recorded_at", "Unknown time"))} · boot {"current" if record.get("current_boot") is True else "previous or unknown"}' if record else _escape(snapshot["record_error"] or "No saved readiness record")
-    cards.append(f'<div class="agent-panel"><strong>Maintenance hold</strong><p class="agent-help">{_escape(hold["status"])}{ " · until " + _escape(hold.get("expires_at")) if hold["active"] else ""}</p><p class="agent-help">{record_note}</p><a class="refresh-link" href="/jobs">Inspect scheduled jobs</a></div>')
-    return form + f'<p class="count">Checked {_time(snapshot["checked_at"])} · credential checks inspect local metadata, not provider authentication</p><div class="grid">' + "".join(cards) + '</div>'
+    hold_link = '<a class="refresh-link" href="/maintenance-agent#restart-hold-heading">Manage restart hold</a>' if maintenance else ""
+    cards.append(f'''<div class="agent-panel"><strong>Maintenance hold</strong><p class="agent-help">{_escape(hold["status"])}{ " · until " + _escape(hold.get("expires_at")) if hold["active"] else ""}</p>
+<div class="agent-buttons">{hold_link}<a class="refresh-link" href="/jobs">Inspect scheduled jobs</a></div></div>''')
+    return form + f'''<p class="agent-help">Checked {_time(snapshot["checked_at"])} · Local credential checks cannot confirm provider sign-in.</p>
+<div class="grid readiness-grid">{''.join(cards)}</div><p class="agent-help">{record_note}</p>'''

@@ -725,6 +725,22 @@ test.describe('agent task workflow', () => {
     await page.goto('about:blank');
   });
 
+  test('agent readiness refresh keeps results and links to the restart hold', async ({ page, developmentServer: dev }, info) => {
+    await page.goto(dev.url + '/agents?view=diagnostics');
+    await page.getByRole('button', { name: 'Check agent readiness' }).click();
+    const results = page.locator('.readiness-grid');
+    await expect(results).toContainText('synthetic development runtime');
+    await page.getByRole('link', { name: 'Refresh status', exact: true }).click();
+    await expect(results).toContainText('GitHub CLI');
+    await page.screenshot({ path: info.outputPath('readiness-results.png'), fullPage: true });
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await results.getByRole('link', { name: 'Manage restart hold' }).click();
+    await expect(page.locator('#restart-hold-heading')).toBeInViewport();
+    await page.goto('about:blank');
+  });
+
   test('maintenance records and settings stay usable after validation errors', async ({ page, developmentServer: dev, diagnostics }, info) => {
     await page.goto(dev.url + '/maintenance-agent');
     const savedStatus = page.getByRole('region', { name: 'Saved maintenance status' });
@@ -740,19 +756,25 @@ test.describe('agent task workflow', () => {
       await page.keyboard.press('Enter');
     }
     await page.getByLabel('Host check interval (minutes)', { exact: true }).fill('120');
+    await page.getByRole('button', { name: 'Discard edits' }).click();
+    await expect(page.getByLabel('Host check interval (minutes)', { exact: true })).toHaveValue('60');
+    await page.getByLabel('Host check interval (minutes)', { exact: true }).fill('120');
     await expect(page.getByRole('combobox', { name: 'Routine model', exact: true })).toHaveValue('auto');
     await page.getByText('Custom model IDs', { exact: true }).click();
     await page.getByLabel('Custom routine model', { exact: true }).fill('bad model');
     await page.getByLabel('Run managed housekeeping daily', { exact: true }).check();
+    await page.screenshot({ path: info.outputPath('settings-open.png'), fullPage: true });
     diagnostics.allowed.add(dev.url + '/actions/maintenance-agent');
     await page.getByRole('button', { name: 'Save maintenance settings', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('Invalid model');
+    await page.screenshot({ path: info.outputPath('settings-invalid.png'), fullPage: true });
+    await expect(page.getByLabel('Custom routine model', { exact: true })).toBeVisible();
+    await expect(page.getByRole('alert')).toBeFocused();
     await expect(page.getByLabel('Custom routine model', { exact: true })).toHaveValue('bad model');
     await expect(page.getByLabel('Host check interval (minutes)', { exact: true })).toHaveValue('120');
     await expect(page.getByLabel('Run managed housekeeping daily', { exact: true })).toBeChecked();
     await expect(savedStatus).toContainText('Automatic host checks: every 60 minutes');
     await expect(savedStatus).toContainText('security audits: every 7 days · daily housekeeping: off');
-    await page.getByText('Custom model IDs', { exact: true }).click();
     await page.getByLabel('Custom routine model', { exact: true }).fill('');
     await page.getByRole('combobox', { name: 'Routine model', exact: true }).selectOption('auto');
     await page.getByLabel('Run automatic maintenance', { exact: true }).uncheck();
@@ -775,8 +797,10 @@ test.describe('agent task workflow', () => {
     await page.getByLabel('Hold duration (hours)', { exact: true }).fill('2');
     await page.getByRole('button', { name: 'Hold automatic restarts', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('Automatic restarts held until');
+    await expect(page.getByRole('status')).toBeInViewport();
     await page.getByRole('button', { name: 'Release restart hold', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('No active automatic restart hold');
+    await expect(page.getByRole('status')).toBeInViewport();
     await page.screenshot({ path: info.outputPath('maintenance-desktop.png'), fullPage: true });
     await page.goto('about:blank');
   });
@@ -784,6 +808,11 @@ test.describe('agent task workflow', () => {
   test('inbox shows unread mail first and preserves a failed message draft', async ({ page, developmentServer: dev, diagnostics }, info) => {
     await page.goto(dev.url + '/agent-inbox');
     await expect(page.getByRole('region', { name: 'Unread messages', exact: true })).toContainText('Synthetic build completed');
+    const mailbox = page.getByLabel('Mailbox', { exact: true });
+    await mailbox.fill('bad name');
+    await page.getByRole('button', { name: 'Read mailbox' }).click();
+    await expect(mailbox).toBeFocused();
+    await mailbox.fill('operator');
     await expect(page.locator('time')).toContainText('UTC');
     await expect(page.getByLabel('Message', { exact: true })).not.toBeVisible();
     await page.getByRole('link', { name: 'Write message', exact: true }).focus();
@@ -791,17 +820,21 @@ test.describe('agent task workflow', () => {
     await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
     await page.getByLabel('Recipient', { exact: true }).fill('reviewer');
     await page.getByLabel('Sender label', { exact: true }).fill('bad sender');
-    await page.getByLabel('Message', { exact: true }).fill('Synthetic review complete. Please inspect the report.');
+    const draft = '\nSynthetic review complete.\nPlease inspect the report.\n\nThanks!';
+    await page.getByLabel('Message', { exact: true }).fill(draft);
     diagnostics.allowed.add(dev.url + '/actions/agent-inbox');
     await page.getByRole('button', { name: 'Send to inbox', exact: true }).click();
-    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('sender label');
+    await expect(page.getByRole('alert')).toBeFocused();
     await expect(page.getByLabel('Mailbox', { exact: true })).toHaveValue('reviewer');
     await expect(page.getByLabel('Recipient', { exact: true })).toHaveValue('reviewer');
     await expect(page.getByLabel('Sender label', { exact: true })).toHaveValue('bad sender');
-    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('Synthetic review complete. Please inspect the report.');
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue(draft);
+    await page.screenshot({ path: info.outputPath('inbox-retry.png'), fullPage: true });
     await page.getByLabel('Sender label', { exact: true }).fill('operator');
     await page.getByRole('button', { name: 'Send to inbox', exact: true }).click();
     await expect(page).toHaveURL(dev.url + '/agent-inbox?mailbox=reviewer');
+    expect(await page.locator('.inbox-message pre').textContent()).toBe(draft);
     await expect(page.getByRole('region', { name: 'Unread messages', exact: true })).toContainText('Synthetic review complete.');
     await page.reload();
     const unread = page.getByRole('region', { name: 'Unread messages', exact: true });
@@ -814,6 +847,8 @@ test.describe('agent task workflow', () => {
     await expect(archived).toContainText('Synthetic review complete.');
     await page.reload();
     await expect(unread.getByRole('button', { name: 'Archive', exact: true })).toHaveCount(0);
+    await page.getByRole('navigation', { name: 'Mailbox sections' }).getByRole('link', { name: 'Archived' }).click();
+    await expect(page.locator('#archive-heading')).toBeInViewport();
     await archived.getByRole('button', { name: 'Restore', exact: true }).click();
     await expect(unread).toContainText('Synthetic review complete.');
     await expect(unread.getByRole('button', { name: 'Archive', exact: true })).toBeVisible();
