@@ -49,7 +49,12 @@ class PublishingJobTests(unittest.TestCase):
             configure(self.publisher, key, digest(group), "enable")
             worker.assert_called_once_with(queue="discovery")
             lookup.assert_not_called()
-            work(self.publisher, queue="discovery")
+            with patch("lib.publishing_worker.os.geteuid", return_value=0):
+                with self.assertRaisesRegex(RuntimeError, "non-root"):
+                    work(self.publisher, queue="discovery")
+            lookup.assert_not_called()
+            with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+                work(self.publisher, queue="discovery")
             watch = self.saved("publishing_watches", key)
             self.assertEqual((watch["tag"], watch["prerelease"]), ("v1", "v3"))
             self.assertEqual(watch["next_at"] - watch["checked"], 3600)
