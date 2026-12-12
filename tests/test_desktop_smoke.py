@@ -5,13 +5,45 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import os
 from pathlib import Path
+import runpy
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from desktop import smoke
 from lib.desktop_cli import add_desktop_subparser, run_desktop_command
+
+
+class DesktopLauncherTests(unittest.TestCase):
+    def test_direct_native_commands_keep_full_parser_arguments_and_batch_boundary(self):
+        import basaltwater
+
+        parser, _, _ = basaltwater.create_basaltwater_parser()
+        for words in (
+            ["screenshot", "--compact", "--next-frame", "--preview-width", "1050"],
+            ["map-point", "--capture", "frame.json", "--preview-coordinates", "--x", "10", "--y", "20"],
+            ["input", "move", "--x", "10", "--y", "20", "--observe", "--settle-ms", "500"],
+        ):
+            argv = ["desktop", "--native", *words, "--json"]
+            expected = parser.parse_args(argv)
+            with self.subTest(command=words[0]):
+                with (
+                    patch.dict(os.environ, {"_ARGCOMPLETE": ""}),
+                    patch.object(sys, "argv", [basaltwater.__file__, *argv]),
+                    patch.object(sys, "path", sys.path.copy()),
+                    patch("lib.batch.track_command", side_effect=lambda args, action: action()) as track,
+                    patch("lib.desktop_cli.run_desktop_command", return_value=7) as dispatch,
+                    patch("lib.agent_cli.add_agent_subparser", side_effect=AssertionError("unrelated parser built")),
+                    self.assertRaises(SystemExit) as stopped,
+                ):
+                    runpy.run_path(basaltwater.__file__, run_name="__main__")
+                self.assertEqual(stopped.exception.code, 7)
+                track.assert_called_once()
+                self.assertEqual(track.call_args.args[0], expected)
+                dispatch.assert_called_once_with(expected)
 
 
 class SmokeTests(unittest.TestCase):

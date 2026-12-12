@@ -33,6 +33,23 @@ except ImportError:
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# The managed launcher starts a new interpreter for each map and input.
+# For this exact prefix there are no root options to apply. Keep completion
+# and diagnostics for unrecognized arguments on the full command tree.
+if (__name__ == "__main__" and not os.environ.get("_ARGCOMPLETE")
+        and sys.argv[1:3] == ["desktop", "--native"]
+        and len(sys.argv) > 3 and sys.argv[3] in {"map-point", "input", "screenshot"}):
+    from lib.batch import track_command
+    from lib.desktop_cli import add_desktop_subparser, run_desktop_command
+    from lib.orchestrator_bootstrap import LAUNCHER_NAME
+
+    desktop_parser = argparse.ArgumentParser(prog=LAUNCHER_NAME)
+    desktop_parser.set_defaults(workspace=None)
+    add_desktop_subparser(desktop_parser.add_subparsers(dest="command"))
+    desktop_args, extra = desktop_parser.parse_known_args()
+    if not extra:
+        sys.exit(track_command(desktop_args, lambda: run_desktop_command(desktop_args)))
+
 from lib.arg_parser import add_setup_arguments
 from lib.batch import add_batch_subparser, run_batch_command, track_command
 from lib.agent_cli import add_agent_subparser, run_agent_command
