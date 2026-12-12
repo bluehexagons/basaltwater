@@ -21,7 +21,8 @@ try {
   execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', '.', '--outDir', output],
     {cwd: __dirname, stdio: 'inherit'});
   const built = new Set(files(output));
-  const existing = new Set(files(path.join(root, assets)));
+  const directory = path.join(root, assets);
+  const existing = new Set(fs.existsSync(directory) ? files(directory) : []);
   const tracked = new Set(execFileSync('git', ['ls-files', '-z', '--', assets], {cwd: root, encoding: 'utf8'})
     .split('\0').filter(Boolean).map(file => file.slice(assets.length + 1)));
   for (const name of new Set([...built, ...existing, ...tracked])) {
@@ -39,7 +40,17 @@ try {
     new Script(source, {filename: name});
     if (/<\/script/i.test(source)) throw Error(`Unsafe inline script terminator in ${name}`);
   }
-  if (!process.exitCode) console.log(`Verified ${built.size} panel scripts.`);
+  if (!process.exitCode) {
+    const response = execFileSync('python3', ['-B', '-c',
+      'from common.service_tools.web_panel_refresh import SCRIPT; print(SCRIPT, end="")'],
+      {cwd: root, encoding: 'utf8'});
+    new Script(response, {filename: '/assets/panel-refresh.js'});
+    console.log(`Verified ${built.size} panel scripts and the combined response.`);
+  }
+} catch (error) {
+  // The compiler already printed its diagnostics to the terminal.
+  if (!error.status || error.stderr !== null) console.error(error.message);
+  process.exitCode = 1;
 } finally {
   fs.rmSync(output, {recursive: true, force: true});
 }

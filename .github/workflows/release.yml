@@ -51,7 +51,7 @@ jobs:
           check-latest: true
 
       - name: Verify generated panel scripts
-        if: matrix.python-version == '3.13'
+        if: matrix.python-version == '3.11'
         run: |
           npm ci --prefix panel-client --ignore-scripts --no-audit --no-fund
           make panel-check
