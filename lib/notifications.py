@@ -68,7 +68,8 @@ _WEBHOOK_FAILURE_GUIDANCE = {
     WebhookFailure.PANEL_CA: "Panel CA enrollment failed. Check port 8442, the saved CA hash and the sender cache.",
     WebhookFailure.CA_FILE: "The sender could not load the configured CA file. Check --notification-ca-file.",
     WebhookFailure.CERTIFICATE: "HTTPS certificate verification failed. Check the receiver hostname and chain. "
-    "For a private CA, verify it independently and supply its PEM with --notification-ca-file.",
+    "For a private CA, verify it independently and supply its PEM with --notification-ca-file. "
+    "For a saved Debian panel target, use patch --notification-panel-ca-sha256 PANEL_HOST HASH.",
     WebhookFailure.TLS: "The HTTPS handshake failed. Check the receiver's TLS configuration.",
     WebhookFailure.HTTP: "The receiver returned an unsuccessful HTTP status. Check the endpoint and token.",
     WebhookFailure.CONNECTION: "The connection failed. Check DNS, routing, and receiver availability.",

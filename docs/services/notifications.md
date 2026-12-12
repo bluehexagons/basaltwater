@@ -148,6 +148,28 @@ unavailable, use a token-only link and install the verified CA on the sender
 or supply its absolute PEM path with `--notification-ca-file`. Use a hostname
 or IP covered by the certificate. [VM CA trust](client-ca-trust.md)
 
+### Upgrade a saved token-only link
+
+If a Debian sender reports a certificate verification failure after a
+refresh, check the panel hostname and issuer. For a private panel CA, get
+the public PEM file hash from the trusted panel console or SSH as above.
+On the controller with the saved setup, substitute that hash for `HASH`:
+
+```bash
+basaltw patch sender.example agent --notification-panel-ca-sha256 panel.example HASH
+```
+
+Use the panel hostname or IP as saved, without a scheme or port. The patch
+keeps the token and other destinations, and can also rotate an existing pin.
+It requires exactly one matching HTTPS panel bearer link and cannot be
+combined with `--notify`. Check delivery after the patch. A mistyped hash
+blocks delivery until corrected. Never trust a hash obtained solely from
+the unauthenticated download.
+
+Local Debian refresh replays the target's saved pin. A separate controller
+can still have an older token-only link. Update that controller's saved
+configuration with the same patch before using it to manage the sender again.
+
 ### 3. Verify delivery
 
 Open the panel and check **Notifications** after the sender's setup finishes.

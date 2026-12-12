@@ -412,6 +412,10 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
     )
     if _command is None or _command == "patch":
         add_setup_arguments(patch_parser, allow_steps=True, include_host=False)
+        patch_parser.add_argument(
+            "--notification-panel-ca-sha256", nargs=2, metavar=("PANEL_HOST", "HASH"),
+            help="Pin the independently verified CA file hash for one saved panel without replacing other targets.",
+        )
 
     shares_parser = subparsers.add_parser(
         "shares",
@@ -2473,6 +2477,13 @@ def run_patch_command(args: argparse.Namespace) -> int:
                 setattr(args, field, getattr(cached_config, field))
 
     try:
+        panel_pin = getattr(args, "notification_panel_ca_sha256", None)
+        if panel_pin:
+            from lib.notification_trust import pin_saved_panel
+
+            if args.notify_specs:
+                raise ValueError("Use --notification-panel-ca-sha256 without --notify to update a saved panel")
+            args.notify_specs = pin_saved_panel(cached_config.notify_specs, *panel_pin)
         resolve_approval_panel_args(args, saved_port=cached_config.privilege_broker_port)
         prompt_for_web_panel_password(args, saved_port=cached_config.web_panel_port)
         resolve_cli_selection(args, cached_config)

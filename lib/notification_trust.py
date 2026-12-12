@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import ssl
+from urllib.parse import urlsplit
 
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.validators import validate_host
@@ -28,6 +29,31 @@ def validate_panel_pin(host: str, digest: str) -> None:
         if "%" in host:
             raise ValueError("Invalid panel hostname")
         ipaddress.IPv6Address(host)
+
+
+def pin_saved_panel(specs: list[list[str]] | None, host: str, digest: str) -> list[list[str]]:
+    """Update exactly one saved panel link without exposing or retyping its token."""
+    from common.web_panel_events import WEB_PANEL_NOTIFICATION_ENDPOINT
+    from lib.notifications import validate_notification_args
+
+    validate_panel_pin(host, digest)
+    validate_notification_args(specs)
+    result = list(specs or [])
+    matches = []
+    for index, (kind, target) in enumerate(result):
+        if kind != "webhook":
+            continue
+        url = urlsplit(target.strip())
+        if (url.scheme == "https" and url.hostname == host.lower()
+                and url.path == WEB_PANEL_NOTIFICATION_ENDPOINT and not url.query and url.fragment):
+            matches.append(index)
+    if len(matches) != 1:
+        raise ValueError("Expected exactly one saved HTTPS panel bearer link for the specified host")
+    index = matches[0]
+    link = result[index][1].strip().partition(CA_SUFFIX)[0]
+    result[index] = ["webhook", link + CA_SUFFIX + digest]
+    validate_notification_args(result)
+    return result
 
 
 def _cache_path(digest: str) -> Path:

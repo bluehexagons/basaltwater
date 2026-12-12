@@ -7,7 +7,7 @@ import io
 import logging
 import shlex
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from lib.arg_parser import add_setup_arguments
@@ -67,6 +67,48 @@ class TestNotificationLevelCli(unittest.TestCase):
 
 
 class TestNotificationLevelConfig(unittest.TestCase):
+    def test_patch_pins_and_rotates_one_saved_panel_without_replacing_targets(self) -> None:
+        import basaltwater
+
+        parser, _, _ = basaltwater.create_basaltwater_parser(_command="patch")
+        original = "https://panel.example:9443/api/v1/notifications#" + "x" * 43
+        other = ["webhook", "http://other.example/events"]
+        saved = _setup_config(notify_specs=[other, ["webhook", original]])
+        for digest in ("a" * 64, "b" * 64):
+            args = parser.parse_args(["patch", "server.example", "admin",
+                                      "--notification-panel-ca-sha256", "PANEL.example", digest])
+            before = saved.notify_specs[1][1]
+            with patch.object(basaltwater, "load_setup_command", return_value=saved), \
+                    patch.object(basaltwater, "_execute_patch_config", return_value=0) as execute:
+                self.assertEqual(basaltwater.run_patch_command(args), 0)
+            self.assertEqual(saved.notify_specs[1][1], before)
+            saved = execute.call_args.args[0]
+            self.assertEqual(saved.notify_specs, [other, ["webhook", original + ".ca-sha256=" + digest]])
+            remote = argparse.ArgumentParser()
+            add_setup_arguments(remote, for_remote=True)
+            replay = remote.parse_args(shlex.split(" ".join(saved.to_remote_args())))
+            self.assertEqual(replay.notify_specs, saved.notify_specs)
+
+    def test_panel_patch_rejects_ambiguous_or_invalid_selection_without_disclosing_link(self) -> None:
+        import basaltwater
+
+        parser, _, _ = basaltwater.create_basaltwater_parser(_command="patch")
+        token = "x" * 43
+        link = ["webhook", "https://panel.example/api/v1/notifications#" + token]
+        digest = "a" * 64
+        for specs, value, extra in (
+            ([link], "invalid", []), ([], digest, []), ([link, link], digest, []),
+            ([["webhook", "https://panel.example/other#" + token]], digest, []),
+            ([link], digest, ["--notify", "mailbox", "ops@example.com"]),
+        ):
+            args = parser.parse_args(["patch", "server.example", "admin",
+                                      "--notification-panel-ca-sha256", "panel.example", value, *extra])
+            with patch.object(basaltwater, "load_setup_command", return_value=_setup_config(notify_specs=specs)), \
+                    patch.object(basaltwater, "_execute_patch_config") as execute, redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(basaltwater.run_patch_command(args), 1)
+                execute.assert_not_called()
+                self.assertNotIn(token, output.getvalue())
+
     def test_ca_file_round_trips_across_patch_remote_setup_and_runtime(self) -> None:
         ca_file = "/etc/basaltwater/private CA.pem"
         config = _setup_config(notification_ca_file=ca_file)

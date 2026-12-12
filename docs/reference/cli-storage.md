@@ -54,6 +54,7 @@ a new baseline. All paths refer to the target. Commands support `--json`,
 | `--notification-strict-https` | Verify HTTPS webhook certificates and hostnames (default), including after a saved opt-out |
 | `--notification-allow-unverified-https` | Override saved strict checking and accept unverified HTTPS webhook certificates |
 | `--notification-ca-file PATH` | Enable webhook HTTPS verification with an additional sender-local PEM trust bundle at an absolute path. Pass an empty value to clear the bundle |
+| `--notification-panel-ca-sha256 PANEL_HOST HASH` | Patch only. Pin or rotate the verified public CA file hash for one saved panel while preserving other targets |
 
 Samba shares are authenticated and hardened; `TYPE` is `read` or `write`, and
 `PATH` is one absolute directory. The metadata-cache option moves only Samba's
