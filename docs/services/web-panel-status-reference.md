@@ -89,8 +89,19 @@ polling endpoint.
 The web summary uses the oldest contributing probe observation, so a newer
 discovery read cannot make an older independently cached probe appear fresh.
 
-The browser uses the CSP hash-pinned `/assets/panel-refresh.js` script and
-same-origin fetches. Each named region has one request in flight. Initial
+The browser loads `/assets/panel-refresh.js` with its hexadecimal SHA-256
+digest in the `v` query parameter. The same hash pins the script
+in the content security policy. Browsers can privately cache this versioned
+script for a year and the favicon for a day. This keeps repeated navigation
+from competing with status reads for the same proxy request budget. The
+unversioned script, pages and API responses remain `no-store`.
+
+The main panel route shares a per-address limit of 120 requests per minute.
+After five excess requests pass immediately, Nginx can queue five more at the
+same rate before returning HTTP 429. This accommodates redirects and script
+loads after a save, including in browsers with caching disabled.
+
+Each named region has one same-origin request in flight. Initial
 requests jitter by 0.5–3 seconds; ordinary intervals add up to 10% jitter.
 Failures use exponential backoff capped at five minutes plus up to 20% jitter,
 and honor `Retry-After` seconds or HTTP dates. Switching tabs or pausing

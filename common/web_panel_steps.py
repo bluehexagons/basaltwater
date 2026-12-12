@@ -493,7 +493,9 @@ server {{
     }}
 
     location / {{
-        limit_req zone=basaltwater_web_panel_auth burst=5 nodelay;
+        # A save can immediately redirect to a page with scripts and live reads.
+        # Queue five more requests at the existing rate after the immediate burst.
+        limit_req zone=basaltwater_web_panel_auth burst=10 delay=5;
         limit_req_status 429;
         proxy_pass http://unix:{WEB_PANEL_SOCKET}:/;
         proxy_http_version 1.1;

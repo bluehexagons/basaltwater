@@ -26,8 +26,9 @@ The [refresh renderer](../../common/service_tools/web_panel_refresh.py) loads
 the first four compiled scripts in the order above. Each runs in its own
 function. The [resource loader](../../common/service_tools/web_panel_assets.py)
 inserts explicit statement boundaries. The browser fetches one deferred
-classic script at `/assets/panel-refresh.js`. Both the integrity attribute
-and the content security policy use the SHA-256 digest of that response.
+classic script at `/assets/panel-refresh.js`. The version query parameter,
+integrity attribute and content security policy use the same SHA-256 digest.
+The panel allows private immutable caching only for the current versioned URL.
 
 The [certificate](../../common/service_tools/web_panel_ca_ui.py) and
 [Proxmox](../../common/service_tools/web_panel_proxmox_views.py) renderers

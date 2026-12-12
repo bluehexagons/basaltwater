@@ -1856,8 +1856,12 @@ test('panel loads one same-origin script with matching response, integrity and p
     if (response.request().resourceType() === 'script') scripts.push(response);
   });
   const document = await page.goto(origin);
-  expect(scripts.map(response => response.url())).toEqual([origin + '/assets/panel-refresh.js']);
-  const digest = 'sha256-' + createHash('sha256').update(await scripts[0].body()).digest('base64');
+  expect(scripts).toHaveLength(1);
+  const hash = createHash('sha256').update(await scripts[0].body()).digest();
+  const digest = 'sha256-' + hash.toString('base64');
+  expect(scripts[0].url()).toBe(origin + '/assets/panel-refresh.js?v=' + hash.toString('hex'));
+  expect(scripts[0].headers()['cache-control']).toBe('private, max-age=31536000, immutable');
+  expect(document.headers()['cache-control']).toBe('no-store');
   await expect(page.locator('script[src]')).toHaveAttribute('integrity', digest);
   const policy = document.headers()['content-security-policy'].split(';').find(rule => rule.trim().startsWith('script-src '));
   expect(policy).toContain("'" + digest + "'");

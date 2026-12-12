@@ -1127,7 +1127,9 @@ class WebPanelRenderingTest(unittest.TestCase):
         self.assertIn("listen 443 ssl", rendered)
         self.assertIn("auth_basic_user_file", rendered)
         self.assertIn("rate=120r/m", rendered)
-        self.assertIn("limit_req zone=basaltwater_web_panel_auth", rendered)
+        panel_location = rendered.rsplit("    location / {", 1)[1].split("    }", 1)[0]
+        self.assertIn("limit_req zone=basaltwater_web_panel_auth burst=10 delay=5;", panel_location)
+        self.assertIn("limit_req_status 429;", panel_location)
         self.assertIn("proxy_pass http://unix:/run/basaltwater-web-panel/http.sock:/", rendered)
         self.assertIn("ssl_certificate /etc/basaltwater-web/tls/internal.crt", rendered)
 

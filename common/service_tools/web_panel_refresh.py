@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 from datetime import datetime, timezone
@@ -13,7 +14,9 @@ SCRIPT = script("dashboard.js", "enhancements.js", "publishing.js", "github-pick
 
 SCRIPT_HASH = integrity(SCRIPT)
 SCRIPT_CSP = "'" + SCRIPT_HASH + "'"
-SCRIPT_TAG = f'<script src="/assets/panel-refresh.js" integrity="{SCRIPT_HASH}" defer></script>'
+SCRIPT_PATH = "/assets/panel-refresh.js"
+SCRIPT_URL = f"{SCRIPT_PATH}?v={hashlib.sha256(SCRIPT.encode('utf-8')).hexdigest()}"
+SCRIPT_TAG = f'<script src="{SCRIPT_URL}" integrity="{SCRIPT_HASH}" defer></script>'
 
 
 def _utc_label(stamp: datetime) -> str:
