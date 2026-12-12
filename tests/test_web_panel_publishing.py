@@ -21,6 +21,7 @@ from zipfile import ZipFile
 
 from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_publishing as view
+from common.service_tools import web_panel_publishing_git as git_projects
 from common.service_tools import web_panel_publishing_github as github_projects
 from common.service_tools.web_panel_features import PanelFeatures
 from lib.publishing import project_revision, upload_identity
@@ -234,6 +235,102 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertNotIn("Send to testing", html)
         self.assertEqual(self.publisher.status(include_tools=False)["runs"], [])
 
+    def test_import_opens_setup_directly_and_partial_testing_is_caught_before_review(self):
+        self.state.features.return_value = PanelFeatures(tools=frozenset({"gh", "steamcmd", "butler"}))
+        repo = {"name": "Studio/Game", "private": False, "id": 42}
+        with patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True), patch.object(
+                self.state.git_settings, "github_repository_info", return_value=repo):
+            handler = self.handler(github_projects.ACTION, {"csrf": self.state.csrf_token, "step": "import-setup",
+                                                          "github_repository": "Studio/Game"})
+            handler.do_POST()
+            location = handler._send.call_args.kwargs["headers"]["Location"]
+            self.assertIn("setup=1", location)
+            page = self.handler(location)
+            with patch.object(github_projects.quick_setup, "read_plan", side_effect=github_projects.quick_setup.RepositoryFileMissing), patch.object(
+                    github_projects.quick_setup, "release_catalog", return_value=[release_fixture()]):
+                page.do_GET()
+            self.assertIn("Review publishing setup", page._send.call_args.args[1])
+        fields = {"itch_live": "studio/game", "itch_test": "studio/test", "steam_full": "123", "depot_windows": "124",
+                  "role_windows": "game-windows.zip"}
+        with self.assertRaisesRegex(ValueError, "beta branch"):
+            github_projects.quick_setup._tracks(fields, "v1.2.3", release_fixture()[2])
+
+    def test_git_import_rolls_back_review_and_blocks_replaced_build_after_testing(self):
+        self.enterContext(patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True))
+        self.enterContext(patch.object(self.state.publishing, "start_worker"))
+        self.enterContext(patch.object(self.state.publishing_build_status, "request"))
+        (self.repo / ".git").mkdir()
+        fields = {"csrf": self.state.csrf_token, "location": str(self.repo), "itch_live": "studio/game",
+                  "itch_test": "studio/game-test", "channel": "windows"}
+
+        def post(step, **extra):
+            handler = self.handler(git_projects.ACTION, {**fields, "step": step, **extra})
+            handler.do_POST()
+            return handler._send.call_args
+
+        denied = self.handler(git_projects.ACTION, {**fields, "step": "review"}, proto="http")
+        denied.do_POST()
+        self.assertEqual(denied._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
+        reviewed = post("review").args[1]
+        self.assertIn("studio/game-test:windows", reviewed)
+        token = re.search(r'name="revision" value="([^"]+)"', reviewed)[1]
+        self.assertIn("setup changed", post("save", revision=token, channel="mac").args[1])
+        with self.publisher.store.transaction() as db:
+            self.assertFalse(self.publisher.store.records(db, "publishing_groups"))
+            self.assertFalse(self.publisher.store.records(db, "publishing_tracks"))
+            self.assertEqual(len(self.publisher.store.records(db, "projects")), 1)
+        location = post("save", revision=token).kwargs["headers"]["Location"]
+        workflow = panel.publishing_workflow
+        group = workflow.parse_query(urllib.parse.urlsplit(location).query)[0]
+        self.assertIn("already connected", post("save", revision=token).args[1])
+        with patch.object(workflow, "release_catalog", side_effect=AssertionError):
+            picker = self.handler(workflow.href(group, tag="internal-1"))
+            picker.do_GET()
+            html = picker._send.call_args.args[1]
+            self.assertIn("Default destinations", html)
+            revision = re.search(r'name="revision" value="([^"]+)"', html)[1]
+            _, url = workflow.action(self.state, "", {"step": "prepare", "group": group, "tag": "internal-1",
+                                                     "scope": "all", "revision": revision})
+        workspace = workflow.parse_query(urllib.parse.urlsplit(url).query)[1]
+        work_preparations(self.publisher)
+        context = {"group": group, "id": workspace, "confirmation": "yes"}
+        view = workflow.workspace_details(self.publisher, group, workspace)
+        self.assertTrue(view["review"])
+        workflow.action(self.state, "", {**context, "step": "approve", "revision": view["review"]})
+        with self.publisher.store.transaction() as db:
+            run, = self.publisher.store.records(db, "runs")
+            self.publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "123",
+                                                   "itch_observation": {"result": "current"}})
+        (self.output / "game.bin").write_bytes(b"replacement")
+        self.complete()
+        workflow.action(self.state, "", {**context, "step": "promote"})
+        work_preparations(self.publisher)
+        changed = workflow.workspace_details(self.publisher, group, workspace)
+        self.assertEqual(changed["stage"], "live")
+        self.assertTrue(changed["mismatch"])
+        self.assertFalse(changed["review"])
+        self.assertIn("build contents differ", workflow.render_status(self.state, changed))
+
+    def test_remote_git_import_requires_clean_url_and_shared_build_folder(self):
+        self.enterContext(patch.object(self.state.publishing_build_status, "request"))
+        fields = {"step": "review", "location": "https://git.example.test/team/subgroup/game.git",
+                  "app": "101", "depot": "102", "beta": "playtest", "username": "publisher"}
+        body, _ = git_projects.action(self.state, "", fields.copy())
+        self.assertIn("delivers completed ZIPs", body)
+        fields["archive_root"] = str(self.home / "incoming")
+        body, _ = git_projects.action(self.state, "", {**fields, "location": "https://hidden:private@git.example.test/o/game"})
+        self.assertNotIn("hidden:private", body)
+        body, _ = git_projects.action(self.state, "", fields.copy())
+        self.assertIn("Steam App 101 · Depot 102 · playtest", body)
+        self.assertIn("Steam App 101 · Depot 102 · default", body)
+        token = re.search(r'name="revision" value="([^"]+)"', body)[1]
+        _, location = git_projects.action(self.state, "", {**fields, "step": "save", "revision": token})
+        self.assertIn("/publishing/release?", location)
+        with self.publisher.store.transaction() as db:
+            tracks = self.publisher.store.records(db, "publishing_tracks")
+            self.assertEqual(len(tracks), 2)
+            self.assertEqual(tracks[0]["steam"], tracks[1]["steam"])
+
     def test_quick_setup_recovers_private_archive_selections_without_saving(self):
         group = import_github_group(self.publisher, "Studio/Game", 123, True)
         before = self.publisher.status(include_tools=False)["projects"]
@@ -347,11 +444,29 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertNotIn("archived", group)
         self.assertIn("Confirm permanent", post("remove")._send.call_args.args[1])
         self.publisher.save_project("beta", str(self.repo), "butler", "owner/game:beta")
-        track = save_track(self.publisher, key, "Testing", "", "", ["beta"])
-        self.assertIn("Unlink the tracks", post("remove", confirmation="yes")._send.call_args.args[1])
-        remove_track(self.publisher, track["id"], digest(track))
-        post("remove", confirmation="yes")
+        save_track(self.publisher, key, "Testing", "", "", ["beta"])
+        stale = post("remove", confirmation="yes")._send.call_args.args[1]
+        self.assertIn("project changed", stale)
+        self.assertIn("Remove unused project", stale)
+        self.assertIn("owner/game:beta", stale)
+        revision = re.search(r'group-remove[^>]*>.*?name="revision" value="([^"]+)"', stale, re.S)[1]
+        post("remove", confirmation="yes", revision=revision)
+        with self.publisher.store.transaction() as db:
+            self.assertFalse(self.publisher.store.records(db, "publishing_tracks"))
+            self.assertEqual([p["id"] for p in self.publisher.store.records(db, "projects")], ["game"])
         self.assertEqual(groups(), [])
+
+    def test_project_removal_rechecks_activity_at_submission(self):
+        from lib.publishing_rollouts import removal_review, remove_group
+
+        group = save_group(self.publisher, "In progress")
+        save_track(self.publisher, group["id"], "Testing", "", "", ["game"])
+        preview = removal_review(self.publisher, group["id"])
+        self.publisher.prepare("game")
+        self.assertIsNone(removal_review(self.publisher, group["id"]))
+        with self.assertRaisesRegex(ValueError, "Archive"):
+            remove_group(self.publisher, group["id"], preview["revision"])
+        self.assertEqual(len(self.publisher.status(include_tools=False)["artifacts"]), 1)
 
     def test_project_and_track_errors_restore_only_the_current_revision(self):
         csrf = self.state.csrf_token

@@ -181,7 +181,7 @@ def _destinations(track: dict):
         yield "steamcmd", steam["app"], steam
 
 
-def _steam_account(manager: Publishing, db, supplied: str) -> str:
+def steam_build_account(manager: Publishing, db, supplied: str) -> str:
     username = supplied.strip()
     if not username:
         account = next((item for item in manager.store.records(db, "accounts") if item["id"] == "steamcmd"), {})
@@ -264,7 +264,7 @@ def review_plan(manager: Publishing, group: dict, tracks: list[dict], tools: fro
         track_names = {track["name"].casefold() for track in tracks}
         omitted_steam_tracks = {track["steam"] for name, track in own_tracks.items()
                                 if name not in track_names and track["steam"]}
-        username = _steam_account(manager, db, steam_username) if any(track["steam"] for track in tracks) else ""
+        username = steam_build_account(manager, db, steam_username) if any(track["steam"] for track in tracks) else ""
         review = digest([group, tracks, current, list(existing.values()), archive_default(db), username])
         if expected and expected != review:
             raise RolloutError("The repository plan or VM settings changed. Review the current plan before applying it.")

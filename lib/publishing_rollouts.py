@@ -8,6 +8,7 @@ import re
 
 from lib.publishing import Publishing, project_revision, provider, steam_depots, target
 from lib.publishing_archive import retained_archives
+from lib.publishing_build_status import BuildSource, project_build_sources
 from lib.publishing_github import ReleaseImportError, published_release_archives, release_asset_name
 from lib.publishing_itch import allow_retry_from_panel, queue_check, rollout_channel_status, status_build_id
 from lib.publishing_platforms import itch_browser_channel
@@ -59,6 +60,8 @@ def import_github_group(manager: Publishing, repository: str, repository_id: int
     title = re.sub(r"[-_]+", " ", slug).strip() or slug
     with manager.store.transaction() as db:
         group = _require(db, "publishing_groups", group_id, "project") if group_id else None
+        if group and group.get("git_source"):
+            raise RolloutError("This project already uses a Git build source.")
         if group and group.get("github_id") not in (None, repository_id):
             raise RolloutError("This project is already linked to a different GitHub repository.")
         for saved in manager.store.records(db, "publishing_groups"):
@@ -93,6 +96,18 @@ def destination_matches_repository(destination: dict, repository: str) -> bool:
     return not (repository and source) or source.lower() == repository.lower()
 
 
+def git_build_source(group: dict) -> BuildSource:
+    if group["archive_root"]:
+        return BuildSource("archive", group["archive_root"])
+    return BuildSource("local", group["git_source"], record=".basaltwater/publishing-complete.json")
+
+
+def destination_matches_group(item: dict, group: dict) -> bool:
+    if group.get("git_source"):
+        return project_build_sources(item) == [git_build_source(group)]
+    return destination_matches_repository(item, group.get("github_repository", ""))
+
+
 def validate_linked_destination_edit(db, previous: dict, updated: dict) -> None:
     """Keep storefront targets and repository ownership consistent with current tracks."""
     changed_target = (updated["provider"], updated["target"]) != (previous["provider"], previous["target"])
@@ -105,6 +120,8 @@ def validate_linked_destination_edit(db, previous: dict, updated: dict) -> None:
         if changed_target:
             raise RolloutError("Unlink this destination from its release tracks before changing its storefront target.")
         group = _require(db, "publishing_groups", group_id, "project")
+        if group.get("git_source") and not destination_matches_group(updated, group):
+            raise RolloutError("Keep this project’s completed build source or unlink the destination before changing it.")
         if not destination_matches_repository(updated, group.get("github_repository", "")):
             raise RolloutError("Use the publishing project’s GitHub repository or a completed build source for this destination.")
 
@@ -127,19 +144,53 @@ def archive_group(manager: Publishing, group_id: str, expected: str, *, archived
         manager.store.put(db, "publishing_groups", group)
 
 
+def _unused_setup(db, group: dict) -> dict | None:
+    """Return the exact removable configuration, checking even off-screen history."""
+    if db.execute("""
+        SELECT 1 FROM records WHERE
+            (kind='publishing_workspaces' AND json_extract(document,'$.group')=?) OR
+            (kind='rollouts' AND json_extract(document,'$.track.group')=?) LIMIT 1
+        """, (group["id"], group["id"])).fetchone():
+        return None
+    tracks = [json.loads(row[0]) for row in db.execute("""
+        SELECT document FROM records WHERE kind='publishing_tracks'
+        AND json_extract(document,'$.group')=? ORDER BY id
+        """, (group["id"],))]
+    ids = sorted({key for track in tracks for key in track["destinations"]})
+    if ids and db.execute("""
+        WITH targets AS (SELECT value FROM json_each(?))
+        SELECT 1 FROM records WHERE
+          (kind IN ('artifacts','runs','jobs','drafts','releases','preparations')
+           AND json_extract(document,'$.project') IN targets)
+          OR (kind='publishing_tracks' AND json_extract(document,'$.group')<>?
+              AND EXISTS (SELECT 1 FROM json_each(document,'$.destinations') WHERE value IN targets))
+          OR (kind='rollouts' AND EXISTS (
+              SELECT 1 FROM json_each(document,'$.members') WHERE json_extract(value,'$.project') IN targets))
+        LIMIT 1
+        """, (json.dumps(ids), group["id"])).fetchone():
+        return None
+    destinations = [_require(db, "projects", key, "destination") for key in ids]
+    return {"revision": digest([group, tracks, destinations]) if tracks else digest(group),
+            "targets": [item["target"] for item in destinations], "tracks": [item["id"] for item in tracks],
+            "destinations": ids}
+
+
+def removal_review(manager: Publishing, group_id: str) -> dict | None:
+    with manager.store.transaction() as db:
+        group = _find(db, "publishing_groups", group_id)
+        return _unused_setup(db, group) if group else None
+
+
 def remove_group(manager: Publishing, group_id: str, expected: str) -> None:
     with manager.store.transaction() as db:
-        _reviewed_group(db, group_id, expected)
-        if db.execute("""
-            SELECT 1 FROM records WHERE kind='publishing_workspaces'
-            AND json_extract(document,'$.group')=? LIMIT 1
-            """, (group_id,)).fetchone():
-            raise RolloutError("This project has saved releases. Archive it to keep its history available.")
-        if db.execute("""
-            SELECT 1 FROM records WHERE kind='publishing_tracks'
-            AND json_extract(document,'$.group')=? LIMIT 1
-            """, (group_id,)).fetchone():
-            raise RolloutError("Unlink the tracks before removing this project.")
+        group = _require(db, "publishing_groups", group_id, "project")
+        setup = _unused_setup(db, group)
+        if not setup:
+            raise RolloutError("This project has activity or linked records. Archive it to keep its history available.")
+        if setup["revision"] != expected:
+            raise RolloutError("This project changed. Reopen its settings and try again.")
+        db.executemany("DELETE FROM records WHERE kind='publishing_tracks' AND id=?", [(key,) for key in setup["tracks"]])
+        db.executemany("DELETE FROM records WHERE kind='projects' AND id=?", [(key,) for key in setup["destinations"]])
         db.execute("DELETE FROM records WHERE kind='publishing_groups' AND id=?", (group_id,))
 
 
@@ -168,6 +219,8 @@ def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch
             raise RolloutError("Choose Full game or Demo for this track.")
         members = ([steam] if steam else []) + sorted(itch)
         destinations = [_require(db, "projects", member, "destination") for member in members]
+        if group.get("git_source") and not all(destination_matches_group(item, group) for item in destinations):
+            raise RolloutError("Choose destinations with this Git project’s completed build source.")
         if any(not destination_matches_repository(item, group.get("github_repository", "")) for item in destinations):
             raise RolloutError("Choose destinations that use this project’s GitHub repository or a completed build source.")
         if any(item["provider"] != ("steamcmd" if item["id"] == steam else "butler") for item in destinations):

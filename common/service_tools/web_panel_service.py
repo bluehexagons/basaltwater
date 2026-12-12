@@ -97,6 +97,7 @@ from common.service_tools.web_panel_publishing import (
 from common.service_tools import web_panel_publishing_import as publishing_import
 from common.service_tools import web_panel_publishing_releases as publishing_releases
 from common.service_tools import web_panel_publishing_rollouts as publishing_rollouts
+from common.service_tools import web_panel_publishing_git as publishing_git
 from common.service_tools import web_panel_publishing_github as publishing_github
 from common.service_tools import web_panel_publishing_workflow as publishing_workflow
 from common.service_tools import web_panel_publishing_navigation as publishing_navigation
@@ -866,7 +867,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             publishing_rollouts.PATH: "publishing", publishing_rollouts.STATUS_PATH: "publishing",
             publishing_rollouts.RELEASES_ACTION: "publishing",
             publishing_workflow.PATH: "publishing", publishing_workflow.STATUS_PATH: "publishing",
-            publishing_workflow.ACTION: "publishing",
+            publishing_workflow.ACTION: "publishing", publishing_git.ACTION: "publishing",
             publishing_github.PATH: "publishing", publishing_github.PLAN_PATH: "publishing", publishing_github.ACTION: "publishing",
             PUBLISHING_BUILD_STATUS_PATH: "publishing",
             PUBLISHING_IMPORT_PATH: "publishing", publishing_import.ACTION: "publishing", publishing_releases.ACTION: "publishing",
@@ -1223,15 +1224,20 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             except ValueError:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid GitHub publishing project query\n", "text/plain")
                 return
-            tool = service or "gh"
+            tool = service if service and service != "setup" else "gh"
             if tool not in self.state.features().tools:
                 self._send(HTTPStatus.NOT_FOUND, "Publishing tool is unavailable\n", "text/plain")
                 return
+            if service == "setup" and not self.state.status.requests.acquire(blocking=False):
+                raise status_model.StatusBusy
             try:
                 body = publishing_github.render_setup(self.state, _PAGE_STYLE, group, service, track)
             except (OSError, RuntimeError, ValueError):
                 self._send(HTTPStatus.UNPROCESSABLE_ENTITY, "Open the project from Publishing and try again.\n", "text/plain")
                 return
+            finally:
+                if service == "setup":
+                    self.state.status.requests.release()
             self._send(HTTPStatus.OK, body, "text/html")
             return
         if path == publishing_github.PLAN_PATH:
@@ -1368,8 +1374,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         storage_paths = {"/actions/storage-scan", storage_cleanup.ACTION}
         publishing_read_paths = {publishing_releases.ACTION, publishing_releases.ITCH_CHANNELS_ACTION, publishing_rollouts.RELEASES_ACTION,
                                  "/actions/publishing/steam-catalog"}
-        github_publishing_paths = {publishing_github.ACTION, publishing_workflow.ACTION}
-        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths | github_publishing_paths | {publishing_import.ACTION, t3_panel.PAIRING_ACTION} | publishing_read_paths:
+        project_forms = {page.ACTION: page for page in (publishing_github, publishing_git, publishing_workflow)}
+        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths | project_forms.keys() | {publishing_import.ACTION, t3_panel.PAIRING_ACTION} | publishing_read_paths:
             self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
             return
         if parsed.query:
@@ -1378,9 +1384,9 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if not self._feature_available(path):
             self._send(HTTPStatus.NOT_FOUND, "Feature is not installed on this machine\n", "text/plain")
             return
-        if path in github_publishing_paths and not self._require_https_operator():
+        if path in project_forms and not self._require_https_operator():
             return
-        if path == publishing_workflow.ACTION and not self._secure_publishing_discovery():
+        if path in {publishing_git.ACTION, publishing_workflow.ACTION} and not self._secure_publishing_discovery():
             return
         if path in {"/actions/headscale", t3_panel.PAIRING_ACTION}:
             if not self._require_https_operator():
@@ -1410,8 +1416,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                        "/actions/publishing/project": len(PUBLISHING_FIELDS["project"]) + 1,
                        "/actions/publishing/rollout-start": len(PUBLISHING_FIELDS["rollout-start"]) + 1 + MAX_ITCH_CHANNELS + MAX_STEAM_DEPOTS,
                        publishing_import.ACTION: len(publishing_import.FIELDS) + 1,
-                       publishing_github.ACTION: len(publishing_github.FIELDS) + 1,
-                       publishing_workflow.ACTION: len(publishing_workflow.FIELDS) + 1,
+                       **{route: len(page.FIELDS) + 1 for route, page in project_forms.items()},
                        t3_panel.PAIRING_ACTION: 3}.get(path, 18)
         try:
             values = urllib.parse.parse_qs(
@@ -1444,11 +1449,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if path == publishing_import.ACTION:
             publishing_requests.handle_publishing_import(self, values)
             return
-        if path == publishing_github.ACTION:
-            publishing_requests.handle_github_project(self, values)
-            return
-        if path == publishing_workflow.ACTION:
-            publishing_requests.handle_github_project(self, values, release=True)
+        if path in project_forms:
+            publishing_requests.handle_project_form(self, values, project_forms[path])
             return
         if path in publishing_read_paths:
             publishing_requests.handle_publishing_lookup(self, path, values)

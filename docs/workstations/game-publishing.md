@@ -336,28 +336,33 @@ for terminal sign-in and session removal.
 
 1. Open **Publishing → Projects → Import from GitHub** after signing in under
    **Git & credentials**. Search the VM account’s repositories or paste a
-   GitHub URL. Press Enter in the search box to use a single match. With
-   several matches, use the arrow keys in the results and press Enter to
-   fill the repository field. **Import project** opens the saved project.
-   To use a project you
-   already organized, choose **Project settings → Link a GitHub repository**.
-2. Select **Set up publishing**. If the repository has a publishing plan,
+   GitHub URL. **Import selected repository** or Enter on a single match
+   opens setup directly. For a pasted URL, use **Import project**.
+   Reimporting a configured repository opens its existing project.
+   To connect a project you already organized, choose
+   **Project settings → Link a GitHub repository**.
+2. If the repository has a publishing plan,
    review its mappings and apply them. Otherwise choose the itch.io projects
    and Steam apps, then check the suggested archives. For Steam, enter the
    depot for each desktop build that goes to the selected app. Add the
    restricted itch.io playtest page and Steam beta in the same form.
+   When using both stores, configure Testing for both or leave both
+   testing fields blank for a Default-only release. Set the testing page
+   to Restricted on itch.io before sending files to it.
    If GitHub becomes unavailable, **Retry release lookup** keeps the setup
    choices for that tag. **Use latest release** checks the choices against
    the current release instead. **Save and open releases** opens the tag
    used for setup. Uploads need their own approval.
-3. Choose **Open GitHub releases** on the project. By default, the release
+3. For subsequent releases, choose **Open GitHub releases** on the project.
+   By default, the release
    includes the full game and demo where configured. Choose one edition in
    **Include** for a demo-only or full-game-only update. After changing the
    tag or edition, select **Show destinations**. Check the tag, archives
    and storefronts in the updated preview. Prepare the selected
    version, then approve its testing uploads together. After playing the builds,
-   use **Prepare tested build for Live** and approve the live uploads when
-   ready. The live review carries the tested archive selections forward.
+   use **Prepare for Default** and review the tested archive selections.
+   **Publish to Default** authorizes the uploads. Switch the branch in
+   Steamworks when prompted and verify or record the new BuildID.
 
 Use **Project settings** and **Manage release tracks and channels** for
 existing custom channels, other release tracks, and destination-specific
@@ -553,6 +558,41 @@ that same channel. Manage continuing visibility on itch.io.
 [Browser build separation](https://itch.io/t/974405/does-itch-support-experimental-branches-for-the-playable-web-version-cause-i-cant-seem-find-it)
 [itch.io access controls](https://itch.io/docs/creators/access-control)
 [Butler hidden channels](https://itch.io/docs/butler/pushing.html#appendix-f-pushing-to-a-hidden-channel)
+
+### Start with another Git host
+
+Choose **Publishing → Projects → Import from Git**. This connects one
+finished build to itch.io, Steam, or both. The panel does not clone or
+compile the repository.
+
+- For a local Git checkout, enter its absolute path on the publishing VM.
+  Register the export with `basaltw publish complete` as shown below.
+- For a remote repository, enter its credential-free HTTPS URL and the
+  directory where the publishing VM can read the finished ZIP and its
+  completion record. The URL identifies the project. The builder supplies
+  the files, for example with
+  `basaltw publish archive-complete /srv/builds game.zip v1.2.3`.
+
+Enter the public itch.io project and the channel that matches the build,
+or expand **Publish to Steam** and enter the app and depot. For Testing,
+add a separate restricted itch.io project or a Steam beta branch. Review
+the destinations and save. Choose the completed version and follow the
+same Testing and Default approvals as for GitHub. Keep the export available
+through both stages. If its contents change, give it a new version and
+repeat Testing.
+
+### Manage old and test projects
+
+In **Projects**, open **Settings** beside a project. **Archive project**
+hides it from the active list. Restore it from **Archived projects**.
+Archiving keeps all history, destinations and queued work. Pause any
+unwanted preparation schedules under **Tools → Preparation schedules**.
+
+For an unused project, review the listed tracks and destination settings,
+check the permanent removal box and select **Remove project**. This removes
+those panel entries together. It leaves repository files and storefront
+pages alone. Once there are linked builds, schedules, drafts or releases,
+use archive to keep the records accessible.
 
 ### Import a completed local or builder export
 

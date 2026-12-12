@@ -26,7 +26,8 @@ from common.service_tools.web_panel_publishing_navigation import SCREENS, TOOL_S
 from common.service_tools.web_panel_publishing_rollouts import _STYLE_ROLLOUTS, render_projects, rollout_href
 from common.service_tools.web_panel_publishing_writing import render_writing
 from common.service_tools.web_panel_templates import render_notice
-from lib.publishing_rollouts import project_organization
+from lib.publishing_release_workflow import recent_workspaces
+from lib.publishing_rollouts import project_organization, removal_review
 from lib.publishing_steam import api_key_saved
 
 
@@ -73,6 +74,10 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
         return render_screen(state, page_style + _STYLE_ROLLOUTS, title, view, notice + content,
                                   steam=show_steam_releases)
 
+    if view == "git-import" and not workflow_only:
+        from common.service_tools.web_panel_publishing_git import render
+
+        return render(state, page_style) if secure else screen("Import from Git", "")
     if view == "accounts" and not workflow_only:
         content = render_accounts(snapshot, sessions, form, features.tools, secure=secure, account_action=account_action,
                                   steam_key=steam_key, notice=notice)
@@ -107,11 +112,11 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
                 schedules() + "".join(project_progress(activity).values()))
 
     if view in {"projects", "project", "project-settings", "track-settings", "new-project"}:
-        from lib.publishing_release_workflow import recent_workspaces
-
-        recent = recent_workspaces(state.publishing, group_id) if secure and group_id and view in {"project", "project-settings"} else []
+        recent = recent_workspaces(state.publishing, group_id) if secure and group_id and view == "project" else []
+        removal = removal_review(state.publishing, group_id) if secure and group_id and view == "project-settings" else None
         title, content = render_projects(organization, projects, project_progress(activity), form, features.tools,
-                                         secure=secure, view=view, group_id=group_id, track_id=track_id, draft=settings_draft, recent=recent)
+                                         secure=secure, view=view, group_id=group_id, track_id=track_id, draft=settings_draft,
+                                         recent=recent, removal=removal)
         return screen(title, intro + content)
     if view in {"destination", "destination-settings", "new-destination"}:
         title, content = render_destination(snapshot, projects, organization, project_progress(activity), form, features.tools,

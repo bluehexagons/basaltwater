@@ -1291,6 +1291,7 @@ test('GitHub pickers share discovery, reject malformed rows and keep manual choi
     route.fulfill({json: {repositories: ++requests === 1 ? [{name: 42, private: false}] :
       [{name: 'studio/first', private: false}, {name: 'studio/second', private: true}]}}));
   await page.goto(url);
+  await page.evaluate(() => document.addEventListener('submit', event => event.preventDefault()));
   const pickers = page.locator('[data-github-repository-picker]');
   await expect(pickers.locator('[data-github-results-status][data-error]')).toHaveCount(2);
   expect(requests).toBe(1);
@@ -1329,7 +1330,7 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
     if (values.get('step') === 'releases') {
       return route.fulfill({headers, body: publishingFragment('github-project-butler', posted)});
     }
-    if (values.get('step') === 'import') {
+    if (values.get('step') === 'import-setup') {
       expect(values.get('github_repository')).toBe('owner/snake-game');
       project = 'saved';
     } else {
@@ -1344,13 +1345,12 @@ test('GitHub project import leads to storefront setup on a narrow screen', async
   await page.goto(url);
   await page.getByRole('searchbox', {name: 'Search repositories'}).fill('nothing');
   await expect(page.getByText('No repositories match that search.')).toBeVisible();
-  await expect(page.getByRole('button', {name: 'Use selected repository'})).toBeDisabled();
+  await expect(page.getByRole('button', {name: 'Import selected repository'})).toBeDisabled();
   await page.getByRole('searchbox', {name: 'Search repositories'}).fill('snake');
   await expect(page.getByRole('option', {name: 'owner/snake-game · Private'})).toBeVisible();
   await page.screenshot({path: info.outputPath('github-import.png'), fullPage: true});
   await page.getByRole('searchbox', {name: 'Search repositories'}).press('Enter');
-  await expect(page.getByRole('textbox', {name: /^GitHub repository/})).toBeFocused();
-  await page.getByRole('button', {name: 'Import project'}).click();
+
   await expect(page.getByRole('button', {name: 'Set up publishing'})).toBeVisible();
   await page.getByRole('link', {name: 'Project settings'}).click();
   await page.getByRole('link', {name: 'Add itch.io destination'}).click();
@@ -1429,10 +1429,10 @@ test('publishing projects can be searched and opened at their build settings', a
   const testing = page.getByRole('region', {name: 'Testing', exact: true});
   await expect(live.getByRole('button', {name: 'Choose GitHub release'})).toBeVisible();
   await expect(testing.getByRole('button', {name: 'Choose GitHub release'})).toBeVisible();
-  const mobileTracks = await Promise.all([live.boundingBox(), testing.boundingBox()]);
+  const mobileTracks = await Promise.all([testing.boundingBox(), live.boundingBox()]);
   expect(mobileTracks[0].y).toBeLessThan(mobileTracks[1].y);
   await page.setViewportSize({width: 1180, height: 850});
-  const wideTracks = await Promise.all([live.boundingBox(), testing.boundingBox()]);
+  const wideTracks = await Promise.all([testing.boundingBox(), live.boundingBox()]);
   await page.screenshot({path: info.outputPath('project-tracks.png'), fullPage: true});
   expect(wideTracks[0].y).toBe(wideTracks[1].y);
   expect(wideTracks[0].x).toBeLessThan(wideTracks[1].x);

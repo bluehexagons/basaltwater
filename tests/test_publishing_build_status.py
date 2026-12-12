@@ -69,6 +69,17 @@ class PublishingBuildStatusTests(unittest.TestCase):
                 request.assert_called_once()
             self.assertIn(source, monitor.readings())
 
+    def test_single_project_check_keeps_other_build_observations(self):
+        monitor = PublishingBuildStatus(Path("/example"))
+        sources = [BuildSource("local", "/one"), BuildSource("archive", "/two")]
+        with patch("lib.publishing_build_status._completed_build", return_value={"version": "v1"}):
+            for source in sources:
+                monitor._observe(source)
+        monitor.request([sources[0]], partial=True)
+        self.assertEqual(set(monitor.readings()), set(sources))
+        monitor.request([sources[0]])
+        self.assertEqual(set(monitor.readings()), {sources[0]})
+
     def test_refresh_deduplicates_observations_and_keeps_last_good_result(self):
         with tempfile.TemporaryDirectory() as home:
             monitor = PublishingBuildStatus(Path(home))

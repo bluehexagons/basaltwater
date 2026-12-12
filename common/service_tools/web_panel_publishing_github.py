@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlencode
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing_components import (
     _checkbox, _destination, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input, _itch_channel_help,
-    _panel, _screen_intro, _select,
+    _panel, _screen_intro, _select, _setup_steps,
 )
 from common.service_tools.web_panel_publishing_import import _button, _notice, _release_picker, _safe_address
 from common.service_tools.web_panel_publishing_layout import STYLE as FLOW_STYLE, destination_row, render_screen, rows
@@ -44,6 +44,9 @@ _STYLE_SETUP = """
 .publishing-setup .publishing-form > .publishing-disclosure > label { display:grid; gap:4px; margin:8px 0; }
 .publishing-setup .publishing-form > [role=status] { flex-basis:100%; }
 .publishing-setup .publishing-form > .publishing-github-repository { flex:1 1 100%; }
+.publishing-setup .github-manual { margin-top:0; }
+.publishing-setup .github-manual label { flex:1 1 16rem; }
+.publishing-setup .github-manual input { width:100%; }
 .publishing-setup [data-publishing-setup-picker] { min-width:0; }
 .publishing-setup [data-publishing-setup-picker] select { display:block; width:100%; margin-top:6px; }
 .publishing-setup .publishing-setup-fields { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr));
@@ -56,6 +59,10 @@ _STYLE_SETUP = """
 .publishing-setup .release-setup-row { padding-block:10px; border-top:1px solid var(--divider); }
 .publishing-setup .release-setup-row select { display:block; margin-top:6px; width:100%; }
 .publishing-setup-edition { border:0; padding:0; margin:14px 0 0; min-width:0; }
+.publishing-setup:has(.setup-steam > details:not([open])) .release-setup-row > label:has(input) { display:none; }
+.publishing-setup:has(.setup-steam > details:not([open])) .release-setup-row > label:first-child { grid-column:1/-1; }
+.setup-steam > .publishing-disclosure { margin:0; border:0; }
+.setup-steam summary { font-weight:700; }
 .publishing-setup-edition legend { padding:0; font-weight:700; }
 .publishing-setup .publishing-setup-review { display:grid; gap:10px 20px;
   grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); margin-top:12px; }
@@ -90,6 +97,8 @@ def parse_query(raw: str) -> tuple[str, str, str]:
     if len(raw) > 240:
         raise ValueError("Invalid publishing project query")
     query = parse_qs(raw, keep_blank_values=True, max_num_fields=3, strict_parsing=True)
+    if set(query) == {"group", "setup"} and query["setup"] == ["1"] and len(query["group"]) == 1:
+        return identifier(query["group"][0]), "setup", ""
     if any(len(values) != 1 for values in query.values()) or not {"group"} <= query.keys() <= {"group", "provider", "track"}:
         raise ValueError("Invalid publishing project query")
     group = identifier(query["group"][0])
@@ -110,17 +119,20 @@ def _picker(field: str, choices: str) -> str:
 
 def render_import(state, page_style: str, *, group: str = "", repository: str = "", error: str = "") -> str:
     title = "Link a GitHub repository" if group else "Import from GitHub"
-    content = '<section class="publishing-card"><h2>Choose a GitHub repository</h2>'
+    content = ("" if group else _setup_steps(1)) + '<section class="publishing-card"><h2>Choose a GitHub repository</h2>'
     if error:
         content += _notice(error, error=True)
-    content += ('<p>Connect the project to GitHub releases. You’ll choose storefronts and approve uploads separately.</p>' +
+    submit = _button("Link repository", "import", primary=True) if group else _button("Import project", "import-setup", primary=True)
+    content += ('<p>Use a repository with game archives attached to a GitHub release. Importing won’t upload anything.</p>' +
                 '<noscript><p>' + GITHUB_SIGN_IN_LINK + ' to access private repositories.</p></noscript>' +
-                _form(state, _github_repository_field(_safe_address(repository), browse=True, required=True, opened=True) +
-                      _button("Link repository" if group else "Import project", "import", primary=True), group=group) + "</section>")
+                _form(state, _github_repository_field(_safe_address(repository), browse=True, required=True, opened=True,
+                                                      submit=submit), group=group) + "</section>")
     return _document(state, page_style, title, content, project_href(group) if group else "/publishing")
 
 
 def render_setup(state, page_style: str, group: str, service: str, track_id: str = "") -> str:
+    if service == "setup":
+        return action(state, page_style, {"group": group, "step": "quick-open"})[0]
     if service:
         return render_destination(state, page_style, github_group(state.publishing, group), service, track_id=track_id)
     return render_import(state, page_style, group=group)
@@ -135,12 +147,14 @@ def render_plan(state, page_style: str, group: dict, *, tracks: list[dict] | Non
                      '<p><a href="https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/'
                      'game-publishing.md#keep-publishing-mappings-in-the-repository" target="_blank" rel="noopener noreferrer">'
                      'Publishing plan format and example (new tab)</a></p>')
+    if tracks:
+        content = (_setup_steps(3) if setup else "") + _disclose("About the repository publishing plan", content)
     if error:
         content += _notice(error, error=True)
         if sign_in:
             content += '<p>' + GITHUB_SIGN_IN_LINK + ', then load the plan again.</p>'
     if tracks:
-        for track in tracks:
+        for track in sorted(tracks, key=lambda item: not item["name"].endswith("Testing")):
             entries = ""
             for channel in track["itch"]:
                 flags = []
@@ -361,7 +375,7 @@ def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
         )
     if step in {"plan-review", "plan-apply"}:
         return _plan_action(state, page_style, github_group(state.publishing, group_id), values)
-    if step == "import":
+    if step in {"import", "import-setup"}:
         if values.keys() - {"step", "group", "github_repository"} or "gh" not in state.features().tools:
             raise ValueError("Invalid GitHub import")
         repository = values.get("github_repository", "")
@@ -373,6 +387,10 @@ def action(state, page_style: str, values: dict[str, str]) -> tuple[str, str]:
         except (OSError, RuntimeError, ValueError):
             error = "Could not read the GitHub repository. Check the VM’s GitHub login and repository access, then try again."
         else:
+            if step == "import-setup" and not group_id and not group.get("archived"):
+                with state.publishing.store.transaction() as db:
+                    if not any(item["group"] == group["id"] for item in state.publishing.store.records(db, "publishing_tracks")):
+                        return "", PATH + "?" + urlencode({"group": group["id"], "setup": "1"})
             return "", project_href(group["id"])
         return render_import(state, page_style, group=group_id, repository=repository, error=error), ""
     service = values.get("provider", "")

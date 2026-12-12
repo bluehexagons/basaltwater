@@ -28,10 +28,13 @@ def _input(name: str, label: str, value: str = "", *, kind: str = "text", requir
     return f'<label><span>{_escape(label)}</span>{help_text}<input name="{name}" type="{kind}" value="{_escape(value)}" {attributes}{secret}{choices}></label>'
 
 
-def _github_repository_field(value: str, *, browse: bool, required: bool = False, opened: bool = False) -> str:
+def _github_repository_field(value: str, *, browse: bool, required: bool = False, opened: bool = False,
+                             submit: str = "") -> str:
     field = _input("github_repository", "GitHub repository", value, required=required, hint="Paste a GitHub URL or enter owner/repo.")
     if not browse:
-        return field
+        return field + submit
+    if submit:
+        field = '<div class="publishing-form github-manual">' + field + submit + '</div>'
     return f'''<div class="publishing-github-repository">{field}
 <details class="publishing-disclosure" data-github-repository-picker="{GITHUB_REPOSITORIES}" hidden{" open" if opened else ""}>
 <summary>Browse GitHub repositories</summary>
@@ -74,6 +77,10 @@ def _disclose(label: str, content: str, *, opened: bool = False) -> str:
 def _link(label: str, view: str = "projects", *, style: str = "", **selection: str) -> str:
     css = f' class="publishing-button {style}"' if style else ""
     return f'<a{css} href="{_escape(href(view, **selection))}">{_escape(label)}</a>'
+
+
+def _setup_steps(current: int) -> str:
+    return _journey(("Source", ""), ("Storefronts", ""), ("Review", ""), current=current)
 
 
 def _journey(*steps: tuple[str, str], current: int = 0) -> str:

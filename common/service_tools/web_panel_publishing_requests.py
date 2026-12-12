@@ -27,8 +27,6 @@ from common.service_tools.web_panel_publishing import (
 from common.service_tools import web_panel_publishing_import as publishing_import
 from common.service_tools import web_panel_publishing_releases as publishing_releases
 from common.service_tools import web_panel_publishing_rollouts as publishing_rollouts
-from common.service_tools import web_panel_publishing_github as publishing_github
-from common.service_tools import web_panel_publishing_workflow as publishing_workflow
 from common.service_tools import web_panel_publishing_navigation as publishing_navigation
 from lib.publishing_rollouts import MAX_ITCH_CHANNELS, RolloutError, rollout_details
 from lib.publishing_preparation import ReleaseTrackChanged
@@ -64,10 +62,9 @@ def handle_publishing_import(handler: WebPanelHandler, values: dict[str, list[st
     handler._send(HTTPStatus.OK, publishing_import.render_import(handler.state, PAGE_STYLE, content), "text/html")
 
 
-def handle_github_project(handler: WebPanelHandler, values: dict[str, list[str]], *, release: bool = False) -> None:
-    page = publishing_workflow if release else publishing_github
+def handle_project_form(handler: WebPanelHandler, values: dict[str, list[str]], page) -> None:
     if set(values) - {"csrf", *page.FIELDS} or any(len(entries) != 1 for entries in values.values()):
-        handler._send(HTTPStatus.BAD_REQUEST, "Invalid GitHub publishing project form\n", "text/plain")
+        handler._send(HTTPStatus.BAD_REQUEST, "Invalid publishing project form\n", "text/plain")
         return
     if not handler.state.status.requests.acquire(blocking=False):
         handler._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try this request again.\n", "text/plain")

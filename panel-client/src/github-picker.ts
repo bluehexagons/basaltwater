@@ -127,10 +127,16 @@
       event.preventDefault();
       use.click();
     });
+    const submit = field.form?.querySelector('button[name="step"][value="import-setup"]');
+    if (submit instanceof HTMLButtonElement) use.textContent = 'Import selected repository';
     use.addEventListener('click', () => {
       if (!results.value) return;
       field.value = results.value;
       field.dispatchEvent(new Event('input', {bubbles: true}));
+      if (submit instanceof HTMLButtonElement && field.form) {
+        field.form.requestSubmit(submit);
+        return;
+      }
       picker.open = false;
       field.focus();
     });

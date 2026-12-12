@@ -94,11 +94,15 @@ class PublishingBuildStatus:
         with self._lock:
             return dict(self._cache)
 
-    def request(self, sources: Iterable[BuildSource]) -> None:
+    def request(self, sources: Iterable[BuildSource], *, partial: bool = False) -> None:
+        """Refresh saved sources. Only a full listing can evict unrelated observations."""
         sources = tuple(dict.fromkeys(sources))
         current = time.monotonic()
         with self._lock:
-            self._cache = {source: self._cache[source] for source in sources if source in self._cache}
+            if not partial:
+                self._cache = {source: self._cache[source] for source in sources if source in self._cache}
+            elif len(self._cache) >= 400:
+                self._cache = dict(sorted(self._cache.items(), key=lambda pair: pair[1]["checked"])[-200:])
             for kind in ("local", "archive", "github"):
                 if kind in self._running:
                     continue

@@ -1,4 +1,4 @@
-"""One GitHub release review across the full game, demo and both audiences."""
+"""One release review across the full game, demo and both audiences."""
 
 from __future__ import annotations
 
@@ -8,13 +8,14 @@ from lib.publishing import Publishing
 from lib.publishing_github import expand_asset_pattern, published_release_archives
 from lib.publishing_platforms import suggest_itch_archive
 from lib.publishing_rollouts import (
-    EDITIONS, RolloutError, _find, _require, _source_revisions, _track_sources, approve_rollout, github_group,
+    EDITIONS, RolloutError, _find, _require, _source_revisions, _track_sources, approve_rollout, destination_matches_group, github_group,
     ready_to_approve, review_token, rollout_archive_fields, rollout_complete, rollout_details, start_rollout,
 )
 from lib.publishing_store import digest, now, safe_text
+from lib.release_management import validate_release_tag
 
 SCOPES = {"all": "Full game + demo", **EDITIONS}
-STAGES = {"testing": "Testing", "live": "Live"}
+STAGES = {"testing": "Testing", "live": "Default"}
 _TRACK_NAMES = {"testing": {"testing", "demo testing"}, "live": {"default", "live", "demo default", "demo live", "demo"}}
 
 
@@ -38,7 +39,11 @@ def _track_set(manager: Publishing, db, group: dict, tools: frozenset[str], scop
         if (stage, edition) in used:
             raise RolloutError("More than one route is configured for this edition and audience. Review its advanced settings.")
         _, projects, modes = _track_sources(db, track, tools, choose_archives=True)
-        if any(mode != "github" for mode in modes.values()):
+        if group.get("git_source"):
+            if any(mode != "completed" for mode in modes.values()) or any(
+                    not destination_matches_group(item, group) for item in projects):
+                raise RolloutError("Use the same completed build source for all destinations in this Git project.")
+        elif any(mode != "github" for mode in modes.values()):
             raise RolloutError("The release workflow needs GitHub archives for all selected storefronts. Check the project’s build sources.")
         used.add((stage, edition))
         output[stage].append({"track": track, "projects": projects, "revisions": _source_revisions(projects), "edition": edition})
@@ -47,6 +52,14 @@ def _track_set(manager: Publishing, db, group: dict, tools: frozenset[str], scop
     if not used:
         raise RolloutError("Connect a storefront for this edition before preparing a release.")
     return output
+
+
+def release_group(manager: Publishing, group_id: str) -> dict:
+    with manager.store.transaction() as db:
+        group = _require(db, "publishing_groups", group_id, "project")
+        if not (group.get("github_repository") or group.get("git_source")):
+            raise RolloutError("Link a build source before selecting a release.")
+        return group
 
 
 def release_catalog(manager: Publishing, group_id: str, tag: str = "") -> list:
@@ -102,7 +115,16 @@ def release_preview(manager: Publishing, group_id: str, tools: frozenset[str], s
     audience = {stage: set() for stage in STAGES}
     for stage, tracks in stages.items():
         for config in tracks:
-            bindings, rows = _bindings(config, tag, assets)
+            if group.get("git_source"):
+                bindings, rows = {}, []
+                for item in config["projects"]:
+                    label = item["target"]
+                    if item["provider"] == "steamcmd":
+                        label = f'Steam App {label} · {config["track"]["branch"]} · Depot {item["depot"]}'
+                    rows.append({"label": label, "project": item, "depot": "", "name": validate_release_tag(tag),
+                                 "error": "", "asset_id": None})
+            else:
+                bindings, rows = _bindings(config, tag, assets)
             track = config["track"]
             entries[stage].append({"track": track["id"], "revision": digest(track), "sources": digest(config["revisions"]),
                                    "edition": config["edition"], "archives": bindings, "rows": rows})
@@ -116,10 +138,10 @@ def release_preview(manager: Publishing, group_id: str, tools: frozenset[str], s
     if entries["testing"] and entries["live"] and not errors:
         missing = audience["live"] - audience["testing"]
         if missing:
-            errors.append("Live uses a build or Steam depot that Testing does not cover. Review the project’s archive and storefront settings.")
+            errors.append("Default uses a build or Steam depot that Testing does not cover. Review the project’s archive and storefront settings.")
     plan = {stage: [{key: value for key, value in item.items() if key != "rows"} for item in tracks]
             for stage, tracks in entries.items()}
-    key = digest([group_id, group["github_id"], tag, scope, plan])[:40]
+    key = digest([group_id, group.get("github_id") or group["git_source"], tag, scope, plan])[:40]
     return {"id": key, "group": group, "tag": tag, "prerelease": prerelease, "scope": scope, "plan": plan,
             "entries": entries, "blocked": bool(errors), "plan_error": errors[-1] if errors else ""}
 
@@ -182,6 +204,15 @@ def workspace_details(manager: Publishing, group_id: str, workspace_id: str, *, 
     commits.discard(None)
     web_missing = [item["member"]["target"] for details in current for item in details["members"] if item["web_entry"] == 0]
     blocked = any(details["changed"] or details["commit_mismatch"] for details in current) or len(commits) > 1
+    mismatch = False
+    if group.get("git_source"):
+        # A producer may replace a completed export without changing its version.
+        # Compare the actual snapshots, including the digest approved for Testing.
+        fingerprints = {item["artifact"]["digest"] for details in current for item in details["members"] if item["same_build"]}
+        if stage == "live" and workspace["plan"]["testing"]:
+            fingerprints.add(workspace.get("tested_digest"))
+        mismatch = None in fingerprints or len(fingerprints) > 1
+        blocked = blocked or mismatch
     # The first approval includes the entire selected stage. Subsequent approvals
     # can retry only the destinations that are ready.
     eligible = [details for details in current if ready_to_approve(details)]
@@ -189,7 +220,7 @@ def workspace_details(manager: Publishing, group_id: str, workspace_id: str, *, 
     ready = eligible if not (blocked or web_missing or initial and len(eligible) != len(current)) else []
     token = digest([(item["rollout"]["id"], review_token(item)) for item in ready]) if ready else ""
     return {"workspace": workspace, "group": group, "stage": stage, "stages": stages, "current": current, "ready": ready,
-            "review": token, "blocked": blocked, "web_missing": web_missing,
+            "review": token, "blocked": blocked, "mismatch": mismatch, "web_missing": web_missing,
             "complete": bool(current) and not blocked and all(rollout_complete(details) for details in current)}
 
 
@@ -206,12 +237,12 @@ def approve_stage(manager: Publishing, group_id: str, workspace_id: str, expecte
 
 def prepare_live(manager: Publishing, group_id: str, workspace_id: str, principal: str, tools: frozenset[str]) -> None:
     view = workspace_details(manager, group_id, workspace_id)
-    if view["stage"] == "testing":
+    if view["stage"] == "testing" and not view["group"].get("git_source"):
         if not view["complete"] or not view["workspace"]["plan"]["live"]:
-            raise RolloutError("Finish the testing uploads and required storefront switches before preparing the live release.")
+            raise RolloutError("Finish the testing uploads and required storefront switches before preparing the Default release.")
         published = next(iter(release_catalog(manager, group_id, view["workspace"]["tag"])), None)
         if not published or published[1]:
-            raise RolloutError("Mark this GitHub release as a full release before preparing it for Live.")
+            raise RolloutError("Mark this GitHub release as a full release before preparing it for Default.")
         assets = published[2]
         for details in view["current"]:
             for item in details["members"]:
@@ -227,10 +258,15 @@ def prepare_live(manager: Publishing, group_id: str, workspace_id: str, principa
         if view["stage"] == "live":
             return
         if not view["complete"] or not workspace["plan"]["live"]:
-            raise RolloutError("Finish the testing uploads and required storefront switches before preparing the live release.")
+            raise RolloutError("Finish the testing uploads and required storefront switches before preparing the Default release.")
         configured = _track_set(manager, db, view["group"], tools, workspace["scope"])
         if {item["track"]["id"] for item in configured["live"]} != {item["track"] for item in workspace["plan"]["live"]}:
-            raise RolloutError("Live storefronts changed. Review the current release before publishing.")
+            raise RolloutError("Default storefronts changed. Review the current release before publishing.")
+        if view["group"].get("git_source"):
+            tested = {item["artifact"]["digest"] for details in view["current"] for item in details["members"]}
+            if len(tested) != 1:
+                raise RolloutError("Use one completed build for every Testing destination.")
+            workspace["tested_digest"] = tested.pop()
         # The tested archive pins travel with the workspace. The preparation
         # worker verifies each pin when it resolves the release again.
         _queue_stage(manager, db, workspace, "live", tools)
