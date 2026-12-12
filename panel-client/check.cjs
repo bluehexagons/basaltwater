@@ -66,6 +66,7 @@ print(json.dumps({
     }
     new Script(response, {filename: '/assets/panel-refresh.js'});
     console.log(`Verified ${built.size} panel scripts and the combined response.`);
+    execFileSync(process.execPath, ['--test', 'panel.test.cjs'], {cwd: __dirname, stdio: 'inherit'});
   }
 } catch (error) {
   // The compiler already printed its diagnostics to the terminal.

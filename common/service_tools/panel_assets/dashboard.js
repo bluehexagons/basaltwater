@@ -5,8 +5,6 @@
         host: 30, web: 60, proxmox: 60, audit: 300, agents: 30, storage: 60, 'storage-cleanup': 60, services: 30,
     };
     const freshnessStates = ['fresh', 'stale', 'unknown', 'incomplete', 'unavailable'];
-    const serviceStates = ['ready', 'attention', 'unavailable', 'unchecked'];
-    const agentStates = ['running', 'completed', 'failed', 'cancelled', 'interrupted', 'not-run'];
     const scanLabels = {
         idle: 'Ready to inspect', running: 'Diagnostic running', complete: 'Diagnostic complete',
         partial: 'Partial estimate', failed: 'Diagnostic could not finish',
@@ -16,125 +14,138 @@
         inspect: 'Inspecting cleanup candidates', preview: 'Checking selected output',
         apply: 'Removing reviewed output', managed: 'Requesting managed cleanup',
     };
-    const pauseKey = 'basaltwater.panel.updates-paused';
-    const regions = [];
-    let paused = readPause(false);
     function hasKey(object, key) {
         return typeof key === 'string' && Object.hasOwn(object, key);
     }
-    function isRecord(value) {
-        return typeof value === 'object' && value !== null && !Array.isArray(value);
+    function clock(value) {
+        if (value == null || value === '')
+            return NaN;
+        if (typeof value === 'number' || /^\d{1,12}(\.\d+)?$/.test(value))
+            return Number(value) * 1000;
+        return Date.parse(value);
     }
-    function isOneOf(value, choices) {
-        return choices.some(choice => choice === value);
-    }
-    function isText(value, max) {
-        return typeof value === 'string' && value.length <= max;
-    }
-    function isInteger(value, min, max) {
-        return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
-    }
-    function isCount(value, max) {
-        return isInteger(value, 0, max);
-    }
-    function isFiniteNumber(value) {
-        return typeof value === 'number' && Number.isFinite(value);
-    }
-    function isTimestamp(value) {
-        return value === undefined || value === null || isFiniteNumber(value) || isText(value, 64);
-    }
-    function isList(value, max, check) {
-        return Array.isArray(value) && value.length <= max && value.every(check);
-    }
-    function isMetric(row) {
-        return isRecord(row) && isText(row.label, 200) && isText(row.value, 200) && isText(row.description, 200)
-            && (row.status === undefined || isOneOf(row.status, ['', 'warning', 'unavailable']));
-    }
-    function isWebService(row) {
-        return isRecord(row) && typeof row.id === 'string' && /^[a-f0-9]{24}$/.test(row.id)
-            && isOneOf(row.status, serviceStates) && isText(row.text, 160);
-    }
-    function readData(resource, data, freshness) {
-        switch (resource) {
-            case 'host':
-            case 'services':
-                if (!isList(data.metrics, 48, isMetric))
-                    throw Error('Invalid metrics');
-                return { resource, metrics: data.metrics };
-            case 'web': {
-                const { counts, total, services } = data;
-                if (!isRecord(counts) || !isCount(total, 64) || !isList(services, 64, isWebService)) {
-                    throw Error('Invalid web summary');
+    // Both embedded and fetched JSON enter through this reader. Keep schema
+    // checks independent of DOM state and derive the render types from them.
+    function createSnapshotReader() {
+        const serviceStates = ['ready', 'attention', 'unavailable', 'unchecked'];
+        const agentStates = ['running', 'completed', 'failed', 'cancelled', 'interrupted', 'not-run'];
+        function isRecord(value) {
+            return typeof value === 'object' && value !== null && !Array.isArray(value);
+        }
+        function isOneOf(value, choices) {
+            return choices.some(choice => choice === value);
+        }
+        function isText(value, max) {
+            return typeof value === 'string' && value.length <= max;
+        }
+        function isInteger(value, min, max) {
+            return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+        }
+        function isCount(value, max) {
+            return isInteger(value, 0, max);
+        }
+        function isFiniteNumber(value) {
+            return typeof value === 'number' && Number.isFinite(value);
+        }
+        function isTimestamp(value) {
+            return value === undefined || value === null || isFiniteNumber(value) || isText(value, 64);
+        }
+        function isList(value, max, check) {
+            return Array.isArray(value) && value.length <= max && value.every(check);
+        }
+        function isMetric(row) {
+            return isRecord(row) && isText(row.label, 200) && isText(row.value, 200) && isText(row.description, 200)
+                && (row.status === undefined || isOneOf(row.status, ['', 'warning', 'unavailable']));
+        }
+        function isWebService(row) {
+            return isRecord(row) && typeof row.id === 'string' && /^[a-f0-9]{24}$/.test(row.id)
+                && isOneOf(row.status, serviceStates) && isText(row.text, 160);
+        }
+        function readData(resource, data, freshness) {
+            switch (resource) {
+                case 'host':
+                case 'services':
+                    if (!isList(data.metrics, 48, isMetric))
+                        throw Error('Invalid metrics');
+                    return { resource, metrics: data.metrics };
+                case 'web': {
+                    const { counts, total, services } = data;
+                    if (!isRecord(counts) || !isCount(total, 64) || !isList(services, 64, isWebService)) {
+                        throw Error('Invalid web summary');
+                    }
+                    const { ready, attention, unavailable, unchecked } = counts;
+                    if (!isCount(ready, 64) || !isCount(attention, 64) || !isCount(unavailable, 64) || !isCount(unchecked, 64)) {
+                        throw Error('Invalid service counts');
+                    }
+                    return { resource, total, services, ready, attention, unavailable, unchecked };
                 }
-                const { ready, attention, unavailable, unchecked } = counts;
-                if (!isCount(ready, 64) || !isCount(attention, 64) || !isCount(unavailable, 64) || !isCount(unchecked, 64)) {
-                    throw Error('Invalid service counts');
+                case 'proxmox': {
+                    const { guests, running } = data;
+                    if (!(guests === null || isCount(guests, 512)) || !(running === null || isCount(running, 512))) {
+                        throw Error('Invalid inventory summary');
+                    }
+                    return { resource, guests, running };
                 }
-                return { resource, total, services, ready, attention, unavailable, unchecked };
-            }
-            case 'proxmox': {
-                const { guests, running } = data;
-                if (!(guests === null || isCount(guests, 512)) || !(running === null || isCount(running, 512))) {
-                    throw Error('Invalid inventory summary');
+                case 'audit': {
+                    const { applicable, events } = data;
+                    if (typeof applicable !== 'boolean' || !(events === null || isCount(events, 100))) {
+                        throw Error('Invalid audit summary');
+                    }
+                    return { resource, applicable, events };
                 }
-                return { resource, guests, running };
-            }
-            case 'audit': {
-                const { applicable, events } = data;
-                if (typeof applicable !== 'boolean' || !(events === null || isCount(events, 100))) {
-                    throw Error('Invalid audit summary');
+                case 'agents': {
+                    // A cold, unavailable agent source has no saved counts to report.
+                    if (freshness === 'unavailable' && Object.keys(data).length === 0)
+                        return null;
+                    const { running, queued, saved, paused, latest, started_at, scheduler_error } = data;
+                    if (!isCount(running, 40) || !isCount(queued, 40) || !isCount(saved, 40) || !isCount(paused, 40)
+                        || !isOneOf(latest, agentStates) || !isTimestamp(started_at) || typeof scheduler_error !== 'boolean') {
+                        throw Error('Invalid agent summary');
+                    }
+                    return { resource, running, queued, saved, paused, latest, startedAt: started_at, schedulerError: scheduler_error };
                 }
-                return { resource, applicable, events };
-            }
-            case 'agents': {
-                // A cold, unavailable agent source has no saved counts to report.
-                if (freshness === 'unavailable' && Object.keys(data).length === 0)
-                    return null;
-                const { running, queued, saved, paused, latest, started_at, scheduler_error } = data;
-                if (!isCount(running, 40) || !isCount(queued, 40) || !isCount(saved, 40) || !isCount(paused, 40)
-                    || !isOneOf(latest, agentStates) || !isTimestamp(started_at) || typeof scheduler_error !== 'boolean') {
-                    throw Error('Invalid agent summary');
+                case 'storage': {
+                    const { state, started_at, finished_at, report_generated_at, scan_mode } = data;
+                    if (!hasKey(scanLabels, state) || !isTimestamp(started_at)
+                        || !(finished_at == null || isText(finished_at, 64))
+                        || !(report_generated_at == null || isText(report_generated_at, 64))
+                        || !(scan_mode === undefined || isOneOf(scan_mode, ['quick', 'extended']))) {
+                        throw Error('Invalid scan status');
+                    }
+                    return { resource, state, startedAt: started_at, finishedAt: finished_at };
                 }
-                return { resource, running, queued, saved, paused, latest, startedAt: started_at, schedulerError: scheduler_error };
-            }
-            case 'storage': {
-                const { state, started_at, finished_at, report_generated_at, scan_mode } = data;
-                if (!hasKey(scanLabels, state) || !isTimestamp(started_at)
-                    || !(finished_at == null || isText(finished_at, 64))
-                    || !(report_generated_at == null || isText(report_generated_at, 64))
-                    || !(scan_mode === undefined || isOneOf(scan_mode, ['quick', 'extended']))) {
-                    throw Error('Invalid scan status');
+                case 'storage-cleanup': {
+                    const { state, operation, started_at, finished_at } = data;
+                    if (!isTimestamp(started_at) || !(finished_at === null || isFiniteNumber(finished_at))) {
+                        throw Error('Invalid cleanup timestamps');
+                    }
+                    if (state === 'running' && hasKey(cleanupOperations, operation)) {
+                        return { resource, state, operation, startedAt: started_at, finishedAt: finished_at };
+                    }
+                    if (!hasKey(cleanupLabels, state))
+                        throw Error('Invalid cleanup status');
+                    return { resource, state, startedAt: started_at, finishedAt: finished_at };
                 }
-                return { resource, state, startedAt: started_at, finishedAt: finished_at };
-            }
-            case 'storage-cleanup': {
-                const { state, operation, started_at, finished_at } = data;
-                const running = state === 'running';
-                const summary = running ? (hasKey(cleanupOperations, operation) ? cleanupOperations[operation] : null)
-                    : (hasKey(cleanupLabels, state) ? cleanupLabels[state] : null);
-                if (!summary || !isTimestamp(started_at) || !(finished_at === null || isFiniteNumber(finished_at))) {
-                    throw Error('Invalid cleanup status');
-                }
-                return { resource, running, summary, startedAt: started_at, finishedAt: finished_at };
             }
         }
-    }
-    function readSnapshot(json, resource) {
-        const value = JSON.parse(json);
-        if (!isRecord(value) || value.schema !== 1 || value.resource !== resource
-            || typeof value.revision !== 'string' || !/^[a-f0-9]{64}$/.test(value.revision)
-            || !isOneOf(value.freshness, freshnessStates) || !(value.observed_at === null || isText(value.observed_at, 64))
-            || !isInteger(value.interval_seconds, 5, 300) || !isInteger(value.stale_after_seconds, 1, 900)
-            || !isList(value.warnings, 4, (item) => isText(item, 300)) || !isRecord(value.data)) {
-            throw Error('Invalid status');
-        }
-        return {
-            revision: value.revision, freshness: value.freshness, observedAt: value.observed_at,
-            observedStamp: clock(value.observed_at), intervalSeconds: value.interval_seconds,
-            staleAfterSeconds: value.stale_after_seconds, warnings: value.warnings,
-            data: readData(resource, value.data, value.freshness), dataSignature: JSON.stringify(value.data),
+        return function readSnapshot(json, resource) {
+            const value = JSON.parse(json);
+            if (!isRecord(value) || value.schema !== 1 || value.resource !== resource
+                || typeof value.revision !== 'string' || !/^[a-f0-9]{64}$/.test(value.revision)
+                || !isOneOf(value.freshness, freshnessStates) || !(value.observed_at === null || isText(value.observed_at, 64))
+                || !isInteger(value.interval_seconds, 5, 300) || !isInteger(value.stale_after_seconds, 1, 900)
+                || !isList(value.warnings, 4, (item) => isText(item, 300)) || !isRecord(value.data)) {
+                throw Error('Invalid status');
+            }
+            return {
+                revision: value.revision, freshness: value.freshness, observedAt: value.observed_at,
+                observedStamp: clock(value.observed_at), intervalSeconds: value.interval_seconds,
+                staleAfterSeconds: value.stale_after_seconds, warnings: value.warnings,
+                data: readData(resource, value.data, value.freshness), dataSignature: JSON.stringify(value.data),
+            };
         };
     }
+    const readSnapshot = createSnapshotReader();
     function setText(root, selector, value) {
         const element = root.querySelector(selector);
         if (element && element.textContent !== value)
@@ -238,32 +249,24 @@
                 renderElapsed(root, data.startedAt);
                 break;
             }
-            case 'storage': {
-                setText(root, '[data-panel-summary]', scanLabels[data.state]);
-                const link = root.querySelector('[data-panel-results]');
-                if (link instanceof HTMLElement) {
-                    link.hidden = data.state === 'running' || data.state === 'idle' || data.finishedAt === link.dataset.loadedAt;
-                }
-                renderElapsed(root, data.startedAt, data.state === 'running');
-                break;
-            }
+            case 'storage':
             case 'storage-cleanup': {
-                setText(root, '[data-panel-summary]', data.summary);
+                const running = data.state === 'running';
+                const summary = data.resource === 'storage' ? scanLabels[data.state]
+                    : data.state === 'running' ? cleanupOperations[data.operation] : cleanupLabels[data.state];
+                setText(root, '[data-panel-summary]', summary);
                 const link = root.querySelector('[data-panel-results]');
                 if (link instanceof HTMLElement) {
-                    link.hidden = data.running || data.finishedAt === null || data.finishedAt === Number(link.dataset.loadedAt);
+                    // Scans report ISO strings while cleanup reports Unix seconds.
+                    const loaded = link.dataset.loadedAt;
+                    link.hidden = running || (data.resource === 'storage'
+                        ? data.state === 'idle' || data.finishedAt === loaded
+                        : data.finishedAt === null || data.finishedAt === Number(loaded));
                 }
-                renderElapsed(root, data.startedAt, data.running);
+                renderElapsed(root, data.startedAt, running);
                 break;
             }
         }
-    }
-    function clock(value) {
-        if (value == null || value === '')
-            return NaN;
-        if (typeof value === 'number' || /^\d{1,12}(\.\d+)?$/.test(value))
-            return Number(value) * 1000;
-        return Date.parse(value);
     }
     function sourceHealth(value, now = Date.now()) {
         if (value.freshness === 'unavailable')
@@ -317,235 +320,244 @@
     function authorizationError(region) {
         transport(region, 'authorization-error', 'Sign in again, then refresh status.');
     }
-    function renderCurrent(region) {
+    function renderCurrent(region, paused) {
         transport(region, paused ? 'paused' : 'current', paused ? 'Updates paused' : 'Automatic updates on');
     }
-    function schedule(region, delay) {
-        window.clearTimeout(region.timer);
-        if (!paused && !document.hidden && !region.authorization) {
-            // A server hint can exceed the browser's timer range. Refresh rechecks the deadline.
-            region.timer = window.setTimeout(() => void refresh(region), Math.min(delay, 2 ** 31 - 1));
-        }
-    }
-    function retryDelay(hint) {
-        if (!hint)
-            return 0;
-        const delay = /^\d+$/.test(hint) ? Number(hint) * 1000 : Math.max(0, Date.parse(hint) - Date.now());
-        return Number.isFinite(delay) ? delay : 0;
-    }
-    function backoff(region) {
-        return Math.min(300000, region.interval * 2 ** Math.min(region.failures, 5)) * (1 + Math.random() / 5);
-    }
-    async function refresh(region, manual = false) {
-        if (document.hidden || region.request || (!manual && (paused || region.authorization)))
-            return;
-        // A manual read can skip local backoff, but never the server's Retry-After.
-        const deadline = manual ? region.retryAt : region.automaticRetryAt;
-        const now = Date.now();
-        if (deadline > now) {
-            const message = `Retry after ${new Date(deadline).toLocaleTimeString()}. Last values retained.`;
-            transport(region, 'connection-error', message);
-            if (manual)
-                announce(region, message);
-            schedule(region, region.automaticRetryAt - now);
-            return;
-        }
-        region.authorization = false;
-        const request = { controller: new AbortController(), cancelled: false };
-        region.request = request;
-        const { controller } = request;
-        const timeout = window.setTimeout(() => controller.abort(), 30000);
-        transport(region, 'updating', 'Updating status…');
-        let retry = 0;
-        try {
-            const previous = region.value;
-            const response = await fetch('/api/panel/v1/' + region.name, {
-                credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal,
-                headers: previous ? { 'If-None-Match': '"' + previous.revision + '"' } : {},
-            });
-            controller.signal.throwIfAborted();
-            if (response.status === 401 || response.status === 403) {
-                region.authorization = true;
-                authorizationError(region);
-                announce(region, 'sign in again to update status.');
-                return;
-            }
-            let value;
-            if (response.status === 304) {
-                if (!previous)
-                    throw Error('Missing snapshot');
-                value = previous;
-            }
-            else {
-                if (!response.ok) {
-                    retry = retryDelay(response.headers.get('Retry-After'));
-                    throw Error('Status delayed');
-                }
-                if (!response.headers.get('Content-Type')?.startsWith('application/json'))
-                    throw Error('Invalid response');
-                const body = await response.text();
-                controller.signal.throwIfAborted();
-                if (body.length > 24576)
-                    throw Error('Oversized response');
-                value = readSnapshot(body, region.name);
-                // Keep the last good values visible alongside explicit unavailability and warnings.
-                if (value.freshness !== 'unavailable' && value.data)
-                    applyStatus(region.root, value.data);
-                const now = Date.now();
-                const health = sourceHealth(value, now);
-                if (previous && (value.dataSignature !== previous.dataSignature || health !== sourceHealth(previous, now))) {
-                    announce(region, `status changed; source ${health}.`);
-                }
-            }
-            region.value = value;
-            region.failures = 0;
-            region.retryAt = 0;
-            region.automaticRetryAt = 0;
-            region.interval = value.intervalSeconds * 1000;
-            renderAge(region);
-            renderCurrent(region);
-        }
-        catch {
-            if (!request.cancelled) {
-                region.failures += 1;
-                const failedAt = Date.now();
-                region.retryAt = failedAt + retry;
-                region.automaticRetryAt = failedAt + Math.max(retry, backoff(region));
-                transport(region, 'connection-error', paused ? 'Status delayed · updates paused · last values retained'
-                    : 'Status delayed · retrying · last values retained');
-                if (region.failures === 1)
-                    announce(region, 'status delayed; last values retained.');
-            }
-        }
-        finally {
-            window.clearTimeout(timeout);
-            region.request = null;
-            const delay = region.failures ? region.automaticRetryAt - Date.now() : region.interval * (1 + Math.random() / 10);
-            schedule(region, region.resumeAfterRequest ? Math.random() * 1000 : delay);
-            region.resumeAfterRequest = false;
-        }
-    }
-    function suspend() {
-        for (const region of regions) {
-            window.clearTimeout(region.timer);
-            if (region.request) {
-                region.request.cancelled = true;
-                region.request.controller.abort();
-            }
-            if (region.authorization)
-                authorizationError(region);
-            else
-                transport(region, paused ? 'paused' : 'suspended', paused ? 'Updates paused' : 'Updates suspended while hidden');
-        }
-    }
-    function resume() {
-        for (const region of regions) {
-            if (region.authorization)
-                authorizationError(region);
-            else if (region.request)
-                region.resumeAfterRequest = true;
-            else
-                schedule(region, Math.random() * 1000);
-        }
-    }
-    function readPause(fallback) {
-        try {
-            return sessionStorage.getItem(pauseKey) === '1';
-        }
-        catch {
-            return fallback;
-        }
-    }
-    function renderPause(region) {
+    function renderPause(region, paused) {
         const label = paused ? 'Resume updates' : 'Pause updates';
         if (region.pauseButton.textContent !== label)
             region.pauseButton.textContent = label;
     }
-    function togglePause() {
-        paused = !paused;
-        try {
-            sessionStorage.setItem(pauseKey, paused ? '1' : '0');
+    function renderSnapshot(region, value, initial = false) {
+        const { data } = value;
+        // Keep server-rendered values until the first update, except for scans
+        // that may finish during rendering and then return 304 on the first poll.
+        const scan = data?.resource === 'storage' || data?.resource === 'storage-cleanup';
+        if (data && value.freshness !== 'unavailable' && (!initial || scan))
+            applyStatus(region.root, data);
+        const previous = region.value;
+        if (previous) {
+            const now = Date.now();
+            const health = sourceHealth(value, now);
+            if (value.dataSignature !== previous.dataSignature || health !== sourceHealth(previous, now)) {
+                announce(region, `status changed; source ${health}.`);
+            }
         }
-        catch {
-            // The in-memory preference still applies if session storage is unavailable.
-        }
-        for (const region of regions)
-            renderPause(region);
-        if (paused)
-            suspend();
-        else
-            resume();
+        region.value = value;
     }
-    for (const root of document.querySelectorAll('[data-panel-resource]')) {
-        if (!(root instanceof HTMLElement))
-            continue;
-        const { panelResource: name, panelLabel, panelSnapshot } = root.dataset;
-        if (!hasKey(intervals, name))
-            continue;
-        const controls = root.querySelector('[data-update-controls]');
-        const refreshButton = root.querySelector('[data-panel-refresh]');
-        const pauseButton = root.querySelector('[data-panel-pause]');
-        if (!(controls instanceof HTMLElement) || !(refreshButton instanceof HTMLButtonElement)
-            || !(pauseButton instanceof HTMLButtonElement))
-            continue;
-        const region = {
-            root, name, label: panelLabel ?? name, pauseButton, interval: intervals[name] * 1000,
-            value: null, failures: 0, retryAt: 0, automaticRetryAt: 0,
-            authorization: false, request: null, resumeAfterRequest: false,
-        };
-        if (panelSnapshot !== undefined) {
+    function startPolling() {
+        const pauseKey = 'basaltwater.panel.updates-paused';
+        const regions = [];
+        let paused = readPause(false);
+        function schedule(region, delay) {
+            window.clearTimeout(region.timer);
+            if (!paused && !document.hidden && !region.authorization) {
+                // A server hint can exceed the browser's timer range. Refresh rechecks the deadline.
+                region.timer = window.setTimeout(() => void refresh(region), Math.min(delay, 2 ** 31 - 1));
+            }
+        }
+        function retryDelay(hint) {
+            if (!hint)
+                return 0;
+            const delay = /^\d+$/.test(hint) ? Number(hint) * 1000 : Math.max(0, Date.parse(hint) - Date.now());
+            return Number.isFinite(delay) ? delay : 0;
+        }
+        function backoff(region) {
+            return Math.min(300000, region.interval * 2 ** Math.min(region.failures, 5)) * (1 + Math.random() / 5);
+        }
+        async function refresh(region, manual = false) {
+            if (document.hidden || region.request || (!manual && (paused || region.authorization)))
+                return;
+            // A manual read can skip local backoff, but never the server's Retry-After.
+            const deadline = manual ? region.retryAt : region.automaticRetryAt;
+            const now = Date.now();
+            if (deadline > now) {
+                const message = `Retry after ${new Date(deadline).toLocaleTimeString()}. Last values retained.`;
+                transport(region, 'connection-error', message);
+                if (manual)
+                    announce(region, message);
+                schedule(region, region.automaticRetryAt - now);
+                return;
+            }
+            region.authorization = false;
+            const request = { controller: new AbortController(), cancelled: false };
+            region.request = request;
+            const { controller } = request;
+            const timeout = window.setTimeout(() => controller.abort(), 30000);
+            transport(region, 'updating', 'Updating status…');
+            let retry = 0;
             try {
-                const initial = readSnapshot(panelSnapshot, name);
-                // A scan can finish during rendering. Apply the transition even if the first poll returns 304.
-                const data = initial.data;
-                if (initial.freshness !== 'unavailable' && (data?.resource === 'storage' || data?.resource === 'storage-cleanup')) {
-                    applyStatus(root, data);
+                const previous = region.value;
+                const response = await fetch('/api/panel/v1/' + region.name, {
+                    credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal,
+                    headers: previous ? { 'If-None-Match': '"' + previous.revision + '"' } : {},
+                });
+                controller.signal.throwIfAborted();
+                if (response.status === 401 || response.status === 403) {
+                    region.authorization = true;
+                    authorizationError(region);
+                    announce(region, 'sign in again to update status.');
+                    return;
                 }
-                region.value = initial;
+                let value;
+                if (response.status === 304) {
+                    if (!previous)
+                        throw Error('Missing snapshot');
+                    value = previous;
+                }
+                else {
+                    if (!response.ok) {
+                        retry = retryDelay(response.headers.get('Retry-After'));
+                        throw Error('Status delayed');
+                    }
+                    if (!response.headers.get('Content-Type')?.startsWith('application/json'))
+                        throw Error('Invalid response');
+                    const body = await response.text();
+                    controller.signal.throwIfAborted();
+                    if (body.length > 24576)
+                        throw Error('Oversized response');
+                    value = readSnapshot(body, region.name);
+                    renderSnapshot(region, value);
+                }
+                region.failures = 0;
+                region.retryAt = 0;
+                region.automaticRetryAt = 0;
+                region.interval = value.intervalSeconds * 1000;
+                renderAge(region);
+                renderCurrent(region, paused);
             }
             catch {
-                // A full snapshot can recover on the first request; keep the rendered values meanwhile.
+                if (!request.cancelled) {
+                    region.failures += 1;
+                    const failedAt = Date.now();
+                    region.retryAt = failedAt + retry;
+                    region.automaticRetryAt = failedAt + Math.max(retry, backoff(region));
+                    transport(region, 'connection-error', paused ? 'Status delayed · updates paused · last values retained'
+                        : 'Status delayed · retrying · last values retained');
+                    if (region.failures === 1)
+                        announce(region, 'status delayed; last values retained.');
+                }
+            }
+            finally {
+                window.clearTimeout(timeout);
+                region.request = null;
+                const delay = region.failures ? region.automaticRetryAt - Date.now() : region.interval * (1 + Math.random() / 10);
+                schedule(region, region.resumeAfterRequest ? Math.random() * 1000 : delay);
+                region.resumeAfterRequest = false;
             }
         }
-        controls.hidden = false;
-        refreshButton.addEventListener('click', () => {
-            window.clearTimeout(region.timer);
-            void refresh(region, true);
-        });
-        pauseButton.addEventListener('click', togglePause);
-        regions.push(region);
-        renderPause(region);
-        renderCurrent(region);
-        renderAge(region);
-        schedule(region, 500 + Math.random() * 2500);
-    }
-    if (!regions.length)
-        return;
-    document.addEventListener('visibilitychange', () => {
-        if (document.hidden)
-            suspend();
-        else {
-            for (const region of regions)
-                renderAge(region);
-            resume();
+        function suspend() {
+            for (const region of regions) {
+                window.clearTimeout(region.timer);
+                if (region.request) {
+                    region.request.cancelled = true;
+                    region.request.controller.abort();
+                }
+                if (region.authorization)
+                    authorizationError(region);
+                else
+                    transport(region, paused ? 'paused' : 'suspended', paused ? 'Updates paused' : 'Updates suspended while hidden');
+            }
         }
-    });
-    window.addEventListener('pagehide', suspend);
-    window.addEventListener('pageshow', event => {
-        if (!event.persisted)
-            return;
-        // Another page in this tab can change the pause preference before history restoration.
-        paused = readPause(paused);
-        for (const region of regions)
-            renderPause(region);
-        if (paused)
-            suspend();
-        else
-            resume();
-    });
-    window.setInterval(() => {
-        if (!document.hidden)
+        function resume() {
+            for (const region of regions) {
+                if (region.authorization)
+                    authorizationError(region);
+                else if (region.request)
+                    region.resumeAfterRequest = true;
+                else
+                    schedule(region, Math.random() * 1000);
+            }
+        }
+        function readPause(fallback) {
+            try {
+                return sessionStorage.getItem(pauseKey) === '1';
+            }
+            catch {
+                return fallback;
+            }
+        }
+        function togglePause() {
+            paused = !paused;
+            try {
+                sessionStorage.setItem(pauseKey, paused ? '1' : '0');
+            }
+            catch {
+                // The in-memory preference still applies if session storage is unavailable.
+            }
             for (const region of regions)
-                renderAge(region);
-    }, 1000);
+                renderPause(region, paused);
+            if (paused)
+                suspend();
+            else
+                resume();
+        }
+        for (const root of document.querySelectorAll('[data-panel-resource]')) {
+            if (!(root instanceof HTMLElement))
+                continue;
+            const { panelResource: name, panelLabel, panelSnapshot } = root.dataset;
+            if (!hasKey(intervals, name))
+                continue;
+            const controls = root.querySelector('[data-update-controls]');
+            const refreshButton = root.querySelector('[data-panel-refresh]');
+            const pauseButton = root.querySelector('[data-panel-pause]');
+            if (!(controls instanceof HTMLElement) || !(refreshButton instanceof HTMLButtonElement)
+                || !(pauseButton instanceof HTMLButtonElement))
+                continue;
+            const region = {
+                root, name, label: panelLabel ?? name, pauseButton, interval: intervals[name] * 1000,
+                value: null, failures: 0, retryAt: 0, automaticRetryAt: 0,
+                authorization: false, request: null, resumeAfterRequest: false,
+            };
+            if (panelSnapshot !== undefined) {
+                try {
+                    renderSnapshot(region, readSnapshot(panelSnapshot, name), true);
+                }
+                catch {
+                    // A full snapshot can recover on the first request; keep the rendered values meanwhile.
+                }
+            }
+            controls.hidden = false;
+            refreshButton.addEventListener('click', () => {
+                window.clearTimeout(region.timer);
+                void refresh(region, true);
+            });
+            pauseButton.addEventListener('click', togglePause);
+            regions.push(region);
+            renderPause(region, paused);
+            renderCurrent(region, paused);
+            renderAge(region);
+            schedule(region, 500 + Math.random() * 2500);
+        }
+        if (!regions.length)
+            return;
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden)
+                suspend();
+            else {
+                for (const region of regions)
+                    renderAge(region);
+                resume();
+            }
+        });
+        window.addEventListener('pagehide', suspend);
+        window.addEventListener('pageshow', event => {
+            if (!event.persisted)
+                return;
+            // Another page in this tab can change the pause preference before history restoration.
+            paused = readPause(paused);
+            for (const region of regions)
+                renderPause(region, paused);
+            if (paused)
+                suspend();
+            else
+                resume();
+        });
+        window.setInterval(() => {
+            if (!document.hidden)
+                for (const region of regions)
+                    renderAge(region);
+        }, 1000);
+    }
+    startPolling();
 })();
