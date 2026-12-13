@@ -37,6 +37,10 @@ Notes:
   bridge. Specify `--bridge` if the route uses another interface. If the
   node has no IPv4 default route, setup prefers `vmbr0` among the available
   bridges. A failed route query stops automatic selection.
+- In `basaltw shell`, `new` can suggest IPv4 addresses on the chosen host's
+  bridge. It excludes node addresses, default gateways, guest addresses
+  found in cluster configurations and neighbours seen on the bridge.
+  Check reservations and offline devices before using a candidate.
 - `--storage` is repeatable.
 - `root` storage is required on initial provisioning. A saved managed VM's
   additive mounted-disk rerun may omit it because the verified declaration is

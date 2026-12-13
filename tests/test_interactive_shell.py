@@ -124,7 +124,7 @@ class TestInteractiveShellDispatch(unittest.TestCase):
         shell.run()
         mock_run_shell.assert_called_once_with(None)
 
-    @patch("lib.proxmox_network.suggest_free_ips", return_value=[])
+    @patch("lib.proxmox_network.suggest_free_ips", return_value=["10.0.0.51"])
     @patch("lib.cache.save_setup_command")
     @patch("lib.proxmox_hosts.load_proxmox_hosts")
     @patch("lib.cache.load_all_setup_commands")
@@ -159,7 +159,7 @@ class TestInteractiveShellDispatch(unittest.TestCase):
         mock_load_proxmox_hosts.return_value = [
             ProxmoxHost(name="pve1", address="10.0.0.10", user="root")
         ]
-        shell, _ = _make_shell(
+        shell, output = _make_shell(
             [
                 "new",
                 "1",          # template
@@ -184,6 +184,7 @@ class TestInteractiveShellDispatch(unittest.TestCase):
 
         shell.run()
 
+        self.assertTrue(any("verify availability" in line and "10.0.0.51" in line for line in output))
         saved_config = mock_save_setup.call_args.args[0]
         self.assertEqual(saved_config.friendly_name, "dev-02")
         self.assertEqual(saved_config.host, "10.0.0.51")

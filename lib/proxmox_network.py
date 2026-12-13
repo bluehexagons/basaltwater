@@ -1,55 +1,22 @@
-"""Network helpers for Proxmox: suggest unassigned IPs on a bridge subnet."""
+"""Suggest candidate addresses from the Proxmox node's network inventory."""
 
 from __future__ import annotations
 
 import ipaddress
-import re
+import shlex
 import subprocess
 
-from lib.proxmox_guest import _ssh_opts, _ssh_run
+from lib import proxmox_guest
 from lib.proxmox_hosts import ProxmoxHost
+from lib.validation import validate_network_interface_name
+from lib.validators import validate_ip_address
 
 
-def _run(host: ProxmoxHost, cmd: str) -> subprocess.CompletedProcess[str]:
-    return _ssh_run(host.address, host.user, _ssh_opts(host.ssh_key), cmd)
-
-
-def _assigned_guest_ips(host: ProxmoxHost) -> set[str]:
-    """Return all IPs currently assigned to guests via their Proxmox configs.
-
-    Reads directly from the PVE config directories in one SSH call rather
-    than iterating per-guest.
-    """
-    result = _run(
-        host,
-        r"grep -rh 'ip=' /etc/pve/qemu-server/ /etc/pve/lxc/ 2>/dev/null"
-        r" | grep -oE 'ip=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+'"
-        r" | cut -d= -f2",
-    )
-    ips: set[str] = set()
-    for line in (result.stdout or "").splitlines():
-        ip = line.strip()
-        if ip:
-            ips.add(ip)
-    return ips
-
-
-def _arp_ips(host: ProxmoxHost, bridge: str) -> set[str]:
-    """Return IPs visible in the ARP/neighbour table on ``bridge``."""
-    result = _run(host, f"ip neigh show dev {bridge} 2>/dev/null")
-    ips: set[str] = set()
-    ip_re = re.compile(r"^([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)")
-    for line in (result.stdout or "").splitlines():
-        m = ip_re.match(line.strip())
-        if m:
-            ips.add(m.group(1))
-    return ips
-
-
-def _gateway(host: ProxmoxHost) -> str:
-    """Return the default gateway on the Proxmox node."""
-    result = _run(host, "ip route | awk '/default/ {print $3; exit}'")
-    return result.stdout.strip() if result.returncode == 0 else ""
+def _read_lines(host: ProxmoxHost, opts: list[str], command: str) -> list[str]:
+    result = proxmox_guest._ssh_run(host.address, host.user, opts, command, quiet=True)
+    if result.returncode:
+        raise proxmox_guest.ProvisionError("Could not read Proxmox address inventory")
+    return result.stdout.splitlines()
 
 
 def suggest_free_ips(
@@ -58,36 +25,59 @@ def suggest_free_ips(
     bridge: str | None = None,
     count: int = 5,
 ) -> list[str]:
-    """Return up to ``count`` unassigned IPs on the host's bridge subnet.
+    """Return candidate IPv4 addresses, or no suggestions on incomplete reads.
 
-    Skips IPs already assigned to any guest, IPs seen in the ARP table on
-    the bridge, the gateway, and the network/broadcast addresses.  Returns
-    an empty list if the subnet cannot be determined.
+    A neighbour table cannot establish availability. DHCP reservations and
+    devices without recent traffic may be invisible to the node.
     """
-    used_bridge = (
-        bridge
-        or (host.facts.default_bridge if host.facts else None)
-        or "vmbr0"
-    )
-
-    cidr_result = _run(
-        host,
-        f"ip -o -f inet addr show dev {used_bridge} 2>/dev/null"
-        f" | awk 'NR==1 {{print $4}}'",
-    )
-    cidr_str = cidr_result.stdout.strip()
-    if not cidr_str:
+    if count <= 0:
         return []
+    preferred = bridge or host.default_bridge or (host.facts.default_bridge if host.facts else None)
     try:
-        network = ipaddress.IPv4Network(cidr_str, strict=False)
-    except ValueError:
-        return []
+        if preferred:
+            validate_network_interface_name(preferred)
+        opts = proxmox_guest._ssh_opts(host.ssh_key)
+        bridges = proxmox_guest._list_proxmox_bridges(host.address, host.user, opts)
+        if not bridges:
+            return []
+        routes = proxmox_guest._get_default_routes(host.address, host.user, opts)
+        selected = preferred or (routes[0][0] if routes else bridges[0])
+        if selected not in bridges:
+            return []
+        validate_network_interface_name(selected)
 
-    reserved = (
-        _assigned_guest_ips(host)
-        | _arp_ips(host, used_bridge)
-        | {_gateway(host)}
-    )
+        reserved = {host.address, *(gateway for _, gateway in routes if gateway)}
+        network = None
+        for line in _read_lines(host, opts, "ip -o -4 addr show"):
+            fields = line.split()
+            if len(fields) < 4 or fields[2] != "inet" or "/" not in fields[3]:
+                return []
+            address = ipaddress.IPv4Interface(fields[3])
+            reserved.add(str(address.ip))
+            if network is None and fields[1].split("@", 1)[0] == selected:
+                network = address.network
+        if network is None:
+            return []
+
+        # pmxcfs exposes every node's guest configs. grep returns 1 for a
+        # successful scan without matches, and 2 for an incomplete scan.
+        assignments = _read_lines(
+            host, opts,
+            r"grep -rhoE 'ip=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "
+            r'/etc/pve/nodes/*/qemu-server/ /etc/pve/nodes/*/lxc/ || test "$?" -eq 1',
+        )
+        for line in assignments:
+            ip = line.removeprefix("ip=")
+            if not validate_ip_address(ip):
+                return []
+            reserved.add(ip)
+        for line in _read_lines(host, opts, f"ip -4 neigh show dev {shlex.quote(selected)}"):
+            ip = line.partition(" ")[0]
+            if not validate_ip_address(ip):
+                return []
+            reserved.add(ip)
+    except (OSError, ValueError, subprocess.SubprocessError, proxmox_guest.ProvisionError):
+        return []
 
     suggestions: list[str] = []
     for addr in network.hosts():
@@ -99,6 +89,4 @@ def suggest_free_ips(
     return suggestions
 
 
-__all__ = [
-    "suggest_free_ips",
-]
+__all__ = ["suggest_free_ips"]

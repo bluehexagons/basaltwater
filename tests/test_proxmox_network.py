@@ -2,97 +2,82 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
-import sys
 import unittest
 from unittest.mock import MagicMock, patch
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from lib.proxmox_hosts import ProxmoxHost, ProxmoxHostFacts
 from lib.proxmox_network import suggest_free_ips
 
 
-def _host(bridge: str | None = None) -> ProxmoxHost:
-    facts = ProxmoxHostFacts(default_bridge=bridge) if bridge else None
-    return ProxmoxHost(name="pve1", address="10.0.0.10", facts=facts)
-
-
-def _ok(stdout: str = "") -> subprocess.CompletedProcess:
+def _ok(stdout: str = "") -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess([], 0, stdout, "")
 
 
-def _fail() -> subprocess.CompletedProcess:
-    return subprocess.CompletedProcess([], 1, "", "error")
+def _inventory() -> list[subprocess.CompletedProcess[str]]:
+    return [
+        _ok("vmbr0\nvmbr1\n"),
+        _ok('[{"dev":"vmbr1","gateway":"192.0.2.1"},{"dev":"vmbr0","gateway":"192.0.2.6"}]'),
+        _ok("2: vmbr0 inet 198.51.100.2/30 scope global vmbr0\n"
+            "3: vmbr1 inet 192.0.2.2/24 scope global vmbr1\n"
+            "3: vmbr1 inet 192.0.2.3/24 scope global secondary vmbr1\n"),
+        _ok("ip=192.0.2.4\n"),
+        _ok("192.0.2.5 lladdr 02:00:00:00:00:01 REACHABLE\n"),
+    ]
 
 
+@patch("lib.proxmox_guest._ssh_run")
 class TestSuggestFreeIps(unittest.TestCase):
-    @patch("lib.proxmox_network._ssh_run")
-    def test_suggests_unassigned_ips(self, mock_run: MagicMock) -> None:
-        mock_run.side_effect = [
-            _ok("10.0.0.1/24\n"),            # bridge CIDR
-            _ok("10.0.0.50\n10.0.0.51\n"),  # assigned guest IPs
-            _ok("10.0.0.50\n"),              # ARP table
-            _ok("10.0.0.1\n"),               # gateway
-        ]
-        ips = suggest_free_ips(_host(bridge="vmbr0"), count=3)
-        self.assertEqual(len(ips), 3)
-        self.assertNotIn("10.0.0.1", ips)   # gateway excluded
-        self.assertNotIn("10.0.0.50", ips)  # in use
-        self.assertNotIn("10.0.0.51", ips)  # assigned to guest
+    def setUp(self) -> None:
+        self.host = ProxmoxHost(name="pve1", address="192.0.2.7")
 
-    @patch("lib.proxmox_network._ssh_run")
-    def test_returns_empty_when_cidr_unavailable(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = _ok("")  # no CIDR output
-        ips = suggest_free_ips(_host())
-        self.assertEqual(ips, [])
+    def test_excludes_node_addresses_guests_neighbours_and_gateways(self, run: MagicMock) -> None:
+        run.side_effect = _inventory()
+        self.assertEqual(suggest_free_ips(self.host, count=2), ["192.0.2.8", "192.0.2.9"])
+        self.assertIn("/etc/pve/nodes/*/", run.call_args_list[3].args[3])
+        self.assertIn("dev vmbr1", run.call_args.args[3])
 
-    @patch("lib.proxmox_network._ssh_run")
-    def test_returns_empty_on_invalid_cidr(self, mock_run: MagicMock) -> None:
-        mock_run.side_effect = [
-            _ok("not-a-cidr\n"),
-            _ok(""),
-            _ok(""),
-            _ok(""),
-        ]
-        ips = suggest_free_ips(_host())
-        self.assertEqual(ips, [])
+    def test_bridge_precedence_and_small_subnet(self, run: MagicMock) -> None:
+        for explicit, saved, discovered in (
+            ("vmbr0", "vmbr1", "vmbr1"),
+            (None, "vmbr0", "vmbr1"),
+            (None, None, "vmbr0"),
+        ):
+            with self.subTest(explicit=explicit, saved=saved, discovered=discovered):
+                self.host.default_bridge = saved
+                self.host.facts = ProxmoxHostFacts(default_bridge=discovered)
+                run.side_effect = _inventory()
+                self.assertEqual(suggest_free_ips(self.host, bridge=explicit), ["198.51.100.1"])
+                self.assertIn("dev vmbr0", run.call_args.args[3])
 
-    @patch("lib.proxmox_network._ssh_run")
-    def test_respects_count(self, mock_run: MagicMock) -> None:
-        mock_run.side_effect = [
-            _ok("192.168.1.1/24\n"),
-            _ok(""),   # no assigned IPs
-            _ok(""),   # empty ARP
-            _ok("192.168.1.1\n"),
-        ]
-        ips = suggest_free_ips(_host(), count=2)
-        self.assertEqual(len(ips), 2)
+    def test_no_route_or_known_peers(self, run: MagicMock) -> None:
+        run.side_effect = [_ok("vmbr0\n"), _ok("[]"), _ok("2: vmbr0 inet 192.0.2.1/30\n"), _ok(), _ok()]
+        self.assertEqual(suggest_free_ips(self.host), ["192.0.2.2"])
 
-    @patch("lib.proxmox_network._ssh_run")
-    def test_uses_bridge_from_facts(self, mock_run: MagicMock) -> None:
-        mock_run.side_effect = [
-            _ok("10.1.0.1/24\n"),
-            _ok(""),
-            _ok(""),
-            _ok("10.1.0.1\n"),
-        ]
-        suggest_free_ips(_host(bridge="vmbr1"), count=1)
-        cidr_call = mock_run.call_args_list[0]
-        self.assertIn("vmbr1", cidr_call[0][3])
+    def test_failed_inventory_never_offers_addresses(self, run: MagicMock) -> None:
+        for index in range(len(_inventory())):
+            with self.subTest(index=index):
+                inventory = _inventory()
+                inventory[index].returncode = 1
+                run.side_effect = inventory
+                self.assertEqual(suggest_free_ips(self.host), [])
+        run.side_effect = subprocess.TimeoutExpired("ssh", 5)
+        self.assertEqual(suggest_free_ips(self.host), [])
 
-    @patch("lib.proxmox_network._ssh_run")
-    def test_does_not_suggest_network_or_broadcast(self, mock_run: MagicMock) -> None:
-        mock_run.side_effect = [
-            _ok("10.0.0.1/30\n"),  # /30 — only .1 and .2 are hosts
-            _ok(""),
-            _ok(""),
-            _ok(""),
-        ]
-        ips = suggest_free_ips(_host(), count=10)
-        self.assertNotIn("10.0.0.0", ips)   # network address
-        self.assertNotIn("10.0.0.3", ips)   # broadcast
+    def test_missing_or_malformed_address_data(self, run: MagicMock) -> None:
+        for index, data in ((0, ""), (1, '[{"dev":"eno1"}]'), (2, ""), (2, "3: vmbr1 inet bad/24"),
+                            (3, "ip=invalid"), (4, "invalid")):
+            with self.subTest(index=index, data=data):
+                inventory = _inventory()
+                inventory[index] = _ok(data)
+                run.side_effect = inventory
+                self.assertEqual(suggest_free_ips(self.host), [])
+
+    def test_empty_request_and_invalid_saved_bridge_do_not_contact_host(self, run: MagicMock) -> None:
+        self.assertEqual(suggest_free_ips(self.host, count=0), [])
+        self.host.default_bridge = "not an interface"
+        self.assertEqual(suggest_free_ips(self.host), [])
+        run.assert_not_called()
 
 
 if __name__ == "__main__":

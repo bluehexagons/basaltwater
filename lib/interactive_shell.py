@@ -15,14 +15,16 @@ from __future__ import annotations
 import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
+
+if TYPE_CHECKING:
+    from lib.config import SetupConfig
+    from lib.proxmox_hosts import ProxmoxHost
 
 try:
     import readline as _readline
-    _READLINE_AVAILABLE = True
 except ImportError:
-    _readline = None  # type: ignore[assignment]
-    _READLINE_AVAILABLE = False
+    _readline = None
 
 _HISTORY_FILE = Path.home() / ".local" / "share" / "basaltwater" / "shell_history"
 _HISTORY_MAX_LINES = 1000
@@ -152,7 +154,7 @@ class InteractiveShell:
                 self._output(f"Init file error ({stripped!r}): {exc}")
 
     def _load_readline_history(self) -> None:
-        if not _READLINE_AVAILABLE or self._input is not input:
+        if _readline is None or self._input is not input:
             return
         try:
             _readline.read_history_file(_HISTORY_FILE)
@@ -161,7 +163,7 @@ class InteractiveShell:
         _readline.set_history_length(_HISTORY_MAX_LINES)
 
     def _save_readline_history(self) -> None:
-        if not _READLINE_AVAILABLE or self._input is not input:
+        if _readline is None or self._input is not input:
             return
         try:
             _HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -398,15 +400,11 @@ class InteractiveShell:
         friendly_name = self._prompt_text("Name for this setup")
 
         if proxmox_host is not None:
-            try:
-                from lib.proxmox_network import suggest_free_ips
-                suggestions = suggest_free_ips(proxmox_host, count=5)
-                if suggestions:
-                    self._output(
-                        "  Suggested free IPs: " + "  ".join(suggestions)
-                    )
-            except Exception:
-                pass  # suggestions are best-effort; never block on failure
+            from lib.proxmox_network import suggest_free_ips
+
+            suggestions = suggest_free_ips(proxmox_host, count=5)
+            if suggestions:
+                self._output("  Candidate IPs (verify availability before use): " + "  ".join(suggestions))
 
         host = self._prompt_text("IP address or hostname")
         if not validate_host(host):
