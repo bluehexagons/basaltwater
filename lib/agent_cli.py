@@ -117,6 +117,7 @@ _AGENT_HOST_MAINTENANCE_UNITS = (
     "auto-update-apt",
     "cleanup-maintenance",
     "user-cache-maintenance",
+    "basaltwater-storage",
     "auto-restart-if-needed",
 )
 _AGENT_HOST_OPTIONAL_MAINTENANCE_UNITS = (
@@ -124,6 +125,8 @@ _AGENT_HOST_OPTIONAL_MAINTENANCE_UNITS = (
     "auto-update-node",
     "auto-update-uv",
     "codex-auth-maintenance",
+    "basaltwater-maintenance-agent",
+    "basaltwater-web-panel-audit",
 )
 _AGENT_HOST_MIN_RECOMMENDED_MEMORY = 4 * BYTES_PER_GB
 _AGENT_HOST_LOW_AVAILABLE_MEMORY = 512 * BYTES_PER_MB
@@ -1520,24 +1523,22 @@ def _directory_size_bytes(path: str) -> int:
 
 
 def _systemd_properties(
-    unit: str,
+    units: tuple[str, ...],
     properties: tuple[str, ...],
     *,
     user: bool = False,
-) -> dict[str, str]:
+) -> dict[str, dict[str, str]]:
+    """Share one timeout across the requested units and retain partial observations by Id."""
     command = ["systemctl"]
     if user:
         command.append("--user")
-    command.extend(["show", unit])
-    command.extend(f"--property={property_name}" for property_name in properties)
+    command.extend(["show", *units, "--no-pager", "--property=Id," + ",".join(properties)])
     result = _run_check(command)
-    if result.returncode != 0:
-        return {}
-    observed: dict[str, str] = {}
-    for line in (result.stdout or "").splitlines():
-        key, separator, value = line.partition("=")
-        if separator:
-            observed[key] = value
+    observed = {}
+    for block in (result.stdout or "").split("\n\n"):
+        fields = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if fields.get("Id") in units:
+            observed[fields["Id"]] = fields
     return observed
 
 
@@ -1556,28 +1557,25 @@ def _maintenance_status() -> JSONDict:
         *_AGENT_HOST_MAINTENANCE_UNITS,
         *_AGENT_HOST_OPTIONAL_MAINTENANCE_UNITS,
     )
+    observations = _systemd_properties(
+        tuple(f"{name}.{kind}" for name in service_names for kind in ("timer", "service")),
+        ("LoadState", "ActiveState", "UnitFileState", "Unit", "NextElapseUSecRealtime",
+         "NextElapseUSecMonotonic", "Result", "ExecMainStatus", "ExecMainExitTimestampMonotonic"),
+    )
     for service_name in service_names:
         timer_name = f"{service_name}.timer"
-        timer = _systemd_properties(
-            timer_name,
-            (
-                "LoadState", "ActiveState", "UnitFileState",
-                "NextElapseUSecRealtime", "NextElapseUSecMonotonic",
-            ),
-        )
-        service = _systemd_properties(
-            f"{service_name}.service",
-            ("LoadState", "ActiveState", "Result", "ExecMainStatus", "ExecMainExitTimestampMonotonic"),
-        )
+        service_unit = f"{service_name}.service"
+        timer = observations.get(timer_name, {})
+        service = observations.get(service_unit, {})
         if (
             service_name in _AGENT_HOST_OPTIONAL_MAINTENANCE_UNITS
             and timer.get("LoadState") == "not-found"
             and service.get("LoadState") == "not-found"
         ):
             continue
-        loaded = timer.get("LoadState") == "loaded" if timer else None
-        enabled = timer.get("UnitFileState") in {"enabled", "enabled-runtime"} if timer else None
-        active = timer.get("ActiveState") == "active" if timer else None
+        loaded = timer["LoadState"] == "loaded" if "LoadState" in timer else None
+        enabled = timer["UnitFileState"] in {"enabled", "enabled-runtime"} if "UnitFileState" in timer else None
+        active = timer["ActiveState"] == "active" if "ActiveState" in timer else None
         result = service.get("Result") or None
         # systemd reports success and status 0 before the service has run.
         main_exited = (_optional_systemd_integer(service.get("ExecMainExitTimestampMonotonic")) or 0) > 0
@@ -1589,11 +1587,15 @@ def _maintenance_status() -> JSONDict:
             "last_exit_status": _optional_systemd_integer(service.get("ExecMainStatus")) if main_exited else None,
             "next_run": format_timer_next_trigger(timer) if loaded else None,
         }
-        if not timer or not service:
+        if None in (loaded, enabled, active) or not service.get("LoadState"):
             warnings.append(f"{service_name} maintenance state could not be inspected; service-manager access may be unavailable")
-        if result == "failed" or service.get("ActiveState") == "failed":
+        if loaded and timer.get("Unit") != service_unit:
+            warnings.append(f"{timer_name} does not report {service_unit} as its target")
+        if service.get("LoadState") not in (None, "loaded"):
+            warnings.append(f"{service_unit} is not loaded")
+        if service.get("ActiveState") == "failed" or result not in (None, "success", "exec-condition"):
             errors.append(f"{service_name} maintenance last failed")
-        elif timer and (not loaded or not enabled or not active):
+        if False in (loaded, enabled, active):
             warnings.append(f"{timer_name} is not enabled and active")
     return {
         "units": units,
@@ -1759,11 +1761,11 @@ def inspect_host_readiness(
                 warnings.append("unused Codex standalone releases exceed retention policy")
 
     t3_properties = _systemd_properties(
-        _T3_SERVICE_NAME,
+        (_T3_SERVICE_NAME,),
         ("MemoryCurrent", "MemoryPeak", "TasksCurrent", "ControlGroup", "InvocationID",
          "ActiveEnterTimestampMonotonic", "NRestarts"),
         user=True,
-    )
+    ).get(_T3_SERVICE_NAME, {})
     t3_resources = sanitize_t3_resources({
         "scope": "service-with-descendants",
         "memory_current_bytes": _optional_systemd_integer(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -33,6 +34,22 @@ class TestAgentHostReadiness(unittest.TestCase):
         sampler = patch("lib.agent_cli._sample_swap_activity", return_value={"status": "idle"})
         self.swap_sample = sampler.start()
         self.addCleanup(sampler.stop)
+
+    def systemd_query(self, properties):
+        def run(command):
+            self.assertEqual(command[:2], ["systemctl", "show"])
+            requested = command[-1].removeprefix("--property=").split(",")
+            blocks = []
+            for unit in reversed(command[2:-2]):
+                fields = properties(unit, requested)
+                if not fields:
+                    continue
+                if unit.endswith(".timer") and fields.get("LoadState") == "loaded":
+                    fields.setdefault("Unit", unit.removesuffix(".timer") + ".service")
+                fields["Id"] = unit
+                blocks.append("\n".join(f"{key}={value}" for key, value in fields.items() if key in requested))
+            return subprocess.CompletedProcess(command, 0, "\n\n".join(blocks), "")
+        return patch("lib.agent_cli._run_check", side_effect=run)
 
     def test_swap_warning_uses_activity_and_available_memory(self) -> None:
         for status, available, expected in (
@@ -150,7 +167,7 @@ class TestAgentHostReadiness(unittest.TestCase):
             else:
                 self.assertEqual(saved_disk["root_filesystem"]["free_bytes"], root_disk.free)
 
-    def test_maintenance_includes_installed_development_timers_only(self) -> None:
+    def test_one_query_includes_host_jobs_and_installed_optional_timers(self) -> None:
         def properties(
             unit: str,
             _properties: tuple[str, ...],
@@ -186,19 +203,59 @@ class TestAgentHostReadiness(unittest.TestCase):
                 "ExecMainStatus": "0",
             }
 
-        with patch("lib.agent_cli._systemd_properties", side_effect=properties):
+        with self.systemd_query(properties) as query:
             result = _maintenance_status()
 
+        query.assert_called_once()
+        self.assertIn("basaltwater-storage", result["units"])
+        self.assertIn("basaltwater-maintenance-agent", result["units"])
+        self.assertIn("basaltwater-web-panel-audit", result["units"])
         self.assertIn("auto-update-node", result["units"])
         self.assertIn("auto-update-uv", result["units"])
         self.assertNotIn("auto-update-godot", result["units"])
         self.assertIn("auto-update-uv maintenance last failed", result["errors"])
+
+    def test_incomplete_timer_pairs_and_retained_failure_in_partial_output(self) -> None:
+        output = """
+Id=basaltwater-storage.timer
+LoadState=loaded
+ActiveState=active
+UnitFileState=enabled
+Unit=unrelated.service
+
+Id=basaltwater-storage.service
+LoadState=not-found
+Result=success
+
+Id=basaltwater-maintenance-agent.service
+LoadState=loaded
+ActiveState=inactive
+Result=exit-code
+ExecMainExitTimestampMonotonic=123
+ExecMainStatus=1
+
+Id=basaltwater-web-panel-audit.timer
+LoadState=not-found
+
+Id=basaltwater-web-panel-audit.service
+LoadState=not-found
+"""
+        with patch("lib.agent_cli._run_check", return_value=subprocess.CompletedProcess([], 1, output, "")):
+            result = _maintenance_status()
+        self.assertNotIn("basaltwater-web-panel-audit", result["units"])
+        self.assertIn("basaltwater-storage.service is not loaded", result["warnings"])
+        self.assertIn("basaltwater-storage.timer does not report basaltwater-storage.service as its target", result["warnings"])
+        self.assertIsNone(result["units"]["basaltwater-storage"]["last_result"])
+        self.assertIn("basaltwater-maintenance-agent maintenance last failed", result["errors"])
+        self.assertEqual(result["units"]["basaltwater-maintenance-agent"]["last_exit_status"], 1)
+        self.assertIsNone(result["units"]["basaltwater-maintenance-agent"]["active"])
 
     def test_maintenance_requires_observed_exit_for_success(self) -> None:
         for state, systemd_result, exit_at, status, expected_result, expected_status in (
             ("inactive", "success", "0", "0", None, None),
             ("activating", "success", "0", "0", None, None),
             ("inactive", "success", "123", "0", "success", 0),
+            ("inactive", "exec-condition", "0", "0", "exec-condition", None),
             ("failed", "resources", "0", "0", "resources", None),
             ("failed", "exit-code", "123", "1", "exit-code", 1),
         ):
@@ -217,7 +274,7 @@ class TestAgentHostReadiness(unittest.TestCase):
                         }
                     return {name: available[name] for name in requested if name in available}
 
-                with patch("lib.agent_cli._systemd_properties", side_effect=properties):
+                with self.systemd_query(properties):
                     result = _maintenance_status()
 
                 self.assertNotIn("auto-update-uv", result["units"])
@@ -253,7 +310,7 @@ class TestAgentHostReadiness(unittest.TestCase):
             return {name: available[name] for name in requested if name in available}
 
         with (
-            patch("lib.agent_cli._systemd_properties", side_effect=properties),
+            self.systemd_query(properties),
             patch("lib.systemd_timers.time.monotonic", return_value=1600),
         ):
             result = _maintenance_status()
@@ -288,7 +345,7 @@ class TestAgentHostReadiness(unittest.TestCase):
                         return {"LoadState": "loaded", "ActiveState": "inactive", "UnitFileState": "disabled"}
                     return {"LoadState": "loaded", "ActiveState": "failed", "Result": "exit-code", "ExecMainStatus": "1"}
 
-                with patch("lib.agent_cli._systemd_properties", side_effect=properties):
+                with self.systemd_query(properties):
                     result = _maintenance_status()
                 self.assertIn("security-monitor maintenance state could not be inspected; service-manager access may be unavailable", result["warnings"])
                 if unavailable == ".timer":
@@ -452,32 +509,6 @@ class TestAgentHostReadiness(unittest.TestCase):
                     "SwapFree:        524288 kB\n"
                 )
 
-            def properties(
-                unit: str,
-                _properties: tuple[str, ...],
-                *,
-                user: bool = False,
-            ) -> dict[str, str]:
-                if user:
-                    return {
-                        "MemoryCurrent": str(1800 * BYTES_PER_MB),
-                        "MemoryPeak": str(3 * BYTES_PER_GB),
-                        "TasksCurrent": "40",
-                    }
-                if unit.endswith(".timer"):
-                    return {
-                        "LoadState": "loaded",
-                        "ActiveState": "active",
-                        "UnitFileState": "enabled",
-                        "NextElapseUSecRealtime": "Fri 2026-08-28 03:00:00 CDT",
-                    }
-                return {
-                    "LoadState": "loaded",
-                    "ActiveState": "inactive",
-                    "Result": "success",
-                    "ExecMainStatus": "0",
-                }
-
             storage = {
                 "paths": {},
                 "size_bytes": {
@@ -499,7 +530,12 @@ class TestAgentHostReadiness(unittest.TestCase):
                     "lib.agent_cli._agent_storage_inventory",
                     return_value=storage,
                 ),
-                patch("lib.agent_cli._systemd_properties", side_effect=properties),
+                patch("lib.agent_cli._systemd_properties", return_value={"t3code.service": {
+                    "MemoryCurrent": str(1800 * BYTES_PER_MB),
+                    "MemoryPeak": str(3 * BYTES_PER_GB),
+                    "TasksCurrent": "40",
+                }}),
+                patch("lib.agent_cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
                 patch("lib.agent_cli.shutil.disk_usage", return_value=disk),
                 patch("lib.agent_cli.cleanup_codex_standalone_releases",
                       return_value=CodexCleanupResult(selected=('unused',))),

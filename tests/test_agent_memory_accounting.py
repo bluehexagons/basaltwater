@@ -142,7 +142,8 @@ class MemoryAccountingTests(unittest.TestCase):
                     patch("lib.agent_cli._read_meminfo", return_value={"MemTotal": 2 * BYTES_PER_GB, "MemAvailable": BYTES_PER_GB}), \
                     patch("lib.agent_cli._read_memory_capacity_bytes", return_value=4 * BYTES_PER_GB), \
                     patch("lib.agent_cli._agent_storage_inventory", return_value={"paths": {}, "size_bytes": {}, "codex_release_count": 0}), \
-                    patch("lib.agent_cli._systemd_properties", return_value={"MemoryCurrent": str(BYTES_PER_GB), "MemoryPeak": str(peak), "NRestarts": "1", "InvocationID": "a" * 32}), \
+                    patch("lib.agent_cli._systemd_properties", return_value={"t3code.service": {
+                        "MemoryCurrent": str(BYTES_PER_GB), "MemoryPeak": str(peak), "NRestarts": "1", "InvocationID": "a" * 32}}), \
                     patch("lib.agent_cli.inspect_service_memory", return_value=self.inspect()), \
                     patch("lib.agent_cli.inspect_workload_limits", return_value={}), \
                     patch("lib.agent_cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}), \

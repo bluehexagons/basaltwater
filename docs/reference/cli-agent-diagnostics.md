@@ -231,10 +231,13 @@ See [relay startup diagnosis](../agents/t3-service.md#diagnose-repeated-relay-tr
 
 `--capability host` reports memory and swap headroom, filesystem and bounded
 agent-storage use, T3 service cgroup counters, recurring maintenance timer
-state (including installed Node and Godot update jobs), the agent maintenance
-hold, and pending reboots. Advisory pressure appears as warnings; critical
-filesystem pressure or a recorded maintenance
-failure makes the capability unhealthy.
+state, the agent maintenance hold, and pending reboots. The timer check
+covers daily host storage maintenance and installed Node, Godot, uv, Codex
+authentication, maintenance agent and panel audit jobs. Doctor warns about
+inactive timers, missing services and unexpected timer targets. A null
+`last_result` means there is no confirmed result, even if systemd reports
+success without a recorded exit. Critical filesystem pressure or a recorded
+maintenance failure makes the capability unhealthy.
 It also reports the current process's affinity, inherited visible cgroup CPU
 quota and memory high/max, and timestamped pressure in `workload_limits`.
 T3 counters include descendants. `agent resources --json` returns these resource
