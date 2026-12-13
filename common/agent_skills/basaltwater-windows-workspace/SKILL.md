@@ -20,7 +20,8 @@ operations and inspect `$LASTEXITCODE` after native commands. The legacy
 | --- | --- |
 | Installed source or missing skills | `basaltw info` or `basaltw doctor --skills --json`. Compare the saved source and the active provider's catalog separately. |
 | Host tools, C++/SDK, Node pins or Godot | `basaltw doctor --json` and [development tools](references/development.md) |
-| Desktop control, handoff or supervised tasks | `basaltw desktop develop doctor --project PATH` for a project, then [desktop and tasks](references/desktop.md) |
+| Control, capture or hand off a window | [Native desktop](references/desktop.md) |
+| Run a project or recover a task | [Supervised jobs](references/desktop.md#run-a-project-task) · [Status and logs](references/desktop.md#recover-a-job) |
 | Setup, refresh, reboot, storage or streaming | [Setup and maintenance](references/setup.md) |
 | T3 source, connection or missing session tools | [T3 environment](references/t3.md) |
 

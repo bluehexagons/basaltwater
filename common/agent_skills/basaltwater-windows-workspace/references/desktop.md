@@ -6,15 +6,14 @@ session/API readiness without capture, input or app launch; `desktop status`
 also reports persistent human control state. A locked or secure desktop, other
 accounts/sessions and UAC prompts are outside the adapter.
 
-Run these commands from the prepared PowerShell 7 development shell. Doctor's
-`worker: WindowsPowerShell-5.1` describes a hidden, bounded UI Automation helper
-using Windows' .NET Framework assemblies; it does not describe your shell or
-the PowerShell 7 guardians used for project tasks. Basaltwater isolates the
-helper's module paths without changing your shell's `PSModulePath`. Keep using
-the public `basaltw` commands rather than dot-sourcing its internal worker code.
-Use `$PSVersionTable.PSVersion` to check your shell. Run project scripts with
-`pwsh.exe -NoProfile -File SCRIPT.ps1` in PowerShell 7; `powershell.exe` selects
-Windows PowerShell 5.1.
+Check persistent control first. Human override and disabled control block
+mutations and artifact or terminal handoff. Only an explicit human decision
+authorizes a change with `--human-approved`. While enabled, one worker can
+perform requested work without additional approval. Follow session browser
+policy. Keep using the public CLI from PowerShell 7 even when doctor identifies
+its hidden UI Automation helper as Windows PowerShell 5.1.
+
+## Capture and target a window
 
 Use `desktop windows` for handles, identities, generation and physical geometry.
 `desktop inspect --pid PID` returns bounded UI Automation controls and references.
@@ -32,8 +31,10 @@ changes invalidate the token; status/windows never renew it. Monitor captures
 cannot authorize window input. Token-bound holds preserve the absolute capture
 deadline through watchdog startup and first-down admission. Post-input
 `--observe [--output NEW.png]` retains completed input if the later capture fails.
-Read the PNG path from `result.output` or `result.observation.output`. Compact
-receipts support `map-point --capture RECEIPT.json --view-width W --view-height H`.
+Open the `screenshot` artifact and give its `capture_receipt` path to
+`map-point --capture RECEIPT.json --image-coordinates --x X --y Y`.
+For a resized view use `--view-width W --view-height H` and account for margins.
+Preserve the returned literal `input_context_argv` and `input_argv`.
 See the shared [observation contract](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/desktop-observations.md).
 During an active or uncertain keyboard lease, captures return a null observation
 ID with `observation_unavailable_reason: keyboard-lease-active-or-uncertain`.
@@ -53,6 +54,8 @@ for scan-code editing keys and text limits.
 partial failure attempts reverse-order key release. Queue acceptance does not
 verify application state; failed release requires inspection before continuing.
 
+## Hold and release input
+
 For frame-polled continuous keyboard state, `input hold --key W --milliseconds
 600` uses the same fresh window selectors and a finite 50–5000 ms lease.
 `--repeat-ms 100` opts into explicit repeated downs. The independent watchdog
@@ -70,6 +73,8 @@ lease; wheel deltas are bounded multiples of 120. Every send retains guards,
 ownership and deadlines. Short schedules can fail safely when guard overhead
 or machine load consumes their budget; there is no catch-up or replay.
 
+## Record GPU, timing or audio evidence
+
 For actual GPU pixels, explicitly select `desktop capture` with fresh window
 identity/generation/geometry and a new private directory. This WGC route records
 timestamped PNGs and client/DPI/display metadata and never mints input authority.
@@ -81,17 +86,14 @@ no recording. Helpers need existing optional C++/SDK tools. See
 [Windows evidence](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/windows-evidence.md)
 for limits, qualification and unsupported hardware/device boundaries.
 
-Human override/disabled control blocks mutations and artifact/terminal handoff.
-Observation remains available. Only an explicit human decision authorizes a
-`desktop control ... --human-approved` transition; the task alone is not approval
-to change it. While enabled, perform requested work without asking for a lease
-or repeated approval. There is one input controller at a time. Browser operations
-must still follow the active session's browser-tool policy.
+## Hand off to the user
 
 `desktop open PATH [--reveal]` opens a local artifact or selects it in Explorer.
 `desktop terminal --project PATH [--msvc]` opens the prepared PowerShell 7 shell,
 optionally with the supported x64 Visual Studio environment only in that child.
 Use these handoff commands when the human needs the output or a project terminal.
+
+## Run a project task
 
 Use `desktop develop --help` for task options and examples.
 `desktop develop doctor --project PATH` discovers project tools. `develop exec
@@ -111,14 +113,18 @@ Godot `develop editor|run|import --project PATH` honors `GODOT_BIN`, then the ma
 engine. Project pins, templates and build commands remain authoritative.
 
 For Electron tests, read the shared
-[platform testing guide](https://github.com/bluehexagons/basaltwater/blob/main/common/agent_skills/basaltwater-project-development/references/electron-testing.md#native-windows).
+[platform testing guide](../../basaltwater-project-development/references/electron-testing.md#native-windows).
 Use native Windows commands and graphics evidence; Xvfb and WSL results do not
 qualify the Windows executable. Preserve the sandbox and distinguish a rendered
 application frame from a successful launch or screenshot API call.
 
-Tasks return IDs; use `develop status ID`, `logs ID` and `cancel ID`. `--dry-run`
-does not create state. `--msvc`, `--env NAME=VALUE` and `--timeout SECONDS` apply
-only to the task. Real executables are accepted directly; scripts/batch launchers
+## Recover a job
+
+Retain `job.id` for `develop status ID`, `logs ID`, `wait ID` and `cancel ID`.
+A successful status read can describe failed work. Inspect `job.state` and the
+native `child_exit_code` separately. `--dry-run` creates no task.
+`--msvc`, `--env NAME=VALUE` and `--timeout SECONDS` apply only to the task.
+Real executables are accepted directly; scripts/batch launchers
 need an explicit executable wrapper. Scheduled guardians survive T3 closing,
 contain child processes and settle cleanup before recording completion. Private
 environment snapshots are removed afterward. Logs are bounded and require review
@@ -133,9 +139,12 @@ separately; the session-loaded skill revision can remain unknown.
 
 `develop wait ID [--timeout SECONDS]` waits for confirmed completion (default 60,
 range 1–86400), returning JSON with `WaitState`, `TimedOut` and `Receipt`.
-Exit 0 means completed success, 1 means failure or attention required, and 124
-means caller wait timeout. Wait timeout/Ctrl+C leaves the task running; task
-timeout remains separate in `Receipt.State`. Collect output with `logs`.
+Exit 0 means completed success. Exit 1 needs attention. Exit 124 means the
+caller wait expired. Reuse the same ID. Ctrl+C also ends the wait only.
+Inspect `Receipt.State` for a task timeout. For logs, `output_truncated`
+describes a bounded excerpt and `log_truncated` describes retained stream loss.
+
+## Verify a test session
 
 Opt-in `develop exec|node|run --test-session` creates a disposable profile and
 retains provenance/logs/artifacts with the task receipt. The project must honor
@@ -153,6 +162,8 @@ sections remain explicit; mode refresh and scale do not establish per-window
 DPI, HDR, renderer GPU selection or actual frame pacing. See the
 [environment report](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/windows-environment.md).
 Recording remains separate.
+
+## Interpret timing and log retention
 
 Status includes UTC execution boundaries and monotonic elapsed seconds from gate
 release preparation through confirmed cleanup, excluding queue time. Unknown or

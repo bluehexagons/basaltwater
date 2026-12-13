@@ -127,7 +127,7 @@ accessibility snapshot. Inspect pointer lock when a click is acknowledged and
 the game shows no expected response. Viewport presets test
 layout. Touch and relative pointer input need a browser path that supports
 those events. See the [canvas workflow](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/browser-t3-preview.md#canvas-input-and-viewport-emulation).
-Use the [offline-cache check](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/browser-automation.md#offline-cache-freshness)
+Use the [offline-cache check](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/browser-readiness.md#offline-cache-freshness)
 for stale builds. Keep recordings short and verify the transferred artifact
 before linking it.
 

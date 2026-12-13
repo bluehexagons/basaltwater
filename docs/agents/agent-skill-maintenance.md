@@ -44,8 +44,9 @@ make artifact-check
   reference sizes. It measures neither prompt tokens nor actual reads.
   Run the Codex skill validator when available for YAML and naming checks.
 - Contract tests parse fenced bash, sh and fish examples for `basaltw` and
-  `basaltwater-web` without executing operations. Check effects and expected
-  outputs against the implementation. Test affected providers and capability
+  `basaltwater-web` without executing operations. They also parse inline Linux
+  doctor and manifest selectors, and validate follow-up examples against the
+  runner's current schema. Check effects and outputs against the implementation. Test affected providers and capability
   combinations, including the existing-installation case.
 - The wheel check compares the full set of skill paths with the checkout and
   exercises the installed CLI. For installer changes also run

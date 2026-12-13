@@ -19,7 +19,8 @@ renderer and output in the project.
 | Vector, raster, audio or video work | [Media](references/media.md) |
 | Capture backend, resolution or post-refresh evidence | [Rendering](references/rendering.md) |
 | Wayland consent, saved grants, sleep or handoff | [Native control](references/native-control.md) |
-| Observe, input or recover stuck keys | [Control recipes](references/native-control-recipes.md) |
+| Observe or act | [Accessible controls](references/native-control-recipes.md#inspect-accessibility-controls) · [Capture and mapping](references/native-control-recipes.md#capture-the-selected-monitor) · [Input](references/native-control-recipes.md#send-keys-and-gestures) |
+| Diagnose input or recording | [Stuck keys](references/native-control-recipes.md#missing-or-stuck-physical-keys) · [Recordings](references/native-control-recipes.md#verify-recordings) |
 | Game playtest and qualification | [Game testing](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/game-testing.md) |
 
 ## Native control

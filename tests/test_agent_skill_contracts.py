@@ -48,6 +48,23 @@ class AgentSkillContractTest(unittest.TestCase):
         self.assertEqual(checked, set(parsers))
         self.assertTrue({"bash", "fish"}.issubset(checked_shells))
 
+    def test_inline_discovery_selectors_match_the_cli(self) -> None:
+        # The short routes live in tables and prose, outside shell examples.
+        root = Path(AGENT_SKILLS_ROOT).resolve()
+        parser = create_basaltwater_parser()[0]
+        commands = set()
+        for directory in (root, root.parents[1] / "docs/agents"):
+            for path in directory.rglob("*.md"):
+                text = path.read_text(encoding="utf-8")
+                commands.update(re.findall(
+                    r"(?<!`)`basaltw (agent (?:manifest|doctor|browser doctor)\b[^`]*?--[^`]+)`", text,
+                ))
+        self.assertTrue(commands)
+        with patch("subprocess.Popen", side_effect=AssertionError("Examples must not run")):
+            for command in sorted(commands):
+                with self.subTest(command=command):
+                    parser.parse_args(shlex.split(command))
+
     def test_follow_up_examples_match_the_current_report_schema(self) -> None:
         root = Path(AGENT_SKILLS_ROOT).resolve()
         for path in (

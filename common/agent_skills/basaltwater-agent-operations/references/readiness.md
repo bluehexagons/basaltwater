@@ -9,6 +9,10 @@ basaltw agent doctor --capability development --tool codex --json
 basaltw agent doctor --all-capabilities --json
 ```
 
+For managed browser checks, see [Playwright readiness](playwright.md).
+Use the `browser` capability only on hosts where that integration is expected.
+`--all-capabilities` requests every capability, including browser and T3.
+
 The comprehensive check inventories every default terminal client but requires
 only those currently installed. Use explicit `--tool` flags when an absent
 client should make readiness fail; each selected tool is then required.

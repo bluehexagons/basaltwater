@@ -1,9 +1,10 @@
 # Use a configured desktop browser
 
-Discover installed browsers with `basaltw agent manifest REPOSITORY --capability browser --json`
-and read the installed desktop skill before launch, capture, or input. On an
-XRDP VM, check `basaltw desktop status` and `basaltw desktop doctor`; use
-`desktop start` when needed within the authorized task. For a fresh Firefox
+Discover a desktop browser with `basaltw agent manifest . --application firefox-esr --json`
+or substitute the requested application. Read the desktop skill before launch,
+capture or input. On XRDP check `basaltw desktop status` and
+`basaltw desktop doctor`. Use `desktop start` when needed for authorized work.
+For a fresh Firefox
 profile use `basaltw desktop develop browser --browser firefox-esr --project
 REPOSITORY --url URL --json`. Use `--browser chromium` or `--browser librewolf`
 to test either native alternative. The task reports its private profile and

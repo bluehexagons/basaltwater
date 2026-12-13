@@ -13,8 +13,8 @@ workflow needed for the task.
 | Need | Workflow |
 | --- | --- |
 | T3 collaborative preview, private routes, or Chrome host problems | [Shared preview reference](../basaltwater-project-development/references/collaborative-preview.md) |
-| Managed Playwright readiness or repeatable browser checks | [Playwright](references/playwright.md) |
-| Canvas/WebGL controls or gameplay timing | [Canvas testing](references/canvas.md) |
+| Managed Playwright readiness or repeatable browser checks | [Playwright](../basaltwater-agent-operations/references/playwright.md) |
+| Canvas/WebGL controls or gameplay timing | [Canvas testing](../basaltwater-agent-operations/references/playwright.md#canvas-and-held-input) |
 | Native dialogs, desktop integration, or visual fallback | [Desktop browser](references/desktop-browser.md) |
 
 When session policy permits fallback, use a ready configured option or the

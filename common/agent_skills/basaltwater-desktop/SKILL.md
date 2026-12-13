@@ -24,7 +24,7 @@ Xorg session with the human. For readiness alone use status or doctor.
 | Task | Procedure |
 | --- | --- |
 | Launch, wait, hand off or log out | [Session lifecycle](references/session.md) |
-| Inspect accessibility, capture pixels or send input | [Observations](references/interaction.md) |
+| Inspect or act on a control | [Accessibility](references/interaction.md#find-and-use-a-control) · [Capture and input](references/interaction.md#map-a-capture-to-input) |
 | Position windows or run a short sequence | [Window controls](references/windows.md) |
 | Find an application or check rendering | [Applications](references/applications.md) |
 | Edit, save and reopen an asset | [Blender](references/blender.md) · [Images, sound, scores and video](references/media.md) |

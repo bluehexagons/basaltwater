@@ -37,8 +37,9 @@ basaltw agent doctor HOST USER --all-capabilities --json
 basaltw agent maintenance status HOST USER
 ```
 
-`--all-capabilities` checks provisioned capabilities and installed terminal
-clients. Require a particular client with `--tool codex`. For a deliberate
+`--all-capabilities` checks host, development, browser and T3, plus installed
+terminal clients. Select individual capabilities on hosts without those
+integrations. Require a client with `--tool codex`. For a deliberate
 upgrade, preview `basaltw agent update HOST USER --tool codex --dry-run`
 and repeat without `--dry-run` to apply. [T3 updates](t3-service.md#service-and-update-model),
 saved setup for skill refresh and [maintenance holds](../operations/maintenance.md#agent-maintenance-holds)

@@ -19,6 +19,8 @@ checks that process, not document readiness. Task launches enable GTK/Qt
 accessibility in their environment, preserving desktop-wide preferences.
 Isolate test profiles to avoid reusing a personal application instance.
 
+## Capture the selected monitor
+
 `screenshot --output /absolute/task/new.png` captures the selected monitor,
 returns `generation` and `geometry`, and creates a private new file. Capture
 before input, inspect it locally, identify the application and ensure focus.
@@ -43,29 +45,12 @@ window expired or little time remains. Null age means no current capture.
 Freshness does not establish focus, scene correctness or target stability.
 See the [capture-window procedure](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/game-testing.md#keep-decisions-inside-the-capture-window).
 
-Use `screenshot --crop X Y WIDTH HEIGHT` to inspect a bounded rectangle of that
-same selected monitor. `geometry` remains the full-monitor pixel dimensions;
-`image_geometry` describes the PNG and `image_origin` gives its monitor-pixel
-offset. Convert a point in the cropped PNG with
-`monitor_x = image_origin[0] + crop_x` and
-`monitor_y = image_origin[1] + crop_y`, then pass those monitor coordinates and
-the full `geometry` to input. Portal logical scaling is applied afterward by
-the helper. Crop bounds are validated against the captured frame, and a crop
-change counts as `changed` even when its pixel hash is identical. Cropping is
-a monitor observation, not private window capture or compositor targeting.
-The output, compact observation and evidence record retain this mapping.
+## Map a capture to input
 
-When the image is presented at a different size, calculate monitor coordinates
-before input with `basaltw desktop --native map-point --geometry WIDTH HEIGHT
---view-geometry WIDTH HEIGHT --x X --y Y`. Use the full-monitor capture geometry,
-the size of the entire PNG as presented (excluding viewer margins), and points
-relative to that view. Pass the same `--crop` for a cropped capture; optional
-paired `--to-x`/`--to-y` map a drag endpoint. The read-only result includes
-per-axis scale, origin and `input_argv`. Pass those literal arguments directly.
-The input helper handles portal logical scaling. This calculation uses only the
-supplied geometry and cannot refresh an expired observation.
-For unknown viewer transforms, obtain a known full view or a bounded native crop.
-See [mapping examples and playtest qualification](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/game-testing.md).
+Use `screenshot --crop X Y WIDTH HEIGHT` to bound a monitor capture.
+`geometry` remains the full monitor size. `image_geometry` and `image_origin`
+describe the PNG and its monitor offset. A crop can still contain another
+window. For a requested private window capture report that limitation.
 
 From `screenshot --compact`, open the `screenshot` entry in `artifacts` to inspect
 the PNG. Pass the `capture_receipt` entry's path to `map-point
@@ -73,8 +58,12 @@ the PNG. Pass the `capture_receipt` entry's path to `map-point
 For viewer margins add `--view-origin LEFT TOP`; points include those offsets.
 This mode checks frame identity, transform and helper freshness together,
 returning `input_context_argv` and `input_argv` as literal argument arrays. It
-makes a read-only status request. A changed or recentered target
-requires fresh inspection even when the token remains valid.
+makes a read-only status request. Use `--image-coordinates` for exact PNG
+pixels. Map a drag endpoint with paired `--to-x` and `--to-y`. Append the
+context arguments before the input action and point arguments after it.
+The mapper already includes crop offsets. The helper applies portal scaling.
+Mapping never renews the token. Recapture a moved or recentered target.
+Geometry-only mapping lacks the receipt's freshness and identity checks.
 
 For a known-size view, use `screenshot --compact --preview-width 1200`.
 Open the `screenshot_preview` artifact and pass its exact coordinates to
@@ -87,6 +76,8 @@ verified preview and attach it in the same tool exchange as the capture or
 observed input. Avoid a separate model request just to open the image.
 Keep the original result on viewer failure and inspect before deciding the
 next action. See the [paired controller example](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/playtest-preparation.md#pair-the-verified-preview-with-the-result).
+
+## Check delivery and recorder capacity
 
 Native failures preserve `reason`, `dispatch_stage` and `input_delivery`.
 `not-sent` proves a guard refused before dispatch; `completed` preserves input
@@ -104,6 +95,10 @@ checkpoints under the same match clocks. Record owner waits and timing changes
 explicitly; check due reviews in the controller's normal loop. `evidence closeout`
 saves a new inventory/verification receipt without deleting media or stopping
 processes. See the [evaluation recipes](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/desktop-evaluation.md#durable-controller-checkpoints).
+
+## Send keys and gestures
+
+Use fresh values for each action. The examples are independent.
 
 ```fish
 basaltw desktop --native input click --generation GEN --geometry 2560 1440 --x 400 --y 200
@@ -130,10 +125,8 @@ presses in order and releases in reverse. Use `--hold-ms` and `--observe` as
 with symbolic chords. Layout, shortcuts and application focus still affect
 the result. This uses the portal's
 [NotifyKeyboardKeycode method](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html).
-Verify delivered application events before claiming binding coverage: a native
-Godot 4.7.2 probe reported bracket physical codes 123/125 on Wayland and 91/93
-on XWayland for the same evdev codes 26/27. Physical injection does not normalize
-an engine's backend-specific key mapping. See the
+Verify the delivered event in the application. The same evdev input can
+produce different engine codes on Wayland and XWayland. See the
 [dated qualification](https://github.com/bluehexagons/basaltwater/blob/main/docs/testing/cachyos-desktop-evidence.md#native-keyboard-and-task-inventory-improvements-2026-11-02).
 
 `status.input_capabilities` identifies helpers supporting physical input;
@@ -171,6 +164,8 @@ and checks the human control revision between characters. In Blender's console, 
 `exec(open('/absolute/task/edit.py').read())` command, inspect the typed command,
 then submit Return. Do not type long scripts rapidly into the console.
 
+## Observe the outcome
+
 For post-input evidence, add `--observe --settle-ms 150` to `input`. After input
 release it waits the requested 0–5000 ms (default 120), skips the capture
 stream's first sample and awaits a subsequent sample within eight seconds.
@@ -196,6 +191,8 @@ Compact output retains path, generation, geometry, timestamps, pixel hash and
 `changed` (null for the first comparison); full screenshot/status/doctor output
 remains available. Pixel equality is not an application liveness assertion.
 
+## Verify recordings
+
 For manual playtest reports, `evidence start --project PATH --json` records
 this helper's actions privately without text, key values or argv. Finish with
 `evidence finish --task TASK_ID --renderer 'renderer/device from app log' --json`.
@@ -216,6 +213,8 @@ project's run/phase/assistance record. See the
 [playtest guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/game-testing.md)
 for immutable observer packets, update retests, long-run recording segments,
 cleanup inventories and capability boundaries.
+
+## Inspect accessibility controls
 
 For semantic controls use `inspect --pid PID --name NAME --role ROLE` with
 exact selectors; scope repeated reads to an observed `--root` where possible.
