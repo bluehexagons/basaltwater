@@ -32,6 +32,7 @@ from lib.publishing_build_status import project_build_sources
 from lib.publishing_git_project import review_git_project
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError
 from lib.publishing_itch import queue_check, work_check
+from lib.publishing_plan import parse_plan, review_plan
 from lib.publishing_preparation import work_preparations
 from lib.publishing_rollouts import approve_rollout, confirm_steam, import_github_group, remove_track, review_token, rollout_details, save_group, save_track, start_rollout
 from lib.publishing_steam import set_api_key_from_panel
@@ -193,6 +194,117 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertEqual(self.publisher.store.get(db, "projects", recovered["steam"])["target"], "2345")
         self.assertEqual(retried.kwargs["headers"]["Location"], github_projects.project_href(group, track=recovered["id"]))
 
+    def test_panel_two_depot_steam_release_reuses_one_upload_and_rechecks_rollback(self):
+        group = import_github_group(self.publisher, "Studio/Game", 123, False)
+        tools = self.state.features().tools
+        flow = panel.publishing_workflow
+        tag = "v1.10.23"
+        plan = {"version": 2, "builds": {"windows": {"archive": "game_{version}_win.zip"},
+                                         "linux": {"archive": "game_{version}_linux.zip"}},
+                "steam": {"full": {"app": "100", "depots": {"101": "windows", "102": "linux"},
+                                   "testing_branch": "canary", "version_branch": "v{major}.{minor}.x", "stable_line": "1.10"}}}
+        tracks = parse_plan(json.dumps(plan).encode())
+        token = review_plan(self.publisher, group, tracks, tools, steam_username="operator")
+        review_plan(self.publisher, group, tracks, tools, steam_username="operator", expected=token)
+        files = {"42": archive_bytes("windows"), "43": archive_bytes("linux")}
+        metadata = release(files["42"], tag=tag, asset="game_1.10.23_win.zip")
+        metadata["assets"] += release(files["43"], tag=tag, asset="game_1.10.23_linux.zip", asset_id=43)["assets"]
+
+        @contextmanager
+        def respond(path, accept, token, *, download=False, timeout=30):
+            yield BytesIO(files[path.rsplit("/", 1)[1]] if download else json.dumps(metadata).encode())
+
+        self.enterContext(patch("lib.publishing_github._response", side_effect=respond))
+        self.enterContext(patch.object(self.state.publishing, "start_worker"))
+        self.enterContext(patch.object(flow, "api_key_saved", return_value=True))
+        live = {"public": {"buildid": 12}, "canary": {"buildid": 13}, "v1.10.x": {"buildid": 0}}
+        self.enterContext(patch("lib.publishing_steam.request", return_value={"betas": live}))
+        self.enterContext(patch("lib.publishing_worker.executable", return_value="/fixture/steamcmd"))
+        upload = self.enterContext(patch("lib.publishing_worker.execute", return_value={"state": "uploaded", "receipt": "456"}))
+        project = group["id"]
+        proposal = flow.release_preview(self.publisher, project, tools, "all", flow.release_catalog(self.publisher, project, tag)[0])
+        record = flow.start_release(self.publisher, proposal, proposal["id"], tools)
+        context = {"group": project, "id": record["id"]}
+
+        def details():
+            return flow.workspace_details(self.publisher, project, record["id"])
+
+        def action(step, **fields):
+            page, location = flow.action(self.state, "", {**context, "step": step, **fields})
+            self.assertTrue(location, re.findall(r'<p class="status[^"]*">([^<]+)', page))
+
+        for stage in ("testing", "live"):
+            work_preparations(self.publisher)
+            current = details()
+            self.assertEqual(current["stage"], stage)
+            self.assertTrue(current["review"], current["current"][0]["members"][0]["request"])
+            action("approve", confirmation="yes", revision=current["review"])
+            work(self.publisher)
+            rollout = current["current"][0]["rollout"]["id"]
+            upload.assert_called_once()
+            if stage == "testing":
+                live["canary"]["buildid"] = 456
+                action("verify-steam", rollout=rollout)
+                self.assertIn("v1.10.x", flow.render_status(self.state, details()))
+                action("promote", confirmation="yes")
+        html = flow.render_status(self.state, details())
+        self.assertIn("Verify v1.10.x", html)
+        self.assertNotIn("Verify Steam switch", html)
+        live["v1.10.x"]["buildid"] = 456
+        action("verify-version", rollout=rollout, version_branch="v1.10.x")
+        self.assertIn("Verify Steam switch", flow.render_status(self.state, details()))
+        live["v1.10.x"]["buildid"] = 999
+        live["public"]["buildid"] = 456
+        error, location = flow.action(self.state, "", {**context, "step": "verify-steam", "rollout": rollout})
+        self.assertFalse(location)
+        self.assertIn("has not reported", error)
+        self.assertFalse(details()["complete"])
+        live["v1.10.x"]["buildid"] = 456
+        action("verify-steam", rollout=rollout)
+        self.assertTrue(details()["complete"])
+        page = self.handler(github_projects.project_href(project))
+        page.do_GET()
+        html = page._send.call_args.args[1]
+        self.assertIn("Edit version branches", html)
+        self.assertIn("v1.10.x · BuildID 456", html)
+
+    def test_steam_version_setup_previews_missing_branch_without_switching(self):
+        self.enterContext(patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True))
+        group = import_github_group(self.publisher, "Studio/Example", 123, False)
+        catalog = [release_fixture(repository=group["github_repository"])]
+        fields = {"csrf": self.state.csrf_token, "group": group["id"], "tag": catalog[0][0]}
+        setup = {**fields, "role_windows": "game-windows.zip", "depot_windows": "101", "username": "operator",
+                 "steam_full": "100", "beta_full": "qa", "version_branch_full": "v{major}.{minor}.x", "stable_line_full": "1.2"}
+        with patch.object(github_projects.quick_setup, "release_catalog", return_value=catalog):
+            review = self.handler(github_projects.ACTION, {**setup, "step": "quick-review"})
+            review.do_POST()
+            html = review._send.call_args.args[1]
+            self.assertIn("v1.2.x", html)
+            token = re.search(r'name="plan_review" value="([^"]+)"', html)[1]
+            saved = self.handler(github_projects.ACTION, {**setup, "step": "quick-save", "plan_review": token})
+            saved.do_POST()
+        flow = panel.publishing_workflow
+        self.enterContext(patch.object(flow, "release_catalog", return_value=catalog))
+        self.enterContext(patch.object(flow, "api_key_saved", return_value=True))
+        observed = {"betas": {"public": {"buildid": 12}, "qa": {"buildid": 13, "reqpassword": True},
+                              "v1.1.x": {"buildid": 11}, "other": {"buildid": 10}}}
+        lookup = self.enterContext(patch("lib.publishing_steam.request", return_value=observed))
+        page = self.handler(saved._send.call_args.kwargs["headers"]["Location"])
+        page.do_GET()
+        html = page._send.call_args.args[1]
+        self.assertIn("Steam rollback · v1.2.x", html)
+        self.assertIn("Check live Steam branches", html)
+        lookup.assert_not_called()
+        revision = re.search(r'name="revision" value="([^"]+)"', html)[1]
+        request = self.handler(flow.ACTION, {**fields, "step": "branches", "scope": "all", "revision": revision})
+        request.do_POST()
+        html = request._send.call_args.args[1]
+        lookup.assert_called_once_with(self.state.publishing, "GetAppBetas", {"appid": "100"})
+        for label in ("Testing · qa", "Password required", "BuildID 13", "v1.1.x", "v1.2.x", "Missing", "Back to release review"):
+            self.assertIn(label, html)
+        self.assertNotIn("BuildID 10", html)
+        self.assertEqual(self.publisher.status(include_tools=False)["runs"], [])
+
     def test_github_quick_setup_and_combined_review_require_explicit_post(self):
         self.enterContext(patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True))
         group = import_github_group(self.publisher, "Studio/Example", 123, False)
@@ -340,6 +452,22 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("depot 125", stale)
         self.add_testing(self._testing_fields(stale), beta_full="qa").send_response.assert_called_once_with(303)
 
+    def test_git_version_policy_is_in_the_review_and_only_on_default(self):
+        (self.repo / ".git").mkdir()
+        data = {"location": str(self.repo), "app": "100", "depot": "101", "beta": "qa", "username": "operator",
+                "version_branch": "{major}.{minor}.x", "stable_line": "1.10"}
+        tools = frozenset({"steamcmd"})
+        plan = review_git_project(self.publisher, data, tools)
+        review = git_projects.render(self.state, "", data, plan=plan)
+        self.assertIn("Rollback before Default · 1.10.x", review)
+        with self.assertRaisesRegex(ValueError, "setup changed"):
+            review_git_project(self.publisher, {**data, "stable_line": "1.11"}, tools, expected=plan["revision"])
+        review_git_project(self.publisher, data, tools, expected=plan["revision"])
+        with self.publisher.store.transaction() as db:
+            tracks = {item["name"]: item for item in self.publisher.store.records(db, "publishing_tracks")}
+        self.assertEqual(tracks["Default"]["stable_line"], "1.10")
+        self.assertNotIn("version_branch", tracks["Testing"])
+
     def test_add_testing_from_git_project_uses_all_default_channels(self):
         (self.repo / ".git").mkdir()
         tools = frozenset({"butler"})
@@ -464,9 +592,9 @@ class PublishingPanelTests(unittest.TestCase):
         from lib.publishing_steam import testing_branches
 
         group = import_github_group(self.publisher, "Studio/Game", 123, True)
-        branches = {"public": {"default": True}, "release": {"default": True},
-                    "friends": {"default": False, "password_required": True}}
-        with patch("lib.publishing_steam._app_branches", return_value=branches) as lookup:
+        branches = {"betas": {"public": {"buildid": 12}, "release": {"buildid": 12, "isdefault": True},
+                              "friends": {"buildid": 13, "reqpassword": True}}}
+        with patch("lib.publishing_steam.request", return_value=branches) as lookup:
             self.assertEqual(testing_branches(self.publisher, "100"), [("friends", "friends · password required")])
             with self.assertRaises(ValueError):
                 testing_branches(self.publisher, "invalid")

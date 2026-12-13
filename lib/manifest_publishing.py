@@ -10,6 +10,7 @@ import stat
 import zipfile
 
 from lib.atomic_io import read_regular_file
+from lib.publishing_branches import version_target
 from lib.publishing_github import MAX_ARCHIVE_BYTES, expand_asset_pattern, release_asset_name, release_zip_entries
 from lib.publishing_plan import PLAN_MAX_BYTES, parse_plan
 from lib.publishing_platforms import itch_browser_channel
@@ -139,6 +140,15 @@ def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
     audiences = {stage: set() for stage in STAGES}
     routes = set()
     for track in parse_plan(raw):
+        steam = track["steam"] or {}
+        rollback = steam.get("version_branch", "")
+        if rollback:
+            try:
+                rollback = version_target(steam, tag) if tag else rollback
+                guidance.append(f"Steam App {steam['app']} · Record the same BuildID on {rollback} before Default.")
+            except ValueError as exc:
+                issues.append(str(exc))
+                rollback = ""
         stage = _stage({**track, "branch": (track["steam"] or {}).get("branch", "")})
         edition = track["edition"]
         if stage:
@@ -157,6 +167,7 @@ def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
             if stage:
                 audiences[stage].add((edition, depot, name, unwrap))
             rows.append({"track": track["name"], "edition": edition, "destination": address,
+                         **({"version_branch": rollback} if rollback and depot else {}),
                          "browser": browser, "unwrap": unwrap, "archive": name, "status": "resolved" if tag else "pattern"})
 
     if audiences["testing"] and audiences["live"]:

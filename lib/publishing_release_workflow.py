@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from lib.publishing import Publishing, destination_revision, target
+from lib.publishing_branches import version_target
 from lib.publishing_github import expand_asset_pattern, published_release_archives
 from lib.publishing_itch import failed_check, queue_check, status_build_id
 from lib.publishing_platforms import itch_browser_channel, suggest_itch_archive
@@ -183,6 +184,7 @@ def release_preview(manager: Publishing, group_id: str, tools: frozenset[str], s
         group = _require(db, "publishing_groups", group_id, "project")
         stages = _track_set(manager, db, group, tools, scope)
     entries = {stage: [] for stage in STAGES}
+    version_issues = []
     audience = {stage: set() for stage in STAGES}
     for stage, tracks in stages.items():
         for config in tracks:
@@ -197,7 +199,13 @@ def release_preview(manager: Publishing, group_id: str, tools: frozenset[str], s
             else:
                 bindings, rows = _bindings(config, tag, assets)
             track = config["track"]
+            try:
+                rollback = version_target(track, tag)
+            except ValueError as exc:
+                rollback = ""
+                version_issues.append(str(exc))
             entries[stage].append({"track": track["id"], "revision": digest(track), "sources": digest(config["revisions"]),
+                                   **({"version_branch": rollback} if rollback else {}),
                                    "edition": config["edition"], "archives": bindings, "rows": rows})
             for row in rows:
                 project = row["project"]
@@ -212,10 +220,13 @@ def release_preview(manager: Publishing, group_id: str, tools: frozenset[str], s
             errors.append("Default uses a build or Steam depot that Testing does not cover. Review the project’s archive and storefront settings.")
     plan = {stage: [{key: value for key, value in item.items() if key != "rows"} for item in tracks]
             for stage, tracks in entries.items()}
+    if version_issues and not entries["testing"]:
+        errors.extend(version_issues)
     key = digest([group_id, group.get("github_id") or group["git_source"], tag, scope, plan])[:40]
     return {"id": key, "group": group, "tag": tag, "prerelease": prerelease, "scope": scope, "plan": plan,
             "tracks": [item["track"] for configs in stages.values() for item in configs],
-            "entries": entries, "blocked": bool(errors), "plan_error": errors[-1] if errors else ""}
+            "entries": entries, "blocked": bool(errors), "plan_error": errors[-1] if errors else "",
+            "default_error": " ".join(dict.fromkeys(version_issues))}
 
 
 def _queue_stage(manager: Publishing, db, workspace: dict, stage: str, tools: frozenset[str]) -> None:
@@ -272,6 +283,8 @@ def start_release(manager: Publishing, preview: dict, expected: str, tools: froz
         if initial == "live" and preview["prerelease"]:
             raise RolloutError("GitHub marks this as a prerelease. Set up Testing or choose a published release.")
         record = {key: preview[key] for key in ("id", "tag", "scope", "plan")}
+        if preview.get("default_error"):
+            record["default_error"] = preview["default_error"]
         if repeat:
             record.update(id=key, original=expected, repeat=repeat)
             if group.get("git_source"):
@@ -298,6 +311,9 @@ def _default_destinations(db, workspace, tracks, builds):
             before = (builds.branches.get((target_name, branch.casefold())) if provider == "steamcmd"
                       else builds.channels.get(target_name))
             destinations.append(dict(edition=entry["edition"], provider=provider, target=target_name, branch=branch, before=before))
+            if provider == "steamcmd" and (rollback := entry.get("version_branch")):
+                destinations.append(dict(edition=entry["edition"], provider=provider, target=target_name, branch=rollback,
+                                         before=builds.branches.get((target_name, rollback.casefold()))))
     return destinations
 
 
@@ -322,6 +338,14 @@ def workspace_details(manager: Publishing, group_id: str, workspace_id: str, *, 
     sources = {}
     testing_changed = plan_changed(db, workspace, tracks, sources, stage="testing")
     default_changed = plan_changed(db, workspace, tracks, sources, stage="live")
+    default_error = ""
+    if not default_changed:
+        for entry in workspace["plan"]["live"]:
+            try:
+                version_target(tracks[entry["track"]], workspace["tag"])
+            except ValueError as exc:
+                default_error = str(exc)
+                break
     blocked = (testing_changed or default_changed or len(commits) > 1
                or any(details["changed"] or details["commit_mismatch"] for details in current))
     mismatch = False
@@ -362,7 +386,8 @@ def workspace_details(manager: Publishing, group_id: str, workspace_id: str, *, 
     return {"workspace": workspace, "group": group, "stage": stage, "stages": stages, "current": current, "ready": ready,
             "review": token, "blocked": blocked, "mismatch": mismatch, "web_missing": web_missing,
             "complete": complete, "replaced": replaced, "testing_changed": testing_changed,
-            "default_changed": default_changed, "historical": historical, "destinations": destinations}
+            "default_changed": default_changed, "default_error": default_error,
+            "historical": historical, "destinations": destinations}
 
 
 def stage_itch_uploads(view: dict) -> tuple[list[dict], str]:
@@ -387,12 +412,13 @@ def check_stage_channels(manager: Publishing, group_id: str, workspace_id: str, 
 
 
 def confirm_stage_steam(manager: Publishing, group_id: str, workspace_id: str, rollout_id: str,
-                        build_id: str, principal: str, *, checked: bool = False) -> None:
+                        build_id: str, principal: str, *, checked: bool = False, version_branch: str = "") -> None:
     with manager.store.transaction() as db:
         view = workspace_details(manager, group_id, workspace_id, db=db)
         if view["blocked"] or view["replaced"] or not any(item["rollout"]["id"] == rollout_id for item in view["current"]):
             raise RolloutError("Resolve the shared release review before recording a switch.")
-        confirm_steam(manager, rollout_id, build_id, principal, checked=checked, workspace=workspace_id, db=db)
+        confirm_steam(manager, rollout_id, build_id, principal, checked=checked, workspace=workspace_id,
+                      version_branch=version_branch, db=db)
 
 
 def approve_stage(manager: Publishing, group_id: str, workspace_id: str, expected: str,
@@ -408,6 +434,8 @@ def approve_stage(manager: Publishing, group_id: str, workspace_id: str, expecte
 
 def prepare_live(manager: Publishing, group_id: str, workspace_id: str, principal: str, tools: frozenset[str]) -> None:
     view = workspace_details(manager, group_id, workspace_id)
+    if view["default_error"]:
+        raise RolloutError(view["default_error"])
     if view["stage"] == "testing" and view["replaced"]:
         raise RolloutError("A Testing build changed. Restart Testing and playtest this version again.")
     if view["default_changed"]:

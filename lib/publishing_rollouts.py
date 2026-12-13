@@ -8,10 +8,12 @@ import re
 
 from lib.publishing import Publishing, destination_revision, project_revision, provider, steam_depots, target
 from lib.publishing_archive import retained_archives
+from lib.publishing_branches import owns_version_branch, valid_branch, version_policy, version_target
 from lib.publishing_build_status import BuildSource, project_build_sources
 from lib.publishing_github import ReleaseImportError, published_release_archives, release_asset_name
 from lib.publishing_itch import allow_retry_from_panel, queue_check, rollout_channel_status, status_build_id
 from lib.publishing_platforms import itch_browser_channel
+from lib.publishing_playtest import PlaytestBuilds
 from lib.publishing_preparation import _queue_preparation, queue_archive_restore, queue_rollout_preparation, remember_archive_selection
 from lib.publishing_store import PublishingBusy, digest, identifier, now, safe_text
 from lib.release_management import validate_release_tag
@@ -230,16 +232,25 @@ def remove_group(manager: Publishing, group_id: str, expected: str) -> None:
 
 
 def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch: str, itch: list[str],
-               *, track_id: str = "", expected: str = "", edition: str = "", db=None) -> dict:
+               *, track_id: str = "", expected: str = "", edition: str = "", version_branch: str = "",
+               stable_line: str = "", db=None) -> dict:
     try:
         name = safe_text(name.strip(), limit=60)
     except ValueError:
         raise RolloutError("Enter a track name of up to 60 characters.") from None
     branch = branch.strip()
-    if bool(steam) != bool(branch) or branch and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", branch):
+    if bool(steam) != bool(branch) or branch and not valid_branch(branch):
         raise RolloutError("Select a Steam destination and enter its branch, such as default or testing.")
     if branch.lower() in {"public", "default"}:
         branch = "default"
+    policy = {}
+    if version_branch or stable_line:
+        if branch != "default":
+            raise RolloutError("Configure rollback branches on the Default Steam track only.")
+        try:
+            policy = version_policy(version_branch, stable_line)
+        except ValueError as exc:
+            raise RolloutError(str(exc)) from None
     if not (steam or itch) or len(itch) > MAX_ITCH_CHANNELS or len(set(itch)) != len(itch):
         raise RolloutError(f"Choose a Steam destination or up to {MAX_ITCH_CHANNELS} distinct itch.io channels.")
     with (manager.store.transaction() if db is None else nullcontext(db)) as db:
@@ -276,6 +287,9 @@ def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch
                 raise RolloutError("An itch.io channel can belong to one track. Choose a separate testing or default channel.")
             if steam and other["steam"] == steam and other["branch"].lower() == branch.lower():
                 raise RolloutError("That Steam destination and branch already belong to another track.")
+            if steam and other["steam"] == steam and (owns_version_branch(policy, other["branch"])
+                                                      or owns_version_branch(other, branch)):
+                raise RolloutError("Use a separate Steam branch for Testing and version rollbacks.")
             if steam and other["steam"] == steam and other.get("edition", "full") != edition:
                 raise RolloutError("Use a separate Steam AppID for the demo.")
             for key in set(other["destinations"]) - set(members):
@@ -283,7 +297,7 @@ def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch
                 if (item["provider"], item["target"]) in targets:
                     raise RolloutError("This storefront target already has a linked destination. Use that destination in the track.")
         updated = {"id": track_id or manager.store.new_id(), "group": group_id, "name": name,
-                   "destinations": members, "steam": steam, "branch": branch}
+                   "destinations": members, "steam": steam, "branch": branch, **policy}
         if edition != "full":
             updated["edition"] = edition
         if track and {key: value for key, value in track.items() if key != "revision"} == updated:
@@ -349,6 +363,7 @@ def link_github_destination(manager: Publishing, group_id: str, service: str, tr
         elif key not in itch:
             itch.append(key)
         return save_track(manager, group_id, track_name, steam, saved_branch, itch,
+                          version_branch=track.get("version_branch", ""), stable_line=track.get("stable_line", ""),
                           track_id=track.get("id", ""), expected=digest(track) if track else "", edition=edition, db=db)
 
 
@@ -560,6 +575,10 @@ def start_rollout(manager: Publishing, track_id: str, expected: str, version: st
         track = _require(db, "publishing_tracks", track_id, "track")
         if digest(track) != expected:
             raise RolloutError("This track changed. Reopen the project and try again.")
+        try:
+            rollback = version_target(track, version)
+        except ValueError as exc:
+            raise RolloutError(str(exc)) from None
         group, projects, modes = _track_sources(db, track, tools, choose_archives=source_revision is not None)
         if "github" in modes.values():
             try:
@@ -605,6 +624,8 @@ def start_rollout(manager: Publishing, track_id: str, expected: str, version: st
                 members[-1]["selected_source"] = selected[key]
         rollout = {"id": rollout_id, "track": track, "group_title": group["title"],
                    "version": version, "members": members, "created": now()}
+        if rollback:
+            rollout["version_branch"] = rollback
         if selected:
             if not workspace:
                 rollout["picker_revision"] = digest([track, revisions])
@@ -706,9 +727,10 @@ def _details(manager, db, rollout_id: str) -> dict:
                  (item["run"] or {}).get("itch_check", {}).get("state") in ACTIVE or
                  item.get("restore", {}).get("state") in ACTIVE or
                  item["block"] == _BUSY_UPLOAD for item in members)
+    version_release = _find(db, "releases", rollout["version_release"]) if rollout.get("version_release") else None
     steam_release = _find(db, "releases", rollout["release"]) if rollout.get("release") else None
     return {"rollout": rollout, "members": members, "changed": current != track or any(item["revised"] for item in members),
-            "commit_mismatch": len(commits) > 1, "active": active, "release": steam_release}
+            "commit_mismatch": len(commits) > 1, "active": active, "release": steam_release, "version_release": version_release}
 
 
 def rollout_details(manager: Publishing, rollout_id: str, *, db=None) -> dict:
@@ -898,30 +920,49 @@ def replaced_uploads(details: list[dict]) -> bool:
         for item in details for member in item["members"])
 
 
+def pending_steam_branch(details: dict) -> str:
+    rollout = details["rollout"]
+    if rollout.get("version_branch") and not details.get("version_release"):
+        return rollout["version_branch"]
+    return rollout["track"]["branch"]
+
+
 def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal: str, *, checked: bool = False,
-                  workspace: str = "", db=None) -> dict:
+                  workspace: str = "", version_branch: str = "", db=None) -> dict:
     with (manager.store.transaction() if db is None else nullcontext(db)) as db:
         details = _details(manager, db, rollout_id)
         rollout = details["rollout"]
         if rollout.get("workspace", "") != workspace:
             raise RolloutError("Record the Steam switch from the project’s shared release review.")
         track = rollout["track"]
-        if details["release"]:
-            if details["release"]["build_id"] != build_id:
+        field = "version_release" if version_branch else "release"
+        if version_branch and version_branch != rollout.get("version_branch"):
+            raise RolloutError("The rollback branch does not match this release.")
+        if details[field]:
+            if details[field]["build_id"] != build_id:
                 raise RolloutError("Enter the exact BuildID shown for this rollout.")
-            return details["release"]
+            return details[field]
+        if not version_branch and rollout.get("version_branch"):
+            prior = details["version_release"]
+            if not prior or prior["build_id"] != build_id:
+                raise RolloutError("Record this same Steam BuildID on the version branch before Default.")
         steam = next((item for item in details["members"] if item["member"]["project"] == track["steam"]), None)
         run = steam["run"] if steam else None
         if not steam_ready(details):
             raise RolloutError("Finish the rollout’s uploads and itch.io processing checks before recording the Steam switch.")
         if not run or run.get("receipt") != build_id:
             raise RolloutError("Check the live branch in Steamworks and enter the exact BuildID uploaded for this rollout.")
-        release = manager.steamworks_handoff(db, run, track["branch"], project=steam["project"])
+        if details["changed"]:
+            raise RolloutError("Track settings changed. Review the release again.")
+        if not version_branch and rollout.get("version_branch"):
+            if PlaytestBuilds(db).changed(steam["member"], run, details["version_release"]):
+                raise RolloutError("A different build is now recorded on the version branch. Review it before Default.")
+        release = manager.steamworks_handoff(db, run, version_branch or track["branch"], project=steam["project"])
         release.update(state="operator-confirmed", confirmed_at=now(), confirmed_by=safe_text(principal, limit=80))
         if checked:
             release["verified_with"] = "steamworks-api"
         manager.store.put(db, "releases", release)
-        rollout["release"] = release["id"]
+        rollout[field] = release["id"]
         manager.store.put(db, "rollouts", rollout)
         return release
 

@@ -20,6 +20,7 @@ from lib.gogs_repository import normalize_repository_url
 from lib.project_manifest import load_manifest
 from lib.publishing_archive import ArchivePending, archive_backed, archive_directory, load_archive, retained_archives, unpack_archive
 from lib.publishing_artifacts import checked_directory, load_completion, relative_path, scan, snapshot
+from lib.publishing_branches import valid_branch
 from lib.publishing_github import ReleaseImportError, release_asset_pattern, workflow_filename
 from lib.publishing_languages import language_tag, parse_publishing
 from lib.publishing_release_storage import archive_default, queue_archive_cleanup, release_mount
@@ -828,7 +829,7 @@ class Publishing:
 
     def steamworks_handoff(self, db, run: dict, branch: str, *, project: dict | None = None) -> dict:
         safe_text(branch, limit=64)
-        if not re.fullmatch(r"[a-zA-Z0-9_-]+", branch):
+        if not valid_branch(branch):
             raise ValueError("Invalid branch")
         if run["state"] not in {"uploaded", "operator-confirmed"} or not str(run.get("receipt", "")).isdigit():
             raise ValueError("An uploaded, identified Steam BuildID is required")

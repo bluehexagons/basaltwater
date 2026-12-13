@@ -157,7 +157,7 @@ class SteamPromotionTests(unittest.TestCase):
     def test_password_protection_lost_after_review_blocks_promotion(self):
         betas = self.api(self.publisher, "GetAppBetas", {})
         betas["betas"]["test"]["reqpassword"] = True
-        with patch.object(steam, "_app_branches", return_value=steam.branches(betas)):
+        with patch.object(steam, "app_branches", return_value=steam.branches(betas)):
             release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
         run = steam.queue_beta(self.publisher, release["id"])
         with patch("lib.publishing_worker.os.geteuid", return_value=1000):
@@ -276,7 +276,7 @@ class SteamPromotionTests(unittest.TestCase):
         self.assertFalse(any(method == "SetAppBuildLive" for method, _ in self.calls))
 
     def test_default_aliases_rejected_before_provider_requests(self):
-        for branch in ("public", "default", "Public", "DEFAULT", "", " test"):
+        for branch in ("public", "default", "Public", "DEFAULT", "", " test", ".beta", "..", "a..b", "qa.", "a/b", "a" * 65):
             with self.subTest(branch=branch), self.assertRaises(ValueError):
                 steam.prepare_beta(self.publisher, self.upload["id"], branch)
         self.assertEqual(self.calls, [])

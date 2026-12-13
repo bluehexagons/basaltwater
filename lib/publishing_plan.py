@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import re
-
 from lib.atomic_io import parse_json
 from lib.publishing import MAX_STEAM_DEPOTS, Publishing, steam_depots, target
+from lib.publishing_branches import owns_version_branch, valid_branch, version_policy
 from lib.publishing_github import release_asset_pattern, repository_publishing_plan
 from lib.publishing_platforms import itch_browser_channel
 from lib.publishing_project_import import itch_game
@@ -33,10 +32,17 @@ def _itch(value) -> dict:
 
 
 def _steam(value) -> dict:
-    item = _object(value, {"app", "branch", "depots"}, {"unwrap"}, "a Steam destination")
+    item = _object(value, {"app", "branch", "depots"}, {"unwrap", "version_branch", "stable_line"}, "a Steam destination")
     branch = item["branch"]
-    if not isinstance(branch, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", branch):
+    if not valid_branch(branch):
         raise RolloutError("Enter the default branch or an exact Steam beta name.")
+    if "version_branch" in item or "stable_line" in item:
+        if branch.lower() not in {"public", "default"}:
+            raise RolloutError("Configure version branches on the Default Steam track.")
+        try:
+            version_policy(item.get("version_branch"), item.get("stable_line", ""))
+        except ValueError as exc:
+            raise RolloutError(str(exc)) from None
     depots = item["depots"]
     if not isinstance(depots, dict) or not 1 <= len(depots) <= MAX_STEAM_DEPOTS:
         raise RolloutError(f"Map between one and {MAX_STEAM_DEPOTS} Steam depots to release archives.")
@@ -94,7 +100,8 @@ def _project_tracks(plan: dict) -> list[dict]:
     if "steam" in plan:
         steam = _object(plan["steam"], set(), set(EDITIONS), "Steam")
         for edition, value in steam.items():
-            item = _object(value, {"app", "depots"}, {"testing_branch", "unwrap"}, f"Steam {EDITIONS[edition]}")
+            item = _object(value, {"app", "depots"}, {"testing_branch", "unwrap", "version_branch", "stable_line"},
+                           f"Steam {EDITIONS[edition]}")
             depots = item["depots"]
             if not isinstance(depots, dict) or not depots or any(
                     not isinstance(role, str) or role not in builds or builds[role][0] != edition for role in depots.values()):
@@ -105,7 +112,8 @@ def _project_tracks(plan: dict) -> list[dict]:
             steam_config = {"app": item["app"], "depots": {key: builds[role][1] for key, role in depots.items()}}
             if "unwrap" in item or wrap:
                 steam_config["unwrap"] = item.get("unwrap", next(iter(wrap), False))
-            result["Default", edition]["steam"] = {**steam_config, "branch": "default"}
+            policy = {key: item[key] for key in ("version_branch", "stable_line") if key in item}
+            result["Default", edition]["steam"] = {**steam_config, "branch": "default", **policy}
             if "testing_branch" in item:
                 branch = item["testing_branch"]
                 if not isinstance(branch, str) or branch.casefold() in {"default", "public"}:
@@ -155,12 +163,18 @@ def parse_plan(raw: bytes) -> list[dict]:
                 itch_targets.add(channel["target"])
             if steam:
                 app = steam["app"]
-                config = (edition, {key: value for key, value in steam.items() if key != "branch"})
+                config = (edition, {key: value for key, value in steam.items()
+                                    if key not in {"branch", "version_branch", "stable_line"}})
                 if steam_apps.setdefault(app, config) != config:
                     raise RolloutError("Keep a Steam app’s depot settings consistent across tracks and use a separate AppID for the demo.")
                 branch = (app, steam["branch"].lower())
                 if branch in steam_branches:
                     raise RolloutError("A Steam app and branch can appear in only one track.")
+                for previous in tracks:
+                    other = previous["steam"]
+                    if other and other["app"] == app and (owns_version_branch(steam, other["branch"])
+                                                          or owns_version_branch(other, steam["branch"])):
+                        raise RolloutError("Use a separate Steam branch for Testing and version rollbacks.")
                 steam_branches.add(branch)
             names.add(name.casefold())
             tracks.append({"name": name, "edition": edition, "itch": itch, "steam": steam})
@@ -291,11 +305,15 @@ def review_plan(manager: Publishing, group: dict, tracks: list[dict], tools: fro
                         steam_id = ids[key]
                 saved = own_tracks.get(track["name"].casefold(), {})
                 branch = track["steam"]["branch"] if steam_id else ""
+                if saved.get("version_branch") and not (track["steam"] or {}).get("version_branch"):
+                    raise RolloutError(f"{saved['name']} has a rollback branch rule. Include it in the plan or turn it off in Track settings first.")
                 if saved and (set(saved["destinations"]) - {*itch_ids, steam_id}
                               or saved.get("edition", "full") != track["edition"]
                               or saved["steam"] and saved["branch"].lower() != branch.lower()):
                     raise RolloutError(f"{saved['name']} has a different edition, Steam branch or additional destinations. Review it in Track settings first.")
                 save_track(manager, group["id"], track["name"], steam_id, branch, itch_ids, edition=track["edition"],
+                           version_branch=(track["steam"] or {}).get("version_branch", ""),
+                           stable_line=(track["steam"] or {}).get("stable_line", ""),
                            track_id=saved.get("id", ""), expected=digest(saved) if saved else "", db=db)
         finally:
             if not expected:

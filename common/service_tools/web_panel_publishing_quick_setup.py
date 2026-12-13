@@ -6,6 +6,7 @@ import json
 import re
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
+from common.service_tools.web_panel_publishing_branches import policy_label, version_fields
 from common.service_tools.web_panel_publishing_components import _catalog, _checkbox, _disclose, _escape, _hidden, _input, _panel, _select, _setup_steps
 from common.service_tools.web_panel_publishing_import import _button, _notice, _safe_address
 from common.service_tools.web_panel_publishing_layout import destination_row, rows
@@ -23,6 +24,7 @@ from lib.publishing_store import digest
 PLATFORMS = {"web": "Browser play", "windows": "Windows", "linux": "Linux", "mac": "macOS", "android": "Android"}
 ROLES = {prefix + key: label for prefix in ("", "demo-") for key, label in PLATFORMS.items()}
 FIELDS = {"checklist", "username", "itch_live", "itch_test", "itch_demo", "itch_demo_test", "steam_full", "steam_demo",
+          "version_branch_full", "version_branch_demo", "stable_line_full", "stable_line_demo",
           "beta_full", "beta_demo"} | {"include_" + role for role in ROLES} | {"role_" + role for role in ROLES} | {"depot_" + role for role in ROLES if not role.endswith("web")}
 
 
@@ -43,6 +45,10 @@ def _tracks(values: dict, tag: str, archives: dict) -> list[dict]:
         depots = {}
         app = values.get("steam_" + edition, "").strip()
         beta = values.get("beta_" + edition, "").strip()
+        policy = {key: values[key + "_" + edition].strip() for key in ("version_branch", "stable_line")
+                  if values.get(key + "_" + edition, "").strip()}
+        if policy and not app:
+            raise RolloutError("Enter a Steam AppID for the version branches.")
         if beta and not app:
             raise RolloutError("Enter a Steam app for each beta branch.")
         for role in ROLES:
@@ -64,7 +70,7 @@ def _tracks(values: dict, tag: str, archives: dict) -> list[dict]:
                     raise RolloutError("Each Steam depot can use one archive. Enter a different depot for each selected build.")
                 depots[depot] = role
         if app:
-            steam[edition] = {"app": app, "depots": depots, **({"testing_branch": beta} if beta else {})}
+            steam[edition] = {"app": app, "depots": depots, **policy, **({"testing_branch": beta} if beta else {})}
     if not (channels or steam):
         raise RolloutError("Connect itch.io or Steam and select the builds to publish.")
     plan = {"version": 2, "builds": builds, "steam": steam}
@@ -109,6 +115,7 @@ def _storefront_fields(values: dict, tools: frozenset[str], *, games=(), apps=()
             app += _input("beta_" + edition, label + " beta branch", values.get("beta_" + edition, ""), required=False,
                           suggestions="quick-branches-" + edition if options else "")
             app += _catalog("quick-branches-" + edition, options)
+            app += version_fields(values, "_" + edition)
             app += '<div class="publishing-flow-actions">' + _button("Find " + label.lower() + " branches", "quick-branches-" + edition)
             if options:
                 app += '<span role="status">Available betas · ' + _escape(", ".join(name for name, _ in options)) + '</span>'
@@ -276,6 +283,8 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
         if steam := track["steam"]:
             destinations.extend((f'Steam App {steam["app"]} · {steam["branch"]} · Depot {depot}', archive)
                                 for depot, archive in steam["depots"].items())
+            if steam.get("version_branch"):
+                destinations.append(("Steam rollback before Default", policy_label(steam, tag)))
         audience = "Testing" if track["name"].endswith("Testing") else "Default"
         audiences[audience] += "".join(destination_row(destination, archive, note=EDITIONS[track["edition"]])
                                        for destination, archive in destinations)

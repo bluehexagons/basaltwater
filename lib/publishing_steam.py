@@ -11,6 +11,7 @@ import urllib.parse
 from lib.atomic_io import write_text_atomic
 from lib.publishing import Publishing, project_build_config, project_revision, target
 from lib.publishing_archive import archive_backed
+from lib.publishing_branches import valid_branch
 from lib.publishing_store import digest, file_lock, now, private_directory, private_file, safe_text
 
 MAX_RESPONSE = 1024 * 1024
@@ -23,7 +24,7 @@ class BetaReviewExpired(ValueError):
 
 
 def beta_branch(value: str) -> str:
-    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value) or value.lower() in {"public", "default"}:
+    if not valid_branch(value) or value.lower() in {"public", "default"}:
         raise ValueError("Automatic promotion requires an explicit non-default beta branch")
     return value
 
@@ -133,7 +134,7 @@ def branches(response: dict) -> dict[str, dict]:
         fields = {field.lower(): item for field, item in value.items()}
         name = fields.get("name", fields.get("betakey", key))
         build_id = str(fields.get("buildid", ""))
-        if len(fields) != len(value) or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) or name in result:
+        if len(fields) != len(value) or not valid_branch(name) or name in result:
             raise ValueError("Invalid Steam branch observation")
         if (key is not None and key != name) or fields.get("betakey", name) != name:
             raise ValueError("Conflicting Steam branch identities")
@@ -149,21 +150,30 @@ def branches(response: dict) -> dict[str, dict]:
     return result
 
 
-def _app_branches(publishing: Publishing, app_id: str) -> dict[str, dict]:
-    return branches(request(publishing, "GetAppBetas", {"appid": app_id}))
+def app_branches(publishing: Publishing, app_id: str) -> dict[str, dict]:
+    """Return a fresh, read-only inventory for a configured app."""
+    return branches(request(publishing, "GetAppBetas", {"appid": target(app_id.strip(), "steamcmd")}))
 
 
 def testing_branches(publishing: Publishing, app_id: str) -> list[tuple[str, str]]:
     """Offer only non-default branches, including password protection in the label."""
-    choices = _app_branches(publishing, target(app_id.strip(), "steamcmd"))
+    choices = app_branches(publishing, app_id)
     return [(name, name + (" · password required" if details["password_required"] else ""))
             for name, details in sorted(choices.items()) if not details["default"]]
 
 
-def verify_live_build(publishing: Publishing, app_id: str, branch: str, build_id: str) -> bool:
-    """Observe the exact branch without changing its live build."""
+def verify_live_build(publishing: Publishing, app_id: str, branch: str, build_id: str, *, rollback: str = "") -> bool:
+    """Check both branch assignments against the same read-only Steamworks response."""
     target(build_id, "steamcmd")
-    selected = _app_branches(publishing, app_id).get("public" if branch == "default" else beta_branch(branch))
+    name = "public" if branch == "default" else beta_branch(branch)
+    if rollback:
+        beta_branch(rollback)
+    observed = app_branches(publishing, app_id)
+    if rollback:
+        prior = observed.get(rollback)
+        if not prior or prior["default"] or prior["build_id"] != build_id:
+            return False
+    selected = observed.get(name)
     return bool(selected and selected["default"] == (branch == "default") and selected["build_id"] == build_id)
 
 
@@ -183,7 +193,7 @@ def refresh_branches(publishing: Publishing, run_id: str) -> None:
     with publishing.store.transaction() as db:
         _, project = _steam_upload(db, publishing, run_id)
     app_id = project["target"]
-    observed = _app_branches(publishing, app_id)
+    observed = app_branches(publishing, app_id)
     with publishing.store.transaction() as db:
         run, current = _steam_upload(db, publishing, run_id)
         if current["target"] != app_id:
@@ -201,7 +211,7 @@ def observe(publishing: Publishing, project: dict, branch: str, build_id: str) -
     entries = builds.items() if isinstance(builds, dict) else ((None, item) for item in builds)
     if not any(isinstance(item, dict) and str(item.get("buildid", item.get("buildID", key))) == build_id for key, item in entries):
         raise ValueError("BuildID does not belong to this app's observed build history")
-    selected = _app_branches(publishing, project["target"]).get(branch)
+    selected = app_branches(publishing, project["target"]).get(branch)
     if not selected or selected["default"]:
         raise ValueError("Selected branch is unavailable or aliases the default branch")
     return {"previous_build": selected["build_id"], "observed_at": now(),
@@ -320,7 +330,7 @@ def execute_beta(publishing: Publishing, run: dict) -> dict:
 
 
 def _live_beta(publishing: Publishing, app_id: str, branch: str) -> dict:
-    selected = _app_branches(publishing, app_id).get(beta_branch(branch))
+    selected = app_branches(publishing, app_id).get(beta_branch(branch))
     return {"at": now(), "build_id": selected["build_id"] if selected and not selected["default"] else ""}
 
 

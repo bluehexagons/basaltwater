@@ -5,6 +5,7 @@ from __future__ import annotations
 from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
+from common.service_tools.web_panel_publishing_branches import branch_inventory
 from common.service_tools.web_panel_publishing_components import (
     _checkbox, _destination, _disclose, _escape, _hidden, _input, _link, _panel, _publishing_form, _screen_intro, _select, _status, _time,
 )
@@ -24,10 +25,10 @@ from lib.publishing_release_workflow import (
 )
 from lib.publishing_rollouts import (
     EDITIONS, SUCCESS, UNCERTAIN, RolloutError, allow_rollout_itch_retry, can_reprepare, check_rollout_channel,
-    git_build_source, restore_rollout_archive, retry_rollout_preparation, steam_ready,
+    git_build_source, pending_steam_branch, restore_rollout_archive, retry_rollout_preparation, steam_ready,
 )
 from lib.publishing_store import identifier
-from lib.publishing_steam import api_key_saved, verify_live_build
+from lib.publishing_steam import STEAM_ERRORS, api_key_saved, verify_live_build
 from lib.release_management import validate_release_tag
 
 PATH = "/publishing/release"
@@ -35,6 +36,7 @@ STATUS_PATH = "/publishing/release-status"
 ACTION = "/actions/publishing/release"
 _ACTION_FIELDS = {
     "prepare": {"tag", "scope", "revision"},
+    "branches": {"tag", "scope", "revision"},
     "repeat": {"tag", "scope", "revision", "id", "confirmation"},
     "approve": {"id", "revision", "confirmation"},
     "promote": {"id", "confirmation"},
@@ -45,6 +47,8 @@ _ACTION_FIELDS = {
     "allow-retry": {"id", "rollout", "run", "observed"},
     "steam": {"id", "rollout", "build_id"},
     "verify-steam": {"id", "rollout"},
+    "steam-version": {"id", "rollout", "version_branch", "build_id"},
+    "verify-version": {"id", "rollout", "version_branch"},
 }
 FIELDS = {"step", "group"}.union(*_ACTION_FIELDS.values())
 _STYLE = """
@@ -157,6 +161,9 @@ def _preview_rows(proposal: dict) -> str:
                 fix = _link("Fix archive mapping", "destination-settings", destination=row["project"]["id"]) if row["error"] else ""
                 items += destination_row(row["label"], row["name"], status=row["error"] or EDITIONS[entry["edition"]],
                                          tone="attention" if row["error"] else "neutral", actions=fix)
+            if branch := entry.get("version_branch"):
+                items += destination_row("Steam rollback · " + branch, "Same BuildID before Default",
+                                         note="Create the branch in Steamworks if missing. Older lines stay unchanged.")
         content += '<section><h2>' + STAGES[stage] + ' destinations</h2>' + rows(items) + '</section>'
     return '<div class="release-audiences">' + content + '</div>'
 
@@ -253,6 +260,15 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
                     '<p class="release-selection"><strong>' + _escape(proposal["tag"]) + '</strong>' +
                     _status(scopes[scope], "active") + (_status("Prerelease", "attention") if proposal["prerelease"] else "") +
                     '</p>' + _preview_rows(proposal) + readiness(manager, proposal))
+        if proposal["default_error"] and proposal["plan"]["testing"]:
+            content += _notice("Testing only. " + proposal["default_error"])
+        if any(track["steam"] for track in proposal["tracks"]):
+            if api_key_saved(manager):
+                query = _hidden("tag", proposal["tag"]) + _hidden("scope", scope) + _hidden("revision", proposal["id"])
+                content += _form(state, group_id, "branches", query, "Check live Steam branches")
+            else:
+                content += ('<p>Check branch access in Steamworks. ' +
+                            _link("Save a Steam publisher API key", "accounts", anchor="steamworks-api") + ' for live branch checks.</p>')
         projects = {row["project"]["id"]: row["project"] for entry in proposal["entries"]["live"] for row in entry["rows"]}
         setup = testing_setup(group, proposal["tracks"], projects, _publishing_form(state, True), tag=proposal["tag"], scope=scope)
         if proposal["blocked"]:
@@ -404,21 +420,33 @@ def _receipts(state, view, setups, *, show_links: bool, unverified: list[str]) -
             guidance += instructions
         else:
             content += instructions
+        if prior := details.get("version_release"):
+            content += '<p>Rollback recorded · ' + _escape(prior["branch"]) + ' · BuildID ' + _escape(prior["build_id"]) + '</p>'
         if details["release"]:
             text = "Steam switch verified" if details["release"].get("verified_with") else "Steam switch recorded"
             content += '<p>' + text + ' · BuildID <code>' + _escape(details["release"]["build_id"]) + '</code></p>'
         elif steam_ready(details) and not view["blocked"] and not view["replaced"]:
             steam = next(item for item in details["members"] if item["member"]["project"] == track["steam"])
             build = steam["run"]["receipt"]
+            branch = pending_steam_branch(details)
+            rollback = branch != track["branch"]
+            if rollback:
+                context += _hidden("version_branch", branch)
+                content += '<p>First, update the rollback branch. Default stays unchanged until you switch it separately.</p>'
             if any(item["member"]["target"] in unverified for item in details["members"]):
                 content += '<p>Confirm the current builds on itch.io before switching Steam.</p>'
             content += ('<p>Set BuildID <strong><code>' + _escape(build) + '</code></strong> live on <strong>' +
-                        _escape(track["branch"]) + '</strong> in <a target="_blank" rel="noopener noreferrer" href="https://partner.steamgames.com/apps/builds/' +
+                        _escape(branch) + '</strong> in <a target="_blank" rel="noopener noreferrer" href="https://partner.steamgames.com/apps/builds/' +
                         _escape(steam["project"]["target"]) + '">Steamworks</a>.</p>')
             if can_verify_steam:
-                content += _form(state, group_id, "verify-steam", context, "Verify Steam switch", primary=True)
+                if branch != "default":
+                    content += _publishing_form(state, True)("beta-prepare", _hidden("run", steam["run"]["id"]) +
+                                                             _hidden("branch", branch), "Review promotion to " + branch, fragment="releases")
+                content += _form(state, group_id, "verify-version" if rollback else "verify-steam", context,
+                                 "Verify " + branch if rollback else "Verify Steam switch", primary=True)
                 content += '<details data-publishing-card="switch-' + _escape(rollout["id"]) + '"><summary>Record the switch manually</summary>'
-            content += _form(state, group_id, "steam", context + _input("build_id", "Live Steam BuildID"), "Record Steam switch")
+            content += _form(state, group_id, "steam-version" if rollback else "steam", context + _input("build_id", "Live Steam BuildID"),
+                             "Record " + branch if rollback else "Record Steam switch")
             if can_verify_steam:
                 content += '</details>'
         links = '<a href="' + _escape(rollout_href(rollout["id"])) + '">Build and upload history</a>'
@@ -450,9 +478,13 @@ def render_status(state, view: dict) -> str:
     content = (f'<div tabindex="-1" class="publishing-flow release-cards" data-rollout-content data-active="{str(watching).lower()}" '
                f'data-watch-recovery="{str(recovering).lower()}">')
     steps = [("testing", "Testing"), ("playtest", "Playtest")] if release["plan"]["testing"] else []
-    if release["plan"]["live"]:
+    if any(entry.get("version_branch") for entry in release["plan"]["live"]):
+        steps.append(("rollback", "Version branch"))
+    if release["plan"]["live"] and not view.get("default_error"):
         steps.append(("live", "Default"))
     step = "playtest" if stage == "testing" and view["complete"] else stage
+    if stage == "live" and any(item["rollout"].get("version_branch") and not item.get("version_release") for item in current):
+        step = "rollback"
     content += '<div class="release-progress"><ol class="release-steps" aria-label="Release stages">' + "".join(
         ("<li aria-current=\"step\">" if key == step else "<li>") + value + "</li>" for key, value in steps) + "</ol>"
     if view["complete"]:
@@ -465,7 +497,7 @@ def render_status(state, view: dict) -> str:
         elif stage == "live":
             content += _status("Release complete", "success")
             content += f'<a href="{_escape(href(group_id))}">Start another release</a>'
-        elif not release["plan"]["live"]:
+        elif not release["plan"]["live"] or view.get("default_error"):
             content += _status("Testing uploads complete", "success")
     elif watching:
         content += _status("Updating automatically", "active")
@@ -513,7 +545,9 @@ def render_status(state, view: dict) -> str:
     content += _receipts(state, view, setups, show_links=show_links, unverified=unverified)
     selection = '<p class="release-confirm"><strong>' + _escape(release["tag"]) + '</strong> · ' + _escape(release["label"]) + '</p>'
     changes = ""
-    promote = stage == "testing" and view["complete"] and release["plan"]["live"]
+    if view.get("default_error"):
+        content += _notice("Testing only. " + view["default_error"])
+    promote = stage == "testing" and view["complete"] and release["plan"]["live"] and not view.get("default_error")
     if promote or stage == "live" and view["review"]:
         changes = comparison(release["tag"], view["destinations"])
     if promote:
@@ -569,7 +603,7 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
     if expected is None or supplied - expected or expected - (supplied | {"confirmation"}) or any(
             len(value) > 160 for value in values.values()):
         raise ValueError("Invalid release action")
-    if step in {"prepare", "repeat"}:
+    if step in {"prepare", "repeat", "branches"}:
         tag, scope = validate_release_tag(values["tag"]), values["scope"]
         try:
             project = release_group(manager, group)
@@ -577,6 +611,11 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
             if release is None:
                 raise RolloutError("GitHub no longer lists this release. Select the current release.")
             preview = release_preview(manager, group, tools, scope, release)
+            if step == "branches":
+                if preview["id"] != values["revision"]:
+                    raise RolloutError("The release changed. Review its current branches.")
+                back = '<a href="' + _escape(href(group, tag=tag, scope=scope)) + '">Back to release review</a>'
+                return _page(state, style, project, "Steam branches", branch_inventory(manager, preview), actions=[back]), ""
             if step == "repeat" and values.get("confirmation") != "yes":
                 raise RolloutError("Confirm that you want to prepare this version again.")
             record = start_release(manager, preview, values["revision"], tools, repeat=identifier(values["id"]) if step == "repeat" else "")
@@ -604,23 +643,29 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
             details = next((item for item in view["current"] if item["rollout"]["id"] == rollout), None)
             if details is None:
                 raise RolloutError("Choose a destination from this stage of the release.")
-            if step in {"steam", "verify-steam"} and (view["blocked"] or view["replaced"]):
+            version = values.get("version_branch", "")
+            if step in {"steam-version", "verify-version"} and (not version or version != details["rollout"].get("version_branch")):
+                raise RolloutError("Check the rollback branch for this release.")
+            if step in {"steam", "verify-steam", "steam-version", "verify-version"} and (view["blocked"] or view["replaced"]):
                 raise RolloutError("Resolve the shared release review before recording a switch.")
-            if step == "verify-steam":
+            if step in {"verify-steam", "verify-version"}:
                 if not steam_ready(details):
                     raise RolloutError("Finish the release uploads before verifying the Steam switch.")
                 track = details["rollout"]["track"]
                 row = next(item for item in details["members"] if item["member"]["project"] == track["steam"])
                 build = row["run"]["receipt"]
                 try:
-                    verified = verify_live_build(manager, row["project"]["target"], track["branch"], build)
-                except (OSError, RuntimeError, ValueError):
+                    app = row["project"]["target"]
+                    rollback = details["rollout"].get("version_branch", "") if not version else ""
+                    verified = verify_live_build(manager, app, version or track["branch"], build, rollback=rollback)
+                except STEAM_ERRORS:
                     raise RolloutError("Could not check Steamworks. Check the publisher key or record the switch manually.") from None
                 if not verified:
-                    raise RolloutError("Steamworks has not reported this BuildID live on the selected branch.")
-                confirm_stage_steam(manager, group, workspace, rollout, build, principal, checked=True)
-            elif step == "steam":
-                confirm_stage_steam(manager, group, workspace, rollout, values["build_id"], principal)
+                    names = "Default and " + rollback if rollback else version or track["branch"]
+                    raise RolloutError(f"Steamworks has not reported BuildID {build} live on {names}.")
+                confirm_stage_steam(manager, group, workspace, rollout, build, principal, checked=True, version_branch=version)
+            elif step in {"steam", "steam-version"}:
+                confirm_stage_steam(manager, group, workspace, rollout, values["build_id"], principal, version_branch=version)
             elif step == "retry":
                 retry_rollout_preparation(manager, rollout, identifier(values["destination"]), tools)
                 manager.start_worker(queue="preparation")

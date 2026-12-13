@@ -127,6 +127,70 @@ class ReleaseWorkflowTests(unittest.TestCase):
             confirm_stage_steam(self.manager, self.group["id"], workspace["id"], rollout, "123", "operator", checked=True)
         self.assertEqual(self.records("releases"), [])
 
+    def version_plan(self):
+        self.plan["steam"]["full"].update(version_branch="v{major}.{minor}.x", stable_line="1.2")
+        tracks = parse_plan(json.dumps(self.plan).encode())
+        token = review_plan(self.manager, self.group, tracks, self.tools, steam_username="operator")
+        review_plan(self.manager, self.group, tracks, self.tools, steam_username="operator", expected=token)
+
+    def test_version_switch_is_separate_idempotent_and_bound_to_the_tested_build(self):
+        self.version_plan()
+        preview = self.preview("full")
+        self.assertNotIn("version_branch", preview["plan"]["testing"][0])
+        self.assertEqual(preview["plan"]["live"][0]["version_branch"], "v1.2.x")
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.finish(workspace)
+        tested = self.read(workspace)["current"][0]["release"]
+        with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
+            prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        with self.assertRaisesRegex(RolloutError, "version branch before Default"):
+            self.finish(workspace)
+        rollout = self.read(workspace)["current"][0]["rollout"]
+        args = self.manager, self.group["id"], workspace["id"], rollout["id"]
+        with self.assertRaises(RolloutError):
+            confirm_stage_steam(*args, tested["build_id"], "operator", version_branch="v1.1.x")
+        with self.assertRaises(RolloutError):
+            confirm_stage_steam(*args, "999", "operator", version_branch="v1.2.x")
+        for _ in range(2):
+            confirm_stage_steam(*args, tested["build_id"], "operator", version_branch="v1.2.x")
+        details = self.read(workspace)["current"][0]
+        self.assertEqual(details["version_release"]["run"], tested["run"])
+        self.assertFalse(details["release"])
+        self.assertFalse(self.read(workspace)["complete"])
+        self.assertEqual(len(self.records("releases")), 2)
+        self.finish(workspace)
+        self.assertTrue(self.read(workspace)["complete"])
+        self.assertEqual(self.read(workspace)["current"][0]["release"]["run"], tested["run"])
+
+    def test_wrong_version_can_test_but_cannot_prepare_default(self):
+        self.version_plan()
+        self.release = release_fixture(tag="v1.20.4")
+        preview = self.preview("full")
+        self.assertFalse(preview["blocked"])
+        self.assertIn("limited to 1.2.x", preview["default_error"])
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.finish(workspace)
+        with self.assertRaisesRegex(RolloutError, "limited to 1.2.x"):
+            prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
+
+    def test_version_policy_cannot_be_lost_or_reuse_a_testing_branch(self):
+        self.version_plan()
+        steam = self.plan["steam"]["full"]
+        for updates in ({"testing_branch": "v1.10.x"}, {"version_branch": "x{minor}"},
+                        {"stable_line": "1.02"}, {"testing_branch": "v1..2.x"}):
+            self.plan["steam"]["full"] = {**steam, **updates}
+            with self.assertRaises(RolloutError):
+                parse_plan(json.dumps(self.plan).encode())
+        self.plan["steam"]["full"] = {k: v for k, v in steam.items() if k not in {"version_branch", "stable_line"}}
+        with self.assertRaisesRegex(RolloutError, "rollback branch rule"):
+            review_plan(self.manager, self.group, parse_plan(json.dumps(self.plan).encode()), self.tools, steam_username="operator")
+
     def test_one_approval_per_stage_reuses_steam_builds_and_pins_the_tested_archives(self):
         preview = self.preview()
         self.assertFalse(preview["blocked"])

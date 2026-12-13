@@ -40,10 +40,10 @@ FIELDS = {
     "group-save": {"group", "title"}, "group-remove": {"group", "revision", "confirmation"},
     "group-archive": {"group", "revision"}, "group-restore": {"group", "revision"},
     "track-testing": {"group", "revision", "lookup", "itch_full", "itch_demo", "beta_full", "beta_demo", "tag", "scope"},
-    "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch", "edition"},
+    "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch", "edition", "version_branch", "stable_line"},
     "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version", "source_revision", "remember"},
     "rollout-retry": {"rollout", "destination"}, "rollout-approve": {"rollout", "revision", "confirmation"},
-    "rollout-steam": {"rollout", "build_id"}, "rollout-itch-check": {"rollout", "destination"},
+    "rollout-steam": {"rollout", "build_id", "version_branch"}, "rollout-itch-check": {"rollout", "destination"},
     "rollout-restore": {"rollout", "artifact"}, "rollout-itch-allow-retry": {"rollout", "run", "observed_at"},
 }
 STEAM_LOOKUPS = frozenset({"steam-branches", "steam-beta-check", "beta-prepare"})
@@ -222,7 +222,9 @@ def _rollout_action(state, action: str, values: dict[str, str], principal: str) 
         branch = values.get("branch", "") if steam else ""
         track = rollouts.save_track(manager, values["group"], values["name"], steam, branch,
                                     values.get("itch", "").split(), track_id=values.get("track", ""),
-                                    expected=values.get("revision", ""), edition=values.get("edition", ""))
+                                    expected=values.get("revision", ""), edition=values.get("edition", ""),
+                                    version_branch=values.get("version_branch", "").strip(),
+                                    stable_line=values.get("stable_line", "").strip())
         return {"fragment": "publishing-track-" + track["id"]}
     if action == "track-remove":
         return {"fragment": "publishing-project-" + rollouts.remove_track(manager, values["track"], values["revision"])}
@@ -251,7 +253,8 @@ def _rollout_action(state, action: str, values: dict[str, str], principal: str) 
         rollouts.approve_rollout(manager, rollout_id, values["revision"], principal, tools)
         manager.start_worker()
     else:
-        rollouts.confirm_steam(manager, rollout_id, values["build_id"], principal)
+        rollouts.confirm_steam(manager, rollout_id, values["build_id"], principal,
+                               version_branch=values.get("version_branch", ""))
     return {"rollout": rollout_id}
 
 

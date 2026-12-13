@@ -486,6 +486,8 @@ configuration.
     "full": {
       "app": "1000000",
       "testing_branch": "testing",
+      "version_branch": "v{major}.{minor}.x",
+      "stable_line": "1.2",
       "depots": { "1000001": "windows" }
     }
   }
@@ -504,6 +506,32 @@ the demo. A `steam.demo` entry uses the demo’s own AppID and desktop build.
 Leave out a testing page or branch to configure only the live destination
 on that storefront. If a project uses testing, configure coverage for every
 build and Steam depot that will go live.
+
+### Keep Steam rollback branches
+
+Both version fields in the example are optional. In Git or GitHub setup or the
+Default track settings, expand **Steam version branches**. Choose the branch
+format and optionally limit Default to one major.minor line. A release tagged
+`v1.2.3` or `1.2.3` resolves to `v1.2.x` with the example rule. Choose
+`{major}.{minor}.x` to omit the prefix. Testing must have a separate name.
+Tags outside the stable line or without a numeric three-part version can
+still go to Testing when configured. They cannot advance to Default.
+
+1. Open a release and select **Check live Steam branches** with a saved
+   Steamworks publisher API key, or check Builds & Betas in Steamworks.
+   Verify access to Testing. Create any missing branch in Steamworks.
+2. Upload once to Steam and verify the Testing branch. After playtesting,
+   review the proposed changes to both the version branch and Default.
+3. Switch the version branch to the tested BuildID and verify it or enter
+   the live ID. Then switch Default manually in Steamworks and verify it.
+   Each step has its own record. The project overview lists recorded
+   rollback BuildIDs. Older version branches stay on their builds.
+4. To open the next line, change `stable_line` and reapply the plan, or
+   edit the Default track. Start a fresh release review after changes.
+   To disable the rule, turn it off and clear the line in track settings
+   before importing a plan without it.
+
+### Individual tracks
 
 Version 1 plans can still describe individual tracks and storefront targets. In
 Publishing, open the GitHub-linked project and choose **Project settings →

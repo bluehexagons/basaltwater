@@ -6,6 +6,7 @@ import subprocess
 from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
+from common.service_tools.web_panel_publishing_branches import policy_label
 from common.service_tools.web_panel_publishing_components import (
     _catalog, _checkbox, _destination, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input, _itch_channel_help,
     _panel, _screen_intro, _select, _setup_steps,
@@ -170,6 +171,8 @@ def render_plan(state, page_style: str, group: dict, *, tracks: list[dict] | Non
                 flags = ("Unwrap archives" if steam["unwrap"] else "Keep archive folders") if "unwrap" in steam else ""
                 for depot, archive in steam["depots"].items():
                     entries += destination_row(f'Steam App {steam["app"]} · {steam["branch"]} · Depot {depot}', archive, note=flags)
+                if steam.get("version_branch"):
+                    entries += destination_row("Steam rollback before Default", policy_label(steam), note=steam["version_branch"])
             content += _panel(track["name"] + " · " + EDITIONS[track["edition"]], rows(entries))
     if review:
         account = ('<p>Steam build account for new apps <strong>' + _escape(username) + '</strong></p>') if username else ''

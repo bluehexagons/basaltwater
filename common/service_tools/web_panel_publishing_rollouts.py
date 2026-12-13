@@ -6,6 +6,7 @@ from collections import Counter
 from urllib.parse import quote, urlencode
 
 from common.service_tools.web_panel_publishing_browser_play import setup_card
+from common.service_tools.web_panel_publishing_branches import policy_label, version_fields
 from common.service_tools.web_panel_publishing_components import (
     _PROVIDERS, _catalog, _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input, _journey, _link,
     _panel, _publishing_form, _screen_intro, _select, _source_fact, _status, _web_build_check,
@@ -25,7 +26,7 @@ from lib.publishing_release_workflow import testing_defaults, testing_revision, 
 from lib.publishing_rollouts import (
     ACTIVE, EDITIONS, MAX_ITCH_CHANNELS, SUCCESS, UNCERTAIN, RolloutError, can_reprepare, destination_matches_group,
     find_track_rollouts, next_release_tracks, ready_to_approve, review_token, rollout_archive_fields, rollout_source, rollout_sources,
-    steam_ready, track_release_context,
+    pending_steam_branch, steam_ready, track_release_context,
 )
 from lib.publishing_store import digest
 from lib.release_management import validate_release_tag
@@ -129,7 +130,8 @@ def _track_fields(group: dict, track: dict, projects: dict, owners: dict[str, st
         fields += _fieldset("Steam", _select("steam", "Steam destination", steam, optional=True, selected=track.get("steam", ""),
                                              empty_label="No Steam destination") +
                             _input("branch", "Steam branch", track.get("branch", ""), required=False,
-                                   hint="Enter default or the exact beta branch name. The switch happens in Steamworks."))
+                                   hint="Enter default or the exact beta branch name. The switch happens in Steamworks.") +
+                            (version_fields(track) if not track.get("branch") or track["branch"] == "default" or track.get("version_branch") else ""))
     if itch:
         choices = "".join(
             f'<label class="publishing-checkbox"><input type="checkbox" name="itch" value="{_escape(item["id"])}"'
@@ -519,6 +521,8 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
             names = [_destination(projects[key]) for key in track["destinations"] if key in projects]
             if track["branch"]:
                 names.insert(0, _steam_label(track["branch"]))
+                if track.get("version_branch"):
+                    names.insert(1, "Rollback · " + policy_label(track))
             items += ('<div class="publishing-list-row"><div><h3>' + _escape(track["name"]) + '</h3><p>' +
                       _escape(" · ".join(names)) + '</p></div>' +
                       _link("Edit track", "track-settings", track=track["id"]) + '</div>')
@@ -691,6 +695,8 @@ def _member_card(item: dict, details: dict, form, *, can_check_itch: bool) -> st
     content = '<article class="publishing-card"><h3>' + _escape(target) + '</h3>'
     if steam:
         content += '<p>Branch · ' + _escape(_steam_label(details["rollout"]["track"]["branch"])) + '</p>'
+        if rollback := details["rollout"].get("version_branch"):
+            content += '<p>Before Default · Record the same BuildID on ' + _escape(rollback) + '</p>'
         if depots := member.get("depots"):
             content += '<p>Steam depots · ' + _escape(", ".join(depots)) + '</p>'
     if item["revised"]:
@@ -874,6 +880,8 @@ def render_status(state, details: dict, *, secure: bool) -> str:
     if track["steam"]:
         steam = next(item for item in details["members"] if item["member"]["project"] == track["steam"])
         content += '<section class="publishing-approval"><h2>Steamworks switch</h2>'
+        if prior := details.get("version_release"):
+            content += '<p>Rollback recorded · ' + _escape(prior["branch"]) + ' · BuildID ' + _escape(prior["build_id"]) + '</p>'
         if release := details["release"]:
             content += ('<p><strong>Switch recorded</strong> · ' + _escape(_steam_label(track["branch"])) +
                         ' · BuildID <code>' + _escape(release["build_id"]) + '</code></p>')
@@ -885,8 +893,10 @@ def render_status(state, details: dict, *, secure: bool) -> str:
             content += '<p>Use the shared release review to check all destinations and record the Steam switch.</p>'
         elif can_switch:
             build_id = steam["run"]["receipt"]
-            branch = ("the default branch" if track["branch"] == "default" else
-                      'beta branch <code>' + _escape(track["branch"]) + '</code>')
+            pending = pending_steam_branch(details)
+            rollback = _hidden("version_branch", pending) if pending != track["branch"] else ""
+            branch = ("the default branch" if pending == "default" else
+                      'beta branch <code>' + _escape(pending) + '</code>')
             if any(item["member"]["provider"] == "butler" and
                    rollout_channel_status(item["run"]) == "unverified" for item in details["members"]):
                 content += '<p class="status">Verify the current build on any unconfirmed itch.io channels before switching Steam.</p>'
@@ -894,8 +904,8 @@ def render_status(state, details: dict, *, secure: bool) -> str:
                         '" target="_blank" rel="noopener noreferrer">Steamworks Builds &amp; Betas</a>, set BuildID <strong><code>' +
                         _escape(build_id) + '</code></strong> live on ' + branch +
                         '. After checking the live branch, record the BuildID here.</p>' +
-                        form("rollout-steam", _hidden("rollout", rollout["id"]) + _input("build_id", "Live Steam BuildID"),
-                             "Record Steam switch", style="primary"))
+                        form("rollout-steam", _hidden("rollout", rollout["id"]) + rollback + _input("build_id", "Live Steam BuildID"),
+                             "Record " + pending if rollback else "Record Steam switch", style="primary"))
         else:
             content += ('<p>Wait for the uploads and itch.io processing checks before switching the Steam branch.</p>'
                         if len(details["members"]) > 1 else '<p>Wait for the Steam upload before switching the branch.</p>')

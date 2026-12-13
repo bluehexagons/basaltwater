@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from json import loads
 
+from lib.publishing_branches import version_lines
 from lib.publishing_browser_play import browser_setups
 from lib.publishing_itch import rollout_channel_status
 from lib.publishing_playtest import PlaytestBuilds
@@ -108,7 +109,8 @@ def dashboard(manager, group_id: str = "", *, setups=None) -> dict:
             replaced = bool(statuses & replacements) and statuses <= replacements | {
                 "Recorded", "Verified", "Past release", "Switch Steam branch"}
             changed = any(plan_changed(db, workspace, tracks, sources, stage=audience) for audience in STAGES)
-            promote = complete and not changed and stage == "testing" and bool(workspace["plan"]["live"])
+            promote = (complete and not changed and stage == "testing" and bool(workspace["plan"]["live"])
+                       and not workspace.get("default_error"))
             historical = complete and "Past release" in statuses
             browser = "" if historical else next((entry["browser"] for entry in current if entry["browser"]), "")
             if promote:
@@ -123,6 +125,16 @@ def dashboard(manager, group_id: str = "", *, setups=None) -> dict:
                           promote=promote, changed=changed, complete=complete, replaced=replaced, browser=browser, status=status)
             project["reviews"][workspace["id"]] = review
             project["history"].append(review)
+        for track in tracks.values():
+            if not track.get("version_branch") or group_id and track["group"] != group_id:
+                continue
+            app = _find(db, "projects", track["steam"])
+            if not app:
+                continue
+            previous = {name: build for (key, name), build in builds.branches.items() if key == app["target"]}
+            project = results.setdefault(track["group"], {"history": [], "recorded": {}})
+            project.setdefault("version_lines", {})[track["id"]] = {
+                name: previous[name] for name in version_lines(track, previous)}
         for project in results.values():
             for item in project["history"]:
                 if item["complete"] and item["browser"]:

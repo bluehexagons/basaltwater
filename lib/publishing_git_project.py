@@ -59,12 +59,13 @@ def review_git_project(manager: Publishing, fields: dict[str, str], tools: froze
     except ValueError:
         raise RolloutError("Enter a project name of up to 100 characters.") from None
     app, depot, beta = (data.get(key, "") for key in ("app", "depot", "beta"))
+    policy = {key: data[key] for key in ("version_branch", "stable_line") if data.get(key)}
     pages = [data.get("itch_test", ""), data.get("itch_live", "")]
     if not app and not any(pages):
         raise RolloutError("Enter an itch.io project or a Steam AppID.")
     if any(pages) and ("butler" not in tools or not pages[1]):
         raise RolloutError("Add the public itch.io project and make sure Butler is installed.")
-    if (app or beta or depot) and ("steamcmd" not in tools or not app or not depot):
+    if (app or beta or depot or policy) and ("steamcmd" not in tools or not app or not depot):
         raise RolloutError("Provide a Steam AppID and depot on a VM with SteamCMD.")
     if beta.casefold() in {"public", "default"}:
         raise RolloutError("Use a separate Steam beta branch for Testing.")
@@ -91,7 +92,7 @@ def review_git_project(manager: Publishing, fields: dict[str, str], tools: froze
         username = steam_build_account(manager, db, data.get("username", "")) if app else ""
         if app and not username:
             raise RolloutError("Enter the Steam build account’s sign-in name.")
-        plan = {**source, "title": title, "app": app, "depot": depot, "beta": beta, "username": username, "targets": targets}
+        plan = {**source, "title": title, "app": app, "depot": depot, "beta": beta, "username": username, "targets": targets, **policy}
         token = digest(plan)
         if expected and token != expected:
             raise RolloutError("The setup changed. Review the current choices again.")
@@ -111,7 +112,7 @@ def review_git_project(manager: Publishing, fields: dict[str, str], tools: froze
         for stage, address, branch in zip(("Testing", "Default"), targets, (beta, "default" if app else "")):
             if address or branch:
                 itch = [destination("butler", address)] if address else []
-                save_track(manager, group["id"], stage, steam, branch, itch, db=db)
+                save_track(manager, group["id"], stage, steam, branch, itch, db=db, **(policy if stage == "Default" else {}))
         if not expected:
             db.execute("ROLLBACK TO git_review")
             db.execute("RELEASE git_review")

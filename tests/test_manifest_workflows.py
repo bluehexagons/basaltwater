@@ -272,6 +272,11 @@ class WorkflowTests(unittest.TestCase):
         rows = self.command("check", "--tag", "v1")["release_assets"]
         self.assertEqual(len(rows), 4)
         self.assertIn("Steam App 1000 · beta · Depot 1001", [r["destination"] for r in rows])
+        steam.update(version_branch="v{major}.{minor}.x", stable_line="1.10")
+        self.write_plan(plan)
+        result = self.command("check", "--tag", "v1.10.12")
+        self.assertEqual([row["version_branch"] for row in result["release_assets"] if "version_branch" in row], ["v1.10.x"])
+        self.assertIn("limited to 1.10.x", self.command("check", "--tag", "1.1.0", code=2)["error"])
 
     def test_advanced_plan_comparison_uses_expanded_names(self):
         self.write_plan({"version": 1, "tracks": [

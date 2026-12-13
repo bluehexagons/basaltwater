@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from common.service_tools.web_panel_publishing_branches import policy_label, version_fields
 from common.service_tools.web_panel_publishing_components import (
     _catalog, _disclose, _escape, _hidden, _input, _link, _panel,
 )
@@ -15,7 +16,8 @@ from lib.publishing_git_project import review_git_project
 from lib.publishing_rollouts import RolloutError, git_build_source
 
 ACTION = "/actions/publishing/git-project"
-FIELDS = {"step", "location", "title", "archive_root", "itch_live", "itch_test", "channel", "app", "depot", "beta", "username", "revision"}
+FIELDS = {"step", "location", "title", "archive_root", "itch_live", "itch_test", "channel", "app", "depot", "beta",
+          "username", "revision", "version_branch", "stable_line"}
 
 
 def render(state, style: str, values: dict | None = None, *, plan: dict | None = None, error: str = "",
@@ -35,6 +37,8 @@ def render(state, style: str, values: dict | None = None, *, plan: dict | None =
             if plan["app"] and branch:
                 detail += (f'<p>Steam App {plan["app"]} · Depot {plan["depot"]} · ' +
                            _escape(branch) + ' · ' + _escape(plan["username"]) + '</p>')
+                if stage == "Default" and plan.get("version_branch"):
+                    detail += '<p>Rollback before Default · ' + _escape(policy_label(plan)) + '</p>'
             fields += _panel(stage, detail or '<p>No Testing stage. Edit selections to add a restricted page or beta branch.</p>')
         fields += ('<p>Saving connects these destinations. You’ll review the build before uploading.</p>'
                    '<div class="publishing-flow-actions">' + _button("Save and open releases", "save", primary=True) +
@@ -65,14 +69,14 @@ def render(state, style: str, values: dict | None = None, *, plan: dict | None =
         if "steamcmd" in tools:
             steam = ('<div class="publishing-form">' + field("app", "Steam AppID") + field("depot", "Depot ID") +
                      field("beta", "Testing beta branch") + field("username", "Steam build account", "Defaults to the saved account.") +
-                     _catalog("git-apps", apps) + _catalog("git-betas", branches) +
+                     _catalog("git-apps", apps) + _catalog("git-betas", branches) + version_fields(values) +
                      '</div><div class="publishing-flow-actions">' + _button("Find my Steam apps", "apps") +
                      _button("Find beta branches", "branches") + '</div>')
             if apps or branches:
                 steam += '<p role="status">' + ("Choose a Steam app in the AppID field." if apps else
                           "Available betas · " + _escape(", ".join(key for key, _ in branches))) + '</p>'
             fields += _disclose("Publish to Steam", steam, opened=bool(apps or branches) or "butler" not in tools or any(
-                values.get(key) for key in ("app", "depot", "beta", "username")))
+                values.get(key) for key in ("app", "depot", "beta", "username", "version_branch", "stable_line")))
         fields += '<div>' + _button("Review publishing setup", "review", primary=True) + '</div>'
     content = ('<p>' + _link("Projects") + '</p>' +
                f'<form class="publishing-flow" method="post" action="{ACTION}">' + fields + '</form>')
