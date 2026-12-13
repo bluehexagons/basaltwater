@@ -316,9 +316,9 @@ def _cmd_import_proxmox(args: argparse.Namespace, workspace: Optional[str]) -> i
         )
         print(f"  {host.name}: {host.address}{marker}")
     if result.skipped_hosts:
-        print("Skipped conflicting host(s):")
+        print("Skipped host(s):")
         for host_name in result.skipped_hosts:
-            print(f"  {host_name}")
+            print(f"  {host_name}: {result.skip_reasons[host_name]}")
         return 1
     return 0
 

@@ -290,13 +290,31 @@ class TestNetworkProxmoxImport(unittest.TestCase):
     @patch("lib.network_proxmox.list_containers")
     def test_equivalent_cidr_cannot_hide_a_vlan_conflict(self, scan, config):
         add_proxmox_host(ProxmoxHost("node", "192.0.2.1"), self.workspace)
-        original = NetworkProfile("lab", subnets=[NetworkSubnet("db", "192.0.2.7/24", "guests", 7)])
-        save_network_profile(original, self.workspace)
         scan.return_value = [ContainerInfo(101, "running", "db", "vm")]
         config.return_value = {"net0": "virtio=auto,tag=8", "ipconfig0": "ip=192.0.2.10/24"}
-        with self.assertRaisesRegex(ValueError, "Conflicting subnet"):
-            import_proxmox_guest_networks("lab", self.workspace)
-        self.assertEqual(find_network_profile("lab", self.workspace), original)
+        conflict = NetworkSubnet("db", "192.0.2.7/24", "guests", 7)
+        match = NetworkSubnet("web", "192.0.2.0/24", "guests", 8)
+        for subnets in ([conflict], [match, conflict], [conflict, match]):
+            with self.subTest(subnets=subnets):
+                original = NetworkProfile("lab", subnets=subnets)
+                save_network_profile(original, self.workspace)
+                with self.assertRaisesRegex(ValueError, "Conflicting subnet"):
+                    import_proxmox_guest_networks("lab", self.workspace)
+                self.assertEqual(find_network_profile("lab", self.workspace), original)
+
+    @patch("lib.network_proxmox.get_container_config")
+    @patch("lib.network_proxmox.list_containers")
+    def test_guest_subnet_names_handle_registry_labels_and_collisions(self, scan, config):
+        for name, address in (("Test node", "one.example"), ("Test-node", "two.example")):
+            add_proxmox_host(ProxmoxHost(name, address), self.workspace)
+        scan.return_value = [ContainerInfo(101, "running", "app")]
+        config.side_effect = [{"net0": "ip=192.0.2.10/24"}, {"net0": "ip=198.51.100.10/24"}]
+        existing = NetworkSubnet("proxmox-Test-node-101-192-0-2-0-24", "203.0.113.0/24")
+        save_network_profile(NetworkProfile("lab", subnets=[existing]), self.workspace)
+        result = import_proxmox_guest_networks("lab", self.workspace)
+        self.assertEqual([subnet.name for subnet in result.imported_subnets],
+                         [existing.name + "-2", "proxmox-Test-node-101-198-51-100-0-24"])
+        self.assertEqual(find_network_profile("lab", self.workspace), result.profile)
 
     @patch("lib.network_proxmox.list_containers")
     def test_timeout_does_not_create_an_empty_profile(self, scan):

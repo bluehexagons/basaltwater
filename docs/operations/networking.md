@@ -155,6 +155,9 @@ that would exceed the 1 MiB read limit leave the previous inventory intact.
 `add-host --replace` requires the name and address to match at most one
 existing host. A Proxmox import skips conflicting addresses and preserves
 manually managed hosts, including those with a Proxmox reference.
+`import-proxmox` accepts inventory-compatible names and literal IP addresses.
+It reports DNS-only records and continues importing other nodes. DNS names
+can still be used to scan guest configurations with `import-proxmox-guests`.
 
 Each explicit `--host` must identify one registered node before scanning.
 Guest imports pair each VM's `ipconfigN` with the VLAN on its matching

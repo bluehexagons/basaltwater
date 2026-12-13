@@ -141,6 +141,19 @@ class TestNetworkInventory(unittest.TestCase):
                 add_network_host("lab", NetworkHost("edge", "192.0.2.1"), self.workspace)
         self.assertEqual(load_network_profiles(self.workspace), [original])
 
+    def test_writes_reject_nested_types_the_reader_cannot_decode(self):
+        original = NetworkProfile("lab")
+        save_network_profile(original, self.workspace)
+        for invalid in (
+            NetworkProfile("lab", subnets=[NetworkSubnet("web", "192.0.2.0/24", vlan_id=True)]),
+            NetworkProfile("lab", hosts=[NetworkHost("web", "192.0.2.1", roles="ops")]),
+            NetworkProfile("lab", hosts=[NetworkHost("web", "192.0.2.1", profile_ref=5)]),
+        ):
+            with self.subTest(profile=invalid):
+                with self.assertRaises(ValueError):
+                    save_network_profile(invalid, self.workspace)
+                self.assertEqual(load_network_profiles(self.workspace), [original])
+
     def test_replace_cannot_combine_distinct_hosts_in_either_order(self):
         first = NetworkHost("one", "192.0.2.1")
         second = NetworkHost("two", "2001:db8::2")

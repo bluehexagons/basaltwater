@@ -160,6 +160,19 @@ def get_network_inventory_path(workspace: Optional[str] = None) -> str:
     return os.path.join(normalize_workspace_dir(workspace), NETWORK_INVENTORY_FILENAME)
 
 
+def _decode_profiles(data: JSONDict) -> list[NetworkProfile]:
+    """Apply the same nested field and identity checks on reads and writes."""
+    if "profiles" not in data:
+        raise ValueError("Network inventory is missing profiles")
+    profiles = [NetworkProfile.from_dict(entry) for entry in _list_field(data, "profiles", dict)]
+    seen: set[str] = set()
+    for profile in profiles:
+        if profile.name.lower() in seen:
+            raise ValueError(f"Duplicate network profile: {profile.name}")
+        seen.add(profile.name.lower())
+    return profiles
+
+
 def _load_network_profiles_unlocked(
     workspace: Optional[str] = None,
 ) -> list[NetworkProfile]:
@@ -168,11 +181,7 @@ def _load_network_profiles_unlocked(
     if data is None:
         return []
     try:
-        if "profiles" not in data:
-            raise ValueError("Network inventory is missing profiles")
-        profiles = [NetworkProfile.from_dict(entry) for entry in _list_field(data, "profiles", dict)]
-        _validate_profiles(profiles)
-        return profiles
+        return _decode_profiles(data)
     except ValueError as exc:
         raise StateReadError(path, "invalid network inventory records") from exc
 
@@ -190,9 +199,9 @@ def _save_network_profiles_unlocked(
     workspace: Optional[str] = None,
 ) -> str:
     ensure_workspace_dir(workspace)
-    _validate_profiles(profiles)
     path = get_network_inventory_path(workspace)
     payload = {"version": 1, "profiles": [profile.to_dict() for profile in profiles]}
+    _decode_profiles(payload)
     write_json_atomic(path, payload, mode=0o600, sort_keys=True, max_bytes=DEFAULT_JSON_MAX_BYTES)
     return path
 
@@ -311,15 +320,6 @@ def add_network_host(
         else:
             profile.hosts.append(host)
     return profile
-
-
-def _validate_profiles(profiles: list[NetworkProfile]) -> None:
-    seen: set[str] = set()
-    for profile in profiles:
-        validate_network_profile(profile)
-        if profile.name.lower() in seen:
-            raise ValueError(f"Duplicate network profile: {profile.name}")
-        seen.add(profile.name.lower())
 
 
 def validate_network_profile(profile: NetworkProfile) -> None:

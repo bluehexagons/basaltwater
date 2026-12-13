@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from lib.network_inventory import (
@@ -14,6 +14,7 @@ from lib.network_inventory import (
     NetworkSubnet,
     edit_network_profile,
     find_network_profile,
+    validate_network_host,
 )
 from lib.proxmox_hosts import ProxmoxHost, load_proxmox_hosts
 from lib.validation import (
@@ -35,6 +36,7 @@ class ProxmoxImportResult:
     imported_hosts: list[NetworkHost]
     control_plane_added: list[str]
     skipped_hosts: list[str]
+    skip_reasons: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -72,10 +74,11 @@ def import_registered_proxmox_hosts(
 
     The import is idempotent: Proxmox-sourced host records are replaced when
     they match by name or ``profile_ref``. Address-only collisions and
-    non-Proxmox records are not overwritten; those conflicts are reported as
-    skipped hosts.
+    non-Proxmox records are not overwritten. Report conflicts and incompatible
+    registry entries separately from successful imports.
     """
 
+    profile_name = validate_network_name(profile_name, "Network profile name")
     proxmox_hosts = _load_selected_proxmox_hosts(
         workspace,
         targets=targets,
@@ -83,14 +86,25 @@ def import_registered_proxmox_hosts(
     )
 
     imported: list[NetworkHost] = []
-    skipped: list[str] = []
+    skipped: dict[str, str] = {}
     control_added: list[str] = []
+    candidates: list[NetworkHost] = []
+    for proxmox_host in proxmox_hosts:
+        host = _network_host_from_proxmox(proxmox_host)
+        try:
+            validate_network_host(host)
+        except ValueError as exc:
+            skipped[host.name] = str(exc)
+        else:
+            candidates.append(host)
 
+    if not candidates:
+        profile = find_network_profile(profile_name, workspace) or NetworkProfile(profile_name)
+        return ProxmoxImportResult(profile, [], [], list(skipped), skipped)
     with edit_network_profile(profile_name, workspace, create=True) as profile:
-        for proxmox_host in proxmox_hosts:
-            network_host = _network_host_from_proxmox(proxmox_host)
+        for network_host in candidates:
             if not _upsert_proxmox_network_host(profile, network_host):
-                skipped.append(proxmox_host.name)
+                skipped[network_host.name] = "Conflicts with an existing inventory host"
                 continue
             imported.append(network_host)
             if (
@@ -104,7 +118,8 @@ def import_registered_proxmox_hosts(
         profile=profile,
         imported_hosts=imported,
         control_plane_added=control_added,
-        skipped_hosts=skipped,
+        skipped_hosts=list(skipped),
+        skip_reasons=skipped,
     )
 
 
@@ -127,7 +142,6 @@ def import_proxmox_guest_networks(
     )
 
     imported_networks: list[str] = []
-    imported_subnets: list[NetworkSubnet] = []
     skipped_guests: list[str] = []
     scanned_guests = 0
     discovered: list[NetworkSubnet] = []
@@ -158,8 +172,7 @@ def import_proxmox_guest_networks(
                 profile.guest_networks.append(subnet.cidr)
                 existing_networks.add(subnet.cidr)
                 imported_networks.append(subnet.cidr)
-            if _add_subnet_if_missing(profile, subnet):
-                imported_subnets.append(profile.subnets[-1])
+        imported_subnets = _merge_guest_subnets(profile, discovered)
     return ProxmoxGuestNetworkImportResult(
         profile=profile,
         imported_networks=imported_networks,
@@ -288,6 +301,8 @@ def _vlan_id_from_config(value: str) -> Optional[int]:
 
 
 def _subnet_name(host_name: str, vmid: int, cidr: str) -> str:
+    # Registry display names allow spaces and other non-inventory characters.
+    host_name = re.sub(r"[^A-Za-z0-9_.-]+", "-", host_name)
     safe_cidr = (
         cidr.replace(".", "-")
         .replace("/", "-")
@@ -296,40 +311,40 @@ def _subnet_name(host_name: str, vmid: int, cidr: str) -> str:
     return f"proxmox-{host_name}-{int(vmid)}-{safe_cidr}"[:64]
 
 
-def _add_subnet_if_missing(profile: NetworkProfile, incoming: NetworkSubnet) -> bool:
+def _merge_guest_subnets(profile: NetworkProfile, discovered: list[NetworkSubnet]) -> list[NetworkSubnet]:
+    """Check every definition of each discovered network, independent of order."""
+    by_cidr: dict[str, list[NetworkSubnet]] = {}
     for existing in profile.subnets:
-        if validate_network_cidr(existing.cidr) != incoming.cidr:
-            continue
-        if (
-            existing.zone != incoming.zone
-            or existing.vlan_id != incoming.vlan_id
-            or existing.gateway != incoming.gateway
-        ):
-            raise ValueError(
-                "Conflicting subnet definitions for "
-                f"{incoming.cidr}: existing zone={existing.zone!r} "
-                f"vlan_id={existing.vlan_id!r} gateway={existing.gateway!r}, "
-                f"incoming zone={incoming.zone!r} vlan_id={incoming.vlan_id!r} "
-                f"gateway={incoming.gateway!r}"
-            )
-        return False
+        by_cidr.setdefault(validate_network_cidr(existing.cidr), []).append(existing)
     existing_names = {subnet.name.lower() for subnet in profile.subnets}
-    name = incoming.name
-    suffix = 2
-    while name.lower() in existing_names:
-        suffix_text = f"-{suffix}"
-        name = incoming.name[: 64 - len(suffix_text)] + suffix_text
-        suffix += 1
-    if name != incoming.name:
-        incoming = NetworkSubnet(
-            name=name,
-            cidr=incoming.cidr,
-            zone=incoming.zone,
-            vlan_id=incoming.vlan_id,
-            gateway=incoming.gateway,
-        )
-    profile.subnets.append(incoming)
-    return True
+    imported = []
+    for incoming in discovered:
+        matches = by_cidr.setdefault(incoming.cidr, [])
+        for existing in matches:
+            if (existing.zone, existing.vlan_id, existing.gateway) != (
+                incoming.zone, incoming.vlan_id, incoming.gateway,
+            ):
+                raise ValueError(
+                    "Conflicting subnet definitions for "
+                    f"{incoming.cidr}: existing zone={existing.zone!r} "
+                    f"vlan_id={existing.vlan_id!r} gateway={existing.gateway!r}, "
+                    f"incoming zone={incoming.zone!r} vlan_id={incoming.vlan_id!r} "
+                    f"gateway={incoming.gateway!r}"
+                )
+        if matches:
+            continue
+        name = incoming.name
+        suffix = 2
+        while name.lower() in existing_names:
+            suffix_text = f"-{suffix}"
+            name = incoming.name[: 64 - len(suffix_text)] + suffix_text
+            suffix += 1
+        subnet = replace(incoming, name=name)
+        existing_names.add(name.lower())
+        matches.append(subnet)
+        imported.append(subnet)
+    profile.subnets.extend(imported)
+    return imported
 
 
 __all__ = [

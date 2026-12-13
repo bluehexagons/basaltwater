@@ -72,6 +72,20 @@ class TestNetworkCli(unittest.TestCase):
             self.assertIn("node/101", output.getvalue())
             self.assertEqual(find_network_profile("lab", workspace).guest_networks, ["198.51.100.0/24"])
 
+    def test_dns_only_node_is_reported_without_losing_ip_hosts(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            add_proxmox_host(ProxmoxHost("dns", "node.example"), workspace)
+            args = self.parser.parse_args(["network", "--workspace", workspace, "import-proxmox", "lab"])
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(basaltwater.run_network_command(args), 1)
+                self.assertIsNone(find_network_profile("lab", workspace))
+                add_proxmox_host(ProxmoxHost("other", "192.0.2.1"), workspace)
+                self.assertEqual(basaltwater.run_network_command(args), 1)
+            self.assertIn("dns: Invalid host address", output.getvalue())
+            profile = find_network_profile("lab", workspace)
+            self.assertEqual([host.name for host in profile.hosts], ["other"])
+            self.assertEqual(profile.control_plane, ["192.0.2.1"])
+
     def test_parser_accepts_import_proxmox(self) -> None:
         args = self.parser.parse_args(
             [
