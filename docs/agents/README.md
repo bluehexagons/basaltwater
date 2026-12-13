@@ -1,59 +1,38 @@
 # Agent systems
 
-Start with the work in front of you. For changes to Basaltwater itself use the
-[contributor guide](contributing/README.md). For commands see the
-[CLI index](../reference/README.md).
+For Basaltwater changes use the [contributor guide](contributing/README.md).
+For commands use the [CLI index](../reference/README.md).
 
 ## Work in a project
 
-| Task | Guide |
+| Task | Start here |
 | --- | --- |
-| Implement and verify a change | [Project development](../../common/agent_skills/basaltwater-project-development/SKILL.md) · [Frontend design](../../common/agent_skills/basaltwater-frontend-design/SKILL.md) |
-| Choose a stack or change an architecture | [Design tradeoffs](../../common/agent_skills/basaltwater-project-development/references/architecture.md) · [Supported components](project-standards.md#select-supported-components) |
-| Adopt project conventions and tooling | [Standards](project-standards.md) · [Adoption](../../common/agent_skills/basaltwater-project-adoption/SKILL.md) · [Builds and runtimes](project-tooling.md) |
-| Find recipes, installed tools or deployment mappings | [Scoped environment reports](agent-environment.md) · [Tool inputs and outputs](agent-tool-inventory.md) |
-| Diagnose missing or stale guidance | [Skills by platform](agent-skill-catalog.md) · [Session access](agent-skill-access.md) · [Refresh](agent-skill-maintenance.md) |
-| Limit context and retain findings | [Context budgets](agent-context.md) · [Project memory](agent-memory.md) · [Handoffs](handoffs.md) |
-| Divide work or schedule a follow-up | [Subagents](agent-subagents.md) · [Tasks and goals](agent-tasks.md) |
-| Test a site or application | [Browser workflows](browser-workflows.md) · [Basaltwater browser tests](browser-testing.md) · [Desktop workflows](../workstations/workflows.md) |
+| Build or review | [Development](../../common/agent_skills/basaltwater-project-development/SKILL.md) · [Design](../../common/agent_skills/basaltwater-frontend-design/SKILL.md) · [Architecture](../../common/agent_skills/basaltwater-project-development/references/architecture.md) |
+| Adopt tooling | [Standards](project-standards.md) · [Adoption](../../common/agent_skills/basaltwater-project-adoption/SKILL.md) · [Runtimes](project-tooling.md) |
+| Find tools or skills | [Environment](agent-environment.md#scope-a-project-report) · [Interfaces](agent-tool-inventory.md) · [Catalog](agent-skill-catalog.md) · [Access](agent-skill-access.md) |
+| Keep context | [Budgets](agent-context.md) · [Memory](agent-memory.md) · [Handoffs](handoffs.md) |
+| Delegate or schedule | [Workers](agent-subagents.md) · [Tasks](agent-tasks.md) |
+| Test applications | [Browser](browser-workflows.md) · [Panel tests](browser-testing.md) · [Desktop](../workstations/workflows.md) |
 
 ## Set up or operate a machine
 
-| Task | Guide |
-| --- | --- |
-| Select a profile | [Agentic VMs](agentic-vms.md) · [Machine types](../reference/machine-types.md) · [Workstations](../workstations/README.md) |
-| Install or recover tools | [T3 Code](t3-code.md) · [Browser automation](browser-automation.md) · [Managed skills](agent-skills.md) |
-| Configure access | [Agent security](agent-security.md) · [Authentication](agent-authentication.md) · [Credentials](credentials.md) · [Git access](git-access.md) |
-| Request or administer elevated operations | [Privilege approvals](privilege-approvals.md) · [Broker reference](privilege-broker-reference.md) |
-| Review capacity or recover a service | [Storage cleanup](storage-cleanup.md) · [Session retention](session-retention.md) · [Operations](../operations/README.md) |
+- [VMs](agentic-vms.md) · [Profiles](../reference/machine-types.md) · [Workstations](../workstations/README.md)
+- [T3](t3-code.md) · [Browser automation](browser-automation.md) · [Skills](agent-skills.md)
+- [Security](agent-security.md) · [Login](agent-authentication.md) · [Credentials](credentials.md) · [Git](git-access.md)
+- [Privilege requests](privilege-approvals.md) · [Broker](privilege-broker-reference.md)
+- [Storage](storage-cleanup.md) · [Sessions](session-retention.md) · [Operations](../operations/README.md)
 
 ## Day-two checks
 
-From the controller, select the check needed for the Debian host. For local
-checks omit `HOST USER`. CachyOS has [separate maintenance](../workstations/cachyos-maintenance.md).
-
-```bash
-basaltw agent doctor HOST USER --capability host --json
-basaltw agent doctor HOST USER --all-capabilities --json
-basaltw agent maintenance status HOST USER
-```
-
-`--all-capabilities` checks host, development, browser and T3, plus installed
-terminal clients. Select individual capabilities on hosts without those
-integrations. Require a client with `--tool codex`. For a deliberate
-upgrade, preview `basaltw agent update HOST USER --tool codex --dry-run`
-and repeat without `--dry-run` to apply. [T3 updates](t3-service.md#service-and-update-model),
-saved setup for skill refresh and [maintenance holds](../operations/maintenance.md#agent-maintenance-holds)
-are separate operations.
+For Debian run `basaltw agent doctor HOST USER --capability host --json`.
+Omit `HOST USER` locally. [Check or update specific tools](../../common/agent_skills/basaltwater-agent-operations/references/readiness.md).
+[CachyOS maintenance](../workstations/cachyos-maintenance.md) is separate.
 
 ### Interpret host health
 
-- Inspect both `disk` (home) and `disk.root_filesystem` for pressure.
-  Readiness records retain both measurements without the home path.
-  Usage follows `df`, rounding used / (used + available) up and excluding
-  reserved blocks. Warning starts at 80% usage or below 4 GiB available.
-  Critical starts at 90% or below 1 GiB. Unreadable capacity warns.
-- Maintenance reflects loaded systemd state, including the uv update timer
-  when installed. Default success without an observed main-process exit
-  leaves `last_result` and `last_exit_status` null. Earlier service failures
-  still count.
+- Inspect home (`disk`) and root (`disk.root_filesystem`). Like `df`, round
+  used / (used + available) up. Warn at 80% or below 4 GiB available,
+  critical at 90% or below 1 GiB. Unreadable capacity warns.
+- Check loaded maintenance timers, including uv when installed. Without an
+  observed main-process exit, default success leaves `last_result` and
+  `last_exit_status` null. Earlier failures still count.

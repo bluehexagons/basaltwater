@@ -1,22 +1,21 @@
-# Scheduling recipes
+# Scheduling examples
 
-Substitute the real project directory and authorized scope. Inspect capabilities
-and existing tasks before activating work. These examples show the interface;
-they do not authorize running these jobs for an unrelated request.
+Choose one example. Supply the authorized prompt and source directory.
+Use a unique request key per creation. Reuse the original settings and
+key on retry.
 
 ## A deferred check
 
-This schedules one inspection in 20 minutes, with one attempt and a 10-minute
-runtime. Generate an absolute first-run timestamp once and retain the request
-settings if the creation response is uncertain.
+Compute the timestamp once and keep the JSON privately. This example
+schedules one inspection in 20 minutes.
 
 ```bash
 python3 - <<'PY' | basaltw agent tasks create - --schedule --request-key project-check-1 --json
 import json
 import time
 print(json.dumps({
-    "title": "Check the local build result",
-    "prompt": "Inspect the saved local build output. Report its status and unresolved errors. Do not change files.",
+    "title": "Check local build",
+    "prompt": "Report saved build results and unresolved errors. Leave files unchanged.",
     "directory": "~/repos/project",
     "mode": "inspect",
     "interval": "once",
@@ -27,29 +26,26 @@ print(json.dumps({
 PY
 ```
 
-A recurring check uses `hourly`, `daily`, `weekly`, or `custom` with
-`repeat_minutes`. These are elapsed intervals, not calendar cron rules. For
-an external signal, use `interval: "event"`, activate the task, and deliver
-`notify` with a stable delivery key. Notifications do not schedule a timer.
+For external signals use `interval: "event"`, activate and notify with a
+delivery key. Timed repeats use elapsed intervals.
 
 ## A bounded goal handed off from T3
 
-Save or send these settings through stdin or the create MCP tool. The prompt
-must match the user's authorization. Activate with `--run-now` when continuation
-should start immediately, or `--schedule` for the first continuation interval.
+Pass only settings in the CLI input. Activation and request key belong
+outside the settings object.
 
 ```json
 {
-  "title": "Finish the project repair",
-  "prompt": "Repair the failing project checks within the agreed scope. Preserve unrelated work. Leave changes for review and record verification results.",
-  "initial_checkpoint": "The failure is reproducible with the project's documented focused checks. The suspected cause is in the parser. No changes have been made. Next: inspect the failing input and add a focused regression check.",
+  "title": "Repair project checks",
+  "prompt": "Fix the import failure and test the repair. Preserve unrelated edits. Leave changes for review.",
+  "initial_checkpoint": "Reproduced with an empty archive. No edits yet. Trace the import path.",
   "directory": "~/repos/project",
   "mode": "workspace",
-  "interval": "once",
-  "persistence": "checkpoint",
   "workspace": "worktree",
+  "persistence": "checkpoint",
+  "interval": "once",
   "continue_until_done": true,
-  "completion_criteria": "The documented focused checks pass with the regression covered; record exact commands and outcomes.",
+  "completion_criteria": "Record passing project checks including an empty archive regression.",
   "continuation_minutes": 5,
   "max_runs": 6,
   "timeout_minutes": 30,
@@ -59,7 +55,5 @@ should start immediately, or `--schedule` for the first continuation interval.
 }
 ```
 
-Each successful unfinished run replaces the checkpoint with its own findings.
-The goal stops on evidenced completion or its limits. Blocked reports count
-toward failure pausing. Review evidence before raising a limit or resuming
-paused work; changing limits preserves attempts and token consumption.
+Blocked runs count toward failure pausing. Changing limits keeps prior
+usage. Inspect [receipts](scheduling.md#follow-progress) before resuming.

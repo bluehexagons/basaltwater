@@ -1,47 +1,38 @@
 ---
 name: basaltwater-deploy-smoke
-description: Preflight and verify an authorized test deployment from a managed coding VM.
+description: Preflight and verify an authorized test deployment from an agent VM.
 metadata:
   managed-by: basaltwater
 ---
 
-# Deployment smoke checks
+# Test deployment
 
 ## Preflight
 
-Identify the requested environment, revision or artifact, deployment manifest
-and saved setup. Check each involved checkout. Preserve unrelated work and
-isolate builds that would include it. Run the application's documented checks
-and a deployment dry run where supported. Check infrastructure changes in
-their owning repository.
-
-Use `basaltw agent doctor --capability host --json` for host prerequisites.
-Include T3 only when the deployment depends on that service. For a development
-preview, use the gateway skill. Keep production actions outside a test rollout.
+Match target, revision, manifest and saved setup. Inspect all involved
+checkouts. Isolate builds from unrelated edits. Run native checks and
+a supported dry run. Check infrastructure in its own repo and host
+prerequisites with `basaltw agent doctor --capability host --json`.
+Include T3 only for a dependency. Use the gateway skill for previews.
 
 ## Verify the deployed service
 
-Use the project's deployment command. For a service exposing its revision
-in a response header, [deployment receipts](https://github.com/bluehexagons/basaltwater/blob/main/docs/reference/cli-agent-operations.md#deployment-receipts)
-can run a release switch, restart named units and record HTTPS results. Check
-the requested effects before invoking a switch or restart.
+Use the project's command. [Deployment receipts](https://github.com/bluehexagons/basaltwater/blob/main/docs/reference/cli-agent-operations.md#deployment-receipts)
+can switch releases and restart units. Confirm authority for those effects.
+Keep production separate.
 
-| Layer | Evidence |
-| --- | --- |
-| Service | Correct unit, running revision and startup outcome |
-| Loopback | Health endpoint status and expected commit |
-| Intended HTTPS route | Exact path, trusted TLS and revision through the proxy |
-| User workflow | Rendered state and a small set of interactions when in scope |
+Check each layer independently.
 
-Follow the session's browser policy and installed browser guidance. Record the
-actual browser host. A T3 server tab can use the same network as VM-local
-Playwright. Report client reachability separately. Continue independent checks
-if browser coverage is unavailable.
+1. Unit startup and running revision.
+2. Loopback health and revision.
+3. Exact HTTPS path, trusted TLS and proxied revision.
+4. User interaction under session browser rules. Name the browser host.
+   A server tab and VM-local Playwright may share a network. Report client
+   access separately and continue other checks if the browser is unavailable.
 
 ## Failure handoff
 
-Protect the last known-good release. Report the failing layer, status and
-revision. Keep relevant logs and support bundles private. Omit credentials,
-response bodies and personal infrastructure from shared summaries. Reconcile
-any partial switch or migration before retrying. Do not reset a checkout,
-rotate credentials or repeat a destructive migration as incidental recovery.
+Protect the working release. Report failing layer, status, revision and
+gaps. Keep logs, bodies and credentials private. Reconcile partial switches
+and migrations before retrying. Avoid incidental resets, credential changes
+and destructive replays.

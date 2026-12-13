@@ -1,30 +1,25 @@
 ---
 name: basaltwater-cachyos-workstation
-description: Install, refresh or diagnose coding tools in a human-operated CachyOS KDE account.
+description: Install, refresh or diagnose tools in a human-operated CachyOS KDE account.
 metadata:
   managed-by: basaltwater
 ---
 
-# CachyOS coding workstation
+# CachyOS workstation
 
-Use the existing user's Plasma Wayland session. The `agent_cachyos` profile
-manages selected tools. Leave drivers, login, groups, networking and power
-policy with the owner. Keep production publishing on its designated systems.
+Use the existing Plasma Wayland account. `agent_cachyos` manages selected
+tools. Leave drivers, login, groups, networking and power policy to the owner.
 
-| Task | Start here |
-| --- | --- |
-| Check readiness | [Diagnosis](references/setup-and-diagnosis.md#diagnose-and-report) with `basaltw local cachyos-doctor --attention --json` |
-| Change tool selection or refresh | [Setup](references/setup-and-diagnosis.md#install-and-refresh-tools) and [AUR prerequisites](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-install.md#prepare-an-aur-helper) |
-| Commission remote Godot or streaming access | [Remote development](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-development.md) |
-| Configure or adopt SSH | [Access policy](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos.md#ssh-access) |
+- [Diagnose](references/setup-and-diagnosis.md#diagnose-and-report) with
+  `basaltw local cachyos-doctor --attention --json`. Use
+  `basaltw agent manifest . --capability workstation` for discovery.
+  Verify real builds and captures separately.
+- [Setup and refresh](references/setup-and-diagnosis.md#install-and-refresh-tools)
+  · [AUR](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-install.md#prepare-an-aur-helper)
+  · [Remote development](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-development.md)
 
-Review SSH selection before setup. Local setup detects the current service.
-Remote setup needs existing SSH and a non-root sudo account. Enabling SSH
-normally selects private IPv4 firewall access. A temporary enrollment window
-requires explicit selection and an ordinary refresh closes it. Preserve key
-access when adopting an existing service.
-
-Use `basaltw agent manifest . --capability workstation` for tool and GPU
-discovery. Verify actual builds, exports or capture separately. For application
-control, worktrees or T3 operations use the matching CachyOS skill. The profile
-does not provision Debian XRDP or managed Playwright.
+Review [SSH](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos.md#ssh-access) before setup.
+Local setup detects the service. Remote setup needs working SSH and a
+non-root sudo account. Preserve key access. Enabling SSH normally selects
+private IPv4 access. Enrollment is opt-in and closes on ordinary refresh.
+This profile provides neither Debian XRDP nor managed Playwright.

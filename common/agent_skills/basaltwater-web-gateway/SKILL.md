@@ -1,31 +1,20 @@
 ---
 name: basaltwater-web-gateway
-description: Publish, forward or refresh development sites through the managed HTTPS gateway.
+description: Refresh or publish managed HTTPS sites, supervised previews and loopback forwards.
 metadata:
   managed-by: basaltwater
 ---
 
 # Managed HTTPS gateway
 
-Check `command -v basaltwater-web` as the configured owner. Keep upstreams
-on loopback and TLS verification enabled. Leave Nginx and firewall policy to
-managed setup. Use the reference that matches the route.
+Run `basaltwater-web` as the configured owner. Keep upstreams on loopback,
+verify TLS and leave Nginx and firewall policy to setup.
 
-| Goal | Procedure |
-| --- | --- |
-| Refresh an authorized development route after edits | [Identify and refresh](references/refresh.md) |
-| Copy a build and verify served bytes | [Static sites](references/static-sites.md) |
-| Run a supervised project command | [Managed previews](references/previews.md) |
-| Give an existing service a separate HTTPS URL | [Live forwards](references/forwards.md) |
+- [Refresh this checkout](references/refresh.md) after edits. Preserve URL,
+  ports, access, limits, environment and data. Verify a change and leave it running.
+- [Copied site](references/static-sites.md) · [Supervised command](references/previews.md)
+  · [Forward or client URL](references/forwards.md). Use the Godot skill for game exports.
 
-For an existing development site, preserve its URL, ports, limits, access,
-environment, database and runtime data. Handle the build and refresh, verify
-a changed resource or behavior and leave it running. Use the installed Godot
-web skill for game exports.
-
-For another device, verify the route's `client_url` with the exact page path
-before sharing. Report missing client access or failed verification. Use the
-active browser policy for rendered checks.
-
-A read-only review or local build grants no publication scope. Create exposure,
-remove a site, stop a route or deploy to production only when requested.
+Verify the exact page on `client_url` before sharing. Report access gaps.
+Follow session browser rules. Reviews and local builds grant no publication
+authority. New exposure, removal, stopping and production need explicit scope.

@@ -1,47 +1,25 @@
-# Keep an existing development site current
+# Refresh an existing development route
 
-When editing a project whose local development site is already set up and
-authorized, refresh that site as part of the work. Do the required build,
-publication, or restart yourself instead of asking the user to run it. A
-read-only review does not authorize a refresh, and this does not authorize
-production deployment or exposing another project.
+For an authorized checkout change, refresh the existing site yourself.
+A review alone leaves it untouched.
 
-Start with `basaltwater-web routes --project . --json` for supervised previews
-of this exact checkout. **That filter omits forwards and copied sites.** For
-those, use `basaltwater-web routes --json`. Match the project instructions
-and actual upstream or publication record. A shared name alone cannot identify
-the checkout, especially across worktrees. Confirm the site profile, output,
-build command and export settings before replacing a snapshot.
-Preserve its URL, ports, upload limit, environment, database, and other runtime
-data. Follow the project's development instructions:
+```bash
+basaltwater-web routes --json
+```
 
-- With working hot reload, verify the changed page or resource through the
-  existing HTTPS route; source edits alone do not prove it refreshed.
-- For a managed preview that needs rebuilding or reloading, run
-  `basaltwater-web preview restart NAME --wait 60 --json`. This reruns its
-  saved launch command and checks HTTP readiness without replacing the route.
-  If the command executes a compiled binary, build it first.
-- For a forward whose process belongs to an existing user service, inspect
-  `systemctl --user show UNIT -p WorkingDirectory`
-  locally to confirm it runs this project, then restart that service yourself.
-  For example, a verified `go run ./cmd/server` service needs its own user
-  unit restarted after Go or embedded frontend edits; substitute the observed
-  unit name rather than assuming one from another installation.
-  Check the unit privately if the directory is ambiguous. Do not restart the gateway, T3 Code, or
-  another project's service to refresh this application.
-- For a copied static publication, rebuild and publish the same site after the
-  final source edits. Reuse the exact site name, profile, and build or export
-  settings from the project. Verify the updated snapshot and its served files
-  with `site verify` as described in [static publications](static-sites.md).
+Match checkout, owner and upstream or publication record. Names can repeat.
+`routes --project .` shows only supervised previews for this checkout,
+omitting forwards and copied sites. Preserve configuration and runtime data.
 
-After a restart, check service activity and use `basaltwater-web preview url NAME`
-or `basaltwater-web forward url NAME` for the exact live HTTPS address. Verify
-a changed resource or behavior there. A Godot snapshot can share the same name
-on a different URL. Use [forward checks](forwards.md) for listener readiness
-and `basaltwater-web site doctor NAME` for snapshot readiness.
-Inspect the scoped service logs on failure and repair the cause within the
-development task. Check the route's `client_url` when the user will open it
-from another device. For a forwarded service, use the
-[exact page resolver](forwards.md) with `--client`. Report the verified client
-link or any unresolved refresh or access failure.
-Leave a working development site running.
+| Route | Action |
+| --- | --- |
+| Hot reload | Verify a changed resource through the existing HTTPS URL. |
+| [Supervised preview](previews.md) | Build first if the command runs a compiled binary. `basaltwater-web preview restart NAME --wait 60 --json` reruns the saved command. |
+| [Forward](forwards.md) | Confirm the upstream with `systemctl --user show UNIT -p WorkingDirectory` and inspect its command privately. Rebuild if needed and restart only the matching user service. |
+| [Copied site](static-sites.md) | Rebuild and republish the same site with the original profile, build mode and export settings. Compare the served bytes with the intended output. |
+
+Check activity and the changed behavior. Inspect scoped logs if needed.
+Use `basaltwater-web preview url NAME` or `basaltwater-web forward url NAME`
+for the live address. For another device verify the exact `client_url`.
+Use [the client resolver](forwards.md#share-a-client-link) on forwards.
+Report failures or missing access. Leave the site running.

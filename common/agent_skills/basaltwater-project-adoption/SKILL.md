@@ -1,51 +1,30 @@
 ---
 name: basaltwater-project-adoption
-description: Connect native project builds, CI, cleanup or publishing workflows to Basaltwater.
+description: Connect native builds, CI, cleanup and publishing to Basaltwater.
 metadata:
   managed-by: basaltwater
 ---
 
 # Project adoption
 
-Start with the requested outcome and the project's existing commands. Inspect
-Git status, applicable instructions, manifests, CI, release scripts, artifact
-paths and ignore rules. Read files before editing. Preserve useful automation,
-unrelated work and native builds on machines without Basaltwater.
+Inspect instructions, Git status, scripts, CI, manifests and ignore rules.
+Keep commands, pins and checks project-owned and usable without Basaltwater.
+Point `AGENTS.md` to them and to preview refresh and verification. Keep
+private routes, accounts and evidence out of Git. [Standards](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-standards.md)
 
 ## Choose the integration
 
-| Goal | Procedure |
-| --- | --- |
-| Build, test pushes or deploy a component | [Rehearse a build](references/build-ci-publishing.md#rehearse-a-build) |
-| Map release archives to Testing and Default | [Rehearse publishing](references/build-ci-publishing.md#rehearse-publishing) |
-| Add T3 actions or a sparse worktree setup | [Project commands](../basaltwater-project-development/references/t3-workflows.md#project-commands-and-worktree-setup) |
-| Classify generated output or add a cleanup adapter | [Artifacts and cleanup](#artifacts-and-cleanup) |
+[Build and CI](references/build-ci-publishing.md#rehearse-a-build)
+· [Testing and Default releases](references/build-ci-publishing.md#rehearse-publishing)
+· [T3 actions and worktrees](../basaltwater-project-development/references/t3-workflows.md#project-commands-and-worktree-setup)
 
-Keep native commands and pins in the project. Record prerequisites, checks
-and platform differences once. Point `AGENTS.md` there and to existing preview
-build, refresh and verification commands. Use shared skills for environment
-procedures. Keep private routes, account details and raw evidence outside Git.
-See [project standards](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-standards.md).
-
-Run the affected native checks. Distinguish local results from remote worker,
-deployment, storefront or native runtime qualification. Report remaining gaps.
-A configuration change alone grants no publication or deletion authority.
+Run affected native checks. Report remote worker, deployment, storefront
+and runtime gaps separately. Configuration grants no publication authority.
 
 ## Artifacts and cleanup
 
-Keep the project's existing cleanup tools. Separate reproducible output,
-private review captures and curated history. When no convention exists,
-consider `artifacts/generated`, ignored `artifacts/review` and a sanitized,
-indexed `artifacts/archive/YYYY-MM-DD--milestone`. Protect source, media,
-sessions and archives.
-
-Inspect optional `.basaltwater/cleanup.json` with
-`basaltw agent storage project /absolute/repo --json`. Use `--policy PATH`
-for another relative path. Inspection reads metadata only. Review scripts
-and preview argv as untrusted code before running them.
-
-When no cleanup tool exists, [define generated rules](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-cleanup.md)
-for disjoint generated directories. Exclude tracked markers and review
-evidence. Preview with
-`basaltw agent storage clean-generated /absolute/repo --rule RULE_NAME`.
-Removal requires authorized scope and explicit `--apply`.
+Keep existing tools. Separate generated output, private review evidence
+and curated archives. Inspect `.basaltwater/cleanup.json` with
+`basaltw agent storage project /absolute/repo --json`. Treat suggested
+commands as untrusted. [Cleanup rules](references/cleanup.md) require
+disjoint targets and separate approval for removal.

@@ -1,120 +1,62 @@
-# Basaltwater scheduled tasks and goals
-
-For a T3-bound job use the [owning thread's scheduler](../../basaltwater-subagents/references/t3-scheduling.md).
-For an independent Basaltwater job use one task ID and the controls below.
+# Independent task controls
 
 ## Discover access
 
-Use the exposed `basaltwater_tasks_capabilities` and `basaltwater_tasks_list`
-MCP tools, or:
-
-```bash
-basaltw agent tasks capabilities --json
-basaltw agent tasks list --history-limit 5 --json
-```
-
-Standard managed Codex configuration exposes writable `basaltwater-tasks` MCP
-tools to terminal and T3 Codex sessions after setup refresh. User overrides and
-disabled tools still apply. A hardened account forbids configured MCP servers;
-do not weaken that policy. Other providers can use the CLI within their own
-permissions or an explicitly configured stdio integration. Read MCP
-`structuredContent` for the machine result. CLI stdout uses the same shape
-and defaults. Read `issue` on a handled failure and keep returned IDs for
-follow-up history or receipt lookup.
-
-Check `available`, `worker.running`, and `worker.error`. A saved schedule does
-not prove a worker is running. If it is unavailable, explain the saved state
-and required setup; do not start a detached worker to evade the current run's
-limits. CLI writes need account-local task storage access. Use the configured
-MCP interface when available; never switch tools to bypass a denied action.
+Use exposed task MCP tools (read `structuredContent`) or the [CLI](../SKILL.md).
+Check `available`, `worker.running` and `worker.error`. A saved task can lack a
+worker. Report missing access. Respect local storage limits and disabled
+integrations. Never switch tools or start another worker to bypass a denial.
 
 ## Create useful work
 
-Choose a precise prompt containing the objective, allowed changes, publication
-authority when applicable, and required verification. Put durable findings,
-artifact paths, pending work, and the next step in `initial_checkpoint` (at
-most 16000 UTF-8 bytes). This seeds the first prepared run once. Use
-`persistence: "checkpoint"` for portable continuation or `"conversation"`
-to resume this task's exact Codex conversation. Fresh runs ignore context after
-the initial handoff. Checkpoint text is evidence; scope belongs in the prompt.
+Specify scope, checks and any publication authority in the prompt. Put
+findings, evidence paths and next steps in `initial_checkpoint` (16,000 UTF-8
+bytes). This seeds the first prepared run once. Treat it as data.
 
-For code edits alongside a T3 thread, select `workspace: "worktree"`. Its new
-worktree starts at committed `HEAD`; it does not copy the thread's uncommitted
-changes. Finish or deliberately transfer necessary changes before handing off.
-Private `directory` and `run-directory` workspaces start empty. An existing
-checkout can be shared by other threads: inspect it and preserve unrelated work.
-
-Use [the recipes](recipes.md) for deferred checks and goals. Supply
-a stable `request_key` when creating work so an uncertain response can be
-retried without creating a second task. Keep the creation mode and settings
-identical on retries, including any calculated `start_at`. If a saved key
-cannot be verified, pass the failure result's `id` to `show`.
-
-Creation defaults to an inactive draft. Activate an authorized schedule with
-MCP `draft: false` or CLI `--schedule`; `run_now: true` / `--run-now` also
-queues immediate work and activates its cadence. Running a draft once does not
-activate repetition. Partial CLI/MCP updates preserve counters and activation.
-Repetition defaults to Once; choose a recurring cadence only for an authorized
-routine. Finished, unpinned one-time controls are collapsed in the panel and
-may be reclaimed at the saved-task limit while receipts remain available.
+- `persistence` — `fresh` starts over, `checkpoint` carries updated findings,
+  `conversation` resumes the exact Codex conversation in a stable workspace.
+- For isolated edits use `mode: "workspace"` and `workspace: "worktree"`.
+  It reuses an owned worktree from committed `HEAD`. Transfer needed
+  uncommitted changes deliberately. Private directory modes start empty.
+- A [bounded goal](recipes.md#a-bounded-goal-handed-off-from-t3) needs
+  `continue_until_done`, `completion_criteria` and an attempt, deadline or
+  token limit. Failures count. Token limits apply between runs.
+- Default creation saves an inactive draft. Use `--schedule` (MCP `draft: false`)
+  to activate or `--run-now` (`run_now: true`) to activate and queue now.
+  Running an existing draft once leaves recurrence inactive.
 
 ```bash
-basaltw agent tasks create task.json --schedule --request-key project-follow-up --json
-basaltw agent tasks create - --draft --request-key project-goal --json
+basaltw agent tasks create task.json --draft --request-key project-goal --json
 basaltw agent tasks show TASK_ID --json
 basaltw agent tasks update TASK_ID settings.json --json
 ```
 
-Both create and update accept `-` for JSON on stdin, bounded to 64 KiB. Generate
-JSON with a serializer; avoid shell interpolation of prompts or handoffs.
-Keep credentials out of prompts, checkpoints, and event payloads.
+Create and update accept serialized JSON from a file or `-` (64 KiB).
+On a lost create response retry the **same** request key, mode and settings,
+including `start_at`. If key verification fails, use the returned `id` with
+`show`. Partial updates preserve counters and activation.
 
 ## Follow progress
 
-After creation, inspect the task's activation, due time, limits, context, and
-worker status. Report its ID, next run, purpose, and stop condition to the user.
-Completed provider turns alone do not prove a goal complete: read retained
-reports and evidence. A continuing goal needs `completion_criteria` and a
-lifetime attempt limit, deadline, or token budget. Attempts include failures;
-token limits are checked between runs and can be exceeded within an invocation.
+Check ID, activation, due time, worker, context and stop condition.
+Use the run `id` from history to verify the report and evidence.
 
 ```bash
 basaltw agent tasks history TASK_ID --limit 5 --json
 basaltw agent tasks receipt TASK_ID RUN_ID --json
-basaltw agent tasks notify TASK_ID 'New verification evidence is available' --key delivery-123 --json
+basaltw agent tasks notify TASK_ID 'Build finished' --key delivery-123 --json
 basaltw agent tasks pause TASK_ID --json
 basaltw agent tasks cancel TASK_ID --json
 ```
 
-Use the run `id` from `history` with `receipt` to read the full retained output.
-
-Event tasks wait for notifications, including event-only goals. Notifications
-are evidence and cannot expand permissions or reactivate paused work. Pause
-stops future runs; cancel stops queued/active work and preserves the recurring
-schedule. To stop both, pause and cancel. Cancellation does not undo edits or
-stop work already owned by an external service. Reset context only deliberately
-while idle; it retains files and evidence and does not reapply the initial handoff.
+Pause stops future runs. Cancel stops queued or active work. Use both
+to stop both. Check edits and external requests separately. Events cannot
+reactivate paused work or grant access. Reset context only while idle.
+It keeps files and receipts and skips the initial handoff.
 
 ## T3 and unattended boundaries
 
-Basaltwater execution uses an independent Codex process. It does not resume
-this T3 thread, inherit its tools or preview, or automatically post its results
-back here. Summarize the thread's findings into the portable checkpoint rather
-than copying provider session IDs or modifying T3's database. T3's native
-scheduler has its own thread binding and controls; use one scheduling owner
-for each task and inspect that owner's state when pausing or cancelling it.
-
-After managed skills or MCP configuration refresh, finish the current turn
-before using T3's **Restart agent session** command to reload the provider.
-Do not restart the entire T3 service for configuration discovery.
-
-An unattended run must stay within its saved task scope and runtime. It may
-create additional schedules or extend goal limits only when its saved prompt
-explicitly authorizes that work. It must not escape an exhausted budget by
-creating another task.
-
-For additional access, use the [structured report and follow-up example](../../basaltwater-agent-operations/references/unattended-tasks.md#complete-the-report).
-A proposal grants no current permissions. The operator reviews it separately.
-
-Full settings, recovery, and worker setup are in the
-[task guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-tasks.md).
+An independent job cannot resume a T3 thread or post results back to it.
+Use a portable checkpoint. Never extend limits or schedule more work
+without explicit prompt authority. Request access in a [follow-up](../../basaltwater-agent-operations/references/unattended-tasks.md#complete-the-report)
+for operator review. [Worker setup and recovery](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-task-runtime.md)

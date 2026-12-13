@@ -1,21 +1,19 @@
 ---
 name: basaltwater-agent-workspace
-description: Manage worktrees, project notes and shared todos on a Debian agent VM.
+description: Choose Debian worktrees, project notes and shared todos.
 metadata:
   managed-by: basaltwater
 ---
 
 # Debian workspaces
 
-Check the active checkout and owner before choosing a workflow.
+Check the checkout, owner and pending changes. Follow its lifecycle.
 
-- **T3** binds worktrees at launch and owns their cleanup. Follow the active
-  session and [T3 worktree rules](../basaltwater-subagents/references/t3-orchestration.md#workspace-ownership-and-retention).
-- **Basaltwater** provides a [managed worktree lifecycle](../basaltwater-subagents/references/lifecycle.md)
-  for independent edits. Check the returned absolute path and preserve unrelated
-  changes. A write to Git metadata may need access beyond the task sandbox.
-- **Recurring jobs** can [provision their own worktree](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-task-ownership.md#choose-context-and-workspace-persistence).
-  Check what the job already owns. Review pending edits between runs. Panel
-  serialization leaves other sessions free to edit the same files.
-- **Shared decisions and todos** use [account-local project memory](../basaltwater-project-development/references/project-memory.md).
-  Start with a bounded index. Recheck current state before acting on a note.
+- [T3](../basaltwater-subagents/references/t3-orchestration.md#workspace-ownership-and-retention)
+  binds worktrees at launch and owns cleanup.
+- [Recurring tasks](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-task-ownership.md#choose-context-and-workspace-persistence)
+  can reuse edits. Check the checkpoint and other writers.
+- [Independent worktrees](../basaltwater-subagents/references/lifecycle.md)
+  need the returned absolute path and access to Git metadata.
+- [Project memory](../basaltwater-project-development/references/project-memory.md)
+  shares decisions and todos. Read the index first. Verify notes against live state.

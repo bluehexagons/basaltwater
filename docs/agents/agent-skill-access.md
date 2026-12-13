@@ -1,66 +1,53 @@
 # Skill access by session
 
-[Installation matrix](agent-skill-catalog.md) · [Refresh and ownership](agent-skill-maintenance.md#reconciliation-and-ownership)
-
 ## Access from different sessions
 
-Diagnose three independent questions. Does this account have the files?
-Does the provider advertise the skill? Did this session read that revision?
+Check three things separately — files on the provider host, provider
+discovery and the revision loaded in this session.
 
-| Launch context | Where to check |
+| Context | Check |
 | --- | --- |
-| Linux terminal or `codex exec` | Codex/OpenCode use `~/.agents/skills`. Claude Code uses `~/.claude/skills`. Setup writes only selected catalogs. Mixed installs have independent copies. |
-| T3 Code | The provider account on the selected connection. A Windows client connected to WSL uses the distribution's Linux account. |
-| Native Windows | The installer writes `.agents\skills` under the user profile and adds `.claude\skills` when Claude is selected. See [Windows inventory](../workstations/windows-first-checks.md). |
-| Panel prompt | The runner fixes `HOME` and `CODEX_HOME` for a fresh process. It has no interactive T3 thread tools. |
-| Worker | Its actual home, checkout and provider configuration. Pass only relevant paths in a [fresh brief](../../common/agent_skills/basaltwater-subagents/references/session-context.md#pass-the-needed-context-explicitly). |
+| Linux | Codex/OpenCode use `~/.agents/skills`. Claude Code uses `~/.claude/skills`. Each selected catalog has its own copy. |
+| Native Windows | [Installer](../workstations/windows-first-checks.md) writes the corresponding directories under the Windows profile. Run `basaltw doctor --skills --json` against the saved source. |
+| T3 | Check the account on the selected connection. WSL uses the Linux user even from a Windows client. |
+| Panel or worker | Inspect actual home, checkout and provider settings. Panel runs fix `HOME` and `CODEX_HOME`. Pass relevant paths in a [fresh brief](../../common/agent_skills/basaltwater-subagents/references/session-context.md#pass-the-needed-context-explicitly). |
 
-Check the live provider catalog (`/skills` in interactive Codex), including
-disabled skills. A long-running session may need a reload after installation.
-For T3 use **Restart agent session** after the turn ends when authorized.
-A service restart is unnecessary for a single thread's guidance.
+Check enabled skills in the live catalog (`/skills` in interactive Codex).
+After [authorized refresh](agent-skill-maintenance.md#reconciliation-and-ownership),
+use **Restart agent session** in T3 after the turn ends for a stale thread.
+Leave the service running.
 
 ## Linux inventory
 
 ```bash
-basaltw agent manifest . --capability skills --json
+basaltw agent manifest . --capability skills --installation-context --json
 ```
 
-The manifest compares present, known Basaltwater directories to the **invoked**
-source. Compare missing names against the installation matrix. It leaves
-personal catalogs outside those names, provider configuration and credentials
-alone. `session_access` stays `unverified`.
+Compare expected [platform skills](agent-skill-catalog.md) with present
+known directories. The **invoked** source may differ from saved setup or
+another launcher. Compare both before repairing. `session_access` remains
+`unverified`. Null revisions or hashes are unknown.
 
-| Status | Interpretation |
+| Status | Meaning |
 | --- | --- |
-| `current` | Compared files, delivery modes and any recorded digests match. Older installations can lack an inventory. |
-| `different` | Bytes, modes or inventory differ. Check local edits, stale digests and obsolete resources before refresh. |
-| `incomplete` | Missing files or unfinished delivery. Inspect setup completion. |
-| `unsafe` | A path, owner, permission, inventory or read failed validation. Inspect the reported location privately. |
-| `personal` | The entrypoint lacks the managed marker. Preserve it. |
-
-Per-skill `provenance` includes bundle and comparison hashes when measurable.
-A missing hash or null revision remains unknown. The manifest cannot recover
-a loaded session revision from a file comparison.
+| `current` | Files, modes and any recorded digests match. Older installs may lack an inventory. |
+| `different` | Inspect changed bytes, modes, stale digests and obsolete resources. |
+| `incomplete` | Check missing files and interrupted delivery. |
+| `unsafe` | Investigate failed path, ownership, permissions, inventory or read checks privately. |
+| `personal` | Missing managed marker. Preserve the entrypoint. |
 
 ## Instruction footprint
 
-`instruction_footprint` separates `entrypoint` from `references` at skill,
-catalog and overall levels. Each group records `measured_files`, `utf8_bytes`
-and `code_points` without newline or Unicode normalization. Only known
-Markdown under `references/` counts, including nested files and `.MD`.
-Scripts, assets, inventories, text contents and individual reference paths
-stay out of the report.
+`instruction_footprint` counts `measured_files`, `utf8_bytes` and `code_points`
+without normalization. It separates the entrypoint from known Markdown
+references, including nested and uppercase extensions. Totals include
+copies in both catalogs and exclude scripts, assets and inventories.
 
-- **Complete** means the files were measurable, even for a different revision.
-  A known empty group has zero bytes.
-- **Incomplete** includes missing files, invalid UTF-8 or obsolete recorded
-  references outside the source comparison. Totals include measured files only.
-- **Unmeasured** applies to unsafe or personal bundles, empty catalogs and
-  references without an entrypoint. Unknown sizes are null. An absent optional
-  catalog does not invalidate the overall total. Copies in two catalogs count twice.
+- **Complete** covers measurable files, including drift. Empty groups can be zero.
+- **Incomplete** counts only measured files. Check missing, invalid UTF-8 or obsolete references.
+- **Unmeasured** gives null sizes for unsafe or personal files, missing entrypoints
+  or empty catalogs. An absent optional catalog leaves the total valid.
 
-For actual context use, compare fresh sessions with identical prompts, project,
-provider and settings. Record the advertised skills, files opened and input
-tokens when available. Compare outcomes before interpreting usage. For source
-sizes before installation use the [offline check](agent-skill-maintenance.md#checks).
+[Offline sizes](agent-skill-maintenance.md#checks) measure source. For real
+context use, match fresh sessions and record advertised skills, files read,
+input tokens when available and outcomes.
