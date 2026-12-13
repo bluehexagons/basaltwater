@@ -194,7 +194,7 @@ def configure_cachyos_shell(home: str, shell: str) -> None:
             handle.write(f"\n{_MARKER}\n{source}\n")
 
 
-def _installed_package_names() -> set[str]:
+def installed_package_names() -> set[str]:
     # A targeted pacman -Q returns 1 both for a missing name and for database
     # failures. Query the local inventory once so query failure stays distinct.
     result = run(["pacman", "-Qq"], check=False, capture_output=True, timeout=30)
@@ -211,7 +211,7 @@ def install_missing_packages(packages: list[str]) -> None:
         return
     if not packages:
         return
-    installed = _installed_package_names()
+    installed = installed_package_names()
     missing = [package for package in packages if package not in installed]
     if not missing:
         print("  Requested system packages already installed")
@@ -229,7 +229,7 @@ def install_missing_packages(packages: list[str]) -> None:
             "update CachyOS through its normal full-system update workflow if needed, "
             "then rerun setup. Basaltwater uses the configured DNS and mirrors."
         )
-    installed = _installed_package_names()
+    installed = installed_package_names()
     missing = [package for package in packages if package not in installed]
     if missing:
         raise RuntimeError(

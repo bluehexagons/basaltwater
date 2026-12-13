@@ -43,6 +43,7 @@ class T3InstallTests(unittest.TestCase):
         self.user_run = stack.enter_context(patch.object(t3, "_user_run", side_effect=self.user_command))
         self.system_run = stack.enter_context(patch.object(t3, "run", side_effect=self.system_command))
         stack.enter_context(patch.object(aur, "run", self.system_run))
+        stack.enter_context(patch("common.cachyos_steps.run", self.system_run))
         self.ui = stack.enter_context(patch.object(t3, "_wait_for_ui"))
         self.which = stack.enter_context(patch.object(t3.shutil, "which", side_effect=lambda name, **kw: "/usr/bin/" + name))
         # Activation/rollback cases exercise staging followed by the independent
@@ -206,6 +207,9 @@ class T3InstallTests(unittest.TestCase):
                       "LoadState=not-found\nFragmentPath=\n")
             output += "DropInPaths=\nActiveState=" + ("active" if present and self.active else "inactive") + "\n"
             return subprocess.CompletedProcess(argv, 0, output, "")
+        if argv == ["pacman", "-Qq"]:
+            packages = "pacman\n" + ("t3code-bin\n" if self.desktop_version else "")
+            return subprocess.CompletedProcess(argv, 0, packages, "")
         if argv[:2] == ["pacman", "-Q"]:
             return subprocess.CompletedProcess(argv, 0 if self.desktop_version else 1,
                                                f"t3code-bin {self.desktop_version}\n" if self.desktop_version else "", "")
