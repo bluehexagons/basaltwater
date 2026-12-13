@@ -885,18 +885,21 @@ class DoctorTests(unittest.TestCase):
         confirm.assert_called_once_with("local maintenance")
         dispatch.assert_not_called()
 
-    def test_chromium_only_host_has_native_browser_without_claiming_automation(self):
+    def test_single_native_browser_is_detected_without_claiming_automation(self):
         def probe(command, uid):
             if command[0] == "/usr/bin/pacman" and command[-1] in doctor.BROWSER_PACKAGES:
-                return ("ok", "chromium 123.0-1\n") if command[-1] == "chromium" else ("error", "")
+                return ("ok", f"{package} {version}\n") if command[-1] == package else ("error", "")
             return self.healthy_probe(command, uid)
 
         self.probe.side_effect = probe
-        records = {item["name"]: item for item in doctor.collect_cachyos_doctor()["capabilities"]}
-        self.assertEqual(records["browser.native"]["state"], "available")
-        self.assertIsNone(records["browser.native"]["selected"])
-        self.assertEqual(records["package.firefox"]["state"], "deferred")
-        self.assertEqual(records["browser.playwright"]["state"], "deferred")
+        for package, version in (("chromium", "123.0-1"), ("brave-bin", "1:1.2.3-1")):
+            with self.subTest(package=package):
+                records = {item["name"]: item for item in doctor.collect_cachyos_doctor()["capabilities"]}
+                self.assertEqual(records["browser.native"]["state"], "available")
+                self.assertIsNone(records["browser.native"]["selected"])
+                self.assertEqual(records["package." + package]["version"], version)
+                self.assertEqual(records["package.firefox"]["state"], "deferred")
+                self.assertEqual(records["browser.playwright"]["state"], "deferred")
 
 
 if __name__ == "__main__":
