@@ -1,9 +1,9 @@
 # Shared local project memory
 
-Use `basaltw agent memory` when a long-running project needs durable decisions,
+On Debian, CachyOS or Ubuntu WSL, use `basaltw agent memory` when a long-running project needs durable decisions,
 handoffs, or shared todos beyond the current conversation. It is account-local
-and independent of T3. Check command availability; an older installed CLI needs
-the normal Basaltwater source refresh. Keep all actions within current permissions.
+and independent of T3. Check command availability first. Native
+Windows has a separate launcher without these commands.
 
 Start with a bounded index and read only the relevant named entries:
 

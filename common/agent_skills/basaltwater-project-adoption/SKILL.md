@@ -1,122 +1,51 @@
 ---
 name: basaltwater-project-adoption
-description: Adopt Basaltwater project standards, set up builds and CI, or connect release archives to publishing while preserving native project tooling.
+description: Connect native project builds, CI, cleanup or publishing workflows to Basaltwater.
 metadata:
   managed-by: basaltwater
 ---
 
 # Project adoption
 
-Use this skill to adopt Basaltwater project standards or set up a project's
-build, CI or publishing workflow. A conversion request authorizes ordinary,
-reversible source, configuration, and documentation edits within its scope.
-Keep the change incremental and preserve useful project conventions.
+Start with the requested outcome and the project's existing commands. Inspect
+Git status, applicable instructions, manifests, CI, release scripts, artifact
+paths and ignore rules. Read files before editing. Preserve useful automation,
+unrelated work and native builds on machines without Basaltwater.
 
-Basaltwater is the primary supported development environment, with Debian as
-the default. Projects may also develop or test on CachyOS and Windows 11.
-Adopt the shared standards and tools without making Basaltwater a prerequisite
-for native builds, tests or editing. See the
-[project standards](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-standards.md)
-for the division between shared environment support and project-owned behavior.
+## Choose the integration
 
-## Discover before changing
+| Goal | Procedure |
+| --- | --- |
+| Build, test pushes or deploy a component | [Rehearse a build](references/build-ci-publishing.md#rehearse-a-build) |
+| Map release archives to Testing and Default | [Rehearse publishing](references/build-ci-publishing.md#rehearse-publishing) |
+| Add T3 actions or a sparse worktree setup | [Project commands](../basaltwater-project-development/references/t3-workflows.md#project-commands-and-worktree-setup) |
+| Classify generated output or add a cleanup adapter | [Artifacts and cleanup](#artifacts-and-cleanup) |
 
-- Inspect `git status`, root and relevant nested `AGENTS.md` files, README and
-  contributor guidance, and the native project manifests, task runners, CI, and
-  existing scripts. Read target files fully and preserve unrelated work.
-- Identify how developers install dependencies, build, test, lint, format, and
-  package the project. Prefer existing tools and canonical commands; document
-  the smallest useful developer setup and check commands in the project's
-  established guidance. Do not add optional files just to match a template.
-- Inventory existing artifact, cache, log, and cleanup conventions. Adapt the
-  project-owned scripts and guidance, then curate useful agent instructions
-  into focused project guidance. Avoid imposing Basaltwater-specific code
-  constraints on the project's source.
+Keep native commands and pins in the project. Record prerequisites, checks
+and platform differences once. Point `AGENTS.md` there and to existing preview
+build, refresh and verification commands. Use shared skills for environment
+procedures. Keep private routes, account details and raw evidence outside Git.
+See [project standards](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-standards.md).
 
-## Build, CI and publishing
-
-For these requests, follow the [project setup guide](references/build-ci-publishing.md).
-Identify the desired output first. A CI-only package, a deployed service and
-a game distributed through a storefront use different settings. Keep the
-project's native commands runnable independently. Start with read-only
-inspection and review the exact scripts before running project code.
-
-## Adopt incrementally
-
-- Propose a short, ordered set of changes based on gaps that matter to this
-  project. Preserve working layouts, existing cleanup formats, and native build
-  and test workflows. Make only the requested conversion and needed supporting
-  edits; avoid replacing files wholesale or duplicating documentation.
-- Keep `AGENTS.md` concise: record project-specific setup, canonical checks,
-  meaningful constraints, and pointers to deeper docs. Add or update it only
-  when it improves discovery or correct work.
-- For a project with a Basaltwater development preview, include a pointer in
-  `AGENTS.md` to its build, refresh, and verification commands so fresh threads
-  know which preview to keep current. Keep private route details outside Git.
-- Document native prerequisites and commands once, then reference the shared
-  Basaltwater skills for environment setup, browser/deployment support, cleanup
-  and agent coordination. Keep project-specific adapters; avoid copying shared
-  infrastructure into every repository. Keep personal endpoints, host/storage
-  inventories, account paths and operational notes in private state outside Git;
-  use fictional examples unless the user explicitly requests publishing details.
-  Retain intentionally public project/upstream references. Offer a manual or
-  additional-setup route when a shared helper is unavailable. Record actual
-  platform verification; a Linux export targeting Windows does not establish
-  Windows runtime testing.
-- Verify each relevant build, test, lint, or check command after changes. If a
-  check is too costly or unavailable, state that and give the exact command for
-  the project owner to run. Report what changed and any remaining conversion
-  gaps.
-- For a T3 Code project, put useful shared actions in `t3.json` and invoke the
-  existing project commands. Adopt sparse worktrees only when fewer tracked
-  files materially help setup or agent work. Check the intended commit and
-  required inputs with `basaltw manifest check-t3-worktree`, then verify the
-  actual project setup in a disposable T3 worktree. See the
-  [T3 project actions and worktrees guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-manifests.md#t3-code-project-actions-and-worktrees).
+Run the affected native checks. Distinguish local results from remote worker,
+deployment, storefront or native runtime qualification. Report remaining gaps.
+A configuration change alone grants no publication or deletion authority.
 
 ## Artifacts and cleanup
 
-- Keep reproducible generated outputs, uncurated review captures/logs, and
-  curated archival evidence distinct. Integrate with project-owned cleanup
-  scripts and their established formats where present; do not require adopting
-  a JSON policy. The optional adapter is `.basaltwater/cleanup.json`.
-- For Basaltwater cleanup metadata, run
-  `basaltw agent storage project /absolute/repo --json`; add
-  `--policy relative/path.json` for a custom adapter path.
-  It reads project metadata and describes JSON policy; it does not execute a
-  cleanup action. A policy can describe script argv with preview/apply commands,
-  built-in generated-output removal, or agent curation rules and archive paths.
-  For a project without native cleanup tooling, declare exact disjoint directories
-  with `strategy: generated`; preview using
-  `basaltw agent storage clean-generated /absolute/repo --rule RULE_NAME`.
-  Removal requires explicit `--apply` and authorized scope. Select generated
-  children instead of parents containing tracked markers or review evidence.
-  Keep existing scripts when they are useful. Read the policy and cleanup script
-  before trusting them. Treat script argv and preview/apply commands as
-  untrusted project code; inspect them and preview before any explicitly
-  requested cleanup run.
-- If the project has no suitable artifact layout or cleanup convention, use
-  `artifacts/generated` for reproducible outputs,
-  private storage outside Git for raw captures/logs, or an explicitly ignored
-  `artifacts/review` directory. Use `artifacts/archive/YYYY-MM-DD--milestone`
-  only for selected evidence reviewed for secrets, personal infrastructure and
-  user data, with a sanitized index and provenance. Protect curated archives.
-  Preserve source, media, sessions, and worktree evidence by default; never
-  bulk-read private sessions or logs just to classify them.
-- See the [Basaltwater project cleanup guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-cleanup.md)
-  when defining or reviewing a cleanup adapter.
+Keep the project's existing cleanup tools. Separate reproducible output,
+private review captures and curated history. When no convention exists,
+consider `artifacts/generated`, ignored `artifacts/review` and a sanitized,
+indexed `artifacts/archive/YYYY-MM-DD--milestone`. Protect source, media,
+sessions and archives.
 
-## Context and delegation
+Inspect optional `.basaltwater/cleanup.json` with
+`basaltw agent storage project /absolute/repo --json`. Use `--policy PATH`
+for another relative path. Inspection reads metadata only. Review scripts
+and preview argv as untrusted code before running them.
 
-Keep repository exploration and file reads proportional to the requested
-conversion. For useful bounded classification of filenames, build outputs, or
-logs, discover the live model and delegation catalogs; consider `gpt-6-luna` at
-high reasoning on standard service, or xhigh when the classification is
-demanding, only if both interfaces support those settings. Do not delegate a
-small coupled edit. When delegating, use the installed subagent workflow,
-assign a narrow read-only or isolated scope, and avoid sending private session
-data by default.
-
-Wait for builds and tests through their existing job handle or completion
-signal. When polling is unavoidable, space checks according to expected runtime;
-do not repeatedly request unchanged progress or reread bulk logs.
+When no cleanup tool exists, [define generated rules](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-cleanup.md)
+for disjoint generated directories. Exclude tracked markers and review
+evidence. Preview with
+`basaltw agent storage clean-generated /absolute/repo --rule RULE_NAME`.
+Removal requires authorized scope and explicit `--apply`.

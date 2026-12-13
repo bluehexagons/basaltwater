@@ -68,5 +68,6 @@ Set a baseline, quality gates, minimum useful benefit and finite
 | Need | Open |
 | --- | --- |
 | Project setup, UI design or authorized delegation | The corresponding project-adoption, frontend-design or subagents skill |
+| Shared decisions, todos or secret-file references on managed Linux | [Account-local project memory](references/project-memory.md) |
 | Disposable test environment | [Rootless Podman](references/containers.md) or [Electron by platform](references/electron-testing.md) |
 | T3 | [Connection and skills](references/t3-workflows.md#establish-the-execution-environment), [project actions](references/t3-workflows.md#project-commands-and-worktree-setup), [issue to PR](references/t3-issue-to-pr.md) or [visual replies](references/t3-visual-replies.md) |

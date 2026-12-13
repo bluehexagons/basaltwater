@@ -1,52 +1,32 @@
 ---
 name: basaltwater-cachyos-t3code
-description: Operate T3 Code desktop or the managed web service and T3 Connect on a Basaltwater CachyOS coding workstation.
+description: Operate T3 desktop, its alternative managed web service and T3 Connect on CachyOS.
 metadata:
   managed-by: basaltwater
 ---
 
-# Local T3 Code and T3 Connect
+# CachyOS T3 Code
 
-Use the existing desktop account and selected T3 mode. Inspect the selected
-provider's readiness; missing optional providers do not justify installing them.
-Verify an authenticated provider turn and terminal in T3; HTTP reachability,
-package presence, or an accepted refresh job does not establish readiness.
+Identify the selected mode as the desktop user. Check
+`basaltw local cachyos-doctor --attention --json` for host problems.
 
-## Choose the mode
-
-Read only the relevant reference before installation, updates, or repair:
-
-| Selected environment | Workflow |
+| Mode | Procedure |
 | --- | --- |
-| Packaged `t3code-bin`, default data at `~/.t3` | [Desktop setup, AUR updates, login startup and graceful reload](references/desktop.md) |
-| `basaltwater-cachyos-t3.service`, data at `~/.local/share/basaltwater/cachyos-t3/data` | [Web service, pairing, Connect and activation recovery](references/web-service.md) |
+| Packaged `t3code-bin`, default `~/.t3` | [AUR updates, login startup and reload](references/desktop.md) |
+| `basaltwater-cachyos-t3.service`, separate data under `~/.local/share/basaltwater/cachyos-t3/data` | [Pairing, Connect and activation recovery](references/web-service.md) |
 
-Desktop mode disables the managed web service; an inactive service is expected.
-Use desktop Settings → Sharing & access for desktop pairing/Connect (Connections
-in older clients). The web CLI operates on separate data. Keep history,
-credentials and package ownership intact; do not start another backend to
-repair a working desktop.
+Desktop mode disables the web service. Use desktop **Sharing & access** for
+desktop pairing. Keep the two histories and credentials separate. For an
+authorized switch to web, quit the desktop to free the port and select
+`--web-interface t3code`. To switch back select `--t3code-desktop`. Omit both
+to retain the mode. Successful web activation removes managed desktop autostart.
 
-Setup/refresh can run in a local or remote T3 terminal. Package review and sudo
-prompts remain attached; disruptive T3 changes wait until all steps, saved state
-and notifications finish, then run in an independent user worker. Inspect its
-printed status/journal before treating queued completion as readiness. Desktop
-mode reloads a running app or starts a stopped app when KDE is available;
-otherwise startup waits for KDE login. Web mode activates and checks its staged
-runtime there. Save active work before the final interruption. To switch desktop → web, quit the desktop
-to free its port, then use `--web-interface t3code`. To switch back, select
-`--t3code-desktop`. These flags are mutually exclusive. Omitting them leaves the
-mode alone; switching does not migrate data. Successful web activation removes
-managed desktop autostart; failed activation preserves it.
+Save work before the final interruption. Package review and sudo prompts stay
+attached during setup. Inspect the detached completion worker and journal
+afterward. Desktop startup may wait for KDE login. Verify a terminal and an
+authorized provider turn on the intended connection before claiming readiness.
 
-## Agent and browser workflows
-
-Use `basaltw local cachyos-doctor` when diagnosing this host. For provider or
-skill discovery problems, use the
-[execution environment checks](../basaltwater-project-development/references/t3-workflows.md#establish-the-execution-environment).
-
-Follow T3's active session instructions for thread work. This profile uses
-T3's own scheduler. For browser tasks, use the installed
-`basaltwater-t3-preview-testing` skill. Native desktop control follows
-`basaltwater-cachyos-desktop` and its portal consent workflow. See
-[KDE SnapShots](references/desktop.md#kde-snapshots) for the separate capture helper.
+Use [environment checks](../basaltwater-project-development/references/t3-workflows.md#establish-the-execution-environment)
+for missing tools or skills, the installed preview skill for browser tasks and
+[KDE SnapShots](references/desktop.md#kde-snapshots) for the capture helper.
+Follow the active T3 instructions for thread work and scheduling.

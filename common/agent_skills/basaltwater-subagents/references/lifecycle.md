@@ -1,118 +1,82 @@
-# A complete managed-worktree lifecycle
+# Basaltwater-managed worktrees
 
-Choose the integration branch and use normal branch merges before assigning
-editing work. The parent stays in the primary checkout and owns integration and
-cleanup. This example splits a website task into user guides and historical
-records; a read-only reviewer can inspect the primary checkout after merging.
-These commands work in bash on Debian/Ubuntu WSL and fish on CachyOS. Supply the
-actual repository path when the workspace differs from `~/repos`.
+Use this workflow in a managed Linux account (Debian, CachyOS or Ubuntu WSL).
+[T3 owns its bound worktrees](t3-orchestration.md#workspace-ownership-and-retention).
+For an independent task, identify the primary checkout, integration branch and
+authorized scope. The examples work in bash or fish.
 
 ## Prepare and assign
 
-Inspect the primary checkout and preserve unrelated changes. Choose a committed
-base; new worktrees do not include uncommitted changes. Stop competing writes
-before committing, integrating, or changing the primary branch.
-
 ```bash
 git -C ~/repos/PROJECT status -sb
-basaltw agent workspace create ~/repos/PROJECT user-guides --base HEAD --json
-basaltw agent workspace create ~/repos/PROJECT historical-records --base HEAD --json
+basaltw agent workspace list ~/repos/PROJECT --json
+basaltw agent workspace create ~/repos/PROJECT TASK --base HEAD --json
+basaltw agent workspace status WORKTREE --json
 ```
 
-Save each returned absolute `path`, `branch`, and `base_commit`. Assign the first
-agent only `docs/guides/`, and the second only `docs/history/`. Specify the desired
-result and validation. Reserve navigation, shared configuration, package
-manifests, generated output, and lockfiles for the parent unless explicitly
-assigned. Give workers their worktree as the working directory. A tool that
-cannot set a working directory must receive explicit absolute paths for edits,
-`git -C /absolute/returned/path` for Git operations, and an explicit working
-directory for builds and tests. Absolute edit paths alone do not isolate Git,
-package-manager, or build commands. If the tool cannot direct those commands to
-the assigned checkout, keep the task read-only or use another supported tool.
+- Use a distinct task name per editor. `HEAD` means the primary checkout's
+  commit, excluding pending changes. Fetch first and use `--base origin/main`
+  when the current remote branch is required. The default branch is
+  `agent/TASK`. Use `--branch feature/NAME` for a new named branch.
+- Retain the returned absolute `path`, `branch` and `base_commit`. Replace
+  `WORKTREE` with that path. Run edits, Git, installs and tests there. Use
+  `git -C WORKTREE` when needed. Keep a reviewer read-only if its commands
+  cannot be directed to the assigned checkout.
+- Assign one owner per path, especially lockfiles and generated output.
+  Worktrees still share configuration, hooks, ports, caches and desktop.
+  Coordinate shared resources and check host headroom before concurrent builds.
 
-Worktrees isolate repository files. Git configuration and hooks, tool settings,
-caches, desktop sessions, and listening ports can remain shared. Assign distinct
-ports and output paths for concurrent previews, and coordinate commands that
-change shared state.
+### Existing worktrees and related repositories
 
-Keep task prompts bounded. Workers should report a needed change outside their
-scope rather than edit another worker's files. Limit concurrency to the host's
-available headroom; the successful light website task is not evidence that heavy
-builds or many concurrent Electron jobs will fit.
+Inspect an existing secondary checkout under the managed root before adoption.
+Supply `--root PATH` for a custom root. Adoption records ownership without
+moving or cleaning files. Renamed branches require inspection and re-adoption.
+For a multi-repository task, group by the same label to find owned paths.
+Integration remains separate per repository.
+
+```bash
+basaltw agent workspace adopt WORKTREE --task TASK --json
+basaltw agent workspace group TASK REPOSITORY RELATED_REPOSITORY --json
+```
 
 ## Worker handoff
 
-Each editor validates and commits only its assigned files, then returns:
-
-```text
-Worktree: /absolute/returned/path
-Branch: agent/user-guides
-Base commit: <base_commit returned at creation>
-Final commit: <full git rev-parse HEAD>
-Changed files: <paths from git diff --name-only BASE_COMMIT..HEAD>
-Validation: <commands, outcomes, and any checks not run>
-Unresolved concerns: <remaining issues or none>
-Model: <exact ID, reasoning effort, standard service, selection rationale>
-```
-
-Include all commits if there are several. Commit references and validation
-outcomes are evidence the parent reviews, not a replacement for inspecting the
-actual diff. Workers leave their worktrees intact.
+Validate and commit assigned changes within scope. Return the path, branch,
+base and final commits, files, checks, concerns and effective model settings.
+Leave integration, combined checks, publication and removal to the parent
+unless explicitly assigned.
 
 ## Review, merge, and validate
 
-The parent checks the returned worktree state, changed paths, and each commit:
+Inspect the worktree and all outgoing commits. Preserve unrelated work. When
+authorized, merge into the primary integration checkout and run combined
+checks. Replace `agent/TASK` with the reported branch.
 
 ```bash
-basaltw agent workspace status GUIDE_WORKTREE --json
-basaltw agent workspace status HISTORY_WORKTREE --json
-git -C ~/repos/PROJECT log HEAD..agent/user-guides --oneline
-git -C ~/repos/PROJECT log HEAD..agent/historical-records --oneline
-git -C ~/repos/PROJECT diff HEAD...agent/user-guides
-git -C ~/repos/PROJECT diff HEAD...agent/historical-records
-git -C ~/repos/PROJECT merge --no-ff --no-edit agent/user-guides
-git -C ~/repos/PROJECT merge --no-ff --no-edit agent/historical-records
+basaltw agent workspace status WORKTREE --json
+git -C ~/repos/PROJECT log HEAD..agent/TASK --oneline
+git -C ~/repos/PROJECT diff HEAD...agent/TASK
+git -C ~/repos/PROJECT merge --no-edit agent/TASK
 ```
 
-The explicit merge preserves task ancestry after another branch is integrated.
-A fast-forward merge also works when possible. Resolve conflicts in the
-integration checkout and inspect their effect on both tasks. Then run the
-project's combined checks/build, request a read-only review if useful, and
-record each model outcome only after assessing the result. A reviewer must not
-run a formatter, install, build, or test that writes to the shared checkout.
-Use an isolated worktree when its review needs those operations. Keep the
-reviewer's branch unchanged if it only runs checks; a writing review is an
-editing task and needs the same handoff and integration as other editors.
+### If cherry-pick or squash was chosen
 
-Push only when authorized, to the explicit destination, and verify the remote
-commit. If the remote advanced, integrate and validate it before retrying.
+Managed removal checks ancestry against the primary checkout's current
+`HEAD`. Fast-forward and normal merges preserve ancestry. A matching patch
+or a merge only on the remote is insufficient. Keep the worktree until the
+parent reviews and integrates the original branch. Inspect any conflicts and
+retest. Never manufacture ancestry or force deletion to make cleanup pass.
 
 ## Cleanup
 
-After the primary checkout contains both task branches and validation passes:
+Stop owned jobs and preserve needed ignored output first. Git status can miss
+both. Check `primary_branch`, `primary_head` and `merged_into_primary`.
+Preview removal to check registration, root, ownership, branch and dirty or
+untracked files too. Resolve a nonzero result using `issue` and `remediation`.
+Proceed with removal only after the preview passes and cleanup is authorized.
 
 ```bash
-basaltw agent workspace remove GUIDE_WORKTREE --dry-run --json
-basaltw agent workspace remove GUIDE_WORKTREE --json
-basaltw agent workspace remove HISTORY_WORKTREE --dry-run --json
-basaltw agent workspace remove HISTORY_WORKTREE --json
+basaltw agent workspace remove WORKTREE --dry-run --json
+basaltw agent workspace remove WORKTREE --json
 basaltw agent workspace list ~/repos/PROJECT --json
 ```
-
-Use the actual returned paths in place of the uppercase placeholders. Removal
-checks ancestry against the primary checkout's current `HEAD`, so keeping the
-integration commit only on another branch or the remote is insufficient.
-End worker sessions and stop task-owned previews or builds before removal; a
-clean Git status does not show processes still using the directory. Untracked
-output blocks removal; ignored output does not. Copy any deliverables that must
-survive before removing the worktree.
-
-## If cherry-pick or squash was chosen
-
-These copy changes without making the original task commits ancestors. Managed
-cleanup deliberately refuses the branch even if its patch is present. Retain
-the worktree until the parent reviews and performs a normal merge of the source
-branch. Review that merge's result and rerun affected validation: it may produce
-no file changes, or conflicts and additional changes. Never automatically use
-`merge -s ours`, force-remove the worktree, or force-delete the branch to mark
-unverified work as integrated.

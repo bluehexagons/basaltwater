@@ -1,25 +1,35 @@
 # Managed agent workflow skills
 
-Basaltwater installs shared skills for Codex and OpenCode in
-`~/.agents/skills` and Claude Code skills in `~/.claude/skills`. Open the
-selected `SKILL.md`, then the reference for the task. Check the active
-session for tool and skill exposure.
+Find the relevant [skill by task and platform](agent-skill-catalog.md).
+Read its entrypoint and follow the link for the current operation. A routine
+code edit can start with the [project workflow](../../common/agent_skills/basaltwater-project-development/SKILL.md)
+without a machine inventory.
 
-Use `basaltw agent manifest . --capability skills --json` to inspect the
-installed Basaltwater catalog and instruction footprint.
+## Access from different sessions
 
-For project commands, long-running checks, and visual replies in T3, use the
-[project-development skill](../../common/agent_skills/basaltwater-project-development/SKILL.md)
-and its [T3 workflow reference](../../common/agent_skills/basaltwater-project-development/references/t3-workflows.md).
+For missing or stale guidance, run the check on the **provider host** as the
+account doing the work.
 
-## Choose a topic
+| Platform | Inspect | Compared with |
+| --- | --- | --- |
+| Debian, CachyOS, Ubuntu WSL | `basaltw agent manifest . --capability skills --json` | Invoked Basaltwater source |
+| Native Windows | `basaltw doctor --skills --json` | Saved installation source |
 
-<a id="access-from-different-sessions"></a>
-- [Skill access by session](agent-skill-access.md) Provider discovery, freshness, and instruction footprint.
+Check [session discovery and footprint](agent-skill-access.md) separately.
+For T3, confirm the [selected connection and checkout](../../common/agent_skills/basaltwater-project-development/references/t3-workflows.md#establish-the-execution-environment).
 
-<a id="installed-skills"></a>
-- [Installed skill catalog](agent-skill-catalog.md) Profiles, providers, and browser capability routing.
+## Installed skills
 
-<a id="reconciliation-and-ownership"></a>
-<a id="maintaining-the-catalog"></a>
-- [Skill bundle maintenance](agent-skill-maintenance.md) Installation ownership, packaging, and validation.
+See the [installation matrix](agent-skill-catalog.md) for shared skills,
+platform additions and browser selection.
+
+## Reconciliation and ownership
+
+Rerun the appropriate setup from reviewed source to refresh installed skills.
+Check [collisions and interrupted refreshes](agent-skill-maintenance.md#reconciliation-and-ownership)
+before retrying.
+
+## Maintaining the catalog
+
+Use the [authoring and validation guide](agent-skill-maintenance.md) when
+changing skill content, packaging or installation.

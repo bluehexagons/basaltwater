@@ -1,36 +1,21 @@
 ---
 name: basaltwater-agent-workspace
-description: Manage owned Git worktrees and shared project notes or todos for long-running agent work on a Basaltwater VM.
+description: Manage worktrees, project notes and shared todos on a Debian agent VM.
 metadata:
   managed-by: basaltwater
 ---
 
-# Agent workspaces
+# Debian workspaces
 
-For general repository workflow and local project instructions, read the
-installed `basaltwater-project-development` skill.
+Check the active checkout and owner before choosing a workflow.
 
-For T3-owned work, first read the installed `basaltwater-subagents` skill's
-native orchestration reference. Select T3 worktree isolation or thread binding
-before starting an editor; a shell `cd` does not rebind T3. Keep T3-owned
-worktree cleanup with T3. The commands below manage Basaltwater-owned worktrees.
-
-Use managed worktrees when concurrent editors could touch the same checkout.
-Read-only review can use the primary checkout; checks generating files are edits.
-Delegate only within the session's authority and when independent scopes justify it.
-
-Read [workspace commands and lifecycle](references/workspaces.md) before creation,
-adoption, integration, or removal. Use the installed subagent skill for bounded
-assignments and model selection only when delegation is part of the task.
-
-For durable project notes, shared todos, and private secret-file references,
-read [project memory](references/project-memory.md) when that context is needed.
-Load a bounded index and selected records, not the entire store on every task.
-
-The parent owns file assignments, review, combined validation, integration, and
-cleanup. Workers use the returned absolute worktree path and report commits,
-changed files, checks, and unresolved concerns. Preserve unrelated changes.
-
-Merge task branches when authorized so cleanup can verify ancestry. Inspect and
-preview removal; never discard a dirty, unmerged, or unowned worktree to make
-cleanup succeed. Worktree metadata can lie outside a task's writable sandbox.
+- **T3** binds worktrees at launch and owns their cleanup. Follow the active
+  session and [T3 worktree rules](../basaltwater-subagents/references/t3-orchestration.md#workspace-ownership-and-retention).
+- **Basaltwater** provides a [managed worktree lifecycle](../basaltwater-subagents/references/lifecycle.md)
+  for independent edits. Check the returned absolute path and preserve unrelated
+  changes. A write to Git metadata may need access beyond the task sandbox.
+- **Recurring jobs** can [provision their own worktree](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-task-ownership.md#choose-context-and-workspace-persistence).
+  Check what the job already owns. Review pending edits between runs. Panel
+  serialization leaves other sessions free to edit the same files.
+- **Shared decisions and todos** use [account-local project memory](../basaltwater-project-development/references/project-memory.md).
+  Start with a bounded index. Recheck current state before acting on a note.

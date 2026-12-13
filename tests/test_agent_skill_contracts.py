@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import unquote, urlsplit
 
 from basaltwater import create_basaltwater_parser
-from common.agent_steps import AGENT_SKILLS_ROOT
+from common.agent_steps import AGENT_SKILLS_ROOT, BASE_AGENT_SKILL_NAMES, BROWSER_AGENT_SKILL_NAMES
+from common.cachyos_steps import CACHYOS_SKILLS, CACHYOS_T3_SKILL
+from common.godot_web_steps import GODOT_AGENT_SKILLS
+from common.t3code_steps import T3_AGENT_SKILL_NAMES, T3_BROWSER_AGENT_SKILL_NAMES
+from common.wsl_steps import WSL_SKILL_NAMES
 from common.service_tools.basaltwater_web import _parser as gateway_parser
+from scripts.check_doc_links import markdown_links
 
 
 class AgentSkillContractTest(unittest.TestCase):
@@ -40,31 +47,60 @@ class AgentSkillContractTest(unittest.TestCase):
         self.assertEqual(checked, set(parsers))
         self.assertTrue({"bash", "fish"}.issubset(checked_shells))
 
-    def test_markdown_references_resolve_to_shipped_resources_or_repository_docs(self) -> None:
-        repository = Path(__file__).resolve().parents[1]
-        repo_url = "https://github.com/bluehexagons/basaltwater/blob/main/"
-        shared_bundles = {
-            "basaltwater-agent-tasks": "basaltwater-subagents",
-            "basaltwater-browser-testing": "basaltwater-project-development",
-            "basaltwater-cachyos-t3code": "basaltwater-project-development",
-            "basaltwater-t3-preview-testing": "basaltwater-project-development",
-            "basaltwater-t3code": "basaltwater-project-development",
-        }
-        for path in sorted(Path(AGENT_SKILLS_ROOT).rglob("*.md")):
-            for target in re.findall(r"\]\(([^)]+)\)", path.read_text(encoding="utf-8")):
-                if target.startswith(repo_url):
-                    destination = repository / target[len(repo_url):].split("#", 1)[0]
-                elif ":" not in target and target.split("#", 1)[0].endswith(".md"):
-                    destination = path.parent / target.split("#", 1)[0]
-                    skill_root = Path(AGENT_SKILLS_ROOT) / path.relative_to(AGENT_SKILLS_ROOT).parts[0]
-                    allowed_roots = [skill_root]
-                    if skill_root.name in shared_bundles:
-                        allowed_roots.append(skill_root.with_name(shared_bundles[skill_root.name]) / "references")
-                    self.assertTrue(any(destination.resolve().is_relative_to(root) for root in allowed_roots))
-                else:
-                    continue  # External references and illustrative evidence paths.
-                with self.subTest(path=path, target=target):
-                    self.assertTrue(destination.is_file(), f"Missing skill reference: {target}")
+    def test_catalog_links_each_installed_skill_on_the_right_platforms(self) -> None:
+        root = Path(AGENT_SKILLS_ROOT).resolve()
+        repo = root.parents[1]
+        windows = json.loads((repo / "windows/agent-skills.json").read_text(encoding="utf-8"))
+        platforms = [
+            {*T3_AGENT_SKILL_NAMES, *GODOT_AGENT_SKILLS, *BROWSER_AGENT_SKILL_NAMES, "basaltwater-desktop"},
+            {*CACHYOS_SKILLS, CACHYOS_T3_SKILL, "basaltwater-t3-preview-testing"},
+            set(WSL_SKILL_NAMES),
+            set(windows["skills"]),
+        ]
+        catalog = repo / "docs/agents/agent-skill-catalog.md"
+        text = catalog.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        documented = [set() for _ in platforms]
+        for line, link in markdown_links(text):
+            if link.endswith("/SKILL.md"):
+                entry = (catalog.parent / link).resolve()
+                self.assertEqual(entry.parent.parent, root)
+                cells = lines[line - 1].strip("|").split("|")[2:]
+                for cell, names in zip(cells, documented, strict=True):
+                    if cell.strip():
+                        names.add(entry.parent.name)
+        self.assertEqual(documented, platforms)
+
+    def test_relative_links_work_in_every_installing_catalog(self) -> None:
+        root = Path(AGENT_SKILLS_ROOT).resolve()
+        windows = root.parents[1] / "windows/agent-skills.json"
+        catalogs = [
+            set(BASE_AGENT_SKILL_NAMES),
+            *({*BASE_AGENT_SKILL_NAMES, name} for name in BROWSER_AGENT_SKILL_NAMES),
+            *({*T3_AGENT_SKILL_NAMES, name} for name in T3_BROWSER_AGENT_SKILL_NAMES),
+            set(GODOT_AGENT_SKILLS),
+            {"basaltwater-desktop"},  # Standalone desktop step.
+            set(CACHYOS_SKILLS),
+            {*CACHYOS_SKILLS, CACHYOS_T3_SKILL, "basaltwater-t3-preview-testing"},
+            set(WSL_SKILL_NAMES),
+            set(json.loads(windows.read_text(encoding="utf-8"))["skills"]),
+        ]
+        for source in sorted(root.rglob("*")):
+            if not source.is_file() or source.suffix.lower() != ".md":
+                continue
+            skill = source.relative_to(root).parts[0]
+            installations = [catalog for catalog in catalogs if skill in catalog]
+            self.assertTrue(installations, f"No catalog covers {skill}")
+            shared = set.intersection(*installations)
+            for line, target in markdown_links(source.read_text(encoding="utf-8")):
+                parsed = urlsplit(target)
+                if parsed.scheme or parsed.netloc or not parsed.path or parsed.path.startswith("/"):
+                    continue  # Repository URLs and anchors are verified by docs-check.
+                destination = (source.parent / unquote(parsed.path)).resolve()
+                with self.subTest(source=source, line=line, target=target):
+                    self.assertTrue(destination.is_file() and destination.is_relative_to(root))
+                    self.assertIn(destination.relative_to(root).parts[0], shared,
+                                  "Target bundle missing from at least one installation")
 
 
 if __name__ == "__main__":
