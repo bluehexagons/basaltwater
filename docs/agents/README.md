@@ -54,6 +54,12 @@ updates or managed runtimes. JSON keeps the home observation in `disk` and the
 root observation in `disk.root_filesystem`; readiness records retain both
 capacity observations without the account's home path.
 
+Host and container storage checks report the same percentage as `df`. They
+divide used space by used plus available space, exclude reserved blocks and
+round up. The host check warns at 80% usage or below 4 GiB available. It
+reports critical pressure at 90% usage or below 1 GiB available. An unreadable
+or unmeasurable filesystem produces a warning.
+
 The host check includes the uv update timer on setups that install it. Its
 maintenance results come from currently loaded systemd state. `last_result`
 and `last_exit_status` stay null when systemd has no observed main-process exit

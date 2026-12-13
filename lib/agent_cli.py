@@ -24,6 +24,7 @@ from lib.atomic_io import parse_json, write_json_atomic
 from lib.browser_registration import browser_registrations
 from lib.agent_containers import inspect_container_storage
 from lib.agent_resources import inspect_service_memory, inspect_workload_limits, sanitize_t3_resources
+from lib.disk_utils import filesystem_usage_percent
 from lib.local_http import open_loopback
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.vendor_installer import POLICIES, download_installer
@@ -1703,10 +1704,12 @@ def inspect_host_readiness(
         validate_filesystem_path(path)
         try:
             disk = shutil.disk_usage(path)
-        except OSError:
+            usage_percent = filesystem_usage_percent(disk.used, disk.free)
+            if disk.total <= 0 or usage_percent is None:
+                raise ValueError("Filesystem capacity unavailable")
+        except (OSError, ValueError):
             warnings.append(f"{label} filesystem usage could not be inspected")
             return {"available": False}
-        usage_percent = disk.used * 100 // disk.total if disk.total else 0
         if (
             usage_percent >= _AGENT_HOST_DISK_CRITICAL_PERCENT
             or disk.free < _AGENT_HOST_DISK_CRITICAL_FREE
@@ -1719,7 +1722,7 @@ def inspect_host_readiness(
             warnings.append(f"{label} filesystem has low free-space headroom")
         return {
             "total_bytes": disk.total, "used_bytes": disk.used,
-            "free_bytes": disk.free, "usage_percent": usage_percent,
+            "free_bytes": max(0, disk.free), "usage_percent": usage_percent,
         }
 
     disk_details = {"path": user_home, **filesystem_capacity(user_home, "agent")}

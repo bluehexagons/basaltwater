@@ -13,6 +13,7 @@ from typing import Any
 
 from common.service_tools.web_panel_templates import render_heading
 from common.service_tools.web_panel_refresh import reload_section
+from lib.disk_utils import filesystem_usage_percent
 from lib.validation import validate_filesystem_path
 
 
@@ -75,11 +76,6 @@ def _count(value: object) -> int | None:
     return value if isinstance(value, int) and 0 <= value <= 2**64 - 1 else None
 
 
-def _percentage(used: int, total: int) -> int:
-    """Round usage up without losing precision in large filesystem counters."""
-    return min(100, (used * 100 + total - 1) // total)
-
-
 def _filesystem(record: object) -> dict[str, str] | None:
     if not isinstance(record, dict) or record.get("fstype") not in LOCAL_FILESYSTEM_TYPES:
         return None
@@ -97,11 +93,10 @@ def _filesystem(record: object) -> dict[str, str] | None:
         total is not None and used is not None and available is not None
         and total > 0 and used + available <= total
     )
-    # As in df, reserved blocks are excluded from space available to users.
-    percent = _percentage(used, used + available) if capacity and used + available else None
+    percent = filesystem_usage_percent(used, available) if capacity else None
     inode_total, inode_used, inode_free = (_count(record.get(key)) for key in ("ino.total", "ino.used", "ino.avail"))
     inode_percent = (
-        _percentage(inode_used, inode_total)
+        filesystem_usage_percent(inode_used, inode_total - inode_used)
         if inode_total and inode_used is not None and inode_free is not None
         and inode_used + inode_free <= inode_total else None
     )

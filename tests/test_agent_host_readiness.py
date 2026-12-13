@@ -117,7 +117,10 @@ class TestAgentHostReadiness(unittest.TestCase):
         healthy = _DiskUsage(32 * BYTES_PER_GB, 8 * BYTES_PER_GB, 24 * BYTES_PER_GB)
         for root_disk, status, message in (
             (_DiskUsage(32 * BYTES_PER_GB, 31 * BYTES_PER_GB, BYTES_PER_GB), "error", "root filesystem has critical free-space pressure"),
-            (_DiskUsage(32 * BYTES_PER_GB, 20 * BYTES_PER_GB, 2 * BYTES_PER_GB), "warning", "root filesystem has low free-space headroom"),
+            (_DiskUsage(8 * BYTES_PER_GB, 6 * BYTES_PER_GB, 2 * BYTES_PER_GB), "warning", "root filesystem has low free-space headroom"),
+            (_DiskUsage(100 * BYTES_PER_GB, 75 * BYTES_PER_GB, 19 * BYTES_PER_GB), "warning", "root filesystem has low free-space headroom"),
+            (_DiskUsage(100 * BYTES_PER_GB, 85 * BYTES_PER_GB, 10 * BYTES_PER_GB), "error", "root filesystem has critical free-space pressure"),
+            (_DiskUsage(0, 0, 0), "warning", "root filesystem usage could not be inspected"),
             (OSError("unavailable"), "warning", "root filesystem usage could not be inspected"),
         ):
             with (
@@ -142,7 +145,7 @@ class TestAgentHostReadiness(unittest.TestCase):
             saved_disk = record["capabilities"][0]["disk"]
             self.assertNotIn("path", saved_disk)
             self.assertEqual(saved_disk["root_filesystem"], result["disk"]["root_filesystem"])
-            if isinstance(root_disk, OSError):
+            if isinstance(root_disk, OSError) or not root_disk.total:
                 self.assertEqual(saved_disk["root_filesystem"], {"available": False})
             else:
                 self.assertEqual(saved_disk["root_filesystem"]["free_bytes"], root_disk.free)

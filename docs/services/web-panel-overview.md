@@ -227,8 +227,10 @@ that reaches either limit suggests an extended rerun. Only one scan runs at a
 time. Extended scans can cover larger package stores and checkouts, but retain
 the same filesystem and permission boundaries.
 
-The capacity chart shows root filesystem usage, available space and reserves at
-scan time. **Host areas**, **Services** and **Projects** show ranked allocated
+The capacity chart compares used and available space on the root filesystem at
+scan time. Its percentage matches **Mounted storage** for the same reading.
+Reserved space is listed separately. **Host areas**, **Services** and
+**Projects** show ranked allocated
 space, logical sizes (file lengths and directory metadata) and file counts.
 Services and projects are alternate attributions of files already included in
 host areas; their totals must not be

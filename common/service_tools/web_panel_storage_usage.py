@@ -7,6 +7,7 @@ from urllib.parse import parse_qs
 
 from common.service_tools.web_panel_templates import render_document
 from common.service_tools.web_panel_refresh import render_log_time, state_region
+from lib.disk_utils import filesystem_usage_percent
 from lib.storage_diagnostics import SCAN_LIMITS
 
 
@@ -117,21 +118,19 @@ def storage_sections(*, cleanup: bool = False) -> str:
             + (' aria-current="page"' if cleanup else '') + '>Cleanup</a></nav>')
 
 
-def _capacity(report: dict) -> str:
-    capacity = report.get("root_filesystem")
-    if not capacity or capacity["total_bytes"] <= 0:
+def _capacity(capacity: dict, percent: int | None) -> str:
+    if percent is None:
         return '<section class="storage-capacity"><div><h2>Root filesystem</h2><p>Capacity unavailable</p></div><p class="storage-footnote">Directory estimates remain available below. Capacity could not be measured.</p></section>'
     total = capacity["total_bytes"]
-    used, available, reserved = (capacity[key] for key in ("used_bytes", "available_bytes", "reserved_bytes"))
-    used_pct = min(100, 100 * used / total)
-    free_end = min(100, used_pct + 100 * available / total)
-    segments = (("Used", used, "var(--accent)"), ("Available", available, "var(--sea)"), ("Reserved", reserved, "var(--line)"))
+    used, available = capacity["used_bytes"], max(0, capacity["available_bytes"])
+    reserved = capacity["reserved_bytes"]
+    segments = (("Used", used, "var(--accent)"), ("Available", available, "var(--sea)"))
     legend = "".join(f'<li><span class="storage-swatch" style="background:{color}" aria-hidden="true"></span>{label}<strong>{_size(value)}</strong></li>' for label, value, color in segments)
     return f'''<section class="storage-capacity" aria-labelledby="capacity-heading">
-<div class="storage-ring" role="img" aria-label="Root filesystem: {used_pct:.1f}% used" style="background:conic-gradient(var(--accent) 0% {used_pct:.3f}%,var(--sea) {used_pct:.3f}% {free_end:.3f}%,var(--line) {free_end:.3f}% 100%)">
-<div class="storage-ring-center"><strong>{used_pct:.0f}%</strong><span>root filesystem used</span></div></div>
+<div class="storage-ring" role="img" aria-label="Root filesystem: {percent}% used" style="background:conic-gradient(var(--accent) {percent}%,var(--sea) {percent}%)">
+<div class="storage-ring-center"><strong>{percent}%</strong><span>used</span></div></div>
 <div><p class="eyebrow">Capacity at scan time</p><h2 id="capacity-heading">Root filesystem</h2><ul class="storage-legend">{legend}</ul>
-<p class="storage-footnote">{_size(total)} total · Available space excludes filesystem reserves. Directory estimates below explain only the files the diagnostic could inspect.</p></div></section>'''
+<p class="storage-footnote">{_size(total)} total · {_size(reserved)} reserved. The percentage excludes reserved space, as in <code>df</code>.</p></div></section>'''
 
 
 def _breakdown(report: dict, view: str) -> str:
@@ -208,14 +207,16 @@ def render_storage_usage(state, base_style: str, view: str = "areas") -> str:
                  or report["duration_seconds"] >= limits["duration_seconds"])):
             content += '<p class="storage-footnote"><strong>Quick scan limit reached.</strong> Choose Extended and run again for a larger time and entry budget. Permission restrictions and excluded filesystems still apply.</p>'
         capacity = report.get("root_filesystem") or {}
+        percent = (filesystem_usage_percent(capacity["used_bytes"], capacity["available_bytes"])
+                   if capacity.get("total_bytes", 0) > 0 else None)
         observed = report["scanned_allocated_bytes"]
         content += '<div class="storage-metrics">' + "".join((
-            _metric("Root used", _size(capacity["used_bytes"]) if capacity else "Unavailable", "Filesystem capacity"),
-            _metric("Root available", _size(capacity["available_bytes"]) if capacity else "Unavailable", "Usable by this account"),
+            _metric("Root used", _size(capacity["used_bytes"]) if percent is not None else "Unavailable", "Filesystem capacity"),
+            _metric("Root available", _size(capacity["available_bytes"]) if percent is not None else "Unavailable", "Usable by this account"),
             _metric("Observed allocation", _size(observed), "Sum of inspected entry allocations"),
             _metric("Files inspected", f'{report["files_scanned"]:,}', f'{report["duration_seconds"]:.1f}s · {report["entries_scanned"]:,} entries'),
         )) + '</div>'
-        content += _capacity(report) + _cleanup_paths(report, view) + _breakdown(report, view)
+        content += _capacity(capacity, percent) + _cleanup_paths(report, view) + _breakdown(report, view)
         content += '<p class="storage-footnote">On Btrfs and other filesystems with shared extents, reflinks and snapshots can count the same blocks more than once in file allocation estimates. These totals are not unique physical usage or space that deleting a directory would reclaim. Use filesystem-specific tools to inspect shared and exclusive usage.</p>'
         issues = "".join(f'<li>{_escape(issue)}</li>' for issue in report.get("issues", []))
         content += f'''<details class="storage-notes"{" open" if issues else ""}><summary>Coverage &amp; measurement notes{f" · {len(report.get('issues', []))} notices" if issues else ""}</summary>

@@ -1,10 +1,22 @@
-"""Enhanced disk space management utilities extending swap_steps.py patterns."""
+"""Filesystem capacity and operation estimates."""
 
 from __future__ import annotations
+
 import shutil
+
 from lib.types import BYTES_PER_MB
 
-# Note: os/subprocess/Path not used directly in this module - removed to keep strict checks clean
+
+def filesystem_usage_percent(used: int, available: int) -> int | None:
+    """Match df using counters in the same units, excluding reserved space.
+
+    Round up with integer arithmetic even for very large counters. A quota
+    can make available space negative. Return None for unmeasurable capacity.
+    """
+    capacity = used + max(0, available)
+    if used < 0 or capacity == 0:
+        return None
+    return (used * 100 + capacity - 1) // capacity
 
 
 def get_free_disk_mb(path: str = "/") -> int:
@@ -18,7 +30,7 @@ def get_free_disk_mb(path: str = "/") -> int:
     """
     try:
         stat = shutil.disk_usage(path)
-        return stat.free // BYTES_PER_MB  # Convert to MB
+        return max(0, stat.free) // BYTES_PER_MB  # Convert to MB
     except (OSError, AttributeError) as e:
         print(f"Error getting disk space for {path}: {e}")
         return 0
@@ -55,8 +67,8 @@ def get_disk_usage_details(path: str) -> dict[str, int]:
         return {
             'total_mb': stat.total // BYTES_PER_MB,
             'used_mb': stat.used // BYTES_PER_MB,
-            'free_mb': stat.free // BYTES_PER_MB,
-            'usage_percent': int((stat.used / stat.total) * 100) if stat.total > 0 else 0
+            'free_mb': max(0, stat.free) // BYTES_PER_MB,
+            'usage_percent': filesystem_usage_percent(stat.used, stat.free) or 0
         }
     except (OSError, AttributeError) as e:
         print(f"Error getting disk usage for {path}: {e}")

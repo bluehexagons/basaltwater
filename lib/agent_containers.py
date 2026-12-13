@@ -11,6 +11,7 @@ import stat
 import tempfile
 
 from lib.agent_probe import run_probe
+from lib.disk_utils import filesystem_usage_percent
 from lib.tool_results import add_json_option, failure, from_report, write_result
 from lib.validation import validate_filesystem_path
 
@@ -52,7 +53,8 @@ def _filesystem(graph_root: str, home: str) -> dict:
     if not os.path.isabs(graph_root) or not os.path.isdir(graph_root):
         raise ValueError("Container graph root is unavailable")
     disk = shutil.disk_usage(graph_root)
-    if disk.total <= 0:
+    usage_percent = filesystem_usage_percent(disk.used, disk.free)
+    if disk.total <= 0 or usage_percent is None:
         raise ValueError("Container filesystem capacity is unavailable")
     device = os.stat(graph_root).st_dev
     def same_device(path: str) -> bool | None:
@@ -61,7 +63,7 @@ def _filesystem(graph_root: str, home: str) -> dict:
         except OSError:
             return None
     return {"available": True, "total_bytes": disk.total, "used_bytes": disk.used,
-            "free_bytes": disk.free, "usage_percent": disk.used * 100 // disk.total if disk.total else None,
+            "free_bytes": max(0, disk.free), "usage_percent": usage_percent,
             "same_filesystem_as_home": same_device(home), "same_filesystem_as_root": same_device("/")}
 
 

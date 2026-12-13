@@ -16,6 +16,7 @@ from logging import ERROR, INFO, WARNING, DEBUG
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../..'))
 
 from lib.agent_storage_inventory import _mounts
+from lib.disk_utils import filesystem_usage_percent
 from lib.kernel_cleanup import obsolete_kernel_packages, obsolete_manual_kernels
 from lib.logging_utils import get_service_logger, log_event
 from lib.atomic_io import write_json_atomic
@@ -451,10 +452,10 @@ def log_tmp_usage(tmp_dir: str = "/tmp") -> None:
     """Log current disk usage for a temporary directory."""
     try:
         usage = shutil.disk_usage(tmp_dir)
-        total_mb = usage.total // (1024 * 1024)
-        used_mb = (usage.total - usage.free) // (1024 * 1024)
-        free_mb = usage.free // (1024 * 1024)
-        usage_percent = round((used_mb / total_mb * 100) if total_mb else 0, 1)
+        total_mb = usage.total // BYTES_PER_MB
+        used_mb = usage.used // BYTES_PER_MB
+        free_mb = max(0, usage.free) // BYTES_PER_MB
+        usage_percent = filesystem_usage_percent(usage.used, usage.free)
         log_event(
             logger,
             "Temp directory usage",
@@ -588,15 +589,21 @@ def collect_local_storage_usage() -> tuple[dict[str, dict[str, int]], bool]:
 
         blocks = filesystem_stats.f_blocks
         used_blocks = blocks - filesystem_stats.f_bfree
-        block_size = filesystem_stats.f_frsize
+        available = max(0, filesystem_stats.f_bavail)
+        percent = filesystem_usage_percent(used_blocks, available)
+        if blocks <= 0 or percent is None:
+            complete = False
+            log_event(logger, "Local filesystem capacity unavailable", level=WARNING, mount_point=mount_point)
+            continue
+        block_size = filesystem_stats.f_frsize or filesystem_stats.f_bsize
         inode_total = filesystem_stats.f_files
         inode_used = max(0, inode_total - filesystem_stats.f_ffree)
         usage = {
             "total_mb": blocks * block_size // BYTES_PER_MB,
             "used_mb": used_blocks * block_size // BYTES_PER_MB,
-            "free_mb": filesystem_stats.f_bavail * block_size // BYTES_PER_MB,
-            "usage_percent": used_blocks * 100 // blocks if blocks > 0 else 0,
-            "inode_usage_percent": inode_used * 100 // inode_total if inode_total > 0 else 0,
+            "free_mb": available * block_size // BYTES_PER_MB,
+            "usage_percent": percent,
+            "inode_usage_percent": filesystem_usage_percent(inode_used, filesystem_stats.f_ffree) or 0,
         }
         signature = (stat_result.st_dev, usage["total_mb"], usage["used_mb"], usage["free_mb"])
         if signature in seen_filesystems:

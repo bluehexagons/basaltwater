@@ -40,6 +40,14 @@ class DiskUsageTests(unittest.TestCase):
     def test_empty_device_has_no_percentage(self, _usage):
         self.assertEqual(disk.get_disk_usage_details("/fixture")["usage_percent"], 0)
 
+    def test_reserved_blocks_and_rounding_match_df(self):
+        with patch("lib.disk_utils.shutil.disk_usage", return_value=Usage(100 * MB, 75 * MB, 19 * MB)):
+            self.assertEqual(disk.check_disk_space_threshold("/fixture"), ("warning", 80))
+        self.assertEqual(disk.filesystem_usage_percent(2**60 + 1, 2**60 - 1), 51)
+        self.assertEqual(disk.filesystem_usage_percent(1, -1), 100)
+        self.assertEqual(disk.filesystem_usage_percent(0, 1), 0)
+        self.assertIsNone(disk.filesystem_usage_percent(0, 0))
+
     def test_thresholds_include_the_boundary_and_respect_overrides(self):
         for warning, critical in ((80, 90), (60, 75)):
             for percent, status in ((warning - 1, "ok"), (warning, "warning"),

@@ -32,8 +32,8 @@ class SetupReportTest(unittest.TestCase):
             report.render()
         rendered = output.getvalue()
         self.assertIn("Disk usage:", rendered)
-        self.assertIn("/: 6.00 GB / 8.00 GB used (75%); 1.50 GB available; 123,456 inodes free", rendered)
-        self.assertIn("/tmp: 256.00 MB / 512.00 MB used (50%); 256.00 MB available\n", rendered)
+        self.assertIn("/: 80% used (6.00 GB used, 8.00 GB total); 1.50 GB available; 123,456 inodes free", rendered)
+        self.assertIn("/tmp: 50% used (256.00 MB used, 512.00 MB total); 256.00 MB available\n", rendered)
         self.assertEqual([call.args[0] for call in statvfs.call_args_list], ["/", "/tmp", "/scratch", "/build"])
         self.assertNotIn("Run notes:", rendered)
 

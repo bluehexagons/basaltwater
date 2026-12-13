@@ -36,7 +36,7 @@ from common.service_tools.web_panel_dashboard import (
     render_page, render_service_status, _render_audit_section, _render_certificate_trust, _render_notification_section,
 )
 from common.service_tools.web_panel_styles import PAGE_STYLE as _PAGE_STYLE
-from common.service_tools.web_panel_host import _format_bytes, _format_uptime, _homebox_probe_port, _percentage
+from common.service_tools.web_panel_host import _format_bytes, _format_uptime, _homebox_probe_port
 from common.service_tools.web_panel_diagnostics import (
     SYSTEM_UNITS,
     _bounded_command,
@@ -56,6 +56,7 @@ from common.service_tools import web_panel_headscale
 from common.service_tools import web_panel_status as status_model
 from common.service_tools import web_panel_refresh as refresh_ui
 from lib.data_preview import COMPARE_ACTION, MEDIA_PATH
+from lib.disk_utils import filesystem_usage_percent
 from lib.storage_diagnostics import StorageDiagnostics
 from common.service_tools.web_panel_github_runner import parse_runner_query, render_runner_page
 from common.service_tools.web_panel_features import AGENT_TOOLS, PanelFeatures, discover_features, unit_installed
@@ -478,11 +479,11 @@ def collect_system_overview() -> list[dict[str, str]]:
 
     try:
         disk = shutil.disk_usage("/")
-        # Match findmnt and df even when some blocks are reserved for root.
         available = max(0, disk.free)
-        if disk.used + available <= 0 or disk.total <= 0:
+        percent = filesystem_usage_percent(disk.used, available)
+        if percent is None or disk.total <= 0:
             raise ValueError("Root capacity unavailable")
-        disk_value = f"{_percentage(disk.used, disk.used + available)}% used"
+        disk_value = f"{percent}% used"
         disk_description = f"{_format_bytes(available)} available of {_format_bytes(disk.total)}"
     except (OSError, ValueError):
         disk_value = "Unavailable"
@@ -492,7 +493,7 @@ def collect_system_overview() -> list[dict[str, str]]:
         filesystem = os.statvfs("/")
         if filesystem.f_files:
             inode_used = max(0, filesystem.f_files - filesystem.f_ffree)
-            inode_value = f"{_percentage(inode_used, filesystem.f_files)}% used"
+            inode_value = f"{filesystem_usage_percent(inode_used, filesystem.f_ffree)}% used"
             inode_description = f"{filesystem.f_ffree:,} free of {filesystem.f_files:,}"
         else:
             inode_value = "Not reported"

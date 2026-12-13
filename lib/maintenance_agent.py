@@ -21,6 +21,7 @@ from typing import Any
 
 from lib.atomic_io import read_json_file, remove_file_durable, rename_path_durable, write_json_atomic
 from lib.agent_probe import run_probe
+from lib.disk_utils import filesystem_usage_percent
 from lib.maintenance_agent_config import (
     CONFIG_FILE, CONTROL_DIR, DATA_DIR, DEFAULTS, POLICY_FILE, REPORT_FILE,
     add_policy_arguments, validate_policy,
@@ -243,15 +244,16 @@ def collect_checks(context: dict[str, Any], *, security: bool, host: bool = True
 def _collect_host_checks(context: dict[str, Any], add: Callable[..., None]) -> None:
     try:
         disk = shutil.disk_usage("/")
-        # Match df: reserved blocks are unavailable to the accounts doing work.
-        # Dividing by total capacity hides pressure on filesystems with reserves.
-        used = disk.used * 100 / (disk.used + disk.free)
+        used = filesystem_usage_percent(disk.used, disk.free)
+        if used is None or disk.total <= 0:
+            raise ValueError("Filesystem capacity unavailable")
         if used >= 85:
-            add("root-disk", f"Root filesystem is {used:.0f}% used; {disk.free} bytes available, {disk.used} bytes used", "error" if used >= 95 else "warning")
+            add("root-disk", f"Root filesystem is {used}% used; {max(0, disk.free)} bytes available, {disk.used} bytes used", "error" if used >= 95 else "warning")
         inode = os.statvfs("/")
-        if inode.f_files and (inode.f_files - inode.f_favail) * 100 / inode.f_files >= 85:
-            add("root-inodes", "Root filesystem has less than 15% of its inodes available")
-    except (OSError, ZeroDivisionError):
+        inode_percent = filesystem_usage_percent(inode.f_files - inode.f_favail, inode.f_favail)
+        if inode_percent is not None and inode_percent >= 85:
+            add("root-inodes", f"Root filesystem has used {inode_percent}% of its inodes")
+    except (OSError, ValueError):
         add("capacity-unavailable", "Root filesystem capacity could not be inspected")
     failed = _command(["/usr/bin/systemctl", "--failed", "--no-legend", "--plain", "--no-pager"])
     if failed.returncode:

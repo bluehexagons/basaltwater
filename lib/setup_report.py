@@ -200,6 +200,7 @@ class SetupReport:
         """Observe relevant filesystems without recursively measuring directories."""
         import os
         import pwd
+        from lib.disk_utils import filesystem_usage_percent
         from lib.managed_storage import BUILD_HOMES, filesystem
         from lib.progress_utils import format_bytes
         from lib.validators import validate_username
@@ -227,10 +228,13 @@ class SetupReport:
                 if total <= 0:
                     raise ValueError("Filesystem size unavailable")
                 used = (usage.f_blocks - usage.f_bfree) * block_size
-                available = usage.f_bavail * block_size
+                available = max(0, usage.f_bavail) * block_size
+                percent = filesystem_usage_percent(used, available)
+                if percent is None:
+                    raise ValueError("Filesystem capacity unavailable")
                 inodes = f"; {usage.f_favail:,} inodes free" if usage.f_files else ""
-                print(f"  {mount}: {format_bytes(used)} / {format_bytes(total)} used "
-                      f"({used / total:.0%}); {format_bytes(available)} available{inodes}")
+                print(f"  {mount}: {percent}% used ({format_bytes(used)} used, {format_bytes(total)} total); "
+                      f"{format_bytes(available)} available{inodes}")
                 rendered += 1
             except (OSError, ValueError):
                 unavailable = True

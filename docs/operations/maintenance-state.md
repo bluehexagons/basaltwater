@@ -320,8 +320,10 @@ under APT and `proxmox-boot-tool` retention policy.
 
 After cleanup, capacity checks cover real local filesystems and separate memory
 mounts at `/tmp` and `/var/tmp`. Both block usage and inode usage trigger warnings
-at 80% and errors at 90%. Network and FUSE mounts are excluded to avoid blocking
-maintenance on unavailable remote storage.
+at 80% and errors at 90%. Percentages round up as in `df`, with reserved
+blocks excluded from usable capacity. An incomplete scan, including a missing
+capacity reading, cannot clear a storage alert. Network and FUSE mounts are
+excluded to avoid blocking maintenance on unavailable remote storage.
 
 Storage synchronization and scrub jobs write scheduling state atomically and
 use current-user-owned, mode-`0700` lock directories under

@@ -54,7 +54,7 @@ class ContainerTests(unittest.TestCase):
             self.assertFalse(estimate["reclaimable_counted_as_free"])
 
     def test_filesystem_uses_graph_root_on_separate_mount(self):
-        usage = SimpleNamespace(total=32, used=25, free=7)
+        usage = SimpleNamespace(total=34, used=25, free=7)
         original_stat = containers.os.stat
         def metadata(path, *args, **kwargs):
             if str(path) == "/":
@@ -66,6 +66,10 @@ class ContainerTests(unittest.TestCase):
         self.assertFalse(result["same_filesystem_as_root"])
         self.assertTrue(result["same_filesystem_as_home"])
         self.assertEqual(result["free_bytes"], 7)
+        self.assertEqual(result["usage_percent"], 79)
+        with patch.object(containers.shutil, "disk_usage", return_value=SimpleNamespace(total=34, used=0, free=0)):
+            with self.assertRaises(ValueError):
+                containers._filesystem(str(self.root), str(self.root))
 
     def test_missing_failed_timeout_and_oversized_engines(self):
         with patch.object(containers.shutil, "which", return_value=None), patch.object(containers, "run_probe") as probe:

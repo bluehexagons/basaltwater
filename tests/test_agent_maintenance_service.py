@@ -891,8 +891,8 @@ class MaintenanceChecksTest(unittest.TestCase):
         self.addCleanup(gateway.stop)
 
     def test_disk_thresholds_include_reserved_blocks_unavailable_to_users(self) -> None:
-        for used, free, severity in ((84, 16, None), (84, 14, "warning"), (85, 15, "warning"),
-                                     (89, 11, "warning"), (94, 6, "warning"), (95, 5, "error"),
+        for used, free, severity in ((84, 16, None), (84, 15, "warning"), (84, 14, "warning"), (85, 15, "warning"),
+                                     (89, 11, "warning"), (94, 6, "warning"), (90, 5, "error"), (95, 5, "error"),
                                      (96, 0, "error")):
             with (self.subTest(used=used, free=free),
                   patch.object(agent.shutil, "disk_usage", return_value=SimpleNamespace(total=100, used=used, free=free)),
@@ -902,6 +902,13 @@ class MaintenanceChecksTest(unittest.TestCase):
                 issues = agent.collect_checks({"units": []}, security=False)
             self.assertEqual([issue["severity"] for issue in issues if issue["key"] == "root-disk"],
                              [] if severity is None else [severity])
+
+    def test_unknown_capacity_is_reported_once(self) -> None:
+        with (patch.object(agent.shutil, "disk_usage", return_value=SimpleNamespace(total=0, used=0, free=0)),
+              patch.object(agent.os.path, "exists", return_value=False),
+              patch.object(agent, "_command", return_value=SimpleNamespace(returncode=0, stdout=""))):
+            issues = agent.collect_checks({"units": []}, security=False)
+        self.assertEqual([issue["key"] for issue in issues], ["capacity-unavailable"])
 
     def test_security_only_collection_avoids_host_probes(self) -> None:
         with patch.object(agent.shutil, "disk_usage") as disk, patch.object(agent.os, "statvfs") as inodes, \

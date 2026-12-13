@@ -573,7 +573,7 @@ class TestCleanupHelpers(unittest.TestCase):
             f_frsize=4096, f_blocks=256000, f_bfree=128000, f_bavail=102400, f_files=100, f_ffree=5,
         )
         data_usage = SimpleNamespace(
-            f_frsize=4096, f_blocks=200, f_bfree=50, f_bavail=50, f_files=200, f_ffree=100,
+            f_frsize=4096, f_blocks=200, f_bfree=50, f_bavail=50, f_files=200, f_ffree=41,
         )
         mock_stat.side_effect = [
             SimpleNamespace(st_dev=1),
@@ -587,10 +587,10 @@ class TestCleanupHelpers(unittest.TestCase):
         self.assertTrue(complete)
         self.assertEqual(set(usage), {"/", "/srv/data"})
         self.assertEqual(usage["/"]["free_mb"], 400)
-        self.assertEqual(usage["/"]["usage_percent"], 50)
+        self.assertEqual(usage["/"]["usage_percent"], 56)
         self.assertEqual(usage["/"]["inode_usage_percent"], 95)
         self.assertEqual(usage["/srv/data"]["usage_percent"], 75)
-        self.assertEqual(usage["/srv/data"]["inode_usage_percent"], 50)
+        self.assertEqual(usage["/srv/data"]["inode_usage_percent"], 80)
 
     @patch("common.service_tools.cleanup_maintenance.send_notification_safe")
     @patch("common.service_tools.cleanup_maintenance.collect_local_storage_usage")
@@ -670,24 +670,27 @@ class TestCleanupHelpers(unittest.TestCase):
                 f_frsize=4096, f_blocks=8000, f_bfree=4000, f_bavail=4000, f_files=100, f_ffree=50,
             )
             data_full = SimpleNamespace(
-                f_frsize=4096, f_blocks=8000, f_bfree=400, f_bavail=400, f_files=100, f_ffree=50,
+                f_frsize=4096, f_blocks=8000, f_bfree=1200, f_bavail=800, f_files=100, f_ffree=50,
             )
             with (
                 patch.object(cleanup_maintenance, "STATE_FILE", os.path.join(state_dir, "cleanup-state.json")),
                 patch.object(cleanup_maintenance, "_mounts", return_value={}),
                 patch.object(cleanup_maintenance.shutil, "which", return_value="/usr/bin/findmnt"),
                 patch.object(cleanup_maintenance, "run_command", side_effect=[
-                    inventory, inventory, subprocess.TimeoutExpired("findmnt", 30), inventory,
+                    inventory, inventory, subprocess.TimeoutExpired("findmnt", 30), inventory, inventory,
                 ]),
                 patch.object(cleanup_maintenance.os, "statvfs", side_effect=[
                     root_healthy, data_full, root_healthy, OSError("probe failed"),
-                    root_healthy, root_healthy, data_healthy,
+                    root_healthy, root_healthy, SimpleNamespace(
+                        f_frsize=4096, f_blocks=0, f_bfree=0, f_bavail=0, f_files=0, f_ffree=0,
+                    ), root_healthy, data_healthy,
                 ]),
             ):
                 cleanup_maintenance.notify_if_storage_still_low(["cfg"])
                 firing_state = cleanup_maintenance._load_state()
                 self.assertIn("storage_pressure_fingerprint", firing_state)
-                for failure in ("usage probe", "mount discovery"):
+                self.assertEqual(mock_notify.call_args.kwargs["status"], "error")
+                for failure in ("usage probe", "mount discovery", "unknown capacity"):
                     with self.subTest(failure=failure):
                         cleanup_maintenance.notify_if_storage_still_low(["cfg"])
                         self.assertEqual(cleanup_maintenance._load_state(), firing_state)
@@ -724,13 +727,15 @@ class TestCleanupHelpers(unittest.TestCase):
         mock_usage.return_value = DiskUsage(
             total=10 * 1024 * 1024 * 1024,
             used=2 * 1024 * 1024 * 1024,
-            free=8 * 1024 * 1024 * 1024,
+            free=7 * 1024 * 1024 * 1024,
         )
         with self.assertLogs(cleanup_maintenance.logger, level="DEBUG") as logs:
             cleanup_maintenance.log_tmp_usage("/tmp")
         joined = "\n".join(logs.output)
         self.assertIn("Temp directory usage", joined)
         self.assertIn("tmp_dir='/tmp'", joined)
+        self.assertIn("used_mb=2048", joined)
+        self.assertIn("usage_percent=23", joined)
 
     @patch("common.service_tools.cleanup_maintenance.shutil.disk_usage", side_effect=OSError("no such directory"))
     def test_log_tmp_usage_handles_oserror(self, _mock_usage):

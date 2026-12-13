@@ -153,9 +153,14 @@ class StorageDashboardTests(unittest.TestCase):
     def test_results_include_statistics_accessible_visual_and_coverage(self) -> None:
         self.snapshot = storage_snapshot(loaded=True, degraded=True)
         document = self.render()
-        for expected in ("Partial estimate", 'role="img"', "96.0% used", "76.8 GiB", "58,304", "62,420", "3.8s", "Allocated", "Logical size", "≥ 8.8 GiB", "Coverage", "200,000 entries", "root filesystem", "nested mounts are skipped"):
+        for expected in ("Partial estimate", 'role="img"', "99% used", "76.8 GiB", "2.0 GiB reserved", "58,304", "62,420", "3.8s", "Allocated", "Logical size", "≥ 8.8 GiB", "Coverage", "200,000 entries", "root filesystem", "nested mounts are skipped"):
             self.assertIn(expected, document)
         self.assertNotIn('http-equiv="refresh"', document)
+        self.snapshot["report"]["root_filesystem"].update(used_bytes=0, available_bytes=0)
+        document = self.render()
+        self.assertIn("Capacity unavailable", document)
+        self.assertEqual(document.count("<strong>Unavailable</strong>"), 2)
+        self.assertNotIn('class="storage-ring"', document)
         self.snapshot["report"]["root_filesystem"] = None
         self.assertIn("Capacity unavailable", self.render())
 
