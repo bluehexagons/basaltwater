@@ -10,6 +10,7 @@ import stat
 import tempfile
 from typing import Iterable
 
+from lib.agent_skill_metadata import has_managed_metadata, skill_front_matter
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.validation import validate_filesystem_path
 
@@ -28,12 +29,11 @@ def managed_entrypoint(content: bytes) -> bool:
     """Recognize the shipped metadata field, never examples in the body."""
     if len(content) > 256 * 1024:
         return False
-    text = content.replace(b"\r\n", b"\n")
-    if not text.startswith(b"---\n"):
+    if not content.startswith((b"---\n", b"---\r\n")):
         # Older plain entrypoints put the marker first or just after the name.
-        return bool(re.match(rb"(?:name: [^\n]+\n)?managed-by: basaltwater(?:\n|$)", text))
-    header, end, _body = text[4:].partition(b"\n---\n")
-    return bool(end and re.search(rb"(?m)^metadata:\n(?:  .*\n)*?  managed-by: basaltwater$", header))
+        return bool(re.match(rb"(?:name: [^\n]+\n)?managed-by: basaltwater(?:\r?\n|$)", content))
+    header, _body = skill_front_matter(content.decode("utf-8", errors="surrogateescape"))
+    return has_managed_metadata(header)
 
 
 def skill_catalogs(agent_tools: Iterable[str]) -> tuple[str, ...]:

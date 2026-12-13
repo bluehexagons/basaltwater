@@ -96,8 +96,11 @@ The Linux installer copies `SKILL.md`, `references/`, `scripts/`, `assets/` and
 unrelated files and user configuration stay with their owner.
 
 Keep the ownership marker on its own line under `metadata` in the opening
-front matter. Quoting it in a Markdown example does not authorize replacement
-or removal. If the resource inventory is writable by group or others, inspect
+front matter. Close the header with `---` before writing instructions.
+The Linux installer and catalog check stop at the first delimiter and reject
+an unclosed header containing a fenced example. Quoting the marker in the
+body does not authorize replacement or removal.
+If the resource inventory is writable by group or others, inspect
 its contents and ownership before restoring its private mode and retrying.
 
 | Observation | Recovery |

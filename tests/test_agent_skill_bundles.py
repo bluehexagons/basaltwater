@@ -406,8 +406,13 @@ class AgentSkillBundleTests(unittest.TestCase):
         self.resource("references/update.md", b"managed")
         self.install()
         entrypoint = self.destination / "SKILL.md"
+        example = b"Example\n```yaml\nmetadata:\n  managed-by: basaltwater\n```\n\n---\nMore notes\n"
         for personal in (
-            b"---\nname: personal\n---\nExample\n```yaml\nmetadata:\n  managed-by: basaltwater\n```\n",
+            b"---\nname: personal\n---\n" + example,
+            b"---\n---\n" + example,
+            b"---\nname: personal\n---  \n" + example,
+            b"---\nname: personal\n...\n" + example,
+            b"---\nname: personal\n" + example,
             b"---\nmetadata:\n  managed-by: basaltwater-local\n---\n",
             b"---\ndescription: 'managed-by: basaltwater'\n---\n",
             b"Personal skill\nmanaged-by: basaltwater\n",
@@ -420,6 +425,12 @@ class AgentSkillBundleTests(unittest.TestCase):
                 self.assertFalse(remove_skill_bundle(self.destination, self.uid))
                 self.assertEqual(entrypoint.read_bytes(), personal)
                 self.assertEqual((self.destination / "references/update.md").read_bytes(), b"managed")
+
+    def test_closing_delimiter_at_end_of_file_and_crlf_remain_recognizable(self) -> None:
+        for ending in (b"---", b"---   \n", b"---\nBody\n"):
+            with self.subTest(ending=ending):
+                content = b"---\nmetadata:\n  managed-by: basaltwater\n" + ending
+                self.assertTrue(bundles.managed_entrypoint(content.replace(b"\n", b"\r\n")))
 
     def test_retirement_preserves_modified_resources(self) -> None:
         self.resource("references/update.md", b"managed")
