@@ -120,8 +120,18 @@ process.stdout.write(JSON.stringify({models:result, config:data.config, exports:
         result = self.evaluate({"gpt-6.1-sol": self.model(cost={"input": 4, "output": 20})})
         self.assertEqual(result["models"]["gpt-6.1-sol"]["limit"]["input"], 80_000)
 
-    def test_gpt_62_budgets_use_reviewed_prices_and_earlier_metadata_tiers(self):
+    def test_reviewed_model_ids_rates_and_dates_match_the_shipped_policy(self):
+        template = Path(__file__).resolve().parents[1] / "common/agent_skills/basaltwater-subagents/assets/agent-models.json"
+        models = json.loads(template.read_text(encoding="utf-8"))["models"]
+        self.assertEqual({model["verified_on"] for model in models}, {context.POLICY_VERIFIED_ON.isoformat()})
+        self.assertEqual(context._REVIEWED_OPENAI, {
+            model["id"]: (model["input_usd_per_million"], model["output_usd_per_million"]) for model in models
+        })
+
+    def test_reviewed_budgets_use_exact_prices_and_earlier_metadata_tiers(self):
         result = self.evaluate({
+            "gpt-6.3-astra": self.model(id="gpt-6.3-astra", cost={"input": 8, "output": 40}),
+            "gpt-6.1-terra": self.model(id="gpt-6.1-terra", cost={"input": 1, "output": 5}),
             "gpt-6.2-sol": self.model(id="gpt-6.2-sol", cost={"input": 2, "output": 10}),
             "gpt-6.2-astra": self.model(id="gpt-6.2-astra", cost={"input": 8, "output": 40}),
         })

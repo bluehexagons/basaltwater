@@ -51,11 +51,75 @@ output limits intact. It makes no independent catalog or provider request.
 
 ## Verified pricing boundaries
 
-The [2026-11-17 review](https://github.com/bluehexagons/basaltwater/blob/d5fe5b51a01d8baefd407114bf4bf8d605f01d15/docs/agents/agent-context-cost.md#verified-pricing-boundaries)
-records the model IDs, rates and thresholds used for that policy decision.
-Treat these as historical evidence. The code's `_REVIEWED_OPENAI` entries
-are comparison values for the OpenCode hook. Recheck provider terms for any
-new cost estimate.
+Reviewed **2026-12-13 UTC**. Use these figures to audit the
+[starter estimates](../../common/agent_skills/basaltwater-subagents/assets/agent-models.json)
+and OpenCode comparison values. Recheck live access and prices on a new release.
+The [December 11 Codex release](https://learn.chatgpt.com/docs/changelog)
+added GPT-6.3 Astra to its bundled defaults. A harness can carry a different
+catalog and a project can retain a proven earlier choice.
+
+### OpenAI
+
+Figures per million text tokens in **input / cached input / output** order.
+The first column links to API model limits. The last two columns use distinct
+billing systems. [API Standard pricing](https://developers.openai.com/api/docs/pricing)
+and [Codex credits](https://learn.chatgpt.com/docs/pricing#token-rates) exclude
+plan-specific adjustments here.
+
+| Exact model | Short API request, USD | Standard Codex credits |
+| --- | --- | --- |
+| [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) | 8 / 0.40 / 40 | 200 / 10 / 1,000 |
+| [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) | 2 / 0.10 / 10 | 50 / 2.5 / 250 |
+| [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) | 1 / 0.05 / 5 | 25 / 1.25 / 125 |
+| [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) | 0.10 / 0.01 / 0.50 | 2.5 / 0.25 / 12.5 |
+
+For older clients and proven project settings, [6.2 Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra)
+and [6.1 Sol](https://developers.openai.com/api/docs/models/gpt-6.1-sol) match
+their respective successors here. [6 Astra](https://developers.openai.com/api/docs/models/gpt-6-astra)
+uses 10 / 1 / 50 USD and 250 / 25 / 1,250 credits.
+
+- These API models list 1,050,000 total and 128,000 maximum output tokens.
+  Above **272,000 input tokens**, the entire API request uses twice the input
+  and cache rates and 1.5 times the output rate. A 272,001-token Sol prompt
+  with 1,000 output tokens and no cache costs about $1.103 versus $0.554 at
+  272,000. Check cache writes and other speeds separately.
+- In Codex inspect the selected client's context, maximum and compaction
+  threshold. A larger maximum does not imply an active larger window. Keep
+  included usage, paid credits and USD billing separate. The API threshold
+  alone cannot predict the subscription meter.
+- [OpenAI's selection guide](https://developers.openai.com/api/docs/guides/model-selection)
+  recommends Sol at medium effort for ordinary API work, Luna for repeatable
+  tasks, Terra for visual navigation and Astra for complex design or diagnosis.
+  Check supported values per client. The [6.3 API](https://developers.openai.com/api/docs/guides/latest-model)
+  treats persistent reasoning separately from fixed effort. A picker may
+  present both in one list. Preserve explicit choices and review time limits
+  and cost before a long run.
+
+### Anthropic
+
+[API models](https://platform.claude.com/docs/en/models/overview) list 1M
+context and 128K maximum output for these versions. [Global API rates](https://platform.claude.com/docs/en/about-claude/pricing)
+in the same USD order include cache reads. Check cache duration and write
+rates separately.
+
+| Model | USD per million | Candidate use |
+| --- | --- | --- |
+| Fable 5.2 | 8 / 0.20 / 40 | Hard long-running work after an Opus trial falls short |
+| Opus 5.5 | 4 / 0.20 / 20 | Complex implementation and verification |
+| Sonnet 5.5 | 2 / 0.10 / 10 | Routine engineering with latency constraints |
+| Haiku 5.5 | 0.10 / 0.01 / 0.50 | Frequent classification or extraction |
+
+Haiku 5.5 rises to 0.50 / 0.05 / 2.50 above **100,000 prompt tokens**,
+including cache reads and writes. The other three have flat context pricing.
+The 80,000 fallback allows headroom below the Haiku boundary. Fable retains
+the conservative fallback pending a client-specific window change.
+
+[API effort](https://platform.claude.com/docs/en/build-with-claude/effort)
+defaults to high for Fable and Sonnet, medium for Opus and Haiku here.
+[Claude Code](https://code.claude.com/docs/en/model-config) can send its
+own medium setting for all four. Check the actual runtime. Try high when
+verification or ambiguous edge cases dominate. Keep these choices outside
+the OpenAI-only selector.
 
 ## Keeping pricing guidance current
 

@@ -132,6 +132,84 @@ class AgentModelsTests(unittest.TestCase):
         self.assertEqual(result["selection"]["model"], "gpt-6.1-sol")
         self.assertFalse(result["provisional"])
 
+    def test_current_routes_and_choices_are_scoped_to_supported_settings(self) -> None:
+        self.available.extend([
+            {"id": "gpt-6.3-astra", "efforts": ["medium", "high", "persistent"]},
+            {"id": "gpt-6.2-astra", "efforts": ["medium", "high"]},
+            {"id": "gpt-6.1-terra", "efforts": ["low", "medium", "high"]},
+            {"id": "gpt-6.2-sol", "efforts": ["low", "medium", "high"]},
+        ])
+        self._write(self.available_path, self.available)
+        for task, model, effort, guidance in (
+            ("classification", "gpt-6-luna", "medium", "guided"),
+            ("visual_review", "gpt-6.1-terra", "medium", "guided"),
+            ("implementation", "gpt-6.2-sol", "medium", "brief"),
+            ("review", "gpt-6.2-sol", "high", "brief"),
+            ("specialist", "gpt-6.3-astra", "high", "brief"),
+        ):
+            with self.subTest(task=task):
+                choice = self._recommend(task, astra_reason="Investigate an integration failure")["selection"]
+                self.assertEqual((choice["model"], choice["effort"], choice["guidance"]), (model, effort, guidance))
+        self.assertIsNone(self._recommend("specialist")["selection"])
+        self._write(self.available_path, [self.available[-2]])
+        self.assertIsNone(self._recommend()["selection"])
+        self.assertIsNone(self._recommend("coding")["selection"])
+        self._write(self.available_path, [{"id": "gpt-6.3-astra", "efforts": ["persistent"]}])
+        self.assertIsNone(self._recommend("specialist", astra_reason="Integration failure")["selection"])
+
+    def test_guidance_override_does_not_pool_outcomes_or_relabel_history(self) -> None:
+        self._record(effort="medium")
+        parser = argparse.ArgumentParser()
+        add_agent_subparser(parser.add_subparsers(dest="command"))
+        args = parser.parse_args(["agent", "models", "record", str(self.repository), "--task", "classification",
+                                  "--effort", "medium", "--model", "gpt-6-luna", "--guidance", "brief",
+                                  "--outcome", "failed", "--validation", "Missed a required field"])
+        with patch("builtins.print"):
+            self.assertEqual(run_agent_command(args), 0)
+        self.assertEqual(self._recommend()["selection"]["accepted"], 1)
+        policy = self._policy()
+        policy["tasks"]["classification"]["guidance"] = "brief"
+        self._write(self.policy_path, policy)
+        result = self._recommend()["selection"]
+        self.assertEqual((result["guidance"], result["samples"], result["failed"]), ("brief", 1, 1))
+        history = json.loads(self.results_path.read_text())
+        del history["runs"][0]["guidance"]
+        self._write(self.results_path, history)
+        self.assertEqual({row["guidance"] for row in report_model_outcomes(str(self.repository))},
+                         {"brief", "unspecified"})
+        del policy["tasks"]["classification"]["guidance"]
+        del policy["models"][0]["guidance"]
+        self._write(self.policy_path, policy)
+        self.assertEqual(self._recommend()["selection"]["accepted"], 1)
+
+    def test_estimate_uses_full_request_rates_only_above_the_input_threshold(self) -> None:
+        policy = self._policy()
+        rule = policy["tasks"]["coding"]
+        for tokens, band, expected in ((272000, "short", 0.554), (272001, "long", 1.103004)):
+            rule["expected_input_tokens"] = tokens
+            self._write(self.policy_path, policy)
+            choice = self._recommend("coding")["selection"]
+            self.assertEqual(choice["price_band"], band)
+            self.assertAlmostEqual(choice["estimated_token_cost_usd"], expected)
+        del policy["models"][1]["long_context"]
+        self._write(self.policy_path, policy)
+        self.assertEqual(self._recommend("coding")["selection"]["price_band"], "base_only")
+
+    def test_invalid_guidance_and_long_context_rates_fail_validation(self) -> None:
+        for invalid in (None, True, "verbose", ["brief"]):
+            for row in ("model", "task"):
+                policy = self._policy()
+                target = policy["models"][0] if row == "model" else policy["tasks"]["coding"]
+                target["guidance"] = invalid
+                with self.assertRaisesRegex(ValueError, "guidance"):
+                    validate_model_policy(policy)
+        for tier in (None, {}, {"above_input_tokens": True}, {"above_input_tokens": 1},
+                     {"above_input_tokens": 1, "input_usd_per_million": 1, "output_usd_per_million": -1}):
+            policy = self._policy()
+            policy["models"][0]["long_context"] = tier
+            with self.assertRaises(ValueError):
+                validate_model_policy(policy)
+
     def test_failure_evidence_escalates_and_actual_costs_include_failed_attempts(self) -> None:
         for _ in range(3):
             self._record(effort="medium", outcome="failed", cost=1)
@@ -263,7 +341,7 @@ class AgentModelsTests(unittest.TestCase):
         self.assertEqual(self.results_path.read_bytes(), before)
         policy = self._policy()
         policy["tasks"]["classification"]["expected_input_tokens"] = 1e308
-        policy["models"][0]["input_usd_per_million"] = 1e308
+        policy["models"][0]["long_context"]["input_usd_per_million"] = 1e308
         self._write(self.policy_path, policy)
         with self.assertRaisesRegex(ValueError, "estimated token cost"):
             self._recommend()

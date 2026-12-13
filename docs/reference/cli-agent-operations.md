@@ -65,6 +65,8 @@ directory under `/var/tmp`. If the wrapper cannot confirm Podman cleanup,
 it exits nonzero and reports the directory it retained. Remove the directory
 after the container and network are gone.
 
+## Agent workspaces
+
 `agent workspace` provides local task isolation for concurrent agents. `create`
 places a dedicated `agent/TASK` branch below
 `~/.local/share/basaltwater/worktrees`, leaving the primary checkout's files
@@ -88,21 +90,28 @@ cleanup; cherry-pick and squash require later source-branch integration or
 retaining the worktree. The parent owns integration and removal. See the
 [complete workflow](../agents/agent-subagents.md).
 
+## Model recommendations and evidence
+
 `agent models init REPOSITORY` creates `.basaltwater/agent-models.json` in the
 primary checkout and refuses to overwrite existing policies. `recommend
 REPOSITORY TASK_CLASS --available JSON_FILE` intersects current session
-capabilities with fresh verified catalog metadata and reviewed project results;
-it never invokes a model or changes session settings. Astra requires
-`--astra-reason JUSTIFICATION`. Recommendations exclude fast service, `max`,
-and `ultra`, and return nonzero with a null selection when none is eligible.
+capabilities with verified project rates and reviewed results. Inspect
+`selection.guidance` for briefing depth and `price_band` for the rate used.
+The selector never launches a worker. Astra requires `--astra-reason JUSTIFICATION`.
+Only Standard service and reviewed efforts through `xhigh` qualify. No match
+returns nonzero with a null selection.
+
 `record REPOSITORY --task CLASS --model ID --effort EFFORT --outcome
 accepted|reworked|failed --validation TEXT` stores the parent's outcome in
-`.basaltwater/agent-model-results.json`. Optional `--cost-usd`, `--seconds`,
+`.basaltwater/agent-model-results.json`. Supply `--guidance brief|guided` to
+record a departure from the task or model setting. Optional `--cost-usd`, `--seconds`,
 `--rework-minutes`, and `--attempts` retain observed cost, latency, rework, and
-retry evidence; unavailable billing stays unknown. `report REPOSITORY` groups
-history by task, evaluation version, exact model, and effort. All four commands
+retry evidence. Unavailable billing stays unknown. `report REPOSITORY` groups
+history by task, evaluation version, exact model, effort and guidance. All four commands
 emit JSON and accept `--json`. New model IDs need project catalog edits, not
 code changes. See [model choices and adaptation](../agents/agent-subagents.md).
+
+## Maintenance and task state
 
 `agent maintenance hold` creates or renews a private automatic-restart hold
 for 8 hours by default. `--hours N` accepts 1–72 hours, `status` reports the
@@ -143,6 +152,8 @@ returns a token; `renew` and `finish` require its live `--claim-token`.
 All commands emit JSON and accept `--json`. These records do not schedule work
 or grant permissions. See [local project memory](../agents/agent-memory.md) for privacy,
 lease expiry, atomic writes, limits, and recovery.
+
+## Diagnostics and updates
 
 `agent support-bundle` composes a stable local JSON snapshot from the agent,
 T3 Code, browser, host, and maintenance diagnostics. It includes aggregate T3

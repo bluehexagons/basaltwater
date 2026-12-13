@@ -21,7 +21,16 @@ from lib.validation import validate_filesystem_path
 
 
 SAFE_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
-_FAMILIES = ("luna", "sol", "astra")
+# Provisional routes only. Visual review and bounded text work have different
+# requirements. Neither automatically substitutes for the other.
+_PROVISIONAL = {
+    "luna": ("luna", "sol", "astra"),
+    "terra": ("terra", "sol", "astra"),
+    "sol": ("sol", "astra"),
+    "astra": ("astra",),
+}
+_FAMILIES = tuple(_PROVISIONAL)
+_GUIDANCE = ("brief", "guided")
 _OUTCOMES = ("accepted", "reworked", "failed")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
 _TEMPLATE = Path(__file__).resolve().parents[1] / "common/agent_skills/basaltwater-subagents/assets/agent-models.json"
@@ -50,6 +59,16 @@ def _date(value: object) -> date:
     return date.fromisoformat(value)
 
 
+def _validate_guidance(value: JSONDict) -> None:
+    if "guidance" in value and value["guidance"] not in _GUIDANCE:
+        raise ValueError("Expected brief or guided skill guidance")
+
+
+def _validate_prices(prices: JSONDict) -> None:
+    for field in ("input_usd_per_million", "output_usd_per_million"):
+        _number(prices.get(field), field)
+
+
 def validate_model_policy(value: object) -> JSONDict:
     """Validate configurable model IDs and capabilities rather than a release list."""
     if not isinstance(value, dict) or type(value.get("schema_version")) is not int or value["schema_version"] != 1:
@@ -68,15 +87,21 @@ def validate_model_policy(value: object) -> JSONDict:
             raise ValueError("Invalid model entry")
         identifier = _name(model.get("id"), "model ID")
         if identifier in seen or model.get("provider") != "openai" or model.get("family") not in _FAMILIES:
-            raise ValueError("Models must have unique IDs and an OpenAI Luna, Sol, or Astra role")
+            raise ValueError("Models must have unique IDs and an OpenAI Luna, Terra, Sol or Astra role")
         seen.add(identifier)
+        _validate_guidance(model)
         if type(model.get("preferred", False)) is not bool:
             raise ValueError("Model preference must be a boolean")
         efforts = model.get("efforts")
         if not isinstance(efforts, list) or not efforts or any(effort not in SAFE_EFFORTS for effort in efforts):
-            raise ValueError("Catalog efforts must exclude max and ultra")
-        for field in ("input_usd_per_million", "output_usd_per_million"):
-            _number(model.get(field), field)
+            raise ValueError("Catalog efforts must exclude max, ultra, persistent and unknown settings")
+        _validate_prices(model)
+        if "long_context" in model:
+            tier = model["long_context"]
+            if (not isinstance(tier, dict) or type(tier.get("above_input_tokens")) is not int
+                    or tier["above_input_tokens"] < 1):
+                raise ValueError("Expected a positive long-context input threshold")
+            _validate_prices(tier)
         _date(model.get("verified_on"))
         source = model.get("source")
         if not isinstance(source, str) or not source.startswith((
@@ -89,6 +114,7 @@ def validate_model_policy(value: object) -> JSONDict:
         _name(name, "task class")
         if not isinstance(task, dict) or task.get("family") not in _FAMILIES or task.get("effort") not in SAFE_EFFORTS:
             raise ValueError("Invalid task family or effort")
+        _validate_guidance(task)
         _name(task.get("evaluation"), "evaluation version")
         for field in ("expected_input_tokens", "expected_output_tokens"):
             _number(task.get(field), field, minimum=1)
@@ -154,6 +180,7 @@ def _policy_and_runs(repository: str) -> tuple[JSONDict, list[JSONDict]]:
 def _validate_run(run: object) -> None:
     if not isinstance(run, dict):
         raise ValueError("Invalid model outcome")
+    _validate_guidance(run)
     for field in ("task", "evaluation", "model"):
         _name(run.get(field), field)
     if run.get("effort") not in SAFE_EFFORTS or run.get("outcome") not in _OUTCOMES or run.get("service") != "standard":
@@ -183,6 +210,11 @@ def record_model_outcome(repository: str, values: JSONDict) -> JSONDict:
         run = {key: values.get(key) for key in (
             "task", "model", "effort", "outcome", "cost_usd", "seconds", "rework_minutes", "attempts", "validation",
         )}
+        guidance = values.get("guidance")
+        if guidance is None:
+            guidance = policy["tasks"][task].get("guidance", model.get("guidance"))
+        if guidance is not None:
+            run["guidance"] = guidance
         run.update({"date": datetime.now(timezone.utc).date().isoformat(),
                     "evaluation": policy["tasks"][task]["evaluation"], "service": "standard"})
         _validate_run(run)
@@ -221,11 +253,11 @@ def _summary(runs: list[JSONDict]) -> JSONDict:
 def report_model_outcomes(repository: str) -> list[JSONDict]:
     """Keep model versions, efforts, task classes, and evaluation versions separate."""
     _, runs = _policy_and_runs(repository)
-    groups: dict[tuple[str, str, str, str], list[JSONDict]] = {}
+    groups: dict[tuple[str, ...], list[JSONDict]] = {}
     for run in runs:
-        key = tuple(run[field] for field in ("task", "evaluation", "model", "effort"))
+        key = (run["task"], run["evaluation"], run["model"], run["effort"], run.get("guidance", "unspecified"))
         groups.setdefault(key, []).append(run)
-    return [{**dict(zip(("task", "evaluation", "model", "effort"), key)), **_summary(group)}
+    return [{**dict(zip(("task", "evaluation", "model", "effort", "guidance"), key)), **_summary(group)}
             for key, group in sorted(groups.items())]
 
 
@@ -262,7 +294,7 @@ def _t3_efforts(model: JSONDict) -> list[str]:
 
 def _available(path: str) -> dict[str, list[str]]:
     """Read a session inventory, T3 capabilities, or Codex's model-selector cache."""
-    value = read_json_file(os.path.abspath(os.path.expanduser(path)))
+    value = read_json_file(os.path.abspath(os.path.expanduser(path)), max_bytes=4 * 1024 * 1024)
     t3 = isinstance(value, dict) and "models" not in value and "providers" in value
     if t3:
         models = _t3_catalog(value["providers"])
@@ -320,11 +352,16 @@ def recommend_agent_model(
                    and SAFE_EFFORTS.index(effort) >= SAFE_EFFORTS.index(rule["effort"])]
         if not efforts:
             continue
+        guidance = rule.get("guidance", model.get("guidance"))
         recent = [run for run in runs if run["task"] == task and run["evaluation"] == rule["evaluation"]
+                  and run.get("guidance") == guidance
                   and run["model"] == identifier and cutoff <= _date(run["date"]) <= now]
+        tier = model.get("long_context")
+        long_context = tier is not None and rule["expected_input_tokens"] > tier["above_input_tokens"]
+        prices = tier if long_context else model
         estimate = _number(
-            rule["expected_input_tokens"] / 1_000_000 * model["input_usd_per_million"]
-            + rule["expected_output_tokens"] / 1_000_000 * model["output_usd_per_million"],
+            rule["expected_input_tokens"] / 1_000_000 * prices["input_usd_per_million"]
+            + rule["expected_output_tokens"] / 1_000_000 * prices["output_usd_per_million"],
             "estimated token cost",
         )
         for effort in efforts:
@@ -332,11 +369,13 @@ def recommend_agent_model(
             if effort != efforts[0] and not evidence:
                 continue
             candidate = {"model": identifier, "family": model["family"], "effort": effort,
+                         "guidance": guidance or "unspecified",
+                         "price_band": "long" if long_context else "short" if tier else "base_only",
                          "estimated_token_cost_usd": estimate, **_summary(evidence)}
             candidates.append(candidate)
             # Only the lowest supported effort is an automatic provisional choice.
             if (effort == efforts[0] and candidate["samples"] < policy["minimum_samples"]
-                    and _FAMILIES.index(model["family"]) >= _FAMILIES.index(rule["family"])):
+                    and model["family"] in _PROVISIONAL[rule["family"]]):
                 fallback.append(candidate)
     proven = [candidate for candidate in candidates if candidate["samples"] >= policy["minimum_samples"]
               and candidate["acceptance_rate"] >= policy["minimum_acceptance"]]
@@ -379,6 +418,7 @@ def add_models_parser(commands: argparse._SubParsersAction) -> None:
             for field in ("cost-usd", "seconds", "rework-minutes"):
                 command.add_argument(f"--{field}", type=float)
             command.add_argument("--attempts", type=int, default=1)
+            command.add_argument("--guidance", choices=_GUIDANCE, help="Actual guidance if different from policy")
 
 
 def run_models_command(args: argparse.Namespace) -> int:

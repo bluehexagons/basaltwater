@@ -1,54 +1,48 @@
 # Cost-aware subagent selection
 
-Use the active session's model catalog and delegation interface. If they
-differ, only settings supported by both can run. Respect the user's selection,
-provider constraints and existing project policy. Keep an unavailable choice
-explicit. Never switch billing routes, enable overages or substitute a provider
-to satisfy an automated recommendation.
+Check the active delegation interface and provider account. Respect the
+requested model, billing route and project rules. Report unavailable choices.
+Never enable overages, switch providers or silently downgrade. A listed model
+can still lack child access, tools or a required option.
 
 ## Current workload choices
 
-Match the worker to its assignment. A large project can have a small extraction
-task. A short change to shared state can require substantive review.
+Look for the **latest available generation for the job**, even if it shipped
+after these files. Check release notes and live options by exact ID. Keep an
+older setting for a pin, missing capability, access limit or measured advantage.
+Record why and what would change the decision.
 
-| Assignment | Evidence to seek |
-| --- | --- |
-| Extraction, classification, named checks | Test a low-cost setting on bounded inputs with a deterministic acceptance check. |
-| Cross-file implementation, integration or review | Prefer settings with demonstrated first-pass correctness on comparable work. Include the cost of parent corrections. |
-| Visual or specialist work | Check required modalities and tools. Compare actual renders, artifacts or end-to-end results on a representative task. |
-| New model or higher effort | Identify an unmet need, run an authorized bounded comparison and record failures as well as successes. |
+| Work | Starting point for a trial | What to check |
+| --- | --- | --- |
+| Classification, extraction, named checks | Small model, medium effort, guided | Deterministic acceptance, exact format and omissions |
+| Screen interpretation or desktop navigation | Visual model, medium, guided | Grounding at actual scale, wrong targets and recovery |
+| Scoped implementation | General coding model, medium, brief | Changed behavior and regression tests |
+| Cross-cutting code or substantive review | General coding model, high, brief | Adjacent callers, failures and counterexamples |
+| Ambiguous design, research or diagnosis | Strong reasoning model, high, brief | Independent evidence and a concrete advantage |
 
-## Subscription cost and performance
+Try low effort for repetitive work with reliable checks. Increase to high or
+`xhigh` for a hard dependency, competing hypotheses or expensive mistakes.
+First fix missing evidence, tools and unclear instructions. More reasoning
+cannot restore them. Match [guidance depth](session-context.md#choose-guidance-depth)
+to observed needs separately from effort.
 
-Check the selected account's route, available allowance, reset window and
-whether the requested model needs paid credits. Prefer included usage when
-available. Compare accepted outcomes, elapsed time, retries, allowance and
-parent rework under the same conditions. Keep costs unknown without telemetry.
-API estimates and subscription use have different units. See the
-[dated pricing and context evidence](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-context-cost.md)
-when pricing matters. Verify the relevant provider's terms before relying
-on a dated rate.
+## Check settings and cost
+
+- Read the actual option names, defaults and inheritance rules. Codex can
+  inherit parent effort when no model was specified. A model change can reset
+  effort. Claude Code, its API and a hosting tool may each default differently.
+  Verify the worker's effective options and Standard service.
+- Compare accepted results, retries, elapsed time, allowance and parent rework.
+  Count the cost of repeated history for every worker. Keep unobserved costs
+  unknown. Check credit terms, remaining allowance and reset time before
+  considering additional spend.
+- For specific current examples see [dated rates, context and effort](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-context-cost.md#verified-pricing-boundaries).
+  Recheck the relevant provider and surface before relying on a dated rate.
 
 ## OpenAI selector defaults
 
-On supported Linux installations, `basaltw agent models` compares project
-policy with a **supplied** session inventory. It can neither discover nor
-launch workers. Inspect the project's actual policy before relying on the
-[starter policy](../assets/agent-models.json). Its task families are:
-
-- Luna at `medium` for bounded classification, documentation and checks.
-- Sol at `high` for coding and substantive review.
-- Astra at `high` for specialist work with a specific `--astra-reason`.
-
-The selector supports these OpenAI roles only. Keep other families and
-providers outside its ranking. Verify exact IDs, efforts, service tiers and
-freshness. A null selection needs inspection. Never advance a verification
-date merely to clear a stale result.
-
-Use Standard service by default. Keep explicit higher-cost exceptions outside
-the selector's standard-service records. Check the worker's effective settings
-including inheritance. When the interface requires a fresh context, send a
-[bounded brief](session-context.md#pass-the-needed-context-explicitly).
-
-See [project policy and outcomes](model-policy.md) for inventory formats,
-recommendations, recording, evaluation thresholds and new-model trials.
+On Linux, `basaltw agent models` compares a supplied inventory with project
+policy. The [starter policy](../assets/agent-models.json) maps the rows above
+to Luna, Terra, Sol, Sol and Astra roles. Astra needs `--astra-reason`.
+Check [project policy](model-policy.md) for evidence, trials and onboarding.
+Handle other providers directly through their own interfaces.

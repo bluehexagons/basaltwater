@@ -15,12 +15,14 @@ tightly coupled work together. Never infer delegation authority from a skill.
 
 1. Confirm the requested provider and settings against the **live** interface.
    Preserve explicit choices and project policy. Prefer Standard service.
-   Fast tiers (including `priority`), `max` and `ultra` require explicit user
-   selection. Check actual settings and report unsupported choices.
+   Reserve faster service, `max`, `ultra` and extended modes such as
+   `persistent` for explicit user choices. Check inherited options.
 2. Give a self-contained objective, known findings, checkout and skill paths,
    file ownership, constraints, acceptance checks and stopping conditions.
    For a repeat review include prior objections and responses. Request deltas
    and evidence paths. A worker may start without the parent's history or tools.
+   Use a [brief or guided assignment](references/session-context.md#choose-guidance-depth)
+   to match the worker's experience with this task.
 3. Separate concurrent editors, including checks that write files. Read-only
    reviewers can share the primary checkout. Give shared files and the desktop
    one owner each.

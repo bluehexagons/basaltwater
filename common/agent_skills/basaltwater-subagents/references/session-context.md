@@ -34,6 +34,27 @@ messages for later inspection. It cannot inject a reply into a running panel
 prompt or connect separate T3 conversations. Internal coordination grants no
 permission to send external messages.
 
+## Choose guidance depth
+
+Pass the policy's `selection.guidance` in the assignment when present. Without
+one, start brief for a capable worker, including a newly available model.
+Use guided for an unfamiliar procedure, a missed check or a worker that
+benefits from examples. Either can open the specific reference it needs.
+Keep scope, permissions, project rules, acceptance and stop conditions identical.
+
+- **Brief** gives the outcome, constraints, relevant entry points and evidence
+  required. Let the worker plan its approach.
+- **Guided** adds one worked example, a short sequence and a failure branch.
+  Point to the skill's guided reference if it has one. Supply only the
+  missing context. Avoid pasting entire skills or a parent's history.
+
+For a review of a settings form, the shared assignment might be “Read-only
+in the assigned checkout. Check whether failed saves preserve changes and
+report reproduction steps and source lines. Use the approved test fixture.”
+For guided work, add “Change a field, trigger the fixture's rejected save,
+check the value and retry affordance, then retry and reload. If the fixture
+can't simulate rejection, trace the error handler and flag the runtime gap.”
+
 ## Pass the needed context explicitly
 
 For example, a fresh review can use the following brief.
