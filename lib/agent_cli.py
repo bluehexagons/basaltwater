@@ -233,6 +233,7 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> None:
     doctor = commands.add_parser(
         "doctor",
         help="Check installed agent tools and local credential files",
+        description="Inventory installed clients by default. Use --tool to require specific clients.",
     )
     doctor.add_argument(
         "agent_doctor_host",
@@ -1051,8 +1052,7 @@ def inspect_agent_tools(tools: StrList, home: Optional[str] = None) -> list[JSON
             result["credential_healthy"] = codex_auth_is_healthy(
                 credential_status
             )
-        elif tool == "antigravity":
-            result["healthy"] = bool(result["version"])
+        result["healthy"] = bool(result["version"]) and result.get("credential_healthy") is not False
         results.append(result)
     return results
 
@@ -2783,11 +2783,13 @@ def _readiness_failure_details(record: JSONDict) -> list[str]:
             if not isinstance(tool_record, dict):
                 continue
             tool = tool_record.get("tool")
-            if not isinstance(tool, str):
+            if not isinstance(tool, str) or tool_record.get("required") is False:
                 continue
             if tool_record.get("installed") is not True:
                 details.append(f"{tool}: executable is not available")
                 continue
+            if tool_record.get("healthy") is False and not tool_record.get("version"):
+                details.append(f"{tool}: version check failed")
             if tool_record.get("credential_healthy") is False:
                 credential_status = tool_record.get("credential_status")
                 status = (
@@ -2871,6 +2873,7 @@ def _selected_tools_readiness_healthy(
     return all(
         isinstance(tool_record := by_name.get(tool), dict)
         and tool_record.get("installed") is True
+        and tool_record.get("healthy") is not False
         and tool_record.get("credential_healthy") is not False
         for tool in selected
     )
@@ -3279,10 +3282,8 @@ def run_agent_command(args: argparse.Namespace) -> int:
     else:
         selected = list(AGENT_DOCTOR_TOOLS if all_capabilities_requested else DEFAULT_DOCTOR_TOOLS)
     results = inspect_agent_tools(selected)
-    if all_capabilities_requested:
-        inventory_mode = not requested_tools
-        for result in results:
-            result["required"] = not inventory_mode or bool(result.get("installed"))
+    for result in results:
+        result["required"] = bool(requested_tools or result.get("installed"))
     capability_results: list[JSONDict] = []
     for capability in requested_capabilities:
         if capability == "browser":
@@ -3323,11 +3324,12 @@ def run_agent_command(args: argparse.Namespace) -> int:
                     print(f"  ✗ {tool}: not installed")
                 continue
             version = result.get("version")
-            if result.get("healthy") is False:
+            if result.get("healthy") is False and not version:
                 print(f"  ✗ {tool}: {result['path']} (version check failed)")
                 continue
             detail = f" ({version})" if version else ""
-            print(f"  ✓ {tool}: {result['path']}{detail}")
+            marker = "✗" if result.get("credential_healthy") is False else "✓"
+            print(f"  {marker} {tool}: {result['path']}{detail}")
             credential = result.get("credential")
             if credential is True:
                 print("      credentials: present")

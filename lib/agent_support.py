@@ -173,6 +173,7 @@ def build_agent_support_bundle(
                 for key in (
                     "tool",
                     "installed",
+                    "healthy",
                     "version",
                     "credential",
                     "credential_healthy",

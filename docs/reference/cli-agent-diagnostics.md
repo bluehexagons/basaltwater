@@ -160,7 +160,11 @@ explicit `--asset-bundle`. See
 [case checkpoints](../workstations/visual-comparison-capture.md#retain-case-results-and-captures)
 and [native worktree preparation](../workstations/cachyos-development-session.md#prepare-assets-in-a-fresh-worktree).
 
-The default doctor check covers GitHub CLI, Codex CLI, Claude Code, and OpenCode.
+The default doctor check inventories GitHub CLI, Codex CLI, Claude Code, and
+OpenCode. An absent client is optional unless selected with `--tool`. For
+example, `basaltw agent doctor --tool codex` fails if Codex is missing.
+Installed clients must pass their version checks. The same rules apply to
+the tool results saved with `--record`.
 Missing credential files are reported as sign-in reminders but do not make an
 otherwise installed tool unhealthy. A present Codex file also gets a non-secret
 freshness check; known invalid or refresh-overdue ChatGPT credentials make the
@@ -395,7 +399,7 @@ physical display, HDR and latency. See [project tooling](../agents/project-tooli
 for platform-specific use, cleanup proposals, storage migration and cache recipes.
 
 When `--capability` is supplied without `--tool`, doctor checks only the
-requested capability instead of requiring the default set of terminal agents.
+requested capabilities.
 `--all-capabilities` checks browser, development toolchains, host, and T3 Code
 readiness and inventories the default terminal tools in the same text or JSON
 result. Installed terminal tools are required; absent tools are reported as
