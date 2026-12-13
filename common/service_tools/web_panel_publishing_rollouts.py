@@ -835,7 +835,7 @@ def render_status(state, details: dict, *, secure: bool) -> str:
     track = rollout["track"]
     form = _publishing_form(state, secure)
     can_approve = secure and not rollout.get("workspace") and ready_to_approve(details)
-    can_switch = secure and steam_ready(details)
+    can_switch = secure and not rollout.get("workspace") and steam_ready(details)
     watch_recovery = not details["changed"] and any(
         item.get("unresolved_upload") or (item["run"] or {}).get("state") in UNCERTAIN for item in details["members"]
     )
@@ -881,6 +881,8 @@ def render_status(state, details: dict, *, secure: bool) -> str:
             content += '<p>Prepare a rollout with the current track settings before switching the branch.</p>'
         elif details["commit_mismatch"]:
             content += '<p>Prepare all destinations from the same GitHub commit before switching the branch.</p>'
+        elif rollout.get("workspace"):
+            content += '<p>Use the shared release review to check all destinations and record the Steam switch.</p>'
         elif can_switch:
             build_id = steam["run"]["receipt"]
             branch = ("the default branch" if track["branch"] == "default" else

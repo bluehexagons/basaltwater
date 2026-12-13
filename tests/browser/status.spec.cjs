@@ -184,7 +184,7 @@ with TemporaryDirectory() as directory:
                 print(render_publishing(state, _PAGE_STYLE, view="destination", destination_id=fields["id"]))
         elif mode in {"steam-switches", "release-project", "release-promote", "release-activity", "release-replaced",
                       "testing-replaced", "testing-restart", "testing-newer", "default-changed", "default-finished", "default-past",
-                      "browser-project", "browser-review", "browser-confirmed", "browser-update"}:
+                      "testing-checking", "testing-check-failed", "browser-project", "browser-review", "browser-confirmed", "browser-update"}:
             from common.service_tools import web_panel_publishing_workflow as workflow
             from tests.test_publishing_release_workflow import ReleaseWorkflowTests
             fixture = ReleaseWorkflowTests()
@@ -202,13 +202,24 @@ with TemporaryDirectory() as directory:
                 with fixture.manager.store.transaction() as db:
                     for index, run in enumerate(fixture.manager.store.records(db, "runs"), 1):
                         fixture.manager.store.put(db, "runs", {**run, "state": "uploaded", "receipt": str(index),
-                                                               "itch_observation": {"result": "current"}})
+                                                               "itch_observation": {"result": "current", "at": run["created"]}})
                 with patch.object(workflow, "api_key_saved", return_value=True):
                     if mode not in {"steam-switches", "testing-replaced", "testing-restart"}:
                         fixture.finish(workspace)
-                    if mode in {"release-project", "release-promote", "release-activity", "browser-confirmed", "browser-update"}:
+                    if mode in {"release-project", "release-promote", "release-activity", "browser-confirmed", "browser-update",
+                                "testing-checking", "testing-check-failed"}:
                         web = next(row for row in fixture.records("runs") if row["project_config"]["target"].endswith(":demo-web"))
                         publishing_action(state, "itch-browser-play", {"run":web["id"], "confirmation":"yes"})
+                        if mode.startswith("testing-check"):
+                            with fixture.manager.store.transaction() as db:
+                                for run in fixture.manager.store.records(db, "runs"):
+                                    if run["project_config"]["provider"] != "butler":
+                                        continue
+                                    if mode == "testing-checking":
+                                        run["itch_check"] = {"state": "queued"}
+                                    elif run["id"] == web["id"]:
+                                        run["itch_check"] = {"state": "failed", "message": "Sign in to itch.io in Accounts, then check again."}
+                                    fixture.manager.store.put(db, "runs", run)
                         if mode == "browser-update":
                             with fixture.manager.store.transaction() as db:
                                 prior, = fixture.manager.store.records(db, "browser_play")
@@ -1344,6 +1355,35 @@ test('publishing project shows storefront observations and a direct promotion re
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.getByText('Upload receipts and storefront checks').click();
   await expect(page.getByRole('button', {name: 'Check itch.io again'})).toHaveCount(2);
+});
+
+test('a combined itch.io check updates the playtest and opens receipts after a failed refresh', async ({page}, info) => {
+  await page.setViewportSize({width: 360, height: 800});
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/release?group=fixture';
+  const waiting = publishingFragment('testing-checking');
+  const finished = publishingFragment('testing-check-failed');
+  let fields;
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('release-promote')}));
+  await page.route(origin + '/actions/publishing/release', route => {
+    fields = new URLSearchParams(route.request().postData());
+    return route.fulfill({headers, body: waiting});
+  });
+  await page.route(origin + '/publishing/release-status?*', route =>
+    route.fulfill({contentType: 'text/html', body: finished}));
+  await page.goto(url);
+  await expect(page.getByText(/2 of 2 itch.io uploads verified/)).toBeVisible();
+  await page.getByRole('button', {name: 'Check all itch.io uploads'}).click();
+  expect(fields.get('step')).toBe('check-stage');
+  expect(fields.get('revision')).toMatch(/^[a-f0-9]{64}$/);
+  await expect(page.getByText('Updating automatically')).toBeVisible();
+  await expect(page.getByText('1 of 2 itch.io uploads verified')).toBeVisible();
+  await expect(page.getByRole('link', {name: 'Check itch.io sign-in'})).toHaveAttribute('href', /accounts#account-butler/);
+  await expect(page.getByText('Sign in to itch.io in Accounts, then check again.')).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Check itch.io', exact: true})).toBeVisible();
+  await expect(page.getByRole('checkbox', {name: /I tested/})).not.toBeChecked();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await page.screenshot({path: info.outputPath('check-stage.png'), fullPage: true});
 });
 
 test('Default release links arrive with the final poll and survive clipboard denial', async ({page}, info) => {

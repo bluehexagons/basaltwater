@@ -11,8 +11,7 @@ from lib.publishing_release_workflow import STAGES, _stage, plan_changed
 from lib.publishing_rollouts import ACTIVE, SUCCESS, _find
 
 
-def _observation(db, member, switch, builds):
-    run = _find(db, "runs", member["run"]) if member.get("run") else None
+def _observation(db, member, run, switch, builds):
     if not run:
         preparation = _find(db, "preparations", member["preparation"]) or {}
         if preparation.get("state") in ACTIVE:
@@ -44,11 +43,14 @@ def _summary(db, rollout, tracks, setups, builds):
     switch = _find(db, "releases", rollout["release"]) if rollout.get("release") else None
     observations = []
     for member in rollout["members"]:
-        status, when = _observation(db, member, switch, builds if rollout.get("workspace") else None)
+        run = _find(db, "runs", member["run"]) if member.get("run") else None
+        status, when = _observation(db, member, run, switch, builds if rollout.get("workspace") else None)
         if status == "Past release" and stage == "testing":
             status = "Testing build changed"
         setup = setups.get(member["target"]) if when else None
-        observations.append(dict(target=member["target"], provider=member["provider"], status=status, when=when,
+        # Rechecking an old receipt must not move it ahead of a newer upload.
+        checked = run.get("itch_observation", {}).get("at") if status == "Verified" and member["provider"] == "butler" else None
+        observations.append(dict(target=member["target"], provider=member["provider"], status=status, when=when, checked=checked,
                                  browser=setup if setup and setup["run"] == member.get("run") else None))
     states = {item["status"] for item in observations}
     status = next((key for key in ("Needs attention", "Preparing", "Uploading", "Processing", "Review files",

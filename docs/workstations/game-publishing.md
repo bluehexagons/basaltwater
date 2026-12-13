@@ -380,14 +380,24 @@ before launching.
 Use **Review promotion** after Testing finishes. **Test this release** groups
 each itch.io page with its channels and lists the Steam apps, branches and
 BuildIDs to try. **Copy page link** copies the itch.io URL. Anyone opening
-a restricted page still needs access. Expand **Upload receipts and storefront
-checks** to recheck an itch.io upload or inspect its history.
+a restricted page still needs access. Use **Check all itch.io uploads** to
+refresh the current stage across editions, or **Check itch.io status** for
+one upload. These checks never upload files or switch branches. Expand
+**Upload receipts and storefront checks** for individual channels, BuildIDs
+and history. If a check fails, the panel keeps the earlier observation in
+history. Check the channel manually or retry before relying on the result.
+For a shared release, record Steam switches in the shared review.
 
 After playtesting, choose **Review changes on Default** to compare versions.
+The comparison uses the latest local receipt for each channel and Steam
+branch, including standalone uploads. If another build lands on one of those
+destinations while approval is open, review the updated comparison before
+approving again.
 Preparing Default and approving its uploads are separate steps. After the
 release, check the Default pages and opt out of Steam betas before launching.
-If Default settings change during Testing, open **Review this version**
-to check the new destinations and files. If itch.io reports another build
+If Testing or Default settings change during review, open **Review this
+version** to check the new destinations and files. Adding Testing also
+invalidates an open Default-only approval. If itch.io reports another build
 on a Testing channel, choose **Review this version → Restart Testing**.
 Use the same steps if Basaltwater records a newer upload to that channel
 or a different BuildID on the same Steam testing branch. The panel checks

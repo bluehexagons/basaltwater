@@ -148,7 +148,8 @@ def stage_cards(tracks, projects, info, *, secure):
                 record = info.get("recorded", {}).get((track["id"], target, provider))
                 status = "No release recorded"
                 if record:
-                    status = ('<strong>' + _escape(record["tag"]) + '</strong> · ' + record["status"] + ' · ' + _time(record["when"]))
+                    status = ('<strong>' + _escape(record["tag"]) + '</strong> · ' + record["status"] + ' · '
+                              + _time(record.get("checked") or record["when"]))
                     if setup := record.get("browser"):
                         if setup["confirmed"]:
                             status += " · Browser setup confirmed"
@@ -178,7 +179,7 @@ def history_row(group, item, *, title="", secure=True):
     return ('<article class="publishing-list-row"><div><h3>' + name + _escape(item["tag"]) + '</h3><p>' +
             _escape(item["label"]) + ' · ' + stage + ' · ' + _time(item["created"]) + '</p>' +
             _status("Settings changed" if item["changed"] else item["status"],
-                    "attention" if item.get("browser") else "success" if item["complete"] else "neutral") +
+                    "attention" if item["changed"] or item.get("browser") else "success" if item["complete"] else "neutral") +
             '</div><div class="publishing-links">' + actions + '</div></article>')
 
 
@@ -201,19 +202,14 @@ def activity_list(groups, summaries, secure):
         '<p class="empty">No project releases yet. Open Prepared builds or Publish history for individual destinations.</p>')
 
 
-def comparison(release, info, tracks, projects):
+def comparison(tag, destinations):
     lines = ""
-    for entry in release["plan"]["live"]:
-        key = entry["track"]
-        track = tracks.get(key)
-        if not track:
-            continue
-        for destination in track["destinations"]:
-            project = projects.get(destination)
-            if project:
-                target = project["target"]
-                provider = project["provider"]
-                before = info.get("recorded", {}).get((key, target, provider), {}).get("tag", "No release recorded")
-                lines += ('<li>' + EDITIONS[entry["edition"]] + ' · ' + _storefront(provider, target, track["branch"]) +
-                          '<div>' + _escape(before) + ' → <strong>' + _escape(release["tag"]) + '</strong></div></li>')
+    for entry in destinations:
+        before = "No release recorded"
+        if build := entry["before"]:
+            before = build.version or "Version unavailable"
+            if str(build.receipt).isdecimal():
+                before += f" · BuildID {build.receipt}"
+        lines += ('<li>' + EDITIONS[entry["edition"]] + ' · ' + _storefront(entry["provider"], entry["target"], entry["branch"]) +
+                  '<div>' + _escape(before) + ' → <strong>' + _escape(tag) + '</strong></div></li>')
     return '<h3>Changes on Default</h3><ul class="publishing-versions">' + lines + '</ul>' if lines else ""

@@ -898,10 +898,13 @@ def replaced_uploads(details: list[dict]) -> bool:
         for item in details for member in item["members"])
 
 
-def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal: str, *, checked: bool = False) -> dict:
-    with manager.store.transaction() as db:
+def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal: str, *, checked: bool = False,
+                  workspace: str = "", db=None) -> dict:
+    with (manager.store.transaction() if db is None else nullcontext(db)) as db:
         details = _details(manager, db, rollout_id)
         rollout = details["rollout"]
+        if rollout.get("workspace", "") != workspace:
+            raise RolloutError("Record the Steam switch from the project’s shared release review.")
         track = rollout["track"]
         if details["release"]:
             if details["release"]["build_id"] != build_id:

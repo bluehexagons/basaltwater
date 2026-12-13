@@ -54,6 +54,29 @@ class RunHistory:
         self.visible_runs = max(10, len(attention_ids | active_ids | ({run_id} if run_id else set())))
 
 
+def _run_label(run: dict) -> str:
+    state = run["state"]
+    if state == "running" and run.get("cancel_requested"):
+        return "Cancellation requested"
+    label = _RUN_STATES.get(state, state)
+    if state not in {"uploaded", "operator-confirmed"}:
+        return label
+    check = run.get("itch_check", {}).get("state")
+    if check in _IN_PROGRESS:
+        return "Checking itch.io"
+    if check == "failed":
+        return "itch.io check failed"
+    return _ITCH_HISTORY.get(run.get("itch_observation", {}).get("result"), label)
+
+
+def _run_time(run: dict) -> float:
+    check = run.get("itch_check", {})
+    if check.get("state") in _IN_PROGRESS:
+        return check.get("requested", run["created"])
+    return (check.get("finished") or run.get("itch_observation", {}).get("at")
+            or run.get("confirmed_at") or run.get("finished") or run["created"])
+
+
 def _run_tone(run: dict) -> str:
     if run["state"] in _RECONCILE:
         return "attention"
@@ -61,6 +84,8 @@ def _run_tone(run: dict) -> str:
         return "error"
     if run["state"] in _IN_PROGRESS or run.get("itch_check", {}).get("state") in _IN_PROGRESS:
         return "active"
+    if run.get("itch_check", {}).get("state") == "failed":
+        return "attention"
     if run.get("itch_check", {}).get("automatic_ended") or run.get("itch_observation", {}).get("result") in {"queued", "processing"}:
         return "neutral"
     return "success" if run["state"] in {"uploaded", "operator-confirmed", "promoted"} else "neutral"
@@ -81,7 +106,10 @@ def _run_detail(run: dict) -> str:
     if check.get("automatic_ended"):
         content += '<p>Automatic checks ended. You can check this BuildID again.</p>'
     if observation:
-        content += '<p>' + _escape(_ITCH_RESULTS[observation["result"]]) + ' <span class="publishing-muted">Checked ' + _time(observation["at"]) + '.</span></p>'
+        result = _ITCH_RESULTS[observation["result"]]
+        if observation["result"] == "current" and check.get("state") in {"failed", "queued", "running"}:
+            result = "This build was current at the last successful check."
+        content += '<p>' + _escape(result) + ' <span class="publishing-muted">Checked ' + _time(observation["at"]) + '.</span></p>'
         if observation.get("head_build_id") and observation["result"] != "current":
             content += '<p>Channel head BuildID <code>' + _escape(observation["head_build_id"]) + '</code></p>'
     return content
@@ -157,14 +185,8 @@ def render_history(records: RunHistory, form, tools, *, secure: bool, steam_key:
         fragment = "run-" + run["id"]
         location = config["target"] + " / " + run["branch"] if run.get("branch") else _destination(config)
         operation = "Steam beta promotion" if run["operation"] == "promote-beta" else "Steam upload" if config["provider"] == "steamcmd" else "itch.io upload"
-        history_state = _RUN_STATES.get(run["state"], run["state"])
-        if run["state"] == "running" and run.get("cancel_requested"):
-            history_state = "Cancellation requested"
-        if run["state"] in {"uploaded", "operator-confirmed"}:
-            observed_state = run.get("itch_observation", {}).get("result")
-            history_state = _ITCH_HISTORY.get(observed_state, history_state)
         summary = _record(run.get("build_id") or "Version unavailable", config.get("title", run["project"]) + " · " + location,
-                          history_state, _run_tone(run), timestamp=run.get("finished", run["created"]))
+                          _run_label(run), _run_tone(run), timestamp=_run_time(run))
         content += _record_start(fragment, summary, opened=run["id"] == records.run_id) + '<h3>' + operation + '</h3>'
         if run.get("message"):
             content += '<p>' + _escape(run["message"]) + '</p>'
@@ -362,12 +384,12 @@ def render_release_overview(snapshot: dict, projects: dict) -> str:
             recorded = run.get("itch_observation", {})
             if run["state"] == "processing-failed":
                 build_id = recorded.get("build_id") or run.get("receipt")
-            status = _ITCH_HISTORY.get(recorded.get("result"), _RUN_STATES.get(run["state"], run["state"]))
+            status = _run_label(run)
             if build_id:
                 status += " · BuildID " + str(build_id)
             destination = _destination(project)
             add(run, source, ("upload", project["provider"], destination), provider_name + " · " + destination,
-                status, "run-" + run["id"], recorded.get("at", run.get("confirmed_at", run.get("finished", run["created"]))))
+                status, "run-" + run["id"], _run_time(run))
     for release in snapshot["releases"]:
         upload = uploads.get(release["run"]) or release.get("upload", {})
         source = upload.get("source") or {}

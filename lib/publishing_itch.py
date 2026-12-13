@@ -63,10 +63,15 @@ def queue_check(publishing: Publishing, run_id: str, *, db=None) -> None:
 
 def rollout_channel_status(run: dict) -> str:
     """Distinguish a known blocked build from one that needs manual verification."""
-    if run.get("itch_check", {}).get("state") in {"queued", "running"}:
+    check = run.get("itch_check", {}).get("state")
+    if check in {"queued", "running"}:
         return "checking"
     observation = run.get("itch_observation", {})
     result = observation.get("result")
+    # A failed refresh retains the last observation as evidence. Keep known
+    # blockers, but don't present an earlier success as fresh verification.
+    if result == "current" and check == "failed":
+        return "unverified"
     if result in {"current", "failed"}:
         return result
     if result in {"started", "queued", "processing", "reported"}:

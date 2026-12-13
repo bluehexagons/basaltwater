@@ -2972,6 +2972,67 @@ class PublishingPanelTests(unittest.TestCase):
             request.do_GET()
             request._send.assert_called_once_with(303, "", "text/plain", headers={"Location": "https://itch.io/dashboard"})
 
+    def test_refresh_all_checks_only_this_stages_itch_uploads_and_surfaces_failed_refresh(self):
+        from tests.test_publishing_release_workflow import ReleaseWorkflowTests
+
+        fixture = ReleaseWorkflowTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.state.publishing = fixture.manager
+        workflow = panel.publishing_workflow
+        preview = fixture.preview()
+        group = fixture.group["id"]
+        release = workflow.start_release(fixture.manager, preview, preview["id"], fixture.tools)
+        fixture.prepare(release)
+        fixture.approve(release)
+        fixture.finish(release)
+        review = workflow.render_status(self.state, fixture.read(release))
+        self.assertIn("2 of 2 itch.io uploads verified", review)
+        revision = re.search(r'name="step" value="check-stage".*?name="revision" value="([^"]+)"', review, re.S)[1]
+        fields = {"step": "check-stage", "group": group, "id": release["id"], "revision": revision,
+                  "csrf": self.state.csrf_token}
+        self.enterContext(patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True))
+        with patch.object(fixture.manager, "start_worker") as start:
+            invalid = self.handler(workflow.ACTION, {**fields, "csrf": "invalid"})
+            invalid.do_POST()
+            self.assertEqual(invalid._send.call_args.args[0], 403)
+            stale = self.handler(workflow.ACTION, {**fields, "revision": "old"})
+            stale.do_POST()
+            self.assertIn("The uploads changed", stale._send.call_args.args[1])
+            start.assert_not_called()
+            request = self.handler(workflow.ACTION, fields)
+            request.do_POST()
+            request._send.assert_called_once_with(303, "", "text/plain", headers={"Location": workflow.href(group, release["id"])})
+            start.assert_called_once_with(queue="preparation")
+        runs = fixture.records("runs")
+        self.assertEqual(len(runs), 4)
+        for run in runs:
+            self.assertEqual(run.get("itch_check", {}).get("state") == "queued", run["project_config"]["provider"] == "butler")
+        pending = workflow.render_status(self.state, fixture.read(release))
+        self.assertIn('data-active="true"', pending)
+        self.assertNotIn("Check all itch.io uploads", pending)
+        self.assertNotIn("Prepare for Default", pending)
+        with patch("lib.publishing_itch._observe", side_effect=[
+            {"state": "failed", "message": "Check <account>."},
+            {"state": "observed", "result": "current", "head_build_id": "123"},
+        ]):
+            self.assertTrue(work_check(fixture.manager))
+            self.assertTrue(work_check(fixture.manager))
+            self.assertFalse(work_check(fixture.manager))
+        review = workflow.render_status(self.state, fixture.read(release))
+        self.assertIn("1 of 2 itch.io uploads verified", review)
+        self.assertIn("Check &lt;account&gt;.", review)
+        self.assertIn("Check itch.io sign-in", review)
+        self.assertIn("Check the version on itch.io", review)
+        self.assertIn('data-publishing-card="receipts" open', review)
+        tracks = workflow.dashboard(fixture.manager)[group]["history"][0]["tracks"]
+        channels = [target for track in tracks for target in track["targets"] if target["provider"] == "butler"]
+        self.assertCountEqual([channel["status"] for channel in channels], ["Recorded", "Verified"])
+        for channel in channels:
+            run = next(row for row in fixture.records("runs") if row["project_config"]["target"] == channel["target"])
+            self.assertEqual(channel["when"], run["created"])
+            self.assertEqual(channel["checked"], run["itch_check"]["finished"] if channel["status"] == "Verified" else None)
+
     def test_browser_setup_returns_to_the_shared_review_and_default_has_its_own_checklist(self):
         from tests.test_publishing_release_workflow import ReleaseWorkflowTests
 
@@ -3041,7 +3102,14 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('href="https://owner.itch.io/game"', page)
 
         with self.publisher.store.transaction() as db:
-            run["itch_check"]["automatic_ended"] = True
+            run["itch_check"] = {"state": "failed", "message": "Check sign-in.", "finished": 2}
+            self.publisher.store.put(db, "runs", run)
+        page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id=run["id"])
+        self.assertIn('class="publishing-status attention">itch.io check failed', page)
+        self.assertIn("was current at the last successful check", page)
+        self.assertNotIn("This is the current processed build", page)
+        with self.publisher.store.transaction() as db:
+            run["itch_check"] = {"state": "observed", "automatic_ended": True}
             run["itch_observation"]["result"] = "processing"
             self.publisher.store.put(db, "runs", run)
         page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id=run["id"])

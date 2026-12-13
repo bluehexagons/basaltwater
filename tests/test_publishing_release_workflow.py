@@ -10,7 +10,10 @@ from unittest.mock import patch
 from lib.publishing import Publishing
 from lib.publishing_dashboard import dashboard
 from lib.publishing_plan import parse_plan, review_plan
-from lib.publishing_release_workflow import approve_stage, prepare_live, release_preview, start_release, workspace_details
+from lib.publishing_release_workflow import (
+    approve_stage, check_stage_channels, confirm_stage_steam, prepare_live, release_preview, stage_itch_uploads,
+    start_release, workspace_details,
+)
 from lib.publishing_rollouts import RolloutError, approve_rollout, confirm_steam, import_github_group, review_token
 from lib.publishing_steam import verify_live_build
 from lib.publishing_store import digest
@@ -81,7 +84,48 @@ class ReleaseWorkflowTests(unittest.TestCase):
                                                        "itch_observation": {"result": "current"}})
         for rollout in self.read(workspace)["current"]:
             steam = next(item for item in rollout["members"] if item["project"]["provider"] == "steamcmd")
-            confirm_steam(self.manager, rollout["rollout"]["id"], steam["run"]["receipt"], "operator")
+            confirm_stage_steam(self.manager, self.group["id"], workspace["id"], rollout["rollout"]["id"],
+                                steam["run"]["receipt"], "operator")
+
+    def test_adding_testing_invalidates_an_open_default_only_approval(self):
+        testing = [track for track in self.records("publishing_tracks") if track["branch"] == "testing"]
+        with self.manager.store.transaction() as db:
+            for track in testing:
+                db.execute("DELETE FROM records WHERE kind='publishing_tracks' AND id=?", (track["id"],))
+        preview = self.preview()
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(workspace)
+        before = self.read(workspace)
+        self.assertEqual(before["stage"], "live")
+        self.assertTrue(before["review"])
+        with self.manager.store.transaction() as db:
+            for track in testing:
+                self.manager.store.put(db, "publishing_tracks", track)
+        self.assertTrue(self.read(workspace)["testing_changed"])
+        self.assertFalse(self.read(workspace)["review"])
+        with self.assertRaisesRegex(RolloutError, "review changed"):
+            approve_stage(self.manager, self.group["id"], workspace["id"], before["review"], "operator", self.tools)
+        self.assertEqual(self.records("runs"), [])
+        updated = self.preview()
+        fresh = start_release(self.manager, updated, updated["id"], self.tools)
+        self.assertEqual(self.read(fresh)["stage"], "testing")
+
+    def test_shared_switch_rechecks_the_other_edition_before_recording(self):
+        preview = self.preview()
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        with self.manager.store.transaction() as db:
+            for run in self.manager.store.records(db, "runs"):
+                self.manager.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "123"})
+            other = self.manager.store.get(db, "publishing_tracks", preview["plan"]["testing"][1]["track"])
+            self.manager.store.put(db, "publishing_tracks", {**other, "branch": "beta"})
+        rollout = self.read(workspace)["current"][0]["rollout"]["id"]
+        with self.assertRaisesRegex(RolloutError, "shared release review"):
+            confirm_steam(self.manager, rollout, "123", "operator")
+        with self.assertRaisesRegex(RolloutError, "shared release review"):
+            confirm_stage_steam(self.manager, self.group["id"], workspace["id"], rollout, "123", "operator", checked=True)
+        self.assertEqual(self.records("releases"), [])
 
     def test_one_approval_per_stage_reuses_steam_builds_and_pins_the_tested_archives(self):
         preview = self.preview()
@@ -99,6 +143,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(len(self.records("runs")), 4)
         self.finish(workspace)
         self.assertTrue(self.read(workspace)["complete"])
+        _, testing_revision = stage_itch_uploads(self.read(workspace))
         with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
             prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
         self.prepare(workspace)
@@ -109,6 +154,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.finish(workspace)
         self.assertEqual(self.read(workspace)["stage"], "live")
         self.assertTrue(self.read(workspace)["complete"])
+        with self.assertRaisesRegex(RolloutError, "uploads changed"):
+            check_stage_channels(self.manager, self.group["id"], workspace["id"], testing_revision, self.tools)
+        self.assertFalse(any("itch_check" in run for run in self.records("runs")))
 
     def test_republish_needs_new_approvals_and_switches_and_keeps_old_receipts(self):
         preview = self.preview()
@@ -264,6 +312,39 @@ class ReleaseWorkflowTests(unittest.TestCase):
                                                         "build_id": build, "confirmed_at": switch["confirmed_at"] + 1})
             self.assertEqual(self.read(workspace)["replaced"], changed)
             self.assertEqual(dashboard(self.manager)[group]["history"][0]["promote"], not changed)
+
+    def test_default_approval_covers_current_builds_on_only_the_selected_channels_and_branches(self):
+        preview = self.preview("full")
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.finish(workspace)
+        group = self.group["id"]
+        with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
+            prepare_live(self.manager, group, workspace["id"], "operator", self.tools)
+        self.prepare(workspace)
+        before = self.read(workspace)
+        self.assertTrue(before["review"])
+        self.assertFalse(any(row["before"] for row in before["destinations"]))
+        upload = next(run for run in self.records("runs") if run["project_config"]["provider"] == "butler")
+        switch, = self.records("releases")
+        with self.manager.store.transaction() as db:
+            self.manager.store.put(db, "releases", {**switch, "id": "other", "branch": "staging"})
+        self.assertEqual(before["review"], self.read(workspace)["review"])
+        with self.manager.store.transaction() as db:
+            self.manager.store.put(db, "releases", {**switch, "id": "another", "branch": "default", "build_id": "987"})
+        changed = self.read(workspace)
+        self.assertNotEqual(before["review"], changed["review"])
+        with self.manager.store.transaction() as db:
+            self.manager.store.put(db, "runs", {**upload, "id": "standalone", "build_id": "v2", "receipt": "555",
+                                               "project_config": {**upload["project_config"], "target": "studio/game:windows"}})
+        current = self.read(workspace)
+        self.assertCountEqual([row["before"].receipt for row in current["destinations"]], ["555", "987"])
+        with self.assertRaisesRegex(RolloutError, "review changed"):
+            approve_stage(self.manager, group, workspace["id"], changed["review"], "operator", self.tools)
+        self.assertFalse(any(run["state"] == "queued" for run in self.records("runs")))
+        self.approve(workspace)
+        self.assertEqual(sum(run["state"] == "queued" for run in self.records("runs")), 1)
 
     def test_default_mapping_change_invalidates_promotion_before_github_lookup(self):
         preview = self.preview()

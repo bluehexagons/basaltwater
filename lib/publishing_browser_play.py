@@ -40,8 +40,8 @@ def browser_setups(manager, db=None, *, channels=None) -> dict:
     confirmed = {item["target"]: item for item in manager.store.records(db, "browser_play")}
     if channels is None:
         channels = itch_uploads(db)
-    return {target: {"run": run_id, "confirmed": confirmed.get(target)}
-            for target, (run_id, _) in channels.items() if itch_browser_channel(target)}
+    return {target: {"run": build.run, "confirmed": confirmed.get(target)}
+            for target, build in channels.items() if itch_browser_channel(target)}
 
 
 def setup_for(run: dict | None, setups: dict) -> dict | None:
