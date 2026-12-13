@@ -45,6 +45,7 @@ class SoftwareTests(unittest.TestCase):
         self.installed = {}
         self.events = []
         self.run = self.stack.enter_context(patch.object(aur, "run", side_effect=self.command))
+        self.stack.enter_context(patch.object(steps, "run", self.run))
         self.stack.enter_context(patch.object(software, "run", self.run))
 
     def config(self, *options):
@@ -54,6 +55,8 @@ class SoftwareTests(unittest.TestCase):
 
     def command(self, argv, **kwargs):
         self.events.append((argv, kwargs))
+        if argv == ["pacman", "-Qq"]:
+            return CompletedProcess(argv, 0, "pacman\n" + "\n".join(self.installed), "")
         if argv[:2] == ["pacman", "-Q"]:
             package = argv[-1]
             return CompletedProcess(argv, 0 if package in self.installed else 1,
@@ -104,9 +107,19 @@ class SoftwareTests(unittest.TestCase):
 
     def test_preflight_only_queries_and_does_not_create_cache(self):
         software.preflight_software(self.config(*FLAGS))
-        self.assertTrue(all(command[:2] in (["pacman", "-Q"], ["pacman", "-Qqo"])
+        self.assertTrue(all(command[:2] in (["pacman", "-Q"], ["pacman", "-Qq"], ["pacman", "-Qqo"])
                             for command, _ in self.events))
         self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_failed_or_conflicting_pacman_queries_do_not_start_an_aur_install(self):
+        for inventory in (CompletedProcess([], 1, "", "database failure"),
+                          CompletedProcess([], 0, "pacman\n", "partial inventory"),
+                          CompletedProcess([], 0, "pacman\nbutler\n", "")):
+            with self.subTest(inventory=inventory), patch.object(aur, "install_command") as helper:
+                self.run.side_effect = [CompletedProcess([], 1, "", "query failed"), inventory]
+                with self.assertRaisesRegex(RuntimeError, "pacman"):
+                    software.install_software(self.config("--butler"))
+                helper.assert_not_called()
 
     def test_install_keeps_review_prompts_and_rerun_does_not_upgrade(self):
         config = self.config(*FLAGS)
@@ -256,6 +269,8 @@ class SoftwareTests(unittest.TestCase):
         versions = {"material-maker": "1.6-1", "butler": "15.31.0-1",
                     "steamcmd": "latest-7", "etcher-bin": "2.1.7-1"}
         def probe(argv, uid):
+            if argv[:2] == ["/usr/bin/pacman", "-Qqo"]:
+                return "ok", Path(argv[-1]).name + "\n"
             if argv[:2] == ["/usr/bin/pacman", "-Q"]:
                 package = argv[-1]
                 return ("ok", f"{package} {versions[package]}\n") if package in versions else ("error", "")
@@ -271,7 +286,8 @@ class SoftwareTests(unittest.TestCase):
             stack.enter_context(patch("lib.cachyos_health.collect_host_health", return_value=[]))
             stack.enter_context(patch("lib.cachyos_health.collect_network_health", return_value=[]))
             records = {item["name"]: item for item in doctor.collect_cachyos_doctor(config=config)["capabilities"]}
-        for name in ("software.material-maker", "software.butler", "software.steamcmd", "package.etcher-bin", "tool.godot"):
+        for name in ("software.material-maker", "software.butler", "software.steamcmd",
+                     "tool.material-maker", "tool.butler", "tool.steamcmd", "package.etcher-bin", "tool.godot"):
             self.assertEqual(records[name]["state"], "available")
             self.assertTrue(records[name]["selected"])
         self.assertEqual(records["software.material-maker"]["version"], "1.6-1")

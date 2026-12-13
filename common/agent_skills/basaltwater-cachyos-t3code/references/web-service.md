@@ -1,103 +1,84 @@
 # Managed CachyOS T3 web service
 
-The `agent_cachyos --web-interface t3code` setup uses the current desktop account
-and a dedicated user unit, `basaltwater-cachyos-t3.service`. It binds to
-`127.0.0.1:3773` by default, or to the explicitly selected private IPv4 address
-and port. It runs with the user session; setup does not enable lingering.
-Firewall management requires an explicit access flag; see the workstation skill.
+Use the existing desktop account. Setup does not enable lingering. The service
+follows the login session and stores web history and credentials under
+`~/.local/share/basaltwater/cachyos-t3/data`. Older units and desktop use
+`~/.t3`. No automatic migration occurs.
 
-The managed unit follows upstream 0.1.6's server priorities: CPU/IO weights
-1000, `MemoryLow=1536M`, `OOMScoreAdjust=100`, and OOM-avoid preference.
-It also sets `OOMPolicy=continue`, so an OOM-killed helper does not cause
-systemd to stop the entire service. A server process exit still follows the
-unit's restart policy. Rerun setup to stage the updated unit; the completion
-worker applies it after setup finishes. See the
-[upstream unit](https://github.com/pingdotgg/t3code/blob/v0.1.6/apps/server/src/cloud/bootService.ts).
-T3 manages its own lower-priority agent slices and aggregate memory/task limits.
-Memory-low needs ancestor cgroup grants and IO weights need controller
-delegation; these settings do not reserve capacity. Upstream `t3 service protect`
-targets its separate `t3code.service`, so do not run it to configure this unit
-or the packaged desktop. Setup does not change system-wide protection settings.
-
-Inspect service state and recent logs as the user:
+## Verify activation
 
 ```fish
 systemctl --user status basaltwater-cachyos-t3.service --no-pager
 journalctl --user -u basaltwater-cachyos-t3.service -n 100 --no-pager
 ```
 
-Managed web-service output is filtered before systemd records it, including
-headless startup tokens, pairing URLs, and QR rows. The explicit `t3 pair`
-command still returns a one-time credential to the local caller; do not save
-its output in shared logs or support reports. The filter does not sanitize every
-application or provider message; review and redact log excerpts before sharing.
+Inspect the printed completion unit and its journal for the final result. Queue acceptance
+only confirms dispatch. Unknown HTTP routes can return the frontend.
+Verify a terminal and authenticated provider turn in the selected environment.
+For missing providers check unit PATH, configured binary and account login.
 
-The runtime is installed under `~/.local/share/basaltwater/cachyos-t3`, separate
-from an existing T3 desktop installation. Its data is explicitly under that
-runtime root's `data` directory. Older units used `~/.t3`; rerunning web setup
-starts a separate environment and leaves the old data untouched. There is no
-automatic history or credential migration. Provider CLIs must work in this account
-and be authenticated through their normal local login. If provider discovery
-fails, inspect the unit's PATH and the provider binary path in T3 settings.
+Managed logging filters startup tokens, pairing URLs and QR rows.
+Redact application and provider output. Never log pairing credentials.
 
-To connect a browser or desktop client, run:
+## Pair or connect
+
+Default bind is `127.0.0.1:3773`. For approved LAN access choose a stable
+private IPv4 with `--web-interface-host` at setup. Review
+[SSH and firewall defaults](../../basaltwater-cachyos-workstation/SKILL.md).
+Enabling SSH can select LAN access automatically without changing the bind.
+Open the printed one-time URL in the
+browser or desktop client. The bare address shows a pairing form.
 
 ```fish
-"$HOME/.local/share/basaltwater/cachyos-t3/bin/t3" pair --base-dir "$HOME/.local/share/basaltwater/cachyos-t3/data"
+set -l t3_root "$HOME/.local/share/basaltwater/cachyos-t3"
+"$t3_root/bin/t3" pair --base-dir "$t3_root/data"
 ```
 
-Open the printed `Pairing URL` in the browser, or paste it into the desktop
-client. Opening the bare localhost address redirects to T3's pairing page. This
-profile binds to loopback by default. Pass `--web-interface-host` a private
-IPv4 address during setup to allow clients on the trusted LAN. Add `--lan-access`
-or `--access-source` to restrict UFW access, and arrange address stability.
-
-For cloud access through T3 Connect, keep the default loopback bind and run the
-following as the desktop user. Complete the browser sign-in, restart the
-managed service, and check the saved link:
+For Connect keep loopback and skip port forwarding. Use the scoped CLI.
+`t3 connect --for EMAIL` can install a separate upstream service.
+Complete browser sign-in before the arranged restart.
 
 ```fish
-"$HOME/.local/share/basaltwater/cachyos-t3/bin/t3" connect link --base-dir "$HOME/.local/share/basaltwater/cachyos-t3/data"
+set -l t3_root "$HOME/.local/share/basaltwater/cachyos-t3"
+"$t3_root/bin/t3" connect link --base-dir "$t3_root/data"
 systemctl --user restart basaltwater-cachyos-t3.service
-"$HOME/.local/share/basaltwater/cachyos-t3/bin/t3" connect status --base-dir "$HOME/.local/share/basaltwater/cachyos-t3/data"
+"$t3_root/bin/t3" connect status --base-dir "$t3_root/data"
 ```
 
-T3 Connect is separate from direct LAN pairing and does not require port
-forwarding. Use the scoped `connect link` shown above for this unit. The
-`t3 connect --for EMAIL` flow in 0.1.15 can install or reconcile a separate
-upstream `t3code.service`. Signed-in compatible clients connect automatically.
-Manage that connection per device in **Settings → Environments**. Use
-`connect unlink` or `connect logout` to disable it on the host. The service
-follows the user session unless the user deliberately enables systemd lingering.
+Compatible signed-in clients connect automatically. Manage each in
+**Settings → Environments**. Use the same base directory for host
+`connect unlink` or `connect logout`.
 
-Rerunning setup with T3 selected stages the latest runtime and validates its CLI,
-native PTY shell, and unit while the working service and its terminals remain
-available. After all steps, saved state and notifications, a detached user worker
-activates the staged runtime and checks HTTP readiness. Local or remote T3
-terminals can run setup/refresh and answer its package prompts; the final service
-reload can disconnect them once setup is complete. Queue acceptance alone is not
-readiness: inspect the printed completion unit and its journal, then the managed
-service. Saved threads can continue on a new message. Automatic
-continuation of interrupted active turns depends on T3's existing **Continue
-threads after server update** setting; queued turns still need user Resume, and
-approvals may not survive. Finish active work first and retain the chosen host,
-port, and workspace options on the command. Use
-setup for updates; direct npm installs into the managed root bypass staging.
-The stable `bin/t3` link remains the entry point for pairing and Connect.
+## Update and recover
 
-Failed activation restores the previous runtime and unit, but does not reverse
-application database migrations. Incomplete recovery retains private snapshots
-in the runtime root's `.activation` directory; resolve the service error and
-rerun setup to retry recovery in the completion worker. Preserve that directory until recovery completes.
-If the unit or CLI link was changed or removed outside setup, recovery stops and
-leaves the snapshots for manual inspection.
-The current and previous managed releases are retained after successful updates.
-HTTP UI reachability is not proof of a working provider thread; unknown HTTP
-routes can return the frontend HTML. Test a thread and terminal in the client.
+Use [refresh](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-refresh.md)
+to keep saved host, port and workspace options. Direct npm installs bypass
+staging. Setup validates the CLI, native PTY shell, unit and existing V2 web
+database while the current service stays available. After saved state and
+notifications a detached worker rechecks compatibility, activates the
+candidate and checks HTTP. Reload can disconnect local and remote terminals.
 
-To stop the service persistently, use
-`systemctl --user disable --now basaltwater-cachyos-t3.service`.
-Omitting the web-interface flag on a later setup does not uninstall the service.
+Finish active work first. Saved threads can continue on a new message.
+Automatic continuation depends on **Continue threads after server update**.
+Queued turns need Resume. Approvals can lapse.
 
-For deliberate updates and recovery, see the
-[CachyOS maintenance reference](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-maintenance.md).
+- Success retains current and previous releases and the stable `bin/t3` link.
+- Failed activation restores runtime and unit. Database migrations remain.
+  If the previous runtime cannot verify compatibility, recovery leaves the
+  service disabled. Preserve both releases, data and `.activation` snapshots.
+  [Inspect the journals](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-t3-maintenance.md)
+  and retry with a compatible runtime.
+  External changes to the unit or CLI link stop recovery for manual review.
+- For an authorized persistent stop use
+  `systemctl --user disable --now basaltwater-cachyos-t3.service`.
+  Refresh can reactivate a saved web selection.
+
+## Resource pressure
+
+The [unit priorities](https://github.com/pingdotgg/t3code/blob/v0.1.6/apps/server/src/cloud/bootService.ts)
+include CPU/IO weights 1000, `MemoryLow=1536M`, `OOMScoreAdjust=100` and
+OOM avoidance. `OOMPolicy=continue` lets a helper die without stopping the
+unit. Server exit still follows restart policy. Check ancestor cgroup
+grants, controller delegation and T3's lower-priority agent slices and
+aggregate limits. Weights reserve no capacity. Avoid `t3 service protect`,
+which targets upstream `t3code.service`.

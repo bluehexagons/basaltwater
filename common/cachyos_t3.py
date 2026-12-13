@@ -171,6 +171,23 @@ def preflight(config: SetupConfig) -> None:
             aur.prepare_cache(home)
 
 
+def desktop_package_issue(package_owner: Callable[[str], str | None]) -> str | None:
+    """Check the two files used by the completion worker without launching T3."""
+    from common.service_tools.cachyos_t3_refresh import APP_EXECUTABLE, APP_LAUNCHER
+
+    for path in (APP_LAUNCHER, APP_EXECUTABLE):
+        if not shutil.which(path):
+            return f"{path} is missing or not executable. Repair {DESKTOP_PACKAGE} with your AUR helper."
+        if package_owner(path) != DESKTOP_PACKAGE:
+            return f"Could not verify {DESKTOP_PACKAGE} ownership of {path}. Inspect the package installation."
+    return None
+
+
+def _package_owner(path: str) -> str | None:
+    owner = run(["pacman", "-Qqo", "--", path], capture_output=True, check=False, timeout=15)
+    return owner.stdout.strip() if owner.returncode == 0 else None
+
+
 def install_desktop(config: SetupConfig) -> None:
     """Install interactively, leaving disruptive mode changes for completion."""
     if config.dry_run or is_dry_run():
@@ -201,12 +218,8 @@ def install_desktop(config: SetupConfig) -> None:
             version = updated
         else:
             print("  No T3 desktop update reported by your AUR helper (including its ignore policy)")
-    executable = shutil.which("t3code", path="/usr/bin:/bin")
-    if not executable:
-        raise RuntimeError("t3code-bin is installed but its desktop executable is missing; repair it with your AUR helper")
-    owner = run(["pacman", "-Qqo", "--", executable], capture_output=True, check=False, timeout=15)
-    if owner.returncode or owner.stdout.strip() != DESKTOP_PACKAGE:
-        raise RuntimeError("T3 desktop executable is not owned by t3code-bin; inspect the package installation")
+    if issue := desktop_package_issue(_package_owner):
+        raise RuntimeError(issue)
     _protect_desktop_data(home)
     _directory(prefix)
     with _setup_lock(prefix):

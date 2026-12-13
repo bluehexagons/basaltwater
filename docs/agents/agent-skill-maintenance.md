@@ -59,8 +59,9 @@ make artifact-check
   Run the Codex skill validator when available for YAML and naming checks.
 - Contract tests parse fenced bash, sh and fish examples for `basaltw` and
   `basaltwater-web` without executing operations. They also parse inline Linux
-  doctor and manifest selectors, and validate task settings, access and
-  follow-up examples. Check effects and outputs against the implementation.
+  doctor and manifest selectors and gateway JSON commands. Scheduling
+  examples go through create, retry and lookup in a temporary store without
+  a worker. Follow-ups must match the report schema. Verify effects separately.
   Test affected providers and capability combinations, including the existing-installation case.
 - The wheel check compares the full set of skill paths with the checkout and
   exercises the installed CLI. For installer changes also run
@@ -93,6 +94,14 @@ The Linux installer copies `SKILL.md`, `references/`, `scripts/`, `assets/` and
 `agents/` without running scripts. Files are limited to 16 MiB, entrypoints to
 256 KiB. Executable resources retain execute permission. Personal skills,
 unrelated files and user configuration stay with their owner.
+
+Keep the ownership marker on its own line under `metadata` in the opening
+front matter. Close the header with `---` before writing instructions.
+The Linux installer and catalog check stop at the first delimiter and reject
+an unclosed header containing a fenced example. Quoting the marker in the
+body does not authorize replacement or removal.
+If the resource inventory is writable by group or others, inspect
+its contents and ownership before restoring its private mode and retrying.
 
 | Observation | Recovery |
 | --- | --- |

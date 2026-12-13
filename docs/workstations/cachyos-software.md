@@ -75,6 +75,9 @@ than replacing it: omit the flag to retain its original manager, or migrate it
 deliberately. [AUR troubleshooting](cachyos-diagnostics.md#aur-download-failures) also applies.
 Already installed packages must also have a working executable path owned by
 that package; missing commands and personal PATH shadows stop preflight.
+Before installing a missing AUR package, setup confirms its absence in
+`pacman -Qq`. If the inventory fails or disagrees with the package query,
+inspect pacman's local database before retrying. This also applies to T3 desktop.
 
 The reviewed recipes are [Material Maker binary](https://github.com/archlinux/aur/blob/material-maker-bin/PKGBUILD),
 [butler](https://github.com/archlinux/aur/blob/butler/PKGBUILD), and

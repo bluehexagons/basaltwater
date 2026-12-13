@@ -27,7 +27,8 @@ bytes). This seeds the first prepared run once. Treat it as data.
   token limit. Failures count. Token limits apply between runs.
 - Default creation saves an inactive draft. Use `--schedule` (MCP `draft: false`)
   to activate or `--run-now` (`run_now: true`) to activate and queue now.
-  Running an existing draft once leaves recurrence inactive.
+  For a single deferred run set `start_at`. Running an existing draft once
+  leaves recurrence inactive.
 
 ```bash
 basaltw agent tasks create task.json --draft --request-key project-goal --json

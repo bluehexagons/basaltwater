@@ -1,43 +1,35 @@
 # Basaltwater agent instructions
 
-These rules cover the repository. The active session governs tools, permissions,
-browser use and delegation. Open the guide for the task.
+Follow the active session for tools, permissions, browser use and delegation.
 
-| Task | Start here |
-| --- | --- |
-| Change code, docs or checks | [Contributor guide](docs/agents/contributing/README.md) |
-| Find operator commands or setup procedures | [Documentation index](docs/README.md) |
-| Operate a managed VM or workstation | [Agent systems](docs/agents/README.md) |
-| Change installed skills | [Catalog maintenance](docs/agents/agent-skill-maintenance.md) |
-| Delegate or select a model | [Subagent workflows](docs/agents/agent-subagents.md) and the live catalog |
+- **Contribute** · [Code, docs and checks](docs/agents/contributing/README.md) · [Installed skills](docs/agents/agent-skill-maintenance.md)
+- **Operate** · [Commands and setup](docs/README.md) · [VMs and workstations](docs/agents/README.md)
+- **Delegate or select models** · [Subagent workflows](docs/agents/agent-subagents.md) and the live catalog
 
 ## Before editing
 
-1. Run `git status -sb` and preserve unrelated worktree changes.
-2. Read every target file completely before changing it.
-3. Use `apply_patch` for edits and stage only files in scope.
-4. Review `git diff --check` and the final diff before committing.
+Run `git status -sb`. Preserve unrelated changes. Read each target file
+completely before editing it with `apply_patch`. Stage only in-scope files.
+Review `git diff --check` and the final diff before committing.
 
 ## Repository rules
 
-- Keep secrets, private infrastructure and business details, and raw evidence
-  outside Git. Use fictional examples. Specific private details require an
-  explicit publication request. See [privacy](docs/agents/project-standards.md#documentation-and-private-operational-state)
-  and [handoffs](docs/agents/handoffs.md).
-- Use `from __future__ import annotations` in Python. Validate paths, packages
+- Use fictional examples. Keep secrets and raw evidence outside Git. Private
+  infrastructure or business details need explicit publication authority.
+  [Privacy](docs/agents/project-standards.md#documentation-and-private-operational-state) · [Handoffs](docs/agents/handoffs.md)
+- In Python use `from __future__ import annotations`. Validate paths, packages
   and network/config values with `lib/validation.py`, hosts, IPs and usernames
-  with `lib/validators.py`. Use the operation's machine capability helper.
+  with `lib/validators.py`. Use the operation's capability helper.
   Reserve `can_modify_kernel()` for kernel changes.
-- Update all callers, remove unused code and document changed patterns. Mock
-  system calls and use temporary directories in tests. Follow the contributor
-  guide's [setup boundaries](docs/agents/contributing/README.md#core-architecture).
+- Respect [setup boundaries](docs/agents/contributing/README.md#core-architecture).
+  Update callers, remove unused code and document changed patterns.
+  Mock system calls and use temporary directories in tests.
 
 ## Task-specific workflows
 
-For web apps, sites and browser games, [refresh the existing authorized preview](common/agent_skills/basaltwater-project-development/SKILL.md#keep-development-previews-current)
-for this checkout. Verify a changed resource, preserve access and leave it
-running. Share the exact verified managed HTTPS URL for another device.
-Report missing access or refresh failures.
+For web apps, sites and browser games [refresh this checkout's existing authorized preview](common/agent_skills/basaltwater-project-development/SKILL.md#keep-development-previews-current).
+Preserve access, verify a changed resource and leave it running. For another
+device share the exact verified managed HTTPS URL. Report failures or missing access.
 
 When asked to iterate, [review, improve and verify successive passes](common/agent_skills/basaltwater-project-development/SKILL.md#iterate-on-the-outcome).
-When asked to commit or push, follow the [publication checks](common/agent_skills/basaltwater-project-development/SKILL.md#publish-authorized-work).
+For requested commits or pushes follow the [publication checks](common/agent_skills/basaltwater-project-development/SKILL.md#publish-authorized-work).

@@ -23,6 +23,7 @@ REQUIRED_WHEEL_PATHS = (
     "lib/config.py",
     "lib/agent_skill_bundles.py",
     "lib/agent_skill_catalog.py",
+    "lib/agent_skill_metadata.py",
     "lib/agent_models.py",
     "lib/t3code_native_probe.cjs",
     "lib/t3code_service_env_probe.cjs",

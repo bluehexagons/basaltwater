@@ -30,7 +30,7 @@ class RebootNoticeTests(unittest.TestCase):
         stack.enter_context(patch("lib.remote_utils.is_dry_run", return_value=False))
         self.proc_stat.write_text("cpu 1 2 3\nbtime 100\n")
         current = self.modules / "6.19-fixture"
-        current.mkdir(parents=True)
+        (current / "kernel").mkdir(parents=True)
         (current / "pkgbase").write_text("linux-cachyos\n")
         for package in (*reboot.CORE_PACKAGES, "linux-cachyos"):
             self.package(package, 50)
@@ -48,6 +48,7 @@ class RebootNoticeTests(unittest.TestCase):
         notice = reboot.collect_reboot_notice()
         self.assertEqual(notice.reasons, ())
         self.assertEqual(notice.unknown, ())
+        self.assertTrue(notice.modules_present)
 
     def test_core_or_booted_kernel_package_newer_than_boot_recommends_restart(self):
         for name in (*reboot.CORE_PACKAGES, "linux-cachyos"):
@@ -60,6 +61,10 @@ class RebootNoticeTests(unittest.TestCase):
 
     def test_removed_running_kernel_modules_remain_a_signal_with_partial_evidence(self):
         current = self.modules / "6.19-fixture"
+        (current / "kernel").rmdir()
+        partial = reboot.collect_reboot_notice()
+        self.assertTrue(partial.unknown)
+        self.assertFalse(partial.modules_present)
         (current / "pkgbase").unlink()
         current.rmdir()
         self.proc_stat.write_text("private unrelated data")
@@ -97,9 +102,10 @@ class RebootNoticeTests(unittest.TestCase):
                 self.assertFalse(notice.reasons)
                 self.assertIn("boot time is unavailable for core package checks", notice.unknown)
         self.proc_stat.write_text("btime 100\n")
-        with patch.object(reboot.platform, "release", return_value="../private"):
-            self.assertIn("the running kernel release could not be validated",
-                          reboot.collect_reboot_notice().unknown)
+        for invalid in ("../private", ".", ".."):
+            with patch.object(reboot.platform, "release", return_value=invalid):
+                self.assertIn("the running kernel release could not be validated",
+                              reboot.collect_reboot_notice().unknown)
 
     def test_marker_can_recommend_restart_without_reading_its_content(self):
         self.marker.write_text("private marker fixture")

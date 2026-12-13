@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from pathlib import Path
-import platform
 import re
 import shlex
 import shutil
 import stat
 
-from lib.validation import validate_filesystem_path
+from lib.atomic_io import read_regular_file
+from lib.validation import validate_filesystem_path, validate_network_ip, validate_network_port
+
+
+UFW_RULE_FILES = (Path("/etc/ufw/user.rules"), Path("/etc/ufw/user6.rules"))
 
 
 def collect_ssh_health(probe, uid: int, *, enabled: bool) -> list[tuple[str, str, str]]:
@@ -49,7 +53,7 @@ def collect_ssh_health(probe, uid: int, *, enabled: bool) -> list[tuple[str, str
         if window["ActiveState"] in {"inactive", "failed"}:
             state, reason = "available", "Temporary SSH password bootstrap is closed."
         elif window["ActiveState"] == "active":
-            limit = re.fullmatch(r"([1-9][0-9]*)(us|ms|s|min|h)", window["RuntimeMaxUSec"])
+            limit = re.fullmatch(r"([1-9][0-9]{0,9})(us|ms|s|min|h)", window["RuntimeMaxUSec"])
             seconds = int(limit[1]) * {"us": 0.000001, "ms": 0.001, "s": 1, "min": 60, "h": 3600}[limit[2]] if limit else 0
             bounded = (enabled and 0 < seconds <= 3600 and window["Transient"] == "yes"
                        and window["KillMode"] == "control-group" and window["Restart"] == "no")
@@ -116,6 +120,71 @@ def collect_sunshine_health(probe, uid: int, *, bus_ready: bool) -> list[tuple[s
     return results
 
 
+def collect_t3_service_health(probe, uid: int, *, bus_ready: bool, web: bool, desktop: bool) -> list[tuple[str, str, str]]:
+    """Observe T3 activity and login policy without starting either user unit."""
+    from common.cachyos_steps import T3_SERVICE
+
+    def properties(unit: str) -> dict[str, str] | None:
+        if not bus_ready:
+            return None
+        status, output = probe([
+            "/usr/bin/systemctl", "--user", "--no-pager", "show",
+            "--property=LoadState", "--property=ActiveState", "--property=UnitFileState", unit,
+        ], uid)
+        lines = output.splitlines()
+        values = dict(line.split("=", 1) for line in lines if "=" in line)
+        if status != "ok" or len(lines) != 3 or set(values) != {"LoadState", "ActiveState", "UnitFileState"}:
+            return None
+        if values["LoadState"] == "not-found":
+            return values if values["ActiveState"] == "inactive" and not values["UnitFileState"] else None
+        return values if values["LoadState"] in {"loaded", "masked", "error", "bad-setting"} else None
+
+    unknown = ("deferred", "T3 unit state unverified. Inspect systemctl --user in the desktop session.")
+    service = startup = unknown
+    managed = properties(T3_SERVICE)
+    if managed:
+        if managed["ActiveState"] == "active":
+            if desktop:
+                service = ("failed", "Managed web service active while desktop mode is selected. Check T3 completion.")
+            else:
+                service = ("available", "Managed web service active. Functional readiness is unverified.")
+        elif managed["ActiveState"] in {"inactive", "failed"}:
+            if web:
+                service = ("failed", "Selected web service inactive or failed. Inspect systemctl --user status basaltwater-cachyos-t3.")
+            elif desktop and managed["ActiveState"] == "inactive":
+                service = ("deferred", "Managed web service stopped as expected for desktop mode.")
+            else:
+                service = ("deferred", "Managed web service not active. Selection may be unknown.")
+
+        policy = managed["UnitFileState"]
+        if managed["LoadState"] == "not-found" or policy in {
+            "enabled", "enabled-runtime", "disabled", "masked", "masked-runtime", "static",
+            "indirect", "linked", "linked-runtime", "generated", "transient",
+        }:
+            if web and policy == "enabled" and managed["LoadState"] == "loaded":
+                startup = ("available", "Managed web service enabled at login.")
+            elif web:
+                startup = ("failed", "Selected web service missing or not persistently enabled. Check T3 completion and the user unit.")
+            elif desktop and policy in {"enabled", "enabled-runtime"}:
+                startup = ("failed", "Managed web service enabled in desktop mode. Check T3 completion before the next login.")
+            elif desktop and (managed["LoadState"] == "not-found" or policy == "disabled"):
+                startup = ("available", "Managed web service not enabled in desktop mode.")
+
+    upstream = properties("t3code.service")
+    other = unknown
+    if upstream:
+        if (web or desktop) and upstream["LoadState"] != "not-found":
+            other = ("failed", "An upstream T3 user unit blocks managed setup even when stopped. Manage it with its original installer.")
+        elif upstream["ActiveState"] == "active":
+            other = ("available", "Upstream T3 user service active. Functional readiness is unverified.")
+        else:
+            other = ("deferred", "Upstream T3 user service not observed active.")
+    results = [("service.t3code", *service), ("service.t3code-upstream", *other)]
+    if web or desktop:
+        results.append(("startup.t3code-web", *startup))
+    return results
+
+
 def collect_t3_storage_health(home: Path, uid: int) -> list[tuple[str, str, str]]:
     """Inspect only default desktop state metadata, never token or DB contents."""
     paths = (home / ".t3", home / ".t3/userdata", home / ".t3/userdata/clerk-tokens.json")
@@ -142,6 +211,8 @@ def collect_t3_storage_health(home: Path, uid: int) -> list[tuple[str, str, str]
 
 
 def collect_host_health(probe, uid: int, *, home: Path | None = None) -> list[tuple[str, str, str]]:
+    from common.cachyos_reboot import collect_reboot_notice
+
     observations = []
 
     def add(name, state, reason):
@@ -193,12 +264,11 @@ def collect_host_health(probe, uid: int, *, home: Path | None = None) -> list[tu
     add("health.firmware", "available" if Path("/sys/firmware/efi").is_dir() else "deferred",
         "Booted in UEFI mode; Secure Boot state is not verified." if Path("/sys/firmware/efi").is_dir()
         else "Legacy BIOS boot; Secure Boot is unavailable. This is not a boot failure.")
-    release = platform.release()
-    if re.fullmatch(r"[A-Za-z0-9._+-]{1,128}", release):
-        current = Path("/usr/lib/modules") / release
-        add("health.kernel", "available" if current.is_dir() else "deferred",
-            "Running kernel modules are installed." if current.is_dir()
-            else "Running kernel modules are absent; a full update may require a reboot.")
+    notice = collect_reboot_notice()
+    add("health.kernel", "available" if notice.modules_present else "deferred",
+        "Running kernel module tree present." if notice.modules_present
+        else "Running kernel module tree absent or unverified. Check for a kernel update.")
+    add("health.restart", "deferred" if notice.reasons or notice.unknown else "available", notice.summary())
     status, output = probe(["/usr/bin/findmnt", "-n", "-o", "SOURCE", "/"], uid)
     # Never publish device or mount paths. Only a direct block-device root can
     # establish the absence of a dm-crypt layer; other layouts remain unknown.
@@ -263,31 +333,60 @@ def _saved_remote_allows(content: str, chain: str, port: int) -> tuple[bool, boo
     return broad, guarded
 
 
+def _listener_ports(output: str) -> tuple[set[int], bool]:
+    """Keep positive observations even if other ss rows are incomplete."""
+    ports = set()
+    complete = True
+    for line in output.splitlines():
+        fields = line.split()
+        if not fields:
+            continue
+        if len(fields) < 5 or fields[0] != "LISTEN":
+            complete = False
+            continue
+        host, _, number = fields[3].rpartition(":")
+        if not re.fullmatch(r"[0-9]{1,5}", number):
+            complete = False
+            continue
+        try:
+            port = validate_network_port(int(number))
+            if host.startswith("[") and host.endswith("]"):
+                host = host[1:-1]
+            host = host.partition("%")[0]
+            if host != "*":
+                address = ipaddress.ip_address(validate_network_ip(host))
+                if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+                    address = address.ipv4_mapped
+                if address.is_loopback:
+                    continue
+            ports.add(port)
+        except ValueError:
+            complete = False
+    return ports, complete
+
+
 def collect_network_health(probe, uid: int, port: int = 3773) -> list[tuple[str, str, str]]:
     status, output = probe(["/usr/bin/ss", "-H", "-lnt"], uid)
+    listeners, complete = _listener_ports(output) if status == "ok" else (set(), False)
     results = []
     for name, ports in (("t3", {port}), ("sunshine", {47984, 47989, 47990, 48010}),
                         ("ssh", {22}), ("ssh-bootstrap", {2222})):
-        exposed = False
-        if status == "ok":
-            for line in output.splitlines():
-                fields = line.split()
-                if len(fields) < 4:
-                    continue
-                host, _, number = fields[3].rpartition(":")
-                if number.isdigit() and int(number) in ports and host not in ("127.0.0.1", "[::1]", "::1"):
-                    exposed = True
-        results.append((f"network.{name}", "deferred" if status != "ok" or exposed else "available",
+        exposed = bool(ports & listeners)
+        results.append((f"network.{name}", "deferred" if not complete or exposed else "available",
                         "Non-loopback TCP listener observed; review trusted sources with sudo ufw status verbose. "
                         "Binding does not establish remote reachability or authentication."
                         if exposed else "No non-loopback listener observed on the checked ports."
-                        if status == "ok" else "Listener state unavailable."))
+                        if complete else "Listener state unavailable or incomplete."))
     broad = guarded = False
     readable = True
-    for path in (Path("/etc/ufw/user.rules"), Path("/etc/ufw/user6.rules")):
+    for path in UFW_RULE_FILES:
         try:
-            content = path.read_text()
-        except OSError:
+            content = read_regular_file(str(path), max_bytes=1024 * 1024).decode("utf-8")
+        except (OSError, ValueError):
+            readable = False
+            continue
+        # Bound individual tokens before passing saved rules to shlex.
+        if any(len(line) > 8192 for line in content.splitlines()):
             readable = False
             continue
         unguarded, covered = _saved_remote_allows(

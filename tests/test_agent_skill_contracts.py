@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -17,9 +18,9 @@ from common.godot_web_steps import GODOT_AGENT_SKILLS
 from common.t3code_steps import T3_AGENT_SKILL_NAMES, T3_BROWSER_AGENT_SKILL_NAMES
 from common.wsl_steps import WSL_SKILL_NAMES
 from common.service_tools.basaltwater_web import _parser as gateway_parser
-from lib.agent_task_api import TASK_FIELDS
+from lib.agent_task_api import TaskAPI
 from lib.agent_task_context import FOLLOW_UP_SCHEMA, validate_follow_up
-from lib.agent_tasks import validate_task
+from lib.agent_tasks import AgentTasks
 from scripts.check_doc_links import markdown_links
 
 
@@ -50,31 +51,43 @@ class AgentSkillContractTest(unittest.TestCase):
         self.assertEqual(checked, set(parsers))
         self.assertTrue({"bash", "fish"}.issubset(checked_shells))
 
-    def test_inline_discovery_selectors_match_the_cli(self) -> None:
+    def test_inline_discovery_and_gateway_examples_match_the_cli(self) -> None:
         # The short routes live in tables and prose, outside shell examples.
         root = Path(AGENT_SKILLS_ROOT).resolve()
-        parser = create_basaltwater_parser()[0]
+        parsers = {"basaltw": create_basaltwater_parser()[0], "basaltwater-web": gateway_parser()}
         commands = set()
         for directory in (root, root.parents[1] / "docs/agents"):
             for path in directory.rglob("*.md"):
                 text = path.read_text(encoding="utf-8")
                 commands.update(re.findall(
-                    r"(?<!`)`basaltw (agent (?:manifest|doctor|browser doctor)\b[^`]*?--[^`]+)`", text,
+                    r"(?<!`)`(basaltw agent (?:manifest|doctor|browser doctor)\b[^`]*?--[^`]+"
+                    r"|basaltwater-web [^`]*?--json\b[^`]*)`", text,
                 ))
-        self.assertTrue(commands)
+        self.assertEqual({command.split()[0] for command in commands}, set(parsers))
         with patch("subprocess.Popen", side_effect=AssertionError("Examples must not run")):
             for command in sorted(commands):
                 with self.subTest(command=command):
-                    parser.parse_args(shlex.split(command))
+                    binary, *argv = shlex.split(command)
+                    parsers[binary].parse_args(argv)
 
-    def test_scheduling_recipes_validate_with_the_documented_access(self) -> None:
+    def test_scheduling_recipes_create_with_the_documented_access(self) -> None:
         path = Path(AGENT_SKILLS_ROOT) / "basaltwater-agent-tasks/references/recipes.md"
         blocks = re.findall(r"(?ms)^```json\n(.*?)^```", path.read_text(encoding="utf-8"))
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        (Path(home) / "repos/project").mkdir(parents=True)
+        self.enterContext(patch("lib.agent_tasks._tool_path", return_value="/test/codex"))
+        self.enterContext(patch("lib.agent_task_api.worker_status", return_value={"running": False}))
+        api = TaskAPI(AgentTasks(home))
         modes = set()
         for settings in map(json.loads, blocks):
             with self.subTest(title=settings["title"]):
-                self.assertLessEqual(settings.keys(), TASK_FIELDS)
-                task = validate_task(settings, "/home/example", check_directory=False, check_existing_workspace=False)
+                draft = settings["mode"] == "workspace"
+                request = {"task": settings, "draft": draft, "request_key": settings["mode"]}
+                identifier = api.call("create", request)["id"]
+                self.assertEqual(api.call("create", request)["id"], identifier)
+                task = api.call("show", {"id": identifier})["task"]
+                self.assertEqual(task["draft"], draft)
+                self.assertFalse(task["queued"])
                 modes.add(task["mode"])
                 self.assertEqual(settings["web_search"], "disabled")
                 self.assertFalse(task["network"])
@@ -85,6 +98,10 @@ class AgentSkillContractTest(unittest.TestCase):
                     self.assertEqual(task["persistence"], "checkpoint")
                     self.assertTrue(task["temporary_files"])
                     self.assertTrue(task["continue_until_done"])
+                else:
+                    self.assertTrue(task["enabled"])
+                    self.assertGreater(task["start_at"], 0)
+                    self.assertEqual(task["next_run"], task["start_at"])
         self.assertEqual(modes, {"inspect", "workspace"})
 
     def test_follow_up_examples_match_the_current_report_schema(self) -> None:

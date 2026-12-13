@@ -9,7 +9,7 @@ import re
 import shlex
 import shutil
 import stat
-from subprocess import CompletedProcess, TimeoutExpired
+from subprocess import CompletedProcess
 import sys
 from typing import Any
 
@@ -20,7 +20,7 @@ from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigrav
 from lib.atomic_io import write_text_atomic
 from lib.agent_storage import codex_update_supported
 from lib.config import SetupConfig
-from lib.remote_utils import is_dry_run, run
+from lib.remote_utils import CommandTimeoutError, is_dry_run, run
 from lib.validation import validate_arch_package_name, validate_filesystem_path
 from lib.vendor_installer import install as install_vendor_tool
 
@@ -67,7 +67,11 @@ CACHYOS_AUTOMATION_PACKAGES = (
     "python-gobject", "at-spi2-core", "gstreamer", "gst-plugins-base",
     "gst-plugin-pipewire", "gtk3", "libxkbcommon", "libkscreen",
 )
-CACHYOS_AV_COMMANDS = ("ffmpeg", "ffprobe", "magick", "exiftool")
+CACHYOS_AV_PACKAGES = (
+    ("ffmpeg", "ffmpeg"), ("ffprobe", "ffmpeg"),
+    ("magick", "imagemagick"), ("exiftool", "perl-image-exiftool"),
+)
+CACHYOS_AV_COMMANDS = tuple(command for command, _ in CACHYOS_AV_PACKAGES)
 CACHYOS_AUDIO_PACKAGES = ("sox", "alsa-utils", "libpulse")
 # PipeWire/WirePlumber belong to the existing KDE installation. Check their
 # clients without installing/replacing audio servers or changing user routing.
@@ -194,7 +198,7 @@ def configure_cachyos_shell(home: str, shell: str) -> None:
             handle.write(f"\n{_MARKER}\n{source}\n")
 
 
-def _installed_package_names() -> set[str]:
+def installed_package_names() -> set[str]:
     # A targeted pacman -Q returns 1 both for a missing name and for database
     # failures. Query the local inventory once so query failure stays distinct.
     result = run(["pacman", "-Qq"], check=False, capture_output=True, timeout=30)
@@ -211,7 +215,7 @@ def install_missing_packages(packages: list[str]) -> None:
         return
     if not packages:
         return
-    installed = _installed_package_names()
+    installed = installed_package_names()
     missing = [package for package in packages if package not in installed]
     if not missing:
         print("  Requested system packages already installed")
@@ -229,7 +233,7 @@ def install_missing_packages(packages: list[str]) -> None:
             "update CachyOS through its normal full-system update workflow if needed, "
             "then rerun setup. Basaltwater uses the configured DNS and mirrors."
         )
-    installed = _installed_package_names()
+    installed = installed_package_names()
     missing = [package for package in packages if package not in installed]
     if missing:
         raise RuntimeError(
@@ -258,7 +262,7 @@ def cachyos_packages(config: SetupConfig) -> list[str]:
     if config.install_godot:
         commands += [("godot", "godot")]
     if config.install_av_tools:
-        commands += [("ffmpeg", "ffmpeg"), ("magick", "imagemagick"), ("exiftool", "perl-image-exiftool")]
+        commands.extend(CACHYOS_AV_PACKAGES)
     if config.install_audio_tools:
         packages.extend(CACHYOS_AUDIO_PACKAGES)
     if config.install_gl_tools:
@@ -292,7 +296,7 @@ def cachyos_packages(config: SetupConfig) -> list[str]:
             packages.append(package)
     if config.web_interfaces:
         packages.append("python")  # node-gyp builds
-    return packages
+    return list(dict.fromkeys(packages))
 
 
 def report_cachyos_host_health(config: SetupConfig) -> None:
@@ -494,7 +498,7 @@ def _verify_command_version(command: str, executable: str, home: Path) -> bool:
     environment = {**os.environ, DISABLE_AUTO_UPDATE: "true"} if command == "agy" else None
     try:
         result = _user_run(argv, home, cwd="/", capture_output=True, check=False, timeout=30, env=environment)
-    except TimeoutExpired:
+    except CommandTimeoutError:
         detail = "timed out after 30 seconds"
     except OSError as exc:
         detail = f"could not start, OS error {exc.errno}"
@@ -522,6 +526,15 @@ def _verify_command_version(command: str, executable: str, home: Path) -> bool:
     print(f"  WARNING: {command} failed its version check ({detail}). "
           f"Run `{shlex.join(argv)}` locally for details.")
     return False
+
+
+def _account_check(command: list[str], home: Path, *, cwd: str, timeout: int) -> bool:
+    """An unavailable identity or login probe is advisory. Keep output private."""
+    try:
+        result = _user_run(command, home, cwd=cwd, capture_output=True, check=False, timeout=timeout)
+    except OSError:
+        return False
+    return result.returncode == 0
 
 
 def report_cachyos_readiness(config: SetupConfig) -> None:
@@ -556,9 +569,7 @@ def report_cachyos_readiness(config: SetupConfig) -> None:
         if _verify_command_version(command, executable, home):
             verified[command] = executable
     if "git" in verified:
-        identity = _user_run([verified["git"], "var", "GIT_AUTHOR_IDENT"], home,
-                             cwd="/", capture_output=True, check=False, timeout=15)
-        if identity.returncode:
+        if not _account_check([verified["git"], "var", "GIT_AUTHOR_IDENT"], home, cwd="/", timeout=15):
             print("  WARNING: Default Git author identity unavailable; commits may fail. "
                   "Configure user.name and user.email with git config --global, or set "
                   "them per repository. Provider login does not configure commit identity.")
@@ -612,9 +623,7 @@ def report_cachyos_readiness(config: SetupConfig) -> None:
             "or change network policy"
         )
     if config.install_codex and "codex" in verified:
-        status = _user_run([verified["codex"], "login", "status"], home,
-                           cwd=str(home), capture_output=True, check=False, timeout=30)
-        if status.returncode == 0:
+        if _account_check([verified["codex"], "login", "status"], home, cwd=str(home), timeout=30):
             print("  Codex: local login available; provider access still requires a real task")
         else:
             print("  WARNING: Codex login/configuration check failed; run `codex login status` locally, "

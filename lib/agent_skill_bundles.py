@@ -10,6 +10,7 @@ import stat
 import tempfile
 from typing import Iterable
 
+from lib.agent_skill_metadata import has_managed_metadata, skill_front_matter
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.validation import validate_filesystem_path
 
@@ -19,10 +20,20 @@ SKILL_CATALOG_PROVIDERS = (
     (".agents", ("codex", "opencode")),
     (".claude", ("claude",)),
 )
-_MARKER = b"managed-by: basaltwater"
 _INVENTORY = ".basaltwater-files.json"
 _RESOURCE_DIRS = {"references", "scripts", "assets", "agents"}
 _MAX_RESOURCE_BYTES = 16 * 1024 * 1024
+
+
+def managed_entrypoint(content: bytes) -> bool:
+    """Recognize the shipped metadata field, never examples in the body."""
+    if len(content) > 256 * 1024:
+        return False
+    if not content.startswith((b"---\n", b"---\r\n")):
+        # Older plain entrypoints put the marker first or just after the name.
+        return bool(re.match(rb"(?:name: [^\n]+\n)?managed-by: basaltwater(?:\r?\n|$)", content))
+    header, _body = skill_front_matter(content.decode("utf-8", errors="surrogateescape"))
+    return has_managed_metadata(header)
 
 
 def skill_catalogs(agent_tools: Iterable[str]) -> tuple[str, ...]:
@@ -92,8 +103,9 @@ def _digest(content: bytes) -> str:
 def skill_resources_ready(directory: Path, uid: int) -> bool:
     """Check resource integrity and completeness against known shipped bundles."""
     try:
-        inventory = directory / _INVENTORY
-        if inventory.exists() and inventory.stat().st_mode & 0o022:
+        entrypoint = directory / "SKILL.md"
+        content = _read(entrypoint, uid)
+        if content is None or not managed_entrypoint(content) or entrypoint.stat().st_mode & 0o022:
             return False
         recorded, complete = _inventory(directory, uid)
         if not complete:
@@ -109,6 +121,8 @@ def skill_resources_ready(directory: Path, uid: int) -> bool:
             # known source paths too, without equating completeness with freshness
             # or overwriting personal edits. The catalog reports those separately.
             for name in _source_bundle(source):
+                if name == "SKILL.md" or name in recorded:
+                    continue
                 path = directory / name
                 if _read(path, uid) is None or path.stat().st_mode & 0o022:
                     return False
@@ -129,11 +143,13 @@ def _inventory_state(directory: Path, uid: int) -> tuple[dict[str, str], dict[st
     check_skill_path(path, uid)
     if not os.path.lexists(path):
         return {}, {}, True
+    if path.stat().st_mode & 0o022:
+        raise RuntimeError(f"Unsafe managed agent skill inventory: {path}")
     try:
         value = read_json_file(str(path))
     except (OSError, ValueError) as exc:
         raise RuntimeError(f"Invalid managed agent skill inventory: {path}") from exc
-    if (not isinstance(value, dict) or value.get("version") != 1
+    if (not isinstance(value, dict) or type(value.get("version")) is not int or value["version"] != 1
             or type(value.get("complete", True)) is not bool):
         raise RuntimeError(f"Invalid managed agent skill inventory: {path}")
     complete = value.get("complete", True)
@@ -198,7 +214,7 @@ def _source_bundle(source: Path) -> dict[str, tuple[bytes, int]]:
 
     visit(source)
     entrypoint = files.get("SKILL.md", (b"", 0))[0]
-    if _MARKER not in entrypoint or len(entrypoint) > 256 * 1024:
+    if not managed_entrypoint(entrypoint):
         raise RuntimeError(f"Managed agent skill entrypoint is missing or invalid: {source}")
     files["SKILL.md"] = (entrypoint, 0o644)
     return files
@@ -259,7 +275,7 @@ def install_skill_bundle(source: Path, directory: Path, uid: int, gid: int) -> b
         if previous[name] is None:
             continue
         if name == "SKILL.md":
-            if _MARKER not in previous[name]:
+            if not managed_entrypoint(previous[name]):
                 raise RuntimeError(f"Refusing to replace unmanaged agent skill: {path}")
         elif name not in recorded or _digest(previous[name]) not in {recorded[name], _digest(content)}:
             raise RuntimeError(f"Refusing to replace personal or modified agent skill resource: {path}")
@@ -313,7 +329,7 @@ def remove_skill_bundle(directory: Path, uid: int) -> bool:
     check_skill_path(directory, uid)
     entrypoint = directory / "SKILL.md"
     content = _read(entrypoint, uid)
-    if content is None or _MARKER not in content:
+    if content is None or not managed_entrypoint(content):
         return False
     recorded, pending, _complete = _inventory_state(directory, uid)
     recorded = _managed_resources(directory, recorded, pending, uid)

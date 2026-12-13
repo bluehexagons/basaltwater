@@ -194,14 +194,30 @@ def _parse_saved_arguments(arguments: object) -> SetupConfig:
     return config
 
 
-def _parse_execution_arguments(arguments: object) -> SetupConfig:
-    """Validate immediate execution without treating one-shot authorization as saved policy."""
+def _validate_argument_limits(arguments: object) -> None:
     if (not isinstance(arguments, list) or not 3 <= len(arguments) <= 512
             or any(not isinstance(value, str) or not value or len(value) > 4096
                    or any(ord(char) < 32 or ord(char) == 127 for char in value)
                    for value in arguments)
             or arguments[:2] != ["setup", "agent_cachyos"]):
         raise ValueError("Invalid saved CachyOS setup arguments")
+
+
+def saved_setup_record(config: SetupConfig) -> dict[str, object]:
+    """Check the actual on-disk representation against the reader's limits."""
+    arguments = _replay_arguments(config)
+    _validate_argument_limits(arguments)
+    record = {"schema_version": 1, "arguments": arguments}
+    # Match write_json_atomic's indentation, escaping and trailing newline.
+    if len(json.dumps(record, indent=2).encode("utf-8")) + 1 > _MAX_REPLAY_BYTES:
+        raise ValueError("CachyOS setup exceeds the 64 KiB saved selection limit. "
+                         "Reduce the number or length of repository or webhook entries.")
+    return record
+
+
+def _parse_execution_arguments(arguments: object) -> SetupConfig:
+    """Validate immediate execution without treating one-shot authorization as saved policy."""
+    _validate_argument_limits(arguments)
     parser = _SavedSetupParser(add_help=False, allow_abbrev=False)
     add_setup_arguments(parser, allow_steps=True, include_system_type=True)
     # Older records placed --t3code-desktop before the optional username.
@@ -218,7 +234,8 @@ def save_successful_setup(config: SetupConfig) -> None:
     validate_cachyos_config(config)
     # Make provider exclusions explicit so a profile-default change cannot
     # silently opt the user into another currently supported coding agent.
-    arguments = _replay_arguments(config)
+    record = saved_setup_record(config)
+    arguments = record["arguments"]
     _parse_saved_arguments(arguments)
     path = _record_path()
     home = Path(_account().pw_dir)
@@ -227,7 +244,7 @@ def save_successful_setup(config: SetupConfig) -> None:
             parent.mkdir(mode=0o700, exist_ok=True)
     path.parent.mkdir(mode=0o700, exist_ok=True)
     _record_path()
-    write_json_atomic(str(path), {"schema_version": 1, "arguments": arguments}, mode=0o600)
+    write_json_atomic(str(path), record, mode=0o600)
     # Keep the replay contract compatible with older launchers. The private
     # receipt is informational and never used as executable setup arguments.
     from lib.cachyos_doctor import collect_cachyos_doctor, _probe

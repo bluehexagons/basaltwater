@@ -19,6 +19,7 @@ import remote_setup
 from common import cachyos_steps as steps
 from lib.cachyos import cachyos_config_from_args, preflight_cachyos
 from lib.config import SetupConfig
+from lib.remote_utils import CommandTimeoutError
 from lib.system_types import get_steps_for_system_type
 
 
@@ -395,6 +396,14 @@ class CachyOSSetupTests(unittest.TestCase):
         ):
             self.assertIn(package, packages)
 
+    def test_av_tools_fill_partial_ffmpeg_installations(self):
+        config = self.config("--av-tools")
+        for missing in ({"ffprobe"}, {"ffmpeg"}, {"ffmpeg", "ffprobe"}, set()):
+            with self.subTest(missing=missing), patch.object(steps, "_home", return_value=Path("/home/human")), \
+                    patch.object(steps.shutil, "which", side_effect=lambda name, **kw:
+                                 None if name in missing else "/fixture/" + name):
+                self.assertEqual(steps.cachyos_packages(config).count("ffmpeg"), int(bool(missing)))
+
     def test_media_and_graphics_bundles_include_all_promised_commands(self):
         config = self.config("--av-tools", "--gl-tools")
         with patch.object(steps, "_home", return_value=Path("/home/human")), \
@@ -567,6 +576,21 @@ class CachyOSSetupTests(unittest.TestCase):
             environment={"HOME": "/home/human"},
         )
 
+    def test_antigravity_only_skips_unselected_provider_catalogs_and_context(self):
+        for provider in (None, "codex", "claude", "opencode"):
+            with self.subTest(provider=provider):
+                args = ["setup", "agent_cachyos", "localhost", "human", "--antigravity", "--t3code-desktop"]
+                if provider:
+                    args.append("--" + provider)
+                config = cachyos_config_from_args(self.parser.parse_args(args))
+                plan = [function for _, function in get_steps_for_system_type(config)]
+                self.assertIn(steps.install_cachyos_agents, plan)
+                self.assertIn(steps.install_cachyos_t3_desktop, plan)
+                for function in (steps.configure_cachyos_agent_context, steps.install_cachyos_skills):
+                    self.assertEqual(function in plan, provider is not None)
+                    if provider:
+                        self.assertLess(plan.index(function), plan.index(steps.install_cachyos_t3_desktop))
+
     def test_antigravity_uses_vendor_install_once_and_probes_without_updating(self):
         config = self.config("--antigravity", "--no-agent-tool", "codex", "--t3code-desktop")
         self.assertEqual(config.selected_agent_tools(), ["gh", "antigravity"])
@@ -682,7 +706,7 @@ class CachyOSSetupTests(unittest.TestCase):
             if argv == ["/usr/bin/git", "--version"]:
                 raise PermissionError(13, "private detail")
             if argv == ["/usr/bin/codex", "--version"]:
-                raise subprocess.TimeoutExpired(argv, kwargs["timeout"], stderr="private detail")
+                raise CommandTimeoutError("codex --version", kwargs["timeout"], stderr="private detail")
             if argv == ["/usr/bin/rg", "--version"]:
                 return subprocess.CompletedProcess(
                     argv, 127, "", "/usr/bin/rg: error while loading shared libraries: "
@@ -703,6 +727,21 @@ class CachyOSSetupTests(unittest.TestCase):
         self.assertIn("git-lfs: executable verified", output.getvalue())
         self.assertNotIn("private detail", output.getvalue())
         self.assertNotIn("missing shared library", output.getvalue())
+
+    def test_account_probe_timeouts_warn_without_disclosing_output_or_aborting_setup(self):
+        def run(argv, home, **kwargs):
+            if argv[-1] in ("GIT_AUTHOR_IDENT", "status"):
+                raise CommandTimeoutError(argv[-1], kwargs["timeout"], stderr="private detail")
+            return subprocess.CompletedProcess(argv, 0, "version\n", "")
+
+        with patch.object(steps, "_home", return_value=Path("/home/human")), \
+                patch.object(steps.shutil, "which", side_effect=lambda name, **kw: "/usr/bin/" + name), \
+                patch.object(steps, "_user_run", side_effect=run), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            steps.report_cachyos_readiness(self.config())
+        self.assertIn("commits may fail", output.getvalue())
+        self.assertIn("codex login status", output.getvalue())
+        self.assertNotIn("private detail", output.getvalue())
 
     def test_readiness_uses_last_lfs_value_and_preserves_empty_overrides(self):
         with patch.object(steps, "_home", return_value=Path("/home/human")), \

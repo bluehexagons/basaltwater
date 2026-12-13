@@ -43,8 +43,9 @@ class T3InstallTests(unittest.TestCase):
         self.user_run = stack.enter_context(patch.object(t3, "_user_run", side_effect=self.user_command))
         self.system_run = stack.enter_context(patch.object(t3, "run", side_effect=self.system_command))
         stack.enter_context(patch.object(aur, "run", self.system_run))
+        stack.enter_context(patch("common.cachyos_steps.run", self.system_run))
         self.ui = stack.enter_context(patch.object(t3, "_wait_for_ui"))
-        self.which = stack.enter_context(patch.object(t3.shutil, "which", side_effect=lambda name, **kw: "/usr/bin/" + name))
+        self.which = stack.enter_context(patch.object(t3.shutil, "which", side_effect=lambda name, **kw: str(Path("/usr/bin") / name)))
         # Activation/rollback cases exercise staging followed by the independent
         # worker's completion operation. Separate cases below stop at staging.
         self.stage_install = t3.install
@@ -206,6 +207,9 @@ class T3InstallTests(unittest.TestCase):
                       "LoadState=not-found\nFragmentPath=\n")
             output += "DropInPaths=\nActiveState=" + ("active" if present and self.active else "inactive") + "\n"
             return subprocess.CompletedProcess(argv, 0, output, "")
+        if argv == ["pacman", "-Qq"]:
+            packages = "pacman\n" + ("t3code-bin\n" if self.desktop_version else "")
+            return subprocess.CompletedProcess(argv, 0, packages, "")
         if argv[:2] == ["pacman", "-Q"]:
             return subprocess.CompletedProcess(argv, 0 if self.desktop_version else 1,
                                                f"t3code-bin {self.desktop_version}\n" if self.desktop_version else "", "")
@@ -905,6 +909,28 @@ class T3InstallTests(unittest.TestCase):
         self.assertFalse(any(cmd[0] in {"npm", "/usr/bin/t3code"} for _, cmd in self.events))
         self.assertFalse((self.home / ".cache").exists())
 
+    def test_broken_desktop_package_cannot_stage_a_mode_switch(self):
+        self.legacy()
+        for path in ("/usr/bin/t3code", "/opt/t3code-bin/t3code"):
+            for fault in ("missing", "wrong owner"):
+                with self.subTest(path=path, fault=fault):
+                    def which(name, **kwargs):
+                        return None if name == path and fault == "missing" else str(Path("/usr/bin") / name)
+
+                    def run(argv, **kwargs):
+                        if argv == ["pacman", "-Qqo", "--", path] and fault == "wrong owner":
+                            return subprocess.CompletedProcess(argv, 0, "another-package\n", "")
+                        return self.system_command(argv, **kwargs)
+
+                    self.which.side_effect = which
+                    self.system_run.side_effect = run
+                    with self.assertRaisesRegex(RuntimeError, path):
+                        self.stage_desktop(self.desktop_config())
+                    self.assertFalse(desktop.autostart_path(self.home).exists())
+                    self.assertFalse((self.prefix / "pending-completion.json").exists())
+                    self.assertTrue(self.active)
+                    self.assertTrue(self.enabled)
+
     def test_pending_desktop_update_is_targeted_reviewed_and_not_repeated(self):
         self.desktop_update = "0.1.2-1"
         t3.install_desktop(self.desktop_config())
@@ -944,7 +970,7 @@ class T3InstallTests(unittest.TestCase):
             with self.subTest(helper=helper):
                 self.desktop_version = "0.0.42-1"
                 self.which.side_effect = lambda name, **kw: (
-                    "/usr/bin/" + name if name in {helper, "codex", "t3code"} else None
+                    str(Path("/usr/bin") / name) if Path(name).name in {helper, "codex", "t3code"} else None
                 )
                 self.desktop_update = "0.1.2-1"
                 self.events.clear()
@@ -962,7 +988,7 @@ class T3InstallTests(unittest.TestCase):
 
     def test_paru_ignored_update_keeps_installed_desktop(self):
         self.which.side_effect = lambda name, **kw: (
-            "/usr/bin/" + name if name in {"paru", "codex", "t3code"} else None
+            str(Path("/usr/bin") / name) if Path(name).name in {"paru", "codex", "t3code"} else None
         )
         self.desktop_update = "0.1.2-1"
         self.failure = "aur-ignored"
@@ -1160,7 +1186,7 @@ class T3InstallTests(unittest.TestCase):
                 self.desktop_version = None
                 self.events.clear()
                 self.which.side_effect = lambda name, **kw: (
-                    "/usr/bin/" + name if name in available | {"t3code", "codex"} else None
+                    str(Path("/usr/bin") / name) if Path(name).name in available | {"t3code", "codex"} else None
                 )
                 t3.install_desktop(self.desktop_config())
                 self.assertIn(("system", ["/usr/bin/" + expected, "-S", "--aur", "--needed", "--", "t3code-bin"]),
