@@ -107,7 +107,13 @@ its mount point, device, filesystem type, space available to ordinary users,
 and inode use. Space percentages exclude reserved blocks from the available
 capacity, as `df` does. Percentages round up using integer counters so large
 filesystems retain accurate values. Usage at or above 80% is highlighted;
-95% is critical.
+95% is critical. **Needs attention** counts each affected filesystem once,
+even if both space and inode use are high. Follow the warning to see which
+reading crossed the threshold. The table shows its own snapshot time.
+**Reload mount details** reloads the dashboard at that section and preserves
+applied Proxmox filters. **Inspect root filesystem** opens the on-demand
+Storage diagnostic. For separate mounts, use `df -h` and `df -i` on the host.
+
 Full inode tables are highlighted even when byte capacity remains available.
 Read-only mounts have a text label. Filesystems without a fixed inode count
 show **Not reported**, while failed measurements show **Unavailable**.
@@ -148,7 +154,7 @@ are not included. Missing task storage and scheduler errors remain explicit.
 ## Automatic status updates
 
 On the dashboard, **Needs attention** links to host warnings, web service
-problems and agent issues using the same readings as the sections below.
+problems, mounted storage warnings and agent issues using the same readings as the sections below.
 Quick actions include **Check local services** and **View scheduled jobs**.
 The dashboard only loads local process status when you select the check.
 Scheduled jobs and service logs have separate buttons to load their results.
@@ -165,7 +171,7 @@ visible alongside any retained values.
 
 | Region | Automatic update |
 | --- | --- |
-| Host readings | Every 30 seconds from the shared host cache |
+| Host readings and mounted storage warning counts | Every 30 seconds from the shared host cache |
 | Web service summary and existing readiness labels | Every minute from shared discovery and probe caches |
 | Proxmox inventory summary | Every minute, following the exported snapshot |
 | Audit snapshot summary | Every five minutes, following the exported snapshot |

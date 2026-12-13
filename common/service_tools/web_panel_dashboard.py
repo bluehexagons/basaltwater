@@ -461,13 +461,24 @@ def _focus(features, host, web, agents) -> str:
         hidden = "" if label else " hidden"
         return f'<a data-focus="{key}" href="{href}"{hidden}>{html.escape(label)}</a>'
 
+    mounts = host["data"]["mounts"]
     metrics = host["data"]["metrics"]
+    if mounts and mounts["root"]:
+        metrics = [row for row in metrics if row["label"] not in {"Root disk", "Root inodes"}]
     issues = [row["label"] for row in metrics if row["status"] == "warning" or row["value"] == "Reboot required"
               or (re.fullmatch(r"[0-9]{1,3}% used", row["value"]) and 80 <= int(row["value"].split("%")[0]) <= 100)]
     host_label = "Check " + ", ".join(issues) if issues else ""
-    if host["freshness"] != "fresh":
+    if not issues and host["freshness"] != "fresh":
         host_label = "Check host readings"
     notices = link("host", "#overview-heading", host_label)
+    if mounts:
+        count = mounts["attention"]
+        label = "Check mounted storage" if mounts["limited"] else ""
+        if count:
+            label = f'{count} {"filesystem" if count == 1 else "filesystems"} at 80% or more'
+            if mounts["critical"]:
+                label += f' · {mounts["critical"]} critical'
+        notices += link("mounts", "#filesystems-heading", label)
     if web:
         counts = web["data"]["counts"]
         count = counts["attention"] + counts["unavailable"]
@@ -589,15 +600,12 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     overview = overview_reading.value or []
     overview_cards = ""
     pressure_cards = ""
-    has_root_filesystem = any(
-        record.get("kind") == "filesystem" and record["label"] == "/"
-        and record["percent"] and (record["inode_percent"] or record["inode_status"] == "Not reported")
-        for record in overview
-    )
+    host_snapshot = status_model.host_snapshot(overview_reading)
+    mounts = host_snapshot["data"]["mounts"]
     for record in overview:
         if record.get("kind") in {"filesystem", "filesystem_issue"}:
             continue
-        if has_root_filesystem and record["label"] in {"Root disk", "Root inodes"}:
+        if mounts and mounts["root"] and record["label"] in {"Root disk", "Root inodes"}:
             continue
         value = record["value"]
         tone = record.get("status", "") if record.get("status") in {"warning", "unavailable"} else ""
@@ -634,7 +642,6 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
         f'<dl class="overview-grid">{pressure_cards}</dl>'
         if pressure_cards else ""
     )
-    filesystem_section = render_filesystems(overview, _format_bytes)
     proxmox_section = (
         render_proxmox(state.status_cache.read("proxmox", 60, state.proxmox_snapshot).value or {"available": False, "issues": []},
                        manifest, _format_bytes, _format_uptime, query=proxmox_query)
@@ -646,8 +653,6 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
             summary="Proxmox snapshot summary")
         proxmox_section = f'''<section aria-labelledby="proxmox-heading">
 {render_heading("Proxmox overview", "dashboard", heading_id="proxmox-heading")}{inventory}</section>'''
-    if filesystem_section:
-        filesystem_section += '<p class="filesystem-note">Mounted storage reflects the page-load readings. Reload the dashboard for new filesystem details.</p><p><a class="refresh-link" href="/storage">Explore storage usage →</a></p>'
     trust = state.certificate_trust()
     if trust:
         trust_section = _render_certificate_trust(
@@ -677,6 +682,11 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
                    if value != getattr(defaults, key)}
         if filters:
             refresh_url += "?" + urllib.parse.urlencode(filters)
+    stamp = host_snapshot["observed_at"]
+    filesystem_section = render_filesystems(
+        overview, _format_bytes, refresh_url=refresh_url,
+        observed=refresh_ui.render_log_time(stamp, compact=True) if stamp else "Observation time unknown",
+    )
     header = f'''<header class="dashboard-header"><div><p class="eyebrow">Basaltwater web panel</p><h1>{html.escape(title)}</h1>
 <dl class="meta"><div><dt>Host</dt><dd><code>{host}</code></dd></div>
 <div><dt>System</dt><dd>{system_type}</dd></div>
@@ -730,7 +740,6 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     access_section = f'''<section aria-labelledby="access-heading"><div class="section-heading"><div>
 {render_heading("Access", "access", heading_id="access-heading")}</div>
 <span class="count">{access_label}</span></div>{access_content}</section>''' if access_rows else ""
-    host_snapshot = status_model.host_snapshot(overview_reading)
     agents = refresh_ui.reading(state, "agents") if features.prompts else None
     body = f'''{_focus(features, host_snapshot, web_snapshot, agents)}{section_nav}<section aria-labelledby="overview-heading"><div class="section-heading"><div>
 {render_heading("System overview", "dashboard", heading_id="overview-heading")}</div>

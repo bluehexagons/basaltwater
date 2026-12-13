@@ -53,6 +53,24 @@ class HostSnapshotTest(unittest.TestCase):
         self.assertEqual(rows[0]["label"], "/home")
         self.assertEqual(by_target["/boot/efi"]["read_only"], "yes")
         self.assertEqual(by_target["/boot/efi"]["inode_status"], "Not reported")
+        self.assertEqual(host.filesystem_summary(rows), {
+            "total": 5, "attention": 2, "critical": 2, "limited": False, "root": True,
+        })
+
+    def test_mount_summary_counts_each_filesystem_once_and_retains_collection_gaps(self) -> None:
+        self.assertIsNone(host.filesystem_summary([]))
+        rows = self._collect({"filesystems": [
+            _mount(used=80, avail=20, size=100),
+            _mount("/almost", "/dev/vda2", used=79, avail=21, size=100),
+            _mount("/both", "/dev/vda3", used=94, avail=6, size=100, **{"ino.used": "950", "ino.avail": "50"}),
+            _mount("/unknown", "/dev/vda4", used=None),
+        ]})
+        self.assertEqual(host.filesystem_summary(rows), {
+            "total": 4, "attention": 2, "critical": 1, "limited": True, "root": True,
+        })
+        self.assertEqual(host.filesystem_summary([host._issue("Timeout")]), {
+            "total": 0, "attention": 0, "critical": 0, "limited": True, "root": False,
+        })
 
     def test_deduplicates_bind_aliases_but_keeps_btrfs_subvolumes(self) -> None:
         rows = self._collect({"filesystems": [
@@ -83,9 +101,11 @@ class HostSnapshotTest(unittest.TestCase):
             _mount("relative"), _mount("/bad\npath"), None,
         ]})
         self.assertEqual([row["label"] for row in rows if row["kind"] == "filesystem"], ["/"])
-        self.assertIn("Omitted 6", rows[-1]["description"])
+        self.assertIn("Omitted 5", rows[-1]["description"])
         overlay = self._collect({"filesystems": [_mount(source="overlay", fstype="overlay")]})
         self.assertEqual(overlay[0]["label"], "/")
+        layers = self._collect({"filesystems": [_mount(), _mount("/layer", "overlay", fstype="overlay")]})
+        self.assertFalse(host.filesystem_summary(layers)["limited"])
 
     def test_missing_or_malformed_counters_are_not_zero_usage(self) -> None:
         for counters in (
@@ -147,7 +167,7 @@ class HostSnapshotTest(unittest.TestCase):
         rows = self._collect({"filesystems": [
             _mount('/home/<archive>', '/dev/<disk>', options="ro,password=NEVER-DISPLAY", used=100 * 1024**3, avail=0),
         ]})
-        rendered = host.render_filesystems(rows, panel._format_bytes)
+        rendered = host.render_filesystems(rows, panel._format_bytes, observed="Unknown", refresh_url="/")
         self.assertIn("/home/&lt;archive&gt;", rendered)
         self.assertIn("/dev/&lt;disk&gt;", rendered)
         self.assertIn("Read-only", rendered)
@@ -158,7 +178,10 @@ class HostSnapshotTest(unittest.TestCase):
         self.assertNotIn("<archive>", rendered)
 
     def test_dashboard_uses_one_cached_snapshot_and_root_fallback(self) -> None:
-        rows = self._collect({"filesystems": [_mount(), _mount("/home", "/dev/vda2")]})
+        rows = self._collect({"filesystems": [
+            _mount(used=96, avail=4, size=100),
+            _mount("/home", "/dev/vda2", **{"ino.used": "800", "ino.avail": "200"}),
+        ]})
         with tempfile.TemporaryDirectory() as directory:
             state = panel.WebPanelState({
                 "host": "test.example", "system_type": "server_lite", "username": "tester",
@@ -166,7 +189,7 @@ class HostSnapshotTest(unittest.TestCase):
             }, agent_home=directory, audit_snapshot_path=directory + "/audit.json")
             overview = [
                 {"label": "Memory", "value": "25% used", "description": "3 GiB available"},
-                {"label": "Root disk", "value": "50% used", "description": "Fallback"},
+                {"label": "Root disk", "value": "96% used", "description": "Fallback"},
                 {"label": "Root inodes", "value": "10% used", "description": "Fallback"},
                 {"kind": "pressure", "label": "CPU pressure", "value": "1.00% stalled", "description": "10s average"},
                 *rows,
@@ -186,6 +209,10 @@ class HostSnapshotTest(unittest.TestCase):
                 self.assertIn("/home", rendered)
                 self.assertIn("Resource pressure", rendered)
                 self.assertNotIn("<dt>Root disk</dt>", rendered)
+                self.assertNotIn("Check Root disk", rendered)
+                self.assertIn('href="#filesystems-heading">2 filesystems at 80% or more · 1 critical', rendered)
+                self.assertIn('href="/#filesystems-heading">Reload mount details', rendered)
+                self.assertIn('Snapshot · <time data-local-time', rendered)
                 for failed_rows in (
                     [host._issue("Query timed out")],
                     [host._filesystem(_mount(size=None)), host._issue("Query timed out")],
@@ -193,7 +220,11 @@ class HostSnapshotTest(unittest.TestCase):
                     state.status_cache = panel.status_model.StatusCache()
                     collect.return_value = [overview[1], *failed_rows]
                     fallback = panel.render_page(state)
-                    self.assertIn("Root disk", fallback)
+                    self.assertIn("<dt>Root disk</dt>", fallback)
+                    self.assertIn('href="#overview-heading">Check Root disk', fallback)
+                    self.assertIn('href="#filesystems-heading">Check mounted storage', fallback)
+                    if len(failed_rows) == 1:
+                        self.assertNotIn('<table class="filesystem-table"', fallback)
                     self.assertIn("Query timed out", fallback)
 
     def test_host_cache_expires_after_thirty_seconds_and_caches_failed_queries(self) -> None:

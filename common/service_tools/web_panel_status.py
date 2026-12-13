@@ -13,6 +13,8 @@ import threading
 import time
 from typing import Any
 
+from common.service_tools.web_panel_host import filesystem_summary
+
 
 API_PREFIX = "/api/panel/v1/"
 MAX_RESPONSE_BYTES = 24 * 1024
@@ -175,7 +177,8 @@ HOST_LABELS = ("Uptime", "Load average (1m)", "CPU load", "Memory", "Swap", "Roo
 
 def host_data(records: list[dict[str, str]]) -> dict[str, Any]:
     # Mounted paths, device names, and collector diagnostics stay in the HTML.
-    return {"metrics": [{"label": label, "value": row.get("value", "Unavailable")[:160],
+    return {"mounts": filesystem_summary(records),
+            "metrics": [{"label": label, "value": row.get("value", "Unavailable")[:160],
                          "description": row.get("description", "")[:200],
                          "status": row.get("status", "") if row.get("status") in {"warning", "unavailable"} else ""}
                         for label in HOST_LABELS for row in records

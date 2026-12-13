@@ -81,6 +81,12 @@ test('dashboard accepts complete resource data and ignores malformed embedded sn
     assert.equal(check(valid), 'unknown', resource);
     assert.equal(check(invalid), undefined, resource);
   }
+  const mounts = {total: 2, attention: 1, critical: 1, limited: false, root: true};
+  const health = value => dashboard('host', snapshot('host', {metrics: [metric], mounts: value})).root.dataset.sourceHealth;
+  assert.equal(health(mounts), 'unknown');
+  for (const invalid of [{critical: 2}, {attention: 3}, {total: 33}, {root: 'false'}, {limited: null}, {attention: 1.5}]) {
+    assert.equal(health({...mounts, ...invalid}), undefined);
+  }
   const cold = {...snapshot('agents', {}), freshness: 'unavailable'};
   assert.equal(dashboard('agents', cold).root.dataset.sourceHealth, 'unavailable');
   assert.equal(dashboard('agents', snapshot('agents', {})).root.dataset.sourceHealth, undefined);

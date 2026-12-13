@@ -67,7 +67,8 @@ class StatusTest(unittest.TestCase):
 
     def test_conditional_response_has_no_body_and_remains_private(self) -> None:
         records = [{"label": "Memory", "value": "Unavailable", "description": "Cannot read memory"},
-                   {"kind": "filesystem", "label": "/private/data", "value": "SECRET"}]
+                   {"kind": "filesystem", "label": "/private/data", "value": "SECRET", "source": "/dev/SECRET",
+                    "percent": "81", "inode_percent": "97"}]
         with patch.object(panel, "collect_system_overview", return_value=records) as collect:
             handler = self.handler("host")
             handler.do_GET()
@@ -77,6 +78,9 @@ class StatusTest(unittest.TestCase):
             self.assertEqual(value["freshness"], "incomplete")
             self.assertNotIn("SECRET", body)
             self.assertNotIn("/private", body)
+            self.assertEqual(value["data"]["mounts"], {
+                "total": 1, "attention": 1, "critical": 1, "limited": False, "root": False,
+            })
             self.assertEqual(content_type, "application/json")
             handler.headers["If-None-Match"] = handler._send.call_args.kwargs["headers"]["ETag"]
             handler._send.reset_mock()

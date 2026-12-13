@@ -85,6 +85,17 @@
         && (row.status === undefined || isOneOf(row.status, ['', 'warning', 'unavailable']));
     }
 
+    function readMounts(value: unknown) {
+      if (value == null) return null;
+      if (!isRecord(value)) throw Error('Invalid mounted storage summary');
+      const {total, attention, critical, limited, root} = value;
+      if (!isCount(total, 32) || !isCount(attention, total) || !isCount(critical, attention)
+          || typeof limited !== 'boolean' || typeof root !== 'boolean' || (!total && (root || !limited))) {
+        throw Error('Invalid mounted storage counts');
+      }
+      return {total, attention, critical, limited, root};
+    }
+
     function isWebService(row: unknown): row is WebService {
       return isRecord(row) && typeof row.id === 'string' && /^[a-f0-9]{24}$/.test(row.id)
         && isOneOf(row.status, serviceStates) && isText(row.text, 160);
@@ -95,7 +106,8 @@
         case 'host':
         case 'services':
           if (!isList(data.metrics, 48, isMetric)) throw Error('Invalid metrics');
-          return {resource, metrics: data.metrics};
+          return resource === 'host' ? {resource, metrics: data.metrics, mounts: readMounts(data.mounts)}
+            : {resource, metrics: data.metrics};
         case 'web': {
           const {counts, total, services} = data;
           if (!isRecord(counts) || !isCount(total, 64) || !isList(services, 64, isWebService)) {
@@ -185,6 +197,7 @@
     pauseButton: HTMLButtonElement;
     value: Snapshot | null;
     lastHealth?: Freshness;
+    loadedMounts?: Mounts;
   }
 
   function setText(root: HTMLElement, selector: string, value: string) {
@@ -350,13 +363,28 @@
     link.hidden = !label;
   }
 
-  function renderFocus(value: Snapshot, source: Freshness) {
+  type Mounts = Extract<StatusData, {resource: 'host'}>['mounts'];
+  function renderMounts(mounts: Mounts, loadedMounts: NonNullable<Mounts>) {
+    let label = mounts?.limited || !mounts ? 'Check mounted storage' : '';
+    if (mounts?.attention) {
+      label = `${mounts.attention} filesystem${mounts.attention === 1 ? '' : 's'} at 80% or more`;
+      if (mounts.critical) label += ` · ${mounts.critical} critical`;
+    }
+    updateFocus('mounts', label);
+    const notice = document.querySelector('[data-mount-change]');
+    if (notice instanceof HTMLElement) notice.hidden = JSON.stringify(mounts) === JSON.stringify(loadedMounts);
+  }
+
+  function renderFocus(value: Snapshot, source: Freshness, loadedMounts?: Mounts) {
     const {data} = value;
     const limited = source !== 'fresh';
     if (data?.resource === 'host') {
-      const issues = data.metrics.filter(row => row.status === 'warning' || row.value === 'Reboot required'
-        || /^(?:[89]\d|100)% used$/.test(row.value));
-      updateFocus('host', limited ? 'Check host readings' : issues.length ? 'Check ' + issues.map(row => row.label).join(', ') : '');
+      const issues = data.metrics.filter(row => {
+        if (loadedMounts?.root && (row.label === 'Root disk' || row.label === 'Root inodes')) return false;
+        return row.status === 'warning' || row.value === 'Reboot required' || /^(?:[89]\d|100)% used$/.test(row.value);
+      });
+      updateFocus('host', issues.length ? 'Check ' + issues.map(row => row.label).join(', ') : limited ? 'Check host readings' : '');
+      if (loadedMounts && source !== 'unavailable') renderMounts(data.mounts, loadedMounts);
     } else if (data?.resource === 'web') {
       const count = data.attention + data.unavailable;
       updateFocus('web', count ? `Check ${count} web service${count === 1 ? '' : 's'}` : limited ? 'Check service readings' : '');
@@ -374,7 +402,7 @@
     if (!value) return;
     const now = Date.now();
     const source = sourceHealth(value, now);
-    if (region.lastHealth !== source) renderFocus(value, source);
+    if (region.lastHealth !== source) renderFocus(value, source, region.loadedMounts);
     setText(root, '[data-source-time]', ageLabel(value.observedStamp, now));
     setText(root, '[data-source-health]', source.charAt(0).toUpperCase() + source.slice(1));
     root.dataset.sourceHealth = source;
@@ -415,6 +443,8 @@
 
   function renderSnapshot(region: StatusView, value: Snapshot, initial = false) {
     const {data} = value;
+    // The table and choice of fallback root cards belong to the initial HTML.
+    if (initial && data?.resource === 'host') region.loadedMounts = data.mounts;
     // Scans and runs may finish during rendering and return 304 on the first poll.
     const scan = data?.resource === 'storage' || data?.resource === 'storage-cleanup';
     if (data && value.freshness !== 'unavailable' && (!initial || scan)) applyStatus(region.root, data);
@@ -438,7 +468,7 @@
       }
     }
     region.value = value;
-    renderFocus(value, sourceHealth(value));
+    renderFocus(value, sourceHealth(value), region.loadedMounts);
   }
 
   function startPolling() {

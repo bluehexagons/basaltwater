@@ -20,6 +20,7 @@ from lib.samba_shares import share_label, share_name
 from common.service_tools import web_panel_agents as agents
 from common.service_tools import web_panel_diagnostics as diagnostics
 from common.service_tools import web_panel_github_runner as github_runner
+from common.service_tools import web_panel_host as host
 from common.service_tools import web_panel_jobs as jobs
 from common.service_tools import web_panel_maintenance as maintenance
 from common.service_tools import web_panel_service as panel
@@ -136,12 +137,24 @@ class Scenario:
         state = self.state
         self.replace(state, "features", return_value=self.features)
         self.replace(approval, "configured_panel_features", return_value=self.features)
+        mounts = []
+        if self.name in {"full", "proxmox", "degraded"}:
+            for target, device, used, inodes in (
+                ("/", "/dev/vda1", 96 if self.name == "degraded" else 52, 12),
+                ("/srv/project archive", "/dev/vdb1", 83, 97 if self.name == "degraded" else 35),
+                ("/boot/efi", "/dev/vda2", 18, 0),
+            ):
+                mounts.append(host._filesystem({
+                    "target": target, "source": device, "fstype": "ext4" if inodes else "vfat", "options": "rw",
+                    "size": 100 * 1024**3, "used": used * 1024**3, "avail": (100 - used) * 1024**3,
+                    "ino.total": 1000000 if inodes else 0, "ino.used": inodes * 10000, "ino.avail": (100 - inodes) * 10000,
+                }))
         self.replace(panel, "collect_system_overview", return_value=[
             {"label": label, "value": value, "description": "Synthetic development data"}
             for label, value in (("Uptime", "2d 6h"), ("Memory", "94% used" if self.name == "degraded" else "24% used"),
                                  ("Swap", "8% used"), ("Root disk", "96% used" if self.name == "degraded" else "52% used"),
                                  ("CPU load", "0.32"), ("Root inodes", "12% used"))
-        ])
+        ] + mounts)
         self.replace(state, "audit_snapshot", return_value={
             "status": "unavailable" if self.name == "degraded" else "ok", "events": [],
             "issues": ["Synthetic audit collector unavailable"] if self.name == "degraded" else [],

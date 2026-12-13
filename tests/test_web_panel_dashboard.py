@@ -76,10 +76,10 @@ class DashboardTest(unittest.TestCase):
             patch("builtins.open", side_effect=proc_file),
             patch.object(panel.os, "getloadavg", return_value=(6.0, 4.0, 2.0)),
             patch.object(panel.os, "cpu_count", return_value=4),
-            patch.object(panel.os, "statvfs", return_value=SimpleNamespace(f_files=1000, f_ffree=100)),
+            patch.object(panel.os, "statvfs", return_value=SimpleNamespace(f_files=1000, f_ffree=99)),
             patch.object(panel.os, "uname", return_value=SimpleNamespace(release="test-kernel", machine="x86_64")),
-            patch.object(panel.shutil, "disk_usage", return_value=SimpleNamespace(total=100, used=50, free=50)),
-            patch.object(panel, "_timer_properties", return_value={"LoadState": "loaded", "ActiveState": "active"}),
+            patch.object(panel.shutil, "disk_usage", return_value=SimpleNamespace(total=100, used=75, free=19)),
+            patch.object(panel, "_timer_properties", return_value={"LoadState": "loaded", "ActiveState": "inactive"}),
             patch.object(panel.os.path, "exists", return_value=True),
         ):
             records = {record["label"]: record for record in panel.collect_system_overview()}
@@ -89,11 +89,15 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(records["Load average (1m)"]["description"], "5m 4.00 · 15m 2.00 · 4 logical CPUs")
         self.assertEqual(records["Memory"]["value"], "75% used")
         self.assertEqual(records["Swap"]["value"], "25% used")
-        self.assertEqual(records["Root inodes"]["value"], "90% used")
-        self.assertEqual(records["Root inodes"]["description"], "100 free of 1,000")
+        self.assertEqual(records["Root disk"]["value"], "80% used")
+        self.assertEqual(records["Root disk"]["description"], "19 B available of 100 B")
+        self.assertEqual(records["Root inodes"]["value"], "91% used")
+        self.assertEqual(records["Root inodes"]["description"], "99 free of 1,000")
         self.assertEqual(records["Kernel"]["value"], "test-kernel")
         self.assertEqual(records["Kernel"]["description"], "x86_64")
         self.assertEqual(records["Maintenance"]["value"], "Reboot required")
+        self.assertEqual(records["Maintenance"]["status"], "warning")
+        self.assertIn("timer needs attention", records["Maintenance"]["description"])
 
     def test_missing_host_readings_and_zero_capacity_remain_explicit(self) -> None:
         cases = (
@@ -109,7 +113,8 @@ class DashboardTest(unittest.TestCase):
                 patch.object(panel.os, "cpu_count", return_value=None),
                 patch.object(panel.os, "statvfs", side_effect=filesystem if isinstance(filesystem, OSError) else None, return_value=filesystem),
                 patch.object(panel.os, "uname", side_effect=OSError("No kernel")),
-                patch.object(panel.shutil, "disk_usage", side_effect=OSError("No disk")),
+                patch.object(panel.shutil, "disk_usage", side_effect=OSError("No disk") if memory else None,
+                             return_value=SimpleNamespace(total=0, used=0, free=0)),
                 patch.object(panel, "_timer_properties", return_value={}),
                 patch.object(panel.os.path, "exists", return_value=False),
             ):

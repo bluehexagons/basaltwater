@@ -29,23 +29,35 @@ FILESYSTEM_STYLE = """
 .filesystem-table th, .filesystem-table td { padding: 12px; text-align: left; vertical-align: top;
   border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .filesystem-table thead th { color: var(--muted); font-weight: 650; }
-.filesystem-table caption { text-align: left; padding-bottom: 10px; }
 .filesystem-table tbody th { width: 28%; }
 .filesystem-table .metric-description { font-weight: 400; }
 .filesystem-table .metric-value { font-size: .95rem; }
 .filesystem-table .critical { color: var(--bad); }
+.filesystem-table .usage-level { margin-left: 6px; font-size: .75rem; letter-spacing: normal; }
+.filesystem-table .critical meter::-moz-meter-bar { background: var(--bad); }
+.filesystem-table .warning meter::-moz-meter-bar { background: var(--warning); }
+.filesystem-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; margin-bottom: 4px; }
+.filesystem-tools a { display: inline-flex; align-items: center; min-height: 44px; font-size: .85rem; }
+.filesystem-tools .filesystem-note { margin-right: auto; }
+.filesystem-table tr:has(.critical) th { box-shadow: inset 3px 0 var(--bad); }
+.filesystem-table tr:has(.metric-value.warning):not(:has(.critical)) th { box-shadow: inset 3px 0 var(--warning); }
+.filesystem-tools + .filesystem-note { margin: 0 0 12px; }
 .filesystem-table .warning { color: var(--warning); }
 .filesystem-note { color: var(--muted); font-size: .8rem; }
 @media (max-width: 650px) {
   .filesystem-table, .filesystem-table tbody { display: block; }
-  .filesystem-table caption { display: block; width: auto; }
   .filesystem-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip-path: inset(50%); }
   .filesystem-table tr { display: block; margin-bottom: 12px; padding: 4px;
     border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
-  .filesystem-table tbody th, .filesystem-table td { display: block; width: auto; border: 0; }
-  .filesystem-table td::before { content: attr(data-label); display: block; color: var(--muted);
+  .filesystem-table tbody th, .filesystem-table td { display: block; width: auto; border: 0; padding: 8px 10px; }
+  .filesystem-table td { display: grid; grid-template-columns: 4.4rem minmax(0, 1fr); align-items: baseline; }
+  .filesystem-table td > * { grid-column: 2; }
+  .filesystem-table td::before { grid-row: 1; content: attr(data-label); display: block; color: var(--muted);
     font-size: .75rem; margin-bottom: 5px; }
+}
+@media (max-width: 18rem) {
+  .filesystem-table td { display: block; }
 }
 """
 
@@ -78,9 +90,6 @@ def _filesystem(record: object) -> dict[str, str] | None:
     except ValueError:
         return None
     if not isinstance(source, str) or not source or len(source) > 1024 or not source.isprintable():
-        return None
-    # A container's root is useful; its internal overlay layers are not.
-    if record["fstype"] == "overlay" and target != "/":
         return None
     total, used, available = (_count(record.get(key)) for key in ("size", "used", "avail"))
     capacity = (
@@ -141,6 +150,9 @@ def collect_filesystems() -> list[dict[str, str]]:
     seen: set[tuple[str, str, str]] = set()
     rejected = 0
     for record in records:
+        # Container layers are intentionally excluded and do not indicate missing coverage.
+        if isinstance(record, dict) and record.get("fstype") == "overlay" and record.get("target") != "/":
+            continue
         filesystem = _filesystem(record)
         if filesystem is None:
             rejected += 1
@@ -156,9 +168,7 @@ def collect_filesystems() -> list[dict[str, str]]:
         filesystem["fsroot"] = identity[2]
         filesystems.append(filesystem)
     filesystems.sort(key=lambda row: (
-        -int(max(int(row["percent"] or 0), int(row["inode_percent"] or 0)) >= 95),
-        -int(max(int(row["percent"] or 0), int(row["inode_percent"] or 0)) >= 80),
-        row["label"] != "/", row["label"],
+        -_usage_level(_peak_usage(row)), row["label"] != "/", row["label"],
     ))
     issues = []
     if len(filesystems) > _MAX_FILESYSTEMS:
@@ -193,19 +203,49 @@ def collect_pressure() -> list[dict[str, str]]:
     return records
 
 
+def _peak_usage(row: dict[str, str]) -> int:
+    return max(int(row.get("percent") or 0), int(row.get("inode_percent") or 0))
+
+
+def _usage_level(percent: int) -> int:
+    return 2 if percent >= 95 else 1 if percent >= 80 else 0
+
+
+def _missing_usage(row: dict[str, str]) -> bool:
+    return not row.get("percent") or (not row.get("inode_percent") and row.get("inode_status") != "Not reported")
+
+
+def filesystem_summary(records: list[dict[str, str]]) -> dict[str, int | bool] | None:
+    """Only report counts and coverage. Names and device details stay in HTML."""
+    mounts = [row for row in records if row.get("kind") == "filesystem"]
+    limited = any(row.get("kind") == "filesystem_issue" for row in records)
+    if not mounts and not limited:
+        return None
+    levels = [_usage_level(_peak_usage(row)) for row in mounts]
+    return {
+        "total": len(mounts),
+        "root": any(row["label"] == "/" and not _missing_usage(row) for row in mounts),
+        "attention": sum(level > 0 for level in levels),
+        "critical": levels.count(2),
+        "limited": limited or any(_missing_usage(row) for row in mounts),
+    }
+
+
 def _usage(percent: str, label: str) -> str:
     if not percent:
         return '<span class="metric-value unavailable">Unavailable</span>'
     value = int(percent)
-    tone = "critical" if value >= 95 else "warning" if value >= 80 else ""
+    tone, level = (("", ""), ("warning", "High"), ("critical", "Critical"))[_usage_level(value)]
+    badge = f'<span class="usage-level">{level}</span>' if level else ""
     return (
-        f'<span class="metric-value {tone}">{value}% used</span>'
+        f'<span class="metric-value {tone}">{value}% used {badge}'
         f'<meter min="0" max="100" low="80" high="95" optimum="0" value="{value}" '
-        f'aria-label="{html.escape(label, quote=True)}">{value}%</meter>'
+        f'aria-label="{html.escape(label, quote=True)}">{value}%</meter></span>'
     )
 
 
-def render_filesystems(records: list[dict[str, str]], format_size: Callable[[int], str]) -> str:
+def render_filesystems(records: list[dict[str, str]], format_size: Callable[[int], str], *,
+                       observed: str, refresh_url: str) -> str:
     """Render escaped mount records as a table that stacks on small screens."""
 
     filesystems = [row for row in records if row.get("kind") == "filesystem"]
@@ -213,18 +253,15 @@ def render_filesystems(records: list[dict[str, str]], format_size: Callable[[int
     if not filesystems and not issues:
         return ""
     rows = []
-    attention = 0
     for record in filesystems:
         target = record["label"]
-        if max(int(record["percent"] or 0), int(record["inode_percent"] or 0)) >= 80:
-            attention += 1
         read_only = ' · <span class="badge warning">Read-only</span>' if record["read_only"] == "yes" else ""
         if record["read_only"] == "unknown":
             read_only = ' · <span class="badge warning">Access mode unavailable</span>'
         capacity = _usage(record["percent"], f"{target} space used")
         if record["total"]:
             capacity += f'<span class="metric-description">{format_size(int(record["available"]))} available of {format_size(int(record["total"]))}</span>'
-        inodes = _usage(record["inode_percent"], f"{target} inodes used") if record["inode_percent"] else html.escape(record["inode_status"])
+        inodes = _usage(record["inode_percent"], f"{target} inodes used") if record["inode_percent"] else f'<span>{html.escape(record["inode_status"])}</span>'
         if record["inode_percent"]:
             inodes += f'<span class="metric-description">{int(record["inode_free"]):,} free of {int(record["inode_total"]):,}</span>'
         rows.append(
@@ -233,17 +270,24 @@ def render_filesystems(records: list[dict[str, str]], format_size: Callable[[int
             f'<td data-label="Space">{capacity}</td><td data-label="Inodes">{inodes}</td></tr>'
         )
     summary = f"{len(filesystems)} filesystem" + ("" if len(filesystems) == 1 else "s")
-    if attention:
-        summary += f" · {attention} at or above 80% use"
-    unavailable = sum(not row["percent"] or row["inode_status"] == "Unavailable" and not row["inode_percent"] for row in filesystems)
+    if not filesystems:
+        summary = "Inventory unavailable"
+    unavailable = sum(_missing_usage(row) for row in filesystems)
     if unavailable:
         summary += f" · {unavailable} with unavailable metrics"
     notes = "".join(f'<p class="filesystem-note">{html.escape(issue["description"])}</p>' for issue in issues)
+    table = f'''<table class="filesystem-table" role="table" aria-labelledby="filesystems-heading">
+<thead><tr><th scope="col">Mount / device</th><th scope="col">Space</th><th scope="col">Inodes</th></tr></thead><tbody>{''.join(rows)}</tbody></table>''' if rows else ""
     return f'''<section aria-labelledby="filesystems-heading"><div class="section-heading"><div>
 {render_heading("Mounted storage", "storage", heading_id="filesystems-heading")}</div><span class="count">{summary}</span></div>
-<table class="filesystem-table" role="table"><caption class="filesystem-note">Local filesystems · available space excludes reserved blocks · shared volumes can report the same capacity</caption>
-<thead><tr><th scope="col">Mount / device</th><th scope="col">Space</th><th scope="col">Inodes</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
-{notes}<p class="filesystem-note">Network mounts, virtual filesystems, and container layers are not probed. Read-only mounts may be intentional. Usage at 80% needs review; at 95% it is critical.</p></section>'''
+<div class="filesystem-tools"><span class="filesystem-note">Snapshot · {observed}</span>
+<a href="{html.escape(refresh_url, quote=True)}#filesystems-heading">Reload mount details</a>
+<a href="/storage">Inspect root filesystem</a></div>
+<p class="filesystem-note" data-mount-change hidden>Storage status changed since this snapshot. Reload mount details to update the rows below.</p>
+{table}{notes}<p class="filesystem-note">High at 80% · Critical at 95% of space or inodes. Available space excludes reserved blocks. Shared volumes can report the same capacity.</p>
+<details class="filesystem-note"><summary>What these readings mean</summary>
+<p>Running out of inodes can prevent new files even with space left. Read-only mounts may be intentional. Network mounts, virtual filesystems and container layers are excluded.</p>
+<p>The storage scan covers the root filesystem only. For a separate mount, check space with <code>df -h</code> and inodes with <code>df -i</code> on the host.</p></details></section>'''
 
 
 def _format_bytes(value: int) -> str:

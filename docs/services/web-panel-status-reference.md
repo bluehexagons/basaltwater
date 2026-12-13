@@ -113,7 +113,13 @@ across pause and visibility changes; a manual refresh retries after sign-in.
 Relative ages advance locally; unchanged 304 responses do not announce a value
 change. A source-health transition or changed value uses a polite status region
 without moving focus. Detailed tables and editable forms remain page-load
-snapshots. Mounted storage does not inherit the live host region's timestamp.
+snapshots. The host response includes a mounted storage summary with the
+number of filesystems shown, the number at or above 80% and 95% usage, and
+flags for incomplete coverage and usable root readings. The summary counts
+each mount once using the higher of space and inode usage. The browser
+compares this summary to the original one and prompts for a reload when
+they differ. The mount table retains its own observation time. No mount or
+device names enter the host response.
 
 ## Host snapshot
 
@@ -121,7 +127,10 @@ The overview caches local host readings for up to 30 seconds. It shows uptime,
 memory and swap usage, root-filesystem space and inode usage, the running kernel
 and architecture, reboot state, and the package-update timer. Missing data is
 shown as unavailable; zero swap capacity is shown as not configured. A filesystem
-without a fixed inode count is shown as not reported.
+without a fixed inode count is shown as not reported. If the mounted
+storage table lacks usable root readings, the overview shows separate root
+metrics. Both views round usage up and exclude reserved blocks from the
+capacity available to ordinary users.
 
 Load average counts runnable and uninterruptible tasks over 1, 5, and 15 minutes;
 it is not CPU utilization. The 1-minute value is highlighted when it exceeds the

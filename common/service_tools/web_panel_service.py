@@ -36,7 +36,7 @@ from common.service_tools.web_panel_dashboard import (
     render_page, render_service_status, _render_audit_section, _render_certificate_trust, _render_notification_section,
 )
 from common.service_tools.web_panel_styles import PAGE_STYLE as _PAGE_STYLE
-from common.service_tools.web_panel_host import _format_bytes, _format_uptime, _homebox_probe_port
+from common.service_tools.web_panel_host import _format_bytes, _format_uptime, _homebox_probe_port, _percentage
 from common.service_tools.web_panel_diagnostics import (
     SYSTEM_UNITS,
     _bounded_command,
@@ -478,12 +478,13 @@ def collect_system_overview() -> list[dict[str, str]]:
 
     try:
         disk = shutil.disk_usage("/")
-        disk_percent = round(disk.used * 100 / disk.total) if disk.total else 0
-        disk_value = f"{disk_percent}% used"
-        disk_description = (
-            f"{_format_bytes(disk.free)} free of {_format_bytes(disk.total)}"
-        )
-    except OSError:
+        # Match findmnt and df even when some blocks are reserved for root.
+        available = max(0, disk.free)
+        if disk.used + available <= 0 or disk.total <= 0:
+            raise ValueError("Root capacity unavailable")
+        disk_value = f"{_percentage(disk.used, disk.used + available)}% used"
+        disk_description = f"{_format_bytes(available)} available of {_format_bytes(disk.total)}"
+    except (OSError, ValueError):
         disk_value = "Unavailable"
         disk_description = "Root filesystem usage could not be read"
 
@@ -491,7 +492,7 @@ def collect_system_overview() -> list[dict[str, str]]:
         filesystem = os.statvfs("/")
         if filesystem.f_files:
             inode_used = max(0, filesystem.f_files - filesystem.f_ffree)
-            inode_value = f"{round(inode_used * 100 / filesystem.f_files)}% used"
+            inode_value = f"{_percentage(inode_used, filesystem.f_files)}% used"
             inode_description = f"{filesystem.f_ffree:,} free of {filesystem.f_files:,}"
         else:
             inode_value = "Not reported"
@@ -509,6 +510,7 @@ def collect_system_overview() -> list[dict[str, str]]:
         kernel_description = "Kernel information could not be read"
 
     timer = _timer_properties("auto-update-apt.timer")
+    timer_issue = False
     if timer.get("LoadState") == "loaded" and timer.get("ActiveState") == "active":
         next_run = timer.get("NextElapseUSecRealtime")
         update_description = (
@@ -517,6 +519,7 @@ def collect_system_overview() -> list[dict[str, str]]:
             else "Automatic package updates are scheduled"
         )
     elif timer.get("LoadState") == "loaded":
+        timer_issue = True
         update_description = "Automatic package update timer needs attention"
     else:
         update_description = "Automatic package updates are not configured"
@@ -546,7 +549,7 @@ def collect_system_overview() -> list[dict[str, str]]:
         {
             "label": "Maintenance",
             "value": "Reboot required" if reboot_required else "No reboot pending",
-            "description": update_description,
+            "description": update_description, "status": "warning" if timer_issue else "",
         },
         *collect_pressure(),
         *collect_filesystems(),

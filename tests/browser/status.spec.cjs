@@ -2221,6 +2221,53 @@ test.describe('status agent review', () => {
   });
 });
 
+test.describe('mounted storage warnings', () => {
+  test.use({scenario: 'degraded'});
+  test('storage alerts target the snapshot and update without replacing rows or stealing focus', async ({page, development: dev}, info) => {
+    await page.goto(dev.url);
+    const section = page.getByRole('region', {name: 'Mounted storage', exact: true});
+    const focus = page.locator('[data-focus="mounts"]');
+    await expect(page.locator('[data-focus="host"]')).toHaveText('Check Memory');
+    await expect(focus).toHaveText('2 filesystems at 80% or more · 2 critical');
+    await focus.click();
+    await expect(section.getByRole('heading')).toBeInViewport();
+    await expect(section.getByRole('meter', {name: '/srv/project archive inodes used'})).toHaveAttribute('value', '97');
+    await expect(section.getByText('Not reported', {exact: true})).toBeVisible();
+    await expect(section.getByText('Critical', {exact: true})).toHaveCount(2);
+    await expect(section.getByRole('link', {name: 'Inspect root filesystem'})).toHaveAttribute('href', '/storage');
+    for (const [width, colorScheme] of [[1280, 'light'], [360, 'dark']]) {
+      await page.setViewportSize({width, height: 900});
+      await page.emulateMedia({colorScheme});
+      await expect(section).toBeVisible();
+      await section.screenshot({path: info.outputPath('mounts-' + width + '.png')});
+    }
+    await page.setViewportSize({width: 320, height: 900});
+    await page.evaluate(() => {document.documentElement.style.fontSize = '200%';});
+    expect(await section.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    const initial = JSON.parse(await host(page).getAttribute('data-panel-snapshot'));
+    expect(JSON.stringify(initial)).not.toMatch(/vda1|project archive/);
+    const rows = await section.locator('tbody').innerHTML();
+    const time = await section.locator('time').getAttribute('datetime');
+    const current = initial.data;
+    await page.route(dev.url + '/api/panel/v1/host', route => route.fulfill({json: observation('host', current)}));
+    const reload = section.getByRole('link', {name: 'Reload mount details'});
+    await reload.focus();
+    const refresh = () => host(page).locator('[data-panel-refresh]').evaluate(button => button.click());
+    current.mounts.critical = 0;
+    current.mounts.attention = 0;
+    current.metrics.find(row => row.label === 'Root disk').value = '30% used';
+    await refresh();
+    await expect(focus).toBeHidden();
+    await expect(section.locator('[data-mount-change]')).toBeVisible();
+    current.mounts.attention = 1;
+    await refresh();
+    await expect(focus).toHaveText('1 filesystem at 80% or more');
+    await expect(reload).toBeFocused();
+    expect(await section.locator('tbody').innerHTML()).toBe(rows);
+    await expect(section.locator('time')).toHaveAttribute('datetime', time);
+  });
+});
+
 test.describe('status Proxmox snapshot', () => {
   test.use({scenario: 'proxmox'});
   test('Proxmox copies the chosen address and selects it when clipboard access fails', async ({page, development: dev}) => {
@@ -2246,6 +2293,7 @@ test.describe('status Proxmox snapshot', () => {
     await page.goto(dev.url + '/?pve_q=build');
     const resource = page.locator('[data-panel-resource="proxmox"]');
     const details = await resource.locator('.proxmox-panel').innerHTML();
+    await expect(page.getByRole('link', {name: 'Reload mount details'})).toHaveAttribute('href', '/?pve_q=build#filesystems-heading');
     await page.getByLabel('Search name or VMID', {exact: true}).fill('Unsaved filter');
     await page.getByLabel('Search name or VMID', {exact: true}).focus();
     await page.route(dev.url + '/api/panel/v1/proxmox', route => route.fulfill({json: observation('proxmox', {guests: 10, running: 7})}));
@@ -2562,6 +2610,21 @@ test('status polling preserves scan forms and filters and updates only explicitl
   await changed.getByRole('link').click();
   await expect(changed).toBeHidden();
   await expect(localServices.locator('.metric-value')).toHaveText('active');
+});
+
+test.describe('mounted storage without JavaScript', () => {
+  test.use({javaScriptEnabled: false, scenario: 'full'});
+  test('mounted storage warnings and reload work without scripts', async ({page, development: dev}) => {
+    await page.goto(dev.url);
+    await page.getByRole('link', {name: '1 filesystem at 80% or more'}).click();
+    const heading = page.getByRole('heading', {name: 'Mounted storage'});
+    await expect(heading).toBeInViewport();
+    await page.getByRole('link', {name: 'Reload mount details'}).click();
+    await expect(heading).toBeInViewport();
+    await page.getByText('What these readings mean').click();
+    await expect(page.getByText(/Running out of inodes/)).toBeVisible();
+  });
+
 });
 
 test.describe('status no JavaScript fallback', () => {
