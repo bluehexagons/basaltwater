@@ -148,46 +148,43 @@ $env:VCPKG_ROOT = 'C:\VS\bundled-vcpkg'
         Assert-True (-not (Test-NativeGameToolsPresent -GameDev)) 'Missing SDK bypassed installation space checks'
     }
     & {
-        $script:Command = $null; $script:Installs = 0; $script:Paths = @(); $script:VersionExit = 0; $script:InstallWorks = $false
-        $bin = Join-Path $temporary 'vendor with spaces'
-        New-Item -ItemType Directory -Path $bin | Out-Null
-        $fakeTool = Join-Path $bin 'fake-tool.cmd'
-        Set-Content -LiteralPath $fakeTool -Value "@echo off`r`nexit /b 0" -Encoding ASCII
-        function Get-NativeCommand { return $script:Command }
-        function Add-NativeUserPath($directory) { $script:Paths += $directory }
-        function Update-NativePath { }
-        function Ensure-WingetPackage {
-            $script:Installs++
-            if ($script:InstallWorks) { $script:Command = 'Mock-GameVersion' }
-        }
-        function Mock-GameVersion { $script:VersionArgs = @($args); $global:LASTEXITCODE = $script:VersionExit }
-        # An existing vendor CLI outside PATH can be reused without reinstalling.
-        Copy-Item -LiteralPath $fakeTool -Destination (Join-Path $bin '7z.exe')
-        Ensure-NativeGameCommand 7z 7zip.7zip @($bin) -versionArgument i -Plan
-        Assert-True ($script:Paths.Count -eq 0 -and $script:Installs -eq 0) 'Plan changed PATH/packages'
-        # Mock invocation; only discovery is expected to choose this file.
-        $script:Command = 'Mock-GameVersion'
-        Ensure-NativeGameCommand 7z 7zip.7zip @($bin) -versionArgument i
-        Assert-True ($script:VersionArgs[0] -eq 'i') '7-Zip was probed with an unsupported version switch'
-        $script:VersionExit = 7
-        Assert-Throws { Ensure-NativeGameCommand clang LLVM.LLVM } 'version check failed'
-        $script:VersionExit = 0; $script:Command = $null; $script:InstallWorks = $false
-        Assert-Throws { Ensure-NativeGameCommand cmake Kitware.CMake } 'unavailable after'
-        $script:InstallWorks = $true
-        Ensure-NativeGameCommand cmake Kitware.CMake
-        Assert-True ($script:Installs -eq 4) 'Existing/missing commands were not updated and verified'
-    }
-    & {
-        $script:Calls = @(); $script:Cpp = 0
+        $script:Packages = @(); $script:Checks = @(); $script:Updates = 0; $script:Cpp = 0
+        $script:Missing = ''; $script:Broken = ''; $script:Shader = 'glslangValidator'
         function Ensure-NativeCppTools { param([switch]$Plan, $StorageRoot) $script:Cpp++ }
-        function Ensure-NativeGameCommand { $script:Calls += ,@($args) }
-        function Get-NativeShaderDirectories { return (Join-Path $temporary 'SDK\Bin') }
-        function Get-NativeCommand { return $null }
-        Install-NativeGameTools -GameDev -Plan
-        Assert-True ($script:Cpp -eq 1 -and $script:Calls.Count -eq 8) 'Game bundle omitted build/lint/archive prerequisites'
-        Assert-True (-not ($script:Calls | Where-Object { $_ -contains 'KhronosGroup.VulkanSDK' })) 'Game bundle selected the optional SDK'
-        Install-NativeGameTools -ShaderTools -Plan
-        Assert-True ($script:Cpp -eq 1 -and $script:Calls[-1] -contains 'KhronosGroup.VulkanSDK') 'Shader-only selection changed compiler selection'
+        function Ensure-WingetPackage($Id) {
+            $script:Packages += $Id
+            if ($Id -eq 'KhronosGroup.VulkanSDK') { $script:Shader = $script:NewShader }
+        }
+        function Update-NativePath { $script:Updates++ }
+        function Add-NativeUserPath { throw 'Unexpected PATH change' }
+        function Get-NativeGameDirectories { return (Join-Path $temporary 'empty') }
+        function Get-NativeCommand($Name) {
+            if ($Name -eq $script:Missing) { return $null }
+            if ($Name -like 'glslang*' -and $Name -ne $script:Shader) { return $null }
+            return 'Mock-GameVersion'
+        }
+        function Mock-GameVersion {
+            $script:Checks += "$name $args"
+            $global:LASTEXITCODE = if ($name -eq $script:Broken) { 7 } else { 0 }
+        }
+        $planText = Install-NativeGameTools -GameDev -Plan 6>&1 | Out-String
+        Assert-True ($script:Packages.Count -eq 0 -and $script:Updates -eq 0 -and $script:Checks.Count -eq 0) 'Plan applied changes'
+        Assert-True ([regex]::Matches($planText, 'Kitware\.CMake|LLVM\.LLVM').Count -eq 2 -and
+            $planText -notmatch 'VulkanSDK') 'Game plan repeated packages or selected the optional SDK'
+        Install-NativeGameTools -GameDev
+        Assert-True (($script:Packages -join ',') -eq 'Kitware.CMake,Ninja-build.Ninja,LLVM.LLVM,7zip.7zip' -and
+            $script:Updates -eq 4) 'Game packages were not reconciled once each'
+        Assert-True (($script:Checks -join ',') -eq ('cmake --version,ctest --version,ninja --version,clang --version,' +
+            'clang-format --version,clang-tidy --version,llvm-symbolizer --version,7z i')) 'Incorrect command probes'
+        foreach ($script:NewShader in @('glslang', 'glslangValidator')) {
+            Install-NativeGameTools -ShaderTools
+            Assert-True ($script:Cpp -eq 2 -and $script:Packages[-1] -eq 'KhronosGroup.VulkanSDK' -and
+                $script:Checks[-1] -eq "$script:NewShader --version") 'Shader setup used the old SDK or changed compiler selection'
+        }
+        $script:Broken = 'clang-tidy'
+        Assert-Throws { Install-NativeGameTools -GameDev } 'clang-tidy version check failed'
+        $script:Missing = 'ctest'
+        Assert-Throws { Install-NativeGameTools -GameDev } 'ctest is unavailable after'
     }
     & {
         . (Join-Path $PSScriptRoot '..\DevelopmentStorage.Common.ps1')

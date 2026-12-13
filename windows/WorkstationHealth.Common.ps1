@@ -233,6 +233,7 @@ function Get-NativeWorkstationHealth {
             'antigravity' { Get-NativeAntigravity }
             default { Get-NativeCommand $name }
         }
+        if (-not $command -and $name -in @('uv', 'fnm')) { $command = Get-NativePortableCommand $name }
         if ($name -eq 'git-bash') { $command = Get-NativeGitBash }
         if ($name -eq 'pwsh') { $command = Get-NativePowerShell7 }
         if ($name -eq 'godot' -and (-not $command -or
@@ -246,7 +247,7 @@ function Get-NativeWorkstationHealth {
             Get-NativePythonHealth $command -TimeoutSeconds $TimeoutSeconds
         } else {
             Invoke-NativeHealthProbe $command -Arguments $arguments -TimeoutSeconds $TimeoutSeconds `
-                -RequireOutput:($name -eq 'winget') -Antigravity:($name -eq 'antigravity') `
+                -RequireOutput:($name -in @('winget', 'uv', 'fnm', 'ninja')) -Antigravity:($name -eq 'antigravity') `
                 -LLVM:($name -in @('clang-tidy', 'llvm-symbolizer'))
         }
         if ($name -eq 'winget' -and $check.State -ne 'ok') {

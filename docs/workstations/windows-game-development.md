@@ -11,14 +11,15 @@ library pins, npm dependencies and build commands.
 recommended MSVC/Windows SDK components, CMake/CTest, Ninja, LLVM's compiler,
 formatter, analyzer and symbolizer, and 7-Zip. It also selects Python/uv, Go
 and fnm. Setup and refresh install available updates for selected host packages
-through WinGet, without a separate update check. Existing Visual Studio 2022
+through WinGet. The game step requests each package once and checks every
+required command it supplies. Existing Visual Studio 2022
 editions are updated using their matching package identity. If an existing
 Visual Studio 2022 installation lacks C++ or its SDK,
 complete it with Visual Studio Installer > Modify, then rerun setup.
 VS 2022 is the provisioning baseline, not a new game compiler pin.
 See Microsoft's [component catalog](https://learn.microsoft.com/en-us/visualstudio/install/workload-component-id-vs-build-tools?view=vs-2022).
 
-`-ShaderTools` independently adds the Vulkan SDK's `glslangValidator` for shader
+`-ShaderTools` independently adds the Vulkan SDK's `glslang` or `glslangValidator` for shader
 validation. Omit this option when the project's build and checks do not need
 shader validation. LLVM tools are unversioned on Windows; check the project's
 formatter baseline before accepting
@@ -146,8 +147,9 @@ The game bundle requires at least 15 GiB free on the system/account drives and
 complete existing bundle still receives version checks on reconciliation,
 without requiring the fresh-install allowance again. Discovery checks both
 PATH and the vendor locations used during setup, including 7-Zip, CMake,
-LLVM and the Vulkan SDK; a vendor CLI outside PATH does not by itself require
-a new installation. Without separate
+LLVM and the Vulkan SDK. For Ninja, uv, fnm and jq, setup and workstation
+doctor also check WinGet links and the standard user and machine package
+directories when the current terminal lacks the updated PATH. Without separate
 storage, the larger floor applies to the account drive. These are conservative
 bootstrap floors; vcpkg sources, intermediate builds, packages, captures and
 multiple checkouts need additional space. Shared Windows SDK components,

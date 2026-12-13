@@ -16,15 +16,7 @@ function Get-NativeUtilityCommand([string]$Name) {
                 Join-Path $directory.FullName 'magick.exe'
             }
         }
-        'jq' {
-            $roots = @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet'), (Join-Path $env:ProgramFiles 'WinGet'))
-            foreach ($root in $roots) { Join-Path $root 'Links\jq.exe' }
-            # WinGet can add the package directory directly to PATH without
-            # creating a link. Older terminals won't inherit that PATH change.
-            foreach ($root in $roots) {
-                Join-Path $root 'Packages\jqlang.jq_Microsoft.Winget.Source_8wekyb3d8bbwe\jq.exe'
-            }
-        }
+        'jq' { return Get-NativePortableCommand jq }
         'obs64' { Join-Path $env:ProgramFiles 'obs-studio\bin\64bit\obs64.exe' }
         default { Join-Path $env:ProgramFiles "RenderDoc\$Name.exe" }
     }

@@ -87,6 +87,39 @@ try {
     Remove-Item -LiteralPath $machineJq
     New-Item -ItemType File -Path (Join-Path $temporary 'Microsoft\WinGet\Packages\jqlang.jq_unrelated\jq.exe') -Force | Out-Null
     Assert-True (-not (Get-NativeUtilityCommand jq)) 'Unrelated package supplied jq'
+    & {
+        . (Join-Path $repo 'windows\GameDevelopment.Common.ps1')
+        $portable = @{ uv = 'astral-sh.uv'; fnm = 'Schniz.fnm'; ninja = 'Ninja-build.Ninja' }
+        foreach ($name in $portable.Keys) {
+            $path = Join-Path $temporary "Microsoft\WinGet\Packages\$($portable[$name])_Microsoft.Winget.Source_8wekyb3d8bbwe\$name.exe"
+            New-Item -ItemType File -Path $path -Force | Out-Null
+            $script:Banners[$name] = 'fixture version'
+        }
+        $selection = [pscustomobject]@{ Profile = 'agent_windows'; Phase = 'complete'; Revision = 'a' * 40
+            Python = $true; NodeVersions = $true }
+        function Add-NativeUserPath { throw 'Discovery changed PATH' }
+        $health = Get-NativeWorkstationHealth $selection
+        foreach ($name in @('uv','fnm')) {
+            $check = $health.Checks | Where-Object Name -eq $name
+            Assert-True ($check.State -eq 'ok' -and $check.Command -eq (Get-NativePortableCommand $name)) "Doctor missed portable $name"
+        }
+        Assert-True ((Get-NativeGameCommand ninja) -eq (Get-NativePortableCommand ninja) -and
+            (Get-NativeGameCommand ninja)) 'Preflight missed portable Ninja'
+        function Get-NativeCommand($Name) { if ($Name -eq 'ninja') { return 'C:\fixture\ninja.exe' } }
+        Assert-True ((Get-NativeGameCommand ninja) -eq 'C:\fixture\ninja.exe') 'Portable package overrode PATH'
+    }
+    & {
+        $fixture = Join-Path $temporary 'portable fixture.cmd'
+        Set-Content -LiteralPath $fixture -Encoding ASCII -Value '@echo off','if "%1"=="--version" exit /b 0','exit /b 1'
+        function Get-NativePortableCommand { return $fixture }
+        $script:Paths = @()
+        Ensure-NativeTool uv astral-sh.uv
+        Assert-True ($script:Paths.Count -eq 1 -and $script:Paths[0] -eq $temporary) 'Setup missed verified portable directory'
+        Set-Content -LiteralPath $fixture -Encoding ASCII -Value '@exit /b 7'
+        $failed = $false
+        try { Ensure-NativeTool fnm Schniz.fnm } catch { $failed = $_.Exception.Message -match 'version check failed' }
+        Assert-True ($failed -and $script:Paths.Count -eq 1) 'Setup added an unusable portable tool to PATH'
+    }
     Assert-True ((Get-NativeUtilityHealth qrenderdoc).InstalledVersion -eq '1.47' -and
         (Get-NativeUtilityHealth obs64).InstalledVersion -eq '33.0.3') 'Desktop package versions not normalized'
     $script:Versions['obs64.exe'] = 'private fixture text'

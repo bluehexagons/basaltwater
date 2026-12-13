@@ -45,6 +45,24 @@ function Get-NativeCommand([string]$name) {
     return $null
 }
 
+function Get-NativePortableCommand([string]$name) {
+    # Older terminals can lack both the WinGet links and the package PATH entries.
+    $package = switch ($name) {
+        'uv' { 'astral-sh.uv' }
+        'fnm' { 'Schniz.fnm' }
+        'ninja' { 'Ninja-build.Ninja' }
+        'jq' { 'jqlang.jq' }
+        default { return $null }
+    }
+    $roots = @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet'), (Join-Path $env:ProgramFiles 'WinGet'))
+    foreach ($relative in @("Links\$name.exe", "Packages\$($package)_Microsoft.Winget.Source_8wekyb3d8bbwe\$name.exe")) {
+        foreach ($root in $roots) {
+            $path = Join-Path $root $relative
+            if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+        }
+    }
+}
+
 function Get-NativeT3Desktop {
     $locations = @(Join-Path $env:LOCALAPPDATA 'Programs\t3code')
     foreach ($key in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
@@ -89,20 +107,20 @@ function Enable-NativeGitBash([switch]$Plan) {
 }
 
 function Ensure-NativeTool([string]$name, [string]$packageId, [switch]$Plan) {
-    $command = Get-NativeCommand $name
     if ($Plan) {
         Write-Host "      WinGet package: $packageId"
-    } else {
-        Ensure-WingetPackage $packageId "$name installation"
-        Update-NativePath
-        $command = Get-NativeCommand $name
-        if (-not $command) { throw "$name is still unavailable. Open a new PowerShell window and rerun setup." }
+        return
     }
-    if ($command -and -not $Plan) {
-        $versionArgument = if ($name -eq 'go') { 'version' } else { '--version' }
-        & $command $versionArgument
-        if ($LASTEXITCODE -ne 0) { throw "$name version check failed (exit code $LASTEXITCODE)" }
-    }
+    Ensure-WingetPackage $packageId "$name installation"
+    Update-NativePath
+    $command = Get-NativeCommand $name
+    $needsPath = -not $command
+    if ($needsPath) { $command = Get-NativePortableCommand $name }
+    if (-not $command) { throw "$name is still unavailable. Open a new PowerShell window and rerun setup." }
+    $versionArgument = if ($name -eq 'go') { 'version' } else { '--version' }
+    & $command $versionArgument
+    if ($LASTEXITCODE -ne 0) { throw "$name version check failed (exit code $LASTEXITCODE)" }
+    if ($needsPath) { Add-NativeUserPath (Split-Path -Parent $command) }
 }
 
 function Ensure-NativeClaude([switch]$Plan) {

@@ -87,6 +87,7 @@ function Get-NativeGameDirectories([string]$name) {
 function Get-NativeGameCommand([string]$name, [string[]]$directories = @()) {
     # Discovery must agree with the disk preflight and must not change PATH.
     $command = Get-NativeCommand $name
+    if (-not $command -and $name -eq 'ninja') { return Get-NativePortableCommand ninja }
     foreach ($directory in $directories) {
         if ($command) { break }
         $candidate = Join-Path $directory ($name + '.exe')
@@ -97,23 +98,27 @@ function Get-NativeGameCommand([string]$name, [string[]]$directories = @()) {
     return $command
 }
 
-function Ensure-NativeGameCommand([string]$name, [string]$packageId, [string[]]$directories = @(),
-                                 [string]$versionArgument = '--version', [switch]$Plan) {
-    $command = Get-NativeGameCommand $name $directories
-    if (-not $Plan) {
-        Ensure-WingetPackage $packageId "$name installation"
-        Update-NativePath
-        if ($packageId -eq 'KhronosGroup.VulkanSDK') { $directories += @(Get-NativeShaderDirectories) }
-        $command = Get-NativeGameCommand $name $directories
-        if (-not $command) { throw "$name is unavailable after $packageId installation; repair the package/PATH and rerun setup." }
-    }
+function Ensure-NativeGamePackage([string]$packageId, [string[]]$names, [switch]$Plan) {
+    $label = $names -join ', '
     if ($Plan) {
-        Write-Host "Install/update $name via WinGet: $packageId"
+        Write-Host "Install/update $label via WinGet: $packageId"
         return
     }
-    if (-not (Get-NativeCommand $name)) { Add-NativeUserPath (Split-Path -Parent $command) }
-    & $command $versionArgument
-    if ($LASTEXITCODE -ne 0) { throw "$name version check failed (exit code $LASTEXITCODE)" }
+    Ensure-WingetPackage $packageId "$label installation"
+    Update-NativePath
+    foreach ($name in $names) {
+        $command = Get-NativeGameCommand $name @(Get-NativeGameDirectories $name)
+        # SDK releases can change the executable name during the update.
+        if (-not $command -and $name -eq 'glslang') {
+            $name = 'glslangValidator'
+            $command = Get-NativeGameCommand $name @(Get-NativeGameDirectories $name)
+        }
+        if (-not $command) { throw "$name is unavailable after $packageId installation; repair the package/PATH and rerun setup." }
+        $versionArgument = if ($name -eq '7z') { 'i' } else { '--version' }
+        & $command $versionArgument
+        if ($LASTEXITCODE -ne 0) { throw "$name version check failed (exit code $LASTEXITCODE)" }
+        if (-not (Get-NativeCommand $name)) { Add-NativeUserPath (Split-Path -Parent $command) }
+    }
 }
 
 function Get-NativeShaderDirectories {
@@ -153,18 +158,13 @@ function Assert-NativeGameSpace([string]$StorageRoot = '') {
 function Install-NativeGameTools([switch]$GameDev, [switch]$ShaderTools, [switch]$Plan, [string]$StorageRoot = '') {
     if ($GameDev) {
         Ensure-NativeCppTools -Plan:$Plan -StorageRoot $StorageRoot
-        Ensure-NativeGameCommand cmake Kitware.CMake @(Get-NativeGameDirectories cmake) -Plan:$Plan
-        Ensure-NativeGameCommand ctest Kitware.CMake @(Get-NativeGameDirectories ctest) -Plan:$Plan
-        Ensure-NativeGameCommand ninja Ninja-build.Ninja -Plan:$Plan
-        foreach ($name in @('clang', 'clang-format', 'clang-tidy', 'llvm-symbolizer')) {
-            Ensure-NativeGameCommand $name LLVM.LLVM @(Get-NativeGameDirectories $name) -Plan:$Plan
-        }
-        Ensure-NativeGameCommand 7z 7zip.7zip @(Get-NativeGameDirectories 7z) -versionArgument 'i' -Plan:$Plan
+        Ensure-NativeGamePackage Kitware.CMake @('cmake', 'ctest') -Plan:$Plan
+        Ensure-NativeGamePackage Ninja-build.Ninja ninja -Plan:$Plan
+        Ensure-NativeGamePackage LLVM.LLVM @('clang', 'clang-format', 'clang-tidy', 'llvm-symbolizer') -Plan:$Plan
+        Ensure-NativeGamePackage 7zip.7zip 7z -Plan:$Plan
     }
     if ($ShaderTools) {
-        # VULKAN_SDK is set by the SDK installer for new processes.
-        $name = if (Get-NativeGameCommand glslang @(Get-NativeShaderDirectories)) { 'glslang' } else { 'glslangValidator' }
-        Ensure-NativeGameCommand $name KhronosGroup.VulkanSDK @(Get-NativeShaderDirectories) -Plan:$Plan
+        Ensure-NativeGamePackage KhronosGroup.VulkanSDK glslang -Plan:$Plan
     }
 }
 
