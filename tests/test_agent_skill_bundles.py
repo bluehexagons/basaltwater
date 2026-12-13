@@ -350,6 +350,22 @@ class AgentSkillBundleTests(unittest.TestCase):
         inventory = self.destination / ".basaltwater-files.json"
         inventory.chmod(0o666)
         self.assertFalse(bundles.skill_resources_ready(self.destination, self.uid))
+        with self.assertRaisesRegex(RuntimeError, "inventory"):
+            self.install()
+        with self.assertRaisesRegex(RuntimeError, "inventory"):
+            remove_skill_bundle(self.destination, self.uid)
+        self.assertTrue((self.destination / "SKILL.md").exists())
+        self.assertEqual((self.destination / "references/update.md").read_bytes(), b"managed")
+
+    def test_inventory_version_requires_an_integer(self) -> None:
+        self.install()
+        inventory = self.destination / ".basaltwater-files.json"
+        for version in (True, 1.0):
+            with self.subTest(version=version):
+                inventory.write_text(json.dumps({"version": version, "files": {}}))
+                with self.assertRaisesRegex(RuntimeError, "inventory"):
+                    self.install()
+                self.assertFalse(bundles.skill_resources_ready(self.destination, self.uid))
 
     def test_stale_resources_removed_but_edits_and_personal_files_preserved(self) -> None:
         obsolete = self.resource("references/old/update.md", b"old")
@@ -385,6 +401,25 @@ class AgentSkillBundleTests(unittest.TestCase):
         (self.destination / "SKILL.md").write_bytes(b"Personal skill\n")
         self.assertFalse(remove_skill_bundle(self.destination, self.uid))
         self.assertEqual((self.destination / "references/update.md").read_bytes(), b"managed")
+
+    def test_mentions_of_a_managed_marker_do_not_authorize_refresh_or_removal(self) -> None:
+        self.resource("references/update.md", b"managed")
+        self.install()
+        entrypoint = self.destination / "SKILL.md"
+        for personal in (
+            b"---\nname: personal\n---\nExample\n```yaml\nmetadata:\n  managed-by: basaltwater\n```\n",
+            b"---\nmetadata:\n  managed-by: basaltwater-local\n---\n",
+            b"---\ndescription: 'managed-by: basaltwater'\n---\n",
+            b"Personal skill\nmanaged-by: basaltwater\n",
+        ):
+            with self.subTest(personal=personal):
+                entrypoint.write_bytes(personal)
+                self.assertFalse(bundles.skill_resources_ready(self.destination, self.uid))
+                with self.assertRaisesRegex(RuntimeError, "unmanaged agent skill"):
+                    self.install()
+                self.assertFalse(remove_skill_bundle(self.destination, self.uid))
+                self.assertEqual(entrypoint.read_bytes(), personal)
+                self.assertEqual((self.destination / "references/update.md").read_bytes(), b"managed")
 
     def test_retirement_preserves_modified_resources(self) -> None:
         self.resource("references/update.md", b"managed")

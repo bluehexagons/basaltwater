@@ -182,9 +182,11 @@ class SkillCatalogTests(unittest.TestCase):
 
     def test_same_name_personal_override_is_preserved_and_reported(self) -> None:
         destination = self.install()
-        (destination / "SKILL.md").write_text("Personal override\n")
-        self.assertEqual(self.status(), "personal")
-        self.assertEqual((destination / "SKILL.md").read_text(), "Personal override\n")
+        for text in ("Personal override\n", "---\nname: personal\n---\nExample\n  managed-by: basaltwater\n"):
+            with self.subTest(text=text):
+                (destination / "SKILL.md").write_text(text)
+                self.assertEqual(self.status(), "personal")
+                self.assertEqual((destination / "SKILL.md").read_text(), text)
 
     def test_unsafe_files_and_symlink_ancestors_are_reported_without_following(self) -> None:
         destination = self.install()

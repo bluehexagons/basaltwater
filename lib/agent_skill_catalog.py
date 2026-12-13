@@ -11,12 +11,12 @@ import stat
 from lib.agent_skill_bundles import (
     SKILL_CATALOG_PROVIDERS,
     _INVENTORY,
-    _MARKER,
     _digest,
     _inventory,
     _read,
     _source_bundle,
     check_skill_path,
+    managed_entrypoint,
 )
 from lib.validation import validate_filesystem_path
 
@@ -132,7 +132,7 @@ def inspect_skill_catalogs(home: str, *, names: Collection[str] | None = None) -
                     entrypoint_size = _measurement("incomplete")
                 elif (destination / "SKILL.md").stat().st_mode & 0o022:
                     status = "unsafe"
-                elif _MARKER not in entrypoint:
+                elif not managed_entrypoint(entrypoint):
                     status = "personal"
                 else:
                     entrypoint_size = _measure(entrypoint)
@@ -142,8 +142,6 @@ def inspect_skill_catalogs(home: str, *, names: Collection[str] | None = None) -
                         status = "incomplete"
                     inventory = destination / _INVENTORY
                     provenance["delivery_metadata"] = "resource-inventory" if inventory.exists() else "unknown-legacy"
-                    if inventory.exists() and inventory.stat().st_mode & 0o022:
-                        raise RuntimeError(f"Unsafe managed agent skill inventory: {inventory}")
                     expected_inventory = {
                         name: _digest(content)
                         for name, (content, _mode) in files.items() if name != "SKILL.md"
