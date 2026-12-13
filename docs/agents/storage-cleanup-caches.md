@@ -1,4 +1,4 @@
-# Clean up Go and Podman caches
+# Review tool downloads and clean up Go and Podman caches
 
 [Topic index](storage-cleanup.md)
 
@@ -16,7 +16,7 @@ Labels identify review guidance, never deletion eligibility or verified disuse.
 | `npm-content` (`~/.npm`, `~/.npm/_cacache`) | Inspect content-cache metadata and active package managers. `npm cache verify` garbage-collects data and requires write authorization. Approved `npm --cache /exact/cache cache clean --force` evicts downloaded content; preserve configuration and active npx installations. Later installs may need network downloads. |
 | `go-build` | Preview `basaltw agent storage clean-go-build --json`; use `--apply` within approved scope. The shared guard distinguishes completed `go run` wrappers from builds. Keep modules and source; later builds recompile. |
 | `containers` (rootless Podman) | Use `basaltw agent storage clean-podman --json`; review old unused testing images, including tagged images, and abandoned Buildah builders. Reuse compatible images first; ordinary containers, volumes, mounted/pinned builders and persistent cache mounts are retained. |
-| `playwright-browsers` (`ms-playwright`) | Match `.links` package registrations, their `browsers.json` revisions and live browser/MCP references. Keep latest testing browsers and older revisions still required by projects or managed tools. Use owner-native unused-version cleanup only after checking dependencies; sorting revision numbers or modification times is insufficient. |
+| `playwright-browsers` (`ms-playwright`) | Preview [download retention](#browser-and-node-downloads). Keep revisions used by managed runtimes and projects. Playwright registrations alone can miss installed dependencies. |
 | `project-toolchain` (`*-toolchain`) | A name-based review hint for project caches such as build/release toolchain pairs. Read project installers and version/checksum locks; separate download archives from installed editors, SDKs, export templates and evidence. Confirm duplicate content by checksum and active use before choosing exact archive removals. Preserve required installed tools and a verified archive copy; installers may download missing archives again. |
 
 These checks travel with Basaltwater rather than recording one VM's sizes,
@@ -33,6 +33,42 @@ it read-only. npm documents its garbage collection in the
 [cache command reference](https://docs.npmjs.com/cli/v11/commands/npm-cache/).
 Do not retry an EROFS failure through another integration or assume an unchanged
 byte count proves that no cache entry changed.
+
+## Browser and Node downloads
+
+Run `basaltw agent storage downloads --json` as the login user to preview the
+next full user-cache maintenance pass. It reads local metadata without running
+project code, downloading packages or changing files. Each cache reports
+`candidate_bytes` before activity and batch checks. Check each item's `reason`
+before counting on that space. For example, `process_coverage` means this shell
+cannot inspect all account processes. The managed launcher checks again with
+its protected-process observer. A deferred inventory can be incomplete.
+
+Full maintenance considers up to eight downloads per cache per pass, each at
+least 14 days old, even under disk pressure. The reduced agent-storage pass
+skips both caches.
+
+- **Playwright** checks the default `~/.cache/ms-playwright` against the stable
+  and MCP releases. It keeps the active release, its immediate predecessor,
+  newer releases, running servers and external package registrations. Only
+  older managed Chromium, headless shell, Firefox and FFmpeg revisions with a
+  matching setup marker and a complete newer replacement qualify. It leaves
+  custom downloads, registration files and runtime packages in place.
+- **Project dependencies** can reuse a cached revision without registering it.
+  Maintenance checks installed Node and Python Playwright manifests under
+  `~/repos`, `~/.t3/{worktrees,runtime/versions}`,
+  `~/.local/share/basaltwater/{worktrees,t3code}`, `~/.npm/_npx`,
+  `~/.nvm/versions/node` and `~/.local/lib`. It skips Git metadata. Incomplete
+  scans, ambiguous registrations or installer activity defer browser cleanup.
+  For unregistered consumers elsewhere or offline use, create
+  `~/.cache/ms-playwright/.basaltwater-keep` to disable this browser policy.
+  Remove that file to resume it.
+- **NVM** checks Linux x64 and arm64 binary archives in `~/.nvm/.cache/bin`
+  while holding the existing runtime lock. It keeps downloads for installed
+  Node versions and the two highest cached versions per major and architecture.
+  It leaves source archives, installed runtimes, aliases and global packages
+  alone. Separate [host maintenance](../storage/host-maintenance.md) can clear
+  the full NVM cache for explicitly selected accounts.
 
 ## Go build cache cleanup
 

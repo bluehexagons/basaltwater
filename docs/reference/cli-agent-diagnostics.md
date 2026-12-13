@@ -23,6 +23,7 @@ basaltw agent doctor --capability development --json
 basaltw agent resources --json
 basaltw agent storage inspect --json
 basaltw agent storage list-artifacts --json
+basaltw agent storage downloads --json
 basaltw agent storage clean-podman --json
 basaltw agent containers inspect --engine podman --json
 basaltw agent graphics doctor --context xvfb --json
@@ -274,6 +275,16 @@ further. The directory requires local storage with user extended attributes.
   Cancellation cannot recover removed files.
 
 See [maintenance safeguards](../operations/maintenance-state.md#disposable-agent-output).
+
+## Tool download retention
+
+`basaltw agent storage downloads --json` previews the current user's
+[Playwright and NVM retention policy](../agents/storage-cleanup-caches.md#browser-and-node-downloads).
+It has no apply mode. Each entry in `caches` includes a status, per-item reasons,
+candidate bytes before activity checks and zero removed bytes. An incomplete
+inventory returns `ok: false`. A complete inventory can still include downloads
+blocked by active processes or limited process visibility. Full user-cache
+maintenance rechecks eligibility before deleting anything.
 
 ## Podman images
 

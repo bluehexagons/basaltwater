@@ -12,8 +12,8 @@ from typing import Literal
 
 
 MAX_RESPONSE_BYTES = 1024 * 1024
-CacheName = Literal["electron", "pip", "uv", "basaltwater-artifacts"]
-_CACHE_NAMES = ("electron", "pip", "uv", "basaltwater-artifacts")
+CacheName = Literal["electron", "pip", "uv", "basaltwater-artifacts", "ms-playwright", "nvm-downloads"]
+_CACHE_NAMES = ("electron", "pip", "uv", "basaltwater-artifacts", "ms-playwright", "nvm-downloads")
 _observer: ContextVar[ProcessObserver | None] = ContextVar("cleanup_process_observer", default=None)
 
 

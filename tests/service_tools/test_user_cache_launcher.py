@@ -212,7 +212,10 @@ class ProcessInspectionTests(unittest.TestCase):
         (other / "fd/3").symlink_to("/home/agent/.cache/uv/wheel")
         self.assertEqual(launcher._active_caches(1000, "/home/agent"), ["electron"])
         (account / "fd/6").symlink_to("/home/agent/.cache/basaltwater-artifacts/id/output")
-        self.assertEqual(launcher._active_caches(1000, "/home/agent"), ["basaltwater-artifacts", "electron"])
+        (account / "fd/7").symlink_to("/home/agent/.cache/ms-playwright/chromium-1234/chrome")
+        (account / "fd/8").symlink_to("/home/agent/.nvm/.cache/bin/node-v24.0.0-linux-x64/node.tar.xz")
+        self.assertEqual(launcher._active_caches(1000, "/home/agent"),
+                         ["basaltwater-artifacts", "electron", "ms-playwright", "nvm-downloads"])
         with patch.object(launcher, "MAX_FDS", 1):
             with self.assertRaisesRegex(OSError, "descriptor inventory limit"):
                 launcher._active_caches(1000, "/home/agent")
@@ -292,7 +295,8 @@ class ObserverClientTests(unittest.TestCase):
 
     def test_cache_observations_are_fresh_and_refuse_unrecognized_labels(self):
         channel = self.transport()
-        channel.recv.side_effect = [b'{"active_caches":["electron"]}\n', b'{"active_caches":[]}\n',
+        channel.recv.side_effect = [b'{"active_caches":["electron","ms-playwright","nvm-downloads"]}\n',
+                                    b'{"active_caches":[]}\n',
                                     b'{"active_caches":["/home/agent/.cache/electron"]}\n']
         with client.use_process_observer(12):
             self.assertTrue(client.observed_cache_in_use("electron"))

@@ -24,7 +24,7 @@ _ROOTS = (
     (".local/share/basaltwater/worktrees", "managed-worktrees", "Basaltwater-owned worktrees: inspect workspace status and preview workspace remove; preserve dirty/unmerged/unowned work and ignored evidence. T3 owns its separate worktrees."),
     (".local/state/basaltwater/agent-backups", "agent-backups", "Recovery snapshots: use managed agent maintenance and preserve the selected rollback and running executables; age alone does not establish redundancy."),
     (".nvm/versions/node", "node-runtimes", "Check active processes, nvm aliases, project .nvmrc/.node-version/package engines and per-version global packages before approved nvm uninstall of an exact unused version."),
-    (".nvm/.cache", "node-downloads", "Downloaded Node archives, separate from installed versions; native nvm cache clear costs future downloads and must not race an installation."),
+    (".nvm/.cache", "node-downloads", "Preview daily archive retention with basaltw agent storage downloads. Preserve installed versions and current or rollback downloads."),
     ("go/pkg/mod", "go-modules", "Module downloads can include active Go toolchains. Check go env GOMODCACHE/GOTOOLCHAIN and project/offline dependencies; build-cache cleanup does not authorize go clean -modcache."),
     (".local/share/containers/storage", "container-storage", "Preview agent storage clean-podman for old unused testing images (including tagged images) and abandoned Buildah builders. Reuse compatible images; preserve active work, ordinary containers and volumes; never remove overlay storage directly."),
     (".local/share/godot/export_templates", "godot-templates", "Preserve versions required by project toolchain locks and exports; these are installed templates, not redundant download archives."),
@@ -67,7 +67,7 @@ _CACHE_REVIEWS = {
         "cost": "Later builds recompile.",
     },
     "playwright-browsers": {
-        "check": "Match .links package registrations and their browsers.json revisions to installed payloads and active browser/MCP references before owner-native unused-version cleanup.",
+        "check": "Preview managed revision retention with basaltw agent storage downloads. Check project registrations, installed dependencies and active browser/MCP references.",
         "preserve": "Keep the latest testing browsers AND older revisions required by installed projects or managed tooling; revision age alone is insufficient.",
         "cost": "Removed browser payloads require downloads; different Playwright packages can require different revisions.",
     },
@@ -469,6 +469,7 @@ def add_storage_parser(commands: argparse._SubParsersAction) -> None:
     mode.add_argument("--dry-run", action="store_true", help="Preview without deleting (default)")
     mode.add_argument("--apply", action="store_true", help="Remove the rule's generated directories after preflight")
     clean.add_argument("--json", action="store_true", help="Emit one JSON result object")
+    actions.add_parser("downloads", help="Preview daily retention for managed Playwright and NVM downloads without deleting files")
     go = actions.add_parser("clean-go-build", help="Preview native Go build-cache cleanup with active-build checks")
     go.add_argument("--apply", action="store_true", help="Execute go clean -cache within authorized cleanup scope")
     podman = actions.add_parser("clean-podman", help="Preview age-limited unused test images and abandoned Buildah builders")
@@ -491,6 +492,14 @@ def run_storage_command(args: argparse.Namespace) -> int:
             else:
                 result = list_artifacts(home)
             return write_result(success(**result))
+        if args.agent_storage_command == "downloads":
+            from lib.download_cache import download_caches
+
+            caches = download_caches(pwd.getpwuid(os.geteuid()).pw_dir)
+            return write_result(from_report(
+                {"read_only": True, "caches": caches}, ok=all(c["status"] != "deferred" for c in caches),
+                issue="inventory_incomplete", error="Check the deferred cache before relying on its preview",
+            ))
         if args.agent_storage_command == "clean-podman":
             from lib.podman_cleanup import clean_podman_images
 

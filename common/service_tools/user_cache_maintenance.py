@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass
 from logging import INFO, WARNING
 from typing import Literal
@@ -28,6 +29,7 @@ from lib.agent_storage import (
 )
 from lib.cleanup_paths import process_uses_path, remove_checked_path
 from lib.cleanup_process_observer import CacheName, observed_cache_in_use, use_process_observer
+from lib.download_cache import download_caches
 from lib.go_cache_cleanup import clean_go_build_cache
 from lib.logging_utils import get_service_logger, log_event
 from lib.t3code_runtime import (
@@ -1300,6 +1302,11 @@ def run_user_cache_maintenance(context: UserContext, *, dry_run: bool) -> list[s
               selected=artifacts["selected"], deferred=artifacts["deferred"])
     failures.extend(artifacts["failures"])
     failures.extend(cleanup_podman_images(context, dry_run=dry_run))
+    for result in download_caches(context.home, apply=not dry_run):
+        counts = Counter(item["reason"] for item in result.pop("items"))
+        log_event(logger, "Tool download retention", **result, counts=dict(counts))
+        if result["status"] == "failed":
+            failures.append(f"{result['cache']} cleanup: {result['issue']}")
     failures.extend(cleanup_electron_downloads(context, dry_run=dry_run))
     failures.extend(cleanup_uv_cache(context, dry_run=dry_run))
     failures.extend(cleanup_npm_cache(context, dry_run=dry_run))

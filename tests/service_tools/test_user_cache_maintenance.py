@@ -460,6 +460,11 @@ class TestUserCachePolicies(unittest.TestCase):
         ) as artifacts, patch.object(
             user_cache_maintenance, "cleanup_podman_images", return_value=["Podman failed"],
         ) as podman, patch.object(
+            user_cache_maintenance, "download_caches", return_value=[
+                {"cache": "ms-playwright", "status": "deferred", "items": []},
+                {"cache": "nvm-downloads", "status": "failed", "issue": "disposal_failed", "items": []},
+            ],
+        ) as downloads, patch.object(
             user_cache_maintenance, "cleanup_electron_downloads", return_value=[],
         ), patch.object(user_cache_maintenance, "cleanup_uv_cache", return_value=[]), patch.object(
             user_cache_maintenance, "cleanup_npm_cache", return_value=["npm failed"],
@@ -468,11 +473,12 @@ class TestUserCachePolicies(unittest.TestCase):
         ), patch.object(user_cache_maintenance, "cleanup_agent_caches", return_value=[]):
             self.assertEqual(
                 user_cache_maintenance.run_user_cache_maintenance(self.context, dry_run=True),
-                ["artifact failed", "Podman failed", "npm failed"],
+                ["artifact failed", "Podman failed", "nvm-downloads cleanup: disposal_failed", "npm failed"],
             )
         self.assertEqual(artifacts.call_args.args, (self.context.home,))
         self.assertTrue(artifacts.call_args.kwargs["dry_run"])
         podman.assert_called_once_with(self.context, dry_run=True)
+        downloads.assert_called_once_with(self.context.home, apply=False)
 
     def test_exact_restricted_deferral_is_informational_and_explicitly_skipped(self):
         result = {
@@ -771,7 +777,7 @@ class TestUserCacheMain(unittest.TestCase):
                 stack.enter_context(patch.object(user_cache_maintenance, "clean_artifacts",
                                                  return_value={"selected": 0, "deferred": 0, "failures": []}))
                 log = stack.enter_context(patch.object(user_cache_maintenance, "log_event"))
-                for policy in ("cleanup_agent_storage", "cleanup_electron_downloads", "cleanup_uv_cache",
+                for policy in ("cleanup_agent_storage", "download_caches", "cleanup_electron_downloads", "cleanup_uv_cache",
                                "cleanup_pip_cache", "cleanup_go_cache", "cleanup_agent_caches"):
                     stack.enter_context(patch.object(user_cache_maintenance, policy, return_value=[]))
                 stack.enter_context(patch.object(user_cache_maintenance, "cleanup_npm_cache", return_value=other_errors))

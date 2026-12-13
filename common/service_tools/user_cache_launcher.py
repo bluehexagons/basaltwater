@@ -27,7 +27,7 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_PROCESSES = 100000
 SCAN_SECONDS = 10
 MAX_FDS = 4096
-_CACHE_NAMES = ("electron", "pip", "uv", "basaltwater-artifacts")
+_CACHE_NAMES = ("electron", "pip", "uv", "basaltwater-artifacts", "ms-playwright")
 _Observation = TypeVar("_Observation")
 
 
@@ -156,6 +156,7 @@ def _executables(uid: int) -> list[str]:
 def _active_caches(uid: int, home: str) -> list[str]:
     """Return only fixed cache labels with known open files or process paths."""
     roots = {name: os.path.join(home, ".cache", name) for name in _CACHE_NAMES}
+    roots["nvm-downloads"] = os.path.join(home, ".nvm", ".cache", "bin")
 
     def read(descriptor: int, deadline: float) -> set[str]:
         active: set[str] = set()
@@ -165,7 +166,7 @@ def _active_caches(uid: int, home: str) -> list[str]:
             for name, root in roots.items():
                 # Maintenance holds the pool directory open for locking. Only
                 # its children are candidates, never the pool itself.
-                if name == "basaltwater-artifacts" and target == root:
+                if name in {"basaltwater-artifacts", "ms-playwright"} and target == root:
                     continue
                 if target == root or target.startswith(root + "/"):
                     active.add(name)

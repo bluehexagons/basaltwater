@@ -66,10 +66,13 @@ Setup puts the verified package in its permanent release directory before
 running Playwright's installer. This keeps the user's browser cache registration
 valid after staging ends. A refresh repairs a missing or mismatched registration
 through the installer even when the Chromium executable is already present.
-Only a successful smoke test switches the `current` link. Previous releases stay
-available, and managed installs disable browser garbage collection to protect
-other consumers. Review [browser cache references](storage-cleanup-caches.md#shared-cache-conventions)
-before considering removal of older payloads. The root-owned package
+Only a successful smoke test switches the `current` link. Managed installs
+disable Playwright's own garbage collection. Full user-cache maintenance
+protects the active and preceding release of both runtimes and checks other
+consumers before retiring superseded downloads. Previous package directories
+stay available, but older releases may need a fresh browser download. Preview
+[download retention](storage-cleanup-caches.md#browser-and-node-downloads) with
+`basaltw agent storage downloads --json`. The root-owned package
 installs use isolated npm configuration with lifecycle scripts disabled.
 Both use the latest supported Node LTS from `/opt/basaltwater-node/current`.
 The [service runtime installer](../../lib/service_node.py) verifies each Linux

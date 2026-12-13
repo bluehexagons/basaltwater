@@ -209,6 +209,10 @@ bounded policies:
   runtimes qualify after seven days without modifications. Pending updates,
   unreadable or unknown state, and changes to state during cleanup prevent
   removal. Staging directories and the legacy installation are left alone.
+- [Playwright and NVM download retention](../agents/storage-cleanup-caches.md#browser-and-node-downloads)
+  runs during full setup cleanup and daily maintenance. It checks superseded
+  downloads after 14 days and preserves active and rollback versions. Preview
+  with `basaltw agent storage downloads --json`.
 - Recognized Linux Electron download ZIPs under `~/.cache/electron` expire
   after 30 days, or after one day under disk pressure. Installed Electron apps,
   browser profiles, and other archives are not selected.
@@ -237,7 +241,7 @@ Cache eviction is deferred while a matching tool or referencing process is
 running, including processes that reference the cache only through an open file.
 Descriptor inspection is bounded; unavailable coverage, including protected
 account processes, defers broader cache maintenance. For the default Electron,
-pip, uv and disposable artifact paths, the managed launcher also checks protected account
+Playwright, NVM download, pip, uv and disposable artifact paths, the managed launcher also checks protected account
 processes. It returns only the labels of caches with an open file, working
 directory, or executable inside them. Known references, scan failures, and
 custom paths with incomplete coverage still defer deletion.
@@ -271,7 +275,7 @@ deferrals without creating or removing directories.
 
 ### Disposal safeguards
 
-Standalone Codex release, T3 runtime, numbered T3 log rotation, Electron download,
+Standalone Codex release, T3 runtime, numbered T3 log rotation, tool download,
 generic rebuildable-cache, stale-tool-temp, named Basaltwater-temp and crash-file
 disposal rechecks device/inode, ownership, type and modification time immediately
 before acting, along with each policy's state and active-use checks. T3 runtime

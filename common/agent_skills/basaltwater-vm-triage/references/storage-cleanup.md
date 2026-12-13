@@ -47,9 +47,11 @@ do not establish that no entry changed.
 
 Use the inventory's `cleanup_convention` labels and referenced checks for Go,
 Playwright and project toolchain caches. Read the
-[shared cache conventions](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/storage-cleanup.md#shared-cache-conventions)
-when relevant. Keep current testing browsers and older revisions required by
-installed projects or managed tooling. Toolchain archives need installer/lock
+[shared cache conventions](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/storage-cleanup-caches.md#shared-cache-conventions)
+when relevant. Preview the full maintenance policy for Playwright and NVM
+with `basaltw agent storage downloads --json`. Candidate bytes precede activity
+checks. Review per-item reasons and preserve browsers needed by unregistered
+projects outside the usual workspaces. Toolchain archives need installer/lock
 and checksum checks; preserve required installed tools and export templates.
 For Go build-cache cleanup, preview `basaltw agent storage clean-go-build --json`
 and add `--apply` within approved scope. Its shared activity check distinguishes

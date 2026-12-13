@@ -35,13 +35,13 @@ def runtime_directory(nvm_dir: str | Path, version: str) -> Path:
 
 
 @contextmanager
-def runtime_lock(nvm_dir: str | Path) -> Iterator[None]:
+def runtime_lock(nvm_dir: str | Path, *, create: bool = True) -> Iterator[None]:
     """Serialize project protection and automatic removal in this NVM root."""
     import fcntl
 
     root = runtime_directory(nvm_dir, "0.0.0").parents[2]
     descriptor = os.open(root / ".basaltwater-runtime.lock",
-                         os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+                         (os.O_CREAT if create else 0) | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
