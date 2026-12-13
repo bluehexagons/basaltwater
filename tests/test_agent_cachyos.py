@@ -396,6 +396,14 @@ class CachyOSSetupTests(unittest.TestCase):
         ):
             self.assertIn(package, packages)
 
+    def test_av_tools_fill_partial_ffmpeg_installations(self):
+        config = self.config("--av-tools")
+        for missing in ({"ffprobe"}, {"ffmpeg"}, {"ffmpeg", "ffprobe"}, set()):
+            with self.subTest(missing=missing), patch.object(steps, "_home", return_value=Path("/home/human")), \
+                    patch.object(steps.shutil, "which", side_effect=lambda name, **kw:
+                                 None if name in missing else "/fixture/" + name):
+                self.assertEqual(steps.cachyos_packages(config).count("ffmpeg"), int(bool(missing)))
+
     def test_media_and_graphics_bundles_include_all_promised_commands(self):
         config = self.config("--av-tools", "--gl-tools")
         with patch.object(steps, "_home", return_value=Path("/home/human")), \

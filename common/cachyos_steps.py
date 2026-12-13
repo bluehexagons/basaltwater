@@ -67,7 +67,11 @@ CACHYOS_AUTOMATION_PACKAGES = (
     "python-gobject", "at-spi2-core", "gstreamer", "gst-plugins-base",
     "gst-plugin-pipewire", "gtk3", "libxkbcommon", "libkscreen",
 )
-CACHYOS_AV_COMMANDS = ("ffmpeg", "ffprobe", "magick", "exiftool")
+CACHYOS_AV_PACKAGES = (
+    ("ffmpeg", "ffmpeg"), ("ffprobe", "ffmpeg"),
+    ("magick", "imagemagick"), ("exiftool", "perl-image-exiftool"),
+)
+CACHYOS_AV_COMMANDS = tuple(command for command, _ in CACHYOS_AV_PACKAGES)
 CACHYOS_AUDIO_PACKAGES = ("sox", "alsa-utils", "libpulse")
 # PipeWire/WirePlumber belong to the existing KDE installation. Check their
 # clients without installing/replacing audio servers or changing user routing.
@@ -258,7 +262,7 @@ def cachyos_packages(config: SetupConfig) -> list[str]:
     if config.install_godot:
         commands += [("godot", "godot")]
     if config.install_av_tools:
-        commands += [("ffmpeg", "ffmpeg"), ("magick", "imagemagick"), ("exiftool", "perl-image-exiftool")]
+        commands.extend(CACHYOS_AV_PACKAGES)
     if config.install_audio_tools:
         packages.extend(CACHYOS_AUDIO_PACKAGES)
     if config.install_gl_tools:
@@ -292,7 +296,7 @@ def cachyos_packages(config: SetupConfig) -> list[str]:
             packages.append(package)
     if config.web_interfaces:
         packages.append("python")  # node-gyp builds
-    return packages
+    return list(dict.fromkeys(packages))
 
 
 def report_cachyos_host_health(config: SetupConfig) -> None:
