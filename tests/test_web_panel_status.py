@@ -288,6 +288,18 @@ class StatusTest(unittest.TestCase):
             self.assertEqual(self.state.status.read("storage-cleanup")["data"]["state"], "idle")
         self.assertEqual(list(Path(self.home).iterdir()), [])
 
+    def test_agent_summary_retains_known_outcomes_without_exposing_arbitrary_text(self) -> None:
+        manager = Mock(error="")
+        for process, outcome, expected in (
+            ("completed", "waiting", "waiting"), ("completed", "blocked", "blocked"),
+            ("completed", "failed", "failed"), ("completed", "progress", "progress"),
+            ("completed", "complete", "completed"), ("completed", "private text", "completed"),
+            ("failed", "blocked", "blocked"), ("interrupted", "complete", "interrupted"),
+        ):
+            with self.subTest(process=process, outcome=outcome):
+                manager.snapshot.return_value = {"tasks": [], "runs": [{"status": process, "outcome": outcome}]}
+                self.assertEqual(status.agent_summary(manager)["latest"], expected)
+
     def test_agent_and_scan_summaries_exclude_private_content(self) -> None:
         task = {"queued": True, "prompt": "SECRET", "directory": "/private/work"}
         run = {"status": "running", "started_at": 100, "task": task, "output": "SECRET"}

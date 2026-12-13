@@ -7,12 +7,13 @@ from datetime import datetime, timezone
 from typing import Any
 
 from lib.agent_tasks import repeat_seconds
+from common.service_tools.web_panel_status import run_label
 
 FILTERS = {
     "tasks": {"all": "All tasks", "review": "Needs review", "running": "Running", "queued": "Queued",
               "scheduled": "Scheduled", "paused": "Paused", "draft": "Drafts", "finished": "Finished"},
     "history": {"all": "All runs", "running": "Running", "issues": "Failed or blocked",
-                "completed": "Completed", "cancelled": "Cancelled"},
+                "waiting": "Waiting", "progress": "Progress reported", "completed": "Completed", "cancelled": "Cancelled"},
 }
 
 
@@ -53,13 +54,6 @@ def _other_schedules(tasks: list[dict[str, Any]]) -> str:
     once = sum(task["enabled"] and task["interval"] == "once" and not repeat_seconds(task) for task in tasks)
     events = sum(task["enabled"] and task["interval"] == "event" for task in tasks)
     return f" · {once} one-time · {events} event" if once or events else ""
-
-
-def run_label(run: dict[str, Any]) -> str:
-    """Preserve process interruptions and show blocked outcomes even on a nonzero exit."""
-    if run["status"] == "completed" or run["status"] == "failed" and run.get("outcome") == "blocked":
-        return run.get("outcome") or run["status"]
-    return run["status"]
 
 
 def run_failed(run: dict[str, Any]) -> bool:

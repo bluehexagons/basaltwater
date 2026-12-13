@@ -450,7 +450,7 @@ def _focus(features, host, web, agents) -> str:
     if features.prompts:
         data = agents["data"] if agents else {}
         problem = (not agents or agents["freshness"] != "fresh"
-                   or data.get("paused") or data.get("scheduler_error") or data.get("latest") in {"failed", "interrupted"})
+                   or data.get("paused") or data.get("scheduler_error") or data.get("latest") in {"failed", "blocked", "interrupted"})
         notices += link("agents", "/agents", "Review agent activity" if problem else "")
         active, queued = data.get("running", 0), data.get("queued", 0)
         actions += link("work", "/agents?view=tasks", f"{active} running · {queued} queued" if active or queued else "")

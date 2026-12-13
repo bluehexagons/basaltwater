@@ -220,15 +220,27 @@ def service_snapshot(reading: Reading) -> dict[str, Any]:
                     incomplete=reading.failed or any(row["value"] == "Unavailable" for row in metrics))
 
 
+def run_label(run: dict[str, Any]) -> str:
+    """Preserve interruptions and only publish known outcomes from a finished process."""
+    process = run["status"]
+    outcome = run.get("outcome")
+    if process == "completed" and outcome in ("complete", "waiting", "progress", "blocked", "failed"):
+        return outcome
+    if process == "failed" and outcome == "blocked":
+        return "blocked"
+    return process
+
+
 def agent_summary(manager: Any) -> dict[str, Any]:
     value = manager.snapshot()
     tasks, runs = value["tasks"], value["runs"]
     active = next((run for run in runs if run["status"] == "running"), None)
     latest = next((run for run in reversed(runs) if run["status"] != "running"), None)
+    outcome = run_label(latest) if latest else "not-run"
     return {"running": sum(run["status"] == "running" for run in runs),
             "queued": sum(bool(task["queued"]) for task in tasks), "saved": len(tasks),
             "paused": sum(bool(task.get("auto_paused")) for task in tasks),
-            "latest": latest["status"] if latest else "not-run",
+            "latest": "completed" if outcome == "complete" else outcome,
             "started_at": active["started_at"] if active else None,
             "scheduler_error": bool(manager.error)}
 

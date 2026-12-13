@@ -106,6 +106,8 @@ def summary_region(resource: str, label: str, content: str, value: dict[str, Any
         data = value["data"]
         if resource == "agents":
             latest = "No runs yet" if data["latest"] == "not-run" else "Latest run " + data["latest"]
+            if data["latest"] == "progress":
+                latest = "Latest run reported progress"
             summary = (f'{data["running"]} running · {data["queued"]} queued · {data["saved"]} saved · '
                        f'{data["paused"]} auto-paused · {latest}'
                        + (' · Scheduler needs attention' if data["scheduler_error"] else ''))

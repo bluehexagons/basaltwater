@@ -99,7 +99,8 @@ def render_history(state: Any, query: dict[str, str], tasks: list[dict[str, Any]
     counts["all"] = len(runs)
     history = []
     for run in reversed(runs):
-        group = "issues" if run_failed(run) else run["status"]
+        outcome = run_label(run)
+        group = "issues" if run_failed(run) else "completed" if outcome == "complete" else outcome
         counts[group] += 1
         if selected in {"all", group}:
             history.append(_render_run(manager, run, state.csrf_token, now, selected=query.get("run") == run["id"],

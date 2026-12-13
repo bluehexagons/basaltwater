@@ -86,6 +86,19 @@ test('dashboard accepts complete resource data and ignores malformed embedded sn
   assert.equal(dashboard('agents', snapshot('agents', {})).root.dataset.sourceHealth, undefined);
 });
 
+test('a blocked outcome raises the dashboard notice until the next successful run', async () => {
+  const focus = new Element();
+  const agents = {running: 0, queued: 0, saved: 1, paused: 0, latest: 'blocked', scheduler_error: false, started_at: null};
+  const value = {...snapshot('agents', agents), freshness: 'fresh', observed_at: new Date().toISOString()};
+  const {refresh, summary} = dashboard('agents', value, () => Response.json(value), {'[data-focus="agents"]': focus});
+  assert.equal(focus.hidden, false);
+  assert.equal(focus.textContent, 'Review agent activity');
+  agents.latest = 'completed';
+  await refresh();
+  assert.equal(focus.hidden, true);
+  assert.match(summary.textContent, /Latest run completed/);
+});
+
 test('only a current agent observation can point to the previous run report', async () => {
   const report = new Element();
   report.hidden = true;

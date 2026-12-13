@@ -40,7 +40,7 @@
   // checks independent of DOM state and derive the render types from them.
   function createSnapshotReader() {
     const serviceStates = ['ready', 'attention', 'unavailable', 'unchecked'] as const;
-    const agentStates = ['running', 'completed', 'failed', 'cancelled', 'interrupted', 'not-run'] as const;
+    const agentStates = ['running', 'completed', 'waiting', 'progress', 'blocked', 'failed', 'cancelled', 'interrupted', 'not-run'] as const;
 
     interface WebService {
       id: string;
@@ -291,7 +291,8 @@
         break;
       }
       case 'agents': {
-        const latest = data.latest === 'not-run' ? 'No runs yet' : 'Latest run ' + data.latest;
+        const latest = data.latest === 'not-run' ? 'No runs yet'
+          : data.latest === 'progress' ? 'Latest run reported progress' : 'Latest run ' + data.latest;
         setText(root, '[data-panel-summary]', `${data.running} running · ${data.queued} queued · ${data.saved} saved · `
           + `${data.paused} auto-paused · ${latest}` + (data.schedulerError ? ' · Scheduler needs attention' : ''));
         renderElapsed(root, data.startedAt);
@@ -352,7 +353,8 @@
       const count = data.attention + data.unavailable;
       updateFocus('web', count ? `Check ${count} web service${count === 1 ? '' : 's'}` : limited ? 'Check service readings' : '');
     } else if (data?.resource === 'agents' || data === null) {
-      const issue = limited || data?.paused || data?.schedulerError || data?.latest === 'failed' || data?.latest === 'interrupted';
+      const issue = limited || data?.paused || data?.schedulerError || data?.latest === 'failed'
+        || data?.latest === 'interrupted' || data?.latest === 'blocked';
       updateFocus('agents', issue ? 'Review agent activity' : '');
       updateFocus('work', data && source !== 'unavailable' && (data.running || data.queued)
         ? `${data.running} running · ${data.queued} queued` : '');

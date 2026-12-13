@@ -137,7 +137,9 @@ events; collection health remains visible beside the counts.
 The dashboard's Agent activity section reads bounded saved task state without
 launching diagnostics, tools, or prompts. It counts panel tasks only: active and
 queued runs, enabled schedules, drafts, automatically paused tasks, and saved
-tasks whose latest retained outcome failed or was interrupted. Removed tasks
+tasks whose latest retained outcome failed, was blocked or was interrupted. The
+live summary and history filters use the reported task outcome when available.
+Waiting and progress reports stay separate from completed work. Removed tasks
 do not contribute to the attention count. The latest finished run remains
 available while retained, including after its task is removed. Missing storage
 is shown as unavailable; a scheduler error is displayed alongside saved counts.

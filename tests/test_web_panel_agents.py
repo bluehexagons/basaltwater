@@ -1461,6 +1461,12 @@ class AgentScreenTest(unittest.TestCase):
             manager.tick(now=101)
         self.assertIn("Daily inspection", render("view=history&filter=issues"))
         self.assertIn("No runs match", render("view=history&filter=completed"))
+        snapshot = manager.snapshot()
+        with patch.object(manager, "snapshot", return_value=snapshot):
+            for outcome, group in (("blocked", "issues"), ("waiting", "waiting"), ("progress", "progress")):
+                snapshot["runs"][0].update(status="completed", outcome=outcome)
+                self.assertIn("Daily inspection", render("view=history&filter=" + group))
+                self.assertIn("No runs match", render("view=history&filter=completed"))
         for bad in ("view=history&filter=draft", "view=tasks&filter=paused&filter=queued", "view=new&filter=all"):
             with self.assertRaises(ValueError):
                 agents.parse_agent_query(bad)
