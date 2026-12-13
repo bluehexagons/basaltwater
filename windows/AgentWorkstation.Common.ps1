@@ -311,6 +311,7 @@ function Invoke-NativeAgentSetup {
     param([Parameter(Mandatory=$true)][string]$Source,
           [string[]]$AgentTool = @(), [switch]$Node, [switch]$Python,
           [switch]$Go, [switch]$NodeVersions, [switch]$GameDev, [switch]$ShaderTools, [switch]$Godot, [switch]$Sunshine, [switch]$AvTools,
+          [switch]$ImageMagick, [switch]$RenderDoc, [switch]$ObsStudio, [switch]$Jq,
           [string]$StorageRoot = '',
           [switch]$T3CodeDesktop, [switch]$Plan)
     $selected = @('gh')
@@ -421,6 +422,13 @@ function Invoke-NativeAgentSetup {
             . (Join-Path $Source 'windows\Media.Common.ps1')
             Install-NativeAvTools -Plan:$Plan
         }
+    }
+    if ($ImageMagick -or $RenderDoc -or $ObsStudio -or $Jq) {
+        . (Join-Path $Source 'windows\OptionalTools.Common.ps1')
+        $utilities = @(foreach ($package in Get-NativeUtilityPackages) {
+            if ($PSBoundParameters[$package.Option]) { $package }
+        })
+        $steps['Installing selected Windows utilities'] = { Install-NativeUtilities $utilities -Plan:$Plan }
     }
     if ($Sunshine) {
         $steps['Installing and configuring Sunshine'] = {

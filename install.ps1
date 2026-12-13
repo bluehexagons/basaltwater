@@ -12,6 +12,10 @@ param(
     [switch]$ShaderTools,
     [switch]$Godot,
     [switch]$AvTools,
+    [switch]$ImageMagick,
+    [switch]$RenderDoc,
+    [switch]$ObsStudio,
+    [switch]$Jq,
     [switch]$Sunshine,
     [string]$StorageRoot = '',
     [string]$StorageDrive = '',
@@ -76,6 +80,9 @@ $statePath = Join-Path $stateDirectory $(if ($Profile -eq 'agent_windows') { 'wi
 $sourceMarker = if ($Profile -eq 'agent_windows') { 'windows\AgentWorkstation.Common.ps1' } else { 'windows\wsl_prepare.py' }
 $owner = [Security.Principal.WindowsIdentity]::GetCurrent()
 $setupLock = $null
+$nativeToolSwitches = @('NodeVersions', 'GameDev', 'ShaderTools', 'Godot', 'Sunshine', 'AvTools',
+                        'ImageMagick', 'RenderDoc', 'ObsStudio', 'Jq')
+$nativeSelections = @('Node', 'Python', 'Go', 'T3CodeDesktop') + $nativeToolSwitches
 $runnerHelpers = Join-Path $PSScriptRoot 'windows\GitHubRunner.Common.ps1'
 if (Test-Path -LiteralPath $runnerHelpers) { . $runnerHelpers }
 $bootstrapHelpers = Join-Path $PSScriptRoot 'windows\Bootstrap.Common.ps1'
@@ -115,7 +122,7 @@ function Read-State {
         ($saved.PSObject.Properties['Profile'] -and $saved.Profile -ne $Profile)) {
         throw 'Saved setup state does not match this account, profile or source'
     }
-    foreach ($option in @('NodeVersions', 'GameDev', 'ShaderTools', 'Godot', 'Sunshine', 'AvTools')) {
+    foreach ($option in $nativeToolSwitches) {
         if (-not $saved.PSObject.Properties[$option]) {
             $saved | Add-Member -NotePropertyName $option -NotePropertyValue $false
         }
@@ -157,11 +164,21 @@ function Get-InstallerResumeOptions([string]$source) {
     return $options
 }
 
+function Get-NativeToolSelection($saved = $null) {
+    $selection = @{}
+    foreach ($option in ($nativeToolSwitches + 'StorageRoot')) {
+        if ($saved) { $selection[$option] = $saved.$option }
+        else { $selection[$option] = Get-Variable -Name $option -Scope 1 -ValueOnly }
+    }
+    return [pscustomobject]$selection
+}
+
 function Get-NativeOptionalArguments($selection) {
     $arguments = @{}
     $supported = (Get-Command Invoke-NativeAgentSetup).Parameters
-    foreach ($option in @('NodeVersions', 'GameDev', 'ShaderTools', 'Godot', 'Sunshine', 'AvTools', 'StorageRoot')) {
-        if ($selection.PSObject.Properties[$option] -and $selection.$option) {
+    foreach ($property in $selection.PSObject.Properties) {
+        if ($property.Value) {
+            $option = $property.Name
             if (-not $supported.ContainsKey($option)) { throw "Pinned source lacks $option; rerun the current installer to update Basaltwater." }
             $arguments[$option] = $selection.$option
         }
@@ -170,7 +187,7 @@ function Get-NativeOptionalArguments($selection) {
 }
 
 function Assert-NativeSourceOptions([string]$source, $selection) {
-    $selected = @('NodeVersions', 'GameDev', 'ShaderTools', 'Godot', 'Sunshine', 'AvTools', 'StorageRoot') |
+    $selected = ($nativeToolSwitches + 'StorageRoot') |
         Where-Object { $selection.PSObject.Properties[$_] -and $selection.$_ }
     if (-not $selected) { return }
     $tokens = $null; $errors = $null
@@ -434,7 +451,7 @@ try {
             throw 'StorageRoot cannot be empty; omit it to retain saved storage or select a directory.'
         }
     } else {
-        foreach ($option in @('NodeVersions', 'GameDev', 'ShaderTools', 'Godot', 'Sunshine', 'AvTools', 'StorageRoot', 'StorageDrive', 'NoReboot')) {
+        foreach ($option in ($nativeToolSwitches + @('StorageRoot', 'StorageDrive', 'NoReboot'))) {
             if ($PSBoundParameters.ContainsKey($option)) { throw "$option requires agent_windows" }
         }
     }
@@ -494,10 +511,16 @@ try {
             if ($Resume) {
                 $preview = Read-State
                 $planSource = $preview.Source
+                # A checkout can preview newly added switches before upgrading
+                # a saved installer. A plan never downloads the requested ref.
+                if ($Version -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot $sourceMarker))) {
+                    $planSource = $PSScriptRoot
+                    Write-Host 'Preview uses local installer helpers. The requested revision will be checked during setup.'
+                }
                 if ($PSBoundParameters.ContainsKey('AgentTool')) {
                     $agentTools = @(@($preview.AgentTool) + $agentTools | Select-Object -Unique)
                 } else { $agentTools = @($preview.AgentTool) }
-                foreach ($option in @('Node', 'Python', 'Go', 'T3CodeDesktop', 'NodeVersions', 'GameDev', 'ShaderTools', 'Godot', 'Sunshine', 'AvTools')) {
+                foreach ($option in $nativeSelections) {
                     if (-not $PSBoundParameters.ContainsKey($option)) { Set-Variable -Name $option -Value $preview.$option }
                 }
                 if (-not $storageSelected) { $StorageRoot = $preview.StorageRoot }
@@ -505,9 +528,7 @@ try {
             $nativeHelpers = Join-Path $planSource 'windows\AgentWorkstation.Common.ps1'
             if (Test-Path -LiteralPath $nativeHelpers) {
                 . $nativeHelpers
-                $nativeOptions = Get-NativeOptionalArguments ([pscustomobject]@{
-                    NodeVersions = [bool]$NodeVersions; GameDev = [bool]$GameDev;
-                    ShaderTools = [bool]$ShaderTools; Godot = [bool]$Godot; AvTools = [bool]$AvTools; Sunshine = [bool]$Sunshine; StorageRoot = $StorageRoot })
+                $nativeOptions = Get-NativeOptionalArguments (Get-NativeToolSelection)
                 Invoke-NativeAgentSetup -Source $planSource -AgentTool $agentTools -Node:$Node `
                     -Python:$Python -Go:$Go -T3CodeDesktop:$T3CodeDesktop -Plan @nativeOptions
             } else {
@@ -520,6 +541,7 @@ try {
                 $nodeSelected = $Node -or 'codex' -in $agentTools -or 'opencode' -in $agentTools
                 Write-Host "      Runtimes: Node.js: $nodeSelected, Python: $($Python -or $GameDev), Go: $($Go -or $GameDev), Node versions: $($NodeVersions -or $GameDev)"
                 Write-Host "      Optional tools: Game dev: $([bool]$GameDev), Shader tools: $([bool]$ShaderTools), Godot: $([bool]$Godot)"
+                Write-Host "      Utilities: ImageMagick: $([bool]$ImageMagick), RenderDoc: $([bool]$RenderDoc), OBS Studio: $([bool]$ObsStudio), jq: $([bool]$Jq)"
                 Write-Host "      Desktop: AV tools: $([bool]$AvTools), Sunshine: $([bool]$Sunshine), T3 Code: $([bool]$T3CodeDesktop)"
                 Write-Host '  04. Install managed skills, basaltw and shell integration'
             }
@@ -591,9 +613,7 @@ try {
         $resolved = Resolve-Source $sourceReference
         $resumeOptions = Get-InstallerResumeOptions $resolved.Source
         if ($Profile -eq 'agent_windows') {
-            Assert-NativeSourceOptions $resolved.Source ([pscustomobject]@{
-                NodeVersions = [bool]$NodeVersions; GameDev = [bool]$GameDev;
-                ShaderTools = [bool]$ShaderTools; Godot = [bool]$Godot; AvTools = [bool]$AvTools; Sunshine = [bool]$Sunshine; StorageRoot = $StorageRoot })
+            Assert-NativeSourceOptions $resolved.Source (Get-NativeToolSelection)
         }
         $state = [pscustomobject]@{
             Version = 1
@@ -612,16 +632,13 @@ try {
             Node = [bool]$Node
             Python = [bool]$Python
             Go = [bool]$Go
-            NodeVersions = [bool]$NodeVersions
-            GameDev = [bool]$GameDev
-            ShaderTools = [bool]$ShaderTools
-            Godot = [bool]$Godot
-            AvTools = [bool]$AvTools
-            Sunshine = [bool]$Sunshine
             StorageRoot = $StorageRoot
             AgentTool = $agentTools
             GitHubRunner = $runnerConfig
             Phase = "staged"
+        }
+        foreach ($option in $nativeToolSwitches) {
+            $state | Add-Member -NotePropertyName $option -NotePropertyValue ([bool](Get-Variable -Name $option -ValueOnly))
         }
         Save-State $state
         $stagedInstaller = Join-Path $state.Source "install.ps1"
@@ -638,7 +655,7 @@ try {
     }
     if ($runnerConfig) { $state.GitHubRunner = $runnerConfig; Save-State $state }
     if ($Profile -eq 'agent_windows') {
-        foreach ($option in @('Node', 'Python', 'Go', 'T3CodeDesktop', 'NodeVersions', 'GameDev', 'ShaderTools', 'Godot', 'Sunshine', 'AvTools')) {
+        foreach ($option in $nativeSelections) {
             if ($PSBoundParameters.ContainsKey($option)) { $state.$option = [bool](Get-Variable -Name $option -ValueOnly) }
         }
         if ($storageSelected) { $state.StorageRoot = $StorageRoot }
@@ -649,8 +666,8 @@ try {
     $resolved = @{ Revision = $state.Revision; Source = $state.Source }
     if ($updateSourceSelected) {
         $resolved = Resolve-Source $sourceReference
-        if ($Profile -eq 'agent_windows') { Assert-NativeSourceOptions $resolved.Source $state }
     }
+    if ($Profile -eq 'agent_windows') { Assert-NativeSourceOptions $resolved.Source $state }
     $resumeOptions = Get-InstallerResumeOptions $resolved.Source
     # A pasted download has no companion helpers. Always enter the selected
     # source directory, even when its revision is unchanged or updates are off.
@@ -670,7 +687,6 @@ try {
     if ($Profile -eq 'agent_windows') {
         $completionOptions = @{}
         if ($NoRestartT3) { $completionOptions.NoRestartT3 = $true }
-        Assert-NativeSourceOptions $state.Source $state
         . (Join-Path $state.Source 'windows\AgentWorkstation.Common.ps1')
         . (Join-Path $state.Source 'windows\T3Completion.Common.ps1')
         . (Join-Path $state.Source 'windows\WindowsRestart.Common.ps1')
@@ -678,7 +694,7 @@ try {
         . (Join-Path $state.Source 'windows\Development.Common.ps1')
         Assert-NativeDevelopmentIdle
         Clear-NativeWindowsRestart
-        $nativeOptions = Get-NativeOptionalArguments $state
+        $nativeOptions = Get-NativeOptionalArguments (Get-NativeToolSelection $state)
         $state.Phase = 'applying'
         Save-State $state
         if (-not (Test-NativePowerShell7Host)) {

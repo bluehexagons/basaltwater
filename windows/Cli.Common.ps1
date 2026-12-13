@@ -96,6 +96,10 @@ Refresh options:
   --shader-tools    Add Vulkan SDK shader validation
   --godot           Add the standard Godot editor/CLI
   --av-tools        Add optional FFmpeg/ffprobe, preserving preinstalled tools
+  --imagemagick     Add ImageMagick (magick.exe)
+  --renderdoc       Add RenderDoc and its command-line tool
+  --obs-studio, --obs  Add OBS Studio
+  --jq              Add jq for command-line JSON processing
   --sunshine        Add the native Sunshine streaming service (UAC may be required)
   --node-versions   Add fnm for project-selected Node versions
   --storage-root PATH  Select a mounted NTFS directory for development caches
@@ -398,7 +402,8 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
         }
         $info = [ordered]@{ Platform = 'windows'; Profile = $saved.Profile; Revision = $saved.Revision;
             Source = $saved.Source; Phase = $saved.Phase }
-        foreach ($name in @('AgentTool', 'T3CodeDesktop', 'Node', 'Python', 'Go', 'NodeVersions', 'GameDev', 'ShaderTools', 'Godot', 'Sunshine', 'AvTools', 'StorageRoot')) {
+        foreach ($name in @('AgentTool', 'T3CodeDesktop', 'Node', 'Python', 'Go', 'NodeVersions', 'GameDev', 'ShaderTools',
+                            'Godot', 'Sunshine', 'AvTools', 'ImageMagick', 'RenderDoc', 'ObsStudio', 'Jq', 'StorageRoot')) {
             if ($saved.PSObject.Properties[$name]) { $info[$name] = $saved.$name }
         }
         if ($options -contains '--json') { return Write-NativeToolResult $info }
@@ -491,6 +496,8 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
     $forward = @('-Profile', 'agent_windows', '-Resume', '-UpdateSource')
     $switches = @{ '--dry-run' = '-Plan'; '--game-dev' = '-GameDev'; '--shader-tools' = '-ShaderTools';
                    '--godot' = '-Godot'; '--av-tools' = '-AvTools'; '--sunshine' = '-Sunshine'; '--node-versions' = '-NodeVersions';
+                   '--imagemagick' = '-ImageMagick'; '--renderdoc' = '-RenderDoc'; '--obs-studio' = '-ObsStudio';
+                   '--obs' = '-ObsStudio'; '--jq' = '-Jq';
                    '--no-restart-t3' = '-NoRestartT3'; '--no-reboot' = '-NoReboot' }
     $values = @{ '--storage-root' = '-StorageRoot'; '--storage-drive' = '-StorageRoot'; '--channel' = '-Channel'; '--version' = '-Version' }
     $storageSelected = $false

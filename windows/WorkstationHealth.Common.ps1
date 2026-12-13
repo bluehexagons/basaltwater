@@ -218,6 +218,14 @@ function Get-NativeWorkstationHealth {
             $checks.Add((Get-NativeMediaHealth $name (Get-NativeMediaCommand $name) -TimeoutSeconds $TimeoutSeconds))
         }
     }
+    . (Join-Path $PSScriptRoot 'OptionalTools.Common.ps1')
+    foreach ($package in Get-NativeUtilityPackages) {
+        if (& $selected $package.Option) {
+            foreach ($name in $package.Commands) {
+                $checks.Add((Get-NativeUtilityHealth $name -TimeoutSeconds $TimeoutSeconds))
+            }
+        }
+    }
     foreach ($name in $tools | Select-Object -Unique) {
         $command = switch ($name) {
             'winget' { Get-NativeCommand winget.exe }

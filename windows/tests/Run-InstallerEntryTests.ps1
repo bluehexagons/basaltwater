@@ -47,7 +47,8 @@ function Get-PSDrive { return [pscustomobject]@{ Free = 100GB } }
 function Invoke-RestMethod { throw 'Plan tried to download source' }
 function Invoke-WebRequest { throw 'Plan tried to download source' }
 '@)
-    $plan = & ([scriptblock]::Create($safe)) -Profile agent_windows -AgentTool codex -GameDev -ShaderTools -Godot -Sunshine -StorageDrive F: -Plan 6>&1 | Out-String
+    $plan = & ([scriptblock]::Create($safe)) -Profile agent_windows -AgentTool codex -GameDev -ShaderTools -Godot -Sunshine -ImageMagick -RenderDoc -ObsStudio -Jq -StorageDrive F: -Plan 6>&1 | Out-String
+    Assert-True ($plan -match 'ImageMagick: True, RenderDoc: True, OBS Studio: True, jq: True') 'Pasted preview omitted selected utilities'
     Assert-True ($plan -match 'Sunshine: True' -and $plan -match 'Game dev: True' -and $plan -match 'F:\\Basaltwater') 'Pasted installer did not forward optional feature flags'
     Assert-True ($plan -match 'DRY-RUN MODE ENABLED' -and $plan -match '01\. Update installed Windows packages' -and
         $plan -notmatch 'Step completed in') 'Pasted preview did not display a numbered dry run'
@@ -81,6 +82,20 @@ param($Profile, [switch]$Resume, [switch]$NoUpdateSource, [switch]$NoRestartT3, 
     $received = Get-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Raw | ConvertFrom-Json
     Assert-True ($received.Source -eq $source -and $received.Resume -and $received.NoUpdateSource -and
         -not $received.NoRestartT3) 'Pasted default rerun failed to enter the unchanged source with normal restart defaults'
+    $statePath = Join-Path $temporary 'Basaltwater\windows-setup.json'
+    $before = Get-Content -LiteralPath $statePath -Raw
+    $legacy = $before | ConvertFrom-Json
+    Assert-True (-not ($legacy.ImageMagick -or $legacy.RenderDoc -or $legacy.ObsStudio -or $legacy.Jq)) 'Legacy state implicitly selected utilities'
+    $rejected = $false
+    try { & ([scriptblock]::Create($safe)) -Profile agent_windows -NoUpdateSource -Jq 6>$null } catch { $rejected = $true }
+    Assert-True ($rejected -and (Get-Content -LiteralPath $statePath -Raw) -ceq $before) 'Unsupported pinned package selection changed saved state'
+    $entry = Join-Path $source 'install.ps1'
+    (Get-Content -LiteralPath $entry -Raw).Replace('param($Profile,', 'param($Profile, [switch]$ImageMagick, [switch]$RenderDoc, [switch]$ObsStudio, [switch]$Jq,') |
+        Set-Content -LiteralPath $entry -Encoding UTF8
+    & ([scriptblock]::Create($apply)) -Profile agent_windows -Version $revision -ImageMagick -RenderDoc -ObsStudio -Jq
+    & ([scriptblock]::Create($safe)) -Profile agent_windows -NoUpdateSource
+    $saved = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+    Assert-True ($saved.ImageMagick -and $saved.RenderDoc -and $saved.ObsStudio -and $saved.Jq -and $saved.Python) 'Refresh lost saved tools or utility selections'
     Write-Host 'Windows installer entry tests passed.'
 } finally {
     $env:LOCALAPPDATA = $savedLocal; $env:BASALTWATER_TEST_CAPTURE = $savedCapture

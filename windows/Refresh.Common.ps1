@@ -100,7 +100,8 @@ function Complete-NativeInterruptedRefresh([string]$Id) {
 }
 
 function ConvertTo-NativeRefreshOptions([string[]]$Arguments) {
-    $switches = @('Resume','UpdateSource','NoUpdateSource','NoRestartT3','NoReboot','Plan','GameDev','ShaderTools','Godot','Sunshine','AvTools','NodeVersions')
+    $switches = @('Resume','UpdateSource','NoUpdateSource','NoRestartT3','NoReboot','Plan','GameDev','ShaderTools',
+                  'Godot','Sunshine','AvTools','NodeVersions','ImageMagick','RenderDoc','ObsStudio','Jq')
     $values = @('Profile','StorageRoot','Channel','Version')
     $options = @{}
     for ($index = 0; $index -lt $Arguments.Count; $index++) {

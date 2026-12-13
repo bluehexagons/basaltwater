@@ -6,7 +6,10 @@
 
 The same root installer can preview selections without downloading source,
 installing packages, changing PATH or writing skills. An existing installation
-uses its saved source and selections for the preview; a fresh one uses the checkout:
+uses its saved source and selections for the preview. A fresh one uses the
+checkout. With `-Version REF -Plan`, a checkout uses its local helpers and saved
+selections so you can preview new options before upgrading. Setup checks the
+requested revision when you apply the changes.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Profile agent_windows -AgentTool codex -Node -Python -Plan
@@ -193,6 +196,40 @@ copy-and-paste setup, storage limits and project validation commands.
 are reused and checked with `--headless --version`. Setup waits for console or
 GUI executables to exit successfully, with a 30-second timeout. Export templates,
 .NET/C# and mobile SDKs remain project requirements.
+
+## Image, graphics, recording and JSON tools
+
+Choose any of these independently on the native Windows profile. Setup saves
+the selections for refresh and resume. Neither `-GameDev` nor `-AvTools` adds
+them automatically. [Windows AV tools](windows-media.md) cover FFmpeg and ffprobe.
+
+| Installer | Refresh | WinGet ID | Setup and doctor checks |
+| --- | --- | --- | --- |
+| `-ImageMagick` | `--imagemagick` | `ImageMagick.ImageMagick` | `magick --version` |
+| `-RenderDoc` | `--renderdoc` | `BaldurKarlsson.RenderDoc` | `renderdoccmd --version` and `qrenderdoc.exe` discovery |
+| `-ObsStudio` | `--obs-studio` or `--obs` | `OBSProject.OBSStudio` | `obs64.exe` discovery |
+| `-Jq` | `--jq` | `jqlang.jq` | `jq --version` |
+
+Preview the change, then omit `--dry-run` to apply it. Reopen PowerShell
+after setup to pick up PATH changes.
+
+```powershell
+basaltw refresh --imagemagick --renderdoc --obs-studio --jq --dry-run
+basaltw info --json
+basaltw doctor
+```
+
+If the installed CLI predates a switch, run the current checkout's
+`install.ps1 -Profile agent_windows -Resume` with the installer switches.
+Pass `-Version` with the full published commit ID if the changes are pending
+on a branch. Use `basaltw refresh --no-update-source` to keep that revision
+on subsequent refreshes until the changes reach main.
+
+Doctor prints executable paths, including desktop tools outside PATH. Each
+version check has a 30-second timeout. Setup and doctor leave the desktop
+apps closed. Verify GPU capture, scenes, audio and recording separately.
+
+## Git for Windows
 
 Git for Windows and its bundled Bash are required for every native profile.
 Setup exposes the `git-bash` desktop launcher on the account PATH. For scripts,
