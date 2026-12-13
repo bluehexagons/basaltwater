@@ -1,246 +1,127 @@
 # Agent environment manifest
 
-Use `basaltw agent context` when you need a general Basaltwater host inventory
-or help finding a capability. It works outside Git and reports observed PATH
-tools, present Basaltwater skill entrypoints, and a few CLI help routes.
-The asset list reuses the manifest's desktop application catalog,
-including versioned MuseScore executable aliases, without launching GUI tools.
-Text mode checks entrypoint presence without opening skill files. Use
-`basaltw agent context --json` for bundle comparison, individual paths and
-statuses, and the full set of help routes. In that report, `different` may
-indicate an older bundle or local edits. Inspect before refreshing and preserve
-personal changes. Unsafe or incomplete bundles are omitted and counted.
-Both modes restrict discovery to known skill names and leave installed tools
-unexecuted.
-Like the manifest, it inventories the effective account's home directory rather
-than an overridden `HOME` value. Run it as the intended agent account.
-CLI routes describe available command surfaces, not installed services.
-CachyOS routes use native desktop tools and its own doctor; Debian routes use
-the managed desktop and agent doctor. Other distributions and WSL retain the
-general feature routes without assuming Debian service management.
+For ordinary edits, start with the project's instructions and tools. For
+machine-specific questions, run the smallest matching check on the execution
+host as the intended account. Keep reports private.
 
-For a known capability, start with the scoped manifest or doctor in the
-execution environment. For ordinary repository work, start with the project's
-instructions and tools. The context report is live and can be rerun when a
-host or PATH change affects the task. Keep saved output private. The report
-does not inspect credentials, project declarations, browser tabs, or desktop
-contents, and does not verify service readiness or session-loaded skills.
+| Question | Start here |
+| --- | --- |
+| What's available outside a checkout? | `basaltw agent context` |
+| Which recipes can I run in this project? | `basaltw agent manifest . --capability development --json` |
+| Where does this branch deploy? | `basaltw agent manifest . --capability workspace --json` |
+| How do I launch one application? | `basaltw agent manifest . --application blender --json` |
+| Which skills are installed? | `basaltw agent manifest . --capability skills --json` and [session access](agent-skill-access.md) |
+| Why do two launchers disagree? | `basaltw agent manifest . --capability installation --installation-context --json` |
+| Does this Debian host pass its checks? | `basaltw agent doctor --capability host --json` and [other health checks](README.md#day-two-checks) |
 
-Run `basaltw agent manifest` in a project checkout for a concise discovery
-summary, or `basaltw agent manifest /path/to/repo --json` for structured output.
-It reports executables on the active session PATH, the current branch/commit
-and dirty state, managed workspace conventions, artifact directories, required
-tools, named validation recipes, and declared branch-to-deployment mappings.
-It performs no installation, cloud
-request, deployment, or authentication-file inspection. Tool availability does
-not establish health; use the reported doctor command for that separate check.
+## Host discovery
 
-Use repeatable `--capability` filters for smaller responses, for example
-`basaltw agent manifest . --capability web --json` for Node/web work or
-`--capability browser --capability skills` for browser guidance. Scopes include
-`installation`, `workspace`, `skills`, `browser`, `desktop`, `development`,
-`publishing`, `workstation`, and the `web` combination. For one desktop application, use
-`basaltw agent manifest . --application blender --json`; repeat `--application`
-for additional applications. This implies the desktop scope and limits the
-application/tool inventory to those names. Combine it with
-`--capability development` when project recipes are also needed. An application
-missing from PATH is omitted; an empty inventory does not establish readiness.
-Unrelated application and publishing prose is omitted. Scoped reports skip
-browser and desktop-development probes unless their capability is selected and
-limit PATH lookups to tools associated with the requested capabilities.
-The full manifest and the `workspace`, `development`, `workstation` and
-`web` scopes read and validate `basaltwater-agent.json` when present.
-Only the full manifest and `workspace` or `web` scopes check the project's
-branch, commit, dirty state and artifact ignore rules.
-Desktop discovery checks only the relevant desktop skill bundles when resolving
-their paths. For delivered bundle identities and skill comparison details, request
-`skills`, `installation`, or explicit installation context. Other scopes
-retain source provenance and omit the per-skill summary.
+`agent context` looks up tools on PATH and known skill entrypoints in the
+effective account's home, even with an overridden `HOME`. It works outside Git.
+Text mode checks presence without reading skill contents. Add `--json` for
+paths, bundle comparisons and all CLI routes. Unsafe or incomplete bundles are
+counted and omitted. Preserve personal changes before refreshing a differing
+bundle. Neither mode runs the listed tools or inspects credentials, project
+declarations, tabs or desktop contents.
 
-The full, development and web reports also summarize `basaltwater.json`
-under `project_build`. Check `status` for `absent`, `invalid` or `configured`.
-A parsed manifest includes component count, explicit stage counts and
-declared runtimes (null for automatic selection). Use `check_argv` for the
-offline report and `ci_preview_argv` to review explicit steps when available.
-Discovery omits command bodies and environment overrides. Combine
-`--capability development --capability publishing` to review both files.
+CLI routes describe commands a host supports. For readiness, check the
+reported `health_command`. Debian doctor accepts `host`, `browser`,
+`development` and `t3code`. It has its own selectors. On CachyOS use
+`basaltw local cachyos-doctor --json`. WSL has no managed host check.
 
-For terminal editing, `basaltw agent context` lists `vim` and `rg` in the
-development group when it finds them on PATH. From a checkout, this command
-shows the executable paths.
+## Scope a project report
 
-```bash
-basaltw agent manifest . --capability development --json | jq '.tools | {vim, rg}'
-```
+`basaltw agent manifest [REPOSITORY]` defaults to the current checkout and a
+human summary. Add `--json` for structured fields. Repeat `--capability` to
+combine rows. Omitting selectors includes all standard scopes. The extra
+workstation, project runtime and installation context probes are opt-in.
 
-Each missing executable has a `null` path. To check which configuration Vim
-loaded, use `:scriptnames` inside Vim. See the [Debian Vim defaults and overrides](../workstations/workstation-profiles-and-software.md#terminal-vim).
+| Manifest scope | What to look for |
+| --- | --- |
+| `workspace` | Branch, commit, dirty state, worktree root, artifact ignore checks and declared deployments. |
+| `development` | Required tools, recipes, missing prerequisites, development commands and `project_build`. Add `--project-runtime` to probe project-selected Node/npm. |
+| `browser` | Available [engines and contexts](browser-readiness.md#engine-and-context-coverage). Confirm tool exposure and tab runtime in the active session. |
+| `web` | Combines `workspace`, `browser` and `development`. |
+| `desktop` | Installed applications, literal `launch_argv` and relevant local skill paths. Repeat `--application NAME` to imply desktop and narrow the list. |
+| `workstation` | Linux hardware, rendering prerequisites, bounded version probes, project recipe names and container engine commands. |
+| `publishing` | Butler and SteamCMD paths, `publishing.plan` and host role. |
+| `skills` | Known provider catalogs, [comparison status and instruction sizes](agent-skill-access.md#linux-inventory). |
+| `installation` | Source revisions, receipts and delivered skill identities. Add `--installation-context` to compare installations. |
 
-For a short workstation capability report, use
-`basaltw agent manifest . --capability workstation` (add `--json` for individual
-observations). This opt-in scope reports PATH presence, bounded terminal-only
-system tool versions, rendering prerequisites, Linux DRM PCI GPU/driver identities,
-and declared project recipe names. Each version probe has a two-second/8 KiB
-bound; user-local wrappers, package-manager shims and GUI applications are never
-executed. Their versions remain unknown. Missing sysfs or tools remain observations,
-not command failures. The normal manifest does not run these extra probes.
+Only `workspace` and its combinations inspect branch state and artifact
+ignore rules. The full report and the `workspace`, `development`, `web` and
+`workstation` scopes validate [project declarations](#declare-project-workflows).
+Use a narrower scope to diagnose a separate issue if that file is invalid.
 
-`installed` means PATH presence; `version_probe` describes only terminal startup.
-`usable_in_session` and `verified_by_project` always remain null in this inventory;
-separate context/recipe reports carry verification evidence. Rerunning the manifest
-does not import that evidence or promote prerequisites to verification.
-Wayland/X11 environment advertisements and installed EGL/Vulkan/Xvfb
-tools do not prove backend availability or GPU access. The report links explicit
-GLX display/software context checks, Blender CPU smoke and project recipe checks.
-Those checks retain their own evidence and scope; a successful software check does
-not qualify the hardware GPU. See the [workflow routes](../workstations/workflows.md)
-for the next operation. This scope is implemented for Linux hosts; other-platform
-acceptance remains separate.
+### Tools and rendering
 
-Every scope retains `basaltwater`, using the same provenance contract as the
-support bundle. `setup_snapshot` describes a recorded setup receipt, while
-`running_source` describes an observed Git root executing the CLI. Each is
-`null` when unavailable. The top-level version/commit/dirty fields prefer the
-running source; `evidence_source` states `running-git`, `setup-receipt`, or
-`unrecorded`. `installation_type` is respectively `source-checkout`,
-`setup-snapshot`, or `unrecorded`. Refresh additionally records observed source
-activation in the readable `.basaltwater-refresh.json`. `refresh_receipt` is
-separate from `setup_snapshot`; it is written before setup replay and does not
-assert that setup completed. If Git metadata is inaccessible, diagnostics use
-that receipt with `evidence_source: refresh-receipt` and
-`installation_type: managed-checkout`, leaving `running_source` null. Observed
-Git remains preferred when available. A checkout revision does not assert that
-setup ran. Wheels and non-Git trees without a receipt remain unrecorded, and
-`workspace.commit` still describes the separately selected project. No branch,
-changed filename or installation path appears in this provenance object.
+A path means the executable was found. Missing tools can have a null path,
+and absent desktop applications are omitted. For example, look for
+`tools.vim` and `tools.rg` under `development`. Use `:scriptnames` inside
+Vim to check [loaded configuration](../workstations/workstation-profiles-and-software.md#terminal-vim).
 
-An existing developer launcher can intentionally invoke a checkout rather than
-the managed VM source. Inspect that invocation, then compare the installed
-runtime explicitly when diagnosing missing commands or stale guidance:
+The workstation scope bounds terminal version checks to two seconds and
+8 KiB each. It skips user-local wrappers, package-manager shims and GUI
+applications. Missing sysfs data and unknown versions remain observations.
+`usable_in_session` and `verified_by_project` stay null. Display variables,
+DRM devices, driver names and software rendering each provide different
+evidence. Run the [specific context or project check](../workstations/workflows.md)
+for the backend and hardware in scope.
 
-```bash
-basaltw agent manifest . --capability installation --json
-/usr/bin/python3 /opt/basaltwater/basaltwater.py agent manifest . --capability installation --json
-```
+Use each application's returned `launch_argv` literally. Browser entries can
+use a supervised launcher on Debian and CachyOS. For other applications the
+normal routes are as follows.
 
-Compare their reported revisions and evidence sources. Setup preserves unmanaged
-launchers; keep a development override explicit instead of assuming it follows
-managed VM updates. Neither report proves that a long-running service reloaded
-its Python modules; verify its service lifetime separately after a source update.
+| Host profile | Desktop route |
+| --- | --- |
+| `debian-managed` | `shared-xrdp` uses `basaltw desktop exec --` followed by the executable. The profile alone says nothing about virtualization. |
+| `cachyos-workstation` | `native-session` launches the executable directly. [KDE automation](../workstations/cachyos-desktop.md) uses `basaltw desktop --native` with consent. |
+| `ubuntu-wsl` | `wslg-unverified` uses the Linux executable, with no automation command. The running kernel identifies WSL. Verify WSLg separately and test native Windows builds on Windows. |
 
-`skills` inventories known Basaltwater entrypoints in both `~/.agents/skills`
-(Codex/OpenCode) and `~/.claude/skills` (Claude Code). It compares entrypoints and
-supporting files with the running CLI's source, reporting `current`, `different`,
-`incomplete`, `unsafe`, or `personal`. A differing bundle may be older or edited;
-refresh it through the platform's setup, preserving personal changes. Missing
-optional skills are not health failures. The inventory does not include arbitrary
-personal, repository, plugin, or system skills and does not inspect provider
-configuration or credentials. `session_access` remains `unverified`: check the
-active agent's skill list and enabled settings separately. See
-[skill access by launch context](agent-skills.md#access-from-different-sessions).
-Desktop skill guidance links relevant local entrypoints from either provider
-catalog, including Claude-only installations.
+Discovery leaves session attachment and rendering unverified. A browser
+probe covers its own network origin. Confirm where the selected tab runs
+before using a loopback URL. Follow the session's browser policy.
 
-Generated Python `__pycache__` directories and `.pyc`/`.pyo` files are excluded
-from source bundles and catalog comparisons. Running helpers or repository syntax
-checks does not create new skill requirements. Previously recorded bytecode is
-retired on managed reinstall only when its contents still match the owned record;
-personal changes retain the usual preservation checks.
+### Build and publishing plans
 
-`basaltw agent manifest . --capability skills --json` includes
-`instruction_footprint` per skill, per catalog, and across catalogs. It separates
-the installed `SKILL.md` entrypoint from known Markdown `references/` resources,
-with exact UTF-8 byte and Unicode code-point counts and measured file counts.
-Aggregates sum measured files only, counting each installed copy. Completeness
-is explicit: unsafe or personal bundles are unmeasured; missing or invalid UTF-8
-files and obsolete recorded references can leave incomplete totals. Unmeasured
-groups have null sizes, and empty catalogs do not imply complete zero sizes.
-The measurement reuses known bundle reads without scanning personal resources,
-configuration, credentials, or session files. It includes no per-reference
-contents or paths and estimates no tokens or actual session-loaded context.
-See the [footprint contract](agent-skills.md#access-from-different-sessions)
-for count, scope, and completeness details.
+Combine `--capability development --capability publishing` to inspect both
+views of [basaltwater.json](project-manifests.md). Check `project_build.status`
+and `publishing.plan.status` for `absent`, `invalid` or `configured`. Use the
+returned `check_argv` for an offline check and `ci_preview_argv` when present
+to review explicit steps. The summaries omit command bodies, environment
+overrides and detailed destination identifiers.
 
-Installed desktop applications appear with supported workflows and a link to
-the [desktop development guide](../workstations/desktop-development.md). Blender also includes
-a background-render recipe and guidance on argument order and capture settings.
-`desktop_applications` includes only applications found on the active PATH;
-their `readiness` remains `unverified`. Discovery never launches a window,
-renderer, device probe, or audio session. `desktop_skills` links available local
-desktop instructions; it does not establish that a desktop session is attached.
+The publishing role belongs to the designated Debian host. CachyOS and WSL
+report `outside-host-role` even when provider tools are installed. Discovery
+does not authenticate or upload. See [game publishing](../workstations/game-publishing.md)
+for human approvals and release checks. HTTPS game previews have a separate
+workflow.
 
-`host_profile` distinguishes `ubuntu-wsl`, the native CachyOS workstation and the
-Debian management profile; it does not infer that a Debian host is a VM.
-WSL detection uses the running kernel identity, independently of the client
-window. WSL reports no managed host health or publishing command; its publishing
-readiness is `outside-host-role`. Use the selected distribution's project tools
-and platform guidance rather than Debian VM management commands.
-`publishing` inventories Butler and SteamCMD on the active PATH and links the
-[publishing guide](../workstations/game-publishing.md). Run
-`basaltw agent manifest . --capability publishing --json` to inspect
-`publishing.plan`. Its status is `absent`, `invalid` or `configured`. When
-present, `check_argv` gives the offline check as literal arguments. A parsed
-plan lists tracks by stage, edition, providers, channel and depot counts,
-and any Steam version policy. Destination identifiers stay in the detailed
-`manifest check` report. A configured plan still needs release-specific checks.
+## Identify the running source
 
-Debian `readiness` remains `unverified` because
-discovery never reads native session files, opens the publishing database, runs
-provider tools or contacts a storefront. Guidance directs human authentication
-to a configured Debian HTTPS panel or the owner's interactive terminal. On
-CachyOS `publishing.readiness` is `outside-host-role` and `management_command`
-is null: this profile supports native development and testing, with
-final builds and publication handed to Debian. Installed tools remain inventory;
-discovery does not direct provider sign-in or uploads here. CachyOS development
-records include `intended_use: development-and-testing` and
-`final_build_host: debian`. Development-scoped tool inventory includes native
-compiler/debugger, sanitizer-symbolizer, shader and capture prerequisites.
-Build preparation can run on a schedule. Use the Publishing panel to approve
-storefront uploads. Agents can prepare drafts and translations, while exact public
-text approval and confirmation belong to a human. Steam default/public releases
-stay manual on Steamworks. Reviewed post exports remain human editor handoffs.
-Storefront uploads and VM HTTPS game previews are separate workflows.
+Every scope includes `basaltwater`. Read `evidence_source` before interpreting
+the reported commit. `workspace.commit` belongs to the selected project.
 
-`browser` follows the active agent session's browser policy. When browser work
-is requested and that policy permits it, T3 Code agents should check
-`preview_status`, then `preview_open` when needed. The
-manifest cannot verify session tools from a standalone CLI. Its managed
-Playwright entry reports only wrapper presence on PATH, without launching it.
-`browser.contexts` separates managed Chromium/optional Firefox, project-pinned
-Playwright engines, interactive Firefox/Firefox ESR, and collaborative preview.
-It records existing runtime versions and leaves startup/rendering unverified;
-use the returned engine-specific doctor command when that coverage is requested.
-Collaborative preview's `network_origin` remains `null` until the active session's
-tab runtime is known: server-hosted tabs use the server's network, while
-desktop-hosted tabs use the connected client's network. Confirm automation
-support before reusing a listed tab; T3 Code 0.1.3 server tools accept only
-`runtime: "server"` targets.
-See [engine and context checks](browser-automation.md#engine-and-context-coverage).
-`workspace.legacy_browser_artifacts` identifies the older artifact directory
-convention; even an existing directory does not establish a browser capability.
-The reported health command uses the workstation doctor on CachyOS.
+| Evidence source, in order of preference | Installation type | Meaning |
+| --- | --- | --- |
+| `running-git` | `source-checkout` | `running_source` describes the Git root executing this CLI. |
+| `refresh-receipt` | `managed-checkout` | `refresh_receipt` records source activation before setup replay. |
+| `setup-receipt` | `setup-snapshot` | `setup_snapshot` describes a recorded setup. |
+| `unrecorded` | `unrecorded` | No usable receipt or running Git metadata. |
 
-`desktop_backend` distinguishes CachyOS `native-session` from Debian
-`shared-xrdp`; `automation_command` is respectively `basaltw desktop --native`
-or `basaltw desktop`. Each application's `launch_argv` begins with the active
-executable on CachyOS, and with `basaltw desktop exec --` on Debian. Append
-literal document arguments; manifest launch guidance uses the same routing.
-CachyOS skills cover native application scripts/exports and explicitly started,
-user-approved [KDE Wayland automation](../workstations/cachyos-desktop.md). Discovery does not
-request consent or query desktop contents.
-On WSL, `desktop_backend` is `wslg-unverified`, `automation_command` is null,
-and `launch_argv` starts with the Linux executable. Discovery does not establish
-that WSLg is available or that a graphical session is attached. Use the project's
-isolated test display or intended WSLg session deliberately; Linux GUI results
-do not qualify a native Windows build.
+Unavailable records are null. Developer launchers can intentionally point
+at another tree. Use [installation context](project-manifests.md#installed-cli-and-source-context)
+or `--managed-source PATH` for a custom source. Check dirty state, setup
+completion and service lifetime separately. Agreement on a revision cannot
+confirm that a running service or agent reloaded its code or skills.
 
-Projects can commit an optional `basaltwater-agent.json` at their Git root for
-reusable project discovery. Commit deployment mappings only for intentionally
-public, project-owned destinations. Keep personal/private deployment inventory
-in existing private configuration or [local project memory](agent-memory.md);
-omit undeclared mappings and optional fields rather than publishing that state.
-This discovery file is separate from the `basaltwater.json` build/deployment and
-publishing manifest and does not change CI or deployment behavior. For example:
+## Declare project workflows
+
+An optional `basaltwater-agent.json` at the Git root supplies discovery
+metadata. It does not change CI or deploy anything. Use a regular, non-symlink
+file up to 64 KiB. Keep secrets, environment values and private destinations
+out of source control. Use [local memory](agent-memory.md) or private config
+for account-specific information.
 
 ```json
 {
@@ -255,76 +136,34 @@ publishing manifest and does not change CI or deployment behavior. For example:
   },
   "artifact_directories": [".artifacts", "dist"],
   "deployments": {
-    "dev": {
-      "environment": "development",
-      "provider": "aws",
-      "region": "us-east-1",
-      "url": "https://dev.example.com/"
-    },
-    "staging": {
-      "environment": "preproduction",
-      "provider": "aws",
-      "region": "us-east-1",
-      "url": "https://staging.example.com/"
-    }
+    "dev": {"environment": "development", "url": "https://dev.example.com/"}
   }
 }
 ```
 
-Use the project's verified mappings rather than assuming what a branch name
-means. Each exact branch key requires `environment`; `provider`, `region`, and
-`url` are optional. URLs use HTTPS without credentials, query strings, or
-fragments. Omit credentials, environment-variable values and private infrastructure
-details; credential-free URLs are not automatically safe to publish. Unknown fields,
-invalid Git branch names, malformed JSON, unsupported versions, symlinked or
-non-regular files, and files larger than 64 KiB fail the command.
+Version 1 rejects unknown fields. Only `version` is required at the top
+level. Limit tool, argument and artifact lists, recipes and branch mappings
+to 100 entries each. Use nonempty strings up to 256 characters for those
+declarations.
 
-Artifact directories are relative to the repository and cannot escape it.
-The summary reports whether Git ignores each declared directory; it does not
-edit `.gitignore`. Tools missing from PATH appear as `null` in JSON, even if
-another shell or Node selector could activate them. The command does not run
-package-manager shims to discover versions because those can download tools.
-
-`required_tools` declares executable names, including project-specific tools
-outside the built-in inventory. The result reports each as `available` or
-`missing`; availability still means PATH presence, not tested readiness.
-Missing requirements are discovery findings and do not change the command's
-exit status. Tool names contain letters, digits, underscores, plus, dot, or
-hyphen and start with a letter or digit; paths and command flags are rejected.
-
-Each recipe requires a short `description` and an `argv` array of literal
-arguments. Optional `directory` defaults to the repository root (`.`) and
-must stay inside it, including through existing symlinks. Optional `requires`
-lists the executable names needed for that recipe; the result's `missing_tools`
-identifies absent prerequisites. Commands are displayed with shell quoting,
-never executed by the manifest. Arguments do not expand environment variables,
-substitutions, or globs. Choose whether to run a recipe according to the user's
-task and review project commands before execution.
-
-Optional `version_check` declares a project-selected executable and
-expected version line for a visual recipe. Discovery reports the declaration
-as unverified. See [recipe version preflight](../workstations/visual-comparison-capture.md#check-a-recipe-tool-version)
-for selection, execution and result fields.
-
-`basaltw agent visuals check RECIPE --repository PATH --json` explicitly runs
-one declared recipe and retains its output, settings and environment evidence.
-This separate command is useful for post-refresh rendering checks; manifest and
-doctor remain prerequisite/discovery observations. See
-[project visual checks](../workstations/visual-comparisons.md#run-a-project-check) for execution
-scope, private artifacts and project-owned verification.
-
-For a Blender project, declare `blender` and a recipe such as
-`["blender", "--background", "scenes/validation.blend", "--render-output",
-".artifacts/render-", "--render-format", "PNG", "--render-frame", "1"]`.
-Record scene, camera, engine, device, frame, and resolution in project capture
-settings; the recipe does not prove desktop or GPU readiness. Keep recipes
-limited to non-secret commands. Each array/object is limited to 100 entries,
-each string to 256 characters, and the entire declaration to 64 KiB.
-
-`project_source` identifies the declaration used; `current_deployment` is the
-mapping for the current branch, or `null` when undeclared or detached. Missing
-`dev` and `staging` mappings are explicitly reported as unknown. The command
-does not infer destinations from CI scripts, AWS credentials, or branch names.
-Keep the declaration updated alongside changes to the project's deployment
-configuration. Builds, tests, Git, and native rendering retain their existing
-toolchains and commands.
+- **Required tools** are executable names matching `[A-Za-z0-9][A-Za-z0-9_+.-]*`.
+  Missing tools appear in the result without failing discovery.
+- **Recipes** require a description and nonempty literal `argv`. Optional
+  `directory` defaults to `.` and must resolve inside the checkout. Optional
+  `requires` drives each recipe's `missing_tools`. Review commands before
+  execution. Discovery performs no shell expansion or recipe execution.
+- **Visual recipes** can include a [version_check](../workstations/visual-comparison-capture.md#check-a-recipe-tool-version)
+  and [godot_prepare](../workstations/cachyos-development-session.md#prepare-assets-in-a-fresh-worktree).
+  To run a [project visual check](../workstations/visual-comparisons.md#run-a-project-check)
+  explicitly, use `basaltw agent visuals check RECIPE --repository PATH --json`.
+- **Container engines** use `container_engines` to map `podman` or `docker`
+  to an existing recipe name. Inspect `workstation.container_engines` for the
+  selected command and directory.
+- **Playtests** name launch profiles. See [recorded playtests](../workstations/cachyos-development-session.md#launch-a-recorded-playtest-profile)
+  for the separate `playtests` schema.
+- **Artifact directories** are repository-relative paths below the root.
+  The workspace report checks Git ignore status without editing ignore files.
+- **Deployments** map exact Git branches to a required `environment` and
+  optional `provider`, `region` and public HTTPS `url` without credentials,
+  query or fragment. `current_deployment` is null on a detached or undeclared
+  branch. Missing `dev` and `staging` entries remain unknown.

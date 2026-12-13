@@ -1,15 +1,10 @@
 # Project tools
 
-For a project summary, run `basaltw agent manifest` from its checkout.
-Add `--json` for executable paths, workspace and artifact conventions, and
-explicit branch-to-deployment mappings from optional `basaltwater-agent.json`.
-Projects can also declare required executables and named validation recipes;
-the summary reports missing prerequisites and displays commands without running
-them. Use relevant project recipes when choosing checks for the user's task.
-Undeclared `dev` and `staging` destinations remain unknown; tool presence does
-not prove health or authentication. See the
-[environment manifest guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-environment.md)
-or `docs/agents/agent-environment.md` in a Basaltwater checkout.
+From the checkout, use `basaltw agent manifest . --capability development --json`
+to find requirements, recipes and build checks. Add `--capability workspace`
+for branch mappings and artifacts. Review the literal recipe arguments before
+running them. Missing tools and undeclared destinations remain open questions.
+See [manifest selectors and project declarations](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-environment.md).
 
 ## Terminal editing
 
@@ -54,20 +49,3 @@ replays a project capture command and settings in two managed Git worktrees;
 it retains worktrees and evidence rather than swapping primary assets. Read the
 [visual comparison guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/visual-comparisons.md)
 or `docs/workstations/visual-comparisons.md` before running revision captures.
-
-## Unattended panel tasks
-
-The web panel's **Agents** screen and `basaltw agent tasks` share saved Codex
-prompts, goals, checkpoints and managed workspaces independently of T3.
-Use `basaltw agent tasks capabilities --json` to inspect executor and worker
-availability. CLI controls and optional stdio MCP are available to standalone
-Codex and agents inside T3. These Basaltwater tasks run independently of T3;
-native T3 schedules can instead return to their owning conversation. Use the
-installed `basaltwater-subagents` skill's T3 scheduling reference to choose one
-scheduler and inspect its actual target, limits, and provider settings.
-Use the `basaltwater-agent-tasks` skill to schedule authorized follow-ups,
-hand off current findings, or pursue bounded goals with persistent context.
-Read [the unattended task guidance](unattended-tasks.md) when preparing
-or running recurring prompts. It covers execution permissions, isolated working
-directories, blocked checks, and review between editing runs. Reserve updates,
-repairs, login, holds, and privilege requests for tasks that authorize them.

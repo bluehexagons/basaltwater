@@ -34,16 +34,16 @@ Preview terminal-agent updates before applying them as the account that owns
 the installation. Apply an update only when the user requested it:
 
 ```bash
-basaltw agent update --dry-run
+basaltw agent update --tool codex --dry-run
 basaltw agent update --tool codex
 basaltw agent doctor --last-record --json
 ```
 
 `agent update` manages Codex, Claude Code, and OpenCode. It does not update
 GitHub CLI, T3 Code, Basaltwater itself, managed skills, or system packages.
-Refresh managed skills by rerunning saved setup from the updated control plane;
-editing a VM's installed copy is overwritten by setup. `--last-record` reads
-saved evidence, not a fresh check; inspect its timestamp and `current_boot`.
+Refresh managed skills through saved setup on the relevant platform. Inspect
+differing bundles and preserve personal changes before [reconciliation](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-skill-maintenance.md#reconciliation-and-ownership).
+`--last-record` reads saved evidence. Check its timestamp and `current_boot`.
 Do not substitute a vendor updater unless the user requests it; the managed
 path verifies the tool, retains one prior executable, rolls back a broken
 update, and records redacted post-update readiness.
