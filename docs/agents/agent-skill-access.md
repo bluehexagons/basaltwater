@@ -9,7 +9,7 @@ discovery and the revision loaded in this session.
 | --- | --- |
 | Linux | Codex/OpenCode use `~/.agents/skills`. Claude Code uses `~/.claude/skills`. Each selected catalog has its own copy. |
 | Native Windows | [Installer](../workstations/windows-first-checks.md) writes the corresponding directories under the Windows profile. Run `basaltw doctor --skills --json` against the saved source. |
-| T3 | Check the account on the selected connection. WSL uses the Linux user even from a Windows client. |
+| T3 | Check the selected connection. For [WSL](../../common/agent_skills/basaltwater-project-development/references/t3-platforms.md#windows-policy-and-ubuntu-wsl) run the [Linux inventory](#linux-inventory) as the Ubuntu user even from a Windows client. |
 | Panel or worker | Inspect actual home, checkout and provider settings. Panel runs fix `HOME` and `CODEX_HOME`. Pass relevant paths in a [fresh brief](../../common/agent_skills/basaltwater-subagents/references/session-context.md#pass-the-needed-context-explicitly). |
 
 Check enabled skills in the live catalog (`/skills` in interactive Codex).

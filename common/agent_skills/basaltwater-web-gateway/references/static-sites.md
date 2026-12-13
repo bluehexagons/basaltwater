@@ -3,10 +3,12 @@
 ## Verify a snapshot
 
 ```bash
-basaltwater-web site doctor NAME
+basaltwater-web site doctor NAME --json
 basaltwater-web site verify NAME --project . --output dist --json
-basaltwater-web site url NAME
 ```
+
+For machine-readable addresses use `basaltwater-web routes --json`.
+`site url`, `preview url` and `forward url` print text only.
 
 Doctor checks readiness. Verify compares the private receipt, snapshot,
 build tree and served HTTPS bytes. Substitute the actual project-relative

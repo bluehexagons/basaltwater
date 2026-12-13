@@ -6,15 +6,16 @@ Use a forward for independent HTTPS access or gateway headers.
 ## Share a client link
 
 ```bash
-basaltwater-web preview resolve --port PORT --client --path '/app/?view=details#summary' --json
+basaltwater-web preview resolve --port PORT --forward NAME --client --profile godot --path '/app/?view=details#summary' --json
 ```
 
-Use the loopback **upstream** port. Add `--forward NAME` for competing
-listeners, `--profile godot` for isolation and `--host ::1` for IPv6.
+Use the loopback **upstream** port. Add `--host ::1` for IPv6. Omit
+`--forward NAME` for a unique match and `--profile godot` for ordinary sites.
 The resolver probes path and query, retaining the fragment for the browser.
-Share only the verified `client_url`. A first redirect to loopback withholds
-it. `forward_host_only` means the saved policy only supports VM access.
-Report the gap. Server checks leave client routing, trust and rendering open.
+
+Withhold the link on a loopback redirect (`forward_redirect_local`) or
+VM-only policy (`forward_host_only`). Report the gap. Check device routing,
+TLS and rendering separately before sharing the verified `client_url`.
 
 For older gateways check `forward list --json` for `host_only` and inspect
 the HTTPS path and redirects. `basaltwater-web forward doctor NAME` checks

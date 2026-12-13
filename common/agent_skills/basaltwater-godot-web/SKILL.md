@@ -26,7 +26,8 @@ Report missing tools. Install only within scope.
 
 [Verify the site](../basaltwater-web-gateway/references/static-sites.md#verify-a-snapshot)
 against the actual export. Doctor checks HTTPS, isolation and WASM MIME type.
-Verify client access separately.
+For a [forwarded client link](../basaltwater-web-gateway/references/forwards.md#share-a-client-link)
+resolve with `--client --profile godot`. Verify device access separately.
 
 ## Real-time and physics checks
 

@@ -19,7 +19,7 @@ omitting forwards and copied sites. Preserve configuration and runtime data.
 | [Copied site](static-sites.md) | Rebuild and republish the same site with the original profile, build mode and export settings. Compare the served bytes with the intended output. |
 
 Check activity and the changed behavior. Inspect scoped logs if needed.
-Use `basaltwater-web preview url NAME` or `basaltwater-web forward url NAME`
-for the live address. For another device verify the exact `client_url`.
+Read `routes[].client_url` for another device. Verify that exact address.
+The `site url`, `preview url` and `forward url` commands print text only.
 Use [the client resolver](forwards.md#share-a-client-link) on forwards.
 Report failures or missing access. Leave the site running.

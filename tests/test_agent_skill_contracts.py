@@ -17,7 +17,9 @@ from common.godot_web_steps import GODOT_AGENT_SKILLS
 from common.t3code_steps import T3_AGENT_SKILL_NAMES, T3_BROWSER_AGENT_SKILL_NAMES
 from common.wsl_steps import WSL_SKILL_NAMES
 from common.service_tools.basaltwater_web import _parser as gateway_parser
+from lib.agent_task_api import TASK_FIELDS
 from lib.agent_task_context import FOLLOW_UP_SCHEMA, validate_follow_up
+from lib.agent_tasks import validate_task
 from scripts.check_doc_links import markdown_links
 
 
@@ -64,6 +66,26 @@ class AgentSkillContractTest(unittest.TestCase):
             for command in sorted(commands):
                 with self.subTest(command=command):
                     parser.parse_args(shlex.split(command))
+
+    def test_scheduling_recipes_validate_with_the_documented_access(self) -> None:
+        path = Path(AGENT_SKILLS_ROOT) / "basaltwater-agent-tasks/references/recipes.md"
+        blocks = re.findall(r"(?ms)^```json\n(.*?)^```", path.read_text(encoding="utf-8"))
+        modes = set()
+        for settings in map(json.loads, blocks):
+            with self.subTest(title=settings["title"]):
+                self.assertLessEqual(settings.keys(), TASK_FIELDS)
+                task = validate_task(settings, "/home/example", check_directory=False, check_existing_workspace=False)
+                modes.add(task["mode"])
+                self.assertEqual(settings["web_search"], "disabled")
+                self.assertFalse(task["network"])
+                self.assertEqual(task["writable_directories"], [])
+                self.assertGreater(task["max_runs"], 0)
+                if task["mode"] == "workspace":
+                    self.assertEqual(task["workspace"], "worktree")
+                    self.assertEqual(task["persistence"], "checkpoint")
+                    self.assertTrue(task["temporary_files"])
+                    self.assertTrue(task["continue_until_done"])
+        self.assertEqual(modes, {"inspect", "workspace"})
 
     def test_follow_up_examples_match_the_current_report_schema(self) -> None:
         root = Path(AGENT_SKILLS_ROOT).resolve()

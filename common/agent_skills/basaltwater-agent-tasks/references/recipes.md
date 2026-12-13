@@ -6,24 +6,25 @@ key on retry.
 
 ## A deferred check
 
-Compute the timestamp once and keep the JSON privately. This example
-schedules one inspection in 20 minutes.
+Add `start_at` as a future Unix timestamp in seconds. Save the exact JSON
+privately as `task.json` before scheduling. Omitting it makes the task due
+on activation.
+
+```json
+{
+  "title": "Check local build",
+  "prompt": "Report saved build results and unresolved errors. Leave files unchanged.",
+  "directory": "~/repos/project",
+  "mode": "inspect",
+  "interval": "once",
+  "max_runs": 1,
+  "timeout_minutes": 10,
+  "web_search": "disabled"
+}
+```
 
 ```bash
-python3 - <<'PY' | basaltw agent tasks create - --schedule --request-key project-check-1 --json
-import json
-import time
-print(json.dumps({
-    "title": "Check local build",
-    "prompt": "Report saved build results and unresolved errors. Leave files unchanged.",
-    "directory": "~/repos/project",
-    "mode": "inspect",
-    "interval": "once",
-    "start_at": time.time() + 20 * 60,
-    "max_runs": 1,
-    "timeout_minutes": 10,
-}))
-PY
+basaltw agent tasks create task.json --schedule --request-key project-check-1 --json
 ```
 
 For external signals use `interval: "event"`, activate and notify with a
@@ -51,7 +52,9 @@ outside the settings object.
   "timeout_minutes": 30,
   "failure_limit": 2,
   "temporary_files": true,
-  "network": false
+  "network": false,
+  "web_search": "disabled",
+  "writable_directories": []
 }
 ```
 

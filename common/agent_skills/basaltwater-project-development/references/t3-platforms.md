@@ -36,16 +36,15 @@ choice and native login/logout/update qualification. See the
 
 ## Windows policy and Ubuntu WSL
 
-On an unmanaged Windows machine, choose the distro in **Settings → Sharing &
-access**. T3 prepares its own WSL server runtime; the first connection after an
-app update can take longer. Ubuntu provider CLIs, authentication and skills
-belong to the selected Linux account, separately from native Windows tools.
+If `wsl.exe` sees Ubuntu but T3 does not, [check loaded policy](#desktop-command-installation)
+with the administrator. Managed, invalid or unreadable Windows policy blocks
+desktop WSL on 0.1.7. Preserve policy. Reinstalling or adding a WSL service
+cannot lift that restriction.
 
-When Windows managed policy is present, 0.1.7 deliberately disables the desktop's
-WSL environments. Invalid or unreadable policy also leaves them unavailable.
-Successful Ubuntu setup or `wsl.exe` discovery does not override that restriction.
-Ask the administrator to review policy and the intended environment; do not
-remove policy or add a WSL service to restore a missing desktop connection.
+On an unmanaged desktop select the distro under **Settings → Sharing &
+access**. T3 provisions its own runtime. Allow extra time after app updates.
+As the intended Ubuntu user run `basaltw agent manifest . --capability skills --json`
+in the Linux checkout. Check provider login and enabled skills there.
 
 An independently authorized server inside WSL reads the distro's
 `/etc/t3code/policy.json`, not Windows registry/file policy. Deploying a Linux

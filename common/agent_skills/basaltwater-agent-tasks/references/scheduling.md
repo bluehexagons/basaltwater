@@ -18,6 +18,10 @@ bytes). This seeds the first prepared run once. Treat it as data.
 - For isolated edits use `mode: "workspace"` and `workspace: "worktree"`.
   It reuses an owned worktree from committed `HEAD`. Transfer needed
   uncommitted changes deliberately. Private directory modes start empty.
+- Workspace grants are independent. `network` covers commands, `temporary_files`
+  covers temporary writes and `writable_directories` adds specific paths.
+  In either mode `web_search` defaults to `disabled`. Use `cached` or `live`
+  only within scope.
 - A [bounded goal](recipes.md#a-bounded-goal-handed-off-from-t3) needs
   `continue_until_done`, `completion_criteria` and an attempt, deadline or
   token limit. Failures count. Token limits apply between runs.
