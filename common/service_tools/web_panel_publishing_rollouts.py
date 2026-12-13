@@ -37,7 +37,39 @@ STATUS_PATH = "/publishing/rollout-status"
 RELEASES_ACTION = "/actions/publishing/browse-track-releases"
 
 _STYLE_ROLLOUTS = """
-.publishing-project-toolbar { display:flex; align-items:end; flex-wrap:wrap; gap:8px 16px; margin:0 0 12px; }
+.publishing-project-toolbar, .publishing-add-project {
+  display:flex; align-items:end; flex-wrap:wrap; gap:8px 12px; margin-bottom:14px;
+}
+.publishing-project-toolbar { justify-content:space-between; }
+.publishing-add-options { margin-inline-start:auto; max-width:100%; }
+.publishing-add-options summary {
+  color:var(--accent); background:var(--panel); border:1px solid var(--accent); border-radius:var(--control-radius);
+  padding:10px 14px; min-height:44px; font-weight:650; font-size:.92rem; cursor:pointer;
+}
+.publishing-add-options[open] { flex-basis:100%; }
+.publishing-add-options[open] summary { width:fit-content; }
+.publishing-add-options[open] .publishing-add-project { margin-top:12px; }
+.publishing-add-project { margin:0; align-items:center; }
+.publishing-add-project .publishing-links { font-size:.875rem; }
+.publishing-add-project .publishing-links a { min-height:44px; }
+.publishing-first-release .publishing-journey { margin-top:18px; }
+.publishing-first-release .publishing-add-project { margin-top:14px; }
+.publishing-project-index {
+  border-radius:12px; background:var(--panel); border:1px solid var(--divider); box-shadow:var(--shadow);
+}
+.publishing-project-index article:last-child { border:0; }
+.publishing-project-index:not(:has(article:not([hidden]))) { display:none; }
+.publishing-project-index .publishing-list-row { padding-inline:var(--publishing-padding); }
+.publishing-project-index .publishing-list-row > .publishing-links { font-size:.9rem; align-self:center; }
+.publishing-project-index .publishing-list-row .publishing-links:empty { display:none; }
+.publishing-project-index .publishing-list-row .publishing-links:has(.publishing-status) { gap:4px 8px; }
+.publishing-project-index h2 { display:flex; align-items:baseline; flex-wrap:wrap; column-gap:12px; }
+.publishing-project-index h2 .publishing-status { margin:0; letter-spacing:normal; }
+.publishing-project-index h2 a { color:var(--text); }
+.publishing-project-index h2 a::after { color:var(--accent); }
+.publishing-project-index .publishing-list-row:hover { background:color-mix(in srgb,var(--accent-soft) 24%,var(--panel)); }
+.publishing-project-index + .publishing-section > h2 { margin-top:26px; font-size:1.12rem; }
+.publishing-project-index + .publishing-disclosure { margin-top:16px; }
 .publishing-track-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr)); gap:12px;
   margin-block:14px; }
 .publishing-track { display:grid; align-content:start; min-width:0; padding:14px; gap:10px;
@@ -68,7 +100,7 @@ _STYLE_ROLLOUTS = """
 .publishing-list-row:first-of-type { border-radius:10px 10px 0 0; }
 .publishing-list-row:last-of-type { border-radius:0 0 10px 10px; }
 .publishing-list-row:only-of-type { border-radius:10px; }
-.publishing-list-row[data-publishing-project] { padding-block:8px 14px; gap:4px 18px; }
+.publishing-list-row[data-publishing-project] { padding-block:12px 18px; gap:4px 18px; }
 .publishing-list-row[data-publishing-project] :is(h2,h3) a {
   display:inline-flex; align-items:center; gap:10px; max-width:100%; min-height:44px; text-decoration:none;
 }
@@ -79,28 +111,28 @@ _STYLE_ROLLOUTS = """
 .publishing-list-row[data-publishing-project] :is(h2,h3) a:hover { text-decoration:underline; }
 .publishing-list-row[data-publishing-project] p { margin-top:0; }
 .publishing-list-row[data-publishing-project] > .publishing-links:empty { display:none; }
-.publishing-list-row[data-publishing-project] > .publishing-links:has(> a:only-child) { align-self:start; }
 .publishing-release-actions { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; }
 .publishing-release-actions > div:first-child { flex:1 1 15rem; }
 .publishing-release-actions h2 { margin:0; font-size:1.12rem; }
 .publishing-release-actions p { margin:4px 0 0; }
 .publishing-release-actions .publishing-form { margin:0; }
 .publishing-project-toolbar a:not(.publishing-button) { display:inline-flex; align-items:center; min-height:44px; }
-.publishing-project-toolbar .publishing-project-search { flex:1 1 14rem; max-width:28rem; margin:0; }
+.publishing-project-toolbar .publishing-project-search { flex:1 1 14rem; max-width:23rem; margin:0; }
 .publishing-project-search button { width:auto; }
 .publishing-project-search[hidden] { display:none; }
 .publishing-project-search p { flex-basis:100%; margin:0; }
 .publishing-project-search p:empty { display:none; }
 @media(max-width:35rem) {
-  .publishing-project-toolbar { align-items:stretch; gap:4px 8px; }
-  .publishing-project-toolbar > .publishing-button {
+  .publishing-project-toolbar { align-items:stretch; gap:12px; }
+  .publishing-add-project { gap:8px; width:100%; }
+  .publishing-add-project > .publishing-button {
     flex:1 1 auto; justify-content:center; text-align:center; font-size:.875rem; padding-inline:6px;
   }
-  .publishing-project-toolbar > .publishing-links { flex:1 1 100%; gap:0 12px; font-size:.875rem; }
+  .publishing-add-project > .publishing-links { flex:1 1 100%; gap:0 12px; font-size:.84rem; }
   .publishing-project-toolbar .publishing-project-search { flex-basis:100%; }
-  .publishing-list-row[data-publishing-project]:has(> .publishing-links > a:only-child) > div:first-child {
-    flex-basis:10rem;
-  }
+  .publishing-add-options { margin-inline-start:0; }
+  .publishing-project-index .publishing-list-row > div:first-child { flex-basis:100%; }
+  .publishing-project-index .publishing-list-row { padding-block:8px; }
 }
 .publishing-track-targets li { max-width:100%; }
 .publishing-track .publishing-links { gap:0 12px; }
@@ -453,6 +485,8 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
         actions = []
         primary = ""
         if secure:
+            if group.get("github_private") and "gh" in tools and not archived:
+                actions.append(_link("Build runners", "runners", group=group_id))
             actions.append(_link("Project settings", "project-settings", group=group_id))
             style = "secondary" if pending else "primary"
             if git and workspace_route_available(own_tracks):
@@ -624,6 +658,7 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
     archived = [group for group in groups if group.get("archived")]
     groups = [group for group in groups if not group.get("archived")]
     toolbar = ""
+    adding = ""
     if len(groups) + len(standalone) > 1:
         label = "Search projects and destinations" if standalone and groups else "Search projects" if groups else "Search destinations"
         toolbar += ('<div class="publishing-form publishing-project-search" data-publishing-project-search hidden>'
@@ -632,22 +667,32 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
                     '<p class="publishing-muted" role="status"></p></div>')
     if secure:
         if "gh" in tools:
-            toolbar += f'<a class="publishing-button primary" href="{GITHUB_IMPORT}">Import from GitHub</a>'
+            adding += f'<a class="publishing-button primary" href="{GITHUB_IMPORT}">Import from GitHub</a>'
         if tools.intersection({"butler", "steamcmd"}):
-            toolbar += _link("Import from Git", "git-import", style="secondary" if "gh" in tools else "primary")
+            adding += _link("Import from Git", "git-import", style="secondary" if "gh" in tools else "primary")
         manual = _link("Create project", "new-project")
         if tools.intersection({"butler", "steamcmd"}):
             manual += _link("Add a standalone destination", "new-destination")
-        toolbar += '<div class="publishing-links">' + manual + '</div>'
+        adding += '<div class="publishing-links">' + manual + '</div>'
+        adding = '<div class="publishing-add-project">' + adding + '</div>'
+    if groups and adding:
+        toolbar += '<details class="publishing-add-options"><summary>Add project or destination</summary>' + adding + '</details>'
+    elif standalone:
+        toolbar += adding
     content = '<div class="publishing-project-toolbar">' + toolbar + '</div>' if toolbar else ""
     if not groups and not standalone and not archived and not inactive:
         if secure:
-            content += _panel("Your first release", _journey(
-                ("Import a project", "Choose where your finished builds come from."),
-                ("Testing", "Send a build to testers and try it out."),
-                ("Default", "Review the tested build and publish it to players.")))
+            content += _panel("Your first release", '<div class="publishing-first-release">' + adding + _journey(
+                ("Connect", "Import a repository or add a finished export."),
+                ("Build", "Use a runner or choose an existing build."),
+                ("Testing", "Try the build on your testing channels."),
+                ("Default", "Review and approve the release for players.")) + '</div>')
         else:
             content += '<p class="empty">No publishing projects or destinations yet.</p>'
+    elif not groups and not standalone:
+        content += adding
+    if groups:
+        content += '<section class="publishing-project-index" aria-label="Active projects">'
     for group in sorted(groups, key=lambda item: item["title"].casefold()):
         group_tracks = [track for track in tracks if track["group"] == group["id"]]
         repository = group.get("github_repository") or group.get("git_source", "")
@@ -661,11 +706,14 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
         versions, action = summary(group["id"], group_tracks, summaries.get(group["id"], {}), secure)
         setup = _status("Needs setup", "attention") if not group_tracks else ""
         content += (f'<article class="publishing-list-row" data-publishing-project="{_escape(search)}">'
-                    '<div><h2>' + _link(group["title"], "project", group=group["id"]) + '</h2>'
-                    '<p>' + _escape(details) + '</p>' + setup + versions + '</div>'
+                    '<div><h2>' + _link(group["title"], "project", group=group["id"]) + setup + '</h2>'
+                    '<p>' + _escape(details) + '</p>' + versions + '</div>'
                     + '<div class="publishing-links">'
+                    + (_link("Build runners", "runners", group=group["id"]) if secure and group.get("github_private") and "gh" in tools else "")
                     + (_link("Settings", "project-settings", group=group["id"]) if secure else "")
                     + action + '</div></article>')
+    if groups:
+        content += '</section>'
     if standalone:
         content += '<section class="publishing-section" data-publishing-standalone><h2>Standalone destinations</h2>'
         content += "".join(_destination_row(item, form, secure, progress.get(item["id"], "")) for item in standalone) + '</section>'

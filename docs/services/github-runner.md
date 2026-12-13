@@ -154,6 +154,10 @@ The gate allows listed human users for `push`, `workflow_dispatch`, and
 same-repository PRs (`opened`, `reopened`, `synchronize`). Forks, public
 repositories, bots, reruns and other events are denied.
 
+For game builds, give each runner a unique custom label and
+[register it with a publishing VM](../workstations/publishing-runners.md).
+The publisher uses the same Actions registration and job gate.
+
 To change allowed users, drain jobs and repeat setup with the complete desired
 allowlist. Setup also applies scope, group and label changes; provide a fresh
 token or register later. Remove the retired runner entry from GitHub settings.

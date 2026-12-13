@@ -9,6 +9,7 @@ from lib.publishing_store import identifier
 
 MAIN = "/publishing"
 SCREENS = {
+    "runners": "Runners",
     "projects": "Projects", "activity": "Activity", "builds": "Prepared builds", "history": "Publish history", "releases": "Steam releases",
     "accounts": "Accounts", "tools": "Tools", "new-project": "Create project", "git-import": "Import from Git", "project": "Project",
     "project-settings": "Project settings", "track-settings": "Track settings", "destination": "Destination",
@@ -20,7 +21,7 @@ TOOL_SCREENS = {
     "writing": "Prepare release notes, review translations and open storefront editors.",
 }
 SCOPES = {
-    "group": ("group_id", "project", "project-settings"),
+    "group": ("group_id", "project", "project-settings", "runners"),
     "track": ("track_id", "project", "track-settings"),
     "destination": ("destination_id", "destination", "destination-settings"),
     "run": ("run_id", "history"),

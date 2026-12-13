@@ -12,14 +12,16 @@ and destination rendering remain unqualified on live test destinations.
 | Tools and authentication | Butler and SteamCMD are managed per owner; login stays VM-local and secrets do not pass through the controller. | Verify supported CLI versions, remote login prompts, session reuse, and local logout on disposable accounts. |
 | Builds and jobs | Scheduled jobs prepare and retain completed artifacts for approval; explicit uploads have durable dispatch and reconciliation state. | Exercise receipts, interruption, duplicate prevention, cancellation, and recovery against private test destinations. |
 | Build intake | The panel imports GitHub release ZIPs and completed directories, including a mounted builder share. | Exercise a complete private GitHub import and a builder export on the publishing VM. |
+| Build runners | [Publisher registrations](../workstations/publishing-runners.md) route manual build requests to idle private Actions runners. | Verify label routing, lost responses and the release handoff with a disposable private repository. |
 | Promotion | itch.io channel uploads and non-default Steam beta promotion have explicit controls; Steam default release remains manual. | Verify provider readback, stale-target refusal, and manual Steamworks handoff with an authorized test app. |
 | Public writing | Drafts and translations require exact human review; editor handoffs are supported. | Verify provider rendering and language round trips; automatic post adapters remain unavailable until separately qualified. |
 
 ## Safety boundaries
 
 - Build uploads do not authorize public writing or default-branch release.
-- Publishing jobs use an existing built artifact and saved destination; they do
-  not run repository build hooks or arbitrary shell commands.
+- Build requests dispatch a trusted build workflow on GitHub. Preparation
+  and upload use completed artifacts and saved destinations. The publisher
+  never executes repository build commands.
 - A beta channel is not assumed private. An itch.io channel upload can affect
   players immediately.
 - Unknown provider outcomes require inspection or explicit reconciliation;

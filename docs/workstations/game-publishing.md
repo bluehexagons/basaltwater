@@ -332,6 +332,15 @@ for terminal sign-in and session removal.
 
 ## Configure a project and completed builds
 
+Once you have a project, expand **Add project or destination** on the
+Projects screen to find the import and creation options.
+
+For a private GitHub project, open **Publishing → Runners** to
+[register runners and distribute builds](publishing-runners.md).
+Use **Build requests** to check the exact run and open the release
+for review. Existing workflows can still supply completed archives
+without registering runners.
+
 ### Start with GitHub
 
 1. Open **Publishing → Projects → Import from GitHub** after signing in under
@@ -749,7 +758,8 @@ unwanted preparation schedules under **Tools → Preparation schedules**.
 For an unused project, review the listed tracks and destination settings,
 check the permanent removal box and select **Remove project**. This removes
 those panel entries together. It leaves repository files and storefront
-pages alone. Once there are linked builds, schedules, drafts or releases,
+pages alone. Once there are runner registrations, build requests,
+linked builds, schedules, drafts or releases,
 use archive to keep the records accessible.
 
 ### Import a completed local or builder export

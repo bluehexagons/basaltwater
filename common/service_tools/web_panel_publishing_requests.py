@@ -30,6 +30,9 @@ from common.service_tools import web_panel_publishing_rollouts as publishing_rol
 from common.service_tools import web_panel_publishing_navigation as publishing_navigation
 from lib.publishing_rollouts import MAX_ITCH_CHANNELS, RolloutError, rollout_details
 from lib.publishing_preparation import ReleaseTrackChanged
+from lib.publishing_runners import FIELDS as RUNNER_FIELDS, RunnerError
+from lib.publishing_github import GitHubSignInRequired
+from lib.diagnostic_redaction import redact_diagnostic_text
 from lib.publishing_steam import BetaReviewExpired
 from lib.publishing_store import PublishingBusy, identifier
 from common.service_tools.web_panel_styles import PAGE_STYLE
@@ -141,7 +144,8 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
     picked_release = action == "prepare-depots" or action == "prepare" and "archive" in values
     remember_lookup = action == "rollout-start" and values.get("remember") == ["yes"]
     testing_lookup = action == "track-testing" and "lookup" in values
-    if (steam_lookup or remember_lookup or testing_lookup) and not handler.state.status.requests.acquire(blocking=False):
+    bounded = steam_lookup or remember_lookup or testing_lookup or action in RUNNER_FIELDS
+    if bounded and not handler.state.status.requests.acquire(blocking=False):
         handler._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try this request again.\n", "text/plain")
         return
     submitted_run = submitted_release = ""
@@ -182,7 +186,16 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
                 body = publishing_rollouts.render_rollout(handler.state, PAGE_STYLE, details, secure=True, error=message)
                 handler._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
                 return
-        if action in {"group-save", "track-save", "track-testing", "draft", "writing-task"} or (
+        if action in RUNNER_FIELDS:
+            message = "Check the private repository, runner access and workflow filename, then refresh runners."
+            if isinstance(exc, (RunnerError, GitHubSignInRequired)):
+                message = str(exc)
+            elif isinstance(exc, PublishingBusy):
+                message = "Another runner request is in progress. Refresh the page before trying again."
+            draft = {key: redact_diagnostic_text(values[key][0][:128]) for key in ("version", "workflow", "choice") if key in values}
+            feedback = {"view": "runners", "group_id": values.get("group", [""])[0], "error": message,
+                        "settings_draft": {**draft, "action": action}}
+        elif action in {"group-save", "track-save", "track-testing", "draft", "writing-task"} or (
                 action == "project" and values.get("provider", [""])[0] in {"steamcmd", "butler"}):
             fields = {key: entry[0] for key, entry in values.items() if key != "csrf"}
             feedback = publishing_save_feedback(action, fields, exc)
@@ -249,7 +262,7 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
         handler._send(HTTPStatus.UNPROCESSABLE_ENTITY, render_publishing(handler.state, PAGE_STYLE, **feedback), "text/html")
         return
     finally:
-        if steam_lookup or remember_lookup or testing_lookup:
+        if bounded:
             handler.state.status.requests.release()
     if result and "testing_choices" in result:
         handler._send(HTTPStatus.OK, render_publishing(handler.state, PAGE_STYLE, view="project", group_id=result["group"],
@@ -262,7 +275,10 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
             handler._send_json(HTTPStatus.OK, result)
         return
     handler.send_response(HTTPStatus.SEE_OTHER)
-    if result is not None and "workspace" in result:
+    if result is not None and "runners" in result:
+        anchor = "build-requests" if action in {"runner-build", "runner-check", "runner-release"} else ""
+        location = publishing_navigation.href("runners", group=result["runners"], anchor=anchor)
+    elif result is not None and "workspace" in result:
         from common.service_tools.web_panel_publishing_workflow import href
 
         location = href(result["group"], result["workspace"])

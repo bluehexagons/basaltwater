@@ -433,7 +433,9 @@
             return;
         const focused = document.activeElement;
         if (focused && current.contains(focused)) {
-            const target = Array.from(next.querySelectorAll('a[data-build-run]')).find(link => link.getAttribute('href') === focused.getAttribute('href'));
+            // A repository feed and a registered workflow can show the same run.
+            const target = Array.from(next.querySelectorAll('a[data-build-run]')).find(link => link.getAttribute('data-build-run') === focused.getAttribute('data-build-run') &&
+                link.getAttribute('href') === focused.getAttribute('href'));
             if (!target)
                 return;
             current.replaceWith(next);

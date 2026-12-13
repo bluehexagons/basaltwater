@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from lib.diagnostic_redaction import redact_diagnostic_text
 from lib.publishing import DestinationExists, target
 from lib.publishing_itch import allow_retry_from_panel, queue_check, queue_preview
+from lib import publishing_runners
 from lib.publishing_steam import check_unknown_beta, prepare_beta, queue_beta, refresh_branches, set_api_key_from_panel
 from lib.publishing_steam_preview import queue_steam_preview
 from lib.publishing_store import identifier
@@ -15,6 +16,7 @@ from lib.validators import validate_steam_account_name
 
 
 FIELDS = {
+    **publishing_runners.FIELDS,
     "steam-branches": {"run"}, "steam-beta-check": {"release"},
     "steam-api": {"key"}, "beta-prepare": {"run", "branch"}, "beta-promote": {"release", "confirmation"}, "promote-itch": {"artifact", "destination"},
     "itch-key": {"api_key"}, "login": {"provider", "username"}, "login-input": {"id", "challenge", "response"},
@@ -293,6 +295,11 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         raise ValueError("Invalid publishing action")
     manager = state.publishing
     principal = state.manifest["username"]
+    if action in publishing_runners.FIELDS:
+        if "gh" not in state.features().tools:
+            raise publishing_runners.RunnerError("Install GitHub CLI on this publisher first.")
+        publishing_runners.operate(manager, action, values, principal)
+        return {"runners": values["group"]}
     if action in {"upload", "beta-promote", "rollout-approve"} and values.get("confirmation") != "yes":
         raise ValueError("Approve the exact build and destination before publishing")
     if action in {"destination-archive", "destination-restore", "destination-remove"}:

@@ -25,6 +25,7 @@ from common.service_tools.web_panel_publishing_import import validate_destinatio
 from common.service_tools.web_panel_publishing_layout import render_screen
 from common.service_tools.web_panel_publishing_navigation import SCREENS, TOOL_SCREENS
 from common.service_tools.web_panel_publishing_rollouts import _STYLE_ROLLOUTS, render_projects, rollout_href
+from common.service_tools.web_panel_publishing_runners import render_runners
 from common.service_tools.web_panel_publishing_writing import render_writing
 from common.service_tools.web_panel_templates import render_notice
 from lib.publishing_dashboard import dashboard
@@ -59,7 +60,10 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
     summaries = {}
     organization = ([], [], [], {})
     try:
-        if view == "accounts" and not workflow_only:
+        if view == "runners" and not workflow_only:
+            runners = render_runners(state.publishing, group_id, form, features.tools, settings_draft or {}) if secure else ""
+            snapshot = {}
+        elif view == "accounts" and not workflow_only:
             snapshot = state.publishing.account_status()
             sessions = state.publishing_auth.views() if secure else []
         else:
@@ -82,6 +86,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
             raise
         snapshot = {key: [] for key in ("projects", "tools", "accounts", "artifacts", "runs", "jobs", "drafts", "releases", "preparations")}
         sessions = []
+        runners = ""
         error = "Publishing state is unavailable. Check the VM account's private state directory and permissions."
     notice = render_notice(error, failed=True) if error else ""
     if not secure:
@@ -92,6 +97,8 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
         return render_screen(state, page_style + _STYLE_ROLLOUTS, title, view, notice + content,
                                   steam=show_steam_releases)
 
+    if view == "runners" and not workflow_only:
+        return screen("Build runners", runners)
     if view == "git-import" and not workflow_only:
         from common.service_tools.web_panel_publishing_git import render
 

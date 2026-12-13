@@ -4,18 +4,19 @@ from __future__ import annotations
 
 from common.service_tools.web_panel_publishing_components import _escape, _status
 from common.service_tools.web_panel_publishing_navigation import SCREENS, TOOL_SCREENS, href
-from common.service_tools.web_panel_templates import render_document
+from common.service_tools.web_panel_templates import render_document, render_icon
 
 
 def render_screen(state, page_style: str, title: str, view: str, content: str, *, steam: bool = False) -> str:
-    activity = ["activity", "builds", "history", *(["releases"] if steam else []), "build-jobs", "release-overview"]
+    activity = ["activity", "build-jobs", "builds", "history", *(["releases"] if steam else []), "release-overview"]
     active = "activity" if view in activity else "tools" if view in TOOL_SCREENS or view == "tools" else (
-        "accounts" if view == "accounts" else "projects")
-    tabs = ["projects", "activity", "accounts", "tools"]
-    navigation = '<nav class="publishing-nav publishing-tabs" aria-label="Publishing screens">' + "".join(
-        f'<a href="{_escape(href(tab))}"' + (' aria-current="page"' if tab == active else "") + f'>{SCREENS[tab]}</a>'
-        for tab in tabs
+        view if view in {"accounts", "runners"} else "projects")
+    tabs = {"projects": "dashboard", "runners": "storage", "activity": "service-status", "accounts": "access", "tools": "admin"}
+    primary = '<nav class="publishing-nav publishing-tabs" aria-label="Publishing screens">' + "".join(
+        f'<a href="{_escape(href(tab))}"' + (' aria-current="page"' if tab == active else "") +
+        f'>{render_icon(icon)}{SCREENS[tab]}</a>' for tab, icon in tabs.items()
     ) + '</nav>'
+    navigation = ""
     if active == "activity" or view in TOOL_SCREENS:
         label, screens = ("Activity filters", activity) if active == "activity" else ("Publishing tools", TOOL_SCREENS)
         navigation += f'<nav class="publishing-nav" aria-label="{label}">' + "".join(
@@ -23,7 +24,8 @@ def render_screen(state, page_style: str, title: str, view: str, content: str, *
             '>' + ("Project releases" if tab == "activity" else SCREENS[tab]) + '</a>' for tab in screens
         ) + '</nav>'
     return render_document(client="live", title=title + " · Publishing", style=page_style + _PAGE_STYLE, navigation=state.navigation("publishing"),
-                           header='<header class="dashboard-header"><div><p class="eyebrow">Publishing</p><h1>' + _escape(title) + '</h1></div></header>',
+                           header='<header class="publishing-header"><div><p class="eyebrow">Publishing</p><h1>' +
+                                  _escape(title) + '</h1></div>' + primary + '</header>',
                            content='<div class="publishing publishing-screen" data-publishing-screen>' + navigation + content + '</div>',
                            footer="")
 
@@ -97,10 +99,25 @@ _PAGE_STYLE = '''
   .publishing-journey:not(:has(span)) li { display:flex; flex-direction:column; padding:8px 2px; font-size:.85rem; }
 }
 
-.publishing { --publishing-padding: clamp(12px, 2vw, 20px); }
+.publishing { --publishing-padding: clamp(14px, 2vw, 22px); }
+.publishing-header, .publishing-screen { max-width:72rem; margin-inline:auto; overflow-wrap:anywhere; }
+.publishing-header {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px 24px;
+  padding:20px 22px; margin-bottom:22px;
+}
+.publishing-header > div { min-width:0; flex:1 0 min(100%,14rem); }
+.publishing h2, .publishing h3 { letter-spacing:-.02em; line-height:1.3; }
+.publishing :is(button, .publishing-button) { font-size:.92rem; justify-content:center; text-align:center; }
+.publishing :is(a, button, summary, input, select, textarea):focus-visible, .publishing-tabs a:focus-visible {
+  outline:3px solid var(--accent); outline-offset:2px;
+}
 .publishing a { color: var(--accent); text-underline-offset: .18em; }
 .publishing-versions { margin:0; list-style:none; padding:0; }
-.publishing-versions li { border-top:1px solid var(--line); padding:10px 0; overflow-wrap:anywhere; }
+.publishing-versions li { border-top:1px solid var(--divider); padding:10px 0; overflow-wrap:anywhere; }
+.publishing-track-grid .publishing-card { margin:0; }
+.publishing-track-grid .publishing-versions { margin-top:12px; }
+.publishing-track-grid .publishing-versions li { font-size:.92rem; }
+.publishing-track-grid .publishing-track { background:var(--panel); border-color:var(--divider); }
 .publishing-versions li > div { margin-top:4px; }
 .publishing-versions li:last-child { padding-bottom:0; }
 .publishing-nav, .publishing-activity, .publishing-links, .publishing-actions {
@@ -113,9 +130,15 @@ _PAGE_STYLE = '''
   display: inline-flex; align-items: center; min-height: 44px; padding: 6px 10px;
   border-radius: 6px; font-weight: 650;
 }
-.publishing-nav a { text-decoration: none; }
-.publishing-nav a:hover { text-decoration: underline; background: var(--accent-soft); }
+.publishing-nav a { text-decoration:none; gap:7px; color:var(--muted); }
+.publishing-nav a:hover { background:var(--accent-soft); color:var(--accent); }
 .publishing-nav a[aria-current="page"] { color:var(--workspace); background:var(--workspace-soft); box-shadow:inset 0 -2px var(--workspace); }
+.publishing-tabs {
+  padding:4px; border:1px solid var(--divider); border-radius:10px; background:var(--panel); font-size:.875rem;
+}
+.publishing-tabs a { padding:8px 12px; }
+.publishing-tabs svg { flex:none; width:18px; height:18px; }
+.publishing-tabs a[aria-current] { box-shadow:none; }
 .publishing-links a, .publishing-breadcrumb a, .publishing-github-picker a {
   display:inline-flex; align-items:center; min-height:44px; max-width:100%;
 }
@@ -135,16 +158,18 @@ _PAGE_STYLE = '''
 .publishing-github-picker :is(label,select)[hidden] { display:none; }
 .publishing-github-picker button[hidden] { display:none; }
 .publishing-screen [role=alert]:focus { outline:3px solid var(--accent); outline-offset:2px; }
+@media(max-width:46rem) {
+  .publishing-header { padding:14px 12px 8px; gap:12px; }
+  .publishing-header .publishing-tabs { width:calc(100% + 12px); margin-inline:-6px; flex:none; gap:0; padding:2px; }
+  .publishing-tabs a { flex:1 1 auto; justify-content:center; flex-direction:column; gap:4px; padding:7px 2px; font-size:clamp(.69rem,3.2vw,.85rem); }
+}
 @media(max-width:35rem) {
   .publishing-nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); font-size:.875rem; }
-  .publishing-nav a { padding:5px 7px; }
-  .publishing-tabs { display:flex; gap:0; justify-content:space-between; }
-  .publishing-tabs a { padding-inline:4px; }
+  .publishing-screen .publishing-nav a { padding:5px 7px; }
+  .publishing-tabs { display:flex; }
   .publishing-screen .publishing-github-picker { padding:10px; }
 }
-.publishing-screen { max-width: 72rem; margin-inline: auto; overflow-wrap: anywhere; }
 .publishing-screen > .publishing-nav { margin-bottom: 14px; }
-.publishing-screen > .publishing-tabs:has(+ .publishing-nav) { margin-bottom:4px; }
 .publishing-nav:not(.publishing-tabs) a { font-size:.9em; font-weight:550; }
 .publishing-screen > .publishing-section { margin-top:14px; }
 .publishing-screen-intro, .publishing-list-row {
@@ -220,7 +245,7 @@ a.publishing-button { min-height: var(--control-height); max-width: 100%; displa
 .publishing-error:empty { margin: 0; }
 .publishing-status {
   --status-ink: var(--muted);
-  padding: 3px 8px; border-radius: 6px; color: var(--status-ink);
+  display:inline-block; padding: 4px 9px; border-radius: 6px; color: var(--status-ink);
   background: color-mix(in srgb, var(--status-ink) 10%, var(--panel));
   font-size: .8rem; font-weight: 650;
 }
@@ -236,8 +261,36 @@ a.publishing-button { min-height: var(--control-height); max-width: 100%; displa
 .publishing-preparations li:target { outline: 2px solid var(--accent); outline-offset: 2px; }
 .publishing-preparations p { margin: 4px 0; }
 [data-build-job-list] { display: grid; gap: 12px; }
-[data-build-job-list] article { min-width: 0; overflow-wrap: anywhere; }
-[data-build-job-list] .publishing-preparations a { display: flex; justify-content: space-between; gap: 12px; }
+[data-build-job-list] article { min-width: 0; overflow-wrap: anywhere; margin:0; }
+[data-build-job-list] .publishing-preparations { display:block; margin-bottom:0; }
+[data-build-job-list] .publishing-preparations li { border:0; border-top:1px solid var(--divider); border-radius:0; padding:0; }
+[data-build-job-list] .publishing-preparations a, .publishing-build-reading {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; padding:12px 0;
+  text-decoration:none;
+}
+[data-build-job-list] .publishing-preparations a:hover strong { text-decoration:underline; }
+[data-build-job-list] .publishing-record-status { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+.runner-workspace { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); }
+.runner-columns { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,27rem),1fr)); gap:14px; align-items:start; }
+.runner-columns :target { outline:2px solid var(--workspace); outline-offset:2px; }
+.runner-workspace :is(h2, .publishing-card, .runner-row form) { margin:0; }
+.runner-workspace h2 { font-size:1.12rem; }
+.runner-workspace .runner-dispatch { border-inline-start:4px solid var(--workspace); }
+.runner-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 18px; }
+.runner-row > div { min-width:0; }
+.runner-row .publishing-form { max-width:100%; }
+.runner-row .publishing-status { margin-inline-start:6px; }
+.runner-row small { display:block; margin-top:4px; color:var(--muted); font-size:.875rem; }
+.runner-list { list-style:none; margin:12px 0 0; padding:0; }
+.runner-list li { padding:14px 0; border-top:1px solid var(--divider); }
+.runner-list li:last-child { padding-bottom:0; }
+.runner-list .publishing-disclosure { border:0; font-size:.875rem; }
+.runner-workspace .publishing-card > .publishing-disclosure { margin-top:14px; }
+.runner-workspace h3 { margin-top:14px; font-size:1rem; }
+.runner-workspace .publishing-form > label { flex-basis:14rem; }
+@media(max-width:35rem) {
+  .runner-workspace .publishing-form:not(.runner-row form) > button { width:100%; }
+}
 [data-build-job-list] .publishing-preparations a:focus-visible { outline-offset: 4px; }
 .publishing-record-card { padding: 0; }
 .publishing-summary {
