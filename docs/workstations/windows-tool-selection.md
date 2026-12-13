@@ -207,8 +207,8 @@ them automatically. [Windows AV tools](windows-media.md) cover FFmpeg and ffprob
 | Installer | Refresh | WinGet ID | Setup and doctor checks |
 | --- | --- | --- | --- |
 | `-ImageMagick` | `--imagemagick` | `ImageMagick.ImageMagick` | `magick --version` |
-| `-RenderDoc` | `--renderdoc` | `BaldurKarlsson.RenderDoc` | `renderdoccmd --version` and `qrenderdoc.exe` discovery |
-| `-ObsStudio` | `--obs-studio` or `--obs` | `OBSProject.OBSStudio` | `obs64.exe` discovery |
+| `-RenderDoc` | `--renderdoc` | `BaldurKarlsson.RenderDoc` | `renderdoccmd --version` and product metadata for `qrenderdoc.exe` and `renderdoc.dll` |
+| `-ObsStudio` | `--obs-studio` or `--obs` | `OBSProject.OBSStudio` | Product metadata for `obs64.exe` and `obs.dll` |
 | `-Jq` | `--jq` | `jqlang.jq` | `jq --version` |
 
 Preview the change, then omit `--dry-run` to apply it. Reopen PowerShell
@@ -226,9 +226,25 @@ Pass `-Version` with the full published commit ID if the changes are pending
 on a branch. Use `basaltw refresh --no-update-source` to keep that revision
 on subsequent refreshes until the changes reach main.
 
-Doctor prints executable paths, including desktop tools outside PATH. Each
-version check has a 30-second timeout. Setup and doctor leave the desktop
-apps closed. Verify GPU capture, scenes, audio and recording separately.
+Doctor prints executable paths. WinGet sometimes puts jq directly in its
+package directory without creating a link. Setup and doctor check PATH,
+WinGet links and the standard user and machine package locations. Open a
+new terminal if doctor finds jq but your shell cannot run it.
+
+RenderDoc's command-line tool can be outside PATH. Use the path reported by
+doctor to run it from PowerShell without adding the application folder to PATH.
+
+```powershell
+$report = basaltw.exe doctor --json | ConvertFrom-Json
+$cli = $report.Checks | Where-Object Name -eq renderdoccmd
+if ($cli.State -eq 'ok') { & $cli.Command --version }
+```
+
+Each command-line version check has a 30-second timeout. For the desktop
+apps, setup and doctor check the product name on the executable and its
+adjacent runtime library without launching either app. `InstalledVersion`
+reports the executable's numeric product version when available. Verify
+GPU capture, scenes, audio and recording separately.
 
 ## Git for Windows
 

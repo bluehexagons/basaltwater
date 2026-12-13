@@ -17,8 +17,13 @@ function Get-NativeUtilityCommand([string]$Name) {
             }
         }
         'jq' {
-            Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\jq.exe'
-            Join-Path $env:ProgramFiles 'WinGet\Links\jq.exe'
+            $roots = @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet'), (Join-Path $env:ProgramFiles 'WinGet'))
+            foreach ($root in $roots) { Join-Path $root 'Links\jq.exe' }
+            # WinGet can add the package directory directly to PATH without
+            # creating a link. Older terminals won't inherit that PATH change.
+            foreach ($root in $roots) {
+                Join-Path $root 'Packages\jqlang.jq_Microsoft.Winget.Source_8wekyb3d8bbwe\jq.exe'
+            }
         }
         'obs64' { Join-Path $env:ProgramFiles 'obs-studio\bin\64bit\obs64.exe' }
         default { Join-Path $env:ProgramFiles "RenderDoc\$Name.exe" }
@@ -28,13 +33,41 @@ function Get-NativeUtilityCommand([string]$Name) {
     }
 }
 
+function Get-NativeUtilityDesktopHealth($Name, $Command, $Product, $Library) {
+    # Read version resources without loading the library or starting the GUI.
+    $check = [pscustomobject]@{ Name = $Name; Command = $Command; InstalledVersion = $null
+        State = 'missing'; Detail = "$Name.exe not found." }
+    if (-not $Command) { return $check }
+    $runtime = Join-Path (Split-Path -Parent $Command) $Library
+    if (-not (Test-Path -LiteralPath $runtime -PathType Leaf)) {
+        $check.Detail = "$Library is missing beside $Name.exe. Repair $Product."
+        return $check
+    }
+    foreach ($path in @($Command, $runtime)) {
+        $file = Split-Path -Leaf $path
+        try {
+            $info = (Get-Item -LiteralPath $path -ErrorAction Stop).VersionInfo
+            if ($info.ProductName -ne $Product) { throw 'Unexpected product' }
+            if ($path -eq $Command -and $info.ProductVersion -match '\Av?([0-9]{1,5}(?:\.[0-9]{1,5}){1,3})\z') {
+                $check.InstalledVersion = $Matches[1]
+            }
+        } catch {
+            $check.State = 'failed'
+            $check.Detail = "Could not verify $file as part of $Product. Check PATH and repair the installation."
+            return $check
+        }
+    }
+    $check.State = 'ok'
+    $version = if ($check.InstalledVersion) { $check.InstalledVersion } else { '(version unavailable)' }
+    $check.Detail = "$Product $version executable and $Library found. Launch and capture untested."
+    return $check
+}
+
 function Get-NativeUtilityHealth([string]$Name, [int]$TimeoutSeconds = 30) {
     $command = Get-NativeUtilityCommand $Name
-    if ($Name -in @('qrenderdoc', 'obs64')) {
-        # Never start a GUI, open a capture session or initialize a profile.
-        return [pscustomobject]@{ Name = $Name; Command = $command
-            State = $(if ($command) { 'ok' } else { 'missing' })
-            Detail = $(if ($command) { 'Desktop executable found. Launch and capture untested.' } else { "$Name.exe not found." }) }
+    switch ($Name) {
+        'qrenderdoc' { return Get-NativeUtilityDesktopHealth $Name $command 'RenderDoc' 'renderdoc.dll' }
+        'obs64' { return Get-NativeUtilityDesktopHealth $Name $command 'OBS Studio' 'obs.dll' }
     }
     $pattern = switch ($Name) {
         'magick' { '^Version: ImageMagick \d+\.' }
