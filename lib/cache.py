@@ -14,7 +14,7 @@ from typing import Optional, Any
 from lib.state_read import StateReadError, read_state_object
 from lib.config import RetiredSetupConfigError, SetupConfig, _normalize_nested_specs
 from lib.concurrency import resource_lock
-from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, write_json_atomic
+from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, remove_file_durable, write_json_atomic
 from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
 from lib.nginx_validation import validate_nginx_path
 from lib.deploy_utils import parse_deploy_spec
@@ -614,28 +614,46 @@ def iter_setup_cache_records(workspace: Optional[str] = None) -> Iterator[tuple[
         yield path, record
 
 
+def _inventory_record(path: str, record: dict[str, Any]) -> dict[str, Any]:
+    """Use the same display labels for inventory and subsequent comparisons."""
+    name, tags = _setup_lookup_labels(path, record)
+    if name:
+        record["name"] = name
+    else:
+        record.pop("name", None)
+    if tags:
+        record["tags"] = tags
+    else:
+        record.pop("tags", None)
+    return record
+
+
 def load_all_setup_cache_records(workspace: Optional[str] = None, *,
                                  pattern: str | None = None) -> list[dict[str, Any]]:
     """Filter by saved host, name or tag before validating matched profiles."""
     needle = pattern.lower() if pattern else None
     records: list[dict[str, Any]] = []
-    for path, record in iter_setup_cache_records(workspace):
-        name, tags = _setup_lookup_labels(path, record)
-        if needle and not any(needle in label.lower() for label in (record["host"], name or "", *tags)):
+    for path, data in iter_setup_cache_records(workspace):
+        record = _inventory_record(path, data)
+        if needle and not any(needle in label.lower() for label in (
+            record["host"], record.get("name", ""), *record.get("tags", []),
+        )):
             continue
         _decode_setup_cache(path, record["host"], record)
-        # Match the names and tags used for exact setup lookups, including
-        # legacy records with stale or missing display metadata.
-        if name:
-            record["name"] = name
-        else:
-            record.pop("name", None)
-        if tags:
-            record["tags"] = tags
-        else:
-            record.pop("tags", None)
         records.append(record)
     return records
+
+
+def remove_setup_command(expected: dict[str, Any]) -> None:
+    """Delete only the saved profile that was selected for removal."""
+    host = expected["host"]
+    path = get_cache_path_for_host(host)
+    with resource_lock("setup-cache", path, wait=True):
+        current = _cache_record(path)
+        if current is None or _inventory_record(path, current) != expected:
+            raise ValueError("Saved setup changed or disappeared since selection")
+        if not remove_file_durable(path):
+            raise ValueError("Saved setup disappeared during removal")
 
 
 def _merge_selected_deploy_specs(

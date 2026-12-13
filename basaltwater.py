@@ -77,7 +77,7 @@ from lib.scrub_cli import add_scrub_subparser, run_scrub_command
 from lib.homebox_config import validate_homebox_settings
 from lib.kiosk_config import validate_kiosk_settings
 from lib.kiosk_cli import add_kiosk_subparser, run_kiosk_command
-from lib.cache import get_cache_path_for_host, load_all_setup_cache_records, load_setup_command, merge_setup_configs, save_setup_command
+from lib.cache import load_all_setup_cache_records, load_setup_command, merge_setup_configs, remove_setup_command, save_setup_command
 from lib.command_display import redacted_git_url, redacted_saved_args
 from lib.channel_manager import (
     ChannelError,
@@ -1103,12 +1103,26 @@ def show_command(pattern: Optional[str] = None) -> int:
     return 0
 
 
-def remove_configurations(pattern: str, force: bool) -> int:
+def _batch_configs(pattern: str) -> Optional[Deployments]:
+    """An empty shell variable must never mean every saved host."""
+    if not pattern or not pattern.strip():
+        print("Error: Supply a nonblank host, name, or tag filter.", file=sys.stderr)
+        return None
     configs = _available_configs(pattern)
     if configs is None:
-        return 1
+        return None
     if not configs:
         print(f"No configurations found matching '{pattern}'")
+    hosts = {config["host"].lower().rstrip(".") for config in configs}
+    if len(hosts) != len(configs):
+        print("Error: Multiple saved profiles match the same host. Review the cache before continuing.", file=sys.stderr)
+        return None
+    return configs
+
+
+def remove_configurations(pattern: str, force: bool) -> int:
+    configs = _batch_configs(pattern)
+    if not configs:
         return 1
 
     print(f"Found {len(configs)} configuration(s) to remove:")
@@ -1123,20 +1137,16 @@ def remove_configurations(pattern: str, force: bool) -> int:
 
     count = 0
     for config in configs:
-        host = config.get("host")
-        if not host:
-            continue
-        cache_path = get_cache_path_for_host(str(host))
         try:
-            if os.path.exists(cache_path):
-                os.remove(cache_path)
-                print(f"Removed {host}")
-                count += 1
-        except Exception as exc:
-            print(f"Error removing {host}: {exc}")
+            remove_setup_command(config)
+        except (OSError, ValueError, ResourceBusyError, ResourceLockSafetyError) as exc:
+            print(f"Error removing {config['host']}: {exc}", file=sys.stderr)
+            continue
+        print(f"Removed {config['host']}")
+        count += 1
 
     print(f"\nRemoved {count} configuration(s).")
-    return 0
+    return 0 if count == len(configs) else 1
 
 
 def _execute_patch_config(config: SetupConfig) -> int:
@@ -1955,11 +1965,8 @@ def run_deploy_command(args: argparse.Namespace) -> int:
 
 
 def deploy_configurations(pattern: str, force: bool, deploy_latest: bool = False) -> int:
-    configs = _available_configs(pattern)
-    if configs is None:
-        return 1
+    configs = _batch_configs(pattern)
     if not configs:
-        print(f"No configurations found matching '{pattern}'")
         return 1
 
     print(f"Found {len(configs)} configuration(s) to deploy:")
@@ -1974,6 +1981,9 @@ def deploy_configurations(pattern: str, force: bool, deploy_latest: bool = False
         if response.lower() != "y":
             print("Aborted.")
             return 0
+        if _available_configs(pattern) != configs:
+            print("Saved setups changed during confirmation. Review the selection again.", file=sys.stderr)
+            return 1
 
     failures = 0
     for config_data in configs:

@@ -412,6 +412,69 @@ class TestScopedSetupLookup(unittest.TestCase):
         save_setup_command(config)
         return get_cache_path_for_host(config.host)
 
+    def test_blank_batch_filter_cannot_deploy_or_remove_any_host(self):
+        import basaltwater
+
+        self._save_current(host="first.example")
+        self._save_current(host="second.example")
+        original = basaltwater.get_all_configs()
+        self.assertEqual(len(original), 2)
+        with patch("basaltwater._execute_patch_config") as execute:
+            for pattern in ("", " ", "\t"):
+                with self.subTest(pattern=pattern):
+                    self.assertEqual(basaltwater.deploy_configurations(pattern, force=True), 1)
+                    self.assertEqual(basaltwater.remove_configurations(pattern, force=True), 1)
+            execute.assert_not_called()
+        self.assertEqual(basaltwater.get_all_configs(), original)
+
+    def test_duplicate_host_in_batch_blocks_all_changes(self):
+        import basaltwater
+
+        path = self._save_current(host="first.example")
+        self._save_current(host="second.example")
+        with open(path, encoding="utf-8") as source:
+            data = json.load(source)
+        data["host"] = "FIRST.EXAMPLE."
+        write_json_atomic(os.path.join(os.path.dirname(path), "backup.json"), data)
+        with patch("basaltwater._execute_patch_config") as execute:
+            self.assertEqual(basaltwater.deploy_configurations("agents", force=True), 1)
+            self.assertEqual(basaltwater.remove_configurations("agents", force=True), 1)
+            execute.assert_not_called()
+        self.assertEqual(len(basaltwater.get_all_configs()), 3)
+
+    def test_batch_confirmation_cannot_deploy_or_remove_a_replacement(self):
+        import basaltwater
+
+        def replace_profile(prompt):
+            self._save_current(friendly_name="Replacement")
+            return "y"
+
+        with patch("builtins.input", side_effect=replace_profile), patch("basaltwater._execute_patch_config") as execute:
+            for operation in (basaltwater.deploy_configurations, basaltwater.remove_configurations):
+                with self.subTest(operation=operation.__name__):
+                    self._save_current()
+                    self.assertEqual(operation("agents", force=False), 1)
+                    self.assertEqual(load_setup_command("agents").friendly_name, "Replacement")
+            execute.assert_not_called()
+
+    def test_partial_batch_removal_reports_failure_and_keeps_failed_profile(self):
+        import basaltwater
+        from lib.atomic_io import remove_file_durable
+
+        blocked = self._save_current(host="first.example")
+        self._save_current(host="second.example")
+
+        def remove(path):
+            if path == blocked:
+                raise PermissionError("read only")
+            return remove_file_durable(path)
+
+        with patch("lib.cache.remove_file_durable", side_effect=remove):
+            self.assertEqual(basaltwater.remove_configurations("agents", force=True), 1)
+        self.assertEqual([config.host for config in load_all_setup_commands()], ["first.example"])
+        self.assertEqual(basaltwater.remove_configurations("first.example", force=True), 0)
+        self.assertEqual(load_all_setup_commands(), [])
+
     def test_misplaced_host_record_stops_lookup_inventory_and_replacement(self):
         original = self._save_current(host="first.example")
         destination = get_cache_path_for_host("second.example")

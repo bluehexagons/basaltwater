@@ -179,8 +179,13 @@ process has stopped, then remove it. No installation activation needs rollback.
 
 ## Remove saved configurations
 
-Removal affects workspace metadata only; it does not uninstall software from a
-target:
+Removal affects workspace metadata only. Installed software stays on the
+target. Both `rm` and `deploy` require a nonblank substring of a host, name
+or tag, even with `--yes`. Review matches with `basaltw list <pattern>`.
+Both commands stop if multiple matches refer to the same host.
+If the selection changes during confirmation, `deploy` stops. Removal
+checks each profile under its write lock and skips changed profiles.
+A failed or partial removal returns a nonzero exit status.
 
 ```bash
 basaltw rm old-server
