@@ -1,73 +1,44 @@
-# Skills and tools in worker sessions
+# Worker sessions
 
 ## Confirm access
 
-Identify the worker's account, platform and checkout. A history fork can share
-conversation context while leaving files shared too. A worktree starts from
-committed files and omits the parent's untracked or ignored instructions.
+Check the actual worker account, platform, checkout and enabled tools.
+A history fork can share files. A worktree omits uncommitted instructions.
+An unattended worker may have no interactive help.
 
-- On managed Linux, use `basaltw agent manifest . --capability skills --json`
-  for installed files. On native Windows use `basaltw doctor --skills --json`.
-  Codex/OpenCode use the account's `.agents/skills`, Claude Code its
-  `.claude/skills`. Confirm discovery in the actual provider session.
-- Pass absolute paths for the assignment and any applicable enabled skills.
-  Respect disabled skills. A fresh worker may have different MCP tools, browser
-  access, runtime limits or nested project instructions.
-- Report a stale catalog or missing capability. Leave host refresh, credential
-  changes and provider configuration to authorized operations.
-
-## Select the session's guidance
-
-| Worker | Check |
-| --- | --- |
-| T3 | Use [T3 orchestration](t3-orchestration.md) and live schemas. The selected environment owns the provider and checkout. |
-| Terminal | Use the tools exposed there. A T3 service on the host supplies no thread permissions. |
-| Windows or WSL | Select the account on the actual side of the boundary. Homes, paths, skills and credentials are separate. |
-| Panel or independent worker | Inspect the task sandbox and remaining runtime. The fresh Codex process cannot rely on an interactive response. |
-
-## Coordinate through the active harness
-
-Use the harness's native task handle for corrections, completion and
-cancellation. Check whether a queued message starts a turn. Follow the
-session's rules for new reviews. The account-local Basaltwater inbox stores
-messages for later inspection. It cannot inject a reply into a running panel
-prompt or connect separate T3 conversations. Internal coordination grants no
-permission to send external messages.
+- Managed Linux — `basaltw agent manifest . --capability skills --json`
+- Native Windows — `basaltw doctor --skills --json`. WSL has its own home.
+- Codex and OpenCode use `.agents/skills`, Claude Code uses `.claude/skills`.
+  Confirm discovery in the session. Respect disabled skills. Give absolute
+  paths to enabled skills. Report missing access or stale files.
 
 ## Choose guidance depth
 
-Pass the policy's `selection.guidance` in the assignment when present. Without
-one, start brief for a capable worker, including a newly available model.
-Use guided for an unfamiliar procedure, a missed check or a worker that
-benefits from examples. Either can open the specific reference it needs.
-Keep scope, permissions, project rules, acceptance and stop conditions identical.
+Pass `selection.guidance` when set. Keep scope, permissions, checks and
+stop conditions the same at either depth.
 
-- **Brief** gives the outcome, constraints, relevant entry points and evidence
-  required. Let the worker plan its approach.
-- **Guided** adds one worked example or failure branch where it matters.
-  Name the exact reference and what to check. For a mixed assignment keep
-  the other parts brief. Ask which files the worker actually used.
+- **Brief** — state the outcome, available evidence and acceptance checks.
+- **Guided** — add one example or failure branch for a specific gap.
+  Link the relevant section of `references/guided.md` when available.
 
-For a review of a settings form, the shared assignment might be “Read-only
-in the assigned checkout. Check whether failed saves preserve changes and
-report reproduction steps and source lines. Use the approved test fixture.”
-For guided work, add “Change a field, trigger the fixture's rejected save,
-check the value and retry affordance, then retry and reload. If the fixture
-can't simulate rejection, trace the error handler and flag the runtime gap.”
+Either depth can open a needed procedure. Check what the worker read.
 
 ## Pass the needed context explicitly
 
-For example, a fresh review can use the following brief.
-
 ```text
-Review docs/guides for commands that differ from the current CLI.
-Work in /absolute/assigned/checkout. Read its AGENTS.md and applicable nested rules.
-Inspect source only. No edits, installations, network or generated files.
-Return each mismatch with the guide line and parser evidence, plus paths covered,
-checks unavailable and actual model settings. Stop at the assigned deadline.
+Review /absolute/checkout/docs/guides against the CLI parser in that checkout.
+Read applicable project instructions. Source inspection only. No writes or network.
+Return each mismatch with guide and parser locations, areas covered and gaps.
+Stop in ten minutes.
 ```
 
-For an unattended assignment, include concrete time, write, network and
-temporary storage limits. Join workers within the parent's remaining runtime.
-A stopped CLI may leave external jobs active. Keep the work with one owner
-when the limits cannot be enforced across workers.
+For a guided review, add a check such as “Follow one nested command through
+its subparser. Confirm the required flags and the position of global options.”
+
+## Coordinate through the active harness
+
+Use its task handle for corrections, cancellation and completion. Check
+whether a message starts a turn. The local inbox provides no live prompt
+delivery. Use [T3 orchestration](t3-orchestration.md) only where available.
+Respect the parent's runtime and storage limits. Reconcile surviving jobs
+before retrying or handing off.

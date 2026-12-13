@@ -141,10 +141,10 @@ class AgentModelsTests(unittest.TestCase):
         ])
         self._write(self.available_path, self.available)
         for task, model, effort, guidance in (
-            ("classification", "gpt-6-luna", "medium", "guided"),
-            ("bounded_test", "gpt-6-luna", "medium", "guided"),
+            ("classification", "gpt-6-luna", "medium", "brief"),
+            ("bounded_test", "gpt-6-luna", "medium", "brief"),
             ("regression_design", "gpt-6.2-sol", "medium", "brief"),
-            ("visual_review", "gpt-6.1-terra", "medium", "guided"),
+            ("visual_review", "gpt-6.1-terra", "medium", "brief"),
             ("implementation", "gpt-6.2-sol", "medium", "brief"),
             ("review", "gpt-6.2-sol", "high", "brief"),
             ("specialist", "gpt-6.3-astra", "high", "brief"),
@@ -186,6 +186,10 @@ class AgentModelsTests(unittest.TestCase):
         self.assertEqual([path.read_bytes() for path in paths], before)
 
     def test_guidance_override_does_not_pool_outcomes_or_relabel_history(self) -> None:
+        # A project initialized with the earlier guided default keeps it.
+        policy = self._policy()
+        policy["models"][0]["guidance"] = "guided"
+        self._write(self.policy_path, policy)
         self._record(effort="medium")
         parser = argparse.ArgumentParser()
         add_agent_subparser(parser.add_subparsers(dest="command"))
@@ -195,7 +199,6 @@ class AgentModelsTests(unittest.TestCase):
         with patch("builtins.print"):
             self.assertEqual(run_agent_command(args), 0)
         self.assertEqual(self._recommend()["selection"]["accepted"], 1)
-        policy = self._policy()
         policy["tasks"]["classification"]["guidance"] = "brief"
         self._write(self.policy_path, policy)
         result = self._recommend()["selection"]
@@ -237,6 +240,26 @@ class AgentModelsTests(unittest.TestCase):
             policy["models"][0]["long_context"] = tier
             with self.assertRaises(ValueError):
                 validate_model_policy(policy)
+
+    def test_recommendation_explains_a_missed_threshold_using_only_matching_recent_runs(self) -> None:
+        for outcome in ("accepted", "accepted", "accepted", "reworked"):
+            self._record(effort="medium", outcome=outcome)
+        history = json.loads(self.results_path.read_text())
+        history["runs"][0]["date"] = "2026-01-01"
+        self._write(self.results_path, history)
+        result = self._recommend(guidance="brief")
+        self.assertEqual(result["selection"]["model"], "gpt-6.1-sol")
+        self.assertEqual(result["below_acceptance"], [{
+            "model": "gpt-6-luna", "effort": "medium", "guidance": "brief",
+            "accepted": 2, "samples": 3, "minimum_acceptance": 0.8,
+        }])
+        self.assertEqual(self._recommend(guidance="guided")["below_acceptance"], [])
+        policy = self._policy()
+        policy["minimum_acceptance"] = 2 / 3
+        self._write(self.policy_path, policy)
+        result = self._recommend()
+        self.assertEqual(result["below_acceptance"], [])
+        self.assertEqual(result["selection"]["model"], "gpt-6-luna")
 
     def test_failure_evidence_escalates_and_actual_costs_include_failed_attempts(self) -> None:
         for _ in range(3):

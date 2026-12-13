@@ -7,33 +7,18 @@ metadata:
 
 # Frontend design
 
-Start with the user's task and the first thing they should notice or do.
-Inspect the real flow, content, project conventions and supplied references.
-Preserve relevant components and tokens. For new work, let the subject guide
-composition, typography, imagery and motion. Give the primary action a clear
-place in the reading order.
+Start with the user's task and what should stand out. Inspect the real flow,
+content and references. Reuse the design system. For new work let the
+subject guide hierarchy, typography, imagery and motion.
 
-## Verify and iterate
+- Inspect at intended size and under a real constraint. Match data and state.
+  Compare rows by identity, including unselected ones. Check each original
+  capture edge to edge before reporting clipping.
+- Exercise the main action and recovery. Check labels, focus, persistence
+  and reduced motion. After resize or live updates verify selection, focus
+  and activation still refer to the same item, even with identical links.
+- Rank defects by impact. State what still needs a live check. Retest
+  the original and a neighboring state after fixes. For iteration requests,
+  continue while material improvements remain.
 
-- Use permitted tools. Compare matched states at intended size and under a
-  real constraint. Check motion timing and reduced motion.
-- View each capture separately, edge to edge. Confirm suspected clipping in
-  the original. On resize, compare each row by identity and check that the
-  selected value agrees with the main action.
-- Exercise the main action and a relevant failure or recovery path. Verify
-  labels, focus, supported inputs and resulting state, including persistence.
-- Rank findings by user impact. With captures alone, pair visible defects
-  with live checks still needed. After fixes, retest the original state and
-  a neighboring use. For iteration requests, continue while material
-  improvements remain. Report coverage gaps.
-
-For a guided assignment or an unclear visual mismatch, use the
-[worked design review](references/guided.md). Open surface details as needed.
-
-| Surface | Focus |
-| --- | --- |
-| [Website](references/websites.md) | Content hierarchy, imagery and navigation |
-| [Web app](references/web-applications.md) | Data, forms, URL state and recovery |
-| [Mobile](references/mobile-applications.md) | Keyboard, gestures and interruptions |
-| [Godot](references/godot-games.md) | HUD, scaling and focus during play |
-| [Desktop](references/desktop-software.md) | Windows, dialogs and unsaved work |
+[Worked examples](references/guided.md) · [Websites](references/websites.md) · [Web apps](references/web-applications.md) · [Mobile](references/mobile-applications.md) · [Godot](references/godot-games.md) · [Desktop](references/desktop-software.md)

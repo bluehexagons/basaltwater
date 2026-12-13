@@ -1,27 +1,19 @@
-# Guided project change
+# Regression examples
 
-Use a single failing case to learn the path through the system. For example,
-a job appears twice when someone retries after a timeout.
+## Retrying a write
 
-1. **Locate the first wrong result.** Reproduce with a disposable fixture.
-   Check whether two records exist or one appears twice. Trace the user
-   action through its handler, storage and renderer. Read the nearest tests.
-2. **Name the invariant.** Retrying one accepted request should retrieve the
-   same job. A deliberate second submission with the same content should
-   create another job. These two checks rule out deduplicating by content.
-3. **Prove the gap.** Simulate a lost acknowledgement after the write.
-   Check the resulting count and returned identity. If the test passes,
-   check queue replay and rendering before touching storage.
-4. **Fix at the owner.** For a duplicate write, carry the same request key
-   across retries. Bind it to caller and intent and store the result atomically
-   with the mutation. Test overlapping requests and changed input for the
-   same key. For a display bug, fix the list merge and leave storage alone.
-5. **Verify from the outside.** Run the focused regression, affected caller
-   tests and normal project checks. Confirm retry and deliberate resubmission
-   through the user workflow. Report what was simulated and any gap.
+After a timeout, compare stored records with rendered rows. Simulate a lost
+acknowledgement after commit. A retry should return the accepted job's ID.
+An intentional second submission with identical content should create a new
+job. For duplicate writes, bind the request key to caller and intent. Store
+the result atomically with the write. Test overlap and changed input. For a
+display-only duplicate, check replay and list merging.
 
-For regression tests, try to break your own suite. Pick a plausible faulty
-implementation that passes the obvious example. Vary a contract boundary
-(empty or distinct but similar values), interleave unrelated work and
-choose data where accidental sorting would change the result. Check public
-types, order and later behavior after failure. Test only promised behavior.
+## Testing a boundary
+
+Choose inputs that force two plausible implementations to disagree. For a
+threshold alert, try just below, at and just above the cutoff through the
+public caller. Distinguish a valid zero from missing data. A full disk with
+zero free bytes should alert even when an unknown capacity would not.
+For a calculation, try a large input with a small, valid final result.
+Check that the test fails with the suspected bug and passes after the fix.

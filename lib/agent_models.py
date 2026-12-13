@@ -345,7 +345,9 @@ def recommend_agent_model(
     catalog_ids = {model["id"] for model in policy["models"]}
     unknown = sorted(set(available) - catalog_ids)
     stale: list[str] = []
-    candidates: list[JSONDict] = []
+    trials: list[JSONDict] = []
+    proven: list[JSONDict] = []
+    below_acceptance: list[JSONDict] = []
     fallback: list[JSONDict] = []
     for model in policy["models"]:
         identifier = model["id"]
@@ -379,13 +381,19 @@ def recommend_agent_model(
                          "guidance": depth or "unspecified",
                          "price_band": "long" if long_context else "short" if tier else "base_only",
                          "estimated_token_cost_usd": estimate, **_summary(evidence)}
-            candidates.append(candidate)
-            # Only the lowest supported effort is an automatic provisional choice.
-            if (effort == efforts[0] and candidate["samples"] < policy["minimum_samples"]
-                    and model["family"] in _PROVISIONAL[rule["family"]]):
-                fallback.append(candidate)
-    proven = [candidate for candidate in candidates if candidate["samples"] >= policy["minimum_samples"]
-              and candidate["acceptance_rate"] >= policy["minimum_acceptance"]]
+            if candidate["samples"] < policy["minimum_samples"]:
+                trials.append(candidate)
+                # Only the lowest supported effort is an automatic provisional choice.
+                if effort == efforts[0] and model["family"] in _PROVISIONAL[rule["family"]]:
+                    fallback.append(candidate)
+            elif candidate["acceptance_rate"] >= policy["minimum_acceptance"]:
+                proven.append(candidate)
+            else:
+                below_acceptance.append({
+                    "model": identifier, "effort": effort, "guidance": candidate["guidance"],
+                    "accepted": candidate["accepted"], "samples": candidate["samples"],
+                    "minimum_acceptance": policy["minimum_acceptance"],
+                })
     # Unproven alternatives are trials, not automatic replacements for a proven setting.
     pool = proven or fallback
     empirical = bool(proven) and all(candidate["cost_per_accepted_usd"] is not None for candidate in pool)
@@ -401,7 +409,7 @@ def recommend_agent_model(
         "service": "standard", "astra_reason": astra_reason.strip() or None,
         "basis": "reviewed_cost_per_accepted" if empirical else "token_cost_estimate",
         "provisional": bool(selected and selected["samples"] < policy["minimum_samples"]),
-        "trial_candidates": [candidate for candidate in candidates if candidate["samples"] < policy["minimum_samples"]],
+        "trial_candidates": trials, "below_acceptance": below_acceptance,
         "uncatalogued_models": unknown, "stale_models": stale,
         "refresh_required": bool(unknown or stale),
     }

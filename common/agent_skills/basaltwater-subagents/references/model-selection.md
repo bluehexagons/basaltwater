@@ -1,55 +1,40 @@
-# Cost-aware subagent selection
+# Choose a worker
 
-Check the active delegation interface and provider account. Respect the
-requested model, billing route and project rules. Report unavailable choices.
-Never enable overages, switch providers or silently downgrade. A listed model
-can still lack child access, tools or a required option.
+Check the live child interface for model IDs, capabilities, effort, tier
+and inheritance. Respect user choices and project policy. Report missing
+access. Never silently downgrade, change providers or enable overages.
 
 ## Current workload choices
 
-Look for the **latest available generation for the job**, even if it shipped
-after these files. Check release notes and live options by exact ID. Keep an
-older setting for a pin, missing capability, access limit or measured advantage.
-Record why and what would change the decision.
+Start **brief**. Give the outcome, constraints and proof required. Add
+[one example](session-context.md#choose-guidance-depth) for a known gap
+or unfamiliar procedure. Keep effort and guidance separate.
 
-| Work | Starting point for a trial | What to check |
+| Assignment | OpenAI starting point | Verify |
 | --- | --- | --- |
-| Classification, extraction, named checks | Small model, medium effort, guided | Supply exact acceptance criteria and check omissions |
-| Screen interpretation or desktop navigation | Visual model, medium, guided | Check each capture separately, target identity and recovery |
-| Design regression tests or implement a scoped change | General coding model, medium, brief | Try a plausible faulty implementation and a valid alternative |
-| Cross-cutting code or substantive review | General coding model, high, brief | Adjacent callers, failures and counterexamples |
-| Ambiguous design, research or diagnosis | Strong reasoning model, high, brief | Independent evidence and a concrete advantage |
+| Classification, extraction, routine docs, named tests or scripted app checks | Luna medium | Format, omissions and exact expected results |
+| Interpret screens or navigate a desktop | Terra medium | Target identity, state and recovery |
+| Design regression tests or implement a scoped change | Sol medium | A counterexample and a valid alternative |
+| Cross-cutting change or substantive review | Sol high | Adjacent callers and failure paths |
+| Ambiguous design, research or diagnosis | Astra high | Independent evidence worth the additional cost |
 
-Use `bounded_test` for specified cases and `app_validation` for scripted
-checks. Use `regression_design` when the worker must find missing cases.
-Use `visual_review` when success depends on reading the screen. For a
-matched screenshot pair, try a brief assignment with the reference identity
-and required checks. Reserve live navigation for a worker with the right tools.
-
-Try low effort for repetitive work with reliable checks. Increase to high or
-`xhigh` for a hard dependency, competing hypotheses or expensive mistakes.
-First fix missing evidence, tools and unclear instructions. More reasoning
-cannot restore them. Match [guidance depth](session-context.md#choose-guidance-depth)
-to observed needs separately from effort.
+Use `bounded_test` for named cases, `regression_design` for finding gaps.
+Use `visual_review` when a scripted check (`app_validation`) cannot settle
+the question. Try low effort with reliable independent checks. Increase
+effort for competing explanations or expensive mistakes after checking
+inputs and tools. [Trial limits](https://github.com/bluehexagons/basaltwater/blob/main/docs/testing/skill-trials.md)
 
 ## Check settings and cost
 
-- Read the actual option names, defaults and inheritance rules. Codex can
-  inherit parent effort when no model was specified. A model change can reset
-  effort. Claude Code, its API and a hosting tool may each default differently.
-  Verify the worker's effective options and Standard service.
-- Compare accepted results, retries, elapsed time, allowance and parent rework.
-  Count the cost of repeated history for every worker. Keep unobserved costs
-  unknown. Check credit terms, remaining allowance and reset time before
-  considering additional spend.
-- For specific current examples see [dated rates, context and effort](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-context-cost.md#verified-pricing-boundaries).
-  Recheck the relevant provider and surface before relying on a dated rate.
+Prefer the latest suitable generation, including models newer than these
+files. Keep older ones for pins, missing capabilities, access limits or a
+measured advantage. Verify effective settings after a switch.
 
-## OpenAI selector defaults
+Compare first-pass acceptance, retries, time and parent rework. Count
+repeated context for every worker. Check the actual billing route and
+remaining allowance. Leave unobserved costs unknown.
+[Rates and limits](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-context-cost.md#verified-pricing-boundaries)
 
-On Linux, `basaltw agent models` compares a supplied inventory with project
-policy. The [starter policy](../assets/agent-models.json) maps the rows above
-to Luna, Terra, Sol, Sol and Astra roles. Astra needs `--astra-reason`.
-Use the [pilot results](https://github.com/bluehexagons/basaltwater/blob/main/docs/testing/skill-trials.md)
-to design [project trials](model-policy.md#compare-guidance-depths).
-Handle other providers directly through their own interfaces.
+For OpenAI on Linux, compare the [starter policy](../assets/agent-models.json)
+with the live inventory using [project recommendations](model-policy.md).
+Astra needs `--astra-reason`. Check other providers directly.

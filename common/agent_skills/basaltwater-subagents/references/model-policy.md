@@ -33,7 +33,7 @@ A public model list alone cannot establish access.
 - With sparse evidence, try the lowest supported effort meeting the task
   minimum. Luna and Terra can each fall back to Sol, then justified Astra.
   Compare estimated cost, then effort. `preferred` breaks provisional ties.
-  Inspect `trial_candidates` separately.
+  `trial_candidates` have too few recent results to qualify.
 - Proven settings across eligible roles and efforts compete on cost per
   initial acceptance, including failures. The default screen is three
   recent samples and 80% acceptance. Require more for consequential work.
@@ -50,10 +50,14 @@ basaltw agent models recommend ~/repos/PROJECT visual_review --available SESSION
 basaltw agent models recommend ~/repos/PROJECT visual_review --available SESSION_MODELS.json --guidance guided --json
 ```
 
-`--guidance` overrides task then model defaults for one call. It filters
-evidence without editing policy, history or token assumptions. Check
+`--guidance` applies once. Otherwise task guidance takes precedence over
+model guidance. Policy, history and token assumptions stay unchanged. Check
 `guidance_override` and pass [selection.guidance](session-context.md#choose-guidance-depth).
-Model and effort may change. Hold both fixed for a matched trial.
+For `unspecified`, start brief.
+
+If selection changes, check `below_acceptance` for recent first passes,
+sample count and required rate. Report any shortfall and note the temporary
+override. Hold model and effort fixed for a matched trial.
 
 ## Record comparable results
 
@@ -68,9 +72,9 @@ Use `accepted` for a verified first answer, `reworked` for corrections or
 Include observed attempts, seconds, rework minutes and USD cost across
 attempts. Omit unknowns. Check sample counts before using subtotals.
 
-Reports separate task, evaluation, exact ID, effort and guidance. Older
-unlabelled runs stay unspecified. Change `evaluation` when the prompt,
-checks or environment change materially.
+Reports include older results, grouped by task, evaluation, exact ID, effort
+and guidance. Unlabelled runs stay unspecified. Change `evaluation` when
+the prompt, checks or environment change materially.
 
 ## Adapt to newly available models
 

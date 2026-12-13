@@ -33,16 +33,12 @@ When adding or retiring a skill, check the selecting catalog and its rerun path.
 
 ### One skill, two depths
 
-Keep the common outcome, tool boundaries and safety checks in `SKILL.md`.
-When examples help, add a directly linked `references/guided.md` with a
-representative case, observable result and recovery path. Either route can
-use a specialist procedure. Avoid copying a procedure into the walkthrough.
-
-Use the [same task at each depth](agent-subagents.md#match-guidance-to-the-assignment)
-before deciding that an example helps. The [Codex customization guide](https://learn.chatgpt.com/docs/customization/overview)
-describes loading references on demand. The [GPT-6.3 migration guide](https://developers.openai.com/api/docs/guides/latest-model#prompting-best-practices)
-recommends testing removal of broad instructions one change at a time.
-Preserve the product constraints and concrete checks that matter.
+Start [brief](agent-subagents.md#match-guidance-to-the-assignment). Keep the
+outcome, boundaries, safety and proof in `SKILL.md`. Link a short
+`references/guided.md` for decisions that benefit from an example. Either
+depth can use specialist procedures [on demand](https://learn.chatgpt.com/docs/customization/overview).
+Test [one deletion at a time](https://developers.openai.com/api/docs/guides/latest-model#prompting-best-practices)
+when trimming broad instructions.
 
 ### Checks
 
@@ -71,10 +67,11 @@ make artifact-check
 
 ### Compare skill behavior
 
-Use the same starting state, model, options, tools, task and budget. Vary only the
-guidance depth. Record requested and confirmed settings separately, files
-read, outcomes, gaps and observed cost. Keep raw evidence private. See the
-[trial design and pilot results](../testing/skill-trials.md).
+Set private checks before dispatch. Match task, starting state, tools, model,
+effort and budget. Vary one thing, reverse order and repeat on unseen work.
+Score first submissions. Separate requested from confirmed settings, track
+reads, rework and measured cost, and keep raw evidence private.
+[Trial results and limits](../testing/skill-trials.md)
 
 | Request | What to check |
 | --- | --- |

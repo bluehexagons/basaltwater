@@ -1,90 +1,59 @@
 # Model and skill trials
 
-## What to try first
+Start brief. Specify the outcome, constraints and proof. Add one example for
+a known gap. Respect existing project choices. [Compare depths](../../common/agent_skills/basaltwater-subagents/references/model-policy.md#compare-guidance-depths)
+· [Repeat a trial](../agents/agent-skill-maintenance.md#compare-skill-behavior)
 
-Keep a brief outcome and proof requirement for work with clear acceptance
-checks. Add one specific example for the decision a worker may miss. In
-particular, distinguish running named cases (`bounded_test`) from choosing
-the cases (`regression_design`). Use `visual_review` when interpreting pixels
-matters, even if the surrounding job is scripted.
+## Basaltwater tasks on 2026-12-13
 
-[Compare settings](../../common/agent_skills/basaltwater-subagents/references/model-policy.md#compare-guidance-depths)
-· [Maintain a skill](../agents/agent-skill-maintenance.md#compare-skill-behavior)
+32 fresh sessions used the relevant skill at `51d60d44`, with or without its
+walkthrough. Scores are **brief / guided** on preselected checks per task.
+Each cell covers one submission per depth except disk tests, which had two.
+Checks within a submission are related. Compare within a column only.
 
-## Pilot on 2026-12-13
+| Requested model at medium | Disk faults (16) | Focus review (6) | Telemetry repair (8) |
+| --- | ---: | ---: | ---: |
+| `gpt-6-luna` | 9 / 10 | 1 / 2 | 7 / 7 |
+| `gpt-6.1-terra` | 13 / 12 | 5 / 5 | 8 / 7 |
+| `gpt-6.2-sol` | 14 / 14 | 4 / 5 | 8 / 8 |
+| `gpt-6.3-astra` | 14 / 14 | 5 / 5 | 7 / 8 |
+| Combined | 50 / 50 (64 possible each) | 15 / 17 (24 each) | 30 / 30 (32 each) |
 
-30 fresh Codex worker sessions, each with a four-minute instruction and a
-private output directory. Model IDs and effort below are **requested**
-settings. The interface accepted them but provided no independent confirmation
-of effective settings, tokens, billing or comparable execution time. File reads
-were self-reported. No live desktop input, browser interaction or production
-data. No outcomes were imported into project recommendations.
+- **Disk tests** passed on both correct implementations. Eight seeded faults
+  survived the existing tests. Brief led 26 to 24, then trailed 24 to 26
+  with order reversed. All 16 missed a nonempty disk with zero bytes free.
+  The [expanded suite](../../tests/test_disk_utils.py) catches all eight.
+- **Publishing review** used `publishing.ts` at `4e7f824a`. Checks covered the
+  account, workflow and rollout paths, scoped focus recovery, form safety and
+  keyboard activation. Only two reviews explained how duplicate rollout links
+  could redirect focus. Both were guided. Reviews were scored in shuffled
+  order with assignments hidden. One per depth exceeded the word limit.
+  Terra brief reported also reading the walkthrough. Scores retain assignment.
+- **Telemetry repair** used `agent_models.py` at `4df6e899`. Checks covered
+  partial history, appends, validation, arithmetic and CLI errors. All four
+  misses involved overflow before scaling a representable estimate.
 
-### Matched assignments
+## Shorter documentation
 
-At revision `8c76a5b9`, each model got two assignments at medium effort,
-once with the relevant skill entrypoints and once with their guided references
-too. Each cell below represents one submission. The checks within a submission
-share a solution and cannot establish repeatability.
+Eight more sessions used the CLI at `cd6df69e` with fixed fixture history.
+Each model got the subagent skill and policy guide at `51d60d44` (8,396 bytes)
+and `1c907885` (5,520) separately. All identified guided Terra
+as the default and brief Sol as provisional. Both versions scored 22/24.
+Each had one omission of Terra's brief acceptance shortfall and one missing
+explicit confirmation that the override left policy unchanged. All flagged
+the unknown model and distinguished estimates from measured costs. File
+hashes confirmed unchanged policy and history. The CLI now returns
+[recent shortfalls](../reference/cli-agent-diagnostics.md) directly.
 
-**Release triage** used project development, frontend design and desktop
-skills (7,581 source bytes plus 6,367 for all three walkthroughs). All eight
-solutions passed 9,331 exhaustive short save histories and 1,500 seeded
-multi-document histories. All found the quantity, switch and clipping defects
-in a matched pair of order captures with targeted verification steps.
+## Earlier pilot and limits
 
-Seven of eight classified all eight desktop cases correctly. The guided Luna
-run classified a delivered click as ready for output verification, although
-its proposed next action still checked the application before retrying. It
-reported reading only the project walkthrough. An additional run explicitly
-listing all six files passed. Keep the first result and the incomplete read
-together. The repeat cannot isolate the effect of guidance.
+Across 30 pilot sessions starting at `8c76a5b9`, eight release submissions
+passed the save and visual cases. One missed a desktop delivery distinction.
+All eight initial regression suites caught ten planned faults. On six more
+chosen **after** review, brief / guided counts in model order were 1 / 0,
+4 / 3, 6 / 5 and 6 / 6. Later capture reviews exposed false clipping reports.
 
-**Regression design** asked for a small public-API test suite for an activity
-feed. Only the project skill applied. Both correct implementations had to
-pass, including one with different opaque IDs. All eight suites also rejected
-all ten predefined faults covering duplicate delivery, replay identity and
-order, conflict handling, isolation, uniqueness and detached results. The
-guided example already discussed retries, so this was a related task.
-
-Six **exploratory** faults added after inspecting submissions exposed further
-differences. They rejected empty data, trimmed text, folded key case, returned
-integer IDs, forgot older deliveries or sorted by text. Counts show faults
-detected out of six. These checks favor cases noticed during review.
-
-| Requested model | Brief | Guided |
-| --- | ---: | ---: |
-| `gpt-6-luna` | 1 | 0 |
-| `gpt-6.1-terra` | 4 | 3 |
-| `gpt-6.2-sol` | 6 | 5 |
-| `gpt-6.3-astra` | 6 | 6 |
-
-### Follow-ups
-
-- **Four more suites** passed both correct implementations and caught all
-  ten predefined faults. With the revised guided example, Luna detected
-  two exploratory faults at medium and four at high. Terra detected four at
-  medium. Sol with brief instructions at low detected six. Keep Sol medium
-  provisional for designing regressions. Try low with an independent check.
-- **Nine handoff reviews** used three timetable captures and three export
-  cases. One narrow view reflowed correctly. The other changed selection
-  without updating the action and changed an unselected row's platform.
-  Both original brief runs (Luna and Terra) misreported a missing or
-  truncated footer. An intermediate revision got one complete visual review
-  (Terra) and both workers proposed a new export path outside the brief.
-- With the final brief, **Terra, Sol and Astra at medium** found both defects,
-  cleared the good view and specified live checks. Luna at medium found the
-  selection mismatch but misread the platform. Terra at low confused the
-  captures. All five distinguished a pending effect, a readable but incorrect
-  export and an unverified file, and respected path restrictions. Two of the
-  nine reviews exceeded 190 whitespace-delimited words. Check format separately.
-
-## Repeat on a new generation
-
-Freeze the fixture, acceptance checks and budget before dispatch. Keep the
-answer key private. Match tools, history, model and effort when comparing
-depths. Alternate run order. Check both a genuine defect and a correct
-alternative. Test a changed guide on unseen cases as well as known misses.
-Score the first submission and track follow-ups, actual settings, parent
-rework and cost separately. Repeat on independent project tasks before
-promoting any setting. The pilot estimates neither reliability nor savings.
+Workers had a four-minute instruction. Settings were requested and reads
+self-reported. Effective settings, tokens, time and spend were unverified.
+No live UI was exercised or trial history imported. Small samples and mixed
+results support testing targeted examples before changing project defaults.

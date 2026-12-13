@@ -13,9 +13,10 @@ the benefit warrants setup and review. Keep tightly coupled work together.
 1. Check requested settings and inherited options against the live interface.
    Respect project policy. Prefer Standard. Reserve faster service, `max`,
    `ultra` and `persistent` for explicit user choices.
-2. Give a self-contained objective, checkout and skill paths, write scope,
-   constraints, checks and stop conditions. Include known findings and prior
-   objections for repeat reviews. Request changes since the last review.
+2. Start brief unless policy or a specific gap calls for an example.
+   Give the objective, checkout and skill paths, write scope, constraints,
+   checks and stop conditions. For repeat reviews include prior findings
+   and objections. Ask what changed.
 3. Separate writers, including tests with side effects. Give shared files
    and the desktop one owner each.
 4. Collect changes, evidence, gaps and confirmed settings. Review the diff,
