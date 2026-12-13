@@ -9,7 +9,9 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $saved = [pscustomobject]@{ Source = $repo; Revision = 'a' * 40; Profile = 'agent_windows'; Phase = 'complete'
     ImageMagick = $true; RenderDoc = $true; ObsStudio = $true; Jq = $true }
 function Read-NativeCliSetup { return $script:saved }
-function powershell.exe { $script:Forwarded = @($args); $script:LASTEXITCODE = 0 }
+# Native processes update the global exit code. A script-local mock would
+# shadow subsequent real fixture failures when invoked by Run-NativeTests.
+function powershell.exe { $script:Forwarded = @($args); $global:LASTEXITCODE = 0 }
 $code = Invoke-NativeCli @('refresh','--dry-run','--imagemagick','--renderdoc','--obs-studio','--jq')
 Assert-True ($code -eq 0 -and '-Plan' -in $script:Forwarded) 'Utility preview failed'
 $info = (& { $null = Invoke-NativeCli @('info','--json') } 6>&1 | Out-String) | ConvertFrom-Json
@@ -117,7 +119,7 @@ try {
         Assert-True ($script:Paths.Count -eq 1 -and $script:Paths[0] -eq $temporary) 'Setup missed verified portable directory'
         Set-Content -LiteralPath $fixture -Encoding ASCII -Value '@exit /b 7'
         $failed = $false
-        try { Ensure-NativeTool fnm Schniz.fnm } catch { $failed = $_.Exception.Message -match 'version check failed' }
+        try { Ensure-NativeTool fnm Schniz.fnm } catch { $failed = $_.Exception.Message -match 'version check failed \(exit code 7\)' }
         Assert-True ($failed -and $script:Paths.Count -eq 1) 'Setup added an unusable portable tool to PATH'
     }
     Assert-True ((Get-NativeUtilityHealth qrenderdoc).InstalledVersion -eq '1.47' -and
