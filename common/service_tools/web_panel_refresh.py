@@ -89,12 +89,19 @@ def region(resource: str, label: str, content: str, value: dict[str, Any] | None
 <span data-source-warnings>{html.escape(warnings)}</span><span class="panel-announcement" data-panel-announcement aria-live="polite" aria-atomic="true"></span></div>{content}</div>'''
 
 
-def state_region(state: Any, resource: str, label: str, content: str, *, summary: str | None = None) -> str:
+def reading(state: Any, resource: str) -> dict[str, Any] | None:
     from common.service_tools.web_panel_status import StatusBusy
     try:
-        value = state.status.read(resource)
+        return state.status.read(resource)
     except (StatusBusy, OSError, RuntimeError, ValueError):
-        value = None
+        return None
+
+
+def state_region(state: Any, resource: str, label: str, content: str, *, summary: str | None = None) -> str:
+    return summary_region(resource, label, content, reading(state, resource), summary)
+
+
+def summary_region(resource: str, label: str, content: str, value: dict[str, Any] | None, summary: str | None) -> str:
     if summary is not None and value and value["freshness"] != "unavailable":
         data = value["data"]
         if resource == "agents":
@@ -118,7 +125,11 @@ def agent_summary(state: Any) -> str:
     """Keep the live activity summary separate from static reports and forms."""
     if not state.features().prompts:
         return ""
-    return state_region(state, "agents", "Agent activity",
+    return agent_region(reading(state, "agents"))
+
+
+def agent_region(value: dict[str, Any] | None) -> str:
+    return summary_region("agents", "Agent activity",
         '<span data-panel-elapsed hidden></span>'
         '<p class="filesystem-note">Only this summary updates. Inspect changed runs or review requests again before deciding.</p>',
-        summary="Saved agent activity")
+        value, "Saved agent activity")

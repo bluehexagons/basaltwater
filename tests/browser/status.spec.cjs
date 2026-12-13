@@ -2155,7 +2155,10 @@ test.describe('status agent review', () => {
       services: [{id, status: 'unavailable', text: 'Not responding'}],
     })}));
     await services.locator('[data-panel-refresh]').click();
-    await expect(services.locator('[data-web-summary]')).toContainText('1 need attention');
+    await expect(services.locator('[data-web-summary]')).toContainText('1 needs attention');
+    await expect(page.locator('[data-focus="web"]')).toHaveText('Check 1 web service');
+    await expect(services.getByRole('link', {name: 'Reload links'})).toBeVisible();
+    await expect(page.locator('[data-panel-pause]:visible')).toHaveCount(1);
     await expect(card).toHaveAttribute('href', link);
     for (const colorScheme of ['light', 'dark']) for (const width of [1440, 390]) {
       await page.emulateMedia({colorScheme});
@@ -2249,6 +2252,7 @@ test('status polling updates values without navigation, focus or disclosure loss
   const url = page.url();
   await page.clock.runFor(3001);
   await expect(host(page).locator('[data-panel-metric="Memory"] .metric-value')).toHaveText('83% used');
+  await expect(page.locator('[data-focus="host"]')).toHaveText('Check Memory');
   await expect(host(page).locator('[data-panel-metric="Uptime"] .metric-value')).toHaveText('Unavailable');
   await expect(page.locator('.trust-disclosure')).toHaveAttribute('open', '');
   await expect(page.locator('.trust-disclosure > summary')).toBeFocused();

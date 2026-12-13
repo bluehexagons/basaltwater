@@ -2,6 +2,15 @@
 (() => {
     'use strict';
     const sections = document.getElementById('dashboard-sections');
+    const menu = document.querySelector('.nav-mobile');
+    if (menu instanceof HTMLDetailsElement) {
+        menu.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && menu.open) {
+                menu.open = false;
+                menu.querySelector('summary')?.focus();
+            }
+        });
+    }
     const sectionToggle = sections?.querySelector('button');
     if (sections && sectionToggle) {
         sectionToggle.setAttribute('aria-expanded', 'false');
@@ -13,6 +22,11 @@
             if (event.key === 'Escape' && sectionToggle.offsetWidth && sectionToggle.getAttribute('aria-expanded') === 'true') {
                 sectionToggle.setAttribute('aria-expanded', 'false');
                 sectionToggle.focus();
+            }
+        });
+        sections.addEventListener('click', event => {
+            if (sectionToggle.offsetWidth && event.target instanceof HTMLAnchorElement) {
+                sectionToggle.setAttribute('aria-expanded', 'false');
             }
         });
     }

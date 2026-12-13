@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from lib.notification_trust import CA_SUFFIX
 from common.service_tools import web_panel_status as status_model
 from common.service_tools import web_panel_refresh as refresh_ui
+from common.service_tools.web_panel_diagnostics import SOURCES
 from common.service_tools.web_panel_notification_details import render_security_findings
 from common.service_tools.web_panel_ca_ui import PRESET_BUTTONS, STYLE as CA_STYLE
 from common.service_tools.web_panel_ca_install import _certificate_scripts, certificate_ip_url
@@ -406,6 +407,58 @@ def _render_notification_section(
 {content}</section>'''
 
 
+_FOCUS_STYLE = """
+.host-focus {margin:0 0 18px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px}
+.host-focus nav {display:flex;align-items:center;flex-wrap:wrap;gap:2px 16px;font-size:.88rem}
+.host-focus a {display:inline-flex;align-items:center;min-height:44px;font-weight:600}
+.host-focus .attention {width:100%;padding:4px 14px;border-left:4px solid var(--warning);
+ background:var(--panel);border-radius:6px}
+.host-focus .attention strong {color:var(--warning)}
+.host-focus .attention:has(a:not([hidden])) {display:flex}
+.host-focus .attention:not(:has(a:not([hidden]))),.host-focus a[hidden] {display:none}
+.host-focus + #dashboard-sections {margin-bottom:12px}
+.host-focus ~ section [data-panel-resource]:not([data-panel-resource=host]) [data-panel-pause] {display:none}
+.host-focus ~ section [data-panel-resource=host] [data-panel-pause]::after {content:" in this tab"}
+.service-card:has(.card-status:is(.attention,.unavailable)) {border-left:4px solid var(--warning)}
+"""
+
+
+def _focus(features, host, web, agents) -> str:
+    """Only use readings already collected for this page."""
+    def link(key, href, label):
+        hidden = "" if label else " hidden"
+        return f'<a data-focus="{key}" href="{href}"{hidden}>{html.escape(label)}</a>'
+
+    metrics = host["data"]["metrics"]
+    issues = [row["label"] for row in metrics if row["status"] == "warning" or row["value"] == "Reboot required"
+              or (re.fullmatch(r"[0-9]{1,3}% used", row["value"]) and 80 <= int(row["value"].split("%")[0]) <= 100)]
+    host_label = "Check " + ", ".join(issues) if issues else ""
+    if host["freshness"] != "fresh":
+        host_label = "Check host readings"
+    notices = link("host", "#overview-heading", host_label)
+    if web:
+        counts = web["data"]["counts"]
+        count = counts["attention"] + counts["unavailable"]
+        label = f"Check {count} web service" + ("s" if count != 1 else "") if count else ""
+        if web["freshness"] != "fresh" and not label:
+            label = "Check service readings"
+        notices += link("web", "#services-heading", label)
+    actions = ""
+    if features.prompts:
+        data = agents["data"] if agents else {}
+        problem = (not agents or agents["freshness"] != "fresh"
+                   or data.get("paused") or data.get("scheduler_error") or data.get("latest") in {"failed", "interrupted"})
+        notices += link("agents", "/agents", "Review agent activity" if problem else "")
+        active, queued = data.get("running", 0), data.get("queued", 0)
+        actions += link("work", "/agents?view=tasks", f"{active} running · {queued} queued" if active or queued else "")
+        actions += '<a href="/agents?view=new">New task</a>'
+    actions += '<a href="/storage">Inspect storage</a><a href="/services?load=1">Check local services</a>'
+    if features.admin_page:
+        actions += '<a href="/admin?view=requests">Review approvals</a>'
+    return ('<div class="host-focus"><nav class="attention" aria-label="Needs attention"><strong>Needs attention</strong>'
+            + notices + '</nav><nav aria-label="Quick actions">' + actions + '</nav></div>')
+
+
 def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = None) -> str:
     """Render the dashboard with progressively enhanced certificate help."""
 
@@ -469,6 +522,9 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
             target = html.escape(upstream or "")
             if record.get("unit"):
                 target += f' · {html.escape(record["unit"])}'
+            unit = record.get("unit")
+            diagnostics = (f'<a href="/logs?service={unit}">Inspect service</a>'
+                           if unit in SOURCES and (unit != "t3code.service" or features.t3) else "")
             target_line = f'<span class="card-description">Forwards to <code>{target}</code></span>' if upstream else ""
             origin = ""
             if upstream:
@@ -480,7 +536,7 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
 {project}{target_line}<div class="service-detail">{status_html}{origin}</div>
 <div class="card-url route-access" data-route-access><span>{url_label}</span> <a data-route-url href="{url}">{url}</a>
 <button type="button" data-route-copy hidden>Copy URL</button> <span data-route-copy-status role="status"></span>
-<a href="#trust">Certificate trust instructions</a></div></article>'''
+{diagnostics}<a href="#trust">Certificate trust instructions</a></div></article>'''
             continue
         service_cards += (
             '<a class="card service-card tone-{}" data-panel-service="{}" href="{}"><span class="card-top"><span class="action-icon">{}</span>'
@@ -628,7 +684,8 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
         dashboard_sections.append(("filesystems-heading", "Mounted storage"))
     if features.prompts:
         dashboard_sections.append(("agent-activity-heading", "Agent activity"))
-    if services:
+    web_snapshot = status_model.web_snapshot(web_reading) if services or web_reading.value is None else None
+    if web_snapshot:
         dashboard_sections.append(("services-heading", "Web services"))
     dashboard_sections.append(("audit-heading", "Security activity"))
     if notification_section:
@@ -644,20 +701,27 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
         f'<a href="#{anchor}">{label}</a>' for anchor, label in dashboard_sections
     ) + '</div></nav>'
     services_section = ""
-    if services:
+    if web_snapshot:
         cards = f'<p class="count" data-web-summary>{service_count}</p><div class="grid service-grid">{service_cards}</div>'
+        if not services:
+            cards = '<p data-web-summary>Web service discovery is unavailable.</p>'
+        cards += ('<div class="inspection-actions"><a href="/services?load=1">Check local processes</a>'
+                  '<a href="/logs">Inspect service logs</a></div>'
+                  f'<p data-web-change hidden>Service links changed. <a href="{html.escape(refresh_url)}#services-heading">Reload links</a></p>')
         services_section = f'''<section aria-labelledby="services-heading">
 {render_heading("Web services", "web-services", heading_id="services-heading")}
-{refresh_ui.region("web", "Web services", cards, status_model.web_snapshot(web_reading))}</section>'''
+{refresh_ui.region("web", "Web services", cards, web_snapshot)}</section>'''
     access_section = f'''<section aria-labelledby="access-heading"><div class="section-heading"><div>
 {render_heading("Access", "access", heading_id="access-heading")}</div>
 <span class="count">{access_label}</span></div>{access_content}</section>''' if access_rows else ""
-    body = f'''{section_nav}<section aria-labelledby="overview-heading"><div class="section-heading"><div>
+    host_snapshot = status_model.host_snapshot(overview_reading)
+    agents = refresh_ui.reading(state, "agents") if features.prompts else None
+    body = f'''{_focus(features, host_snapshot, web_snapshot, agents)}{section_nav}<section aria-labelledby="overview-heading"><div class="section-heading"><div>
 {render_heading("System overview", "dashboard", heading_id="overview-heading")}</div>
 <span class="count">Host readings · cached up to 30 seconds</span></div>
-{refresh_ui.region("host", "System overview", '<dl class="overview-grid host-overview">' + overview_cards + '</dl>' + pressure_section, status_model.host_snapshot(overview_reading))}</section>
+{refresh_ui.region("host", "System overview", '<dl class="overview-grid host-overview">' + overview_cards + '</dl>' + pressure_section, host_snapshot)}</section>
 {t3_section}{proxmox_section}{filesystem_section}
-{render_agent_activity(state, summary=refresh_ui.agent_summary(state)) if features.prompts else ""}
+{render_agent_activity(state, summary=refresh_ui.agent_region(agents)) if features.prompts else ""}
 {services_section}
 {audit_section}{notification_section}
 {access_section}{'<div id="trust">' + trust_section + '</div>' if trust_section else ""}{action}
@@ -666,7 +730,7 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     return render_document(
         client="live",
         title=f"Web panel · {title}",
-        style=(PAGE_STYLE + FILESYSTEM_STYLE + CA_STYLE + (PROXMOX_STYLE if proxmox_section else "")
+        style=(PAGE_STYLE + _FOCUS_STYLE + FILESYSTEM_STYLE + CA_STYLE + (PROXMOX_STYLE if proxmox_section else "")
                + (_ROUTE_ACCESS_STYLE if gateway_routes else "")),
         header=header,
         content=body,

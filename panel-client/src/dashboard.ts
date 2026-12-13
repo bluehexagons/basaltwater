@@ -261,18 +261,25 @@
       case 'services':
         renderLocalServices(root, data.metrics);
         break;
-      case 'web':
-        setText(root, '[data-web-summary]', `${data.total} services · ${data.ready} responding · `
-          + `${data.attention + data.unavailable} need attention · ${data.unchecked} not checked`);
-        for (const card of root.querySelectorAll('[data-panel-service]')) {
+      case 'web': {
+        const count = data.attention + data.unavailable;
+        setText(root, '[data-web-summary]', `${data.total} service${data.total === 1 ? '' : 's'} · ${data.ready} responding · `
+          + `${count} ${count === 1 ? 'needs' : 'need'} attention · ${data.unchecked} not checked`);
+        const cards = root.querySelectorAll('[data-panel-service]');
+        let changed = cards.length !== data.total;
+        for (const card of cards) {
           const row = data.services.find(item => item.id === card.getAttribute('data-panel-service'));
+          if (!row) changed = true;
           const element = card.querySelector('.card-status');
           if (element) {
             element.textContent = row?.text ?? 'No longer reported; reload service links';
             element.className = 'card-status ' + (row?.status ?? 'unchecked');
           }
         }
+        const notice = root.querySelector('[data-web-change]');
+        if (notice instanceof HTMLElement) notice.hidden = !changed;
         break;
+      }
       case 'proxmox':
         setText(root, '[data-panel-summary]', data.guests === null ? 'Guest inventory unavailable'
           : `${data.running} running · ${data.guests} reported guests and templates`);
@@ -327,11 +334,37 @@
     setText(region.root, '[data-panel-announcement]', `${region.label}: ${message}`);
   }
 
+  function updateFocus(key: string, label: string) {
+    const link = document.querySelector(`[data-focus="${key}"]`);
+    if (!(link instanceof HTMLElement)) return;
+    if (link.textContent !== label) link.textContent = label;
+    link.hidden = !label;
+  }
+
+  function renderFocus(value: Snapshot, source: Freshness) {
+    const {data} = value;
+    const limited = source !== 'fresh';
+    if (data?.resource === 'host') {
+      const issues = data.metrics.filter(row => row.status === 'warning' || row.value === 'Reboot required'
+        || /^(?:[89]\d|100)% used$/.test(row.value));
+      updateFocus('host', limited ? 'Check host readings' : issues.length ? 'Check ' + issues.map(row => row.label).join(', ') : '');
+    } else if (data?.resource === 'web') {
+      const count = data.attention + data.unavailable;
+      updateFocus('web', count ? `Check ${count} web service${count === 1 ? '' : 's'}` : limited ? 'Check service readings' : '');
+    } else if (data?.resource === 'agents' || data === null) {
+      const issue = limited || data?.paused || data?.schedulerError || data?.latest === 'failed' || data?.latest === 'interrupted';
+      updateFocus('agents', issue ? 'Review agent activity' : '');
+      updateFocus('work', data && source !== 'unavailable' && (data.running || data.queued)
+        ? `${data.running} running · ${data.queued} queued` : '');
+    }
+  }
+
   function renderAge(region: StatusView) {
     const {root, value} = region;
     if (!value) return;
     const now = Date.now();
     const source = sourceHealth(value, now);
+    if (region.lastHealth !== source) renderFocus(value, source);
     setText(root, '[data-source-time]', ageLabel(value.observedStamp, now));
     setText(root, '[data-source-health]', source.charAt(0).toUpperCase() + source.slice(1));
     root.dataset.sourceHealth = source;
@@ -386,6 +419,7 @@
       }
     }
     region.value = value;
+    renderFocus(value, sourceHealth(value));
   }
 
   function startPolling() {

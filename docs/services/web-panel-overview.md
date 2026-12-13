@@ -147,6 +147,13 @@ are not included. Missing task storage and scheduler errors remain explicit.
 
 ## Automatic status updates
 
+On the dashboard, **Needs attention** links to host warnings, web service
+problems and agent issues using the same readings as the sections below.
+Quick actions open common tasks and inspections. Opening the dashboard
+does not load local process status, scheduled jobs or service logs.
+Use **Pause updates** in System overview to pause all readings in this tab.
+If web services change, **Reload links** refreshes the destination list.
+
 Each eligible region shows its source health, **Updated … ago** and update
 controls. The timestamp is when the source was observed or exported; a successful
 request does not make an old export fresh. Hover the age for its UTC timestamp.
