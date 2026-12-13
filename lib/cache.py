@@ -238,11 +238,14 @@ def save_setup_command(
     *,
     operation: str = "setup",
     checkpoint: bool = False,
+    create_only: bool = False,
 ) -> None:
     """Save a profile or record the result of an attempted setup."""
     cache_path = get_cache_path_for_host(config.host)
     with resource_lock("setup-cache", cache_path, wait=True):
         previous_config = _load_cache_file(cache_path, config.host)
+        if create_only and previous_config is not None:
+            raise ValueError(f"A saved setup already exists for {config.host}")
         preserve = False
         if checkpoint or success is False:
             # Publish changed builder and delivery profiles after setup succeeds.
@@ -518,6 +521,47 @@ def load_unique_setup_reference(reference: str, *, workspace: str | None = None)
         return None
     path, record = matches[0]
     return _decode_setup_cache(path, record["host"], record)
+
+
+def update_setup_labels(
+    reference: str, *, name: str | None = None,
+    add_tags: tuple[str, ...] = (), remove_tags: tuple[str, ...] = (),
+) -> SetupConfig:
+    """Edit only the selected labels on the latest record under its write lock."""
+    if name is not None:
+        validate_no_control_characters(name, "Setup name")
+        if not name.strip():
+            raise ValueError("New name must not be blank")
+    for tag in (*add_tags, *remove_tags):
+        validate_no_control_characters(tag, "Setup tag")
+        if not tag or tag.strip() != tag or "," in tag:
+            raise ValueError("Pass each nonempty tag as a separate argument")
+    selected = load_unique_setup_reference(reference)
+    if selected is None:
+        raise ValueError(f"No saved setup found matching '{reference}'")
+    path = get_cache_path_for_host(selected.host)
+    with resource_lock("setup-cache", path, wait=True):
+        record = _cache_record(path)
+        if record is None or record["host"] != selected.host:
+            raise ValueError("Saved setup changed during label edit")
+        current = _decode_setup_cache(path, selected.host, record)
+        labels = (current.host, current.friendly_name, *(current.tags or []))
+        if not any(label and reference.casefold() == label.casefold() for label in labels):
+            raise ValueError("Saved setup labels changed during edit")
+        if name is not None:
+            record["name"] = record["args"]["friendly_name"] = name
+        if add_tags or remove_tags:
+            tags = list(dict.fromkeys(
+                tag for tag in [*(current.tags or []), *add_tags] if tag not in remove_tags
+            ))
+            record["args"]["tags"] = ",".join(tags) or None
+            if tags:
+                record["tags"] = tags
+            else:
+                record.pop("tags", None)
+        updated = _decode_setup_cache(path, selected.host, record)
+        write_json_atomic(path, record, mode=0o600)
+        return updated
 
 
 def load_all_setup_commands(workspace: Optional[str] = None) -> list[SetupConfig]:

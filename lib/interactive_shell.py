@@ -40,10 +40,11 @@ Available commands:
   info [pattern] [--compact]        Show saved configuration details (--compact: one line each)
   cmd [pattern]                     Show reconstructed setup commands
   new/setup                         Guided flow to create a new saved setup
-  rename <pattern> <new-name>       Rename (re-label) a saved configuration
-  clone <pattern> <new-host> [name] Copy a saved configuration to a new host
-  tag <pattern> <tag> [tag ...]     Add tags to a saved configuration
-  untag <pattern> <tag> [tag ...]   Remove tags from a saved configuration
+  rename <target> <new-name>        Rename (re-label) a saved configuration
+  clone <target> <new-host> [name]  Copy a saved configuration to a new host
+  tag <target> <tag> [tag ...]      Add tags to a saved configuration
+  untag <target> <tag> [tag ...]    Remove tags from a saved configuration
+  A target must match one host, name or tag exactly.
   deploy <pattern> [--yes] [--deploy-latest]  Redeploy saved configurations
   rm/remove <pattern> [--yes]       Remove saved configurations
   recall <host> [user]              Fetch/reconstruct a remote setup command
@@ -592,7 +593,7 @@ class InteractiveShell:
             assert base is not None
             config.container_base = base
 
-        save_setup_command(config, operation="setup")
+        save_setup_command(config, create_only=True)
         self._output(
             f"Saved setup for {config.friendly_name or config.host} ({config.host})."
         )
@@ -601,74 +602,56 @@ class InteractiveShell:
 
         self._output("  " + " ".join(redacted_setup_parts(config.to_setup_command())))
 
-        if self._prompt_yes_no("Deploy now?", default=False):
-            from basaltwater import deploy_configurations
-            deploy_configurations(config.host, force=True)
+        if self._prompt_yes_no(f"Deploy to {config.host} now?", default=False):
+            # The batch deploy command treats its argument as a substring.
+            from basaltwater import _execute_patch_config
+            if _execute_patch_config(config) != 0:
+                self._output(f"Deployment failed for {config.host}.")
 
     def _cmd_rename(self, args: list[str]) -> None:
+        from lib.cache import update_setup_labels
+
         if len(args) != 2:
-            raise ValueError("Usage: rename <pattern> <new-name>")
-        pattern, new_name = args[0], args[1].strip()
-        if not new_name:
-            raise ValueError("New name must not be blank")
-        from lib.cache import load_setup_command, save_setup_command
-        config = load_setup_command(pattern)
-        if config is None:
-            raise ValueError(f"No saved setup found matching '{pattern}'")
-        old_label = config.friendly_name or config.host
-        config.friendly_name = new_name
-        save_setup_command(config, operation="setup")
-        self._output(f"Renamed '{old_label}' to '{new_name}'.")
+            raise ValueError("Usage: rename <target> <new-name>")
+        config = update_setup_labels(args[0], name=args[1].strip())
+        self._output(f"Renamed setup for {config.host} to '{config.friendly_name}'.")
 
     def _cmd_clone(self, args: list[str]) -> None:
-        if len(args) < 2 or len(args) > 3:
-            raise ValueError("Usage: clone <pattern> <new-host> [new-name]")
-        pattern, new_host = args[0], args[1].strip()
-        new_name = args[2].strip() if len(args) == 3 else None
-        if not new_host:
-            raise ValueError("New host must not be blank")
-        from lib.cache import load_setup_command, save_setup_command
+        from lib.cache import load_unique_setup_reference, save_setup_command
         from lib.validators import validate_host
+
+        if len(args) not in (2, 3):
+            raise ValueError("Usage: clone <target> <new-host> [new-name]")
+        reference, new_host = args[0], args[1].strip()
         if not validate_host(new_host):
             raise ValueError(f"Invalid IP address or hostname: {new_host}")
-        config = load_setup_command(pattern)
+        config = load_unique_setup_reference(reference)
         if config is None:
-            raise ValueError(f"No saved setup found matching '{pattern}'")
+            raise ValueError(f"No saved setup found matching '{reference}'")
         config.host = new_host
-        if new_name:
-            config.friendly_name = new_name
-        save_setup_command(config, operation="setup")
+        if len(args) == 3 and args[2].strip():
+            config.friendly_name = args[2].strip()
+        save_setup_command(config, create_only=True)
         label = config.friendly_name or new_host
         self._output(f"Cloned to '{label}' ({new_host}).")
 
     def _cmd_tag(self, args: list[str]) -> None:
-        if len(args) < 2:
-            raise ValueError("Usage: tag <pattern> <tag> [tag ...]")
-        pattern, new_tags = args[0], args[1:]
-        from lib.cache import load_setup_command, save_setup_command
-        config = load_setup_command(pattern)
-        if config is None:
-            raise ValueError(f"No saved setup found matching '{pattern}'")
-        existing = list(config.tags or [])
-        added = [t for t in new_tags if t not in existing]
-        config.tags = existing + added
-        save_setup_command(config, operation="setup")
-        label = config.friendly_name or config.host
-        self._output(
-            f"Tags for '{label}': {', '.join(config.tags)}"
-            if config.tags else f"No tags on '{label}'."
-        )
+        self._edit_tags(args, remove=False)
 
     def _cmd_untag(self, args: list[str]) -> None:
+        self._edit_tags(args, remove=True)
+
+    def _edit_tags(self, args: list[str], *, remove: bool) -> None:
+        from lib.cache import update_setup_labels
+
         if len(args) < 2:
-            raise ValueError("Usage: untag <pattern> <tag> [tag ...]")
-        pattern, remove_tags = args[0], set(args[1:])
-        from lib.cache import load_setup_command, save_setup_command
-        config = load_setup_command(pattern)
-        if config is None:
-            raise ValueError(f"No saved setup found matching '{pattern}'")
-        config.tags = [t for t in (config.tags or []) if t not in remove_tags]
-        save_setup_command(config, operation="setup")
+            command = "untag" if remove else "tag"
+            raise ValueError(f"Usage: {command} <target> <tag> [tag ...]")
+        tags = tuple(args[1:])
+        if remove:
+            config = update_setup_labels(args[0], remove_tags=tags)
+        else:
+            config = update_setup_labels(args[0], add_tags=tags)
         label = config.friendly_name or config.host
         self._output(
             f"Tags for '{label}': {', '.join(config.tags)}"

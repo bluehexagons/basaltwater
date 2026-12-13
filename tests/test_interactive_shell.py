@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from lib.atomic_io import write_json_atomic
+from lib.cache import get_cache_path_for_host, load_setup_command, save_setup_command
 from lib.config import SetupConfig
+from lib.workspace import WORKSPACE_ENV_VAR
 from lib.proxmox_hosts import ProxmoxHost
 from lib.interactive_shell import InteractiveShell, run_interactive_shell
 
@@ -349,120 +355,94 @@ class TestWorkspacePrompt(unittest.TestCase):
         self.assertEqual(shell._make_prompt(), "basaltwater[prod]> ")
 
 
-class TestRenameCommand(unittest.TestCase):
-    def test_rename_updates_friendly_name(self) -> None:
-        config = SetupConfig(
-            host="10.0.0.5",
-            username="admin",
-            system_type="server_lite",
-            friendly_name="old-name",
+class TestSavedSetupEdits(unittest.TestCase):
+    def setUp(self) -> None:
+        workspace = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {WORKSPACE_ENV_VAR: workspace}))
+        self.config = SetupConfig(
+            host="192.0.2.10", username="admin", system_type="server_lite",
+            friendly_name="original", tags=["lab", "shared"],
         )
+        save_setup_command(self.config, start_time=10, end_time=20, success=False, operation="patch")
+        self.path = Path(get_cache_path_for_host(self.config.host))
+
+    @patch("basaltwater._execute_patch_config", return_value=0)
+    def test_new_deploys_only_confirmed_host(self, execute):
+        # The existing host also matches a substring search for the new address.
+        shell, _ = _make_shell(["", "new-host", "192.0.2.1", "1", "4", "admin", "", "y"])
+        shell.dispatch("new")
+        self.assertEqual([call.args[0].host for call in execute.call_args_list], ["192.0.2.1"])
+
+    @patch("basaltwater._execute_patch_config", return_value=0)
+    def test_new_and_clone_cannot_replace_a_saved_host(self, execute):
+        before = self.path.read_bytes()
+        for command in ("new", "clone original 192.0.2.10 replica"):
+            with self.subTest(command=command):
+                shell, _ = _make_shell(["", "replacement", self.config.host, "1", "4", "admin", "", "y"])
+                with self.assertRaisesRegex(ValueError, "already exists"):
+                    shell.dispatch(command)
+                self.assertEqual(self.path.read_bytes(), before)
+                execute.assert_not_called()
+
+    def test_clone_creates_a_separate_profile_with_optional_name(self):
+        before = self.path.read_bytes()
+        shell, _ = _make_shell([])
+        for host, name in (("192.0.2.11", "replica"), ("192.0.2.12", "")):
+            with self.subTest(host=host):
+                shell.dispatch(f"clone 192.0.2.10 {host} {name}")
+                clone = load_setup_command(host)
+                self.assertEqual(clone.host, host)
+                self.assertEqual(clone.friendly_name, name or "original")
+                self.assertEqual(clone.tags, self.config.tags)
+                self.assertEqual(before, self.path.read_bytes())
+
+    def test_label_edits_preserve_run_status_approvals_and_unrelated_settings(self):
+        record = json.loads(self.path.read_text())
+        record["software_additions"] = {"apt:example": 30}
+        write_json_atomic(str(self.path), record)
         shell, output = _make_shell([])
-        with (
-            patch("lib.cache.load_setup_command", return_value=config),
-            patch("lib.cache.save_setup_command") as mock_save,
-        ):
-            shell._cmd_rename(["old-name", "new-name"])
-        mock_save.assert_called_once()
-        self.assertEqual(config.friendly_name, "new-name")
-        self.assertTrue(any("new-name" in line for line in output))
+        shell.dispatch("rename original 'new label'")
+        self.assertTrue(any("new label" in line for line in output))
+        shell.dispatch("tag 'new label' lab test test")
+        self.assertEqual(load_setup_command("test").tags, ["lab", "shared", "test"])
+        shell.dispatch("untag shared shared test")
+        record["name"] = record["args"]["friendly_name"] = "new label"
+        record["tags"] = ["lab"]
+        record["args"]["tags"] = "lab"
+        self.assertEqual(json.loads(self.path.read_text()), record)
+        shell.dispatch("untag lab lab")
+        self.assertIsNone(load_setup_command("lab"))
+        self.assertIsNone(load_setup_command("new label").tags)
+        self.assertNotIn("tags", json.loads(self.path.read_text()))
 
-    def test_rename_requires_two_args(self) -> None:
+    def test_ambiguous_reference_does_not_select_the_first_match(self):
+        save_setup_command(SetupConfig(host="192.0.2.20", username="admin", system_type="server_lite",
+                                       friendly_name="second", tags=["shared"]))
         shell, _ = _make_shell([])
-        with self.assertRaises(ValueError):
-            shell._cmd_rename(["only-one"])
+        for command in ("rename shared new", "tag shared extra", "untag shared shared",
+                        "clone shared 192.0.2.30"):
+            with self.subTest(command=command), self.assertRaisesRegex(ValueError, "Ambiguous"):
+                shell.dispatch(command)
+        self.assertIsNone(load_setup_command("192.0.2.30"))
 
-    def test_rename_missing_config_raises(self) -> None:
+    def test_label_edit_rechecks_reference_and_merges_latest_tags(self):
         shell, _ = _make_shell([])
-        with patch("lib.cache.load_setup_command", return_value=None):
-            with self.assertRaises(ValueError):
-                shell._cmd_rename(["no-such", "newname"])
+        stale = load_setup_command(self.config.host)
+        shell.dispatch("tag original concurrent")
+        shell.dispatch("rename original changed")
+        with patch("lib.cache.load_unique_setup_reference", return_value=stale):
+            with self.assertRaisesRegex(ValueError, "changed"):
+                shell.dispatch("tag original obsolete")
+            shell.dispatch("tag 192.0.2.10 new")
+        updated = load_setup_command("changed")
+        self.assertEqual(updated.tags, ["lab", "shared", "concurrent", "new"])
 
-
-class TestCloneCommand(unittest.TestCase):
-    def test_clone_creates_new_host_entry(self) -> None:
-        config = SetupConfig(
-            host="10.0.0.5",
-            username="admin",
-            system_type="server_lite",
-            friendly_name="original",
-        )
-        shell, output = _make_shell([])
-        with (
-            patch("lib.cache.load_setup_command", return_value=config),
-            patch("lib.cache.save_setup_command") as mock_save,
-        ):
-            shell._cmd_clone(["original", "10.0.0.6"])
-        mock_save.assert_called_once()
-        self.assertEqual(config.host, "10.0.0.6")
-
-    def test_clone_with_new_name(self) -> None:
-        config = SetupConfig(
-            host="10.0.0.5",
-            username="admin",
-            system_type="server_lite",
-        )
+    def test_invalid_arguments_and_unknown_references(self):
         shell, _ = _make_shell([])
-        with (
-            patch("lib.cache.load_setup_command", return_value=config),
-            patch("lib.cache.save_setup_command"),
-        ):
-            shell._cmd_clone(["original", "10.0.0.7", "replica"])
-        self.assertEqual(config.friendly_name, "replica")
-
-    def test_clone_invalid_host_raises(self) -> None:
-        config = SetupConfig(host="10.0.0.5", username="admin", system_type="server_lite")
-        shell, _ = _make_shell([])
-        with patch("lib.cache.load_setup_command", return_value=config):
-            with self.assertRaises(ValueError):
-                shell._cmd_clone(["src", "not a valid host!!"])
-
-
-class TestTagUntag(unittest.TestCase):
-    def _config(self, tags=None) -> SetupConfig:
-        return SetupConfig(
-            host="10.0.0.5",
-            username="admin",
-            system_type="server_lite",
-            tags=list(tags) if tags else None,
-        )
-
-    def test_tag_adds_tags(self) -> None:
-        config = self._config()
-        shell, output = _make_shell([])
-        with (
-            patch("lib.cache.load_setup_command", return_value=config),
-            patch("lib.cache.save_setup_command"),
-        ):
-            shell._cmd_tag(["myhost", "prod", "web"])
-        self.assertIn("prod", config.tags or [])
-        self.assertIn("web", config.tags or [])
-
-    def test_tag_deduplicates(self) -> None:
-        config = self._config(tags=["prod"])
-        shell, _ = _make_shell([])
-        with (
-            patch("lib.cache.load_setup_command", return_value=config),
-            patch("lib.cache.save_setup_command"),
-        ):
-            shell._cmd_tag(["myhost", "prod", "staging"])
-        self.assertEqual(config.tags, ["prod", "staging"])
-
-    def test_untag_removes_tags(self) -> None:
-        config = self._config(tags=["prod", "web", "legacy"])
-        shell, output = _make_shell([])
-        with (
-            patch("lib.cache.load_setup_command", return_value=config),
-            patch("lib.cache.save_setup_command"),
-        ):
-            shell._cmd_untag(["myhost", "legacy", "web"])
-        self.assertEqual(config.tags, ["prod"])
-
-    def test_untag_missing_config_raises(self) -> None:
-        shell, _ = _make_shell([])
-        with patch("lib.cache.load_setup_command", return_value=None):
-            with self.assertRaises(ValueError):
-                shell._cmd_untag(["no-such", "tag"])
+        for command in ("rename one", "rename missing name", "untag missing lab",
+                        "clone original 'not a valid host'", "tag original one,two"):
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                shell.dispatch(command)
 
 
 if __name__ == "__main__":

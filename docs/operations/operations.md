@@ -180,6 +180,15 @@ Useful commands include `list`, `info`, `cmd`, `new`, `setup`, `deploy`, `rm`,
 `recall`, `workspace`, and `proxmox`. Startup commands can be placed in
 `~/.basaltwaterrc`; history is stored at `~/.local/share/basaltwater/shell_history`.
 
+`new` (also called `setup`) and `clone` create a saved profile only if the
+destination host has none. The deployment prompt at the end of `new` applies
+only to the host shown. The separate `deploy` command can match multiple hosts.
+
+For `clone`, `rename`, `tag` and `untag`, identify a single saved setup by
+its exact host, name or tag, ignoring case. Use the host if a tag is shared.
+For example, `tag web.example.com staging api` adds two tags. Label edits
+preserve the last run status and other saved settings.
+
 ## Testing
 
 For source development, use the project venv and the
