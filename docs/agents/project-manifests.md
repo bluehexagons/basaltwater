@@ -200,6 +200,8 @@ use the network. This is a local rehearsal without VM isolation or managed
 runtime provisioning. Preview shows argv and environment variable names,
 so keep secrets out of arguments. With `--json`, stdout contains one result
 and stderr carries progress and child output. The first failure stops the run.
+Each entry in `step_results` gives the stage, one-based step, elapsed time in
+`elapsed_ms`, status (`passed`, `failed`, `timeout` or `error`) and any exit code.
 Local CI requires explicit steps and never falls back to component shell hooks.
 
 Generated deployment components also receive their own install/build hooks
@@ -222,29 +224,54 @@ basaltw manifest init-publishing --itch studio/fable --testing-itch studio/fable
   --channel 'web=fable-web-{version}.zip' --channel 'linux=fable-linux-{tag}.tar.gz' --dry-run
 ```
 
-Review the JSON and repeat without `--dry-run` to create
-`.basaltwater/publishing.json`. Existing plans are preserved. Omit
-`--testing-itch` for Default only. Use separate pages for Testing and Default.
-Edit the [version 2 plan](../workstations/game-publishing.md) to add Steam
-depots, a demo or archive unwrapping. A standalone plan needs no root manifest.
+For Steam, map a different archive to each depot. This example removes one
+outer folder from both archives, rehearses on an existing beta branch, and
+reserves Default for the 1.2 line. The rollback branch for v1.2.3 is v1.2.x.
+
+```bash
+basaltw manifest init-publishing --steam-app 1000 --testing-branch canary \
+  --depot '1001=fable-win-{version}.zip' --depot '1002=fable-linux-{tag}.tar.gz' \
+  --unwrap --version-branch 'v{major}.{minor}.x' --stable-line 1.2 --dry-run --json
+```
+
+You can combine the two storefronts in one command. Match archive patterns
+to share a build across storefronts. Configure both Testing destinations or
+omit both for Default only. Use `--unwrap` only when **every** archive has a
+single outer directory. Review the JSON and repeat without `--dry-run` to
+create `.basaltwater/publishing.json`. Existing plans are preserved. Edit the
+[version 2 plan](../workstations/game-publishing.md) for demos or different
+folder layouts on itch.io. A standalone plan needs no root manifest.
 
 ```bash
 basaltw manifest check --tag v1.2.3
 basaltw manifest check --tag v1.2.3 --assets-dir dist --json
+basaltw manifest check --tag v1.2.3 --assets-dir dist --checksums SHA256SUMS
+basaltw manifest check --tag v1.3.0 --testing-only
 ```
 
-The example expects `dist/fable-web-1.2.3.zip` and
-`dist/fable-linux-v1.2.3.tar.gz`. The first command resolves filenames and
-checks Testing coverage for Default. The second also requires nonempty regular
-files under a repository-relative directory. It checks ZIP metadata using
-the importer's path, entry type, compression and size rules. For browser ZIPs
-it checks for lowercase `index.html` after any declared `unwrap`. It assumes
-no unwrapping when omitted. Confirm existing VM settings separately. The check
-does not extract files, verify file contents, or inspect tar members. Both
-commands use the panel's version 1 and 2 parser offline. Verify the actual
-release assets and storefront visibility on the VM separately. Commit the plan
-on the default branch for review and import in the panel. These commands do
-not create GitHub releases, upload files or approve publication.
+The first command resolves filenames and checks Testing coverage for Default.
+With `--assets-dir`, the Steam example expects `dist/fable-win-1.2.3.zip` and
+`dist/fable-linux-v1.2.3.tar.gz`. The directory must be repository-relative.
+The checker uses the importer's ZIP metadata and streaming GNU or ustar
+tar.gz checks. It validates paths, entry types, size limits and wrapping,
+including lowercase `index.html` at the prepared root of browser builds.
+Omitting `unwrap` assumes no unwrapping locally. Confirm VM settings separately.
+
+The optional SHA-256 list lives in the archive directory. Use `sha256sum`
+format with plain filenames and one digest per mapped file. Compare against
+a trusted list. The check never extracts or runs project files and does
+not test gameplay or decompress ZIP payloads. In JSON, `release_assets`
+identifies the provider, stage (`testing`, `live` for Default, or `advanced`),
+edition, destination and resolved file. Steam rows include app, depot and
+branch. File checks add sizes and file counts. Digest checks add `sha256` and
+`checksum_verified`.
+
+The last command checks only Testing for a future release while the stable
+line still limits Default. It requires a Testing track. Run the full check
+again before promotion. All commands use the panel's version 1 and 2 parser
+offline. Commit the reviewed plan on the default branch for panel import.
+Verify the actual release assets, branch access and storefront visibility
+separately. These commands never upload files or approve publication.
 
 ## Publishing language declarations
 

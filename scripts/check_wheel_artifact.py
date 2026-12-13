@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -206,18 +207,28 @@ def _smoke_manifest_cli(launcher: Path, work_dir: Path, environment: dict[str, s
     project = work_dir / "manifest-smoke"
     project.mkdir(mode=0o700)
     (project / "Makefile").write_text("check-ci:\n\texit 1\n")
+    asset = project / "fable-v1.2.3.zip"
+    with zipfile.ZipFile(asset, "w") as archive:
+        archive.writestr("index.html", "fixture")
+    (project / "SHA256SUMS").write_text(f"{hashlib.sha256(asset.read_bytes()).hexdigest()}  {asset.name}\n")
     for arguments in (
         ["init"],
         ["ci", "--dry-run"],
-        ["init-publishing", "--itch", "studio/fable", "--channel", "web=fable-{tag}.zip"],
-        ["check", "--tag", "v1"],
+        ["init-publishing", "--itch", "studio/fable", "--testing-itch", "studio/fable-test",
+         "--channel", "web=fable-{tag}.zip", "--steam-app", "1000", "--depot", "1001=fable-{tag}.zip",
+         "--testing-branch", "canary", "--version-branch", "v{major}.{minor}.x", "--stable-line", "1.2"],
+        ["check", "--tag", "v1.2.3", "--assets-dir", ".", "--checksums", "SHA256SUMS"],
     ):
         result = subprocess.run([str(launcher), "manifest", *arguments, "--json"], cwd=project, env=environment,
                                 capture_output=True, text=True, timeout=20)
         if result.returncode or not json.loads(result.stdout).get("ok"):
             raise RuntimeError(f"Installed manifest CLI failed: {result.stdout}\n{result.stderr}")
     report = json.loads(result.stdout)
-    if report["ci_stages"] != {"test": 1} or report["release_assets"][0]["archive"] != "fable-v1.zip":
+    rows = report["release_assets"]
+    if (report["ci_stages"] != {"test": 1} or len(rows) != 4
+            or any(row["archive"] != asset.name or not row["checksum_verified"] for row in rows)
+            or {row["branch"] for row in rows if row["provider"] == "steam"} != {"canary", "default"}
+            or not any(row.get("version_branch") == "v1.2.x" for row in rows)):
         raise RuntimeError("Installed manifest CLI lost CI steps or release mappings")
 
 
@@ -283,7 +294,6 @@ def _smoke_desktop_cli(launcher: Path, work_dir: Path, environment: dict[str, st
     summary = json.loads(Path(corpus["artifact"]).read_text())
     if summary["groups"][0]["starts"] != 1 or summary["groups"][0]["eventual"]["counts"]["win"] != 1:
         raise RuntimeError("Installed corpus summary lost deduplicated match outcomes")
-    import hashlib
     synthetic = json.loads((ROOT / "docs/examples/learning-records/perception.json").read_text())
     profile = folder / "profile.json"
     profile.write_text(json.dumps(synthetic["profile"]))

@@ -57,6 +57,14 @@ their paths. For delivered bundle identities and skill comparison details, reque
 `skills`, `installation`, or explicit installation context. Other scopes
 retain source provenance and omit the per-skill summary.
 
+The full, development and web reports also summarize `basaltwater.json`
+under `project_build`. Check `status` for `absent`, `invalid` or `configured`.
+A parsed manifest includes component count, explicit stage counts and
+declared runtimes (null for automatic selection). Use `check_argv` for the
+offline report and `ci_preview_argv` to review explicit steps when available.
+Discovery omits command bodies and environment overrides. Combine
+`--capability development --capability publishing` to review both files.
+
 For terminal editing, `basaltw agent context` lists `vim` and `rg` in the
 development group when it finds them on PATH. From a checkout, this command
 shows the executable paths.
@@ -168,7 +176,15 @@ window. WSL reports no managed host health or publishing command; its publishing
 readiness is `outside-host-role`. Use the selected distribution's project tools
 and platform guidance rather than Debian VM management commands.
 `publishing` inventories Butler and SteamCMD on the active PATH and links the
-[publishing guide](../workstations/game-publishing.md). Debian `readiness` remains `unverified`;
+[publishing guide](../workstations/game-publishing.md). Run
+`basaltw agent manifest . --capability publishing --json` to inspect
+`publishing.plan`. Its status is `absent`, `invalid` or `configured`. When
+present, `check_argv` gives the offline check as literal arguments. A parsed
+plan lists tracks by stage, edition, providers, channel and depot counts,
+and any Steam version policy. Destination identifiers stay in the detailed
+`manifest check` report. A configured plan still needs release-specific checks.
+
+Debian `readiness` remains `unverified` because
 discovery never reads native session files, opens the publishing database, runs
 provider tools or contacts a storefront. Guidance directs human authentication
 to a configured Debian HTTPS panel or the owner's interactive terminal. On

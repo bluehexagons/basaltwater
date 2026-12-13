@@ -31,7 +31,8 @@ working automation. Make only the changes needed for the requested outcome.
    the repository root or exporting credentials, caches and source by accident.
 3. Inspect `basaltw manifest ci --dry-run --json`. In a trusted checkout run
    `basaltw manifest ci --json`. It runs with your environment. Logs go to
-   stderr. Use `--stage test` to repeat tests alone after prerequisites exist.
+   stderr. Inspect `step_results` for stage, step, status, elapsed time and
+   exit code. Use `--stage test` to repeat tests alone after prerequisites exist.
    Use a project's native checks if it has no explicit CI steps.
 4. Record the runtime versions and required tools. Check what the managed
    worker supplies, especially Make, game engines, SDKs and export templates.
@@ -42,6 +43,11 @@ working automation. Make only the changes needed for the requested outcome.
 
 ## Rehearse publishing
 
+Start with
+`basaltw agent manifest . --capability development --capability publishing --json`.
+Inspect `project_build` and `publishing.plan` when available. Run the offline
+`check_argv` for existing plans and `ci_preview_argv` for explicit CI. Fix invalid plans in place. A configured plan says nothing
+about credentials, storefront access or authorization to publish.
 For GitHub, inspect the release job's actual asset names. A workflow artifact
 alone is insufficient. Keep version and edition naming stable across releases.
 Use a separate restricted Testing page or Steam beta branch. Skip generating a
@@ -52,9 +58,18 @@ basaltw manifest init-publishing --itch studio/fable --testing-itch studio/fable
   --channel 'web=fable-web-{version}.zip' --dry-run --json
 ```
 
+For a Steam project with two wrapped archives and a rollback policy, preview
+
+```bash
+basaltw manifest init-publishing --steam-app 1000 --testing-branch canary \
+  --depot '1001=fable-win-{version}.zip' --depot '1002=fable-linux-{tag}.tar.gz' \
+  --unwrap --version-branch 'v{major}.{minor}.x' --stable-line 1.2 --dry-run --json
+```
+
+Use the project's intended Steam branch names and confirm who can see
+Testing. Use `--unwrap` only if each archive has one outer directory.
 Review the normalized destinations and repeat without `--dry-run` to create
-the plan. Repeat `--channel` for desktop downloads. For Steam, demo builds
-or an outer archive folder, edit the
+the plan. Repeat `--channel` for desktop downloads. For demos, edit the
 [version 2 plan](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/game-publishing.md#keep-publishing-mappings-in-the-repository).
 The root manifest's `publishing.languages` configures public communications
 only. A GitHub publishing plan can stand alone.
@@ -63,8 +78,13 @@ only. A GitHub publishing plan can stand alone.
 basaltw manifest check --tag v1.2.3 --assets-dir dist --json
 ```
 
-Use the project's tag and repository-relative output directory. This example
-expects `dist/fable-web-1.2.3.zip`. Inspect the packaged output and confirm
+Use the project's tag and repository-relative output directory. Add
+`--checksums SHA256SUMS` if that directory contains a trusted SHA-256 list.
+Check `ok` and the resolved `release_assets` for each stage and depot. For
+future lines outside `stable_line`, rehearse with `--testing-only`. Repeat
+without it before promotion. Keep the tested Steam BuildID when recording
+the version branch before Default. Verify the branch exists in Steamworks.
+Inspect the packaged output and confirm
 browser exports have a lowercase `index.html` at the prepared root. Check
 relative asset paths and test browser play. For other Git hosts follow the
 [completed build workflow](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/game-publishing.md#start-with-another-git-host).

@@ -50,10 +50,15 @@ def _ci(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> dict
              "argv": step.argv, "env_names": sorted(step.env)}
             for name, index, step in steps])
 
+    results = []
     deadline = time.monotonic() + args.timeout
     for completed, (name, index, step) in enumerate(steps):
         label = f"ci.{name} step {index}"
-        context = {"stage": name, "step": index, "completed_steps": completed, "effect": "unknown"}
+        context = {"stage": name, "step": index, "completed_steps": completed, "effect": "unknown",
+                   "step_results": results}
+        record = {"stage": name, "step": index}
+        results.append(record)
+        started = time.perf_counter_ns()
         try:
             # A previous step might have created or replaced the directory.
             cwd = str(root / step.directory)
@@ -65,12 +70,17 @@ def _ci(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> dict
                 code = run_streamed(step.argv, timeout=remaining, cwd=cwd, env={**os.environ, **step.env},
                                     on_output=_output, cleanup_group_on_exit=True)
         except TimeoutError:
+            record["status"] = "timeout"
             return failure("wait_timeout", f"{label} exceeded the total {args.timeout}s timeout.", **context)
         except (OSError, ValueError) as exc:
+            record["status"] = "error"
             return failure(exception_issue(exc), f"{label}: {exc}", **context)
+        finally:
+            record["elapsed_ms"] = (time.perf_counter_ns() - started) // 1_000_000
+        record.update(status="failed" if code else "passed", exit_code=code)
         if code:
             return failure("command_failed", f"{label} exited with status {code}.", exit_code=code, **context)
-    return success(status="passed", completed_steps=len(steps))
+    return success(status="passed", completed_steps=len(steps), step_results=results)
 
 
 def _check(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> dict:
@@ -78,7 +88,8 @@ def _check(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> d
 
     guidance = []
     issues = []
-    mappings = check_publishing(root, args.tag, args.assets_dir, guidance, issues)
+    mappings = check_publishing(root, args.tag, args.assets_dir, guidance, issues,
+                                checksums=args.checksums, testing_only=args.testing_only)
     if not manifest and not mappings:
         raise ValueError("No basaltwater.json or .basaltwater/publishing.json found. Try basaltw manifest init --dry-run.")
     stages = {}
@@ -121,7 +132,7 @@ def _check(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> d
             guidance.append("Publishing languages describe communications. Add .basaltwater/publishing.json for GitHub archive mappings.")
     details = dict(manifest=manifest is not None, ci_stages=stages, ci_programs=sorted(programs),
                    components=components, build_runtimes=runtimes,
-                   release_assets=mappings, guidance=guidance)
+                   release_assets=mappings, testing_only=args.testing_only, guidance=guidance)
     if issues:
         return failure("invalid_input", "\n".join(issues), stage="check", effect="none", **details)
     return success(status="checked", **details)
@@ -146,7 +157,8 @@ def _print_report(result: dict) -> None:
             print(f"{item['name']} ({item['type']}) · {item['hooks']} build hooks · {paths}")
     for row in result.get("release_assets", []):
         mode = " (browser)" if row["browser"] else ""
-        print(f"{row['track']} [{row['edition']}] {row['archive']} → {row['destination']}{mode} · {row['status']}")
+        verified = " · SHA-256 verified" if row.get("checksum_verified") else ""
+        print(f"{row['track']} [{row['edition']}] {row['archive']} → {row['destination']}{mode} · {row['status']}{verified}")
     for instruction in result.get("guidance", []):
         print("- " + instruction)
     if not result["ok"]:

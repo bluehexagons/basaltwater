@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
+import gzip
 import hashlib
 import http.client
 import os
@@ -674,6 +675,17 @@ def extract_zip(archive: Path, destination: Path, *, max_files: int = MAX_FILES,
 
 
 class _ReleaseTarInfo(tarfile.TarInfo):
+    @classmethod
+    def fromtarfile(cls, archive):
+        # TarFile.next normally treats a bad header after a valid member as
+        # end-of-archive. A partial depot must never pass as complete.
+        try:
+            return super().fromtarfile(archive)
+        except tarfile.EOFHeaderError:
+            raise
+        except tarfile.HeaderError:
+            raise ReleaseImportError("The tar archive contains an invalid or truncated header.") from None
+
     def _proc_member(self, archive):
         # tarfile parses extension payloads before returning a member. Keep
         # allocations bounded and exclude sparse/PAX metadata and links.
@@ -692,16 +704,17 @@ class _ReleaseTarInfo(tarfile.TarInfo):
         return super()._proc_member(archive)
 
 
-def extract_release_archive(archive: Path, destination: Path, name: str, *, max_files: int = MAX_FILES,
-                            max_bytes: int = MAX_BYTES) -> tuple[int, int]:
-    if name.lower().endswith(".zip"):
-        return extract_zip(archive, destination, max_files=max_files, max_bytes=max_bytes)
+def read_release_tar(stream, *, destination: Path | None = None, max_files: int = MAX_FILES,
+                     max_bytes: int = MAX_BYTES) -> tuple[set[str], set[str], int]:
+    """Inspect the same bounded tar stream for offline review and optional extraction."""
     seen: set[str] = set()
+    files: set[str] = set()
     has_root = False
-    count = 0
     total = 0
     try:
-        with tarfile.open(archive, "r|gz", tarinfo=_ReleaseTarInfo) as packed:
+        with gzip.GzipFile(fileobj=stream, mode="rb") as decoded, tarfile.open(
+            fileobj=decoded, mode="r|", tarinfo=_ReleaseTarInfo
+        ) as packed:
             for member in packed:
                 if len(seen) >= MAX_FILES:
                     raise ReleaseImportError("The tar archive exceeds the file limit.")
@@ -709,16 +722,30 @@ def extract_release_archive(archive: Path, destination: Path, name: str, *, max_
                     has_root = True
                     continue
                 path = _archive_path(member.name.removeprefix("./").removesuffix("/"), seen)
-                output = destination / path
                 if member.isdir():
-                    output.mkdir(mode=0o700, parents=True, exist_ok=True)
-                else:
-                    count += 1
-                    total += member.size
-                    if count > max_files or total > max_bytes:
-                        raise ReleaseImportError("The unpacked tar archive exceeds the artifact file or size limit.")
+                    if destination is not None:
+                        (destination / path).mkdir(mode=0o700, parents=True, exist_ok=True)
+                    continue
+                files.add(path)
+                total += member.size
+                if len(files) > max_files or total > max_bytes:
+                    raise ReleaseImportError("The unpacked tar archive exceeds the artifact file or size limit.")
+                if destination is not None:
                     with packed.extractfile(member) as source:
-                        _extract_file(source, output, member.mode)
-    except (tarfile.TarError, EOFError, zlib.error):
+                        _extract_file(source, destination / path, member.mode)
+            # Reach the gzip trailer for CRC and truncation checks. Bound extra padding.
+            padding = packed.fileobj.read(1024 * 1024)
+            if len(padding) == 1024 * 1024 or padding.strip(b"\0"):
+                raise ReleaseImportError("The tar archive has unexpected trailing data.")
+    except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error):
         raise ReleaseImportError("The GitHub tar archive could not be unpacked.") from None
-    return count, total
+    return seen, files, total
+
+
+def extract_release_archive(archive: Path, destination: Path, name: str, *, max_files: int = MAX_FILES,
+                            max_bytes: int = MAX_BYTES) -> tuple[int, int]:
+    if name.lower().endswith(".zip"):
+        return extract_zip(archive, destination, max_files=max_files, max_bytes=max_bytes)
+    with archive.open("rb") as stream:
+        _, files, total = read_release_tar(stream, destination=destination, max_files=max_files, max_bytes=max_bytes)
+    return len(files), total

@@ -54,6 +54,67 @@ class TestAgentEnvironment(unittest.TestCase):
         self.assertEqual(result["publishing"]["readiness"], "unverified")
         execute.assert_not_called()
 
+    def test_development_scope_discovers_ci_without_exposing_or_executing_steps(self):
+        manifest = Path(self.directory, "basaltwater.json")
+
+        def discover():
+            result = agent_environment.inspect_environment(self.directory, capabilities=["development"])
+            return agent_environment.scoped_environment(result, ["development"])["project_build"]
+
+        with (
+            patch.object(agent_workspace, "_repository_root", return_value=self.directory),
+            patch.object(agent_environment.subprocess, "run", side_effect=AssertionError("Unexpected process")),
+        ):
+            self.assertEqual(discover(), {"status": "absent"})
+            manifest.write_text(json.dumps({"version": 1, "components": [], "build_runtimes": ["go"],
+                                            "ci": {"test": [{"argv": ["private-tool"], "env": {"KEY": "private-value"}}]}}))
+            result = discover()
+            self.assertEqual(result["status"], "configured")
+            self.assertEqual(result["ci_stages"], {"test": 1})
+            self.assertEqual(result["declared_runtimes"], ["go"])
+            self.assertEqual(result["ci_preview_argv"],
+                             ["basaltw", "manifest", "ci", self.directory, "--dry-run", "--json"])
+            self.assertNotIn("private-", json.dumps(result))
+            manifest.write_text("bad JSON")
+            self.assertEqual(discover()["status"], "invalid")
+            with patch("lib.project_manifest.load_manifest", side_effect=AssertionError("Unrelated scope")):
+                agent_environment.inspect_environment(self.directory, capabilities=["publishing"])
+
+    def test_publishing_scope_reports_only_validated_project_policy(self) -> None:
+        plan = Path(self.directory, ".basaltwater", "publishing.json")
+        plan.parent.mkdir()
+
+        def discover():
+            result = agent_environment.inspect_environment(self.directory, capabilities=["publishing"])
+            return result["publishing"]["plan"]
+
+        with (
+            patch.object(agent_workspace, "_repository_root", return_value=self.directory),
+            patch.object(agent_environment.subprocess, "run", side_effect=AssertionError("Unexpected process")),
+            patch("lib.publishing_auth.credential_paths", side_effect=AssertionError("Authentication inspection")),
+        ):
+            self.assertEqual(discover(), {"status": "absent"})
+            plan.write_text(json.dumps({"version": 2, "builds": {"linux": {"archive": "private-file.zip"}},
+                                        "steam": {"full": {"app": "1000", "depots": {"1001": "linux"},
+                                                           "version_branch": "v{major}.{minor}.x", "stable_line": "1.10",
+                                                           "testing_branch": "private-beta"}}}))
+            summary = discover()
+            self.assertEqual(summary["status"], "configured")
+            self.assertNotIn("private-", json.dumps(summary))
+            self.assertEqual(summary["check_argv"], ["basaltw", "manifest", "check", self.directory, "--json"])
+            tracks = {row["stage"]: row for row in summary["tracks"]}
+            self.assertEqual(tracks["live"]["stable_line"], "1.10")
+            self.assertEqual(tracks["testing"]["depot_count"], 1)
+            self.assertEqual(tracks["testing"]["providers"], ["steam"])
+            self.assertNotIn("stable_line", tracks["testing"])
+            plan.write_text("private-invalid")
+            self.assertEqual(discover(), {"status": "invalid", "check_argv": summary["check_argv"]})
+            plan.unlink()
+            plan.symlink_to(self.file)
+            self.assertEqual(discover()["status"], "invalid")
+            with patch("lib.manifest_publishing.discover_plan", side_effect=AssertionError("Unrelated scope")):
+                agent_environment.inspect_environment(self.directory, capabilities=["installation"])
+
     def test_publishing_discovery_and_guidance_never_inspect_authentication(self) -> None:
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),

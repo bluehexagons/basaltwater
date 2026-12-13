@@ -494,8 +494,10 @@ configuration.
 }
 ```
 
-For an itch.io starter, use `basaltw manifest init-publishing` with your
-game pages and build channels. Before importing either plan version, run
+Preview a full-game plan with `basaltw manifest init-publishing --dry-run`.
+Supply itch.io pages and channels, a Steam AppID and depots, or both. Use
+`--testing-branch` for the existing Steam beta and `--version-branch` for
+the rollback rule. Before importing either plan version, run
 `basaltw manifest check --tag v1.2.3 --assets-dir dist` in the repository.
 Use your own tag and archive directory. See the
 [local release checks](../agents/project-manifests.md#check-release-assets-locally)

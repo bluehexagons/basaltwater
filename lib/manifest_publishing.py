@@ -6,12 +6,11 @@ import json
 import os
 from pathlib import Path
 import secrets
-import stat
-import zipfile
 
 from lib.atomic_io import read_regular_file
+from lib.manifest_assets import inspect_assets
 from lib.publishing_branches import version_target
-from lib.publishing_github import MAX_ARCHIVE_BYTES, expand_asset_pattern, release_asset_name, release_zip_entries
+from lib.publishing_github import expand_asset_pattern, release_asset_name
 from lib.publishing_plan import PLAN_MAX_BYTES, parse_plan
 from lib.publishing_platforms import itch_browser_channel
 from lib.publishing_project_import import itch_game
@@ -21,8 +20,20 @@ from lib.setup_directories import check_directory_path, directory_fd
 from lib.validation import validate_filesystem_path
 
 
-def initialize_publishing(repository: str, *, itch: str, testing_itch: str | None,
-                          channels: list[str], dry_run: bool) -> dict:
+def _assignments(entries: list[str], option: str) -> dict[str, str]:
+    result = {}
+    for entry in entries:
+        name, _, pattern = entry.partition("=")
+        if not name or not pattern or name in result:
+            raise ValueError(f"Provide each --{option} once as {option.upper()}=ARCHIVE.")
+        result[name] = pattern
+    return result
+
+
+def initialize_publishing(repository: str, *, itch: str | None, testing_itch: str | None,
+                          channels: list[str], steam_app: str | None, depots: list[str],
+                          testing_branch: str | None, version_branch: str | None,
+                          stable_line: str | None, unwrap: bool, dry_run: bool) -> dict:
     """Create a reviewed v2 plan independently of the deployment manifest."""
     validate_filesystem_path(repository, must_exist=True)
     root = Path(repository).resolve()
@@ -32,17 +43,47 @@ def initialize_publishing(repository: str, *, itch: str, testing_itch: str | Non
     check_directory_path(str(destination.parent))
     if os.path.lexists(destination):
         raise ValueError("Existing .basaltwater/publishing.json preserved. Run basaltw manifest check to inspect it.")
-    page = {"game": itch_game(itch), "channels": {}}
-    if testing_itch is not None:
-        page["testing_game"] = itch_game(testing_itch)
+    if itch is None and steam_app is None:
+        raise ValueError("Supply --itch with --channel, --steam-app with --depot, or both.")
+    if itch is None and (channels or testing_itch is not None) or itch is not None and not channels:
+        raise ValueError("Use --itch with at least one --channel.")
+    if steam_app is None and (depots or any(v is not None for v in (testing_branch, version_branch, stable_line))):
+        raise ValueError("Steam options require --steam-app.")
+    if steam_app is not None and not depots:
+        raise ValueError("Use --steam-app with at least one --depot.")
+    if stable_line is not None and (not version_branch or not stable_line):
+        raise ValueError("Use --stable-line MAJOR.MINOR with --version-branch.")
+    if itch is not None and steam_app is not None and (testing_itch is None) != (testing_branch is None):
+        raise ValueError("Supply both --testing-itch and --testing-branch to cover both storefronts in Testing.")
+
     builds = {}
-    for entry in channels:
-        name, _, pattern = entry.partition("=")
-        if not name or not pattern or name in builds:
-            raise ValueError("Provide each --channel once as CHANNEL=ARCHIVE, for example web=game-{tag}.zip.")
-        builds[name] = {"archive": pattern}
-        page["channels"][name] = name
-    plan = {"version": 2, "builds": builds, "itch": page}
+    plan = {"version": 2, "builds": builds}
+    if itch is not None:
+        page = {"game": itch_game(itch), "channels": {}}
+        if testing_itch is not None:
+            page["testing_game"] = itch_game(testing_itch)
+        for name, pattern in _assignments(channels, "channel").items():
+            builds[name] = {"archive": pattern}
+            page["channels"][name] = name
+        plan["itch"] = page
+    if steam_app is not None:
+        steam = {"app": steam_app, "depots": {}}
+        for key, value in (("testing_branch", testing_branch), ("version_branch", version_branch),
+                           ("stable_line", stable_line)):
+            if value is not None:
+                steam[key] = value
+        for depot, pattern in _assignments(depots, "depot").items():
+            role = next((name for name, build in builds.items() if build["archive"] == pattern), None)
+            if role is None:
+                role = f"depot-{depot}"
+                if role in builds:
+                    raise ValueError(f"Channel {role} already names a different archive.")
+                builds[role] = {"archive": pattern}
+            steam["depots"][depot] = role
+        plan["steam"] = {"full": steam}
+    if unwrap:
+        for build in builds.values():
+            build["unwrap"] = True
     content = (json.dumps(plan, indent=2) + "\n").encode()
     parse_plan(content)
     if not dry_run:
@@ -63,47 +104,41 @@ def initialize_publishing(repository: str, *, itch: str, testing_itch: str | Non
     guidance = ["Check the saved plan with basaltw manifest check --tag TAG --assets-dir DIR.",
                 "Verify Git includes .basaltwater/publishing.json and ignores private state.",
                 "Review and commit the plan on the default branch, then import it in Publishing → Project settings."]
-    if testing_itch is None:
-        guidance.insert(0, "Default only. Supply --testing-itch with a separate page to add Testing.")
+    if testing_itch is None and testing_branch is None:
+        options = " and ".join(flag for flag, enabled in (("--testing-itch", itch), ("--testing-branch", steam_app)) if enabled)
+        guidance.insert(0, f"Default only. Supply {options} to add Testing.")
     return {"status": "preview" if dry_run else "created", "path": str(destination),
             "publishing_plan": plan, "guidance": guidance}
 
 
-def _file_status(parent: int, name: str, *, browser: bool, unwrap: bool) -> str:
+def _read_plan(root: Path) -> list[dict]:
+    with directory_fd(str(root / ".basaltwater")) as parent:
+        raw = read_regular_file("publishing.json", dir_fd=parent, max_bytes=PLAN_MAX_BYTES)
+    return parse_plan(raw)
+
+
+def _plan_stage(track: dict) -> str:
+    return _stage({**track, "branch": (track["steam"] or {}).get("branch", "")})
+
+
+def discover_plan(root: Path) -> dict:
+    """Describe local configuration without exposing targets or implying host readiness."""
+    check = ["basaltw", "manifest", "check", str(root), "--json"]
     try:
-        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        tracks = _read_plan(root)
     except FileNotFoundError:
-        return "missing"
-    if not stat.S_ISREG(info.st_mode):
-        return "not a regular file"
-    if not info.st_size:
-        return "empty"
-    if info.st_size > MAX_ARCHIVE_BYTES:
-        return "exceeds the GitHub import size limit"
-    if not name.lower().endswith(".zip"):
-        return "present"
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-    with os.fdopen(fd, "rb") as stream:
-        if not os.path.samestat(info, os.fstat(fd)):
-            return "file changed during inspection"
-        try:
-            with release_zip_entries(stream) as (_, entries, count, _):
-                if not count:
-                    return "ZIP contains no files"
-                roots = {path.partition("/")[0] for _, path in entries}
-                files = {path for item, path in entries if not item.is_dir()}
-                wrapper = len(roots) == 1 and not roots.intersection(files)
-                if unwrap and not wrapper:
-                    return "unwrap requires a single outer directory"
-                if browser:
-                    index = next(iter(roots)) + "/index.html" if unwrap else "index.html"
-                    if index not in files:
-                        if wrapper and next(iter(roots)) + "/index.html" in files:
-                            return 'index.html is nested. Set "unwrap": true or package the folder contents'
-                        return "browser build needs lowercase index.html at the prepared root"
-        except (zipfile.BadZipFile, NotImplementedError, ValueError) as exc:
-            return f"invalid ZIP: {exc}"
-    return "present"
+        return {"status": "absent"}
+    except (ValueError, OSError):
+        return {"status": "invalid", "check_argv": check}
+    routes = []
+    for track in tracks:
+        steam = track["steam"] or {}
+        providers = [key for key in ("itch", "steam") if track[key]]
+        routes.append({"stage": _plan_stage(track) or "advanced", "edition": track["edition"],
+                       "providers": providers, "depot_count": len(steam.get("depots", {})),
+                       "channel_count": len(track["itch"]),
+                       **{key: steam[key] for key in ("version_branch", "stable_line") if key in steam}})
+    return {"status": "configured", "tracks": routes, "check_argv": check}
 
 
 def _destinations(track: dict):
@@ -118,8 +153,12 @@ def _destinations(track: dict):
 
 
 def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
-                     guidance: list[str], issues: list[str]) -> list[dict]:
+                     guidance: list[str], issues: list[str], *, checksums: str | None, testing_only: bool) -> list[dict]:
     """Expand mappings, checking both audiences against one set of archive names."""
+    if testing_only and tag is None:
+        raise ValueError("--testing-only requires --tag.")
+    if checksums is not None and assets_dir is None:
+        raise ValueError("--checksums requires --assets-dir.")
     if tag is not None:
         validate_release_tag(tag)
     if assets_dir is not None:
@@ -129,8 +168,7 @@ def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
         if Path(assets_dir).is_absolute() or ".." in Path(assets_dir).parts:
             raise ValueError("--assets-dir must be a repository-relative directory without '..'.")
     try:
-        with directory_fd(str(root / ".basaltwater")) as parent:
-            raw = read_regular_file("publishing.json", dir_fd=parent, max_bytes=PLAN_MAX_BYTES)
+        tracks = _read_plan(root)
     except FileNotFoundError:
         if tag is not None:
             raise ValueError("Add .basaltwater/publishing.json to check GitHub release assets.") from None
@@ -139,7 +177,12 @@ def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
     rows = []
     audiences = {stage: set() for stage in STAGES}
     routes = set()
-    for track in parse_plan(raw):
+    if testing_only:
+        tracks = [track for track in tracks if _plan_stage(track) == "testing"]
+        if not tracks:
+            raise ValueError("No Testing tracks configured.")
+        guidance.append("Testing only. Run again without --testing-only before promoting to Default.")
+    for track in tracks:
         steam = track["steam"] or {}
         rollback = steam.get("version_branch", "")
         if rollback:
@@ -149,7 +192,7 @@ def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
             except ValueError as exc:
                 issues.append(str(exc))
                 rollback = ""
-        stage = _stage({**track, "branch": (track["steam"] or {}).get("branch", "")})
+        stage = _plan_stage(track)
         edition = track["edition"]
         if stage:
             if (stage, edition) in routes:
@@ -167,6 +210,8 @@ def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
             if stage:
                 audiences[stage].add((edition, depot, name, unwrap))
             rows.append({"track": track["name"], "edition": edition, "destination": address,
+                         "stage": stage or "advanced", "provider": "steam" if depot else "itch",
+                         **({"app": depot[0], "depot": depot[1], "branch": steam["branch"]} if depot else {}),
                          **({"version_branch": rollback} if rollback and depot else {}),
                          "browser": browser, "unwrap": unwrap, "archive": name, "status": "resolved" if tag else "pattern"})
 
@@ -185,18 +230,8 @@ def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
         guidance.append("Default only. Add a testing_game or testing_branch to rehearse releases on Testing.")
 
     if assets_dir is not None:
-        files = {}
-        with directory_fd(str(root / assets_dir)) as parent:
-            for row in rows:
-                name = row["archive"]
-                key = name, row["browser"], bool(row["unwrap"])
-                if key not in files:
-                    state = _file_status(parent, name, browser=key[1], unwrap=key[2])
-                    files[key] = state
-                    if state != "present":
-                        issues.append(f"{assets_dir}/{name}: {state}")
-                row["status"] = files[key]
-        guidance.append("Checked file names, sizes and ZIP layouts. Verify contents and storefront settings before upload.")
+        inspect_assets(root, assets_dir, checksums, rows, issues)
+        guidance.append("Checked file names, sizes and archive layouts. Verify contents and storefront settings before upload.")
     else:
         guidance.append("Use --tag and --assets-dir with the built archives to verify filenames locally.")
     return rows

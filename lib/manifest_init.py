@@ -326,7 +326,7 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
     commands = parser.add_subparsers(dest="manifest_command", required=True)
     for name, help_text in (
         ("init", "Infer a manifest without executing project code"),
-        ("init-publishing", "Create an itch.io GitHub release plan without contacting either service"),
+        ("init-publishing", "Create a Steam or itch.io publishing plan offline"),
         ("validate", "Validate basaltwater.json"),
         ("check", "Check build, CI and release mappings offline"),
         ("ci", "Execute explicit CI steps in a trusted local checkout with your environment"),
@@ -338,10 +338,17 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
             command.add_argument("--kind", choices=KINDS, default="auto")
             command.add_argument("--dry-run", action="store_true", help="Preview the manifest without writing")
         elif name == "init-publishing":
-            command.add_argument("--itch", required=True, help="Default itch.io game URL or owner/game")
+            command.add_argument("--itch", help="Default itch.io game URL or owner/game")
             command.add_argument("--testing-itch", help="Separate itch.io game for Testing")
-            command.add_argument("--channel", action="append", required=True, metavar="CHANNEL=ARCHIVE",
+            command.add_argument("--channel", action="append", default=[], metavar="CHANNEL=ARCHIVE",
                                  help="Repeat for each build, e.g. web=game-{tag}.zip")
+            command.add_argument("--steam-app", metavar="APPID", help="Steam app for the full game")
+            command.add_argument("--depot", action="append", default=[], metavar="DEPOT=ARCHIVE",
+                                 help="Repeat for each Steam depot, e.g. 1001=linux-{tag}.tar.gz")
+            command.add_argument("--testing-branch", help="Existing Steam beta branch for Testing")
+            command.add_argument("--version-branch", metavar="PATTERN", help="Rollback branch pattern, e.g. v{major}.{minor}.x")
+            command.add_argument("--stable-line", help="Limit Default to this major.minor line, e.g. 1.10")
+            command.add_argument("--unwrap", action="store_true", help="Remove one outer directory from every archive")
             command.add_argument("--dry-run", action="store_true", help="Preview the plan without writing")
         elif name == "ci":
             command.add_argument("--stage", choices=CI_STAGES, help="Run only this stage, without prerequisites")
@@ -349,7 +356,9 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
             command.add_argument("--timeout", type=int, default=3600, help="Total time in seconds (1–14400, default 3600)")
         elif name == "check":
             command.add_argument("--tag", help="Resolve release archive names for this tag")
-            command.add_argument("--assets-dir", help="Check names, sizes and ZIP layouts in a repository-relative directory (requires --tag)")
+            command.add_argument("--assets-dir", help="Check release archives in a repository-relative directory (requires --tag)")
+            command.add_argument("--checksums", metavar="FILE", help="Verify mapped files against a SHA-256 list in --assets-dir")
+            command.add_argument("--testing-only", action="store_true", help="Rehearse a tag without checking Default eligibility")
     worktree = commands.add_parser("check-t3-worktree", help="Check sparse checkout at a committed revision")
     worktree.add_argument("repository", nargs="?", default=".")
     worktree.add_argument("--ref", default="HEAD")
@@ -367,7 +376,9 @@ def run_project_manifest_command(args: argparse.Namespace) -> int:
         elif args.manifest_command == "init-publishing":
             from lib.manifest_publishing import initialize_publishing
             result = initialize_publishing(args.repository, itch=args.itch, testing_itch=args.testing_itch,
-                                           channels=args.channel, dry_run=args.dry_run)
+                                           channels=args.channel, steam_app=args.steam_app, depots=args.depot,
+                                           testing_branch=args.testing_branch, version_branch=args.version_branch,
+                                           stable_line=args.stable_line, unwrap=args.unwrap, dry_run=args.dry_run)
         elif args.manifest_command == "check-t3-worktree":
             result = check_t3_worktree(args.repository, ref=args.ref, required_files=args.require_file)
         else:

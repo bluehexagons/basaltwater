@@ -424,6 +424,25 @@ def _scoped_tool_names(scopes: set[str], desktop_applications: Iterable[str],
     return names
 
 
+def _project_build(root: str) -> dict:
+    """Summarize explicit build declarations without including commands or environment values."""
+    from lib.project_manifest import load_manifest
+
+    check = ["basaltw", "manifest", "check", root, "--json"]
+    try:
+        manifest = load_manifest(root)
+    except (OSError, ValueError):
+        return {"status": "invalid", "check_argv": check}
+    if manifest is None:
+        return {"status": "absent"}
+    result = {"status": "configured", "check_argv": check, "component_count": len(manifest.components),
+              "declared_runtimes": manifest.build_runtimes,
+              "ci_stages": {stage: len(steps) for stage, steps in manifest.ci.items()}}
+    if manifest.ci:
+        result["ci_preview_argv"] = ["basaltw", "manifest", "ci", root, "--dry-run", "--json"]
+    return result
+
+
 def inspect_environment(repository: str, *, project_runtime: bool = False,
                         installation_context: bool = False, managed_source: str | None = None,
                         capabilities: Sequence[str] = ()) -> dict[str, object]:
@@ -550,6 +569,11 @@ def inspect_environment(repository: str, *, project_runtime: bool = False,
             ],
             "session_loaded_skill_revision": None,
         })
+    publishing_plan = None
+    if not scopes or "publishing" in scopes:
+        from lib.manifest_publishing import discover_plan
+
+        publishing_plan = discover_plan(Path(root))
     runtime = None
     if project_runtime:
         from lib.node_toolchain import inspect_project_node_context
@@ -575,6 +599,7 @@ def inspect_environment(repository: str, *, project_runtime: bool = False,
             "contexts": browser_context_inventory(root),
         } if not scopes or "browser" in scopes else None,
         "publishing": {
+            "plan": publishing_plan,
             "tools": {name: tools[name] for name in ("butler", "steamcmd")},
             "readiness": "outside-host-role" if native_desktop or wsl else "unverified",
             "management_command": None if native_desktop or wsl else "basaltw publish status --json",
@@ -588,6 +613,7 @@ def inspect_environment(repository: str, *, project_runtime: bool = False,
         "development": _desktop_development(root, native=native_desktop, playtests=project.get("playtests", {}))
         if not wsl and include_development else None,
         "project_runtime": runtime,
+        "project_build": _project_build(root) if include_development else None,
         "workspace": workspace,
         "project_source": project.get("source"),
         "required_tools": requirements,
@@ -622,7 +648,7 @@ def scoped_environment(result: dict[str, object], capabilities: list[str]) -> di
     if "desktop" in scopes:
         fields.update(("desktop_applications", "desktop_skills"))
     if "development" in scopes:
-        fields.update(("development", "required_tools", "recipes", "project_source"))
+        fields.update(("development", "required_tools", "recipes", "project_source", "project_build"))
         project_tools.extend(result["required_tools"])
         project_tools.extend(tool for recipe in result["recipes"].values() for tool in recipe["requires"])
     if "publishing" in scopes:
@@ -710,6 +736,10 @@ def run_manifest_command(args: argparse.Namespace) -> int:
             print(f"  {entry['name']}: {entry['status']} — {entry['path']}")
     for name, requirement in result["required_tools"].items():
         print(f"Required tool: {name} ({requirement['status']})")
+    if build := result.get("project_build"):
+        print(f"Build manifest: {build['status']}")
+        if build.get("ci_preview_argv"):
+            print(f"  {shlex.join(build['ci_preview_argv'])}")
     for name, recipe in result["recipes"].items():
         print(f"Recipe: {name} — {recipe['description']}")
         print(f"  Directory: {recipe['directory']}; command: {shlex.join(recipe['argv'])}")
@@ -744,6 +774,10 @@ def run_manifest_command(args: argparse.Namespace) -> int:
     installed = [name for name, path in publishing["tools"].items() if path]
     qualification = "outside this development/testing role" if publishing["readiness"] == "outside-host-role" else "readiness and authentication unverified"
     print("Publishing tools: " + (", ".join(installed) if installed else "none on PATH") + f" ({qualification})")
+    if plan := publishing.get("plan"):
+        print(f"Publishing plan: {plan['status']}")
+        if plan.get("check_argv"):
+            print(f"  {shlex.join(plan['check_argv'])}")
     if installed:
         print(f"Publishing guide: {publishing['guide']}")
         for instruction in publishing["instructions"]:

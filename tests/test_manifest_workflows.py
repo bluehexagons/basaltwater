@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
+import gzip
+import hashlib
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -127,7 +130,10 @@ class WorkflowTests(unittest.TestCase):
             run.assert_not_called()
             (self.root / "app").mkdir()
             run.return_value = 0
-            self.assertEqual(self.command("ci", "--stage", "test")["completed_steps"], 1)
+            result = self.command("ci", "--stage", "test")
+            self.assertEqual(result["completed_steps"], 1)
+            self.assertEqual(result["step_results"][0]["status"], "passed")
+            self.assertNotIn("internal", str(result))
             run.assert_called_once()
             self.assertEqual(run.call_args.args[0], ["test-tool", "one;two", "$HOME"])
             self.assertEqual(run.call_args.kwargs["cwd"], str(self.root / "app"))
@@ -144,6 +150,11 @@ class WorkflowTests(unittest.TestCase):
         with patch("lib.manifest_workflows.run_streamed", side_effect=execute) as run:
             result = self.command("ci", code=1)
         self.assertIn("child output", self.stderr)
+        self.assertNotIn("child output", str(result))
+        self.assertEqual([(r["stage"], r["status"], r["exit_code"]) for r in result["step_results"]],
+                         [("install", "passed", 0), ("build", "failed", 3)])
+        for row in result["step_results"]:
+            self.assertGreaterEqual(row["elapsed_ms"], 0)
         self.assertEqual(run.call_count, 2)
         self.assertEqual((result["stage"], result["exit_code"], result["completed_steps"]), ("build", 3, 1))
 
@@ -153,6 +164,8 @@ class WorkflowTests(unittest.TestCase):
             with patch("lib.manifest_workflows.time.monotonic", side_effect=[0, 1, 10]):
                 result = self.command("ci", "--timeout", "10", code=124)
             self.assertEqual(result["issue"], "wait_timeout")
+            self.assertEqual(result["step_results"][-1]["status"], "timeout")
+            self.assertNotIn("exit_code", result["step_results"][-1])
             self.assertEqual(run.call_args.kwargs["timeout"], 9)
             run.side_effect = TimeoutError("private arguments")
             self.assertNotIn("private", str(self.command("ci", code=124)))
@@ -207,6 +220,109 @@ class WorkflowTests(unittest.TestCase):
         os.mkfifo(self.plan)
         self.command("check", code=2)
 
+    @staticmethod
+    def write_tar(path, name="app/linux", *, link=False):
+        with tarfile.open(path, "w:gz", format=tarfile.GNU_FORMAT) as packed:
+            info = tarfile.TarInfo(name)
+            if link:
+                info.type = tarfile.SYMTYPE
+                info.linkname = "target"
+            else:
+                info.size = 4
+            packed.addfile(info, BytesIO(b"game"))
+
+    def test_generate_steam_rehearsal_and_check_depots_once(self):
+        args = ("init-publishing", "--steam-app", "1000", "--depot", "1001=linux-{tag}.tar.gz",
+                "--depot", "1002=win-{version}.zip", "--testing-branch", "canary", "--unwrap",
+                "--version-branch", "v{major}.{minor}.x", "--stable-line", "1.10")
+        plan = self.command(*args, "--dry-run")["publishing_plan"]
+        self.assertFalse(self.plan.exists())
+        self.assertEqual(self.command(*args)["publishing_plan"], plan)
+        check = ("check", "--tag", "v1.11.0")
+        self.assertIn("limited to 1.10.x", self.command(*check, code=2)["error"])
+        result = self.command(*check, "--testing-only")
+        self.assertTrue(result["testing_only"])
+        self.assertEqual([row["branch"] for row in result["release_assets"]], ["canary"] * 2)
+        self.assertNotIn("version_branch", result["release_assets"][0])
+        self.command("check", "--testing-only", code=2)
+
+        linux = self.root / "linux-v1.10.7.tar.gz"
+        windows = self.root / "win-1.10.7.zip"
+        self.write_tar(linux)
+        with zipfile.ZipFile(windows, "w") as archive:
+            archive.writestr("app/game.exe", "game")
+        sums = self.root / "SHA256SUMS"
+        sums.write_text("".join(hashlib.sha256(p.read_bytes()).hexdigest() + "  " + p.name + "\n"
+                                for p in (linux, windows)))
+        check = ("check", "--tag", "v1.10.7", "--assets-dir", ".", "--checksums", sums.name)
+        with patch("hashlib.file_digest", wraps=hashlib.file_digest) as digest:
+            rows = self.command(*check)["release_assets"]
+            self.assertEqual(digest.call_count, 2)
+        self.assertEqual({r["stage"] for r in rows}, {"live", "testing"})
+        self.assertEqual({r["depot"] for r in rows}, {"1001", "1002"})
+        self.assertEqual({r["version_branch"] for r in rows if r["stage"] == "live"}, {"v1.10.x"})
+        for row in rows:
+            self.assertEqual(row["provider"], "steam")
+            self.assertEqual(row["app"], "1000")
+            self.assertEqual(row["unpacked_bytes"], 4)
+            self.assertEqual(row["file_count"], 1)
+            self.assertTrue(row["checksum_verified"])
+            self.assertTrue(row["wrapped"])
+        with patch("lib.manifest_assets.MAX_BYTES", 7):
+            self.assertIn("combined depot", self.command(*check, code=2)["error"])
+        windows.write_bytes(b"changed")
+        self.assertIn("SHA-256 mismatch", self.command(*check, code=2)["error"])
+
+    def test_plan_init_mixed_storefronts_and_incomplete_flags(self):
+        steam = ("--steam-app", "1000", "--depot", "1001=game.zip")
+        for options in ((), ("--channel", "web=game.zip"), ("--itch", "studio/game"), ("--steam-app", "1000"),
+                        ("--depot", "1001=game.zip"), (*steam, "--stable-line", "1.10"),
+                        (*steam, "--depot", "1001=second.zip"), (*steam, "--depot", "1002=game.zip"),
+                        (*steam, "--testing-branch", "default"), (*steam, "--version-branch", "latest"),
+                        (*steam, "--testing-branch", "v1.2.x", "--version-branch", "v{major}.{minor}.x")):
+            with self.subTest(options=options):
+                self.command("init-publishing", *options, code=2)
+        self.command(*self.init_args, *steam, code=2)
+        self.assertFalse(self.plan.exists())
+        plan = self.command(*self.init_args, *steam, "--channel", "linux=game.zip",
+                            "--testing-branch", "beta")["publishing_plan"]
+        self.assertEqual(plan["steam"]["full"]["depots"], {"1001": "linux"})
+        self.assertEqual(len(self.command("check")["release_assets"]), 6)
+
+    def test_tar_and_checksum_failures_without_extraction(self):
+        self.command("init-publishing", "--itch", "studio/game", "--channel", "web=game.tar.gz", "--unwrap")
+        args = ("check", "--tag", "v1", "--assets-dir", ".")
+        self.command(*args, "--testing-only", code=2)
+        path = self.root / "game.tar.gz"
+        for data in (b"broken", gzip.compress(tarfile.TarInfo("app/index.html").tobuf() + b"X" * 512),
+                     gzip.compress(tarfile.TarInfo("app/index.html").tobuf() + bytes(512) + b"junk")):
+            path.write_bytes(data)
+            self.assertIn("invalid tar.gz", self.command(*args, code=2)["error"])
+        for name, link in (("app/link", True), ("../escape", False), ("app/.env", False)):
+            self.write_tar(path, name, link=link)
+            self.assertIn("invalid tar.gz", self.command(*args, code=2)["error"])
+        self.write_tar(path, "index.html")
+        self.assertIn("single outer", self.command(*args, code=2)["error"])
+        self.write_tar(path, "app/index.html")
+        self.command(*args)
+        self.assertFalse((self.root / "app").exists())
+        path.write_bytes(path.read_bytes()[:-3])
+        self.assertIn("invalid tar.gz", self.command(*args, code=2)["error"])
+        self.write_tar(path, "app/index.html")
+        sums = self.root / "SHA256SUMS"
+        line = hashlib.sha256(path.read_bytes()).hexdigest() + " *game.tar.gz\n"
+        check = (*args, "--checksums", sums.name)
+        for data in ("", line * 2, "invalid", line.replace("game", "../game"), line.replace("game", "unmapped")):
+            sums.write_text(data)
+            self.command(*check, code=2)
+        sums.write_text(line)
+        self.command(*check)
+        self.command("check", "--checksums", sums.name, code=2)
+        self.command(*args, "--checksums", "../SHA256SUMS", code=2)
+        sums.unlink()
+        sums.symlink_to(path)
+        self.command(*check, code=2)
+
     def test_both_tracks_and_resolved_filenames_without_root_manifest(self):
         self.command(*self.init_args, "--channel", "linux=linux-{tag}.tar.gz")
         assets = self.root / "out"
@@ -223,7 +339,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("not a regular file", result["error"])
         self.assertIn("empty", result["error"])
         linux.unlink()
-        linux.write_bytes(b"archive")
+        self.write_tar(linux)
         with zipfile.ZipFile(web, "w") as archive:
             archive.writestr("index.html", "fixture")
         rows = self.command(*args)["release_assets"]
