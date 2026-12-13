@@ -106,6 +106,25 @@ function Enable-NativeGitBash([switch]$Plan) {
     Add-NativeUserPath (Split-Path -Parent (Split-Path -Parent $bash))
 }
 
+function Invoke-NativeHostCommand([string]$Command, [string[]]$Arguments, [switch]$Go) {
+    # Setup streams output through the invoking shell. Limit overrides to this call.
+    $overrides = Get-NativeHostOverrides -Go:$Go
+    $saved = @{}
+    try {
+        foreach ($key in $overrides.Keys) {
+            $saved[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
+            Set-Item -LiteralPath "Env:$key" -Value $overrides[$key]
+        }
+        Push-Location -LiteralPath ([Environment]::SystemDirectory) -ErrorAction Stop
+        try { & $Command @Arguments }
+        finally { Pop-Location }
+    } finally {
+        foreach ($key in $saved.Keys) {
+            Set-Item -LiteralPath "Env:$key" -Value $saved[$key]
+        }
+    }
+}
+
 function Ensure-NativeTool([string]$name, [string]$packageId, [switch]$Plan) {
     if ($Plan) {
         Write-Host "      WinGet package: $packageId"
@@ -117,8 +136,9 @@ function Ensure-NativeTool([string]$name, [string]$packageId, [switch]$Plan) {
     $needsPath = -not $command
     if ($needsPath) { $command = Get-NativePortableCommand $name }
     if (-not $command) { throw "$name is still unavailable. Open a new PowerShell window and rerun setup." }
-    $versionArgument = if ($name -eq 'go') { 'version' } else { '--version' }
-    & $command $versionArgument
+    if ($name -eq 'go') { Invoke-NativeHostCommand $command version -Go }
+    elseif ($name -eq 'node') { Invoke-NativeHostCommand $command '--version' }
+    else { & $command --version }
     if ($LASTEXITCODE -ne 0) { throw "$name version check failed (exit code $LASTEXITCODE)" }
     if ($needsPath) { Add-NativeUserPath (Split-Path -Parent $command) }
 }
@@ -390,12 +410,12 @@ function Invoke-NativeAgentSetup {
             $prefix = Join-Path $env:APPDATA 'npm'
             $npm = Get-NativeCommand npm
             if (-not $npm) { throw 'npm.cmd is unavailable after Node installation; repair Node.js and rerun setup.' }
-            & $npm install --global --prefix $prefix $package
+            Invoke-NativeHostCommand $npm @('install', '--global', '--prefix', $prefix, $package)
             if ($LASTEXITCODE -ne 0) { throw "$tool npm installation failed (exit code $LASTEXITCODE)" }
             Add-NativeUserPath $prefix
             $command = Get-NativeCommand $tool
             if (-not $command) { throw "$tool is unavailable after installation" }
-            & $command --version
+            Invoke-NativeHostCommand $command '--version'
             if ($LASTEXITCODE -ne 0) { throw "$tool version check failed (exit code $LASTEXITCODE)" }
         }
         if ('claude' -in $AgentTool) { Ensure-NativeClaude -Plan:$Plan }

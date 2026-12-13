@@ -25,6 +25,18 @@ using System.Threading;
 public class HealthProbeFixture {
     public static int Main(string[] args) {
         string mode = Environment.GetEnvironmentVariable("BASALTWATER_HEALTH_FIXTURE_MODE");
+        if (mode == "host") {
+            if (Environment.CurrentDirectory != Environment.SystemDirectory ||
+                Environment.GetEnvironmentVariable("NODE_OPTIONS") != null ||
+                Environment.GetEnvironmentVariable("NODE_V8_COVERAGE") != null) return 25;
+            if (args[0] == "version" && (Environment.GetEnvironmentVariable("GOTOOLCHAIN") != "local" ||
+                Environment.GetEnvironmentVariable("GOWORK") != "off" ||
+                Environment.GetEnvironmentVariable("GOPROXY") != "off" ||
+                Environment.GetEnvironmentVariable("GOENV") != "off" ||
+                Environment.GetEnvironmentVariable("GOFLAGS") != null)) return 26;
+            Console.WriteLine("fixture version");
+            return 0;
+        }
         if (mode == "fail") { Console.Error.WriteLine("private vendor diagnostic"); return 23; }
         if (mode == "blank") return 0;
         if (mode == "llvm") {
@@ -66,6 +78,47 @@ public class HealthProbeFixture {
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = ''
     $result = Invoke-NativeHealthProbe $fixture -Arguments '--headless --version'
     Assert-True ($result.State -eq 'ok' -and $result.Detail -eq '--headless --version') 'Version arguments changed across the native boundary'
+    & {
+        . (Join-Path $windows 'AgentWorkstation.Common.ps1')
+        $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'host'
+        $project = @{ GOTOOLCHAIN = 'auto'; GOWORK = 'fixture.work'; GOPROXY = 'direct'; GOENV = 'fixture.env'
+            GOFLAGS = '-modfile=fixture.mod'; NODE_OPTIONS = '--require=./fixture.cjs'; NODE_V8_COVERAGE = $temporary }
+        $original = @{}
+        Push-Location -LiteralPath $temporary
+        try {
+            foreach ($key in $project.Keys) {
+                $original[$key] = [Environment]::GetEnvironmentVariable($key)
+                Set-Item -LiteralPath "Env:$key" -Value $project[$key]
+            }
+            foreach ($argument in @('version','--version')) {
+                $result = Invoke-NativeHealthProbe $fixture -Arguments $argument
+                Assert-True ($result.State -eq 'ok' -and $result.Detail -eq 'fixture version') 'Host probe inherited project settings'
+            }
+            function Ensure-WingetPackage { }
+            function Update-NativePath { }
+            function Get-NativeCommand { return 'Mock-HostVersion' }
+            function Mock-HostVersion {
+                Assert-True ($PWD.Path -eq [Environment]::SystemDirectory) 'Setup used project directory'
+                if ($args[0] -eq 'version') {
+                    Assert-True ($env:GOTOOLCHAIN -eq 'local' -and $env:GOWORK -eq 'off' -and -not $env:GOFLAGS) 'Setup inherited Go project selection'
+                } else {
+                    Assert-True (-not $env:NODE_OPTIONS -and -not $env:NODE_V8_COVERAGE) 'Setup inherited Node hooks'
+                }
+                $global:LASTEXITCODE = 0
+            }
+            Ensure-NativeTool go GoLang.Go
+            Ensure-NativeTool node OpenJS.NodeJS.LTS
+            function Mock-HostFailure { throw 'fixture failure' }
+            try { Invoke-NativeHostCommand Mock-HostFailure version -Go } catch { if ($_.Exception.Message -ne 'fixture failure') { throw } }
+            Assert-True ($PWD.Path -eq $temporary) 'Host checks changed the caller directory'
+            foreach ($key in $project.Keys) {
+                Assert-True ([Environment]::GetEnvironmentVariable($key) -eq $project[$key]) "Host checks changed $key"
+            }
+        } finally {
+            Pop-Location
+            foreach ($key in $original.Keys) { Set-Item -LiteralPath "Env:$key" -Value $original[$key] }
+        }
+    }
     $savedAutoUpdate = $env:AGY_CLI_DISABLE_AUTO_UPDATE
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'agy'
     $result = Invoke-NativeHealthProbe $fixture -Antigravity

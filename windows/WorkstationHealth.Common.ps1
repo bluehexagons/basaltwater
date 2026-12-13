@@ -38,6 +38,15 @@ namespace Basaltwater {
 '@
 }
 
+function Get-NativeHostOverrides([switch]$Go) {
+    if ($Go) {
+        # Even "go version" can download the toolchain selected by go.mod or go.work.
+        return @{ GOTOOLCHAIN = 'local'; GOWORK = 'off'; GOPROXY = 'off'; GOENV = 'off'; GOFLAGS = $null }
+    }
+    # npm and provider shims can load project modules or write coverage on --version.
+    return @{ NODE_OPTIONS = $null; NODE_V8_COVERAGE = $null }
+}
+
 function Invoke-NativeHealthProbe {
     param([string]$Command,
           [ValidateSet('--version', '-version', 'version', 'i', '--headless --version')][string]$Arguments = '--version',
@@ -71,6 +80,13 @@ function Invoke-NativeHealthProbe {
     $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand ' +
         [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
     $info.EnvironmentVariables.Remove('PSModulePath')
+    $info.WorkingDirectory = [Environment]::SystemDirectory
+    $overrides = Get-NativeHostOverrides
+    if ($Arguments -eq 'version') { $overrides += Get-NativeHostOverrides -Go }
+    foreach ($key in $overrides.Keys) {
+        if ($null -eq $overrides[$key]) { $info.EnvironmentVariables.Remove($key) }
+        else { $info.EnvironmentVariables[$key] = $overrides[$key] }
+    }
     # Even a version-only FFmpeg invocation can write a report to the current directory.
     $info.EnvironmentVariables.Remove('FFREPORT')
     if ($Antigravity) { $info.EnvironmentVariables['AGY_CLI_DISABLE_AUTO_UPDATE'] = 'true' }
@@ -247,7 +263,7 @@ function Get-NativeWorkstationHealth {
             Get-NativePythonHealth $command -TimeoutSeconds $TimeoutSeconds
         } else {
             Invoke-NativeHealthProbe $command -Arguments $arguments -TimeoutSeconds $TimeoutSeconds `
-                -RequireOutput:($name -in @('winget', 'uv', 'fnm', 'ninja')) -Antigravity:($name -eq 'antigravity') `
+                -RequireOutput:($name -in @('winget', 'go', 'node', 'npm', 'uv', 'fnm', 'ninja')) -Antigravity:($name -eq 'antigravity') `
                 -LLVM:($name -in @('clang-tidy', 'llvm-symbolizer'))
         }
         if ($name -eq 'winget' -and $check.State -ne 'ok') {

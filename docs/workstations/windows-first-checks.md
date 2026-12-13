@@ -60,7 +60,12 @@ saved source. Missing, disabled or changed tasks fail doctor; reapply desktop
 setup to repair them. Intentionally disabling login startup also fails that check.
 
 `doctor` runs no installers or sign-in commands and does not change saved
-setup, PATH, skills or storage configuration. Each executable probe has a
+setup, PATH, skills or storage configuration. Version probes run outside the
+project directory with Node preload and coverage settings cleared. Go checks
+use the installed toolchain with workspace selection and downloads disabled.
+Setup uses the same isolation for Go and Node version checks and npm-based
+provider installation. Project tasks retain their own settings.
+Each executable probe has a
 30-second timeout. Vendor code starts only after its hidden wrapper joins an
 owned Windows Job Object; remaining descendants are terminated and their exit
 is verified on success, failure and timeout, including when the vendor root
@@ -122,8 +127,9 @@ run tool probes. `current` means all known resources match and delivery complete
 `different` means owned files differ from source; `incomplete` means missing
 resources or unfinished/unknown completion; `personal` identifies unowned or
 edited resources; `unsafe` identifies invalid inventories, paths, reparse points
-or untrusted ownership/write ACLs. Unselected, absent Claude bundles are
-informational. Other noncurrent bundles return exit status one. Arbitrary personal
+or untrusted ownership/write ACLs. `optional` means the Claude bundle is absent
+and Claude Code was not selected. Present bundles in either catalog still
+undergo comparison. Other noncurrent bundles return exit status one. Arbitrary personal
 skills, provider configuration and credentials are not scanned. `SessionLoaded`
 remains `unknown`: matching installed files does not establish what an agent loaded.
 

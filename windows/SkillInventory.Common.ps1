@@ -18,7 +18,15 @@ function Read-NativeSkillInventory([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf) -or (Get-Item -LiteralPath $Path).Length -gt 1MB) {
         throw "Invalid skill inventory: $Path"
     }
-    $inventory = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+    try {
+        $json = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop
+        # PowerShell can unwrap a single-element array into a valid-looking object.
+        if ($json -notmatch '\A\s*\{') { throw 'Expected an inventory object' }
+        $inventory = ConvertFrom-Json -InputObject $json -ErrorAction Stop
+    } catch {
+        # Parser errors can quote the contents of a damaged or personal file.
+        throw "Invalid skill inventory: $Path"
+    }
     if (-not $inventory -or -not $inventory.PSObject.Properties['Version'] -or
         ($inventory.Version -isnot [int] -and $inventory.Version -isnot [long]) -or
         $inventory.Version -ne 1) { throw "Unsupported skill inventory: $Path" }
@@ -27,7 +35,8 @@ function Read-NativeSkillInventory([string]$Path) {
         throw "Invalid skill inventory: $Path"
     }
     foreach ($property in $inventory.Files.PSObject.Properties) {
-        Assert-NativeSkillResourcePath $property.Name
+        try { Assert-NativeSkillResourcePath $property.Name }
+        catch { throw "Invalid skill inventory resource path in $Path" }
         if (($property.Value -isnot [string] -and $property.Value -isnot [array]) -or
             @($property.Value).Count -eq 0 -or
             @($property.Value | Where-Object { $_ -isnot [string] -or $_ -notmatch '\A[0-9A-Fa-f]{64}\z' }).Count) {
@@ -116,12 +125,16 @@ function Get-NativeSkillHealth($Saved) {
         foreach ($name in $names) {
             $destination = Join-Path $env:USERPROFILE "$catalog\$name"
             $result = Get-NativeSkillComparison (Join-Path $Saved.Source "common\agent_skills\$name") $destination
+            if (-not $required -and $result.Present -eq $false) {
+                $result.State = 'optional'
+                $result.Detail = 'Claude Code is unselected. This bundle is absent.'
+            }
             [pscustomobject]@{ Name = $name; Catalog = $catalog; Required = [bool]$required; Path = $destination;
                 State = $result.State; Present = $result.Present; Completion = $result.Completion; Detail = $result.Detail }
         }
     })
     [pscustomobject]@{ Schema = 1; Platform = 'windows'; Source = $Saved.Source; Revision = $Saved.Revision;
         SessionLoaded = 'unknown'; Healthy = @($checks | Where-Object {
-            $_.State -ne 'current' -and ($_.Required -or $_.Present -ne $false)
+            $_.State -notin @('current', 'optional')
         }).Count -eq 0; Checks = $checks }
 }

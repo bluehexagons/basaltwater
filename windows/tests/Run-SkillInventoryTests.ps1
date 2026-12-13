@@ -25,6 +25,7 @@ try {
     $saved = [pscustomobject]@{ Source = $sourceRoot; Revision = 'a' * 40; AgentTool = @('codex') }
     $report = Get-NativeSkillHealth $saved
     Assert-True (-not $report.Healthy -and $report.Checks.Count -eq 2) 'Missing required catalog passed'
+    Assert-True ($report.Checks[0].State -eq 'incomplete' -and $report.Checks[1].State -eq 'optional') 'Missing catalogs lost selection status'
     foreach ($catalog in @('.agents\skills','.claude\skills')) {
         $destination = Join-Path $env:USERPROFILE "$catalog\basaltwater-example"
         $inventory = Join-Path $destination '.basaltwater-windows-files.json'
@@ -92,13 +93,18 @@ try {
             (Get-Content (Join-Path $destination 'edited.pyo')) -eq 'personal cache') 'Stale bytecode cleanup violated ownership'
         Assert-True ((Get-NativeSkillComparison $source $destination).State -eq 'current') 'Generated caches affected freshness'
         $valid = Get-Content $inventory -Raw
-        foreach ($bad in @('{', '{"Version":2,"Files":{}}', '{"Version":true,"Files":{}}',
+        foreach ($bad in @('{', '{"private fixture":', '{"Version":2,"Files":{}}', '{"Version":true,"Files":{}}',
+            '[{"Version":1,"Complete":true,"Files":{}}]', '{"Version":1,"Files":{"private fixture":["bad"]}}',
             '{"Version":1,"Files":[]}', '{"Version":1,"Files":null}',
             '{"Version":1,"Complete":"true","Files":{}}',
             '{"Version":1,"Files":{"..\\outside":["bad"]}}',
             '{"Version":1,"Files":{"CON":["bad"]}}', '{"Version":1,"Files":{"guide.md":[null]}}')) {
             Set-Content $inventory $bad
-            Assert-True ((Get-NativeSkillComparison $source $destination).State -eq 'unsafe') 'Malformed inventory was trusted'
+            $check = Get-NativeSkillComparison $source $destination
+            Assert-True ($check.State -eq 'unsafe' -and $check.Detail -notmatch 'private fixture') 'Malformed inventory was trusted or exposed'
+            if ($catalog -eq '.claude\skills') {
+                Assert-True (-not (Get-NativeSkillHealth $saved).Healthy) 'Unsafe optional bundle was ignored'
+            }
             Assert-Throws { Install-NativeSkill $source $destination } 'inventory|JSON|Invalid'
         }
         Set-Content $inventory $valid
@@ -127,6 +133,10 @@ try {
     Remove-Item -LiteralPath $resolved -Recurse -Force
     $report = Get-NativeSkillHealth $saved
     Assert-True ($report.Healthy -and $report.Revision -eq $saved.Revision -and $report.SessionLoaded -eq 'unknown') 'Optional catalog or provenance was wrong'
+    Assert-True ($report.Checks[1].State -eq 'optional' -and -not $report.Checks[1].Present) 'Absent optional catalog reported as damaged'
+    $saved.AgentTool = @('claude')
+    $report = Get-NativeSkillHealth $saved
+    Assert-True (-not $report.Healthy -and $report.Checks[1].State -eq 'incomplete') 'Missing selected Claude bundle passed'
     $junction = Join-Path $temporary 'junction'
     New-Item -ItemType Junction -Path $junction -Target $source | Out-Null
     try { Assert-True ((Get-NativeSkillComparison $source $junction).State -eq 'unsafe') 'Junction was trusted' }
