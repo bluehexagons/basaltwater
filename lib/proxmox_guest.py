@@ -29,6 +29,7 @@ from lib.ssh_utils import (
     ssh_process_timeout,
 )
 from lib.types import StrList
+from lib.validation import validate_network_interface_name
 from lib.validators import validate_ip_address, validate_username
 
 
@@ -368,20 +369,13 @@ def auto_detect_bridge(
             )
         bridge = preferred_bridge
     else:
-        route_result = _ssh_run(
-            node_ip,
-            user,
-            opts,
-            "ip route show default | awk '{for (i=1; i<=NF; i++) if ($i == \"dev\") {print $(i+1); exit}}'",
-            dry_run=dry_run,
-        )
-        route_bridge = (route_result.stdout or "").strip()
-        if route_bridge and route_bridge not in bridges:
+        routes = _get_default_routes(node_ip, user, opts, dry_run=dry_run)
+        bridge = routes[0][0] if routes else bridges[0]
+        if bridge not in bridges:
             raise ProvisionError(
-                f"Default route uses '{route_bridge}', which is not a Proxmox bridge; "
+                f"Default route uses '{bridge}', which is not a Proxmox bridge; "
                 "specify --bridge explicitly"
             )
-        bridge = route_bridge or bridges[0]
     print(f"  ✓ Detected bridge: {bridge}")
     return bridge
 
@@ -483,28 +477,34 @@ def _get_bridge_prefix_length(
     return prefix
 
 
-def _get_host_gateway(
+def _get_default_routes(
     node_ip: str,
     user: str,
     ssh_opts: StrList,
     dry_run: bool = False,
-) -> str:
-    """Get the default gateway from the Proxmox host."""
-    result = _ssh_run(
-        node_ip, user, ssh_opts,
-        "ip route | awk '/default/ {print $3; exit}'",
-        dry_run=dry_run,
-    )
-
+) -> list[tuple[str, str | None]]:
+    """Keep each IPv4 default route's device and optional gateway together."""
     if dry_run:
-        return "10.0.0.1"
-
-    gateway = result.stdout.strip()
-    if not gateway:
-        raise ProvisionError("Could not detect default gateway on Proxmox host")
-
-    print(f"  ✓ Detected gateway: {gateway}")
-    return gateway
+        return [("vmbr0", "10.0.0.1")]
+    result = _ssh_run(node_ip, user, ssh_opts, "ip -j -4 route show default")
+    if result.returncode:
+        raise ProvisionError("Could not query IPv4 default routes on Proxmox host")
+    try:
+        rows = parse_json(result.stdout)
+        if not isinstance(rows, list):
+            raise ValueError("Expected route list")
+        routes = []
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("dev"), str):
+                raise ValueError("Missing route device")
+            device = validate_network_interface_name(row["dev"])
+            gateway = row.get("gateway")
+            if gateway is not None and not validate_ip_address(gateway):
+                raise ValueError("Invalid gateway")
+            routes.append((device, gateway))
+        return routes
+    except ValueError as exc:
+        raise ProvisionError("Invalid IPv4 default route data from Proxmox host") from exc
 
 
 def _get_guest_gateway(
@@ -524,7 +524,7 @@ def _get_guest_gateway(
             user,
             ssh_opts,
             (
-                "ip -4 route show default; "
+                "ip -4 route show default && "
                 f"ip -o -4 addr show dev {shlex.quote(bridge)}"
             ),
             dry_run=False,
@@ -882,15 +882,20 @@ def probe_proxmox_host(
         preferred_names=("local", default_root_storage or ""),
     )
 
+    node_name = _get_node_name(node_ip, user, ssh_opts, dry_run=dry_run)
+    routes = _get_default_routes(node_ip, user, ssh_opts, dry_run=dry_run)
+    # A saved default overrides automatic bridge selection during setup.
+    # Leave it unset when the host routes through a non-bridge interface.
+    device, gateway = routes[0] if routes else (None, None)
     return ProxmoxHostFacts(
-        node_name=_get_node_name(node_ip, user, ssh_opts, dry_run=dry_run),
+        node_name=node_name,
         bridges=bridges,
-        gateway=_get_host_gateway(node_ip, user, ssh_opts, dry_run=dry_run),
+        gateway=gateway,
         nameservers=_get_host_nameservers(node_ip, user, ssh_opts, dry_run=dry_run),
         storage_pools=storage_pools,
         default_root_storage=default_root_storage,
         default_template_storage=default_template_storage,
-        default_bridge=bridges[0] if bridges else None,
+        default_bridge=device if device in bridges else None,
     )
 
 
@@ -1302,7 +1307,7 @@ __all__ = [
     "_get_bridge_prefix_length",
     "_get_corosync_config",
     "_get_guest_gateway",
-    "_get_host_gateway",
+    "_get_default_routes",
     "_get_host_nameservers",
     "_get_next_vmid",
     "_get_node_name",

@@ -9,7 +9,7 @@
 | `--provision-on HOST` | Create the setup target on this Proxmox node or registered host |
 | `--provision-user USER` | SSH user for the Proxmox node |
 | `--provision-key PATH` | SSH key for the Proxmox node; defaults to a saved host key, `--key`, or SSH config |
-| `--bridge NAME` | Proxmox bridge for the new guest; defaults to the node's default-route bridge |
+| `--bridge NAME` | Proxmox bridge for the new guest. Overrides the registered host default and automatic detection. |
 | `--memory SIZE` | Guest memory |
 | `--balloon-min SIZE` | VM-only minimum memory for dynamic ballooning; defaults to `--memory` |
 | `--balloon-shares N` | VM-only relative memory priority during balloon contention (1-50000; default 1000) |
@@ -31,6 +31,12 @@
 
 Notes:
 
+- Host discovery takes the bridge and gateway from the same IPv4 default
+  route. Existing saved bridge choices are preserved. Without a saved or
+  explicit bridge, setup uses the default route's device if it is a Linux
+  bridge. Specify `--bridge` if the route uses another interface. If the
+  node has no IPv4 default route, setup prefers `vmbr0` among the available
+  bridges. A failed route query stops automatic selection.
 - `--storage` is repeatable.
 - `root` storage is required on initial provisioning. A saved managed VM's
   additive mounted-disk rerun may omit it because the verified declaration is

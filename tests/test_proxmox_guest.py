@@ -580,14 +580,14 @@ class TestProbeProxmoxHost(unittest.TestCase):
             MagicMock(stdout="Name Type Status\nlocal-lvm lvmthin active\n", returncode=0, stderr=""),
             MagicMock(stdout="Name Type Status\nlocal dir active\n", returncode=0, stderr=""),
             MagicMock(stdout="pve1\n", returncode=0, stderr=""),
-            MagicMock(stdout="10.0.0.1\n", returncode=0, stderr=""),
+            MagicMock(stdout='[{"dev":"vmbr1","gateway":"10.0.0.1"}]', returncode=0, stderr=""),
             MagicMock(stdout="1.1.1.1\n8.8.8.8\n", returncode=0, stderr=""),
         ]
 
         facts = probe_proxmox_host("10.0.0.10", "root")
 
         self.assertEqual(facts.node_name, "pve1")
-        self.assertEqual(facts.default_bridge, "vmbr0")
+        self.assertEqual(facts.default_bridge, "vmbr1")
         self.assertEqual(facts.default_root_storage, "local-lvm")
         self.assertEqual(facts.default_template_storage, "local")
         self.assertEqual(facts.gateway, "10.0.0.1")
@@ -605,6 +605,16 @@ class TestProbeProxmoxHost(unittest.TestCase):
                 "backup": [],
             },
         )
+
+    @patch("lib.proxmox_guest._ssh_run")
+    def test_non_bridge_route_does_not_seed_an_unrelated_bridge(self, mock_run) -> None:
+        mock_run.side_effect = [
+            subprocess.CompletedProcess([], 0, output, "")
+            for output in ("vmbr0\n", "", "", "", "", "pve1\n", '[{"dev":"eno1"}]', "")
+        ]
+        facts = probe_proxmox_host("192.0.2.10")
+        self.assertIsNone(facts.default_bridge)
+        self.assertIsNone(facts.gateway)
 
     def test_dry_run_returns_sample_defaults(self) -> None:
         facts = probe_proxmox_host("10.0.0.10", "root", dry_run=True)
