@@ -374,6 +374,20 @@ class AgentModelsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "estimated token cost"):
             self._recommend()
 
+    def test_mixed_numeric_telemetry_validates_totals_and_preserves_finite_means(self) -> None:
+        self._record(effort="medium")
+        sample = json.loads(self.results_path.read_text())["runs"][0]
+        for field in ("cost_usd", "rework_minutes", "seconds"):
+            with self.subTest(field=field):
+                runs = [dict(sample, **{field: value}) for value in (10**308, 10**308, 1.0)]
+                self._write(self.results_path, {"schema_version": 1, "runs": runs})
+                if field == "seconds":
+                    row = report_model_outcomes(str(self.repository))[0]
+                    self.assertEqual(row["mean_seconds"], (2 * 10**308 + 1) / 3)
+                else:
+                    with self.assertRaisesRegex(ValueError, "total recorded"):
+                        self._recommend()
+
     def test_results_schema_version_requires_an_integer(self) -> None:
         self._record()
         history = json.loads(self.results_path.read_text(encoding="utf-8"))

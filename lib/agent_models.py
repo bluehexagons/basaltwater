@@ -229,11 +229,15 @@ def record_model_outcome(repository: str, values: JSONDict) -> JSONDict:
 
 
 def _summary(runs: list[JSONDict]) -> JSONDict:
+    from statistics import mean
+
     accepted = sum(run["outcome"] == "accepted" for run in runs)
     known_costs = [run["cost_usd"] for run in runs if run.get("cost_usd") is not None]
     known_rework = [run["rework_minutes"] for run in runs if run.get("rework_minutes") is not None]
-    total_cost = _number(sum(known_costs), "total recorded cost")
-    total_rework = _number(sum(known_rework), "total recorded rework")
+    # A large integer subtotal can overflow on the first decimal measurement
+    # before _number gets a chance to validate the result.
+    total_cost = _number(sum(known_costs, 0.0), "total recorded cost")
+    total_rework = _number(sum(known_rework, 0.0), "total recorded rework")
     return {
         "samples": len(runs), "accepted": accepted,
         "acceptance_rate": accepted / len(runs) if runs else None,
@@ -245,7 +249,7 @@ def _summary(runs: list[JSONDict]) -> JSONDict:
         if accepted and len(known_costs) == len(runs) else None,
         "rework_samples": len(known_rework), "known_rework_minutes": total_rework,
         "rework_minutes": total_rework if runs and len(known_rework) == len(runs) else None,
-        "mean_seconds": _number(sum(run["seconds"] for run in runs) / len(runs), "mean runtime")
+        "mean_seconds": _number(mean(run["seconds"] for run in runs), "mean runtime")
         if runs and all(run.get("seconds") is not None for run in runs) else None,
     }
 
