@@ -17,6 +17,8 @@ Check that a narrow request can skip unrelated procedures.
 - Keep project skills portable. Check platform instructions against the actual
   launcher, setup and doctor. Review browser variants together. Session tools,
   permissions and model choices come from the active harness.
+- Replace superseded skill guidance in place. Link the owning reference for
+  each procedure. Cite exact Git revisions when comparing earlier instructions.
 - Keep dated compatibility findings in [qualification records](t3-qualification.md).
   Keep credentials, caches, local observations and generated files out of bundles.
 

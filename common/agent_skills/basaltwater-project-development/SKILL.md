@@ -22,6 +22,9 @@ governs tools, browser use and delegation.
   [checkpoint](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/handoffs.md)
   the revision, dirty state, open jobs and next action. Keep private details
   and raw evidence outside Git.
+- Replace superseded instructions and checkpoint state in place. Link the
+  owning evidence and cite exact Git revisions for prior versions or
+  comparison conditions.
 
 For guided work or a first unfamiliar change, use the [worked example](references/guided.md).
 For a new system or redesign, review [architecture and stack choices](references/architecture.md).

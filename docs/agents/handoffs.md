@@ -1,8 +1,10 @@
 # Current checkpoints and handoffs
 
 Use one small current checkpoint for a task. Replace its current state as work
-progresses; keep dated milestones and prior review rounds in separate history or
-evidence files. See [local project memory](agent-memory.md) for private,
+progresses. Include the owner, revision, unresolved state and next action. Link
+the canonical evidence when an earlier observation affects that action. Use
+Git revisions to recover older tracked instructions, decisions or handoffs.
+See [local project memory](agent-memory.md) for private,
 revision-checked notes shared across Git worktrees. Other platforms can keep the
 same format in their task tracker or an external private file. No new service or
 fixed repository directory is required.
@@ -33,22 +35,10 @@ state/time, owner, log path and the owning tool's status/cleanup command. State
 `none` only after checking. A lost acknowledgment or client timeout does not
 establish that a mutation failed or a process stopped.
 
-## Historical mutation scripts
+## Close out one-off operations
 
-Prefer repeatable project-owned tools for recurring operations. If a one-off
-mutation script is retained as evidence, mark its header and the history entry
-`completed` or `obsolete`, with date, purpose, applied revision, outcome/evidence,
-and replacement command when one exists. Keep it outside active workflow routes;
-do not silently replay it when resuming from notes. For example:
-
-```text
-Status: completed 2026-10-31; historical evidence, not a current workflow
-Purpose: migrate task-copy assets at COMMIT
-Applied to: CHECKOUT; outcome: RESULT; evidence: PATH
-Replacement: current project command, or none (one-time operation)
-```
-
-Use `obsolete` when superseded or never applied, and say which. A status label
-is documentation, not an execution guard. If it must remain executable, the
-project owns input/revision checks and any safe replay policy. Do not alter
-unrelated historical files merely to fit this layout.
+Use a project-owned tool for recurring operations. Remove a completed one-off
+script from active instructions and cite the applied revision and outcome when
+they matter to follow-up. If the script must remain executable, document its
+purpose and current replacement, and enforce input and revision checks in the
+tool. Recheck those prerequisites before any authorized replay.
