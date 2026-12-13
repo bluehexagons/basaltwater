@@ -433,18 +433,29 @@ def _cache_record(path: str) -> dict[str, Any] | None:
     data = read_state_object(path)
     if data is None:
         return None
+    validate_setup_cache_structure(path, data)
+    validate_setup_cache_identity(path, data["host"])
+    return data
+
+
+def validate_setup_cache_structure(path: str, data: Any) -> None:
+    """Check saved metadata before decoding the setup arguments."""
     if (
-        not isinstance(data.get("host"), str) or not data["host"]
+        not isinstance(data, dict)
+        or not isinstance(data.get("host"), str) or not data["host"]
         or not isinstance(data.get("system_type"), str)
         or not isinstance(data.get("args"), dict)
         or ("name" in data and not isinstance(data["name"], str))
         or ("tags" in data and (not isinstance(data["tags"], list) or not all(isinstance(tag, str) for tag in data["tags"])))
     ):
         raise StateReadError(path, "invalid setup cache structure")
+
+
+def validate_setup_cache_identity(path: str, host: str) -> None:
+    """Refuse mismatched generated filenames while allowing legacy filenames."""
     filename = os.path.basename(path)
-    if re.fullmatch(r".+_[0-9a-f]{8}\.json", filename) and filename != _cache_filename(data["host"]):
+    if re.fullmatch(r".+_[0-9a-f]{8}\.json", filename) and filename != _cache_filename(host):
         raise StateReadError(path, "saved host does not match the setup cache filename")
-    return data
 
 
 def _load_cache_file(cache_path: str, host: str) -> Optional[SetupConfig]:

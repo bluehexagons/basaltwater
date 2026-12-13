@@ -68,13 +68,19 @@ basaltw cleanup --proxmox-registry --yes
 
 With a host argument, setup-cache cleanup is selected by default. Add
 `--proxmox-registry` when the host is a registered Proxmox node, or omit the
-host to inspect the entire local Proxmox registry. The command removes only
-setup-cache files that cannot be loaded by the current `SetupConfig` and
-Proxmox records that fail the current schema or validation. Valid records are
-preserved. It makes a timestamped copy of every changed file in
-`<workspace>/cleanup-backups/` before modifying anything; use `--workspace` to
-select a different workspace. `--yes` is required for non-interactive use,
-and `--dry-run` never changes files.
+host to inspect the entire local Proxmox registry. Cleanup checks saved setups
+with the regular cache reader's validation rules. It can remove obsolete
+setups and invalid registry entries. An untargeted cleanup can also reset a
+registry with broken JSON syntax to an empty array.
+
+Cleanup stops for manual review if a generated setup filename disagrees with
+the saved host, several Proxmox records match a target, or the data contains
+duplicate JSON keys, non-finite numbers, or a newer schema version. Before any
+change, it verifies a private, timestamped copy of each affected file in
+`<workspace>/cleanup-backups/`. A registry rewrite that would exceed the 1 MiB
+read limit leaves the original files intact. Use `--workspace` to select a
+different workspace. Non-interactive cleanup requires `--yes`.
+`--dry-run` never changes files.
 
 ### GitHub Maintenance
 

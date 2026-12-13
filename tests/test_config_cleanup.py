@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import sys
@@ -13,14 +15,111 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import basaltwater
+from lib.cache import _cache_path_for_host
 from lib.config import SetupConfig
-from lib.config_cleanup import run_cleanup
-from lib.proxmox_hosts import get_proxmox_hosts_path
+from lib.config_cleanup import inspect_cleanup, run_cleanup
+from lib.proxmox_hosts import ProxmoxHost, get_proxmox_hosts_path
 
 
 class TestConfigCleanup(unittest.TestCase):
     def _write_json(self, path: Path, value: object) -> None:
         path.write_text(json.dumps(value), encoding="utf-8")
+
+    def _setup(self, workspace: str) -> Path:
+        path = Path(_cache_path_for_host("node", workspace))
+        path.parent.mkdir()
+        config = SetupConfig(host="node", username="agent", system_type="server_lite")
+        self._write_json(path, {"host": config.host, "system_type": config.system_type, "args": config.to_dict()})
+        return path
+
+    def test_validator_failure_never_marks_a_setup_obsolete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            setup = self._setup(directory)
+            original = setup.read_bytes()
+            with patch.object(SetupConfig, "from_dict", side_effect=RuntimeError("private details")), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(run_cleanup(workspace=directory, assume_yes=True), 1)
+            self.assertNotIn("private details", output.getvalue())
+            self.assertEqual(setup.read_bytes(), original)
+            self.assertFalse((Path(directory) / "cleanup-backups").exists())
+
+    def test_setup_validation_matches_cache_reader_and_protects_other_hosts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            setup = self._setup(directory)
+            record = json.loads(setup.read_bytes())
+            self.assertFalse(inspect_cleanup(directory).findings)
+            self._write_json(setup, {**record, "tags": [1]})
+            self.assertEqual(len(inspect_cleanup(directory).setup_findings), 1)
+            for change in ({"version": 2}, {"host": "other"}, {"host": "other", "args": None}):
+                with self.subTest(change=change):
+                    self._write_json(setup, {**record, **change})
+                    self.assertEqual(run_cleanup("node", workspace=directory, assume_yes=True), 1)
+                    self.assertEqual(json.loads(setup.read_bytes()), {**record, **change})
+
+    def test_ambiguous_or_unknown_registry_stops_before_other_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            setup = self._setup(directory)
+            setup.write_text("broken")
+            registry = Path(get_proxmox_hosts_path(directory))
+            for content in (
+                '[{"name":"node","name":"other"}]', '[{"data":1e999}]',
+                '[{"schema_version":2}]', '{"version":2,"hosts":[]}',
+            ):
+                with self.subTest(content=content):
+                    registry.write_text(content)
+                    self.assertEqual(run_cleanup(workspace=directory, assume_yes=True), 1)
+                    self.assertEqual(registry.read_text(), content)
+                    self.assertTrue(setup.exists())
+                    self.assertFalse((Path(directory) / "cleanup-backups").exists())
+
+    def test_targeted_cleanup_requires_an_unambiguous_registry_match(self):
+        with tempfile.TemporaryDirectory() as directory:
+            registry = Path(get_proxmox_hosts_path(directory))
+            records = [ProxmoxHost("node", "192.0.2.1").to_dict(), {"name": "old", "address": "NODE."}]
+            self._write_json(registry, records)
+            self.assertEqual(run_cleanup("node", workspace=directory, assume_yes=True), 1)
+            self.assertEqual(json.loads(registry.read_bytes()), records)
+            future = [*records, {"name": "future", "schema_version": 2}]
+            self._write_json(registry, future)
+            self.assertEqual(run_cleanup("old", workspace=directory, assume_yes=True), 1)
+            self.assertEqual(json.loads(registry.read_bytes()), future)
+            self._write_json(registry, records)
+            self.assertEqual(run_cleanup("old", workspace=directory, assume_yes=True), 0)
+            self.assertEqual(json.loads(registry.read_bytes()), records[:1])
+
+    def test_unreadable_rewrite_preserves_registry_and_setups(self):
+        with tempfile.TemporaryDirectory() as directory:
+            setup = self._setup(directory)
+            setup.write_text("broken")
+            registry = Path(get_proxmox_hosts_path(directory))
+            records = [ProxmoxHost("node", "192.0.2.1").to_dict(), {}]
+            original = json.dumps(records, separators=(",", ":"))
+            registry.write_text(original)
+            with patch("lib.config_cleanup.DEFAULT_JSON_MAX_BYTES", len(original)):
+                self.assertEqual(run_cleanup(workspace=directory, assume_yes=True), 1)
+            self.assertEqual(registry.read_text(), original)
+            self.assertEqual(setup.read_text(), "broken")
+
+    def test_rechecks_all_sources_after_backup(self):
+        from lib import config_cleanup
+
+        with tempfile.TemporaryDirectory() as directory:
+            setup = self._setup(directory)
+            setup.write_text("broken")
+            registry = Path(get_proxmox_hosts_path(directory))
+            registry.write_text("[{},{}]")
+            original_backup = config_cleanup._backup_files
+
+            def backup(findings, workspace):
+                self.assertEqual(len(findings), 2)
+                path = original_backup(findings, workspace)
+                setup.write_text("replacement")
+                return path
+
+            with patch.object(config_cleanup, "_backup_files", side_effect=backup):
+                self.assertEqual(run_cleanup(workspace=directory, assume_yes=True), 1)
+            self.assertEqual(setup.read_text(), "replacement")
+            self.assertEqual(registry.read_text(), "[{},{}]")
 
     def test_parser_accepts_target_host_and_options(self) -> None:
         parser, _setup_parser, _patch_parser = basaltwater.create_basaltwater_parser()
@@ -144,10 +243,12 @@ class TestConfigCleanup(unittest.TestCase):
             setup = workspace / 'setups' / registry.name
             setup.parent.mkdir()
             setup.write_text('invalid setup')
+            setup.chmod(0o644)
             registry.write_text('invalid registry')
             self.assertEqual(run_cleanup(workspace=directory, assume_yes=True), 0)
             backup = next((workspace / 'cleanup-backups').iterdir())
             self.assertEqual((backup / 'setups' / setup.name).read_text(), 'invalid setup')
+            self.assertEqual((backup / 'setups' / setup.name).stat().st_mode & 0o777, 0o600)
             self.assertEqual((backup / registry.name).read_text(), 'invalid registry')
 
     def test_linked_backup_directory_cannot_redirect_cleanup(self):
