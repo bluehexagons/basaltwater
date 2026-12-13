@@ -615,6 +615,10 @@ class TaskFollowUpTests(unittest.TestCase):
             with self.subTest(reviewed=reviewed):
                 identifier, run_id = self.record_request()
                 page = agents.render_agents(self.state, panel._PAGE_STYLE, {"follow-up": identifier + "." + run_id})
+                self.assertIn("Request or refresh service approval", page)
+                self.assertIn("Both actions require the listed restarts to succeed first.", page)
+                self.assertNotIn("Approve once confirms", page)
+                self.assertNotIn("Create schedule uses", page)
                 form = TaskForm(page).values
                 form.update(submit="run", prompt="Retain my reviewed verification")
                 entries = form if reviewed else {"csrf": self.state.csrf_token, "id": identifier,

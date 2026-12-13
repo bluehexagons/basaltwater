@@ -100,9 +100,11 @@ permissions in the normal task form, defaulting to Once and one attempt. Review
 the original evidence, adjust scope, then save or submit. Opening it never
 creates or runs work, changes the original task, or approves privileged actions.
 Requests remain available in retained receipts after recent history is evicted.
-For a service prerequisite, **Approve once** creates the missing broker request
-and shows **Open service approval** in the form. Approve the exact operation
-on the linked approval page, return, then **Check approval and launch**.
+For a service prerequisite, choose **Request service approval** on the
+proposal or **Request or refresh service approval** in the review form.
+Use **Open service approval** to review each exact operation. After all
+approved restarts succeed, return and select **Check approval and launch**.
+Without a restart, **Approve once** authorizes one task attempt.
 The panel preserves reviewed settings and checks status only on submission.
 Restarts run before the task starts: a repair that must precede a restart needs
 separate preparation and restart-verification proposals.
@@ -176,7 +178,7 @@ The task form keeps the prompt, directory, permissions, runtime, and repetition
 visible; disclosures group model/search, context/workspace, scheduling, and
 goal/usage settings. Relevant groups open for non-default settings and after
 validation errors. Selecting a template, editing, duplicating, or reusing
-settings puts the selected form before the saved-task list. All task controls
+settings opens a dedicated form. All task controls
 and disclosures work without JavaScript.
 Pausing stops future work and clears a queued run; cancel an active run
 separately. Cancellation stops processes, but does not undo completed edits.

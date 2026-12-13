@@ -83,7 +83,7 @@ def _render_follow_up(run: dict[str, Any], manager: AgentTasks, csrf: str, *,
             actions += ('<p class="agent-help">Service states reflect the last saved check. Review each approval, '
                         'then use Check approval and launch to verify the requests and start the task if ready.</p>')
         if legacy and not recovering:
-            actions += '<p class="agent-help">This older proposal needs an access review. Select Review follow-up task, check its permissions and prerequisites, then Approve once.</p>'
+            actions += '<p class="agent-help">This older proposal needs an access review. Select Review follow-up task and check its permissions and prerequisites before approving.</p>'
         elif proposal.get('operator_requirements') and proposal.get('service_restarts') and not recovering:
             actions += '<p class="agent-help">Complete the listed prerequisites before launching. Launch confirms they are satisfied and authorizes one attempt.</p>'
         elif proposal.get('operator_requirements') and not recovering:

@@ -163,6 +163,15 @@ def render_editor(state: Any, features: PanelFeatures, defaults: dict[str, Any],
             + '>Request or refresh service approval</button>')
     buttons = _submit_buttons(editing=editing, follow_up=bool(defaults["source_task_id"]), approve_label=approve_label,
                               disabled=disabled, save_disabled=save_disabled)
+    if editing:
+        submit_help = "Saving changes preserves the current schedule and pause state."
+    elif defaults["source_task_id"]:
+        submit_help = "Launching authorizes one attempt. Save draft keeps the task inactive."
+        if defaults["service_restarts"]:
+            submit_help += " Both actions require the listed restarts to succeed first."
+    else:
+        submit_help = ("Start task runs now and activates the selected repetition, event trigger, or goal continuation. "
+                       "Create schedule uses the first-run time or waits one interval. Save draft stays inactive.")
     options = _options(defaults["interval"], (
         ("once", "Once"), ("event", "On external event"), ("hourly", "Every hour"),
         ("daily", "Every 24 hours"), ("weekly", "Every 7 days"), ("custom", "Custom interval")))
@@ -207,7 +216,7 @@ def render_editor(state: Any, features: PanelFeatures, defaults: dict[str, Any],
 <label>Additional writable directories<textarea name="writable_directories" rows="2" placeholder="/home/agent/.nvm">{_escape(chr(10).join(defaults['writable_directories']))}</textarea></label>
 <p class="agent-help">One existing account-owned directory per line. These grants accompany the execution directory; a private task directory does not grant writes to the source directory. Credential and task-control stores cannot be added.</p>
 <label>Operator prerequisites<textarea name="operator_requirements" rows="2" placeholder="Actions needed before this task can run">{_escape(chr(10).join(defaults['operator_requirements']))}</textarea></label>
-<p class="agent-help">{'Approve once confirms that the prerequisites listed here are satisfied and authorizes this task. Complete any outside preparation first; you do not need to remove resolved lines. Save draft keeps them unresolved. Service approvals remain separate.' if defaults['source_task_id'] and not editing else 'One prerequisite per line. Complete these outside the unattended task, then remove resolved lines. Tasks with unresolved prerequisites cannot launch.'}</p>
+<p class="agent-help">{('Launching' if defaults['service_restarts'] else 'Approve once') + ' confirms that the prerequisites listed here are satisfied and authorizes this task. Complete any outside preparation first; you do not need to remove resolved lines. Save draft keeps them unresolved. Service approvals remain separate.' if defaults['source_task_id'] and not editing else 'One prerequisite per line. Complete these outside the unattended task, then remove resolved lines. Tasks with unresolved prerequisites cannot launch.'}</p>
 {('<label>Service restart prerequisites<textarea name="service_restarts" rows="2">' + _escape(chr(10).join(defaults['service_restarts'])) + '</textarea></label><p class="agent-help">These actions execute before the agent starts, including before saving a draft. If a repair must happen first, remove its restart here and edit the prompt to perform only that preparation and propose a separate restart verification afterward.</p>' + service_approval) if defaults['source_task_id'] and not editing else ''}
 </details>
 <p class="agent-help">Inspection uses Codex's read-only sandbox and can block local service sockets and endpoint probes. Workspace changes may edit the execution directory inside this account's home, plus temporary directories when allowed. Host service reviews use command network access and a private run directory; their prompts prohibit host changes. Provider requests still use the network in either mode. Configured hooks and MCP integrations retain their own permissions.</p></fieldset>
@@ -241,7 +250,7 @@ def render_editor(state: Any, features: PanelFeatures, defaults: dict[str, Any],
 <label class="agent-check"><input type="checkbox" name="keep" value="1"{' checked' if defaults['keep'] else ''}><span>Keep this one-time task in saved tasks after it finishes.</span></label>
 <div class="agent-buttons">{buttons}
 <a href="/agents?view=tasks">Back to tasks</a></div>
-<p class="agent-help">Runs execute as {_escape(state.manifest['username'])}. Start task runs now and activates the selected repetition, event trigger, or goal continuation. Create schedule uses the first-run time or waits one interval. Save draft stays inactive. Saving changes preserves an existing schedule's active or paused state.</p></form></div>'''
+<p class="agent-help">Runs execute as {_escape(state.manifest['username'])}. {submit_help}</p></form></div>'''
     template_links = _render_templates(selected, templates)
     helper = f'''<aside class="agent-panel agent-helper">
 <div class="agent-buttons"><a href="#task-prompt">Write a prompt</a>
