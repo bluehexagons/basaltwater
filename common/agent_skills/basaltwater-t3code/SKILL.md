@@ -11,8 +11,8 @@ Start with `basaltw agent doctor --capability t3code --json` and failed
 checks for the user's `t3code.service`. Use VM triage for host pressure.
 Keep logs and credentials private. Use platform guidance for CachyOS or Windows.
 
-- [Service and logs](references/operations.md#service-and-logs) · [Pairing](references/operations.md#pairing-and-browser-sessions)
-  · [Git](references/operations.md#server-side-git)
+- [Logs](references/service.md) · [Pairing](references/service.md#pairing-and-browser-sessions)
+  · [Git](references/service.md#server-side-git) · [Providers and sharing](references/operations.md)
 - [Updates and recovery](references/updates.md). Basaltwater v2 requires fresh
   or Orchestrator V2 data. [Migrate V1](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#orchestration-v2-thread-migration)
   on a pre-v2 installation first.

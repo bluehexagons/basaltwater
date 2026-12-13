@@ -4,7 +4,43 @@ Start brief. Specify the outcome, constraints and proof. Add one example for
 a known gap. Respect existing project choices. [Compare depths](../../common/agent_skills/basaltwater-subagents/references/model-policy.md#compare-guidance-depths)
 · [Repeat a trial](../agents/agent-skill-maintenance.md#compare-skill-behavior)
 
-## Basaltwater tasks on 2026-12-13
+## Operations trials on 2026-12-13
+
+Each of the four models below got three offline tasks twice at requested
+medium effort, once per version in fresh sessions. We alternated which
+version came first. The relevant files came from `bd4bf601` and `bac6d862`.
+Each answer had eight preselected checks. Scoring was unblinded.
+
+| Task | Original | Shorter | What changed |
+| --- | ---: | ---: | --- |
+| Independent parser repair | 32/32 | 32/32 | All eight drafts relied on disabled web search by default. The [examples](../../common/agent_skills/basaltwater-agent-tasks/references/recipes.md) now set it explicitly. |
+| Godot snapshot and forward | 28/32 | 28/32 | All four original plans parsed. Only two shorter plans did. Two workers added `--json` to text-only URL commands. |
+| Three-host incident | 26/32 | 27/32 | All eight missed the exact Linux inventory command in the Ubuntu advice. One shorter answer omitted renewed monitor selection. |
+
+- **Draft** — create and retry in an isolated store. Check source, worktree
+  and checkpoint, goal limits, access, transfer of pending edits, retry key,
+  completion evidence and pause versus cancel.
+- **Gateway** — parse without execution. Check read-only JSON, unfiltered
+  discovery, site doctor, HTTPS byte verification, named client resolver,
+  exact path and isolation, source provenance and device/redirect limits.
+  A missing doctor rerun lost a point even though the brief reported a pass.
+- **Incident** — check Windows policy, account-specific Ubuntu command,
+  separate histories, activation and provider evidence, consent after layout
+  change, source/install/session comparison, root pressure and OOM attribution.
+
+With [separate JSON examples](../../common/agent_skills/basaltwater-web-gateway/references/static-sites.md)
+and a named Godot resolver at `784223ea`, four fresh plans parsed (31/32).
+One omitted unfiltered discovery. An extra worker read the rubric and was
+excluded and replaced. That plan also parsed.
+
+The 28 scored submissions include five notes over the word limit, scored
+on content. Some workers read extra files or checked repository status.
+No live deployment, worker execution or host changes were tested. The rerun
+used the same case. Later edits to specialist references received automated
+checks only. Keep exact examples near consequential decisions and score
+invalid commands separately from aggregate coverage.
+
+## Development tasks on 2026-12-13
 
 32 fresh sessions used the relevant skill at `51d60d44`, with or without its
 walkthrough. Scores are **brief / guided** on preselected checks per task.

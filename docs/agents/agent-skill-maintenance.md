@@ -59,8 +59,9 @@ make artifact-check
   Run the Codex skill validator when available for YAML and naming checks.
 - Contract tests parse fenced bash, sh and fish examples for `basaltw` and
   `basaltwater-web` without executing operations. They also parse inline Linux
-  doctor and manifest selectors, and validate task settings, access and
-  follow-up examples. Check effects and outputs against the implementation.
+  doctor and manifest selectors and gateway JSON commands. Scheduling
+  examples go through create, retry and lookup in a temporary store without
+  a worker. Follow-ups must match the report schema. Verify effects separately.
   Test affected providers and capability combinations, including the existing-installation case.
 - The wheel check compares the full set of skill paths with the checkout and
   exercises the installed CLI. For installer changes also run

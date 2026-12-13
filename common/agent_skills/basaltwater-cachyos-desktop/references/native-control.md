@@ -1,134 +1,85 @@
-# User-approved KDE Wayland control
+# KDE Wayland control
 
-Run locally as the existing KDE user. `basaltw desktop --native doctor` checks
-session sockets and library imports without requesting permission. `start`
-requests KDE permission; only the desktop owner can select one monitor and
-allow keyboard/pointer access. Wait for `status` to report `running`. Denied,
-cancelled or incomplete consent grants no usable automation. If dependencies
-are missing, use the workstation setup skill rather than replacing system Python.
-
-`initializing` reports the current `portal_stage`. `awaiting-consent` means KDE
-accepted Start and a response is pending.
-`consent_expires_in` shows the approximate seconds left in the two-minute wait;
-it is separate from session lifetime and also appears in the handoff window.
-A stopped helper reports a null `portal_stage` and retains the prior stage in
-`last_portal_stage`. After a failure, `last_failure` retains its stage, timestamp
-and detail. The private runtime `helper.log` keeps stage and error messages
-across restarts.
-
-`consent` records the fresh or restore attempt, its outcome, the last completed
-portal stage, and the token disposition. `display_power` is a read-only DPMS
-sample taken before the portal request. `prompt_visibility` is `unknown` because
-the portal does not report it. `response_code` is available for a nonzero portal
-response. Code `1` means cancellation, and code `2` covers other unsuccessful
-responses. A `timed-out` outcome means the response deadline elapsed. Inspect
-`status` after a timeout. The helper closes the pending request and leaves any
-next consent attempt to an explicit `start`. Calling `start` on a running
-approved helper reuses its current session.
-
-The helper uses a private same-user Unix socket, no network listener,
-privileged input daemon, systemd service or login autostart. It has no default
-lifetime limit; pending consent remains subject to the portal response timeout.
-It closes on stop, portal
-revocation, bus loss or loss of the session socket.
-It is an account-local control channel, not a sandbox against other programs
-already running as this account.
-
-For autonomous future sessions the owner may opt in with `start --remember`,
-explicitly approving one monitor, keyboard, pointer
-and KDE's persistence option. This requires RemoteDesktop version 2. Later
-`start` calls use the saved token; KDE may decline restoration or require a new
-prompt. `grant_saved` and `restore_attempted` do not verify prompt-free access.
-`consent.token_disposition` reports `consumed` when the restore token is retained
-solely for revocation, `saved` or `replacement-saved` when a new token is stored,
-and `revoked` when the portal confirms removal. This describes the attempt at the
-time of its receipt. Check the current `grant_saved` for whether a token is
-available to try on the next start.
-The private grant record lives in `~/.local/state/basaltwater/native-desktop`
-(0700 directory, 0600 file), outside projects and logs. Tokens are single-use;
-the returned replacement is saved without exposing it in status or arguments.
-An interrupted restore keeps its consumed identifier solely for revocation.
-Plain `start` preserves the saved opt-in and agent control state even without a reusable
-token, requesting fresh owner approval if needed. Use `revoke` to remove the
-opt-in before starting temporary access.
-
-An optional `start --session-seconds SECONDS` bounds backend lifetime to 60–28800
-seconds. `renew --generation GEN --seconds SECONDS` changes that limit on a
-running, enabled, unexpired backend; `0` (the default) removes it. Neither
-changes human permission. After an explicit limit expires, use `start`, inspect
-the new generation and recapture; initial or withdrawn grants need owner
-approval. There is no login autostart. `stop` keeps a grant;
-owner `revoke` closes control, deletes only its portal PermissionStore entries
-and removes the saved record, including while stopped. Retry reported store
-errors; never work around revocation with a different input service.
-
-## Sleeping displays
-
-Native `doctor` reports timestamped `checks.display_power` (on/off/mixed/unknown),
-and the local CachyOS doctor includes `session.display-power`. These read-only
-queries do not wake displays. An unlocked session/XWayland response does not
-establish display power; unknown observations and partial output coverage remain
-unverified.
-
-A sleeping monitor can leave capture black, frozen or unavailable even when the
-application and portal are running. While agent control is enabled, try
-`basaltw desktop --native wake` from the existing KDE session. It requests
-`kscreen-doctor --dpms on` (from `libkscreen`) with a ten-second timeout, without
-typing keys, moving the pointer, changing permission, or starting a portal.
-It also works before the native helper starts. Disabled and human override
-still block this agent action; do not enable agents merely to wake the monitor.
-
-Wait briefly, then take and inspect a fresh capture before input. A successful
-wake request does not prove the physical display or capture is ready. If needed,
-inspect `kscreen-doctor --dpms show` and `kscreen-doctor -o`; an unplugged,
-physically switched-off, disabled or locked display needs separate diagnosis.
-Do not unlock, enable outputs, change layout or disable idle power policy as a
-substitute. If capture stays stuck after wake, inspect status before restarting
-the helper and obtaining any KDE approval it requests.
-
-For Moonlight connection failures while the monitor sleeps, see
-[Sunshine display wake](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-streaming.md#sleeping-monitors-and-moonlight).
+Use `basaltw desktop --native` as the logged-in KDE user. Bare commands
+target Debian XRDP. Check `status` before acting.
 
 ## Human control and shutdown
 
-`basaltw desktop --native handoff` opens the human control window from the local
-KDE session, even while the helper is stopped or agents are blocked. Keep
-`--native` before `handoff`; the bare command addresses Debian XRDP. Opening the
-window neither stops an agent's loop nor transfers ownership or changes permission.
-Relinquish your own action loop separately and leave permission changes to the
-operator in the KDE control window. Spawn success
-does not establish window visibility. See the
-[handoff distinction](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/desktop-control.md#handoff-is-not-a-permission-change).
+- `status.agent_control` must be `enabled`. With `human-override` or `disabled`
+  observe only. No launch, input or semantic change. A running helper and a
+  saved grant cannot authorize input. After layout changes renew monitor
+  selection with the owner and verify a fresh capture.
+- Relinquish the action loop before handoff. `basaltw desktop --native handoff`
+  opens the human control window even when blocked or stopped. Check visibility.
+  [Opening the window](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/desktop-control.md#handoff-is-not-a-permission-change)
+  changes neither ownership nor permission. In-flight calls can finish.
+- Only the operator changes permission there. **Take control** lasts 15 minutes
+  by default or indefinitely. Timed override returns to enabled at its original
+  deadline. Indefinite override and **Disable agents** persist until changed.
+  State survives helper restarts, logout and reboot. [Persistent control](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/desktop-control.md)
+- Leave the desktop and control state intact between tasks. Close only owned
+  disposable instances after saving. `stop` closes the helper and portal,
+  retaining grants and apps. Stop, revoke and window closure leave permission
+  unchanged. Never bypass revocation.
 
-Check `status.agent_control`: `enabled` permits authorized task input without
-asking to unpause or obtaining a lease. `human-override` and `disabled` block
-launches, input and semantic mutations while observation remains available.
-The operator can change permission in the control window when needed.
+## Observe, act, verify
 
-The handoff window offers Take control (15 minutes by default, or indefinite),
-Enable agents, and Disable agents, with backend health shown separately.
-State survives helper restarts, logout and reboot. A timed override stores its
-original deadline and returns to enabled as approved by that human choice.
-Indefinite override and disabled never expire. The native CLI and helper socket
-refuse direct permission changes. Open the window with the KDE launcher or
-`basaltw desktop --native handoff` even while the helper is stopped.
-See [persistent control](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/desktop-control.md)
-for migration, storage, and the same-account authorization boundary.
+Use [input and capture recipes](native-control-recipes.md).
+Confirm app, focus, document, mode and geometry. Keep sources, exports and
+useful verification logs with the project. For [missing or stuck keys](native-control-recipes.md#missing-or-stuck-physical-keys)
+stop input and inspect before retrying.
 
-In-flight operations can finish before a human request is processed (bounded
-capture/accessibility timeouts); this is not emergency compositor isolation.
+## Start or diagnose consent
 
-`stop` closes the portal and helper, preserving the desktop and applications.
-Stop, revoke and closing the handoff window do not change agent permission.
-Leave enabled control available between tasks. Close
-only disposable instances created for the task, after confirming saved files.
-Keep editable sources, exports and useful verification logs with the project.
-See the [native desktop guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-desktop.md)
-for implementation limits and live qualification evidence.
+1. `doctor` checks sockets and imports without consent prompts. For missing
+   dependencies use workstation setup. The helper uses a private same-user
+   socket. Other programs under the account share that trust boundary.
+2. An authorized `start` requests owner approval for one monitor, keyboard
+   and pointer or reuses a running approved session. Wait for `running`.
+   Declined, cancelled or incomplete consent means no control.
+3. During `initializing` inspect `portal_stage`. At `awaiting-consent` KDE
+   accepted Start. `consent_expires_in` tracks the two-minute response limit,
+   separate from session lifetime. `display_power` samples DPMS before the
+   prompt. Prompt visibility remains unknown.
+4. Check `consent` for attempt, stage and outcome. Response 1 means cancelled,
+   2 another failure. On timeout inspect `status`. The helper closes the
+   request. Retry only with an explicit start. When stopped check
+   `last_portal_stage`, `last_failure` and the private runtime `helper.log`.
 
-## Choose a topic
+## Persistence and lifetime
 
-<a id="observe-act-verify"></a>
-<a id="missing-or-stuck-physical-keys"></a>
+For RemoteDesktop v2, owner opt-in via `start --remember` requires KDE
+persistence approval. Later starts may prompt again. `restore_attempted`
+and `grant_saved` leave success unverified. Plain `start` preserves opt-in
+and control state even when a fresh prompt is needed.
 
-- [KDE Wayland native control recipes](native-control-recipes.md) Observe, act, verify, and recover from lost or stuck keys.
+Private single-use tokens live under `~/.local/state/basaltwater/native-desktop`
+(0700 directory, 0600 file). `consent.token_disposition` describes that
+attempt. `consumed` keeps an identifier only for revocation, including after
+interruption. `saved` or `replacement-saved` records a new token. Check
+current `grant_saved` before reuse. Owner `revoke` closes control and removes
+its portal entries, record and opt-in even while stopped. Check `revoked` and
+retry reported store errors before requesting temporary access.
+
+There is no login autostart or default lifetime. Portal revocation, bus or
+session socket loss ends control. `start --session-seconds SECONDS` accepts
+60–28800. On a running, enabled, unexpired backend use
+`renew --generation GEN --seconds SECONDS` (default 0 removes the limit).
+Permission stays separate. After expiry start again, confirm the generation,
+obtain any required approval and recapture.
+
+## Sleeping displays
+
+Inspect native `doctor` → `checks.display_power` or CachyOS `session.display-power`
+without waking. XWayland and unlock state cannot confirm power. Partial
+coverage stays unknown. Sleep can freeze or black out an active capture.
+
+Only with enabled control, `basaltw desktop --native wake` requests
+`kscreen-doctor --dpms on` (libkscreen, ten seconds) even before helper
+startup. It sends no input or portal request. Wait briefly and inspect
+a fresh capture. If needed check `kscreen-doctor --dpms show`,
+`kscreen-doctor -o` and helper status before considering a restart.
+Leave unlocking, physical power, output changes and idle policy to the owner.
+
+[Moonlight](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-streaming.md#sleeping-monitors-and-moonlight)
+· [Native limits and qualification](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-desktop.md)

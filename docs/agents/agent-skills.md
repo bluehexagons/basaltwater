@@ -1,35 +1,14 @@
 # Managed agent workflow skills
 
-Find the relevant [skill by task and platform](agent-skill-catalog.md).
-Read its entrypoint and follow the link for the current operation. A routine
-code edit can start with the [project workflow](../../common/agent_skills/basaltwater-project-development/SKILL.md)
-without a machine inventory.
+[Find a skill by task and platform](agent-skill-catalog.md). For routine edits
+start with the [project workflow](../../common/agent_skills/basaltwater-project-development/SKILL.md).
 
 ## Access from different sessions
 
-For missing or stale guidance, run the check on the **provider host** as the
-account doing the work.
+Check the [provider account and loaded session](agent-skill-access.md) on the
+[selected connection](../../common/agent_skills/basaltwater-project-development/references/t3-workflows.md#establish-the-execution-environment).
 
-| Platform | Inspect | Compared with |
-| --- | --- | --- |
-| Debian, CachyOS, Ubuntu WSL | `basaltw agent manifest . --capability skills --json` | Invoked Basaltwater source |
-| Native Windows | `basaltw doctor --skills --json` | Saved installation source |
-
-Check [session discovery and footprint](agent-skill-access.md) separately.
-For T3, confirm the [selected connection and checkout](../../common/agent_skills/basaltwater-project-development/references/t3-workflows.md#establish-the-execution-environment).
-
-## Installed skills
-
-See the [installation matrix](agent-skill-catalog.md) for shared skills,
-platform additions and browser selection.
-
-## Reconciliation and ownership
-
-Rerun the appropriate setup from reviewed source to refresh installed skills.
-Check [collisions and interrupted refreshes](agent-skill-maintenance.md#reconciliation-and-ownership)
-before retrying.
-
-## Maintaining the catalog
-
-Use the [authoring and validation guide](agent-skill-maintenance.md) when
-changing skill content, packaging or installation.
+- Linux and WSL — `basaltw agent manifest . --capability skills --json` compares with the invoked source.
+- Windows — `basaltw doctor --skills --json` compares with saved setup.
+- Refresh — [review collisions and rerun setup](agent-skill-maintenance.md#reconciliation-and-ownership).
+- Author or package a skill — [maintain and test the catalog](agent-skill-maintenance.md).

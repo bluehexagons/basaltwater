@@ -6,9 +6,9 @@ key on retry.
 
 ## A deferred check
 
-Add `start_at` as a future Unix timestamp in seconds. Save the exact JSON
-privately as `task.json` before scheduling. Omitting it makes the task due
-on activation.
+Replace `start_at` with the intended future time (ISO with timezone or Unix
+seconds). A scheduled one-off needs it. Save the exact JSON privately as
+`task.json` before scheduling.
 
 ```json
 {
@@ -17,6 +17,7 @@ on activation.
   "directory": "~/repos/project",
   "mode": "inspect",
   "interval": "once",
+  "start_at": "2030-04-18T09:00:00-05:00",
   "max_runs": 1,
   "timeout_minutes": 10,
   "web_search": "disabled"
