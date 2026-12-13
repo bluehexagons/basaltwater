@@ -118,6 +118,19 @@ class MediaTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "absolute local drive"):
                 native.discover()
 
+    def test_empty_version_retains_an_incomplete_report(self):
+        tools = {"ffmpeg": "ffmpeg.exe", "ffprobe": "ffprobe.exe"}
+        for name in tools:
+            with self.subTest(name=name), patch.object(cli, "discover", return_value=tools), \
+                    patch.object(cli, "run_captured") as run:
+                run.side_effect = [subprocess.CompletedProcess([], 0, " " if tool == name else "version", "")
+                                   for tool in tools]
+                output = self.root / name
+                result = cli.inspect(str(self.source), str(output))
+                self.assertEqual(result["status"], "incomplete")
+                self.assertIn(name, result["errors"][0])
+                self.assertEqual(json.loads((output / "manifest.json").read_text(encoding="utf-8")), result)
+
     def test_mocked_audio_contract_and_no_linux_imports(self):
         metadata = {"format": {"duration": "2"}, "streams": [
             {"index": 0, "codec_type": "audio", "channels": 1, "sample_rate": "48000"}]}

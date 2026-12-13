@@ -91,7 +91,10 @@ vendor code executes. Job limits are 1.5 GiB aggregate committed memory,
 90 seconds of user CPU and eight processes. These differ from Linux
 address-space/CPU limits.
 
-Captured stdout/stderr together are bounded to 2 MiB. Output disk checks poll
+Captured stdout/stderr together are bounded to 2 MiB. The analyzer requests
+compact JSON from ffprobe so packet timestamps take less space. Very high
+packet counts can still exceed the limit and produce an incomplete report.
+Output disk checks poll
 every 10 ms, refusing any file above 16 MiB or bundle above 64 MiB; FFmpeg also
 receives a 16 MiB output-file limit. Polling can overshoot between checks and is
 not a disk quota. At least 128 MiB free space is required without reservation.
@@ -125,8 +128,11 @@ After FFmpeg/ffprobe installation/discovery, run from the checkout:
 python scripts/qualify_media_windows.py --output 'C:\private\new-media-run'
 ```
 
-The new protected bundle contains the common 18 synthetic fixtures, linked
-editable JSON recipe, trim/fade/scale/concatenation exports and analysis receipts.
+The new protected bundle contains the common 18 synthetic fixtures, a Windows
+high-frame-rate fixture, a linked editable JSON recipe, trim/fade/scale/concatenation
+exports and analysis receipts. The extra fixture checks the last packet timestamp,
+three decoded frames and audio analysis for a 120-second, 120 fps clip with AAC.
+Its static 128×72 picture keeps the test focused on packet volume.
 It gates silent/no-audio cases, Unicode/spaces, VFR, low-rate/shorter/delayed
 video, rotation, offset audio, packet-derived timing and malformed/truncated/
 playlist refusal. Duration tolerance is 0.1 seconds, VFR sample lag at most
