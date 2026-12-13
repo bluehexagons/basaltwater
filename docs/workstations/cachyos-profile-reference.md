@@ -159,10 +159,13 @@ record and rerun an explicit setup selection to restore selection-aware checks.
 Desktop selections also check the native T3 executable and managed login startup;
 an active managed web service in desktop mode or active upstream T3 service
 alongside a selected Basaltwater T3 mode is reported as a conflict.
-Selected media/graphics, desktop, streaming, sysadmin, and publishing commands
-also receive PATH presence checks without launching them. Remmina's selected
-protocol/secret dependencies are checked as packages. Command presence does not
-verify runtime behavior or executable ownership; setup performs its own readiness checks.
+The doctor uses setup's search order for selected tools, checking `~/.local/bin`
+and `~/.opencode/bin` before the inherited PATH. It checks media, graphics,
+desktop, streaming, sysadmin, and publishing commands without launching them.
+For Material Maker, butler, and SteamCMD, `software.*` reports package presence
+and `tool.*` checks that the package owns the first executable found. If only
+the latter fails, check for a missing command or a PATH override.
+Remmina's selected protocol and secret storage dependencies are checked as packages.
 Missing unselected browsers remain informational. It also reports failed units,
 root and home filesystem capacity, booted kernel module presence,
 firmware/encryption observations,

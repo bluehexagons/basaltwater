@@ -256,6 +256,8 @@ class SoftwareTests(unittest.TestCase):
         versions = {"material-maker": "1.6-1", "butler": "15.31.0-1",
                     "steamcmd": "latest-7", "etcher-bin": "2.1.7-1"}
         def probe(argv, uid):
+            if argv[:2] == ["/usr/bin/pacman", "-Qqo"]:
+                return "ok", Path(argv[-1]).name + "\n"
             if argv[:2] == ["/usr/bin/pacman", "-Q"]:
                 package = argv[-1]
                 return ("ok", f"{package} {versions[package]}\n") if package in versions else ("error", "")
@@ -271,7 +273,8 @@ class SoftwareTests(unittest.TestCase):
             stack.enter_context(patch("lib.cachyos_health.collect_host_health", return_value=[]))
             stack.enter_context(patch("lib.cachyos_health.collect_network_health", return_value=[]))
             records = {item["name"]: item for item in doctor.collect_cachyos_doctor(config=config)["capabilities"]}
-        for name in ("software.material-maker", "software.butler", "software.steamcmd", "package.etcher-bin", "tool.godot"):
+        for name in ("software.material-maker", "software.butler", "software.steamcmd",
+                     "tool.material-maker", "tool.butler", "tool.steamcmd", "package.etcher-bin", "tool.godot"):
             self.assertEqual(records[name]["state"], "available")
             self.assertTrue(records[name]["selected"])
         self.assertEqual(records["software.material-maker"]["version"], "1.6-1")

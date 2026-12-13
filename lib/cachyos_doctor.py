@@ -234,13 +234,14 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             selected_packages.update({
                 package: desktop_automation_requested(config) for package in CACHYOS_AUTOMATION_PACKAGES
             })
+            tool_path = _tool_path(home)
             observed_commands = set()
             if config.install_game_dev:
                 selected_packages.update({package: True for package in GAME_DEV_PACKAGES})
                 for command in GAME_DEV_COMMANDS:
                     if command == "python" and config.install_python:
                         continue  # The language selection performs its version probe below.
-                    executable = shutil.which(command)
+                    executable = shutil.which(command, path=tool_path)
                     available = executable is not None
                     version = None
                     if executable and command in DEVELOPMENT_VERSION_COMMANDS:
@@ -275,6 +276,7 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                        "User-local NVM loaded; use basaltw node status in each project to check its runtime."
                        if version else "User-local NVM missing, unsafe, or unloadable; inspect ~/.nvm and rerun --node-versions.",
                        selected=True, version=version)
+            aur_owners: dict[str, str | None] = {}
             for command, packages in selected_software(config):
                 version = None
                 for package in packages:
@@ -284,6 +286,7 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                     if status == "ok" and len(parts) == 2 and parts[0] == package and _VERSION.fullmatch(parts[1]):
                         version = parts[1]
                         break
+                aur_owners[command] = package if version else None
                 record("software." + command, "available" if version else "failed",
                        "Selected package installed; application and publishing behavior not tested."
                        if version else "Selected package missing or query inconclusive; inspect its original package manager.",
@@ -300,7 +303,7 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                 selected_packages.update({package: True for package in CACHYOS_REMMINA_PACKAGES})
             native_commands = [command for field, command, _ in CACHYOS_DESKTOP_PACKAGES
                                if getattr(config, field)]
-            native_commands.extend(command for command, _ in selected_software(config))
+            native_commands.extend(aur_owners)
             for enabled, selected_commands in (
                 (config.install_av_tools, CACHYOS_AV_COMMANDS),
                 (config.install_audio_tools, CACHYOS_AUDIO_COMMANDS),
@@ -316,7 +319,16 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             for command in dict.fromkeys(native_commands):
                 if command in observed_commands:
                     continue
-                available = shutil.which(command) is not None
+                executable = shutil.which(command, path=tool_path)
+                if executable and command in aur_owners:
+                    status, package_owner = _probe(["/usr/bin/pacman", "-Qqo", "--", executable], uid)
+                    owned = status == "ok" and package_owner.strip() == aur_owners[command]
+                    record("tool." + command, "available" if owned else "failed",
+                           "Selected package owns the executable. Application behavior untested."
+                           if owned else "Could not verify executable ownership. Check the selected package and PATH.",
+                           selected=True)
+                    continue
+                available = executable is not None
                 record("tool." + command, "available" if available else "failed",
                        "Selected native command found; application, media, graphics, and network behavior not tested."
                        if available else "Selected native command missing; inspect PATH and its original package manager.",
@@ -343,7 +355,7 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                 commands.append("godot")
             for command in commands:
                 if command == "antigravity":
-                    executable = shutil.which("agy", path=_tool_path(home))
+                    executable = shutil.which("agy", path=tool_path)
                     version = None
                     if executable:
                         status, output = _probe(
@@ -358,7 +370,7 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                            else "agy is missing or its version check failed; inspect the existing install.",
                            selected=True, version=version)
                     continue
-                executable = shutil.which(command)
+                executable = shutil.which(command, path=tool_path)
                 status, output = _probe([executable, "version" if command == "go" else "--version"], uid) if executable else ("missing", "")
                 version = _observed_version(status, output)
                 record("tool." + command, "available" if status == "ok" else "failed",

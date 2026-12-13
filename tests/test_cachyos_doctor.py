@@ -403,7 +403,7 @@ class DoctorTests(unittest.TestCase):
         path.chmod(0o600)
         self.use_saved_selection()
         with patch("lib.cachyos_refresh.load_saved_setup", return_value=([], config)), \
-                patch.object(doctor.shutil, "which", side_effect=lambda name: None if name == "shellcheck" else f"/usr/bin/{name}"):
+                patch.object(doctor.shutil, "which", side_effect=lambda name, **kw: None if name == "shellcheck" else f"/usr/bin/{name}"):
             report = doctor.collect_cachyos_doctor()
         records = {item["name"]: item for item in report["capabilities"]}
         self.assertNotIn("configuration.saved-setup", records)
@@ -443,6 +443,8 @@ class DoctorTests(unittest.TestCase):
     def healthy_probe(command, _uid):
         if command == DPMS_PROBE:
             return "ok", "dpms mode for screen DP-1: on\n"
+        if command[:2] == ["/usr/bin/pacman", "-Qqo"]:
+            return "ok", Path(command[-1]).name + "\n"
         if command[0] == "/usr/bin/pacman":
             return "ok", f"{command[-1]} 6.0.0-1\n"
         if command[0] == "/usr/bin/busctl":
@@ -594,7 +596,7 @@ class DoctorTests(unittest.TestCase):
         }
         self.probe.side_effect = lambda command, uid: outputs.get(
             Path(command[0]).name, self.healthy_probe(command, uid))
-        with patch.object(doctor.shutil, "which", side_effect=lambda name: "/fixture/" + name):
+        with patch.object(doctor.shutil, "which", side_effect=lambda name, **kw: "/fixture/" + name):
             report = doctor.collect_cachyos_doctor(config=config)
         records = {item["name"]: item for item in report["capabilities"]}
         for command in doctor.DEVELOPMENT_VERSION_COMMANDS:
@@ -609,7 +611,7 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn("private", json.dumps(report))
         config.install_game_dev = False
         self.probe.reset_mock()
-        with patch.object(doctor.shutil, "which", side_effect=lambda name: "/fixture/" + name):
+        with patch.object(doctor.shutil, "which", side_effect=lambda name, **kw: "/fixture/" + name):
             doctor.collect_cachyos_doctor(config=config)
         self.assertFalse(any(Path(call.args[0][0]).name in doctor.DEVELOPMENT_VERSION_COMMANDS
                              for call in self.probe.call_args_list))
@@ -636,7 +638,7 @@ class DoctorTests(unittest.TestCase):
                              install_butler=True, install_steamcmd=True, install_moonlight=True)
         # Package queries succeed, but missing executables must still fail.
         missing = {"ffprobe", "apitrace", "blender", "tcpdump", "butler", "moonlight", "pw-record", "wpctl"}
-        with patch.object(doctor.shutil, "which", side_effect=lambda cmd: None if cmd in missing else "/fixture/" + cmd):
+        with patch.object(doctor.shutil, "which", side_effect=lambda cmd, **kw: None if cmd in missing else "/fixture/" + cmd):
             report = doctor.collect_cachyos_doctor(config=config)
         records = {item["name"]: item for item in report["capabilities"]}
         for command in missing:
@@ -653,6 +655,38 @@ class DoctorTests(unittest.TestCase):
                 continue
             self.assertIn(call.args[0][0], ("/usr/bin/pacman", "/usr/bin/systemctl", "/usr/bin/busctl",
                                           "/fixture/git", "/fixture/rg", "/fixture/vim", "/fixture/shellcheck"))
+
+    def test_setup_search_path_finds_local_providers_and_detects_shadowed_publishers(self):
+        from lib.config import SetupConfig
+
+        config = SetupConfig(host="localhost", username="alice", system_type="agent_cachyos",
+                             agent_tools=["opencode"], install_steamcmd=True)
+        home = Path(self.home)
+        provider = home / ".opencode/bin/opencode"
+        shadow = home / ".local/bin/steamcmd"
+        system = home / "bin/steamcmd"
+        for executable in (provider, shadow, system):
+            executable.parent.mkdir(parents=True)
+            executable.touch()
+            executable.chmod(0o755)
+
+        def probe(command, uid):
+            if command == ["/usr/bin/pacman", "-Qqo", "--", str(shadow)]:
+                return "ok", "private-other-owner\n"
+            return self.healthy_probe(command, uid)
+
+        self.probe.side_effect = probe
+        with patch.dict(os.environ, {"PATH": str(system.parent)}):
+            report = doctor.collect_cachyos_doctor(config=config)
+        records = {item["name"]: item for item in report["capabilities"]}
+        self.assertEqual(records["tool.opencode"]["state"], "available")
+        self.probe.assert_any_call([str(provider), "--version"], 1000)
+        self.assertEqual(records["software.steamcmd"]["state"], "available")
+        self.assertEqual(records["tool.steamcmd"]["state"], "failed")
+        self.assertIn("ownership", records["tool.steamcmd"]["reason"])
+        self.assertNotIn(self.home, json.dumps(report))
+        self.assertNotIn("private-other-owner", json.dumps(report))
+        self.assertFalse(any(Path(call.args[0][0]).name == "steamcmd" for call in self.probe.call_args_list))
 
     def test_power_state_stays_visible_without_waking_displays(self):
         for power, expected in (("on", "available"), ("off", "deferred"), ("unknown", "deferred")):
