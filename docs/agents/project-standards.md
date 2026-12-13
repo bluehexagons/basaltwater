@@ -27,6 +27,33 @@ limits; do not maintain a second implementation solely to hide the absence of
 Basaltwater. Keep ordinary CI and native build/test commands independent of
 optional panel, gateway, broker or agent services.
 
+## Select supported components
+
+Start with [architecture and stack choices](../../common/agent_skills/basaltwater-project-development/references/architecture.md)
+for a new project. Recheck upstream support, the target platform, project
+pins and the actual artifact before adopting a version. These examples were
+checked **2026-12-13**. They describe options for projects using Basaltwater.
+
+- [Node.js](https://nodejs.org/en/about/previous-releases) lists 26 as LTS.
+  Starting with 27 the release cycle changes. Use the published status and
+  [project runtime selector](project-runtimes.md) instead of assuming that
+  odd versions always skip LTS. Check the lockfile's package manager too.
+- [Python](https://devguide.python.org/versions/) lists 3.15 and 3.14 in
+  bugfix support. Check wheels, the oldest supported interpreter and the
+  deployment distribution before adopting new syntax or native dependencies.
+- [Vite](https://vite.dev/guide/build) chooses a Baseline target per major.
+  Check the actual minimum browser, embedded webview and required web APIs.
+  Run the built result at its deployed base path and exercise deep links.
+- [SQLite](https://www.sqlite.org/whentouse.html) fits many local workloads.
+  Keep [WAL](https://sqlite.org/wal.html) on one host. Check the linked
+  library for the March 2026 WAL reset fix or a vendor backport before
+  relying on concurrent writes and checkpoints. Use a [consistent backup](https://www.sqlite.org/backup.html)
+  and test a restore.
+- [PostgreSQL](https://www.postgresql.org/support/versioning/) 19 reached
+  general availability on November 19. Verify hosting, extensions, backup
+  tooling and upgrade paths before selecting a major. Use a current patch
+  release on the supported branch the project can operate.
+
 ## Documentation and private operational state
 
 Repository documentation contains reusable procedures, project contracts and

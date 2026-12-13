@@ -9,6 +9,27 @@ basaltw agent doctor --capability development --tool codex --json
 basaltw agent doctor --all-capabilities --json
 ```
 
+## Review a refresh
+
+Compare `basaltw agent manifest . --capability skills --installation-context --json`
+in a checkout with the [installation matrix](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-skill-catalog.md).
+Distinguish the invoked source, saved setup receipt, delivered files and the
+active session's catalog. A newer developer checkout can report drift after
+a successful setup. If only `t3_agent_skill` fails, check for missing new
+references and the selected browser variant before troubleshooting the server.
+Compare a fresh doctor result with the saved record.
+
+- A healthy host can still have capacity warnings. Check home and root
+  separately. For a large Playwright cache, preview
+  `basaltw agent storage downloads --json`. If no bytes qualify, retain the
+  protected builds and report headroom. [Storage review](../../basaltwater-vm-triage/references/storage-cleanup.md)
+- If T3 is serving requests but cannot prevent sleep, verify current service
+  evidence. The owner can decide whether the host needs sleep protection.
+  Avoid restarting work or broadening permissions just to clear a warning.
+  [Headless sleep policy](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#sleep-inhibition-on-headless-hosts)
+
+## Interpret capability checks
+
 For managed browser checks, see [Playwright readiness](playwright.md).
 Use the `browser` capability only on hosts where that integration is expected.
 `--all-capabilities` requests every capability, including browser and T3.
@@ -33,6 +54,8 @@ SDL3_image appears in `project_bootstrap_required`; build the project's required
 versions rather than treating their absence as a broken host baseline.
 See [project tooling](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-tooling.md)
 for native bootstrap, repository Node versions, and capability limits.
+
+## Update terminal agents
 
 Preview terminal-agent updates before applying them as the account that owns
 the installation. Apply an update only when the user requested it:

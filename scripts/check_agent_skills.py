@@ -44,6 +44,8 @@ def audit(root: Path) -> dict:
             errors.append(f"{bundle.name}: missing SKILL.md")
             continue
         references = {p for p in (bundle / "references").rglob("*") if p.suffix.lower() == ".md" and p.is_file()}
+        guided = bundle / "references/guided.md"
+        direct_guide = False
         pending = [entry]
         unseen = references.copy()
         while pending:
@@ -51,16 +53,23 @@ def audit(root: Path) -> dict:
             text = source.read_text(encoding="utf-8")
             if source == entry:
                 errors.extend(f"{bundle.name}/SKILL.md: {message}" for message in _metadata(entry, text))
+            elif source == guided and not text.strip():
+                errors.append(f"{bundle.name}/references/guided.md: empty walkthrough")
             for _, target in markdown_links(text):
                 link = urlsplit(target)
                 if link.scheme or link.netloc or not link.path or link.path.startswith("/"):
                     continue
                 path = (source.parent / unquote(link.path)).resolve()
+                if source == entry and path == guided:
+                    direct_guide = True
                 if path in unseen:
                     unseen.remove(path)
                     pending.append(path)
         errors.extend(f"{p.relative_to(root).as_posix()}: unreachable from SKILL.md" for p in sorted(unseen))
+        if guided in references and guided not in unseen and not direct_guide:
+            errors.append(f"{bundle.name}/SKILL.md: link directly to references/guided.md")
         rows.append({"skill": bundle.name, "entrypoint_bytes": entry.stat().st_size,
+                     "guided_extra_bytes": guided.stat().st_size if guided in references else 0,
                      "reference_bytes": sum(p.stat().st_size for p in references)})
     if not rows:
         errors.append("no skill entrypoints found")

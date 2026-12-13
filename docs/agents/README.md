@@ -9,6 +9,7 @@ Start with the work in front of you. For changes to Basaltwater itself use the
 | Task | Guide |
 | --- | --- |
 | Implement and verify a change | [Project development](../../common/agent_skills/basaltwater-project-development/SKILL.md) · [Frontend design](../../common/agent_skills/basaltwater-frontend-design/SKILL.md) |
+| Choose a stack or change an architecture | [Design tradeoffs](../../common/agent_skills/basaltwater-project-development/references/architecture.md) · [Supported components](project-standards.md#select-supported-components) |
 | Adopt project conventions and tooling | [Standards](project-standards.md) · [Adoption](../../common/agent_skills/basaltwater-project-adoption/SKILL.md) · [Builds and runtimes](project-tooling.md) |
 | Find recipes, installed tools or deployment mappings | [Scoped environment reports](agent-environment.md) · [Tool inputs and outputs](agent-tool-inventory.md) |
 | Diagnose missing or stale guidance | [Skills by platform](agent-skill-catalog.md) · [Session access](agent-skill-access.md) · [Refresh](agent-skill-maintenance.md) |

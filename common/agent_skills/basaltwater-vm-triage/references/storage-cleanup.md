@@ -33,7 +33,7 @@ persistence, once, no network/temp writes/additional write grants. npm selects
 only default `~/.npm/_cacache`; Go preserves modules/toolchains; Podman approval
 covers the documented age/reference policy at execution time. Keep custom
 generated/evidence/browser cleanup with its reviewed owner workflow. See
-[host storage operations](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/storage-cleanup.md#host-evidence-and-approved-cache-operations).
+[host storage operations](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/storage-cleanup-evidence.md#host-evidence-and-approved-cache-operations).
 
 `npm cache verify` is a mutation: it garbage-collects cache entries, even when
 called offline. Use metadata inspection of the exact `_cacache` for read-only
@@ -68,20 +68,13 @@ retained. Tags do not pin images; the explicit `io.basaltwater.keep` label does.
 Retention uses creation time, not last use. Exact native image removal disables
 parent pruning; broad `image prune --all` also clears persistent cache mounts
 on some Podman versions. The full policy, safety guards, dynamic age threshold, and
-verification limits are in the [Podman cleanup reference](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/storage-cleanup.md#podman-image-cleanup).
+verification limits are in the [Podman cleanup reference](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/storage-cleanup-caches.md#podman-image-cleanup).
 
-Classify only a selected, bounded file list or a few relevant log excerpts.
-Prefer metadata, counters, and app-owned inventories before content. Where
-delegation is supported, use Luna at medium reasoning and standard service for
-bounded classification. Use low only for trivial deterministic work, and
-high/xhigh when concrete complexity warrants it. Return a tiny ranked finding list
-with evidence offsets or paths, confidence, and the next owner-app check.
-
-Do not send bulk logs, transcripts, base64, private database contents, or
-unredacted session material to a model. Redact selected excerpts before
-classification. If an unattended runner has no delegation capability, use
-deterministic local summaries and report what remains uncertain instead of
-dumping the source material into the task prompt or report.
+Start with local summaries, counters and owner inventories. If delegation
+is authorized and useful, follow [workload selection](../../basaltwater-subagents/references/model-selection.md#current-workload-choices).
+Bound the file count and bytes. Share only the needed metadata or redacted
+excerpts. Keep transcripts, databases, base64 and raw logs out of prompts.
+Return ranked findings with paths or offsets, uncertainty and the next check.
 
 ## Retention decision
 

@@ -144,13 +144,11 @@ normal development. A policy remains useful documentation without the CLI.
 
 ## Agent curation and timeline evidence
 
-Use Luna workers at medium reasoning and standard service for bounded
-classification of selected file lists or redacted log excerpts when delegation
-is available. Use low only for trivial deterministic work, and high/xhigh when
-concrete complexity warrants it. Prefer metadata, hashes, small contact sheets
-and representative samples; return a short list with exact paths and evidence
-offsets. Do not send bulk logs, private transcripts or databases to the parent
-or a worker. Without delegation, use deterministic summaries and document uncertainty.
+Prefer local summaries, hashes, small contact sheets and representative
+samples. Return a short list with paths, evidence offsets and uncertainty.
+Keep raw logs, transcripts and databases out of prompts. For authorized
+delegation, [bound the assignment](agent-subagents.md) to selected metadata
+or redacted excerpts.
 
 Preserve captures that explain milestones, UI changes, regressions, comparisons
 or released behavior. Propose a dated archive folder with original media and a

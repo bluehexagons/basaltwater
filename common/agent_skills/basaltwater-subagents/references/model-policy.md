@@ -50,7 +50,8 @@ Supply the actual session's options in a private file, for example
   is missing, all use token estimates. The default threshold is three
   recent samples and 80% initial acceptance. This is a screening rule.
   Require stronger evidence for consequential work. Review sparse
-  `trial_candidates` separately.
+  `trial_candidates` separately. When several provisional roles qualify,
+  the lowest estimated cost wins, then the lower effort.
 - Estimates use one Standard request with the task's expected input and
   output. Set both for the workload. A model's optional `long_context`
   supplies full-request rates strictly above `above_input_tokens`.

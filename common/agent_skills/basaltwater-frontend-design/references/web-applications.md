@@ -31,10 +31,15 @@
   assertions as complementary checks. Use the project's test setup and
   assert outcomes through user-facing controls and content.
 
-For a settings form, cause a recoverable save failure with the project's test
-fixture. Verify that the current draft is available for retry, save again, and
-reload to confirm the saved settings. Check the keyboard path to the error
-and retry controls.
+For a settings form, reject a save in the test fixture. Check that the draft
+survives, the error is announced and the user can reach Retry. Save again
+and reload. For competing requests, resolve an older response last and
+check that it cannot overwrite newer input.
+
+For a vertically scrolling web UI, test [reflow at 320 CSS pixels](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html)
+or the equivalent zoom. A comparison grid may need two dimensions. Keep
+that scrolling local and check that a sticky action bar leaves the
+[focused control visible](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html).
 
 See [Vercel's interface guidelines](https://vercel.com/design/guidelines),
 [WCAG 2.2](https://www.w3.org/TR/WCAG22/),

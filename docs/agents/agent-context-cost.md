@@ -121,6 +121,25 @@ own medium setting for all four. Check the actual runtime. Try high when
 verification or ambiguous edge cases dominate. Keep these choices outside
 the OpenAI-only selector.
 
+### Gemini
+
+Check the selected provider and Antigravity plan separately. The [Gemini API](https://aistudio.google.com/docs/pricing)
+quotes Standard USD per million tokens, again in input / cached / output
+order. Output includes thinking. These models share a 1,048,576-token
+input and output window. Check streaming and long-decode limits separately.
+
+| Model | USD per million | API thinking and trial use |
+| --- | --- | --- |
+| [Carbon](https://aistudio.google.com/docs/models/gemini-4-carbon) | 4 / 0.20 / 20 | Medium default, high for hard reasoning |
+| [Neon](https://aistudio.google.com/docs/models/gemini-4-neon) | 3 / 0.15 / 15 | High default, medium for interactive coding |
+| [Hydrogen](https://aistudio.google.com/docs/models/gemini-4-hydrogen) | 1.50 / 0.075 / 7.50 | High default, low for latency-sensitive work |
+
+[Thinking levels](https://aistudio.google.com/docs/thinking) differ even within
+Gemini 4. Neon and Hydrogen expose `xhigh` while Carbon tops out at `high`.
+Google lists an automatic [Argon to Carbon transition](https://aistudio.google.com/docs/models/gemini-4-argon)
+for December 15, 2026. Record the resolved model when comparing outcomes
+across an alias change.
+
 ## Keeping pricing guidance current
 
 1. Check `POLICY_VERIFIED_ON` and `POLICY_REVIEW_DAYS` in the setup policy.

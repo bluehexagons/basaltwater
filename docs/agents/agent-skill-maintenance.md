@@ -29,6 +29,19 @@ When adding or retiring a skill, check the selecting catalog and its rerun path.
 | CachyOS and Ubuntu WSL | [cachyos_steps.py](../../common/cachyos_steps.py), [wsl_steps.py](../../common/wsl_steps.py) |
 | Native Windows | [agent-skills.json](../../windows/agent-skills.json) |
 
+### One skill, two depths
+
+Keep the common outcome, tool boundaries and safety checks in `SKILL.md`.
+When examples help, add a directly linked `references/guided.md` with a
+representative case, observable result and recovery path. Either route can
+use a specialist procedure. Avoid copying a procedure into the walkthrough.
+
+Use the [same task at each depth](agent-subagents.md#match-guidance-to-the-assignment)
+before deciding that an example helps. The [Codex customization guide](https://learn.chatgpt.com/docs/customization/overview)
+describes loading references on demand. The [GPT-6.3 migration guide](https://developers.openai.com/api/docs/guides/latest-model#prompting-best-practices)
+recommends testing removal of broad instructions one change at a time.
+Preserve the product constraints and concrete checks that matter.
+
 ### Checks
 
 ```bash
@@ -41,21 +54,23 @@ make artifact-check
 - The offline documentation check validates local paths and headings, the
   managed discovery fields and reachability of each bundle's Markdown
   references. The JSON report ranks entrypoints by source bytes and separates
-  reference sizes. It measures neither prompt tokens nor actual reads.
+  reference sizes. Per skill, `guided_extra_bytes` is the size of the optional
+  walkthrough, already included in `reference_bytes`. Zero means absent.
+  These numbers measure neither prompt tokens nor actual reads.
   Run the Codex skill validator when available for YAML and naming checks.
 - Contract tests parse fenced bash, sh and fish examples for `basaltw` and
   `basaltwater-web` without executing operations. They also parse inline Linux
   doctor and manifest selectors, and validate follow-up examples against the
-  runner's current schema. Check effects and outputs against the implementation. Test affected providers and capability
-  combinations, including the existing-installation case.
+  runner's current schema. Check effects and outputs against the implementation.
+  Test affected providers and capability combinations, including the existing-installation case.
 - The wheel check compares the full set of skill paths with the checkout and
   exercises the installed CLI. For installer changes also run
   `tests.test_agent_skill_bundles` and `tests.test_agent_skill_catalog`.
 
 ### Compare skill behavior
 
-Use the same starting state, model, options, tools, task and budget. Vary the
-guidance only. Record which files were opened, observable outcomes, gaps and
+Use the same starting state, model, options, tools, task and budget. Vary only the
+guidance depth. Record which files were opened, observable outcomes, gaps and
 cost. Keep raw evidence private. Useful fixtures include the following.
 
 | Request | What to check |

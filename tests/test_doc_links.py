@@ -101,6 +101,25 @@ class DocumentationLinkTests(unittest.TestCase):
         self.write("README.md", "See [broken\nreference](missing.md)\n")
         self.assertEqual(check_links(self.root), ["README.md:1: missing local path: missing.md"])
 
+    def test_guided_walkthrough_is_one_hop_and_its_bytes_are_counted_once(self) -> None:
+        header = "---\nname: task\ndescription: Run a task\nmetadata:\n  managed-by: basaltwater\n---\n"
+        self.write("task/SKILL.md", header + "[details](references/steps.md)")
+        self.write("task/references/steps.md", "Steps")
+        self.assertEqual(audit(self.root)["skills"][0]["guided_extra_bytes"], 0)
+        self.write("task/references/steps.md", "[example](guided.md)")
+        self.write("task/references/guided.md", "  \n")
+        self.assertEqual(audit(self.root)["errors"], [
+            "task/references/guided.md: empty walkthrough",
+            "task/SKILL.md: link directly to references/guided.md",
+        ])
+        self.write("task/SKILL.md", header + "[details](references/steps.md) [guided](references/guided.md#steps)")
+        example = "# Steps\nTry α then β.\n"
+        self.write("task/references/guided.md", example)
+        result = audit(self.root)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["skills"][0]["guided_extra_bytes"], len(example.encode()))
+        self.assertEqual(result["reference_bytes"], len(example.encode()) + len("[example](guided.md)"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,39 +1,38 @@
 ---
 name: basaltwater-project-development
-description: Implement, verify and iterate on project changes, including refreshing existing development previews.
+description: Choose an architecture or stack, implement and verify changes, iterate and refresh development previews.
 metadata:
   managed-by: basaltwater
 ---
 
 # Project development
 
-Read applicable project instructions, then inspect the checkout, relevant
-callers, tests and configuration. Follow local full-file rules. Preserve
-unrelated work. Use native project commands and acceptance checks. The active
-session governs tools, browser access and delegation.
+Follow applicable project instructions, including full-file rules. Inspect
+callers, tests and configuration. Preserve unrelated work. The active session
+governs tools, browser use and delegation.
 
 ## Work and verify
 
-- Reproduce the issue or identify an observable outcome. Verify the change
-  through the affected workflow and review the diff for scope and secrets.
-- Keep verbose logs private. Return status, actionable failures and evidence
-  paths. Recover missing output after truncation. For noisy commands use
-  [capture and bounded reads](references/tool-output.md#capture-and-inspect).
-- Keep the job handle. Prefer completion notifications, otherwise space polls.
-  After a timeout check the same job and reconcile effects before retrying.
-- Report what changed, what passed and gaps. Before handoff or context loss,
+- Identify an observable outcome. Check it through the affected workflow,
+  run native project checks and review the diff for scope and secrets.
+- Retain job handles. Prefer completion notifications or space out polls.
+  Reconcile effects before retrying. Keep logs private and recover missing
+  output with [bounded reads](references/tool-output.md#capture-and-inspect).
+- Report changes, evidence and gaps. Before handoff or context loss,
   [checkpoint](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/handoffs.md)
-  the tested revision, dirty state, decisions, open jobs and next action.
-  Keep personal infrastructure, business details and raw evidence outside Git.
+  the revision, dirty state, open jobs and next action. Keep private details
+  and raw evidence outside Git.
+
+For guided work or a first unfamiliar change, use the [worked example](references/guided.md).
+For a new system or redesign, review [architecture and stack choices](references/architecture.md).
 
 ## Iterate on the outcome
 
-For “keep improving” requests, map the main workflows, sample representative
-cases and prioritize by impact. Fix and verify each material finding, then
-check adjacent paths or alternative causes. Revisit the original brief after
-each pass. Continue until a fresh pass finds no worthwhile in-scope change,
-the user’s limit is reached or a concrete blocker prevents further progress.
-Report coverage and why you stopped. Respect review-only and planning requests.
+For iteration requests, sample representative workflows, fix and verify
+material findings, then check adjacent paths and alternative causes. Revisit
+the brief. Continue until a fresh pass finds no useful in-scope change, a
+user limit is reached or a concrete blocker prevents further progress.
+Report coverage and the stopping reason. Respect review and planning scopes.
 
 ## Keep development previews current
 
