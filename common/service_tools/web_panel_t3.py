@@ -243,7 +243,7 @@ def render_dashboard(cache: StatusCache, web: Reading, *, pairing_available: boo
 </div></section>'''
 
 
-def render_workspace(state: Any) -> str:
+def render_workspace(state: Any, *, compact: bool = False) -> str:
     """Keep coding, schedules and updates in the native T3 interface."""
 
     if not state.features().t3:
@@ -262,11 +262,14 @@ def render_workspace(state: Any) -> str:
     label = "T3 access" if host_only else "Pair a device"
     pairing = (f'<a class="refresh-link" href="{PAIRING_PAGE}">{label}</a>' if pairing_available else
                '<p class="agent-help">Open the panel over HTTPS to pair a device.</p>')
-    return ('<section class="agent-panel t3-workspace" aria-labelledby="t3-workspace-heading">'
-            '<h2 id="t3-workspace-heading">Coding workspace</h2>'
-            '<p>Use T3 Code for coding conversations, provider selection, goals, worktrees, '
-            'schedules, pull requests and browser preview.</p>' + action + pairing +
-            '<p class="agent-help">Manage T3 updates in its environment settings. '
-            'Sign in or pair through T3 when requested.</p>'
-            '<p class="agent-help">Independent tasks retain Basaltwater’s run limits, '
-            'host operations and execution receipts. Existing tasks and history stay here.</p></section>')
+    heading = ('<section class="agent-panel t3-workspace" aria-labelledby="t3-workspace-heading">'
+               '<h2 id="t3-workspace-heading">Coding workspace</h2>')
+    if compact:
+        return heading + action + pairing + '</section>'
+    details = ('<p class="agent-help">Manage T3 updates in its environment settings. '
+               'Sign in or pair through T3 when requested.</p>')
+    if state.features().prompts:
+        details += ('<p class="agent-help">Independent tasks retain Basaltwater’s run limits, '
+                    'host operations and execution receipts. Existing tasks and history stay here.</p>')
+    return (heading + '<p>Use T3 Code for coding conversations, provider selection, goals, worktrees, '
+            'schedules, pull requests and browser preview.</p>' + action + pairing + details + '</section>')

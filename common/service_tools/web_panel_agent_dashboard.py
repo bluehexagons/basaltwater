@@ -11,6 +11,7 @@ from common.service_tools.web_panel_agent_display import (
     render_active, run_failed, run_label, running_time,
 )
 from common.service_tools.web_panel_agent_hub import agent_document
+from common.service_tools.web_panel_refresh import render_log_time
 from common.service_tools.web_panel_t3 import render_workspace
 from common.service_tools.web_panel_templates import render_heading
 from lib.diagnostic_redaction import redact_diagnostic_text as _redact_log_message
@@ -93,16 +94,7 @@ def render_agent_activity(state: Any, *, summary: str = "") -> str:
     return heading + metrics + '<div class="agent-activity-notes">' + "".join(notes) + '</div></section>'
 
 
-def render_dashboard(state: Any, style: str, tasks: list[dict[str, Any]], runs: list[dict[str, Any]],
-                      pending: dict[str, list[dict[str, Any]]], *, worker_note: str, error: str, summary: str, storage_error: bool) -> str:
-    """Summarize saved evidence without running tools or rendering other tabs."""
-    from common.service_tools import web_panel_maintenance as maintenance
-    from lib.agent_inbox import AgentInbox
-
-    features = state.features()
-    manager = state.agent_tasks
-    alert = '<aside class="status failed" role="alert">' + _escape(error or manager.error) + '</aside>' if error or manager.error else ''
-    metrics = _render_run_summary(tasks, runs, pending) if not storage_error else ''
+def _task_lists(tasks: list[dict[str, Any]], runs: list[dict[str, Any]], pending: dict[str, list[dict[str, Any]]]) -> str:
     attention = []
     for task in tasks:
         if not _task_needs_review(task, runs, pending):
@@ -112,7 +104,7 @@ def render_dashboard(state: Any, style: str, tasks: list[dict[str, Any]], runs: 
         if proposals:
             label = "Review follow-up" if len(proposals) == 1 else f"{len(proposals)} follow-ups to review"
             proposal = proposals[0].get("follow_up")
-            preview = str(proposal.get("reason", "")) if isinstance(proposal, dict) and features.prompts else ""
+            preview = str(proposal.get("reason", "")) if isinstance(proposal, dict) else ""
         else:
             label = task.get("stop_reason") or (run_label(latest).capitalize() if latest else "Needs review")
             preview = (latest.get("summary") or latest.get("message")) if latest else ""
@@ -128,13 +120,44 @@ def render_dashboard(state: Any, style: str, tasks: list[dict[str, Any]], runs: 
     left = '<section class="agent-dashboard-box"><div class="section-heading">' + render_heading('Needs attention', 'agents') + '<a href="/agents?view=tasks">Tasks</a></div>'
     left += '<ul class="agent-dashboard-list">' + ''.join(attention[:6]) + '</ul>' if attention else '<p class="endpoint">No saved tasks need review.</p>'
     if len(attention) > 6:
-        left += f'<p class="endpoint">{len(attention) - 6} more tasks need review.</p>'
+        remaining = len(attention) - 6
+        label = "1 more task needs" if remaining == 1 else f"{remaining} more tasks need"
+        left += f'<p class="endpoint">{label} review.</p>'
     left += '</section><section class="agent-dashboard-box"><div class="section-heading">' + render_heading('Recent runs', 'jobs') + '<a href="/agents?view=history">All run history</a></div>'
-    left += '<ul class="agent-dashboard-list">' + ''.join(recent) + '</ul>' if recent else '<p class="empty">No runs recorded. Start a one-time task or maintenance check.</p>'
-    if storage_error:
-        left = ('<section class="agent-dashboard-box"><p>Saved tasks and history are unavailable.</p>'
-                '<a href="/agents">Retry task storage</a>')
-    left += '</section>'
+    left += '<ul class="agent-dashboard-list">' + ''.join(recent) + '</ul>' if recent else '<p class="empty">No runs recorded. Run a task to see its report here.</p>'
+    return left + '</section>'
+
+
+def render_dashboard(state: Any, style: str, tasks: list[dict[str, Any]], runs: list[dict[str, Any]],
+                      pending: dict[str, list[dict[str, Any]]], *, worker_note: str, error: str, summary: str, storage_error: bool) -> str:
+    """Summarize saved evidence without running tools or rendering other tabs."""
+    from common.service_tools import web_panel_maintenance as maintenance
+    from lib.agent_inbox import AgentInbox
+
+    features = state.features()
+    manager = state.agent_tasks
+    workspace = render_workspace(state, compact=True)
+    actions = '<a class="refresh-link" href="/agents">Refresh status</a>'
+    metrics = active = ""
+    if features.prompts:
+        description = "Current work and reviews."
+        actions += '<a class="refresh-link agent-primary" href="/agents?view=new">New task</a>'
+        error = error or manager.error
+        if storage_error:
+            left = ('<section class="agent-dashboard-box"><p>Saved tasks and history are unavailable.</p>'
+                    '<a href="/agents">Retry task storage</a></section>')
+        elif not tasks and not runs:
+            left = ('<section class="agent-dashboard-box">' + render_heading("Start your first task", "agents")
+                    + '<p>Write a prompt or choose a template. You can save a draft, run once, or set a schedule.</p>'
+                    '<p><a href="/agents?view=templates">Browse templates</a></p>'
+                    '<p><a href="/agent-tools">Set up a guided system or data task</a></p></section>')
+        else:
+            metrics = _render_run_summary(tasks, runs, pending)
+            active = render_active(tasks, runs, time.time())
+            left = _task_lists(tasks, runs, pending)
+    else:
+        description = "Workspace access and runtime status." if features.t3 else "Runtime status and feedback."
+    alert = '<aside class="status failed" role="alert">' + _escape(error) + '</aside>' if error else ''
     right = ''
     if 'maintenance-agent' in features.pages:
         right += '<section class="agent-dashboard-box">' + render_heading('Maintenance', 'maintenance')
@@ -143,7 +166,11 @@ def render_dashboard(state: Any, style: str, tasks: list[dict[str, Any]], runs: 
             latest = records['reports'][-1] if records['reports'] else None
             right += '<p><strong>' + ('Automatic checks enabled' if policy['enabled'] else 'Manual checks only') + '</strong></p>'
             right += '<p class="endpoint">Automatic host checks ' + ('on' if policy['enabled'] and policy['host_checks'] else 'off') + ' · security audits ' + ('on' if policy['enabled'] and policy['security'] else 'off') + ' · housekeeping ' + ('on' if policy['enabled'] and policy['routines'] else 'off') + '</p>'
-            right += '<p class="endpoint">Last check: ' + _escape(latest['checked_at'] if latest else 'Not run') + (f' · {len(latest["issues"])} findings' if latest else '') + '</p>'
+            if latest:
+                count = len(latest["issues"])
+                right += f'<p class="endpoint">Last check: {render_log_time(latest["checked_at"], compact=True)} · {count} finding{"s" if count != 1 else ""}</p>'
+            else:
+                right += '<p class="endpoint">No checks recorded.</p>'
             right += f'<form method="post" action="/actions/maintenance-agent"><input type="hidden" name="csrf" value="{_escape(state.csrf_token)}"><button name="submit" value="run">Check once now</button></form>'
         except (OSError, ValueError, RuntimeError):
             right += '<p class="empty">Maintenance state unavailable. Open its tab for recovery guidance.</p>'
@@ -152,7 +179,7 @@ def render_dashboard(state: Any, style: str, tasks: list[dict[str, Any]], runs: 
         right += '<section class="agent-dashboard-box">' + render_heading('Operator inbox', 'notifications')
         try:
             mail = AgentInbox(manager.home).list('operator')
-            right += f'<p><strong>{len(mail)} unread message(s)</strong></p><p class="endpoint">Agent environment feedback and account-local messages.</p>'
+            right += f'<p><strong>{len(mail)} unread message{"s" if len(mail) != 1 else ""}</strong></p><p class="endpoint">Agent environment feedback and account-local messages.</p>'
             if mail:
                 right += '<p>' + _escape(_redact_log_message(mail[-1]['message'])[:180]) + '</p>'
         except (OSError, ValueError, RuntimeError):
@@ -160,13 +187,14 @@ def render_dashboard(state: Any, style: str, tasks: list[dict[str, Any]], runs: 
         right += '<a href="/agent-inbox">Read and archive feedback</a></section>'
     diagnostics = state.agent_diagnostics.snapshot()
     right += '<section class="agent-dashboard-box">' + render_heading('Runtime readiness', 'diagnostics')
-    right += '<p class="endpoint">' + _escape(worker_note) + '</p><p class="endpoint">Readiness: ' + _escape(diagnostics['status'].replace('_', ' ')) + '</p>'
+    if worker_note:
+        right += '<p class="endpoint">' + _escape(worker_note) + '</p>'
+    right += '<p class="endpoint">Readiness: ' + _escape(diagnostics['status'].replace('_', ' ')) + '</p>'
     right += '<a href="/agents?view=diagnostics">Installation and sign-in checks</a></section>'
-    actions = '<a class="refresh-link" href="/agents">Refresh status</a>'
     if features.prompts:
-        actions += '<a class="refresh-link agent-primary" href="/agents?view=new">New task</a>'
-    active = render_active(tasks, runs, time.time()) if features.prompts else ''
+        panels = '<div>' + left + '</div><div>' + workspace + right + '</div>'
+    else:
+        panels = workspace + right
     return agent_document(state, style, title="Agents dashboard", current="dashboard", actions=actions,
-        description="Current work, findings, maintenance, and feedback in one place.",
-        client="live" if summary else "static",
-        content=alert + summary + render_workspace(state) + metrics + active + '<div class="agent-dashboard-grid"><div>' + left + '</div><div>' + right + '</div></div>')
+        description=description, client="live" if summary else "static",
+        content=alert + summary + metrics + active + '<div class="agent-dashboard-grid">' + panels + '</div>')

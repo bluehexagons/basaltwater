@@ -181,7 +181,7 @@ def render_tasks(state: Any, tasks: list[dict[str, Any]], runs: list[dict[str, A
             continue
         target_rows = completed_rows if archive and selected == "all" else rows
         target_rows.append(_render_task(state, task, latest, pending_by_task.get(identifier, []), attention, now))
-    schedules = '<ul class="agent-task-list">' + "".join(rows) + '</ul>' if rows else '''<div class="agent-panel agent-start"><p><strong>No prompt tasks yet.</strong><br>Write a prompt, choose a starting template, or use Agent tools for a guided system or data task.</p><a class="refresh-link agent-primary" href="/agents?view=new">New task</a><a class="refresh-link" href="/agents?view=templates">Browse templates</a></div>'''
+    schedules = '<ul class="agent-task-list">' + "".join(rows) + '</ul>' if rows else '''<p class="empty"><strong>No prompt tasks yet.</strong> Start with a new task or template above, or <a href="/agent-tools">set up a guided system or data task</a>.</p>'''
     if completed_rows and not rows:
         schedules = '<p class="empty">No active or saved routine tasks. Finished one-time tasks are below.</p>'
     if selected != "all" and not rows:
@@ -193,5 +193,5 @@ def render_tasks(state: Any, tasks: list[dict[str, Any]], runs: list[dict[str, A
     if not storage_error and (tasks or selected != "all"):
         schedules = filter_links("tasks", selected, counts) + schedules
     task_count = "Unavailable" if storage_error else f"{len(tasks)} saved · {sum(run['status'] == 'running' for run in runs)} running · {sum(t['enabled'] and bool(repeat_seconds(t)) for t in tasks)} repeating · {sum(t['queued'] for t in tasks)} queued{_other_schedules(tasks)}"
-    task_section = f'''<section aria-labelledby="agent-tasks-heading"><div class="section-heading">{render_heading("Prompt tasks", "agents", heading_id="agent-tasks-heading")}<span class="count">{task_count}</span></div>{schedules}</section>'''
+    task_section = f'''<section aria-labelledby="agent-tasks-heading"><div class="section-heading">{render_heading("Saved tasks", "agents", heading_id="agent-tasks-heading")}<span class="count">{task_count}</span></div>{schedules}</section>'''
     return task_section

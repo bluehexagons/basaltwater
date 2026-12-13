@@ -283,7 +283,11 @@ class PanelFeatureTest(unittest.TestCase):
         self.assertIn('action="/actions/agent-diagnostics"', page)
         self.assertNotIn('class="agent-form"', page)
         self.assertNotIn('href="/agent-tools"', page)
-        self.assertIn("Manage T3 updates in its environment settings", page)
+        self.assertIn('href="/agents?view=t3"', page)
+        self.assertNotIn("Manage T3 updates", page)
+        workspace = panel.render_agents(self.state, panel._PAGE_STYLE, {"view": "t3"})
+        self.assertIn("Manage T3 updates in its environment settings", workspace)
+        self.assertNotIn("Independent tasks retain", workspace)
         self.assertNotIn('action="/actions/t3-update"', page)
         self.units.side_effect = None
         self.tool.side_effect = lambda name, home: "/test/claude" if name == "claude" else None

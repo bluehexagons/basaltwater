@@ -1157,7 +1157,7 @@ class AgentScreenTest(unittest.TestCase):
 
     def test_agent_dashboard_summarizes_saved_maintenance_and_inbox_without_running_checks(self) -> None:
         AgentInbox(self.temporary.name).send("worker", "operator", "password=private-value <feedback>")
-        records = {"reports": [{"checked_at": "fixture-check-time", "issues": [{"severity": "warning"}]}]}
+        records = {"reports": [{"checked_at": "2026-02-03T04:05:06+00:00", "issues": [{"severity": "warning"}]}]}
         with (
             patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"codex"}), maintenance=True)),
             patch.object(maintenance, "load_policy", return_value={**MAINTENANCE_DEFAULTS, "security": True, "routines": True}),
@@ -1170,8 +1170,12 @@ class AgentScreenTest(unittest.TestCase):
         maintenance_check.assert_not_called()
         readiness.assert_not_called()
         execute.assert_not_called()
-        self.assertIn("fixture-check-time · 1 findings", page)
-        self.assertIn("1 unread message(s)", page)
+        self.assertIn('<time data-local-time datetime="2026-02-03T04:05:06+00:00"', page)
+        self.assertIn("</time> · 1 finding</p>", page)
+        self.assertIn("1 unread message</strong>", page)
+        self.assertIn("Start your first task", page)
+        self.assertIn('href="/agents?view=templates"', page)
+        self.assertNotIn('aria-label="Agent workflow summary"', page)
         self.assertIn("&lt;feedback&gt;", page)
         self.assertNotIn("private-value", page)
         self.assertIn("Automatic host checks off · security audits off · housekeeping off", page)
@@ -1182,14 +1186,20 @@ class AgentScreenTest(unittest.TestCase):
 
     def test_agent_dashboard_respects_feature_gates_and_storage_permission_failures(self) -> None:
         with patch.object(maintenance, "load_policy") as load_policy, patch.object(AgentInbox, "list", return_value=[]) as inbox:
-            with patch.object(self.state, "features", return_value=PanelFeatures(t3=True)):
+            with (patch.object(self.state, "features", return_value=PanelFeatures(t3=True)),
+                  patch.object(self.state.agent_tasks, "snapshot") as snapshot):
                 page = agents.render_agents(self.state, panel._PAGE_STYLE, {})
+                self.assertEqual(page, agents.render_agents(self.state, panel._PAGE_STYLE, {"view": "dashboard"}))
+            snapshot.assert_not_called()
+            self.assertIn("Coding workspace", page)
+            for unavailable in ("Work queue", "Recent runs", "Manage T3 updates", "?view=tasks", "?view=history"):
+                self.assertNotIn(unavailable, page)
             load_policy.assert_not_called()
             self.assertNotIn('action="/actions/maintenance-agent"', page)
             self.assertNotIn('href="/agents?view=new"', page)
             with patch.object(self.state, "features", return_value=PanelFeatures()):
                 agents.render_agents(self.state, panel._PAGE_STYLE, {})
-            self.assertEqual(inbox.call_count, 1)
+            self.assertEqual(inbox.call_count, 2)
         with (
             patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"codex"}), maintenance=True)),
             patch.object(self.state.agent_tasks, "snapshot", side_effect=PermissionError("Unreadable <tasks>")),
@@ -1680,9 +1690,11 @@ class AgentScreenTest(unittest.TestCase):
                 self.assertIn('aria-label="Agents"', page)
                 if view == "new":
                     self.assertIn('class="agent-form"', page)
-                    self.assertNotIn('<details><summary>Create a prompt task</summary>', page)
+                    self.assertIn("<h1>New prompt task</h1>", page)
+                    self.assertNotIn('href="/agents?view=new"', page)
                 else:
-                    self.assertIn("Task templates</h2>", page)
+                    self.assertIn("<h1>Task templates</h1>", page)
+                    self.assertNotIn('href="/agents?view=templates"', page)
                     self.assertNotIn('class="agent-form"', page)
                 self.assertEqual(self.state.agent_tasks.snapshot(), before)
         execute.assert_not_called()

@@ -29,7 +29,7 @@ def _render_task_context(manager: AgentTasks, identifier: str) -> str:
 <p>Managed workspace: <code>{_escape(workspace.get('path') or 'Not selected')}</code></p>
 {'<p class="agent-help">A persistence change will reset this context when its next run starts.</p>' if context.get('reset_pending') else ''}
 <h3>Saved checkpoint</h3><pre>{_escape(_redact_log_message(context['checkpoint'])) if context['checkpoint'] else 'No checkpoint saved yet.'}</pre>
-<h3>Retained evidence</h3><ol>{receipts}</ol><p class="agent-help">Resetting context keeps workspaces and receipts. Native T3 thread binding awaits stable-release qualification.</p></section>'''
+<h3>Retained evidence</h3><ol>{receipts}</ol><p class="agent-help">Resetting context keeps workspaces and receipts.</p></section>'''
 
 
 def _render_receipt(manager: AgentTasks, reference: str, csrf: str = "") -> str:
@@ -105,10 +105,10 @@ def render_history(state: Any, query: dict[str, str], tasks: list[dict[str, Any]
         if selected in {"all", group}:
             history.append(_render_run(manager, run, state.csrf_token, now, selected=query.get("run") == run["id"],
                                        saved=run["task"]["id"] in saved_ids))
-    history_count = "Unavailable" if storage_error else f"Latest {len(runs)} runs · {_duration(sum(_run_seconds(run, now) for run in runs if run['status'] != 'running'))} recorded runtime"
+    history_count = "Unavailable" if storage_error else f"{len(runs)} run{'s' if len(runs) != 1 else ''} · {_duration(sum(_run_seconds(run, now) for run in runs if run['status'] != 'running'))} recorded runtime"
     history_empty = "Run history could not be loaded. Retry after restoring task storage." if storage_error else "No prompt runs have been recorded. Run a task to see its report here."
     filters = ""
     if not storage_error and (runs or selected != "all"):
         filters = filter_links("history", selected, counts)
         history_empty = 'No runs match this filter. <a href="/agents?view=history">Show all runs</a>'
-    return context_html + f'''<section aria-labelledby="agent-history-heading"><div class="section-heading">{render_heading("Run history", "jobs", heading_id="agent-history-heading")}<span class="count">{history_count}</span></div>{filters}<div class="agent-history">{''.join(history) or '<p class="empty">' + history_empty + '</p>'}</div></section>'''
+    return context_html + f'''<section aria-labelledby="agent-history-heading"><div class="section-heading">{render_heading("Recent runs", "jobs", heading_id="agent-history-heading")}<span class="count">{history_count}</span></div>{filters}<div class="agent-history">{''.join(history) or '<p class="empty">' + history_empty + '</p>'}</div></section>'''

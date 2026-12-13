@@ -131,7 +131,7 @@ def _submit_buttons(*, editing: bool, follow_up: bool, approve_label: str,
 
 def render_editor(state: Any, features: PanelFeatures, defaults: dict[str, Any], source_note: str,
                   templates: dict[str, dict[str, Any]], models_cache: list[dict[str, Any]], *,
-                  selected: str, prepared: bool, submitted: bool, ready: bool, codex_installed: bool) -> str:
+                  selected: str, submitted: bool, ready: bool, codex_installed: bool) -> str:
     manager = state.agent_tasks
     editing = bool(defaults["id"])
     alert = ""
@@ -197,7 +197,7 @@ def render_editor(state: Any, features: PanelFeatures, defaults: dict[str, Any],
     start = _date_field(defaults["start_at"])
     context_label = {"fresh": "Fresh conversation", "checkpoint": "Checkpoint", "conversation": "Same conversation"}.get(defaults["persistence"], defaults["persistence"])
     workspace_label = {"existing": "Selected directory", "directory": "Task directory", "worktree": "Git worktree", "run-directory": "New run directory"}.get(defaults["workspace"], defaults["workspace"])
-    composer = f'''<div class="agent-panel">{render_heading("Edit prompt task" if editing else "Review prepared task" if prepared else "New prompt task", "agents")}
+    composer = f'''<div class="agent-panel">{render_heading("Task details", "agents")}
 {f'<p class="agent-help">{_escape(source_note)}</p>' if source_note else ''}
 {_render_inspection_access(defaults)}<form class="agent-form" method="post" action="/actions/agent-task/save">
 <input type="hidden" name="csrf" value="{_escape(state.csrf_token)}"><input type="hidden" name="id" value="{_escape(defaults['id'])}">

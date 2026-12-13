@@ -19,7 +19,6 @@ from common.service_tools.web_panel_agent_hub import agent_document
 from common.service_tools.web_panel_agent_tasks import render_tasks
 from common.service_tools.web_panel_features import PanelFeatures
 from common.service_tools.web_panel_t3 import render_workspace
-from common.service_tools.web_panel_templates import render_heading
 from lib.agent_cli import _tool_path
 from lib.agent_task_api import worker_status
 from lib.agent_task_policy import task_policy_issues
@@ -86,8 +85,6 @@ _STYLE = """
 .agent-helper { padding: 12px 18px; }
 .agent-helper > details { margin: 0; }
 .agent-helper > details > summary { padding: 0; display: list-item; }
-.agent-start { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.agent-start p { flex: 1 1 260px; margin: 0; }
 .agent-template { display: block; padding: 12px 0; border-top: 1px solid var(--accent-soft); text-decoration: none; color: var(--accent); }
 .agent-template span { display: block; color: var(--muted); font-size: .8rem; margin-top: 4px; }
 .agent-template small { display: block; color: var(--muted); font-size: .75rem; margin-top: 5px; }
@@ -238,12 +235,16 @@ def render_agents(state: Any, style: str, query: dict[str, str], *, error: str =
             description="Your coding workspace, managed by T3 Code.",
             client="live" if summary else "static",
             content=summary + (render_workspace(state) or '<p class="empty">T3 Code is not configured on this host.</p>'))
-    if query.get("view") == "diagnostics" or not features.prompts and query:
+    dashboard = (not query or query.get("view") == "dashboard") and submitted is None and not prepared
+    if dashboard and not features.prompts:
+        return render_dashboard(state, style + _STYLE, [], [], {}, worker_note="", error=error,
+                                summary="", storage_error=False)
+    if query.get("view") == "diagnostics" or not features.prompts:
         return agent_document(state, style + _STYLE, title="Agent readiness", current="diagnostics",
             description="Inspect installed runtimes, sign-in readiness, and maintenance holds.",
             actions='<a class="refresh-link" href="/agents?view=diagnostics">Refresh status</a>',
             content=_render_diagnostics(state.agent_diagnostics.snapshot(), state.csrf_token,
-                                        maintenance="maintenance-agent" in features.pages) + render_workspace(state))
+                                        maintenance="maintenance-agent" in features.pages))
     manager: AgentTasks = state.agent_tasks
     snapshot = {"tasks": [], "runs": []}
     storage_error = False
@@ -253,7 +254,7 @@ def render_agents(state: Any, style: str, query: dict[str, str], *, error: str =
         storage_error = True
         error = error or str(exc)
     tasks, runs = snapshot["tasks"], snapshot["runs"]
-    if (not query or query.get("view") == "dashboard") and submitted is None and not prepared:
+    if dashboard:
         pending = pending_follow_ups(manager, tasks, runs)
         return render_dashboard(state, style + _STYLE, tasks, runs, pending, worker_note=_worker_note(manager),
                                 error=error, summary=summary, storage_error=storage_error)
@@ -268,27 +269,38 @@ def render_agents(state: Any, style: str, query: dict[str, str], *, error: str =
     if composing or query.get("view") == "templates":
         templates = _available_templates(state.manifest, manager.home, features)
     needs_codex = True
+    new_task = '<a class="refresh-link agent-primary" href="/agents?view=new">New task</a>'
     if history_view or not composing and query.get("view") != "templates":
+        actions = '<a class="refresh-link" href="/agents?view=templates">Templates</a>' + new_task
         now = time.time()
         main = _overview(manager, query, history_view, render_active(tasks, runs, now))
         if history_view:
+            title = "Run history"
+            description = "Reports, evidence, and follow-up decisions."
             main += render_history(state, query, tasks, runs, now, storage_error=storage_error)
         else:
+            title = "Prompt tasks"
+            description = "Run once, schedule a routine, or continue a bounded goal."
             pending = pending_follow_ups(manager, tasks, runs)
             main += render_tasks(state, tasks, runs, pending, now, storage_error=storage_error,
                                  selected=query.get("filter", "all"))
     elif query.get("view") == "templates":
-        template_links = _render_templates("", templates)
-        catalog = f'<section>{render_heading("Task templates", "agent-tools")}<p class="endpoint">Choose a starting point, then review and submit its prompt. Selecting a template never runs or schedules work. Templates follow configured features and detected commands; detection does not verify health or sign-in.</p><p class="endpoint">Prefer step-by-step setup? <a href="/agent-tools">Open guided system and data tasks →</a></p>{template_links}</section>'
-        main = render_workspace(state) + catalog
+        title = "Task templates"
+        description = "Choose a starting point and review the prompt. Selecting a template never runs or schedules work."
+        actions = new_task
+        main = ('<p class="endpoint">Prefer step-by-step setup? <a href="/agent-tools">Open guided system and data tasks →</a></p>'
+                + _render_templates("", templates))
     else:
         defaults, source_note, source_error = editor_settings(
             manager, query, tasks, runs, templates, submitted=submitted, prepared=prepared,
         )
         error = error or source_error
         needs_codex = defaults["storage_operation"] in {"none", "review"}
+        title = "Edit prompt task" if defaults["id"] else "Review prepared task" if prepared else "New prompt task"
+        description = "Review the prompt, permissions, and schedule before submitting."
+        actions = ""
         main = render_editor(state, features, defaults, source_note, templates, codex_models(manager.home),
-                             selected=query.get("template", ""), submitted=submitted is not None, prepared=prepared,
+                             selected=query.get("template", ""), submitted=submitted is not None,
                              ready=ready, codex_installed=codex_installed)
 
     alert_title = "Task storage unavailable" if storage_error else "Agent tools need attention"
@@ -303,8 +315,6 @@ def render_agents(state: Any, style: str, query: dict[str, str], *, error: str =
         alert += '<p class="empty">Prompt execution requires a non-root panel account with its own home directory. Diagnostics remain available.</p>'
     elif not codex_installed and needs_codex:
         alert += '<p class="empty">Install and sign in to Codex as the panel account to run prompts. T3 Code is optional.</p>'
-    actions = '<a class="refresh-link" href="/agents?view=templates">Templates</a><a class="refresh-link agent-primary" href="/agents?view=new">New task</a>'
-    return agent_document(state, style + _STYLE, title="Run history" if history_view else "Task templates" if query.get('view') == 'templates' else "Prompt tasks",
+    return agent_document(state, style + _STYLE, title=title, description=description,
         current="history" if history_view else "tasks", client="live" if summary else "static",
-        content=alert + summary + main, actions=actions,
-        description="Reports, evidence, and follow-up decisions." if history_view else "Run once, schedule a routine, or continue a bounded goal.")
+        content=alert + summary + main, actions=actions)
