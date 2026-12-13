@@ -5,21 +5,22 @@ from __future__ import annotations
 from common.service_tools.web_panel_publishing_components import (
     _checkbox, _disclose, _escape, _hidden, _input, _link, _panel, _select, _status, _time,
 )
+from common.service_tools.web_panel_publishing_navigation import href
 from lib.publishing_release_workflow import workspace_route_available
-from lib.publishing_runners import ACTIVE, pool_for, route_state
-from lib.publishing_store import digest
+from lib.publishing_runners import ACTIVE, pool_for, revision, route_state
 
 
 _STATES = {
     "idle": ("Idle", "success"), "busy": ("Busy", "active"), "offline": ("Offline", "neutral"),
     "unavailable": ("Check label or ID", "attention"), "reserved": ("Reserved", "active"),
-    "unknown": ("Check dispatch", "attention"), "queued": ("Queued", "active"), "running": ("Running", "active"),
+    "unknown": ("Check dispatch", "attention"), "queued": ("Queued on GitHub", "active"), "running": ("Running", "active"),
+    "waiting": ("Waiting for runner", "active"), "branch-changed": ("Branch changed", "attention"),
     "passed": ("Passed", "success"), "failed": ("Failed", "error"), "cancelled": ("Cancelled", "neutral"),
     "rejected": ("Dispatch rejected", "error"), "released": ("Reservation released", "neutral"),
 }
 
 
-def _receipt(group, job, form, identity, ready):
+def _receipt(group, job, form, identity, ready, position=None):
     from common.service_tools.web_panel_publishing_workflow import href as review
 
     actions = "https://github.com/" + group["github_repository"] + "/actions"
@@ -30,7 +31,11 @@ def _receipt(group, job, form, identity, ready):
     note = ""
     if job["run"]:
         controls += f'<a href="{_escape(actions)}/runs/{job["run"]}">Run #{job["run"]}</a>'
-    if state in ACTIVE:
+    if state == "waiting":
+        controls = form("runner-cancel", fields, "Cancel request")
+    elif state == "branch-changed":
+        note = '<p>The default branch changed. Review the new branch and submit a new build if needed.</p>'
+    elif state in ACTIVE:
         if job["run"]:
             controls += form("runner-check", fields, "Check run")
         else:
@@ -44,8 +49,13 @@ def _receipt(group, job, form, identity, ready):
                      _link("Open project", "project", group=group["id"]))
     elif state == "rejected":
         note = '<p>Check Actions write access, rate limits and the workflow’s dispatch inputs.</p>'
+    details = [job["workflow"], job["branch"]]
+    if position:
+        details.append(f"Queue position {position}")
+    elif job.get("name"):
+        details.append(job["name"])
     return ('<li><div class="runner-row"><div><strong>' + _escape(version) + '</strong> ' + _status(*_STATES[state]) +
-            '<small>' + _escape(" · ".join([job["workflow"], job["branch"], job["name"]])) +
+            '<small>' + _escape(" · ".join(details)) +
             ' · ' + _time(job["created"]) + '</small></div><div class="publishing-links">' + controls + '</div></div>' + note + '</li>')
 
 
@@ -87,7 +97,7 @@ def render_runners(manager, group_id, form, tools, draft):
                       'Project settings or import one here.</p>' + next_step)
     if not group:
         return _panel("Project unavailable", _link("Choose an active private project", "runners"))
-    identity = _hidden("group", group["id"]) + _hidden("revision", digest([group, pool]))
+    identity = _hidden("group", group["id"]) + _hidden("revision", revision(group, pool))
     project = _link(group["title"], "project", group=group["id"])
     picker = ""
     if len(groups) > 1:
@@ -109,7 +119,8 @@ def render_runners(manager, group_id, form, tools, draft):
         content += ('<section class="publishing-card runner-dispatch"><div class="runner-row"><h2>New build</h2>' +
                     capacity + '</div>' + build +
                     '<p class="publishing-muted">Runs on <strong>' + _escape(pool["branch"]) +
-                    '</strong> using the least recently assigned idle runner. Storefront uploads require separate approval.</p></section>')
+                    '</strong>. If no matching runner is free, the build waits and starts automatically when one is available. '
+                    'Storefront uploads require separate approval.</p></section>')
     content += '<div class="runner-columns">'
     rows = ""
     for route in pool["routes"]:
@@ -132,9 +143,25 @@ def render_runners(manager, group_id, form, tools, draft):
                     '<p class="publishing-muted">The <a href="/credentials#github-token">publisher’s GitHub account</a> needs '
                     'repository admin access to list runners and Actions write access to start builds.</p>')
     content += '</section>'
-    receipts = "".join(_receipt(group, job, form, identity, ready) for job in pool["jobs"])
+    waiting = [job for job in reversed(pool["jobs"]) if job["state"] == "waiting"]
+    queue = ""
+    if waiting:
+        warning = ('<p role="alert">Could not check capacity. Check GitHub sign-in and repository access. '
+                   'The publisher will retry automatically.</p>' if pool.get("failures") else "")
+        queue = ('<h3 data-waiting>Waiting for a runner · ' + str(len(waiting)) + '</h3>' + warning +
+                 '<p class="publishing-muted">Oldest eligible request first. Next check scheduled for ' +
+                 _time(pool["next_at"]) + '.</p><ul class="runner-list">' +
+                 "".join(_receipt(group, job, form, identity, ready, i) for i, job in enumerate(waiting, 1)) + '</ul>')
+    receipts = "".join(_receipt(group, job, form, identity, ready) for job in pool["jobs"] if job["state"] != "waiting")
+    if queue and receipts:
+        queue += '<h3>Recent requests</h3>'
     content += ('<section class="publishing-card" id="build-requests"><div class="runner-row"><h2>Build requests</h2>' +
-                _link("All build jobs", "build-jobs") + '</div>' +
-                ('<ul class="runner-list">' + receipts + '</ul>' if receipts else
-                 '<p class="publishing-muted">Builds started here will appear with their GitHub run links.</p>') + '</section>')
-    return content + '</div></div>'
+                _link("All build jobs", "build-jobs") + '</div>' + queue +
+                ('<ul class="runner-list">' + receipts + '</ul>' if receipts else "") +
+                ('' if pool["jobs"] else '<p class="publishing-muted">Builds started here will appear with their GitHub run links.</p>') +
+                '</section>')
+    content += '</div></div>'
+    if waiting and not draft:
+        return (f'<div data-runner-queue="{_escape(href("runners", group=group["id"]))}">'
+                '<div role="status" data-queue-error></div>' + content + '</div>')
+    return content

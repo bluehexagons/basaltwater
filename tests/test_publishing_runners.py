@@ -9,8 +9,9 @@ from unittest.mock import patch
 
 from lib.publishing import Publishing
 from lib.publishing_rollouts import archive_group, import_github_group, removal_review
-from lib.publishing_runners import RunnerError, operate, pool_for, route_state
+from lib.publishing_runners import LEASE, RunnerError, dispatch_waiting, operate, pool_for, revision, route_state
 from lib.publishing_store import PublishingBusy, digest, file_lock
+from lib.publishing_worker import work
 
 
 def runner(key):
@@ -41,6 +42,7 @@ class PublishingRunnerTests(unittest.TestCase):
         self.assertEqual(token, "fixture")
         return {"/repos/example/game": self.repo,
                 "/repos/example/game/actions/workflows/export.yml": self.workflow,
+                "/repos/example/game/actions/workflows/mac.yml": {"path": ".github/workflows/mac.yml", "state": "active"},
                 "/repos/example/game/actions/runners?per_page=100": {"total_count": 2, "runners": self.runners},
                 "/repos/example/game/actions/runs?event=workflow_dispatch&per_page=100": {"workflow_runs": self.runs},
                 "/repos/example/game/actions/runs/77": {"id": 77, "status": "completed", "conclusion": "success"}}[path]
@@ -50,7 +52,7 @@ class PublishingRunnerTests(unittest.TestCase):
             return pool_for(db, self.key)
 
     def submit(self, action, **fields):
-        values = {"group": self.key, "revision": digest([self.group, self.pool()]), **fields}
+        values = {"group": self.key, "revision": revision(self.group, self.pool()), **fields}
         operate(self.manager, "runner-" + action, values, "operator")
 
     def register(self):
@@ -63,7 +65,7 @@ class PublishingRunnerTests(unittest.TestCase):
 
     def test_distribute_and_track_exact_dispatch(self):
         self.register()
-        revision = digest([self.group, self.pool()])
+        previous = revision(self.group, self.pool())
         self.build()
         self.https.assert_called_once_with("api.github.com", timeout=8)
         request = self.https.return_value.request
@@ -72,7 +74,7 @@ class PublishingRunnerTests(unittest.TestCase):
                          {"ref": "main", "inputs": {"runner_label": "export-1", "version": "v1"}})
         self.assertEqual(self.pool()["jobs"][0]["run"], 77)
         with self.assertRaisesRegex(RunnerError, "changed"):
-            self.build(revision=revision)
+            self.build(revision=previous)
         with self.assertRaisesRegex(RunnerError, "open request"):
             self.build()
         self.assertEqual(request.call_count, 1)
@@ -81,10 +83,10 @@ class PublishingRunnerTests(unittest.TestCase):
         self.build("v2")
         self.assertEqual([j["runner"] for j in self.pool()["jobs"]], [2, 1])
         self.assertEqual(self.pool()["jobs"][1]["state"], "running")
-        with self.assertRaisesRegex(RunnerError, "free"):
-            self.build("v3")
-        self.submit("check", job=self.pool()["jobs"][1]["id"])
-        self.assertEqual(self.pool()["jobs"][1]["state"], "passed")
+        self.build("v3")
+        self.assertEqual(self.pool()["jobs"][0]["state"], "waiting")
+        self.submit("check", job=self.pool()["jobs"][2]["id"])
+        self.assertEqual(self.pool()["jobs"][2]["state"], "passed")
         self.assertNotIn("fixture", json.dumps(self.pool()))
         self.assertIsNone(removal_review(self.manager, self.key))
 
@@ -98,16 +100,147 @@ class PublishingRunnerTests(unittest.TestCase):
         self.runners[0]["busy"] = True
         self.runners[1]["status"] = "offline"
         self.runs = [{"id": 78, "status": "completed", "conclusion": "failure"}]
-        with self.assertRaisesRegex(RunnerError, "free"):
-            self.build("v3")
-        self.assertEqual(self.pool()["jobs"][0]["state"], "failed")
+        self.build("v3")
+        self.assertEqual(self.pool()["jobs"][1]["state"], "failed")
         self.runners[0]["busy"] = False
         self.runners[1]["labels"].append({"name": "EXPORT-1", "type": "custom"})
-        with self.assertRaisesRegex(RunnerError, "free"):
-            self.build("v3")
+        self.submit("refresh")
         pool = self.pool()
         self.assertEqual(route_state(pool, pool["routes"][0]), "unavailable")
         self.assertEqual(self.https.call_count, 2)
+
+    def waiting(self):
+        self.register()
+        for item in self.runners:
+            item["busy"] = True
+        self.build()
+        self.https.assert_not_called()
+
+    def retry(self):
+        with patch("lib.publishing_runners.now", return_value=self.pool()["next_at"] + 1):
+            dispatch_waiting(self.manager)
+
+    def test_tick_recovers_oldest_first_after_restart_and_stops_when_empty(self):
+        self.waiting()
+        self.build("v2")
+        self.manager = Publishing(str(self.manager.home))
+        with patch.object(self.manager, "start_worker") as start:
+            self.manager.tick()
+            start.assert_not_called()
+            with patch("lib.publishing.now", return_value=self.pool()["next_at"]):
+                self.manager.tick()
+            start.assert_called_once_with(queue="runners")
+            start.reset_mock()
+            self.runners[0]["busy"] = False
+            self.runners[1]["busy"] = False
+            self.build("v3")
+            self.https.assert_not_called()
+            with file_lock(self.manager.store.root / LEASE):
+                self.manager.tick()
+                start.assert_not_called()
+            with file_lock(self.manager.store.root / f"runners-{self.key}.lock"):
+                dispatch_waiting(self.manager)
+                self.https.assert_not_called()
+            work(self.manager, queue="runners")
+            self.assertEqual([j["state"] for j in self.pool()["jobs"]], ["waiting", "waiting", "queued"])
+            self.runs = [{"id": 77, "status": "in_progress"}]
+            self.response.read.return_value = b'{"workflow_run_id": 78}'
+            self.retry()
+            self.assertEqual([j["runner"] for j in self.pool()["jobs"]], [None, 2, 1])
+            # The first run fell outside the recent page. Its exact check frees host 1.
+            self.runs = [{"id": 78, "status": "in_progress"}]
+            self.response.read.return_value = b'{"workflow_run_id": 79}'
+            self.retry()
+            self.assertEqual([j["state"] for j in self.pool()["jobs"]], ["queued", "running", "passed"])
+            self.assertNotIn("next_at", self.pool())
+            self.manager.tick()
+            start.assert_not_called()
+            self.assertEqual(self.https.call_count, 3)
+
+    def test_cancel_duplicate_and_registration_guards(self):
+        self.waiting()
+        with self.assertRaisesRegex(RunnerError, "open request"):
+            self.build()
+        with self.assertRaisesRegex(RunnerError, "Register"):
+            self.submit("build", workflow="missing.yml", version="v1")
+        self.submit("remove", route=self.pool()["routes"][0]["id"])
+        with self.assertRaisesRegex(RunnerError, "last one"):
+            self.submit("remove", route=self.pool()["routes"][0]["id"])
+        before = revision(self.group, self.pool())
+        self.retry()
+        job = self.pool()["jobs"][0]["id"]
+        with self.assertRaises(RunnerError):
+            self.submit("release", job=job, confirmation="yes")
+        self.submit("cancel", job=job, revision=before)
+        self.assertEqual(self.pool()["jobs"][0]["cancelled_by"], "operator")
+        self.assertNotIn("next_at", self.pool())
+        self.runners[1]["busy"] = False
+        dispatch_waiting(self.manager)
+        self.https.assert_not_called()
+        self.build()
+        with self.assertRaisesRegex(RunnerError, "still waiting"):
+            self.submit("cancel", job=self.pool()["jobs"][0]["id"])
+
+    def test_backoff_privacy_archive_and_branch_changes(self):
+        self.waiting()
+        self.runners[0]["busy"] = False
+        archive_group(self.manager, self.key, digest(self.group), archived=True)
+        self.retry()
+        archive_group(self.manager, self.key, digest({**self.group, "archived": True}), archived=False)
+        with patch("lib.publishing_runners._metadata", side_effect=TimeoutError("private diagnostic")):
+            for delay in (60, 120, 240, 480, 900, 900):
+                instant = self.pool()["next_at"] + 1
+                self.retry()
+                self.assertEqual(self.pool()["next_at"], instant + delay)
+        self.assertNotIn("private diagnostic", json.dumps(self.pool()))
+        with patch.dict(self.repo, private=False):
+            self.retry()
+        self.repo["default_branch"] = "other"
+        self.retry()
+        self.assertNotIn("failures", self.pool())
+        self.assertNotIn("next_at", self.pool())
+        self.assertEqual(self.pool()["jobs"][0]["state"], "branch-changed")
+        self.https.assert_not_called()
+
+    def test_worker_does_not_replay_uncertain_or_rejected_dispatches(self):
+        self.waiting()
+        self.build("v2")
+        self.runners[0]["busy"] = False
+        self.runners[1]["busy"] = False
+        self.https.return_value.request.side_effect = TimeoutError()
+        self.retry()
+        self.https.return_value.request.side_effect = None
+        self.response.status = 422
+        self.retry()
+        dispatch_waiting(self.manager)
+        self.assertEqual([j["state"] for j in self.pool()["jobs"]], ["rejected", "unknown"])
+        self.assertEqual([j["runner"] for j in self.pool()["jobs"]], [2, 1])
+        self.assertEqual(self.https.call_count, 2)
+
+    def test_archiving_during_capacity_check_prevents_dispatch(self):
+        self.waiting()
+        self.runners[0]["busy"] = False
+
+        def archive_during_lookup(path, token, *, timeout):
+            if "/runners?" in path:
+                archive_group(self.manager, self.key, digest(self.group), archived=True)
+            return self.read(path, token, timeout=timeout)
+
+        with patch("lib.publishing_runners._metadata", side_effect=archive_during_lookup):
+            self.retry()
+        self.https.assert_not_called()
+        self.assertEqual(self.pool()["jobs"][0]["state"], "waiting")
+
+    def test_idle_workflow_can_pass_a_blocked_one_and_queue_is_bounded(self):
+        self.waiting()
+        self.submit("register", choice="2:export-2", workflow="mac.yml")
+        self.submit("remove", route=self.pool()["routes"][1]["id"])
+        self.runners[1]["busy"] = False
+        self.submit("build", workflow="mac.yml", version="v1")
+        self.assertEqual(self.pool()["jobs"][0]["runner"], 2)
+        self.assertEqual(self.pool()["jobs"][1]["state"], "waiting")
+        with patch("lib.publishing_runners.MAX_WAITING", 1), self.assertRaisesRegex(RunnerError, "waiting builds"):
+            self.build("v2")
 
     def test_reserve_before_send_and_require_explicit_recovery(self):
         self.register()

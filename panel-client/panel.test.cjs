@@ -181,6 +181,38 @@ test('legacy publishing bookmarks redirect only recognized anchors on the origin
   assert.equal(redirect('#constructor'), undefined);
 });
 
+test('runner queue preserves in-progress edits and stops polling after dispatch', async () => {
+  const input = {value: 'v2', defaultValue: ''};
+  const current = new Element({input: [input]});
+  const next = new Element();
+  const queue = new Element({'[data-queue-error]': new Element(), '[data-waiting]': new Element(), '.runner-workspace': current});
+  queue.dataset.runnerQueue = '/publishing?view=runners&group=game';
+  const document = new Element({'[data-runner-queue]': queue});
+  document.createElement = () => ({content: new Element({'.runner-workspace': next})});
+  current.isEqualNode = () => false;
+  current.contains = field => field === input;
+  current.replaceWith = node => {
+    queue.nodes['.runner-workspace'] = node;
+    delete queue.nodes['[data-waiting]'];
+  };
+  const timers = run('publishing.js', document, {fetch: () => new Response('', {headers: {'Content-Type': 'text/html'}})});
+  async function poll() {
+    const callback = timers.keys().next().value;
+    timers.delete(callback);
+    await callback();
+  }
+  await poll();
+  assert.equal(queue.nodes['.runner-workspace'], current);
+  input.value = '';
+  document.activeElement = input;
+  await poll();
+  assert.equal(queue.nodes['.runner-workspace'], current);
+  document.activeElement = null;
+  await poll();
+  assert.equal(queue.nodes['.runner-workspace'], next);
+  assert.equal(timers.size, 0);
+});
+
 test('publishing resumes after a temporary failure and stops after lost authorization', async () => {
   const error = new Element();
   const current = new Element();

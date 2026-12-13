@@ -79,10 +79,38 @@ does not verify a release archive.
 Choose a workflow and enter a version such as `v1.2.3`. Select **Start build**.
 The publisher checks the repository ID, privacy, default branch, current
 runners and recent dispatches again. It picks the least recently assigned
-idle runner with a matching ID and unique label. If none qualifies, refresh
-and try later. There is no unattended retry. The publisher supports 20
-registrations per project and requires a complete inventory of at most
+idle runner with a matching ID and unique label. The publisher supports
+20 registrations per project and requires a complete inventory of at most
 100 repository runners.
+
+### When all matching runners are occupied
+
+**Waiting for runner** means the publisher saved the request locally.
+You can close the tab. The panel scheduler checks capacity about once a
+minute while requests are waiting and resumes after a restart. The oldest
+eligible request goes first. A busy Windows runner, for example, does not
+hold up builds that can use an idle Linux runner. Each project can have
+30 waiting requests. The publisher blocks duplicate open requests for the
+same workflow and version.
+
+**Build requests** shows queue positions and the next scheduled check.
+The list refreshes while you wait. Editing a form pauses live updates.
+Use **Cancel request** to remove a waiting build. Once GitHub accepts it,
+**Queued on GitHub** links to the run. Manage that run in Actions.
+
+- If a capacity check fails, the publisher retries with increasing delays
+  of up to 15 minutes. Check GitHub sign-in, repository access and labels.
+  **Refresh runners** checks again now.
+- Archiving a project suspends waiting builds. Restoring it resumes them.
+  Cancel unwanted builds before archiving. Keep at least one registered
+  runner per waiting workflow.
+- Builds use the branch tip at dispatch time. If the default branch name
+  changes, the publisher stops the affected requests. Review the new
+  branch and submit a fresh request.
+- Automatic retries cover capacity checks only. The publisher never
+  replays a dispatch after a lost response or retries a failed workflow.
+
+### Follow dispatched builds
 
 **Build requests** shows the assigned runner and the GitHub run link.
 **Refresh runners** checks availability and the latest 100 manual runs.

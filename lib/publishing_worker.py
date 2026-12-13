@@ -226,6 +226,10 @@ def work(publishing: Publishing, *, queue: str = "all") -> None:
         from lib.publishing_discovery import discover
 
         discover(publishing)
+    if queue in {"runners", "all"}:
+        from lib.publishing_runners import dispatch_waiting
+
+        dispatch_waiting(publishing)
 
 
 def _recover_running(publishing: Publishing, root: Path) -> set[str]:
@@ -435,7 +439,7 @@ def _fail_preflight(publishing: Publishing, db, run: dict, message: str, *, need
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home")
-    parser.add_argument("--queue", choices=("dispatch", "preparation", "discovery", "all"), default="all")
+    parser.add_argument("--queue", choices=("dispatch", "preparation", "discovery", "runners", "all"), default="all")
     args = parser.parse_args()
     try:
         work(Publishing(args.home), queue=args.queue)

@@ -276,7 +276,7 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
         return
     handler.send_response(HTTPStatus.SEE_OTHER)
     if result is not None and "runners" in result:
-        anchor = "build-requests" if action in {"runner-build", "runner-check", "runner-release"} else ""
+        anchor = "build-requests" if action in {"runner-build", "runner-check", "runner-release", "runner-cancel"} else ""
         location = publishing_navigation.href("runners", group=result["runners"], anchor=anchor)
     elif result is not None and "workspace" in result:
         from common.service_tools.web_panel_publishing_workflow import href

@@ -10,7 +10,7 @@ import json
 from lib.atomic_io import parse_json
 from lib.publishing_github import API_HOST, _github_token, _metadata, workflow_filename
 from lib.publishing_rollouts import _find
-from lib.publishing_store import digest, file_lock, identifier, now, safe_text
+from lib.publishing_store import PublishingBusy, digest, file_lock, identifier, now, safe_text
 from lib.release_management import validate_release_tag
 from lib.validation import validate_git_ref_name, validate_github_runner_labels, validate_github_runner_repository
 
@@ -20,12 +20,17 @@ class RunnerError(ValueError):
 
 
 ACTIVE = {"unknown", "queued", "running"}
+OPEN = ACTIVE | {"waiting"}
 MAX_REGISTERED = 20
+MAX_WAITING = 30
+LEASE = "runner-queue.lock"
+POLL_SECONDS = 60
 FIELDS = {
     "runner-refresh": {"group", "revision"},
     "runner-register": {"group", "revision", "choice", "workflow"},
     "runner-remove": {"group", "revision", "route"},
     "runner-build": {"group", "revision", "workflow", "version"},
+    "runner-cancel": {"group", "revision", "job"},
     "runner-check": {"group", "revision", "job"},
     "runner-release": {"group", "revision", "job", "confirmation"},
 }
@@ -35,6 +40,12 @@ def pool_for(db, group_id: str) -> dict:
     return _find(db, "runner_pools", group_id) or {
         "id": group_id, "inventory": [], "routes": [], "jobs": [], "branch": "",
     }
+
+
+def revision(group: dict, pool: dict) -> str:
+    # A background poll alone must not invalidate a form left open by the operator.
+    return digest([group, pool["branch"], pool["routes"], pool["inventory"],
+                   [(job["id"], job["state"], job["run"]) for job in pool["jobs"]]])
 
 
 def _positive(value) -> bool:
@@ -133,25 +144,33 @@ def _register(pool: dict, fields: dict, key: str) -> None:
     raise RunnerError("Refresh runners and choose a unique custom label.")
 
 
-def _reserve(pool: dict, fields: dict, key: str, principal: str) -> dict:
+def _enqueue(pool: dict, fields: dict, key: str, principal: str) -> dict:
     try:
         version = validate_release_tag(fields["version"].strip())
     except ValueError:
         raise RunnerError("Enter a version such as v1.2.3 using letters, numbers, dots, plus signs, underscores or hyphens.") from None
     workflow = workflow_filename(fields["workflow"])
-    if any(job["workflow"] == workflow and job["version"] == version and job["state"] in ACTIVE for job in pool["jobs"]):
+    if not any(route["workflow"] == workflow for route in pool["routes"]):
+        raise RunnerError("Register a runner for this workflow first.")
+    if any(job["workflow"] == workflow and job["version"] == version and job["state"] in OPEN for job in pool["jobs"]):
         raise RunnerError("This version already has an open request for that workflow. Check its run first.")
-    eligible = [r for r in pool["routes"] if r["workflow"] == workflow and route_state(pool, r) == "idle"]
-    if not eligible:
-        raise RunnerError("No registered runner is free for this workflow. Check open runs or refresh runner availability.")
-    route = min(eligible, key=lambda item: item["last"])
-    route["last"] = now()
-    job = {"id": key, "runner": route["runner"], "name": route["name"], "label": route["label"],
-           "workflow": workflow, "version": version, "branch": pool["branch"], "created": route["last"],
-           "principal": principal, "state": "unknown", "run": None}
-    # A busy project must never evict an unresolved reservation.
-    pool["jobs"] = [job] + [j for i, j in enumerate(pool["jobs"]) if i < 29 or j["state"] in ACTIVE]
+    if sum(j["state"] == "waiting" for j in pool["jobs"]) >= MAX_WAITING:
+        raise RunnerError(f"This project already has {MAX_WAITING} waiting builds. Cancel a request or wait for capacity.")
+    job = {"id": key, "runner": None, "workflow": workflow, "version": version, "branch": pool["branch"],
+           "created": now(), "principal": principal, "state": "waiting", "run": None}
+    pool["jobs"] = [job] + [j for i, j in enumerate(pool["jobs"]) if i < 29 or j["state"] in OPEN]
     return job
+
+
+def _next(pool: dict) -> tuple[dict | None, dict | None]:
+    """Oldest runnable request wins, even across workflows sharing a host."""
+    idle = [r for r in pool["routes"] if route_state(pool, r) == "idle"]
+    for job in reversed(pool["jobs"]):
+        if job["state"] == "waiting" and job["branch"] == pool["branch"]:
+            route = min((r for r in idle if r["workflow"] == job["workflow"]), key=lambda r: r["last"], default=None)
+            if route:
+                return job, route
+    return None, None
 
 
 def _observe(job: dict, run: dict) -> None:
@@ -164,7 +183,7 @@ def _observe(job: dict, run: dict) -> None:
     job["checked"] = now()
 
 
-def _refresh(pool: dict, path: str, token: str) -> None:
+def _refresh(pool: dict, path: str, token: str, branch: str) -> None:
     pending = {j["run"]: j for j in pool["jobs"] if j["state"] in ACTIVE and j["run"]}
     if pending:
         recent = _metadata(path + "/runs?event=workflow_dispatch&per_page=100", token, timeout=6)
@@ -172,8 +191,99 @@ def _refresh(pool: dict, path: str, token: str) -> None:
             raise RunnerError("Could not check active builds. Refresh runners and try again.")
         for run in recent["workflow_runs"]:
             if isinstance(run, dict) and _positive(run.get("id")) and run["id"] in pending:
-                _observe(pending[run["id"]], run)
-    pool.update(inventory=_inventory(_metadata(path + "/runners?per_page=100", token, timeout=6)), checked=now())
+                _observe(pending.pop(run["id"]), run)
+        # A long-running build can fall off the recent page. Rotate through
+        # missing receipts without letting one deleted run block other hosts.
+        if pending and any(j["state"] == "waiting" for j in pool["jobs"]):
+            job = min(pending.values(), key=lambda j: j.get("checked", 0))
+            try:
+                _observe(job, _metadata(f"{path}/runs/{job['run']}", token, timeout=6))
+            except (OSError, ValueError, http.client.HTTPException):
+                job["checked"] = now()
+    pool.update(inventory=_inventory(_metadata(path + "/runners?per_page=100", token, timeout=6)),
+                checked=now(), branch=branch)
+    pool.pop("failures", None)
+    for job in pool["jobs"]:
+        if job["state"] == "waiting" and job["branch"] != branch:
+            job["state"] = "branch-changed"
+
+
+def _schedule(pool: dict) -> None:
+    if any(j["state"] == "waiting" for j in pool["jobs"]):
+        if not pool.get("failures"):
+            pool["next_at"] = now() if _next(pool)[0] else pool["checked"] + POLL_SECONDS
+    else:
+        pool.pop("next_at", None)
+        pool.pop("failures", None)
+
+
+def _save(manager, group: dict, pool: dict) -> None:
+    # All pool writers hold the project lease. Project settings can still
+    # change during a provider read, so check them at the reservation boundary.
+    with manager.store.transaction() as db:
+        if _find(db, "publishing_groups", group["id"]) != group:
+            raise RunnerError("The project changed. Review its settings before continuing.")
+        manager.store.put(db, "runner_pools", pool)
+
+
+def _dispatch(manager, group: dict, pool: dict, token: str, job: dict, route: dict) -> None:
+    route["last"] = now()
+    job.update(state="unknown", runner=route["runner"], label=route["label"], name=route["name"],
+               dispatched=route["last"])
+    _schedule(pool)
+    _save(manager, group, pool)
+    # Once reserved, even a process crash after POST must never cause a replay.
+    job["state"], job["run"] = _send(group["github_repository"], job, token)
+    with manager.store.transaction() as db:
+        manager.store.put(db, "runner_pools", pool)
+
+
+def due(db, instant: float) -> list[str]:
+    return [row[0] for row in db.execute("""
+        SELECT p.id FROM records p JOIN records g ON g.id=p.id
+        WHERE p.kind='runner_pools' AND g.kind='publishing_groups'
+          AND NOT coalesce(json_extract(g.document, '$.archived'), 0)
+          AND json_extract(g.document, '$.github_private')=1
+          AND json_extract(p.document, '$.next_at') <= ?
+        ORDER BY json_extract(p.document, '$.next_at'), p.rowid LIMIT 5
+        """, (instant,))]
+
+
+def _retry(manager, key: str) -> None:
+    with manager.store.transaction() as db:
+        group = _find(db, "publishing_groups", key)
+        pool = pool_for(db, key)
+        if (not group or group.get("archived") or not group.get("github_private")
+                or "next_at" not in pool or pool["next_at"] > now()):
+            return
+    try:
+        token = _github_token(manager.home)
+        branch = _repository(group, token)
+        _refresh(pool, f"/repos/{group['github_repository']}/actions", token, branch)
+    except (OSError, RuntimeError, ValueError, KeyError, http.client.HTTPException):
+        failures = min(5, pool.get("failures", 0) + 1)
+        pool.update(failures=failures, next_at=now() + min(900, POLL_SECONDS * 2 ** (failures - 1)))
+        _save(manager, group, pool)
+        return
+    job, route = _next(pool)
+    if job:
+        _dispatch(manager, group, pool, token, job, route)
+    else:
+        _schedule(pool)
+        _save(manager, group, pool)
+
+
+def dispatch_waiting(manager) -> None:
+    """Bound each pass to one assignment per due project. The panel wakes us again."""
+    with file_lock(manager.store.root / LEASE):
+        with manager.store.transaction() as db:
+            keys = due(db, now())
+        for key in keys:
+            try:
+                with file_lock(manager.store.root / f"runners-{identifier(key)}.lock"):
+                    _retry(manager, key)
+            except (PublishingBusy, RunnerError):
+                continue
 
 
 def _reviewed(manager, db, fields: dict) -> tuple[dict, dict]:
@@ -181,7 +291,7 @@ def _reviewed(manager, db, fields: dict) -> tuple[dict, dict]:
     pool = pool_for(db, group["id"])
     if group.get("archived") or not group.get("github_private") or not group.get("github_id"):
         raise RunnerError("Choose an active private GitHub project.")
-    if digest([group, pool]) != fields["revision"]:
+    if revision(group, pool) != fields["revision"]:
         raise RunnerError("The project or runner list changed. Review the latest status before continuing.")
     return group, pool
 
@@ -190,11 +300,11 @@ def operate(manager, action: str, fields: dict, principal: str) -> None:
     if set(fields) != FIELDS[action]:
         raise RunnerError("Complete the runner form and try again.")
     key = identifier(fields["group"])
-    with manager.store.transaction() as db:
-        group, pool = _reviewed(manager, db, fields)
     # Serialize dispatch and manual recovery across panel processes. Never
     # hold the ledger transaction across provider calls.
     with file_lock(manager.store.root / f"runners-{key}.lock"):
+        with manager.store.transaction() as db:
+            group, pool = _reviewed(manager, db, fields)
         repository = validate_github_runner_repository(group["github_repository"])
         path = f"/repos/{repository}/actions"
         if action in {"runner-refresh", "runner-build", "runner-check", "runner-register"}:
@@ -203,8 +313,7 @@ def operate(manager, action: str, fields: dict, principal: str) -> None:
             if action in {"runner-register", "runner-build"} and branch != pool["branch"]:
                 raise RunnerError("The default branch changed. Refresh runners and review the branch before building.")
         if action in {"runner-refresh", "runner-build"}:
-            _refresh(pool, path, token)
-            pool["branch"] = branch
+            _refresh(pool, path, token, branch)
         if action == "runner-register":
             _register(pool, fields, manager.store.new_id())
             filename = pool["routes"][-1]["workflow"]
@@ -217,6 +326,14 @@ def operate(manager, action: str, fields: dict, principal: str) -> None:
             if not route or route_state(pool, route) == "reserved":
                 raise RunnerError("Check the outstanding build before removing this runner.")
             pool["routes"].remove(route)
+            if (not any(r["workflow"] == route["workflow"] for r in pool["routes"])
+                    and any(j["workflow"] == route["workflow"] and j["state"] == "waiting" for j in pool["jobs"])):
+                raise RunnerError("Cancel waiting builds or register another runner before removing the last one for this workflow.")
+        elif action == "runner-cancel":
+            job = next((j for j in pool["jobs"] if j["id"] == fields["job"] and j["state"] == "waiting"), None)
+            if not job:
+                raise RunnerError("Only a build still waiting for a runner can be cancelled here.")
+            job.update(state="cancelled", cancelled_by=principal, finished=now())
         elif action in {"runner-check", "runner-release"}:
             job = next((j for j in pool["jobs"] if j["id"] == fields["job"] and j["state"] in ACTIVE), None)
             if not job:
@@ -227,18 +344,11 @@ def operate(manager, action: str, fields: dict, principal: str) -> None:
                 job.update(state="released", released_by=principal, checked=now())
             else:
                 raise RunnerError("Check GitHub Actions before releasing this reservation.")
-        failure = None
-        if action == "runner-build":
-            try:
-                job = _reserve(pool, fields, manager.store.new_id(), principal)
-            except RunnerError as exc:
-                failure = exc
-        with manager.store.transaction() as db:
-            _reviewed(manager, db, fields)
-            manager.store.put(db, "runner_pools", pool)
-        if failure:
-            raise failure
-        if action == "runner-build":
-            job["state"], job["run"] = _send(repository, job, token)
-            with manager.store.transaction() as db:
-                manager.store.put(db, "runner_pools", pool)
+        elif action == "runner-build":
+            requested = _enqueue(pool, fields, manager.store.new_id(), principal)
+            job, route = _next(pool)
+            if job is requested:
+                _dispatch(manager, group, pool, token, job, route)
+                return
+        _schedule(pool)
+        _save(manager, group, pool)

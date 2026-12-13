@@ -508,6 +508,29 @@
                 error: jobs.querySelector('[data-build-job-error]'),
                 apply: applyBuildJobs,
             });
+        const queue = document.querySelector('[data-runner-queue]');
+        if (queue)
+            watchPublishing(queue, {
+                url: queue.dataset.runnerQueue, interval: 15000,
+                error: queue.querySelector('[data-queue-error]'),
+                active: () => !!queue.querySelector('[data-waiting]'),
+                apply: (root, fragment) => {
+                    const { current, next } = fragmentPair(root, fragment, '.runner-workspace');
+                    // Refresh the queue and its form revisions together. Never replace work in progress.
+                    if (current.isEqualNode(next) || current.contains(document.activeElement) || current.querySelector('details[open]'))
+                        return;
+                    for (const input of current.querySelectorAll('input')) {
+                        if (input.value !== input.defaultValue || input.checked !== input.defaultChecked)
+                            return;
+                    }
+                    for (const select of current.querySelectorAll('select')) {
+                        const initial = Array.from(select.options).findIndex(option => option.defaultSelected);
+                        if (select.selectedIndex !== Math.max(0, initial))
+                            return;
+                    }
+                    current.replaceWith(next);
+                },
+            });
         const rollout = document.querySelector('[data-rollout-status]');
         if (rollout instanceof HTMLElement) {
             enablePageCopy(rollout);

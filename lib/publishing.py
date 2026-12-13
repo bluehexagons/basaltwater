@@ -929,11 +929,12 @@ class Publishing:
     def tick(self) -> None:
         """Called by the panel's existing scheduler owner, never an LLM task."""
         from lib.publishing_preparation import queue_github_check
-        from lib import publishing_discovery
+        from lib import publishing_discovery, publishing_runners
 
         with self.store.transaction() as db:
             tick_time = now()
             discovery = publishing_discovery.due(db, tick_time)
+            waiting_builds = publishing_runners.due(db, tick_time)
             pending_preparation = db.execute("""
                 SELECT 1 FROM records WHERE (kind='preparations'
                 AND json_extract(document,'$.state') IN ('queued', 'running')) OR (kind='runs'
@@ -959,6 +960,8 @@ class Publishing:
                     pending_preparation = True
         if discovery:
             self._wake_idle_worker(publishing_discovery.LEASE, queue="discovery")
+        if waiting_builds:
+            self._wake_idle_worker(publishing_runners.LEASE, queue="runners")
         if pending_preparation:
             self._wake_idle_worker("preparation-worker.lock", queue="preparation")
         if pending_recovery:
