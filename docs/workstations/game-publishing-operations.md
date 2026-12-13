@@ -132,15 +132,15 @@ filename template. `{tag}` uses the whole tag (such as `v1.2.3`), and
 `v1.2.3`. An itch.io channel or a single-depot Steam destination uses one
 archive per build.
 
-For a saved Steam or itch.io destination, use **Browse GitHub releases** to
+For a saved Steam or itch.io destination, use **Choose GitHub release** to
 choose an archive from recent published tags. Basaltwater checks the selected
 asset ID, size, and SHA-256 before download. If the asset is replaced, reopen
-the picker to review the new selection. **Import a specific tag** also works
-for releases outside the picker’s recent list.
+the picker to review the new selection. For older releases, use **Find a
+release by tag**.
 
 For a Steam app that ships multiple platforms, add the other DepotIDs in
 **Additional Steam depot IDs**. Configure GitHub Releases as the build source.
-Use **Browse GitHub releases** to select a different archive for each of up to
+Use **Choose GitHub release** to select a different archive for each of up to
 eight depots from one published tag. The panel reviews one app build with
 all archive names and checksums. SteamCMD uploads the grouped build in one
 operation, followed by the usual separately approved beta promotion.
@@ -188,7 +188,7 @@ builder. Use separate tokens with access to the repositories each VM needs.
 See [GitHub access during setup](../agents/git-access.md#github).
 
 Use **Check GitHub access** to verify the VM’s account with GitHub. Then open
-**Browse GitHub releases** for the destination to check that the account can
+**Choose GitHub release** for the destination to check that the account can
 read that repository. If your organization enforces SAML SSO or restricts
 OAuth apps, authorize GitHub CLI for the organization or ask the organization
 owner to approve it. If you use expiring GitHub CLI credentials, sign in on the
@@ -211,12 +211,10 @@ Select **Import latest GitHub release** to use GitHub's designated latest stable
 release. **Track prereleases** follows the most recently published prerelease
 among the first 30 releases returned by GitHub. Drafts are excluded from both
 tracks. If the selected release lacks the configured archive, preparation reports
-that issue. Under **Browse GitHub releases**, choose **Find a specific release** to
-select archives by tag, including older releases and either track. **Show all
-archives** on a truncated release opens the complete picker for that tag. For a
-single-archive destination, **Import a specific tag** also accepts an exact filename.
+that issue. Use **Find a release by tag** to select archives from either track.
+If the picker shows only some archives, choose **Show all archives** for that tag.
 
-In **Browse GitHub releases**, **Reuse this selection for future releases**
+In **Choose GitHub release**, **Reuse this selection for future releases**
 saves the selected filename or depot mapping while queuing that release's exact
 archive identities. Choose version patterns when the filenames contain the release
 version, and verify the suggested patterns in the archive list. If the saved
@@ -527,8 +525,8 @@ cleanup. A changed destination configuration requires a fresh preparation.
 Open **Publish history** to reconcile an uncertain upload or follow its provider
 link directly from the run.
 
-**More publishing tools → GitHub releases** groups the latest ten tags recorded by the panel. Open a
-tag to see the most recent record per destination, including Steam beta
+**Activity → GitHub release activity** groups the latest ten tags recorded by
+the panel. Open a tag to see the most recent record per destination, including Steam beta
 promotions and itch.io processing checks. The displayed times come from the
 panel's saved records. Follow a receipt to request another provider check.
 

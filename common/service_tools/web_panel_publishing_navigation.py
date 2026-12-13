@@ -15,7 +15,10 @@ SCREENS = {
     "destination-settings": "Destination settings", "new-destination": "Add a destination", "build-jobs": "Build jobs",
     "release-overview": "GitHub release activity", "jobs": "Preparation schedules", "writing": "Writing and translations",
 }
-TOOL_SCREENS = ("build-jobs", "release-overview", "jobs", "writing")
+TOOL_SCREENS = {
+    "jobs": "Manage automatic build preparation and pause scheduled checks.",
+    "writing": "Prepare release notes, review translations and open storefront editors.",
+}
 SCOPES = {
     "group": ("group_id", "project", "project-settings"),
     "track": ("track_id", "project", "track-settings"),

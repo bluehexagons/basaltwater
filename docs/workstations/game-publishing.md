@@ -185,7 +185,7 @@ basaltw publish build exports/web /mnt/build-exports example-game-web v1.2.3 -- 
 
 In the panel, set **Shared ZIP directory** to
 `/srv/release-data/builds/example-game-web`. Follow the build under
-**Build jobs**. Choose **Schedule build preparation**
+**Activity → Build jobs**. Choose **Schedule build preparation**
 once for automatic intake, or choose **Prepare latest shared ZIP** after the
 inbox service has filed the build. Review and approve the upload in the panel.
 Keep the versioned ZIP for approval and retries. Allow space on the publisher
@@ -412,7 +412,8 @@ The panel links to unreviewed releases with build archives, including a newer
 prerelease when available. Checks pause while archived. **Turn off checks**
 clears the saved notice. A preparation schedule is a separate feature.
 
-**Release history** groups previous reviews by version. Open the review to
+The current action appears at the top of the project. **Release history**
+groups earlier reviews by version. Open a review to
 resume an interrupted upload. **Past release** keeps the original receipts
 when a newer build is recorded on a Default destination. Choose **View
 current destinations** to see the latest recorded versions.
@@ -861,7 +862,7 @@ project for a second browser embed, as described in
    [the browser and download setup](#set-up-browser-play-and-downloads-on-itchio)
    to configure player access.
 
-The GitHub workflow must attach the archive to a published release. **Tools →
+The GitHub workflow must attach the archive to a published release. **Activity →
 Build jobs** shows recent workflow runs and links to GitHub logs. To follow a
 specific workflow, enter its filename from `.github/workflows` in **Destination
 settings → GitHub Actions workflow**. Use **Find a release by tag** for older

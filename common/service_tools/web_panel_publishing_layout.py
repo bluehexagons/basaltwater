@@ -12,14 +12,15 @@ def render_screen(state, page_style: str, title: str, view: str, content: str, *
     active = "activity" if view in activity else "tools" if view in TOOL_SCREENS or view == "tools" else (
         "accounts" if view == "accounts" else "projects")
     tabs = ["projects", "activity", "accounts", "tools"]
-    navigation = '<nav class="publishing-nav" aria-label="Publishing screens">' + "".join(
+    navigation = '<nav class="publishing-nav publishing-tabs" aria-label="Publishing screens">' + "".join(
         f'<a href="{_escape(href(tab))}"' + (' aria-current="page"' if tab == active else "") + f'>{SCREENS[tab]}</a>'
         for tab in tabs
     ) + '</nav>'
-    if active == "activity":
-        navigation += '<nav class="publishing-nav" aria-label="Activity filters">' + "".join(
+    if active == "activity" or view in TOOL_SCREENS:
+        label, screens = ("Activity filters", activity) if active == "activity" else ("Publishing tools", TOOL_SCREENS)
+        navigation += f'<nav class="publishing-nav" aria-label="{label}">' + "".join(
             f'<a href="{_escape(href(tab))}"' + (' aria-current="page"' if tab == view else "") +
-            '>' + ("Project releases" if tab == "activity" else SCREENS[tab]) + '</a>' for tab in activity
+            '>' + ("Project releases" if tab == "activity" else SCREENS[tab]) + '</a>' for tab in screens
         ) + '</nav>'
     return render_document(client="live", title=title + " · Publishing", style=page_style + _PAGE_STYLE, navigation=state.navigation("publishing"),
                            header='<header class="dashboard-header"><div><p class="eyebrow">Publishing</p><h1>' + _escape(title) + '</h1></div></header>',
@@ -137,10 +138,15 @@ _PAGE_STYLE = '''
 @media(max-width:35rem) {
   .publishing-nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); font-size:.875rem; }
   .publishing-nav a { padding:5px 7px; }
+  .publishing-tabs { display:flex; gap:0; justify-content:space-between; }
+  .publishing-tabs a { padding-inline:4px; }
   .publishing-screen .publishing-github-picker { padding:10px; }
 }
 .publishing-screen { max-width: 72rem; margin-inline: auto; overflow-wrap: anywhere; }
-.publishing-screen > .publishing-nav { margin-bottom: 20px; }
+.publishing-screen > .publishing-nav { margin-bottom: 14px; }
+.publishing-screen > .publishing-tabs:has(+ .publishing-nav) { margin-bottom:4px; }
+.publishing-nav:not(.publishing-tabs) a { font-size:.9em; font-weight:550; }
+.publishing-screen > .publishing-section { margin-top:14px; }
 .publishing-screen-intro, .publishing-list-row {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px;
 }
@@ -152,7 +158,11 @@ _PAGE_STYLE = '''
 .publishing-list-row p { margin: 4px 0 0; color: var(--muted); }
 .publishing-screen-card h2 { margin: 0; font-size: 1.12rem; }
 .publishing-tool-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap: 12px; }
-.publishing-tool-grid .publishing-card { margin: 0; }
+.publishing-tool-grid .publishing-card { margin: 0; padding-top:8px; }
+.publishing-tool-grid h2 a { display:flex; align-items:center; min-height:44px; gap:12px; justify-content:space-between; }
+.publishing-tool-grid h2 a::after { content:""; width:8px; height:8px; flex:none; transform:rotate(45deg);
+  border:solid currentColor; border-width:2px 2px 0 0; }
+.publishing-tool-grid p { margin:0; color:var(--muted); }
 .publishing-focus-heading {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
   margin: 0; padding: 12px var(--publishing-padding); font-size: 1.1rem;
@@ -162,7 +172,6 @@ a.publishing-button { min-height: var(--control-height); max-width: 100%; displa
 .publishing a.publishing-button:hover { text-decoration: underline; }
 .publishing-activity { list-style: none; padding: 0; margin: 12px 0 0; }
 .publishing-activity a { background: var(--accent-soft); }
-.publishing-activity a.attention { color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, var(--panel)); }
 .publishing-section { margin-top: 30px; }
 .publishing-section > h2 { margin-bottom: 12px; }
 .publishing-section > p:not(.empty) { color: var(--muted); margin: 0 0 12px; }
@@ -202,6 +211,7 @@ a.publishing-button { min-height: var(--control-height); max-width: 100%; displa
 .publishing-heading, .publishing-subheading {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px;
 }
+.publishing-section .publishing-card h2, .publishing-heading h2 { margin:0; font-size:1.12rem; }
 .publishing-subheading h3 { margin: 4px 0; font-size: 1rem; }
 .publishing-destination { font: .9rem "DejaVu Sans Mono", monospace; }
 .publishing-muted, .publishing-record > span, .publishing-record-status time { color: var(--muted); }

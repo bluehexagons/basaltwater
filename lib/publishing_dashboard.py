@@ -115,6 +115,8 @@ def dashboard(manager, group_id: str = "", *, setups=None) -> dict:
             browser = "" if historical else next((entry["browser"] for entry in current if entry["browser"]), "")
             if promote:
                 status = "Ready to playtest"
+            elif complete and not historical and stage == "testing" and workspace.get("default_error"):
+                status = "Testing only"
             elif complete:
                 status = "Past release" if historical else "Complete"
             elif replaced:

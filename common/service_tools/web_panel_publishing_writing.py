@@ -22,7 +22,7 @@ def render_writing(snapshot: dict, projects: dict, form, *, secure: bool, prompt
     source_options = [(item["id"], item["title"] + " · " + item["language"]) for item in snapshot["drafts"] if not item["source"]]
     release_options = [(item["id"], item["build_id"] + " · " + item["branch"]) for item in snapshot["releases"]]
     release_ids = {key for key, _ in release_options}
-    content = '<section id="writing" class="publishing-section"><h2>Writing and translations</h2><p>Review the final text for each language and destination before opening the storefront editor.</p>'
+    content = '<section id="writing" class="publishing-section"><p>Review the final text for each language and destination before opening the storefront editor.</p>'
     if secure and project_options:
         entry = submitted if submitted and submitted["action"] == "draft" else {}
         task = submitted if submitted and submitted["action"] == "writing-task" else {}
@@ -67,8 +67,8 @@ def render_writing(snapshot: dict, projects: dict, form, *, secure: bool, prompt
         content += '<div class="publishing-comparison">'
         if draft["source"] in drafts:
             source = drafts[draft["source"]]
-            content += '<div><h3>Source (' + _escape(source["language"]) + ')</h3><pre>' + _escape(source["title"] + "\n\n" + source["body"]) + '</pre></div>'
-        content += '<div><h3>Final text (' + _escape(draft["language"]) + ')</h3><pre>' + _escape(draft["title"] + "\n\n" + draft["body"]) + '</pre></div></div>'
+            content += '<div><h2>Source (' + _escape(source["language"]) + ')</h2><pre>' + _escape(source["title"] + "\n\n" + source["body"]) + '</pre></div>'
+        content += '<div><h2>Final text (' + _escape(draft["language"]) + ')</h2><pre>' + _escape(draft["title"] + "\n\n" + draft["body"]) + '</pre></div></div>'
         timing = _time(draft["publish_at"]) if draft["publish_at"] else "Manual handoff"
         content += '<dl class="publishing-facts">' + _fact("Revision ID", '<code>' + _escape(draft["id"]) + '</code>')
         if draft.get("bundled_path"):

@@ -321,8 +321,10 @@
                 else
                     current.append(next);
                 const message = next.querySelector('[data-sign-in-message]');
-                if (message)
-                    messages.push(next.querySelector('h3')?.textContent + '. ' + message.textContent);
+                if (message) {
+                    const title = next.querySelector('[data-sign-in-title]')?.textContent;
+                    messages.push([title, message.textContent].filter(Boolean).join('. '));
+                }
             }
             for (const obsolete of cards.values())
                 obsolete.remove();

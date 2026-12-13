@@ -228,8 +228,9 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
         error = error or str(exc)
         sign_in = isinstance(exc, GitHubSignInRequired)
     content = _notice(error)
+    existing = None
     if error and not proposal and not git:
-        links = GITHUB_SIGN_IN_LINK if sign_in else _link("Project settings", "project-settings", group=group_id)
+        links = GITHUB_SIGN_IN_LINK if sign_in else ""
         retry = _escape(href(group_id, tag=tag, scope=scope))
         content += f'<div class="publishing-flow-actions">{links}<a class="publishing-button secondary" href="{retry}">Retry release lookup</a></div>'
     if git:
@@ -273,7 +274,6 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
         setup = testing_setup(group, proposal["tracks"], projects, _publishing_form(state, True), tag=proposal["tag"], scope=scope)
         if proposal["blocked"]:
             content += _notice(proposal["plan_error"])
-            content += '<p>' + _link("Project settings", "project-settings", group=group_id) + '</p>'
         elif proposal["prerelease"] and not proposal["plan"]["testing"]:
             content += _notice("Set up Testing to use a GitHub prerelease.")
         else:
@@ -301,6 +301,7 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
         content += _disclose("Find an older release by tag", f'<form class="publishing-form" method="get" action="{PATH}">' +
                              _hidden("group", group_id) + _input("tag", "GitHub tag", tag) + editions +
                              _button("Find release") + "</form>", opened=bool(tag and not proposal and not sign_in))
+    previous = [item for item in previous if item is not existing]
     if previous:
         items = "".join('<li class="publishing-flow-row"><div><strong>' + _escape(item["tag"]) + '</strong><small class="publishing-muted">' +
                         _escape(item["label"]) + '</small></div><a class="publishing-button secondary" href="' + _escape(href(group_id, item["id"])) +
@@ -478,9 +479,11 @@ def render_status(state, view: dict) -> str:
     content = (f'<div tabindex="-1" class="publishing-flow release-cards" data-rollout-content data-active="{str(watching).lower()}" '
                f'data-watch-recovery="{str(recovering).lower()}">')
     steps = [("testing", "Testing"), ("playtest", "Playtest")] if release["plan"]["testing"] else []
-    if any(entry.get("version_branch") for entry in release["plan"]["live"]):
-        steps.append(("rollback", "Version branch"))
-    if release["plan"]["live"] and not view.get("default_error"):
+    can_publish = bool(release["plan"]["live"]) and not view.get("default_error")
+    promote = stage == "testing" and view["complete"] and can_publish
+    if can_publish:
+        if any(entry.get("version_branch") for entry in release["plan"]["live"]):
+            steps.append(("rollback", "Version branch"))
         steps.append(("live", "Default"))
     step = "playtest" if stage == "testing" and view["complete"] else stage
     if stage == "live" and any(item["rollout"].get("version_branch") and not item.get("version_release") for item in current):
@@ -497,7 +500,7 @@ def render_status(state, view: dict) -> str:
         elif stage == "live":
             content += _status("Release complete", "success")
             content += f'<a href="{_escape(href(group_id))}">Start another release</a>'
-        elif not release["plan"]["live"] or view.get("default_error"):
+        elif not can_publish:
             content += _status("Testing uploads complete", "success")
     elif watching:
         content += _status("Updating automatically", "active")
@@ -529,15 +532,17 @@ def render_status(state, view: dict) -> str:
     unverified = [item["member"]["target"] for details in current for item in details["members"]
                   if item["member"]["provider"] == "butler" and item["run"]
                   and rollout_channel_status(item["run"]) == "unverified"]
+    if view.get("default_error"):
+        content += '<p class="status">Testing only. ' + _escape(view["default_error"]) + '</p>'
     if show_links:
         heading = "Test this release" if stage == "testing" else "Check the Default release"
-        anchor = ' id="promote"' if stage == "testing" and release["plan"]["live"] else ""
+        anchor = ' id="promote"' if promote else ""
         content += (f'<section{anchor} class="publishing-card" aria-labelledby="launch-title">'
                     f'<h2 id="launch-title">{heading}</h2>' + storefronts(current, stage))
         if unverified:
             content += ('<p class="status">Check the version on itch.io. The panel could not verify '
                         + _escape(", ".join(unverified)) + '.</p>')
-        if stage == "testing" and release["plan"]["live"]:
+        if promote:
             content += '<a href="#default-review">Review changes on Default ↓</a>'
         content += '</section>'
     if not view["blocked"] and not view["historical"] and not view["replaced"]:
@@ -545,9 +550,6 @@ def render_status(state, view: dict) -> str:
     content += _receipts(state, view, setups, show_links=show_links, unverified=unverified)
     selection = '<p class="release-confirm"><strong>' + _escape(release["tag"]) + '</strong> · ' + _escape(release["label"]) + '</p>'
     changes = ""
-    if view.get("default_error"):
-        content += _notice("Testing only. " + view["default_error"])
-    promote = stage == "testing" and view["complete"] and release["plan"]["live"] and not view.get("default_error")
     if promote or stage == "live" and view["review"]:
         changes = comparison(release["tag"], view["destinations"])
     if promote:

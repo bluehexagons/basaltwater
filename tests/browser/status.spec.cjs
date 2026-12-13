@@ -183,10 +183,10 @@ with TemporaryDirectory() as directory:
             else:
                 print(render_publishing(state, _PAGE_STYLE, view="destination", destination_id=fields["id"]))
         elif mode in {"steam-switches", "release-project", "release-promote", "release-activity", "release-replaced",
-                      "testing-replaced", "testing-restart", "testing-newer", "default-changed", "default-finished", "default-past",
+                      "testing-only", "testing-replaced", "testing-restart", "testing-newer", "default-changed", "default-finished", "default-past",
                       "testing-checking", "testing-check-failed", "browser-project", "browser-review", "browser-confirmed", "browser-update"}:
             from common.service_tools import web_panel_publishing_workflow as workflow
-            from tests.test_publishing_release_workflow import ReleaseWorkflowTests
+            from tests.test_publishing_release_workflow import ReleaseWorkflowTests, release_fixture
             fixture = ReleaseWorkflowTests()
             try:
                 fixture.setUp()
@@ -195,7 +195,10 @@ with TemporaryDirectory() as directory:
                     # Keep upload anchors stable across independently rendered pages.
                     fixture.enterContext(patch.object(fixture.manager.store, "new_id",
                                                       side_effect=(f"record-{i}" for i in range(100))))
-                preview = fixture.preview()
+                if mode == "testing-only":
+                    fixture.version_plan()
+                    fixture.release = release_fixture(tag="v1.3.0")
+                preview = fixture.preview("full") if mode == "testing-only" else fixture.preview()
                 workspace = workflow.start_release(fixture.manager, preview, preview["id"], fixture.tools)
                 fixture.prepare(workspace)
                 fixture.approve(workspace)
@@ -689,6 +692,9 @@ test.describe('publishing live updates', () => {
     await openPublishing(page, 'start', '?view=accounts');
     await expect(page.getByRole('button', {name: 'Refresh sign-in status'})).toBeHidden();
     await expect(page.getByLabel('Steam password')).toBeVisible();
+    const announcement = page.locator('[data-publishing-announcement]');
+    await expect(announcement).toContainText('Steam sign-in. ');
+    await expect(announcement).toContainText('itch.io sign-in. ');
     const callback = page.getByLabel('Butler callback URL');
     await callback.fill('http://127.0.0.1:226/oauth/callback#fixture');
     const authorize = page.getByRole('link', {name: 'Open itch.io sign-in in a new tab'});
@@ -935,11 +941,15 @@ test.describe('publishing live updates', () => {
     const headers = (await page.request.get(origin + '/')).headers();
     await page.route(url + '?view=build-jobs', route =>
       route.fulfill({headers, body: publishingFragment('build-jobs-start', '', 'view=build-jobs')}));
+    await page.route(url + '?view=activity', route =>
+      route.fulfill({headers, body: publishingFragment('build-jobs-start', '', 'view=activity')}));
     await openPublishing(page, 'build-jobs-start', '?view=tools');
-    await expect(page.getByRole('heading', {name: 'Publishing tools', exact: true})).toBeInViewport();
+    await expect(page.getByRole('link', {name: 'Preparation schedules'})).toBeVisible();
+    await expect(page.getByRole('link', {name: 'Build jobs'})).toHaveCount(0);
+    await page.getByRole('link', {name: 'Activity', exact: true}).click();
     const jobs = page.locator('#build-jobs');
     await expect(jobs).toBeHidden();
-    await page.getByRole('link', {name: 'Open build jobs', exact: true}).click();
+    await page.getByRole('link', {name: 'Build jobs', exact: true}).click();
     await expect(jobs.getByRole('heading', {name: 'GitHub Actions · example/game · release.yml'})).toBeVisible();
     await expect(jobs.getByText('Running', {exact: true})).toBeVisible();
     const run = jobs.getByRole('link', {name: /Release build/});
@@ -1199,7 +1209,7 @@ test('standalone destination management confirms removal on a narrow screen', as
   await page.getByText('Archived destinations (1)', {exact: true}).click();
   await expect(page.getByRole('button', {name: 'Restore destination'})).toBeVisible();
   await page.goto(origin + '/publishing');
-  await page.getByRole('link', {name: 'Open destination'}).click();
+  await page.getByRole('link', {name: 'Scratch', exact: true}).click();
   await page.getByRole('link', {name: 'Destination settings'}).click();
   await page.locator('summary', {hasText: 'Remove destination'}).click();
   const confirmation = page.getByRole('checkbox', {name: 'Remove studio/scratch:web permanently'});
@@ -1336,6 +1346,9 @@ test('publishing project shows storefront observations and a direct promotion re
     route.fulfill({headers, body: publishingFragment('release-project')}));
   await page.goto(origin + '/publishing');
   await expect(page.getByRole('heading', {name: 'Default', exact: true}).first()).toBeVisible();
+  await expect(page.getByRole('link', {name: 'Review promotion'})).toHaveCount(1);
+  await expect(page.getByRole('link', {name: 'Open review'})).toHaveCount(0);
+  await expect(page.getByRole('link', {name: 'Open GitHub releases'})).toBeVisible();
   await page.screenshot({path: info.outputPath('project-release.png'), fullPage: true});
   await page.setViewportSize({width: 360, height: 800});
   await page.getByRole('link', {name: 'Activity', exact: true}).click();
@@ -1355,6 +1368,18 @@ test('publishing project shows storefront observations and a direct promotion re
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.getByText('Upload receipts and storefront checks').click();
   await expect(page.getByRole('button', {name: 'Check itch.io again'})).toHaveCount(2);
+});
+
+test('out-of-line releases can be playtested without a dead Default link', async ({page}) => {
+  await page.setViewportSize({width: 360, height: 800});
+  const headers = (await page.request.get(origin + '/')).headers();
+  await page.route(origin + '/publishing', route => route.fulfill({headers, body: publishingFragment('testing-only')}));
+  await page.goto(origin + '/publishing');
+  await expect(page.getByText(/Testing only.*limited to 1\.2\.x/)).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Test this release'})).toBeVisible();
+  await expect(page.getByRole('link', {name: /Review changes on Default/})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Prepare for Default'})).toHaveCount(0);
+  await expect(page.getByRole('list', {name: 'Release stages'}).getByRole('listitem')).toHaveText(['Testing', 'Playtest']);
 });
 
 test('a combined itch.io check updates the playtest and opens receipts after a failed refresh', async ({page}, info) => {
@@ -1709,7 +1734,7 @@ test('publishing projects can be searched and opened at their build settings', a
   await expect(standalone).toBeHidden();
   await expect(page.getByText('1 project found')).toBeVisible();
   await expect(page.getByRole('heading', {name: 'another game'})).toBeHidden();
-  await page.getByRole('link', {name: 'Open project'}).click();
+  await page.getByRole('link', {name: 'snake game', exact: true}).press('Enter');
   await page.getByText('Manage release tracks and channels', {exact: true}).click();
   const live = page.getByRole('region', {name: 'Default', exact: true});
   const testing = page.getByRole('region', {name: 'Testing', exact: true});
@@ -1942,7 +1967,7 @@ test('publishing track links channels and reviews a coordinated rollout', async 
   await page.route(origin + '/publishing/rollout-status?*', route =>
     route.fulfill({contentType: 'text/html', body: publishingFragment(statusMode)}));
   await page.goto(origin + '/publishing');
-  await page.getByRole('link', {name: 'Open project'}).click();
+  await page.getByRole('link', {name: 'Example Game', exact: true}).click();
   await page.getByRole('link', {name: 'Project settings'}).click();
   const project = page.getByRole('main');
   await project.getByRole('textbox', {name: 'Track name'}).fill('Testing');

@@ -608,6 +608,15 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertIn('list="git-betas"', html)
             self.assertIn('value="Demo"', html)
 
+    def test_completed_build_and_github_notification_share_one_link_per_version(self):
+        from common.service_tools.web_panel_publishing_dashboard import available
+
+        info = {"completed": "v2", "watch": {"tag": "v2", "prerelease": "v3-rc"}}
+        links = available("example", info)
+        self.assertEqual(links.count("<a "), 2)
+        self.assertIn("Completed build · v2", links)
+        self.assertIn("Prerelease · v3-rc", links)
+
     def test_release_notification_posts_do_not_prepare_or_query_github_in_the_request(self):
         from lib.publishing_discovery import discover
 
@@ -659,6 +668,21 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertIn('href="' + html.escape(workflow.href(group["id"], tag="older")) + '">Retry release lookup', body)
             self.assertNotIn('name="step" value="prepare"', body)
             self.assertIn('name="tag" type="text" value="older"', body)
+
+    def test_navigation_has_one_home_for_each_tool_and_one_link_per_project(self):
+        group = import_github_group(self.publisher, "Studio/Game", 123, True)
+        index = view.render_publishing(self.state, "")
+        self.assertEqual(index.count(f'href="/publishing?group={group["id"]}"'), 1)
+        self.assertEqual(index.count('href="/publishing?destination=game"'), 1)
+        self.assertIn(f'view=project-settings&amp;group={group["id"]}', index)
+        tools = view.render_publishing(self.state, "", view="tools")
+        activity = view.render_publishing(self.state, "", view="activity")
+        for key in ("jobs", "writing"):
+            self.assertIn(f'href="/publishing?view={key}"', tools)
+            self.assertNotIn(f'href="/publishing?view={key}"', activity)
+        for key in ("build-jobs", "release-overview"):
+            self.assertNotIn(f'href="/publishing?view={key}"', tools)
+            self.assertIn(f'href="/publishing?view={key}"', activity)
 
     def test_standalone_destinations_offer_search_and_direct_links_without_groups(self):
         self.assertNotIn("data-publishing-project-search", view.render_publishing(self.state, panel._PAGE_STYLE))

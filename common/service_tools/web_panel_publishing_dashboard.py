@@ -36,7 +36,7 @@ def next_action(info):
 
 def _versions(info, tracks):
     versions = dict.fromkeys(target["tag"] for (key, _, _), target in info.get("recorded", {}).items() if key in tracks)
-    return ", ".join(versions) or "No release recorded"
+    return ", ".join(versions)
 
 
 def add_completed_versions(monitor, groups, summaries, group_id):
@@ -63,6 +63,7 @@ def available(group, info, *, linked=True):
     items = ""
     for label, version in labels:
         if version and version not in seen:
+            seen.add(version)
             text = _escape(label + " · " + version)
             if linked:
                 items += '<a href="' + _escape(href(group, tag=version)) + '">' + text + '</a>'
@@ -110,10 +111,17 @@ def notifications(group, tracks, info):
 
 def summary(group, tracks, info, secure):
     statuses = []
+    empty = []
     for stage, label in STAGES.items():
         ids = {track["id"] for track in tracks if _stage(track) == stage}
         if ids:
-            statuses.append(_status(label + " · " + _versions(info, ids)))
+            versions = _versions(info, ids)
+            if versions:
+                statuses.append(_status(label + " · " + versions))
+            else:
+                empty.append(label)
+    if empty:
+        statuses.append(_status(" + ".join(empty) + " · No release recorded"))
     action = ""
     if secure:
         statuses.append(available(group, info, linked=workspace_route_available(tracks)))
@@ -135,6 +143,7 @@ def _storefront(provider, target, branch):
 
 def stage_cards(tracks, projects, info, *, secure):
     cards = ""
+    has_records = False
     for stage, label in STAGES.items():
         body = ""
         for track in tracks:
@@ -149,6 +158,7 @@ def stage_cards(tracks, projects, info, *, secure):
                 record = info.get("recorded", {}).get((track["id"], target, provider))
                 status = "No release recorded"
                 if record:
+                    has_records = True
                     status = ('<strong>' + _escape(record["tag"]) + '</strong> · ' + record["status"] + ' · '
                               + _time(record.get("checked") or record["when"]))
                     if setup := record.get("browser"):
@@ -171,8 +181,9 @@ def stage_cards(tracks, projects, info, *, secure):
             cards += _panel(label, '<ul class="publishing-versions">' + body + '</ul>')
     if not cards:
         return ""
-    return ('<div class="publishing-track-grid">' + cards + '</div>'
-            '<p class="publishing-muted">Recorded means an upload or branch switch was logged. Verified means the storefront confirmed it at the last check.</p>')
+    legend = ('<p class="publishing-muted">Recorded means an upload or switch was logged. Verified means the storefront confirmed it at the last check.</p>'
+              if has_records else "")
+    return '<div class="publishing-track-grid">' + cards + '</div>' + legend
 
 
 def history_row(group, item, *, title="", secure=True):
@@ -181,7 +192,7 @@ def history_row(group, item, *, title="", secure=True):
     name = _link(title, "project", group=group) + " · " if title else ""
     stage = STAGES.get(item["stage"], "Track")
     actions = _action(group, item, primary=bool(title and item["promote"])) if secure or not item["workspace"] else ""
-    if secure and item["workspace"] and (item["complete"] or item.get("replaced")) and not title:
+    if secure and item["workspace"] and (item.get("replaced") or item["stage"] == "live" and item["complete"]) and not title:
         url = href(group, tag=item["tag"], scope=item["scope"])
         actions += '<a href="' + _escape(url) + '">Review this version</a>'
     return ('<article class="publishing-list-row"><div><h3>' + name + _escape(item["tag"]) + '</h3><p>' +
@@ -191,9 +202,11 @@ def history_row(group, item, *, title="", secure=True):
             '</div><div class="publishing-links">' + actions + '</div></article>')
 
 
-def project_history(group, info):
+def project_history(group, info, *, featured):
     versions = {}
     for item in info.get("history", []):
+        if item is featured:
+            continue
         versions.setdefault(item["tag"], []).append(history_row(group, item))
     if not versions:
         return ""
@@ -207,7 +220,8 @@ def activity_list(groups, summaries, secure):
     entries = [(item, group) for group in groups for item in summaries.get(group["id"], {}).get("history", [])]
     entries.sort(key=lambda pair: pair[0]["created"], reverse=True)
     return "".join(history_row(group["id"], item, title=group["title"], secure=secure) for item, group in entries[:50]) or (
-        '<p class="empty">No project releases yet. Open Prepared builds or Publish history for individual destinations.</p>')
+        '<p class="empty">No project releases yet. ' + _link("Choose a project", "projects") +
+        ' to start a release, or check ' + _link("Publish history", "history") + ' for individual uploads.</p>')
 
 
 def comparison(tag, destinations):

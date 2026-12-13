@@ -176,6 +176,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.prepare(workspace)
         self.approve(workspace)
         self.finish(workspace)
+        review = dashboard(self.manager)[self.group["id"]]["reviews"][workspace["id"]]
+        self.assertEqual(review["status"], "Testing only")
+        self.assertFalse(review["promote"])
         with self.assertRaisesRegex(RolloutError, "limited to 1.2.x"):
             prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
 

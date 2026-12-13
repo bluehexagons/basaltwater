@@ -187,7 +187,7 @@ def render_history(records: RunHistory, form, tools, *, secure: bool, steam_key:
         operation = "Steam beta promotion" if run["operation"] == "promote-beta" else "Steam upload" if config["provider"] == "steamcmd" else "itch.io upload"
         summary = _record(run.get("build_id") or "Version unavailable", config.get("title", run["project"]) + " · " + location,
                           _run_label(run), _run_tone(run), timestamp=_run_time(run))
-        content += _record_start(fragment, summary, opened=run["id"] == records.run_id) + '<h3>' + operation + '</h3>'
+        content += _record_start(fragment, summary, opened=run["id"] == records.run_id) + '<h2>' + operation + '</h2>'
         if run.get("message"):
             content += '<p>' + _escape(run["message"]) + '</p>'
         if run["operation"] == "upload" and run.get("needs_login") and secure and config["provider"] in tools:
@@ -280,7 +280,7 @@ def render_steam_releases(records: RunHistory, form, *, steam: bool, secure: boo
     unresolved_betas = {(run["project_config"]["target"], run["branch"].lower()): run
                         for run in promotions.values() if run["state"] in _RECONCILE}
     visible_release_ids = {release["id"] for release in snapshot["releases"]}
-    releases = '<section id="releases" class="publishing-section"><h2>Steam releases</h2><p>Approve beta promotions here. Use Steamworks for default branch releases and rollbacks, then record the live BuildID here.</p>'
+    releases = '<section id="releases" class="publishing-section"><p>Approve beta promotions here. For Default or a rollback, switch branches in Steamworks, then record the live BuildID below.</p>'
     if not snapshot["releases"]:
         releases += '<p class="empty">No Steam releases prepared. Start from a Steam upload in ' + _link("Publish history", "history") + '.</p>'
     for release in snapshot["releases"]:
@@ -320,7 +320,7 @@ def render_steam_releases(records: RunHistory, form, *, steam: bool, secure: boo
                 releases += form("beta-prepare", _hidden("run", release["run"]) + _hidden("branch", release["branch"]),
                                  "Check branch again", fragment="releases", style="primary")
             elif steam_key:
-                releases += '<div class="publishing-approval"><h3>Approve beta promotion</h3><p>The branch check is valid for five minutes after preparation.</p>'
+                releases += '<div class="publishing-approval"><h2>Approve beta promotion</h2><p>The branch check is valid for five minutes after preparation.</p>'
                 releases += '<p><a href="' + _escape(_run_href(release["run"])) + '">Return to the upload</a> to see its source and receipt.</p>'
                 releases += form("beta-promote", _hidden("release", release["id"]) +
                                  _checkbox("confirmation", f'Approve BuildID {release["build_id"]} for {release["branch"]}', required=True),
@@ -399,7 +399,7 @@ def render_release_overview(snapshot: dict, projects: dict) -> str:
             add(release, source, ("branch", upload["project_config"]["target"], release["branch"]), label,
                 status + " · BuildID " + release["build_id"], "release-" + release["id"],
                 release.get("live_check", {}).get("at", release.get("confirmed_at", release.get("finished", release["created"]))))
-    content = '<section id="release-overview" class="publishing-section"><h2>GitHub releases</h2>'
+    content = '<section id="release-overview" class="publishing-section">'
     if not groups:
         return content + '<p class="empty">Import a GitHub release to see its prepared builds and storefront receipts here.</p></section>'
     content += '<p>Latest panel records per destination. Open a receipt to check its status with the storefront.</p>'

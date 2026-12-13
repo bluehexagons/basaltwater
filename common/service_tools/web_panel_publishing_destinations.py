@@ -262,7 +262,7 @@ def render_destination(snapshot, projects, organization, progress, form, tools, 
 
 
 def render_schedules(jobs: list[dict], projects: dict, artifact_ids: set[str], form, *, secure: bool) -> str:
-    content = '<section id="jobs" class="publishing-section"><h2>Preparation schedules</h2><p>Schedules prepare completed builds for manual approval.</p>'
+    content = '<section id="jobs" class="publishing-section"><p>Schedules prepare completed builds for manual approval.</p>'
     if not jobs:
         content += '<p class="empty">No preparation schedules yet. Open a <a href="/publishing">destination</a> to schedule a build check.</p>'
     for job in jobs:
@@ -271,7 +271,7 @@ def render_schedules(jobs: list[dict], projects: dict, artifact_ids: set[str], f
         project = projects[job["project"]]
         destination = _link(project.get("title", project["id"]), "destination", destination=project["id"])
         content += (f'<article class="publishing-card" data-publishing-schedule data-publishing-card="{_escape(fragment)}"'
-                    f' id="{_escape(fragment)}"><div class="publishing-heading"><h3>{destination}</h3>')
+                    f' id="{_escape(fragment)}"><div class="publishing-heading"><h2>{destination}</h2>')
         content += _status(job["state"].capitalize(), "success" if enabled else "neutral") + '</div>'
         content += '<p>' + _escape(_destination(project)) + '</p>'
         if project.get("archived"):

@@ -27,7 +27,7 @@ def _account_cards(snapshot, sessions, form, tools, *, secure: bool, steam_key: 
         waiting = session["state"] == "running"
         label, tone = ("In progress", "active") if waiting else ("Finished", "success") if session["state"] == "complete" else ("Sign-in failed", "error")
         content += (f'<article class="publishing-card publishing-session" tabindex="-1" data-publishing-card="{_escape(session["id"])}"'
-                    f' data-state="{_escape(session["state"])}"><div class="publishing-heading"><h3>{service_label} sign-in</h3>')
+                    f' data-state="{_escape(session["state"])}"><div class="publishing-heading"><h2 data-sign-in-title>{service_label} sign-in</h2>')
         content += _status(label, tone) + '</div><p data-sign-in-message>' + _escape(session["message"]) + '</p>'
         if session.get("link"):
             content += ('<p><a href="' + _escape(session["link"]) + '" target="_blank" rel="noopener noreferrer">Open itch.io sign-in in a new tab</a></p>'
@@ -60,7 +60,7 @@ def _account_cards(snapshot, sessions, form, tools, *, secure: bool, steam_key: 
         else:
             status, tone = "Local session saved", "neutral"
         content += (f'<article class="publishing-card" id="account-{service}" data-publishing-card="{service}">'
-                    f'<div class="publishing-heading"><h3>{name}</h3>' + _status(status, tone) + '</div>')
+                    f'<div class="publishing-heading"><h2>{name}</h2>' + _status(status, tone) + '</div>')
         if local_session == "present-unverified":
             content += '<p class="publishing-muted">The provider checks the saved session when you upload.</p>'
         if account.get("observed_at"):
@@ -100,7 +100,7 @@ def _account_cards(snapshot, sessions, form, tools, *, secure: bool, steam_key: 
 
 
 def render_accounts(snapshot, sessions, form, tools, *, secure: bool, account_action: str, steam_key: bool, notice: str) -> str:
-    content = '<section id="accounts" class="publishing-section"><h2>Publishing accounts</h2>' + notice
+    content = '<section id="accounts" class="publishing-section">' + notice
     if any(session["state"] == "running" and session["provider"] in tools for session in sessions):
         content += ('<p class="publishing-error" data-publishing-update-error role="status"></p>'
                     '<span class="panel-announcement" data-publishing-announcement role="status"></span>'

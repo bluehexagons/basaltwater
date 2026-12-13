@@ -51,7 +51,7 @@ def render_build_jobs(state, projects: list[dict] | None = None, *, refresh: boo
                  "local": "Completed export"}[source.kind]
         if source.workflow:
             title += " · " + source.workflow
-        content += '<article class="publishing-card"><h3>' + _escape(title) + '</h3><p>' + _escape(", ".join(dict.fromkeys(names))) + '</p>'
+        content += '<article class="publishing-card"><h2>' + _escape(title) + '</h2><p>' + _escape(", ".join(dict.fromkeys(names))) + '</p>'
         if not reading:
             content += '<p class="empty">Waiting for the first check.</p>'
         elif reading["error"]:

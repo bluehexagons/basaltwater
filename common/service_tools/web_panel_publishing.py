@@ -67,13 +67,13 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
                                                artifact_id=artifact_id, preparation_id=preparation_id,
                                                all_destinations=not workflow_only and view in {
                                                    "projects", "project-settings", "track-settings", "destination", "destination-settings"})
-        if (secure and (workflow_only or view in {"projects", "project", "destination", "history", "activity", "project-settings"})
+        if (secure and (workflow_only or view in {"projects", "project", "destination", "history", "activity"})
                 and any(map(browser_upload, snapshot.get("runs", [])))):
             snapshot["browser_setups"] = browser_setups(state.publishing)
         if not workflow_only and view in {"projects", "project", "project-settings", "track-settings",
                                          "destination", "destination-settings", "history", "activity"}:
             organization = project_organization(state.publishing)
-            if organization[0] and view in {"projects", "project", "activity", "project-settings"}:
+            if organization[0] and view in {"projects", "project", "activity"}:
                 summaries = dashboard(state.publishing, group_id, setups=snapshot.get("browser_setups"))
                 if secure and view in {"projects", "project"} and any(g.get("git_source") for g in organization[0]):
                     add_completed_versions(state.publishing_build_status, organization[0], summaries, group_id)
@@ -101,8 +101,9 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
                                   steam_key=steam_key, notice=notice)
         return render_screen(state, page_style + _STYLE_ROLLOUTS, "Accounts", view, content, steam=show_steam_releases)
     if view == "tools" and not workflow_only:
-        return screen("Publishing tools", '<div class="publishing-tool-grid">' + "".join(
-            _panel(SCREENS[tool], _link("Open " + SCREENS[tool].lower(), tool)) for tool in TOOL_SCREENS
+        return screen("Tools", '<div class="publishing-tool-grid">' + "".join(
+            '<section class="publishing-card publishing-screen-card"><h2>' + _link(SCREENS[tool], tool) +
+            '</h2><p>' + _escape(description) + '</p></section>' for tool, description in TOOL_SCREENS.items()
         ) + '</div>')
 
     activity = PublishingActivity(snapshot)
@@ -143,7 +144,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
                                             and destination_removable(state.publishing, destination_id))
         return screen(title, intro + content)
     if view == "activity":
-        return screen("Publishing activity", intro + activity_list(organization[0], summaries, secure))
+        return screen("Project releases", intro + activity_list(organization[0], summaries, secure))
     if view == "builds":
         return screen("Review build" if artifact_id or preparation_id else "Prepared builds", intro + builds())
     if view == "history":
@@ -159,7 +160,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
     if view == "jobs":
         return screen("Preparation schedules", intro + schedules())
     if view == "release-overview":
-        return screen("GitHub release activity", intro + render_release_overview(snapshot, projects))
+        return screen(SCREENS[view], intro + render_release_overview(snapshot, projects))
     if view == "build-jobs":
         return screen("Build jobs", intro + render_build_job_section(state, snapshot["projects"]))
     return screen("Writing and translations", intro + render_writing(snapshot, projects, form, secure=secure,

@@ -22,7 +22,7 @@ from lib.publishing_browser_play import browser_setups
 from lib.publishing_github import BROWSE_ASSETS_PER_RELEASE, ReleaseImportError, expand_asset_pattern, published_release_archives
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
 from lib.publishing_platforms import suggest_itch_archive
-from lib.publishing_release_workflow import testing_defaults, testing_revision, workspace_route_available
+from lib.publishing_release_workflow import STAGES, _stage, testing_defaults, testing_revision, workspace_route_available
 from lib.publishing_rollouts import (
     ACTIVE, EDITIONS, MAX_ITCH_CHANNELS, SUCCESS, UNCERTAIN, RolloutError, can_reprepare, destination_matches_group,
     find_track_rollouts, next_release_tracks, ready_to_approve, review_token, rollout_archive_fields, rollout_source, rollout_sources,
@@ -67,12 +67,41 @@ _STYLE_ROLLOUTS = """
 .publishing-list-row:focus-within { background:var(--accent-soft); }
 .publishing-list-row:first-of-type { border-radius:10px 10px 0 0; }
 .publishing-list-row:last-of-type { border-radius:0 0 10px 10px; }
+.publishing-list-row:only-of-type { border-radius:10px; }
+.publishing-list-row[data-publishing-project] { padding-block:8px 14px; gap:4px 18px; }
+.publishing-list-row[data-publishing-project] :is(h2,h3) a {
+  display:inline-flex; align-items:center; gap:10px; max-width:100%; min-height:44px; text-decoration:none;
+}
+.publishing-list-row[data-publishing-project] :is(h2,h3) a::after {
+  content:""; width:7px; height:7px; flex:none; transform:rotate(45deg);
+  border:solid currentColor; border-width:2px 2px 0 0;
+}
+.publishing-list-row[data-publishing-project] :is(h2,h3) a:hover { text-decoration:underline; }
+.publishing-list-row[data-publishing-project] p { margin-top:0; }
+.publishing-list-row[data-publishing-project] > .publishing-links:empty { display:none; }
+.publishing-list-row[data-publishing-project] > .publishing-links:has(> a:only-child) { align-self:start; }
+.publishing-release-actions { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; }
+.publishing-release-actions > div:first-child { flex:1 1 15rem; }
+.publishing-release-actions h2 { margin:0; font-size:1.12rem; }
+.publishing-release-actions p { margin:4px 0 0; }
+.publishing-release-actions .publishing-form { margin:0; }
 .publishing-project-toolbar a:not(.publishing-button) { display:inline-flex; align-items:center; min-height:44px; }
 .publishing-project-toolbar .publishing-project-search { flex:1 1 14rem; max-width:28rem; margin:0; }
 .publishing-project-search button { width:auto; }
 .publishing-project-search[hidden] { display:none; }
 .publishing-project-search p { flex-basis:100%; margin:0; }
 .publishing-project-search p:empty { display:none; }
+@media(max-width:35rem) {
+  .publishing-project-toolbar { align-items:stretch; gap:4px 8px; }
+  .publishing-project-toolbar > .publishing-button {
+    flex:1 1 auto; justify-content:center; text-align:center; font-size:.875rem; padding-inline:6px;
+  }
+  .publishing-project-toolbar > .publishing-links { flex:1 1 100%; gap:0 12px; font-size:.875rem; }
+  .publishing-project-toolbar .publishing-project-search { flex-basis:100%; }
+  .publishing-list-row[data-publishing-project]:has(> .publishing-links > a:only-child) > div:first-child {
+    flex-basis:10rem;
+  }
+}
 .publishing-track-targets li { max-width:100%; }
 .publishing-track .publishing-links { gap:0 12px; }
 .publishing-track .publishing-links a { display:inline-flex; align-items:center; min-height:44px; }
@@ -86,7 +115,6 @@ _STYLE_ROLLOUTS = """
 .publishing-rollout .publishing-approval > h2 { margin-top:0; }
 .publishing-track-releases { max-width:62rem; margin-inline:auto; overflow-wrap:anywhere; }
 .publishing-track-releases .publishing-heading { align-items:baseline; }
-.publishing-track-releases .publishing-heading h2 { margin:0; font-size:1.12rem; }
 .publishing-track-releases .publishing-heading p { margin:0; }
 .publishing-track-releases .publishing-card .publishing-form { margin-bottom:0; }
 .publishing-track-releases .publishing-facts dd { min-width:0; }
@@ -442,23 +470,27 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
         )
         if archived:
             content += _panel("Archived project", "<p>Hidden from the active project list. Schedules and uploads continue.</p>" + restore)
-        if pending:
-            content += _panel(pending["tag"] + " · " + pending["status"],
-                              '<div class="publishing-links">' + _escape(pending["label"]) + ' · ' +
-                              _escape(pending["tracks"][0]["track"]["name"]) + _action(group_id, pending, True) + '</div>')
-        if primary:
-            help_text = ("Choose a tag and review the archives for each storefront before preparing a build." if own_tracks else
-                         "Review the repository’s publishing plan or match GitHub archives to your storefronts. Setup does not upload builds.")
-            if git:
-                help_text = "Choose a completed build and check the storefronts before approving uploads."
-            choices = '<div class="publishing-links">' + primary + '</div>'
-            if not archived:
-                choices += notifications(group_id, own_tracks, info)
-                if repository:
-                    choices += _disclose("Release notifications", release_checks(identity, info, form))
-            content += _panel("Release a completed build" if git else "Release from GitHub", '<p>' + help_text + '</p>' + choices + testing)
-        elif testing:
-            content += testing
+        notices = ""
+        if secure and not archived and (repository or git):
+            notices = notifications(group_id, own_tracks, info)
+            if repository:
+                notices += _disclose("Release notifications", release_checks(identity, info, form))
+        if pending or primary:
+            heading = "Release a completed build" if git else "Release from GitHub"
+            hint = ""
+            if pending:
+                heading = pending["tag"] + " · " + pending["status"]
+                stage = STAGES.get(pending["stage"], "")
+                hint = " · ".join(dict.fromkeys(filter(None, (pending["label"], stage))))
+            elif not own_tracks:
+                hint = "Review the repository plan or match GitHub archives to storefronts. Setup does not upload builds."
+            body = '<div class="publishing-release-actions"><div><h2>' + _escape(heading) + '</h2>'
+            if hint:
+                body += '<p class="publishing-muted">' + _escape(hint) + '</p>'
+            body += '</div>' + (_action(group_id, pending, True) if pending else "") + primary + '</div>'
+            content += '<section class="publishing-card">' + body + notices + testing + '</section>'
+        else:
+            content += notices + testing
         if not own_tracks:
             if not primary:
                 links = []
@@ -480,7 +512,7 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
             tracks_html = _disclose("Manage release tracks and channels", tracks_html, opened=bool(selected_track))
         content += stage_cards(own_tracks, projects, info, secure=secure)
         if secure:
-            content += project_history(group_id, info)
+            content += project_history(group_id, info, featured=pending)
         return title, content + tracks_html
 
     back = _screen_intro(_link(title, "project", group=group_id), "", [])
@@ -513,8 +545,6 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
     elif "gh" in tools:
         settings += f'<p><a href="{_escape(GITHUB_IMPORT)}?group={group_id}">Link a GitHub repository</a></p>'
     content = back + _panel("Project details", settings)
-    if repository and not archived:
-        content += _panel("Release notifications", release_checks(identity, summaries.get(group_id, {}), form))
     if own_tracks:
         items = ""
         for track in own_tracks:
@@ -577,7 +607,6 @@ def _destination_row(item: dict, form, secure: bool, progress: str = "") -> str:
         actions += form("destination-restore", identity, "Restore destination")
     else:
         attrs = f' data-publishing-project="{_escape(_destination_search(item))}"'
-        actions += _link("Open destination", "destination", destination=key, style="secondary")
     source = item.get("github_repository") or ("Shared ZIP" if item.get("archive_root") else "Completed build")
     return (f'<article class="publishing-list-row"{attrs}><div><h3>' + _link(name, "destination", destination=key) +
             '</h3><p>' + _PROVIDERS[item["provider"]] + ' · ' + _escape(_destination(item)) + '</p>' +
@@ -627,7 +656,7 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
                            *(_destination_search(projects[key]) for key in sorted(destinations))])
         storefronts = " · ".join(label for provider, label in _PROVIDERS.items()
                                  if any(projects[key]["provider"] == provider for key in destinations))
-        names = ", ".join(track["name"] for track in sorted(group_tracks, key=_track_order))
+        names = ", ".join(track["name"] for track in sorted(group_tracks, key=_track_order) if not _stage(track))
         details = " · ".join(filter(None, (repository, storefronts, names))) or "No destinations connected"
         versions, action = summary(group["id"], group_tracks, summaries.get(group["id"], {}), secure)
         setup = _status("Needs setup", "attention") if not group_tracks else ""
@@ -636,7 +665,7 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
                     '<p>' + _escape(details) + '</p>' + setup + versions + '</div>'
                     + '<div class="publishing-links">'
                     + (_link("Settings", "project-settings", group=group["id"]) if secure else "")
-                    + _link("Open project", "project", group=group["id"], style="secondary") + action + '</div></article>')
+                    + action + '</div></article>')
     if standalone:
         content += '<section class="publishing-section" data-publishing-standalone><h2>Standalone destinations</h2>'
         content += "".join(_destination_row(item, form, secure, progress.get(item["id"], "")) for item in standalone) + '</section>'
