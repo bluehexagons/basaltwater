@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from typing import Optional, Union, cast
 
-from lib.atomic_io import write_json_atomic
+from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, write_json_atomic
 from lib.concurrency import resource_lock
 from lib.state_read import StateReadError, read_state_object
 from lib.types import JSONDict
@@ -191,7 +193,7 @@ def _save_network_profiles_unlocked(
     _validate_profiles(profiles)
     path = get_network_inventory_path(workspace)
     payload = {"version": 1, "profiles": [profile.to_dict() for profile in profiles]}
-    write_json_atomic(path, payload, mode=0o600, sort_keys=True)
+    write_json_atomic(path, payload, mode=0o600, sort_keys=True, max_bytes=DEFAULT_JSON_MAX_BYTES)
     return path
 
 
@@ -203,6 +205,7 @@ def save_network_profiles(
 
     path = get_network_inventory_path(workspace)
     with resource_lock("network-inventory", path, wait=True):
+        _load_network_profiles_unlocked(workspace)
         return _save_network_profiles_unlocked(profiles, workspace)
 
 
@@ -238,6 +241,8 @@ def upsert_network_profile(
                     raise ValueError(
                         f"Network profile '{profile.name}' already exists; use --replace"
                     )
+                if existing == profile:
+                    return existing
                 profiles[index] = profile
                 _save_network_profiles_unlocked(profiles, workspace)
                 return profile
@@ -252,21 +257,30 @@ def save_network_profile(
 ) -> NetworkProfile:
     """Persist one profile, replacing any profile with the same name."""
 
-    validate_network_profile(profile)
+    return upsert_network_profile(profile, workspace, replace=True)
+
+
+@contextmanager
+def edit_network_profile(
+    name: str, workspace: Optional[str] = None, *, create: bool = False,
+) -> Iterator[NetworkProfile]:
+    """Apply a local edit to the latest inventory. Collect remote data first."""
+    name = validate_network_name(name, "Network profile name")
     path = get_network_inventory_path(workspace)
     with resource_lock("network-inventory", path, wait=True):
         profiles = _load_network_profiles_unlocked(workspace)
-        name_lc = profile.name.lower()
-        for index, existing in enumerate(profiles):
-            if existing.name.lower() == name_lc:
-                if existing.to_dict() == profile.to_dict():
-                    return existing
-                profiles[index] = profile
-                _save_network_profiles_unlocked(profiles, workspace)
-                return profile
-        profiles.append(profile)
-        _save_network_profiles_unlocked(profiles, workspace)
-        return profile
+        profile = next((item for item in profiles if item.name.lower() == name.lower()), None)
+        if profile is None:
+            if not create:
+                raise ValueError(f"No network profile named '{name}'")
+            profile = NetworkProfile(name=name)
+            profiles.append(profile)
+            before = None
+        else:
+            before = profile.to_dict()
+        yield profile
+        if before != profile.to_dict():
+            _save_network_profiles_unlocked(profiles, workspace)
 
 
 def add_network_host(
@@ -279,32 +293,24 @@ def add_network_host(
     """Add or replace a host inside a network profile."""
 
     validate_network_host(host)
-    path = get_network_inventory_path(workspace)
-    with resource_lock("network-inventory", path, wait=True):
-        profiles = _load_network_profiles_unlocked(workspace)
-        profile_lc = profile_name.strip().lower()
-        for profile_index, profile in enumerate(profiles):
-            if profile.name.lower() != profile_lc:
-                continue
-            host_lc = host.name.lower()
-            for host_index, existing in enumerate(profile.hosts):
-                if existing.name.lower() == host_lc or existing.address == host.address:
-                    if not replace:
-                        raise ValueError(
-                            f"Host '{host.name}' already exists in profile "
-                            f"'{profile.name}'; use --replace"
-                        )
-                    profile.hosts[host_index] = host
-                    validate_network_profile(profile)
-                    profiles[profile_index] = profile
-                    _save_network_profiles_unlocked(profiles, workspace)
-                    return profile
+    with edit_network_profile(profile_name, workspace) as profile:
+        address = validate_network_ip(host.address)
+        matches = [
+            index for index, existing in enumerate(profile.hosts)
+            if existing.name.lower() == host.name.lower()
+            or validate_network_ip(existing.address) == address
+        ]
+        if len(matches) > 1:
+            raise ValueError("Host name and address match multiple network records")
+        if matches:
+            if not replace:
+                raise ValueError(
+                    f"Host '{host.name}' already exists in profile '{profile.name}'; use --replace"
+                )
+            profile.hosts[matches[0]] = host
+        else:
             profile.hosts.append(host)
-            validate_network_profile(profile)
-            profiles[profile_index] = profile
-            _save_network_profiles_unlocked(profiles, workspace)
-            return profile
-        raise ValueError(f"No network profile named '{profile_name}'")
+    return profile
 
 
 def _validate_profiles(profiles: list[NetworkProfile]) -> None:
@@ -319,7 +325,8 @@ def _validate_profiles(profiles: list[NetworkProfile]) -> None:
 def validate_network_profile(profile: NetworkProfile) -> None:
     """Validate a network profile and all nested records."""
 
-    validate_network_name(profile.name, "Network profile name")
+    if validate_network_name(profile.name, "Network profile name") != profile.name:
+        raise ValueError("Network profile name cannot have surrounding whitespace")
     _validate_endpoint_list(profile.management_sources, "management source")
     _validate_endpoint_list(profile.control_plane, "control-plane address")
     _validate_endpoint_list(profile.guest_networks, "guest network")
@@ -359,7 +366,8 @@ def validate_network_subnet(subnet: NetworkSubnet) -> None:
 def validate_network_host(host: NetworkHost) -> None:
     """Validate a network host record."""
 
-    validate_network_name(host.name, "Host name")
+    if validate_network_name(host.name, "Host name") != host.name:
+        raise ValueError("Host name cannot have surrounding whitespace")
     validate_network_ip(host.address, "host address")
     validate_network_provider(host.provider)
     for role in host.roles:
@@ -377,6 +385,7 @@ __all__ = [
     "NetworkProfile",
     "NetworkSubnet",
     "add_network_host",
+    "edit_network_profile",
     "find_network_profile",
     "get_network_inventory_path",
     "load_network_profiles",

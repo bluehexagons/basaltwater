@@ -11,10 +11,10 @@ from lib.network_inventory import (
     NetworkHost,
     NetworkProfile,
     NetworkSubnet,
-    find_network_profile,
-    save_network_profile,
+    edit_network_profile,
 )
 from lib.proxmox_hosts import ProxmoxHost, load_proxmox_hosts
+from lib.validation import validate_network_ip, validate_network_name
 from lib.proxmox_manage import (
     ContainerInfo,
     ProxmoxManageError,
@@ -64,9 +64,6 @@ def import_registered_proxmox_hosts(
     skipped hosts.
     """
 
-    profile = find_network_profile(profile_name, workspace) or NetworkProfile(
-        name=profile_name
-    )
     proxmox_hosts = _load_selected_proxmox_hosts(
         workspace,
         targets=targets,
@@ -77,9 +74,12 @@ def import_registered_proxmox_hosts(
     skipped: list[str] = []
     control_added: list[str] = []
 
-    for proxmox_host in proxmox_hosts:
-        network_host = _network_host_from_proxmox(proxmox_host)
-        if _upsert_proxmox_network_host(profile, network_host):
+    with edit_network_profile(profile_name, workspace, create=True) as profile:
+        for proxmox_host in proxmox_hosts:
+            network_host = _network_host_from_proxmox(proxmox_host)
+            if not _upsert_proxmox_network_host(profile, network_host):
+                skipped.append(proxmox_host.name)
+                continue
             imported.append(network_host)
             if (
                 include_control_plane
@@ -87,10 +87,7 @@ def import_registered_proxmox_hosts(
             ):
                 profile.control_plane.append(network_host.address)
                 control_added.append(network_host.address)
-        else:
-            skipped.append(proxmox_host.name)
 
-    save_network_profile(profile, workspace)
     return ProxmoxImportResult(
         profile=profile,
         imported_hosts=imported,
@@ -108,9 +105,7 @@ def import_proxmox_guest_networks(
 ) -> ProxmoxGuestNetworkImportResult:
     """Import guest subnets from registered Proxmox guest configurations."""
 
-    profile = find_network_profile(profile_name, workspace) or NetworkProfile(
-        name=profile_name
-    )
+    validate_network_name(profile_name, "Network profile name")
     proxmox_hosts = _load_selected_proxmox_hosts(
         workspace,
         targets=targets,
@@ -121,6 +116,7 @@ def import_proxmox_guest_networks(
     imported_subnets: list[NetworkSubnet] = []
     skipped_guests: list[str] = []
     scanned_guests = 0
+    discovered: list[NetworkSubnet] = []
 
     for proxmox_host in proxmox_hosts:
         try:
@@ -135,14 +131,15 @@ def import_proxmox_guest_networks(
                 skipped_guests.append(f"{proxmox_host.name}/{guest.vmid}: {exc}")
                 continue
             scanned_guests += 1
-            for subnet in _guest_subnets_from_config(proxmox_host, guest, config):
-                if subnet.cidr not in profile.guest_networks:
-                    profile.guest_networks.append(subnet.cidr)
-                    imported_networks.append(subnet.cidr)
-                if _add_subnet_if_missing(profile, subnet):
-                    imported_subnets.append(subnet)
+            discovered.extend(_guest_subnets_from_config(proxmox_host, guest, config))
 
-    save_network_profile(profile, workspace)
+    with edit_network_profile(profile_name, workspace, create=True) as profile:
+        for subnet in discovered:
+            if subnet.cidr not in profile.guest_networks:
+                profile.guest_networks.append(subnet.cidr)
+                imported_networks.append(subnet.cidr)
+            if _add_subnet_if_missing(profile, subnet):
+                imported_subnets.append(profile.subnets[-1])
     return ProxmoxGuestNetworkImportResult(
         profile=profile,
         imported_networks=imported_networks,
@@ -208,20 +205,19 @@ def _upsert_proxmox_network_host(
     profile: NetworkProfile,
     incoming: NetworkHost,
 ) -> bool:
+    address = validate_network_ip(incoming.address, "host address")
+    match = None
     for index, existing in enumerate(profile.hosts):
-        matches_by_name_or_ref: bool = (
-            existing.profile_ref == incoming.profile_ref
-            or existing.name.lower() == incoming.name.lower()
-        )
-        if matches_by_name_or_ref:
-            if existing.provider != "proxmox" and existing.profile_ref != incoming.profile_ref:
+        if existing.profile_ref == incoming.profile_ref or existing.name.lower() == incoming.name.lower():
+            if match is not None or existing.provider != "proxmox":
                 return False
-            profile.hosts[index] = incoming
-            return True
-        if existing.address != incoming.address:
-            continue
-        return False
-    profile.hosts.append(incoming)
+            match = index
+        elif validate_network_ip(existing.address) == address:
+            return False
+    if match is None:
+        profile.hosts.append(incoming)
+    else:
+        profile.hosts[match] = incoming
     return True
 
 

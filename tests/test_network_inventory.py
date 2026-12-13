@@ -92,6 +92,8 @@ class TestNetworkInventory(unittest.TestCase):
                     stream.write(content)
                 with self.assertRaises(ValueError):
                     upsert_network_profile(NetworkProfile(name='new'), self.workspace)
+                with self.assertRaises(ValueError):
+                    save_network_profiles([NetworkProfile(name='new')], self.workspace)
                 with open(path) as stream:
                     self.assertEqual(stream.read(), content)
 
@@ -130,6 +132,31 @@ class TestNetworkInventory(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             upsert_network_profile(profile, self.workspace)
+
+    def test_oversize_edit_preserves_readable_inventory(self):
+        original = NetworkProfile(name="lab")
+        path = save_network_profiles([original], self.workspace)
+        with patch("lib.network_inventory.DEFAULT_JSON_MAX_BYTES", os.path.getsize(path)):
+            with self.assertRaisesRegex(ValueError, "exceeds"):
+                add_network_host("lab", NetworkHost("edge", "192.0.2.1"), self.workspace)
+        self.assertEqual(load_network_profiles(self.workspace), [original])
+
+    def test_replace_cannot_combine_distinct_hosts_in_either_order(self):
+        first = NetworkHost("one", "192.0.2.1")
+        second = NetworkHost("two", "2001:db8::2")
+        for hosts in ([first, second], [second, first]):
+            profile = NetworkProfile(name="lab", hosts=hosts)
+            save_network_profile(profile, self.workspace)
+            with self.assertRaisesRegex(ValueError, "multiple"):
+                add_network_host("lab", NetworkHost("ONE", "2001:0db8::2"), self.workspace, replace=True)
+            self.assertEqual(load_network_profiles(self.workspace), [profile])
+
+    def test_rejects_names_that_cannot_be_looked_up(self):
+        with self.assertRaisesRegex(ValueError, "whitespace"):
+            save_network_profile(NetworkProfile(name=" lab "), self.workspace)
+        save_network_profile(NetworkProfile(name="lab"), self.workspace)
+        with self.assertRaisesRegex(ValueError, "whitespace"):
+            add_network_host("lab", NetworkHost("edge ", "192.0.2.1"), self.workspace)
 
     def test_add_host_to_profile(self) -> None:
         upsert_network_profile(NetworkProfile(name="homelab"), self.workspace)

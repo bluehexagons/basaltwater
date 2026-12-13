@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lib.network_inventory import (
     NetworkHost,
     NetworkProfile,
+    add_network_host,
     find_network_profile,
     save_network_profile,
 )
@@ -142,6 +143,26 @@ class TestNetworkProxmoxImport(unittest.TestCase):
         assert profile is not None
         self.assertEqual(profile.hosts[0].provider, "generic")
 
+    def test_matching_reference_never_overwrites_a_manual_host(self):
+        manual = NetworkHost("router", "192.0.2.1", profile_ref="proxmox:node")
+        save_network_profile(NetworkProfile("lab", hosts=[manual]), self.workspace)
+        add_proxmox_host(ProxmoxHost("node", "192.0.2.2"), self.workspace)
+        result = import_registered_proxmox_hosts("lab", self.workspace)
+        self.assertEqual(result.skipped_hosts, ["node"])
+        self.assertEqual(result.profile.hosts, [manual])
+        self.assertEqual(result.profile.control_plane, [])
+
+    def test_address_conflict_is_independent_of_inventory_order(self):
+        existing = NetworkHost("node", "192.0.2.1", provider="proxmox")
+        manual = NetworkHost("router", "192.0.2.2")
+        add_proxmox_host(ProxmoxHost("node", "192.0.2.2"), self.workspace)
+        for hosts in ([existing, manual], [manual, existing]):
+            original = NetworkProfile("lab", hosts=hosts)
+            save_network_profile(original, self.workspace)
+            result = import_registered_proxmox_hosts("lab", self.workspace)
+            self.assertEqual(result.skipped_hosts, ["node"])
+            self.assertEqual(find_network_profile("lab", self.workspace), original)
+
     def test_skips_address_only_conflict(self) -> None:
         save_network_profile(
             NetworkProfile(
@@ -166,6 +187,29 @@ class TestNetworkProxmoxImport(unittest.TestCase):
         self.assertIsNotNone(profile)
         assert profile is not None
         self.assertEqual(profile.hosts[0].name, "printer")
+
+    @patch("lib.network_proxmox.get_container_config")
+    @patch("lib.network_proxmox.list_containers")
+    def test_guest_scan_merges_with_edits_made_during_remote_reads(self, mock_list, mock_config):
+        from lib.concurrency import resource_lock
+        from lib.network_inventory import get_network_inventory_path
+
+        save_network_profile(NetworkProfile("lab"), self.workspace)
+        add_proxmox_host(ProxmoxHost("node", "192.0.2.1"), self.workspace)
+        manual = NetworkHost("printer", "192.0.2.5")
+        mock_list.return_value = [ContainerInfo(100, "running", "web", "vm")]
+
+        def concurrent_edit(host, vmid):
+            with resource_lock("network-inventory", get_network_inventory_path(self.workspace)):
+                pass
+            add_network_host("lab", manual, self.workspace)
+            return {"ipconfig0": "ip=198.51.100.10/24"}
+
+        mock_config.side_effect = concurrent_edit
+        result = import_proxmox_guest_networks("lab", self.workspace)
+        self.assertEqual(result.profile.hosts, [manual])
+        self.assertEqual(result.profile.guest_networks, ["198.51.100.0/24"])
+        self.assertEqual(find_network_profile("lab", self.workspace), result.profile)
 
     @patch("lib.network_proxmox.get_container_config")
     @patch("lib.network_proxmox.list_containers")

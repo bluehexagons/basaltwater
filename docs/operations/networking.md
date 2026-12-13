@@ -149,6 +149,13 @@ untouched for recovery; malformed records are never silently discarded.
 Like other workspace-scoped features, pass `--workspace PATH` after `network`
 to isolate data for a project or environment.
 
+Imports merge into the latest inventory under a write lock after remote
+reads finish. Edits made during a guest scan survive the import. Writes
+that would exceed the 1 MiB read limit leave the previous inventory intact.
+`add-host --replace` requires the name and address to match at most one
+existing host. A Proxmox import skips conflicting addresses and preserves
+manually managed hosts, including those with a Proxmox reference.
+
 ## Common Workflow
 
 1. Create a profile and seed it with at least one management source.
