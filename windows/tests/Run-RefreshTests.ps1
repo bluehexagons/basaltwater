@@ -36,6 +36,14 @@ try {
     function Get-NativeRefreshBoot { return $script:Boot }
     function Invoke-NativePowerShell7Installer($Shell, $Installer, $Options) {
         $script:Received = $Options
+        if ($script:Flood) {
+            # Leave one byte for a multibyte character at the retention boundary.
+            $line = 'x' * (1MB - [Environment]::NewLine.Length)
+            for ($i = 0; $i -lt 15; $i++) { Write-Host $line }
+            Write-Host (('x' * (1MB - 1)) + [char]0x03bb)
+            Write-Host 'discard after truncation'
+            throw 'private oversized fixture failure'
+        }
         Write-Host 'fixture setup output'
         Write-Host 'fixture second line'
         if ($script:Failure) {
@@ -43,11 +51,12 @@ try {
             throw 'private fixture failure'
         }
     }
-    $script:DispatchFailure = $false; $script:Failure = $false; $script:Received = $null
+    $script:DispatchFailure = $false; $script:Failure = $false; $script:Flood = $false; $script:Received = $null
     $script:Boot = '639200000000000000'
     $script:WorkerStartedBeforeFailure = $false; $script:DispatchClaim = $null
     $storageRoot = "F:\cache & quote's " + [char]0x03bb
     $argsForRefresh = @('-Profile','agent_windows','-Resume','-UpdateSource','-NoRestartT3','-NoReboot','-StorageRoot',$storageRoot)
+    $argsForRefresh += @('-ImageMagick','-RenderDoc','-ObsStudio','-Jq')
     $job = Start-NativeRefresh $saved $source $argsForRefresh
     Assert-True ($job.Status -eq 'queued' -and $script:Task.Principal.RunLevel -eq 'Limited' -and
         $script:Task.Action.Arguments -match '-WindowStyle Hidden') 'Refresh did not detach as a hidden limited-account task'
@@ -85,6 +94,7 @@ try {
     Invoke-NativeRefreshWorker $job.Id
     $receipt = Read-NativeRefreshReceipt $job.Id
     Assert-True ($receipt.Status -eq 'complete' -and $script:Received.NoRestartT3 -and $script:Received.NoReboot -and $script:Received.StorageRoot -ceq $storageRoot) 'Refresh worker lost typed options, Unicode storage paths or completion'
+    Assert-True ($script:Received.ImageMagick -and $script:Received.RenderDoc -and $script:Received.ObsStudio -and $script:Received.Jq) 'Detached refresh dropped utility switches'
     Assert-True ((Get-Content -LiteralPath $receipt.Log -Raw) -match 'fixture setup output') 'Detached refresh omitted output logs'
     Assert-True ((Get-NativeRefreshElapsed ([pscustomobject]@{ StartedUtc = '2026-10-30T11:00:00Z'; CompletedUtc = '2026-10-30T11:01:07Z' })) -eq 67) 'Reconnected progress showed follow uptime instead of job duration'
     $follow = Watch-NativeRefresh $job.Id 6>&1
@@ -121,6 +131,31 @@ try {
     Assert-True ((Get-Content -LiteralPath $receipt.Log -Raw) -match 'Refresh failed. Inspect setup output') 'Live log reader prevented the worker failure summary'
     $follow = Watch-NativeRefresh $job.Id 6>&1
     Assert-True (@($follow | Where-Object { $_ -is [int] -and $_ -eq 1 }).Count -eq 1) 'Following failed refresh returned success'
+    $script:Failure = $false
+    foreach ($logCase in @('existing', 'mismatched', 'missing')) {
+        $job = Start-NativeRefresh $saved $source $argsForRefresh
+        $queued = Read-NativeRefreshReceipt $job.Id
+        if ($logCase -eq 'mismatched') { $queued.Log = Join-Path $temporary 'unrelated.txt' }
+        $original = $queued.Log
+        if ($logCase -eq 'missing') { $queued.PSObject.Properties.Remove('Log') }
+        else { [IO.File]::WriteAllText($original, 'unchanged') }
+        Write-NativeRefreshReceipt $queued
+        $script:Received = $null
+        Invoke-NativeRefreshWorker $job.Id
+        $receipt = Read-NativeRefreshReceipt $job.Id
+        Assert-True ($receipt.Status -eq 'failed' -and $receipt.CompletedUtc -and $null -eq $script:Received -and
+            $receipt.Log -eq $job.Log) "Refresh did not settle before setup for $logCase log"
+        if ($logCase -ne 'missing') {
+            Assert-True ([IO.File]::ReadAllText($original) -ceq 'unchanged') "Refresh modified the $logCase log"
+        }
+    }
+    $script:Flood = $true
+    $job = Start-NativeRefresh $saved $source $argsForRefresh
+    Invoke-NativeRefreshWorker $job.Id
+    $receipt = Read-NativeRefreshReceipt $job.Id
+    Assert-True ($receipt.Status -eq 'failed' -and $receipt.LogTruncated -and
+        (Get-Item -LiteralPath $job.Log).Length -eq (16MB - 1)) 'Failure output exceeded the log cap or split a UTF-8 character'
+    $script:Flood = $false
     $script:DispatchFailure = $true
     $failed = $false
     try { Start-NativeRefresh $saved $source $argsForRefresh | Out-Null } catch { $failed = $true }

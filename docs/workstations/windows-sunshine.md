@@ -5,15 +5,17 @@ CachyOS setup. Windows uses the vendor's `SunshineService` at boot rather than
 a systemd user service at graphical login. It does not need WSL or a second
 scheduled copy of `sunshine.exe`.
 
-Select streaming through the standard installer as the intended Windows account:
+Run the standard installer as the intended Windows account. A fresh setup
+requires a [provider selection](windows-tool-selection.md#review-selections-from-a-checkout).
+This example selects Codex.
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/bluehexagons/basaltwater/main/install.ps1))) -Profile agent_windows -Node -Python -Sunshine
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/bluehexagons/basaltwater/main/install.ps1))) -Profile agent_windows -AgentTool codex -Node -Python -Sunshine
 ```
 
 Append `-Plan` to preview without installing packages or changing services.
-The same command updates an existing workstation and retains its saved selections;
-no resume or update flags are needed. Alternatively, use
+On an existing workstation, omit `-AgentTool codex` to keep your saved
+providers without adding Codex. Alternatively, use
 `basaltw refresh --sunshine` after updating Basaltwater. The installer
 saves the selection, so subsequent `basaltw refresh` runs update and reconcile
 Sunshine along with the other selected tools. Older saved states without a

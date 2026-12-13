@@ -19,6 +19,17 @@ function Set-NativeMediaExecutable([string]$Name, [string]$Command) {
     Set-Item -LiteralPath ('Env:' + $variable) -Value $Command
 }
 
+function Get-NativeMediaHealth {
+    param([ValidateSet('ffmpeg','ffprobe')][string]$Name, [string]$Command,
+          [ValidateRange(1, 300)][int]$TimeoutSeconds = 30)
+    $check = Invoke-NativeHealthProbe $Command -Arguments '-version' -RequireOutput -TimeoutSeconds $TimeoutSeconds
+    if ($check.State -eq 'ok' -and $check.Detail -cnotmatch "\A$Name version \S+") {
+        $check.State = 'failed'
+        $check.Detail = "Expected $Name version information. Check the selected executable."
+    }
+    $check | Add-Member NoteProperty Name $Name -PassThru
+}
+
 function Install-NativeAvTools([switch]$Plan) {
     $commands = @{}
     foreach ($name in @('ffmpeg','ffprobe')) { $commands[$name] = Get-NativeMediaCommand $name }
@@ -39,22 +50,31 @@ function Install-NativeAvTools([switch]$Plan) {
         $command = $commands[$name]
         if (-not $command) { throw "$name is unavailable after AV setup" }
         Assert-NativeSkillPath $command
-        $probe = Invoke-NativeHealthProbe $command -Arguments '-version'
+        $probe = Get-NativeMediaHealth $name $command
         if ($probe.State -ne 'ok') { throw "$name version probe failed: $($probe.Detail)" }
-        Set-NativeMediaExecutable $name $command
     }
-    Write-Host 'AV tools discovered. Preinstalled executables retain their existing update owner; manage Gyan.FFmpeg updates explicitly with WinGet.'
+    # Do not change either saved selection if the other executable fails validation.
+    foreach ($name in @('ffmpeg','ffprobe')) { Set-NativeMediaExecutable $name $commands[$name] }
+    Write-Host 'FFmpeg and ffprobe verified. WinGet manages Gyan.FFmpeg updates. Other installations retain their existing update owner.'
+}
+
+function Get-NativeMediaPython {
+    $python = Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($python) {
+        $check = Get-NativePythonHealth $python.Source
+        if ($check.State -eq 'ok') { return $python.Source }
+    }
+    throw 'File media inspection requires optional Python 3.11+. Select -Python during setup, or invoke a chosen interpreter with -m lib.media_cli from the checkout.'
 }
 
 function Invoke-NativeMediaCli([string]$Source, [string[]]$Arguments) {
+    . (Join-Path $Source 'windows\WorkstationHealth.Common.ps1')
     if ($Arguments.Count -and $Arguments[0] -eq 'doctor') {
         if ($Arguments.Count -gt 2 -or ($Arguments.Count -eq 2 -and $Arguments[1] -ne '--json')) {
             return Write-NativeToolResult @{} $false 'invalid_input' 'Usage: basaltw media doctor [--json]'
         }
-        . (Join-Path $Source 'windows\WorkstationHealth.Common.ps1')
         $checks = @(foreach ($name in @('ffmpeg','ffprobe')) {
-            $check = Invoke-NativeHealthProbe (Get-NativeMediaCommand $name) -Arguments '-version'
-            $check | Add-Member NoteProperty Name $name -PassThru
+            Get-NativeMediaHealth $name (Get-NativeMediaCommand $name)
         })
         return Write-NativeToolResult @{ checks = $checks } (-not @($checks | Where-Object State -ne 'ok').Count) `
             'media_check_failed' 'FFmpeg or ffprobe did not pass its executable check.'
@@ -64,15 +84,12 @@ function Invoke-NativeMediaCli([string]$Source, [string[]]$Arguments) {
         Write-Host 'Optional Python 3.11+ is required only for file inspection. basaltw media doctor probes FFmpeg/ffprobe without Python.'
         return 0
     }
+    $python = Get-NativeMediaPython
     foreach ($name in @('ffmpeg','ffprobe')) {
         $command = Get-NativeMediaCommand $name
         if ($command) { Set-Item -LiteralPath ('Env:BASALTWATER_' + $name.ToUpperInvariant() + '_EXE') -Value $command }
     }
-    $python = Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $python -or $python.Source -like '*\Microsoft\WindowsApps\*') {
-        throw 'File media inspection requires optional Python 3.11+. Select -Python during setup, or invoke a chosen interpreter with -m lib.media_cli from the checkout.'
-    }
     # The absolute entrypoint owns module discovery; no global PYTHONPATH change.
-    & $python.Source (Join-Path $Source 'scripts\inspect_media_windows.py') @Arguments | ForEach-Object { Write-Host $_ }
+    & $python (Join-Path $Source 'scripts\inspect_media_windows.py') @Arguments | ForEach-Object { Write-Host $_ }
     return $LASTEXITCODE
 }

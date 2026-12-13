@@ -144,11 +144,17 @@ def inspect(source: str, output: str, *, video: int = 0, audio: int = 0,
                     raise RuntimeError(f"{name} failed: {completed.stderr[-1500:]}")
                 return completed.stdout if name == "ffprobe" or not media else completed.stderr
 
-            result["tools"] = {name: command(name, ["-version"], media=False).splitlines()[0]
-                               for name in ("ffmpeg", "ffprobe")}
+            result["tools"] = {}
+            for name in ("ffmpeg", "ffprobe"):
+                version = command(name, ["-version"], media=False).strip()
+                if not version:
+                    raise RuntimeError(f"{name} returned no version information")
+                result["tools"][name] = version.splitlines()[0]
+            # Pretty-printing thousands of packets can exhaust the output budget
+            # even for a short, highly compressed high-frame-rate recording.
             metadata = json.loads(command("ffprobe", ["-v", "error", "-show_format", "-show_streams",
                                   "-show_packets", "-show_entries", "packet=pts_time,duration_time,stream_index",
-                                  "-of", "json"]))
+                                  "-of", "json=compact=1"]))
             packets = metadata.pop("packets", [])
             result["metadata"] = metadata
             ends = [finite(p["pts_time"]) + finite(p["duration_time"]) for p in packets

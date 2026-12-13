@@ -62,7 +62,9 @@ Use `python scripts/check_agent_skills.py --json` to rank entrypoints by size
 and see each bundle's Markdown reference bytes. [Skill maintenance](../agent-skill-maintenance.md)
 covers installer and command checks.
 
-These offline checks need only the standard library. Direct `unittest` avoids
+These offline checks need only the standard library. The
+[native Windows suite](../../../windows/tests/Run-NativeTests.ps1) also runs
+both documentation test modules. Direct `unittest` avoids
 the POSIX imports in the shared test runner. The CLI checker reads actual
 root parser registrations without importing the Linux controller. It follows
 imported builders and local helper functions, includes literal names and aliases,

@@ -83,8 +83,11 @@ immediately after submission, or `--wait`
 to run setup directly in the terminal without an independent worker.
 If an update closes T3 and its terminal, reconnect from a new PowerShell terminal
 with `--follow ID` to see output and the result.
-Logs retain up to 16 MiB; truncation is reported. Submission success alone does
-not establish completion.
+Each worker creates a new log in its job directory. If the recorded path is
+missing, points elsewhere or already exists, the job fails before setup starts.
+The 16 MiB limit includes failure messages. The worker preserves whole UTF-8
+characters and reports truncation. Check job status even if the log ends
+without a failure message.
 `--dry-run` previews the currently pinned source without downloads or writes.
 `--channel dev` is currently an alias for `main`; use `--version REF` for a
 specific source reference.
@@ -93,7 +96,8 @@ selected tools. `--no-restart-t3` skips the completion start/restart but retains
 login startup. `--no-reboot` defers required Windows reboots. These options are
 not saved for subsequent runs. A source-update
 opt-out cannot be combined with an explicit source version.
-`--game-dev`, `--shader-tools`, `--godot`, `--sunshine`, `--node-versions` and
+`--game-dev`, `--shader-tools`, `--godot`, `--sunshine`, `--node-versions`,
+`--av-tools`, `--imagemagick`, `--renderdoc`, `--obs-studio`, `--jq` and
 `--storage-drive F:` (or `--storage-root PATH`) can add saved selections;
 run `basaltw refresh --help`. Storage selection requires a healthy mounted
 NTFS volume. Invalid selections are rejected before changing saved setup.
@@ -106,8 +110,10 @@ native Windows application/task interface. Linux controller, server and agent
 subcommands remain unavailable on Windows.
 `refresh`/`info`/`doctor` require the pinned installation created by
 `install.ps1 -Profile agent_windows -AgentTool PROVIDER`. Existing
-PCs without the launcher can use the same current installer download with
-`-Profile agent_windows`; existing selections are retained automatically.
+PCs missing the launcher or a new CLI switch can use the
+[current installer download](windows-install.md#install) with
+`-Profile agent_windows` and the desired installer switches. Existing
+selections are retained automatically.
 
 Use the prepared PowerShell 7 shell for literal arguments, including embedded
 quotes, empty strings, Unicode and `%NAME%` text. The native executable avoids

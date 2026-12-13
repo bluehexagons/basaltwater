@@ -4,6 +4,9 @@ Windows 11 x64 has an opt-in file analyzer using the version-1
 `file-media-analysis` contract. This is independent of desktop capture and the
 Linux controller. Optional Python 3.11+ runs only the file analyzer and its
 qualification runner; ordinary Windows setup and AV discovery do not require it.
+File inspection checks the selected `python.exe` version before starting the
+analyzer. A working Microsoft Store alias is supported. `media doctor` only
+checks FFmpeg and ffprobe.
 
 ```powershell
 # Setup choices; apply only when installation is intended.
@@ -20,6 +23,9 @@ python scripts/inspect_media_windows.py 'C:\media\clip.mp4' --output 'C:\private
 FFmpeg and ffprobe independently and installs the exact `Gyan.FFmpeg` package
 from WinGet's `winget` source only when either executable is missing. Each
 original executable is preserved even when the other needs installation.
+Setup verifies that each tool reports its own name and version before saving
+either selection. Both doctor commands use the same check and suppress
+`FFREPORT` in the probe process so diagnostics do not create vendor log files.
 Validated executable paths are saved in current-user `BASALTWATER_FFMPEG_EXE`
 and `BASALTWATER_FFPROBE_EXE`; discovery prefers those paths, then PATH, then
 WinGet portable package directories. Direct Python invocation uses those
@@ -88,7 +94,10 @@ vendor code executes. Job limits are 1.5 GiB aggregate committed memory,
 90 seconds of user CPU and eight processes. These differ from Linux
 address-space/CPU limits.
 
-Captured stdout/stderr together are bounded to 2 MiB. Output disk checks poll
+Captured stdout/stderr together are bounded to 2 MiB. The analyzer requests
+compact JSON from ffprobe so packet timestamps take less space. Very high
+packet counts can still exceed the limit and produce an incomplete report.
+Output disk checks poll
 every 10 ms, refusing any file above 16 MiB or bundle above 64 MiB; FFmpeg also
 receives a 16 MiB output-file limit. Polling can overshoot between checks and is
 not a disk quota. At least 128 MiB free space is required without reservation.
@@ -122,8 +131,21 @@ After FFmpeg/ffprobe installation/discovery, run from the checkout:
 python scripts/qualify_media_windows.py --output 'C:\private\new-media-run'
 ```
 
-The new protected bundle contains the common 18 synthetic fixtures, linked
-editable JSON recipe, trim/fade/scale/concatenation exports and analysis receipts.
+For a workstation with NVIDIA hardware, compatible drivers and an FFmpeg build
+with NVENC and CUVID, add `--nvenc` to the same command. This also encodes
+two seconds of synthetic 720p60 video and AAC audio in each of H.264 and HEVC.
+The analyzer checks both files. The runner requires CUDA frames from the
+hardware decoder and compares the SHA-256 of every NV12 frame with software
+decoding of the same file. Both 120-frame comparisons must pass. The
+`nvidia` results include the encoder, decoder, match count and a digest of
+the ordered frame hashes. Ordinary inspection and default qualification
+remain independent of NVIDIA hardware.
+
+The new protected bundle contains the common 18 synthetic fixtures, a Windows
+high-frame-rate fixture, a linked editable JSON recipe, trim/fade/scale/concatenation
+exports and analysis receipts. The extra fixture checks the last packet timestamp,
+three decoded frames and audio analysis for a 120-second, 120 fps clip with AAC.
+Its static 128×72 picture keeps the test focused on packet volume.
 It gates silent/no-audio cases, Unicode/spaces, VFR, low-rate/shorter/delayed
 video, rotation, offset audio, packet-derived timing and malformed/truncated/
 playlist refusal. Duration tolerance is 0.1 seconds, VFR sample lag at most

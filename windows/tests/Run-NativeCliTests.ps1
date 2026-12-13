@@ -10,7 +10,8 @@ $savedLocal = $env:LOCALAPPDATA
 $savedPath = $env:PATH
 $running = $null
 try {
-    $env:LOCALAPPDATA = Join-Path $temporary "account 'lambda λ'"
+    # Windows PowerShell 5.1 decodes BOM-less scripts using the system code page.
+    $env:LOCALAPPDATA = Join-Path $temporary "account 'lambda $([char]0x03bb)'"
     function Add-NativeUserPath($Directory) { $env:PATH = $Directory + ';' + $env:PATH }
     Install-NativeCli $repo
     $bin = Join-Path $env:LOCALAPPDATA 'Basaltwater\bin'
@@ -48,7 +49,7 @@ exit 23
     $probe = Join-Path $temporary 'probe.ps1'
     Set-Content -LiteralPath $probe -Encoding UTF8 -Value @'
 param($Launcher)
-$expected = @('two words', '', 'quote"here', 'trailing\', '%PATH%', '$literal & ;', "line`nbreak", 'lambda λ', '--', '--dry-run')
+$expected = @('two words', '', 'quote"here', 'trailing\', '%PATH%', '$literal & ;', "line`nbreak", ('lambda ' + [char]0x03bb), '--', '--dry-run')
 $result = & $Launcher @expected | ConvertFrom-Json
 if ($LASTEXITCODE -ne 23 -or $result.Arguments.Count -ne $expected.Count) { throw 'Launcher lost exit status or argument count' }
 if ($result.Caller.pid -le 0 -or $result.Caller.pid -eq $result.BootstrapPid -or $result.Caller.filetime -le 0) { throw 'Launcher lost original evidence caller identity' }

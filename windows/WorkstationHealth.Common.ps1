@@ -5,10 +5,11 @@ function Import-NativeHealthOutputType {
 using System;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 namespace Basaltwater {
     public static class HealthOutput {
-        public static async Task<string> Drain(TextReader reader) {
+        public static async Task<string> Drain(TextReader reader, bool llvm) {
             var text = new StringBuilder(512);
             var buffer = new char[4096];
             bool started = false, ended = false;
@@ -18,11 +19,19 @@ namespace Basaltwater {
                     char c = buffer[i];
                     if (!started && Char.IsWhiteSpace(c)) continue;
                     started = true;
-                    if (c == '\r' || c == '\n') ended = true;
+                    if (!llvm && (c == '\r' || c == '\n')) ended = true;
                     if (!ended && text.Length < 512) text.Append(c);
                 }
             }
-            return text.ToString().TrimEnd();
+            string prefix = text.ToString();
+            if (llvm) {
+                // clang-tidy and llvm-symbolizer print banners before the version.
+                // Never publish arbitrary subsequent lines from the bounded prefix.
+                Match version = Regex.Match(prefix, @"(?m)^[ \t]*LLVM version ([0-9]+\.[0-9]+\.[0-9]+)\b");
+                if (version.Success) return "LLVM version " + version.Groups[1].Value;
+                prefix = prefix.Split('\r', '\n')[0];
+            }
+            return prefix.TrimEnd();
         }
     }
 }
@@ -33,7 +42,7 @@ function Invoke-NativeHealthProbe {
     param([string]$Command,
           [ValidateSet('--version', '-version', 'version', 'i', '--headless --version')][string]$Arguments = '--version',
           [ValidateRange(1, 300)][int]$TimeoutSeconds = 30,
-          [switch]$RequireOutput, [switch]$Antigravity)
+          [switch]$RequireOutput, [switch]$Antigravity, [switch]$LLVM)
     if (-not $Command) {
         return [pscustomobject]@{ State = 'missing'; Command = $null; Detail = 'Not found; open a fresh terminal or reconcile setup.' }
     }
@@ -62,6 +71,8 @@ function Invoke-NativeHealthProbe {
     $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand ' +
         [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
     $info.EnvironmentVariables.Remove('PSModulePath')
+    # Even a version-only FFmpeg invocation can write a report to the current directory.
+    $info.EnvironmentVariables.Remove('FFREPORT')
     if ($Antigravity) { $info.EnvironmentVariables['AGY_CLI_DISABLE_AUTO_UPDATE'] = 'true' }
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
@@ -76,7 +87,7 @@ function Invoke-NativeHealthProbe {
         if (-not $process.Start()) { throw 'Could not start version probe' }
         $started = $true
         $job = [Basaltwater.ProcessJob]::new($process.Handle)
-        $output = [Basaltwater.HealthOutput]::Drain($process.StandardOutput)
+        $output = [Basaltwater.HealthOutput]::Drain($process.StandardOutput, [bool]$LLVM)
         # Discard stderr: vendor diagnostics can contain sensitive configuration.
         $errors = $process.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
         $null = $gate.Set()
@@ -120,6 +131,26 @@ function Invoke-NativeHealthProbe {
         }
     }
     return $result
+}
+
+function Get-NativePythonHealth {
+    param([string]$Command, [ValidateRange(1, 300)][int]$TimeoutSeconds = 30)
+    $check = Invoke-NativeHealthProbe $Command -RequireOutput -TimeoutSeconds $TimeoutSeconds
+    if ($check.State -eq 'ok') {
+        $version = $null
+        if ($check.Detail -notmatch '\APython ([0-9]+\.[0-9]+)\.[0-9]+(?:(?:a|b|rc)[0-9]+)?\z' -or
+            -not [version]::TryParse($Matches[1], [ref]$version)) {
+            $check.State = 'failed'
+            $check.Detail = 'Expected a Python 3.11 or newer version response.'
+        } elseif ($version -lt [version]'3.11') {
+            $check.State = 'failed'
+            $check.Detail += ' is older than the required Python 3.11.'
+        }
+    }
+    if ($command -like '*\Microsoft\WindowsApps\*' -and $check.State -ne 'ok') {
+        $check.Detail += ' Microsoft Store alias did not provide a usable Python; use the project uv environment or adjust App execution aliases.'
+    }
+    return $check
 }
 
 function Get-NativeT3DesktopHealth {
@@ -184,14 +215,21 @@ function Get-NativeWorkstationHealth {
     if (& $selected 'AvTools') {
         . (Join-Path $PSScriptRoot 'Media.Common.ps1')
         foreach ($name in @('ffmpeg','ffprobe')) {
-            $check = Invoke-NativeHealthProbe (Get-NativeMediaCommand $name) -Arguments '-version' -TimeoutSeconds $TimeoutSeconds
-            $check | Add-Member NoteProperty Name $name
-            $checks.Add($check)
+            $checks.Add((Get-NativeMediaHealth $name (Get-NativeMediaCommand $name) -TimeoutSeconds $TimeoutSeconds))
+        }
+    }
+    . (Join-Path $PSScriptRoot 'OptionalTools.Common.ps1')
+    foreach ($package in Get-NativeUtilityPackages) {
+        if (& $selected $package.Option) {
+            foreach ($name in $package.Commands) {
+                $checks.Add((Get-NativeUtilityHealth $name -TimeoutSeconds $TimeoutSeconds))
+            }
         }
     }
     foreach ($name in $tools | Select-Object -Unique) {
         $command = switch ($name) {
             'winget' { Get-NativeCommand winget.exe }
+            'python' { Get-NativeCommand python.exe }
             'antigravity' { Get-NativeAntigravity }
             default { Get-NativeCommand $name }
         }
@@ -204,13 +242,15 @@ function Get-NativeWorkstationHealth {
             $command = Get-NativeGameCommand $name @(Get-NativeGameDirectories $name)
         }
         $arguments = switch ($name) { 'go' { 'version' }; '7z' { 'i' }; 'godot' { '--headless --version' }; default { '--version' } }
-        $check = Invoke-NativeHealthProbe $command -Arguments $arguments -TimeoutSeconds $TimeoutSeconds `
-            -RequireOutput:($name -eq 'winget') -Antigravity:($name -eq 'antigravity')
+        $check = if ($name -eq 'python') {
+            Get-NativePythonHealth $command -TimeoutSeconds $TimeoutSeconds
+        } else {
+            Invoke-NativeHealthProbe $command -Arguments $arguments -TimeoutSeconds $TimeoutSeconds `
+                -RequireOutput:($name -eq 'winget') -Antigravity:($name -eq 'antigravity') `
+                -LLVM:($name -in @('clang-tidy', 'llvm-symbolizer'))
+        }
         if ($name -eq 'winget' -and $check.State -ne 'ok') {
             $check.Detail += ' Check the App Installer execution alias and run winget --version in a fresh terminal before refreshing.'
-        }
-        if ($name -eq 'python' -and $command -like '*\Microsoft\WindowsApps\*' -and $check.State -ne 'ok') {
-            $check.Detail += ' Microsoft Store alias did not provide a usable Python; use the project uv environment or adjust App execution aliases.'
         }
         $check | Add-Member -NotePropertyName Name -NotePropertyValue $name
         $checks.Add($check)

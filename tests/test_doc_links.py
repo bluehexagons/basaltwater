@@ -120,12 +120,14 @@ class DocumentationLinkTests(unittest.TestCase):
             "task/SKILL.md: link directly to references/guided.md",
         ])
         self.write("task/SKILL.md", header + "[details](references/steps.md) [guided](references/guided.md#steps)")
-        example = "# Steps\nTry α then β.\n"
-        self.write("task/references/guided.md", example)
-        result = audit(self.root)
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(result["skills"][0]["guided_extra_bytes"], len(example.encode()))
-        self.assertEqual(result["reference_bytes"], len(example.encode()) + len("[example](guided.md)"))
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=newline):
+                example = newline.join(("# Steps", "Try α then β.", "")).encode("utf-8")
+                (self.root / "task/references/guided.md").write_bytes(example)
+                result = audit(self.root)
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(result["skills"][0]["guided_extra_bytes"], len(example))
+                self.assertEqual(result["reference_bytes"], len(example) + len(b"[example](guided.md)"))
 
 
 if __name__ == "__main__":

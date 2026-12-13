@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from lib import media_cli as cli
 from lib import media_windows as native
+from scripts import qualify_media_windows as qualification
 
 
 class MediaTests(unittest.TestCase):
@@ -118,6 +119,19 @@ class MediaTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "absolute local drive"):
                 native.discover()
 
+    def test_empty_version_retains_an_incomplete_report(self):
+        tools = {"ffmpeg": "ffmpeg.exe", "ffprobe": "ffprobe.exe"}
+        for name in tools:
+            with self.subTest(name=name), patch.object(cli, "discover", return_value=tools), \
+                    patch.object(cli, "run_captured") as run:
+                run.side_effect = [subprocess.CompletedProcess([], 0, " " if tool == name else "version", "")
+                                   for tool in tools]
+                output = self.root / name
+                result = cli.inspect(str(self.source), str(output))
+                self.assertEqual(result["status"], "incomplete")
+                self.assertIn(name, result["errors"][0])
+                self.assertEqual(json.loads((output / "manifest.json").read_text(encoding="utf-8")), result)
+
     def test_mocked_audio_contract_and_no_linux_imports(self):
         metadata = {"format": {"duration": "2"}, "streams": [
             {"index": 0, "codec_type": "audio", "channels": 1, "sample_rate": "48000"}]}
@@ -139,6 +153,27 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(result["video"]["status"], "missing")
         self.assertIsNone(result["audio"]["measurements"]["overall"]["rms_dbfs"])
         self.assertNotIn("lib.streamed_process", sys.modules)
+
+    def test_nvidia_qualification_requires_complete_matching_hardware_frames(self):
+        rows = [f"0, {i}, {i}, 1, 1382400, {i:064x}\n" for i in range(120)]
+
+        def response(data, code=0):
+            return subprocess.CompletedProcess([], code, "#format: frame checksums\n" + "".join(data), "")
+
+        clip = self.root / "sample.mp4"
+        with patch.object(qualification, "run_captured", return_value=response(rows)) as run:
+            result = qualification.compare_nvidia_decode("ffmpeg.exe", clip, "hevc")
+        self.assertEqual(result["matched_frames"], 120)
+        software, hardware = run.call_args_list
+        self.assertIn("none", software.args[0])
+        self.assertIn("hevc_cuvid", hardware.args[0])
+        self.assertIn("hwdownload,format=nv12", hardware.args[0])
+        for hardware, error in ((response(rows, 1), "decode failed"), (response(rows[:-1]), "120 frame"),
+                                (response(rows[::-1]), "differ"), (response(["invalid\n"] * 120), "120 frame")):
+            with self.subTest(error=error), patch.object(qualification, "run_captured",
+                                                         side_effect=[response(rows), hardware]):
+                with self.assertRaisesRegex(RuntimeError, error):
+                    qualification.compare_nvidia_decode("ffmpeg.exe", clip, "h264")
 
     def test_owned_process_limits_and_cancel(self):
         def run(code, **kwargs):

@@ -100,7 +100,8 @@ function Complete-NativeInterruptedRefresh([string]$Id) {
 }
 
 function ConvertTo-NativeRefreshOptions([string[]]$Arguments) {
-    $switches = @('Resume','UpdateSource','NoUpdateSource','NoRestartT3','NoReboot','Plan','GameDev','ShaderTools','Godot','Sunshine','AvTools','NodeVersions')
+    $switches = @('Resume','UpdateSource','NoUpdateSource','NoRestartT3','NoReboot','Plan','GameDev','ShaderTools',
+                  'Godot','Sunshine','AvTools','NodeVersions','ImageMagick','RenderDoc','ObsStudio','Jq')
     $values = @('Profile','StorageRoot','Channel','Version')
     $options = @{}
     for ($index = 0; $index -lt $Arguments.Count; $index++) {
@@ -233,6 +234,22 @@ function Watch-NativeRefresh([string]$Id) {
     } finally { if ($reader) { $reader.Dispose() } }
 }
 
+function Write-NativeRefreshLogLine([IO.Stream]$Stream, $Receipt, [string]$Line) {
+    if ($Receipt.LogTruncated) { return }
+    $remaining = 16MB - $Stream.Position
+    if ($remaining -le 0) { $Receipt.LogTruncated = $true; return }
+    $bytes = [Text.Encoding]::UTF8.GetBytes($Line + [Environment]::NewLine)
+    $count = $bytes.Length
+    if ($count -gt $remaining) {
+        $Receipt.LogTruncated = $true
+        $count = [int]$remaining
+        # Keep only whole characters when the first omitted byte continues one.
+        while ($count -gt 0 -and ($bytes[$count] -band 0xc0) -eq 0x80) { $count-- }
+    }
+    $Stream.Write($bytes, 0, $count)
+    $Stream.Flush()
+}
+
 function Invoke-NativeRefreshWorker([string]$Id) {
     $lease = [IO.File]::Open((Join-Path (Get-NativeRefreshDirectory $Id) 'claim.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     try {
@@ -246,46 +263,40 @@ function Invoke-NativeRefreshWorker([string]$Id) {
         $receipt | Add-Member NoteProperty Boot (Get-NativeRefreshBoot) -Force
     }
     finally { $self.Dispose() }
+    $logPath = Join-Path (Get-NativeRefreshDirectory $Id) 'setup.log'
+    $validLog = $receipt.PSObject.Properties['Log'] -and $receipt.Log -is [string] -and $receipt.Log -eq $logPath
+    $receipt | Add-Member NoteProperty Log $logPath -Force
     $receipt.Status = 'running'; $receipt.StartedUtc = [datetime]::UtcNow.ToString('o')
     Write-NativeRefreshReceipt $receipt
     try {
-        $saved = Read-NativeCliSetup
-        if ($receipt.Source -ne $saved.Source) { throw 'Saved source changed before refresh started; inspect and retry deliberately' }
-        $options = @{}
-        foreach ($property in $receipt.Options.PSObject.Properties) { $options[$property.Name] = $property.Value }
-        # Validate the persisted options again, rather than executing a saved command string.
-        $arguments = @()
-        foreach ($key in $options.Keys) {
-            $arguments += '-' + $key
-            if ($options[$key] -isnot [bool]) { $arguments += [string]$options[$key] }
-            elseif (-not $options[$key]) { throw 'Unexpected false switch in refresh request' }
-        }
-        $options = ConvertTo-NativeRefreshOptions $arguments
-        Assert-NativeSkillPath $receipt.Log
-        $logPath = Join-Path (Get-NativeRefreshDirectory $Id) 'setup.log'
-        if ($receipt.Log -ne $logPath) { throw 'Refresh log does not match its job directory' }
+        if (-not $validLog) { throw 'Refresh log does not match its job directory' }
+        Assert-NativeSkillPath $logPath
         $stream = [IO.File]::Open($logPath, 'CreateNew', 'Write', 'Read')
-        $remaining = 16MB
         try {
+            $saved = Read-NativeCliSetup
+            if ($receipt.Source -ne $saved.Source) { throw 'Saved source changed before refresh started; inspect and retry deliberately' }
+            $options = @{}
+            foreach ($property in $receipt.Options.PSObject.Properties) { $options[$property.Name] = $property.Value }
+            # Validate persisted options again before running setup.
+            $arguments = @()
+            foreach ($key in $options.Keys) {
+                $arguments += '-' + $key
+                if ($options[$key] -isnot [bool]) { $arguments += [string]$options[$key] }
+                elseif (-not $options[$key]) { throw 'Unexpected false switch in refresh request' }
+            }
+            $options = ConvertTo-NativeRefreshOptions $arguments
             & { Invoke-NativePowerShell7Installer -Shell (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
                 -Installer (Join-Path $saved.Source 'install.ps1') -Options $options } 6>&1 | ForEach-Object {
-                $bytes = [Text.Encoding]::UTF8.GetBytes("$_" + [Environment]::NewLine)
-                $count = [Math]::Min($remaining, $bytes.Length)
-                if ($count -gt 0) { $stream.Write($bytes, 0, $count); $stream.Flush(); $remaining -= $count }
-                if ($count -lt $bytes.Length) { $receipt.LogTruncated = $true }
+                Write-NativeRefreshLogLine $stream $receipt "$_"
             }
+        } catch {
+            # Keep vendor exceptions private. Only write through the handle we created.
+            Write-NativeRefreshLogLine $stream $receipt 'Refresh failed. Inspect setup output above and saved installation state before retrying.'
+            throw
         } finally { $stream.Dispose() }
         $receipt.Status = 'complete'
     } catch {
         $receipt.Status = 'failed'
-        # Raw provider exceptions can contain sensitive arguments; keep a constant receipt.
-        # Add-Content on Windows PowerShell denies concurrent read handles.
-        # The terminal follower keeps its reader open across installer failure.
-        $failureLog = [IO.File]::Open($receipt.Log, 'Append', 'Write', 'Read')
-        try {
-            $bytes = [Text.Encoding]::UTF8.GetBytes('Refresh failed. Inspect setup output above and saved installation state before retrying.' + [Environment]::NewLine)
-            $failureLog.Write($bytes, 0, $bytes.Length)
-        } finally { $failureLog.Dispose() }
     } finally {
         $receipt.CompletedUtc = [datetime]::UtcNow.ToString('o')
         Write-NativeRefreshReceipt $receipt
