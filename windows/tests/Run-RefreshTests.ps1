@@ -36,6 +36,14 @@ try {
     function Get-NativeRefreshBoot { return $script:Boot }
     function Invoke-NativePowerShell7Installer($Shell, $Installer, $Options) {
         $script:Received = $Options
+        if ($script:Flood) {
+            # Leave one byte for a multibyte character at the retention boundary.
+            $line = 'x' * (1MB - [Environment]::NewLine.Length)
+            for ($i = 0; $i -lt 15; $i++) { Write-Host $line }
+            Write-Host (('x' * (1MB - 1)) + [char]0x03bb)
+            Write-Host 'discard after truncation'
+            throw 'private oversized fixture failure'
+        }
         Write-Host 'fixture setup output'
         Write-Host 'fixture second line'
         if ($script:Failure) {
@@ -43,7 +51,7 @@ try {
             throw 'private fixture failure'
         }
     }
-    $script:DispatchFailure = $false; $script:Failure = $false; $script:Received = $null
+    $script:DispatchFailure = $false; $script:Failure = $false; $script:Flood = $false; $script:Received = $null
     $script:Boot = '639200000000000000'
     $script:WorkerStartedBeforeFailure = $false; $script:DispatchClaim = $null
     $storageRoot = "F:\cache & quote's " + [char]0x03bb
@@ -121,6 +129,31 @@ try {
     Assert-True ((Get-Content -LiteralPath $receipt.Log -Raw) -match 'Refresh failed. Inspect setup output') 'Live log reader prevented the worker failure summary'
     $follow = Watch-NativeRefresh $job.Id 6>&1
     Assert-True (@($follow | Where-Object { $_ -is [int] -and $_ -eq 1 }).Count -eq 1) 'Following failed refresh returned success'
+    $script:Failure = $false
+    foreach ($logCase in @('existing', 'mismatched', 'missing')) {
+        $job = Start-NativeRefresh $saved $source $argsForRefresh
+        $queued = Read-NativeRefreshReceipt $job.Id
+        if ($logCase -eq 'mismatched') { $queued.Log = Join-Path $temporary 'unrelated.txt' }
+        $original = $queued.Log
+        if ($logCase -eq 'missing') { $queued.PSObject.Properties.Remove('Log') }
+        else { [IO.File]::WriteAllText($original, 'unchanged') }
+        Write-NativeRefreshReceipt $queued
+        $script:Received = $null
+        Invoke-NativeRefreshWorker $job.Id
+        $receipt = Read-NativeRefreshReceipt $job.Id
+        Assert-True ($receipt.Status -eq 'failed' -and $receipt.CompletedUtc -and $null -eq $script:Received -and
+            $receipt.Log -eq $job.Log) "Refresh did not settle before setup for $logCase log"
+        if ($logCase -ne 'missing') {
+            Assert-True ([IO.File]::ReadAllText($original) -ceq 'unchanged') "Refresh modified the $logCase log"
+        }
+    }
+    $script:Flood = $true
+    $job = Start-NativeRefresh $saved $source $argsForRefresh
+    Invoke-NativeRefreshWorker $job.Id
+    $receipt = Read-NativeRefreshReceipt $job.Id
+    Assert-True ($receipt.Status -eq 'failed' -and $receipt.LogTruncated -and
+        (Get-Item -LiteralPath $job.Log).Length -eq (16MB - 1)) 'Failure output exceeded the log cap or split a UTF-8 character'
+    $script:Flood = $false
     $script:DispatchFailure = $true
     $failed = $false
     try { Start-NativeRefresh $saved $source $argsForRefresh | Out-Null } catch { $failed = $true }

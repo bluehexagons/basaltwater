@@ -83,8 +83,11 @@ immediately after submission, or `--wait`
 to run setup directly in the terminal without an independent worker.
 If an update closes T3 and its terminal, reconnect from a new PowerShell terminal
 with `--follow ID` to see output and the result.
-Logs retain up to 16 MiB; truncation is reported. Submission success alone does
-not establish completion.
+Each worker creates a new log in its job directory. If the recorded path is
+missing, points elsewhere or already exists, the job fails before setup starts.
+The 16 MiB limit includes failure messages. The worker preserves whole UTF-8
+characters and reports truncation. Check job status even if the log ends
+without a failure message.
 `--dry-run` previews the currently pinned source without downloads or writes.
 `--channel dev` is currently an alias for `main`; use `--version REF` for a
 specific source reference.
