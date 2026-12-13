@@ -46,42 +46,9 @@ REQUIRED_WHEEL_PATHS = (
     "common/service_tools/panel_assets/github-picker.js",
     "common/service_tools/panel_assets/proxmox.js",
     "common/service_tools/panel_assets/publishing.js",
-    "common/agent_skills/basaltwater-project-development/SKILL.md",
-    "common/agent_skills/basaltwater-project-development/references/collaborative-preview.md",
-    "common/agent_skills/basaltwater-project-development/references/t3-workflows.md",
-    "common/agent_skills/basaltwater-project-development/references/t3-client-feature-history.md",
-    "common/agent_skills/basaltwater-project-development/references/t3-visual-replies.md",
-    "common/agent_skills/basaltwater-project-adoption/SKILL.md",
-    "common/agent_skills/basaltwater-project-adoption/references/build-ci-publishing.md",
-    "common/agent_skills/basaltwater-frontend-design/SKILL.md",
-    "common/agent_skills/basaltwater-frontend-design/references/desktop-software.md",
-    "common/agent_skills/basaltwater-frontend-design/references/godot-games.md",
-    "common/agent_skills/basaltwater-frontend-design/references/mobile-applications.md",
-    "common/agent_skills/basaltwater-frontend-design/references/web-applications.md",
-    "common/agent_skills/basaltwater-frontend-design/references/websites.md",
-    "common/agent_skills/basaltwater-agent-operations/references/project-tools.md",
-    "common/agent_skills/basaltwater-agent-operations/references/unattended-tasks.md",
-    "common/agent_skills/basaltwater-subagents/SKILL.md",
-    "common/agent_skills/basaltwater-subagents/references/lifecycle.md",
-    "common/agent_skills/basaltwater-subagents/references/model-selection.md",
-    "common/agent_skills/basaltwater-subagents/references/session-context.md",
-    "common/agent_skills/basaltwater-subagents/references/t3-orchestration.md",
-    "common/agent_skills/basaltwater-subagents/references/t3-scheduling.md",
-    "common/agent_skills/basaltwater-wsl-workspace/SKILL.md",
     "common/wsl_steps.py",
     "plugins/wsl.py",
-    "common/agent_skills/basaltwater-subagents/assets/agent-models.json",
-    "common/agent_skills/basaltwater-t3code/references/updates.md",
-    "common/agent_skills/basaltwater-t3code/references/operations.md",
-    "common/agent_skills/basaltwater-t3code/references/thread-migration.md",
     "common/cachyos_steps.py",
-    "common/agent_skills/basaltwater-cachyos-desktop/SKILL.md",
-    "common/agent_skills/basaltwater-cachyos-desktop/references/native-control.md",
-    "common/agent_skills/basaltwater-cachyos-desktop/references/native-control-recipes.md",
-    "common/agent_skills/basaltwater-cachyos-workstation/SKILL.md",
-    "common/agent_skills/basaltwater-cachyos-workstation/references/setup-and-diagnosis.md",
-    "common/agent_skills/basaltwater-cachyos-workspace/SKILL.md",
-    "common/agent_skills/basaltwater-cachyos-t3code/SKILL.md",
     "deploy/deploy_steps.py",
     "desktop/client.py",
     "desktop/coordinates.py",
@@ -175,10 +142,20 @@ def _build_wheel(output_dir: Path) -> Path:
     return wheels[0]
 
 
+def _skill_paths() -> set[str]:
+    """Require the whole source catalog, including nested resources added since the last release."""
+    return {
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "common/agent_skills").rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts and path.suffix not in {".pyc", ".pyo"}
+    }
+
+
 def _check_wheel_contents(wheel: Path) -> None:
     with zipfile.ZipFile(wheel) as archive:
         names = set(archive.namelist())
-    missing = [path for path in REQUIRED_WHEEL_PATHS if path not in names]
+    skills = _skill_paths()
+    missing = sorted((set(REQUIRED_WHEEL_PATHS) | skills) - names)
     if missing:
         raise RuntimeError(
             "Wheel is missing required runtime files: " + ", ".join(missing)
@@ -195,6 +172,11 @@ def _check_wheel_contents(wheel: Path) -> None:
         raise RuntimeError(
             "Wheel contains generated Python artifacts: " + ", ".join(generated[:5])
         )
+
+    unexpected = sorted(name for name in names - skills
+                        if name.startswith("common/agent_skills/") and not name.endswith("/"))
+    if unexpected:
+        raise RuntimeError("Wheel includes unexpected skill files: " + ", ".join(unexpected[:5]))
 
 
 def _venv_command(venv_dir: Path, command: str) -> Path:

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts.check_agent_skills import audit
 from scripts.check_doc_links import REPOSITORY_DOC_URL, check_links
 
 
@@ -72,6 +73,33 @@ class DocumentationLinkTests(unittest.TestCase):
         errors = check_links(self.root)
         self.assertEqual(len(errors), 2)
         self.assertTrue(all("common/agent_skills/task/SKILL.md:" in error for error in errors))
+
+    def test_discovery_metadata_and_nested_offline_navigation(self) -> None:
+        root = "common/agent_skills"
+        header = "---\nname: task\ndescription: Run a task\nmetadata:\n  managed-by: basaltwater\n---\n"
+        body = "[Read\nthis](references/first.md)\n"
+        self.write(f"{root}/task/SKILL.md", header + body)
+        self.write(f"{root}/task/references/first.md", "[next](more/step%202.MD#guide)")
+        self.write(f"{root}/task/references/more/step 2.MD", "# Guide\n[back](../first.md)\nλ")
+        report = audit(self.root / root)
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(report["entrypoint_bytes"], (self.root / root / "task/SKILL.md").stat().st_size)
+        self.assertEqual(report["reference_bytes"], sum(p.stat().st_size for p in
+                         (self.root / root / "task/references").rglob("*") if p.is_file()))
+        self.write(f"{root}/task/SKILL.md", header + "```md\n" + body + "```\n")
+        errors = audit(self.root / root)["errors"]
+        self.assertEqual(len(errors), 2)
+        self.assertTrue(all("unreachable" in error for error in errors))
+        self.write(f"{root}/task/SKILL.md", "---\nname: other\n---\n" + body + "managed-by: basaltwater\n")
+        self.write(f"{root}/other/references/empty.md", "")
+        broken = audit(self.root / root)
+        self.assertFalse(broken["ok"])
+        self.assertEqual(len(broken["errors"]), 4)
+        self.assertIn("missing SKILL.md", broken["errors"][0])
+
+    def test_multiline_label_reports_start_of_link(self) -> None:
+        self.write("README.md", "See [broken\nreference](missing.md)\n")
+        self.assertEqual(check_links(self.root), ["README.md:1: missing local path: missing.md"])
 
 
 if __name__ == "__main__":

@@ -54,8 +54,13 @@ from the repository root (use `python3` instead of `python` where appropriate):
 ```text
 python scripts/check_cli_docs.py
 python scripts/check_doc_links.py
+python scripts/check_agent_skills.py
 python -m unittest tests.test_cli_docs tests.test_doc_links
 ```
+
+Use `python scripts/check_agent_skills.py --json` to rank entrypoints by size
+and see each bundle's Markdown reference bytes. [Skill maintenance](../agent-skill-maintenance.md)
+covers installer and command checks.
 
 These offline checks need only the standard library. Direct `unittest` avoids
 the POSIX imports in the shared test runner. The CLI checker reads actual

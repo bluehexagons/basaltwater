@@ -5,6 +5,7 @@ machine, start with the [agent systems index](../README.md).
 
 | Task | Open |
 | --- | --- |
+| Edit or package managed skills | [Skill maintenance and checks](../agent-skill-maintenance.md#maintaining-the-catalog) |
 | Locate helpers, validators, and setup composition | [Contributor quick reference](quick-reference.md) |
 | Design or change an agent-facing CLI, MCP tool, or evidence handoff | [Agent tool interface contracts](tool-interface-contracts.md) |
 | Debug a failed setup or check | [Troubleshooting](troubleshooting.md) |
@@ -25,13 +26,13 @@ for unrelated helpers.
 | Boundary | Responsibility |
 | --- | --- |
 | `basaltw setup` | Parses and validates configuration; stages source for ordinary target builds or coordinates an explicitly selected saved builder through `lib.build_setup` |
-| `remote_setup.py` | Runs one target-side step plan, including optional post-profile work composed by `plugins/post_setup.py` |
+| `remote_setup.py` | Owns target mutations through the plugin step plan, including post-profile work from `plugins/post_setup.py` |
 | `plugins/` | Owns setup composition through builders and capability extensions |
-| `bootstrap` / `self-setup` | Configures the local orchestration host through `lib/orchestrator_bootstrap.py` |
+| `bootstrap` / `self-setup` | Configures the local orchestration host through `lib/orchestrator_bootstrap.py`. Installer options before `--setup` or `--local-setup` go here |
 
 When adding a setup feature, implement it in its owning package, wire it into
 the relevant plugin builder or extension, add focused tests, and update the
-operator documentation.
+operator command reference.
 
 Routine setup guides should use a few `setup` commands that describe the desired
 machines and automate prerequisite ordering. Do not recommend `patch` as part of

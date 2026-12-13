@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import html
 from pathlib import Path
 import re
@@ -11,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY_DOC_URL = "https://github.com/bluehexagons/basaltwater/blob/main/"
-_LINK = re.compile(r"!?\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+[\"'][^\n]*?[\"'])?\s*\)")
+_LINK = re.compile(r"!?\[[^\[\]]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+[\"'][^\n]*?[\"'])?\s*\)")
 _REFERENCE = re.compile(r"(?m)^ {0,3}\[[^\]\n]+\]:\s*(?:<([^>\n]+)>|(\S+))")
 
 
@@ -59,8 +60,16 @@ def documentation_paths(repository: Path) -> list[Path]:
     return sorted({
         *repository.glob("*.md"),
         *(repository / "docs").rglob("*.md"),
-        *(repository / "common" / "agent_skills").rglob("*.md"),
+        *(p for p in (repository / "common" / "agent_skills").rglob("*") if p.suffix.lower() == ".md" and p.is_file()),
     })
+
+
+def markdown_links(text: str) -> Iterator[tuple[int, str]]:
+    """Yield source lines and link targets outside examples and comments."""
+    text = re.sub(r"(`+).*?\1", lambda match: _blank(match[0]), _prose(text), flags=re.S)
+    for pattern in (_LINK, _REFERENCE):
+        for match in pattern.finditer(text):
+            yield text.count("\n", 0, match.start()) + 1, match[1] or match[2]
 
 
 def check_links(repository: Path) -> list[str]:
@@ -69,28 +78,24 @@ def check_links(repository: Path) -> list[str]:
     errors: list[str] = []
     anchor_cache: dict[Path, set[str]] = {}
     for source in documentation_paths(repository):
-        text = _prose(source.read_text(encoding="utf-8"))
-        text = re.sub(r"(`+).*?\1", lambda match: _blank(match[0]), text, flags=re.S)
-        for pattern in (_LINK, _REFERENCE):
-            for match in pattern.finditer(text):
-                target = match[1] or match[2]
-                base = source.parent
-                if target.startswith(REPOSITORY_DOC_URL):
-                    target = target[len(REPOSITORY_DOC_URL):]
-                    base = repository
-                parsed = urlsplit(target)
-                if parsed.scheme or parsed.netloc or parsed.path.startswith("/"):
-                    continue  # External URLs and illustrative absolute artifact paths.
-                destination = (base / unquote(parsed.path)).resolve() if parsed.path else source
-                line_number = text.count("\n", 0, match.start()) + 1
-                location = f"{source.relative_to(repository).as_posix()}:{line_number}"
-                if not destination.is_relative_to(repository) or not destination.exists():
-                    errors.append(f"{location}: missing local path: {match[1] or match[2]}")
-                elif parsed.fragment and destination.is_file() and destination.suffix.lower() in {".md", ".html"}:
-                    if destination not in anchor_cache:
-                        anchor_cache[destination] = _anchors(destination.read_text(encoding="utf-8"))
-                    if unquote(parsed.fragment) not in anchor_cache[destination]:
-                        errors.append(f"{location}: missing heading or anchor: {match[1] or match[2]}")
+        for line_number, original in markdown_links(source.read_text(encoding="utf-8")):
+            target = original
+            base = source.parent
+            if target.startswith(REPOSITORY_DOC_URL):
+                target = target[len(REPOSITORY_DOC_URL):]
+                base = repository
+            parsed = urlsplit(target)
+            if parsed.scheme or parsed.netloc or parsed.path.startswith("/"):
+                continue  # External URLs and illustrative absolute artifact paths.
+            destination = (base / unquote(parsed.path)).resolve() if parsed.path else source
+            location = f"{source.relative_to(repository).as_posix()}:{line_number}"
+            if not destination.is_relative_to(repository) or not destination.exists():
+                errors.append(f"{location}: missing local path: {original}")
+            elif parsed.fragment and destination.is_file() and destination.suffix.lower() in {".md", ".html"}:
+                if destination not in anchor_cache:
+                    anchor_cache[destination] = _anchors(destination.read_text(encoding="utf-8"))
+                if unquote(parsed.fragment) not in anchor_cache[destination]:
+                    errors.append(f"{location}: missing heading or anchor: {original}")
     return errors
 
 

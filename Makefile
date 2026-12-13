@@ -24,7 +24,7 @@ help:
 	@echo "  make test SUITE=web    Run a named suite; space-separated suites may be combined"
 	@echo "  make compile           Check all Python files compile"
 	@echo "  make dev-check         Check selected Python and development modules"
-	@echo "  make docs-check        Check CLI documentation and local Markdown links"
+	@echo "  make docs-check        Check CLI documentation, Markdown links and skill navigation"
 	@echo "  make brand-check       Check generated identity assets are current"
 	@echo "  make package-check     Check package launcher metadata"
 	@echo "  make artifact-check    Build, install, and smoke-test the wheel"
@@ -61,6 +61,7 @@ check-fast: dev-check compile docs-check package-check
 docs-check:
 	@python3 scripts/check_cli_docs.py
 	@python3 scripts/check_doc_links.py
+	@python3 scripts/check_agent_skills.py
 
 brand-check:
 	@python3 scripts/export_brand.py --check

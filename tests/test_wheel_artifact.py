@@ -20,7 +20,7 @@ class WheelArtifactTest(unittest.TestCase):
     @staticmethod
     def _write_wheel(path: Path, *extra_paths: str) -> None:
         with zipfile.ZipFile(path, "w") as archive:
-            for name in check_wheel_artifact.REQUIRED_WHEEL_PATHS:
+            for name in (*check_wheel_artifact.REQUIRED_WHEEL_PATHS, *check_wheel_artifact._skill_paths()):
                 archive.writestr(name, "")
             for name in extra_paths:
                 archive.writestr(name, "generated")
@@ -36,41 +36,35 @@ class WheelArtifactTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "generated Python artifacts"):
                 check_wheel_artifact._check_wheel_contents(wheel)
 
-    def test_rejects_missing_workflow_resources(self) -> None:
-        resources = (
-            "common/agent_skills/basaltwater-project-development/SKILL.md",
-            "common/agent_skills/basaltwater-t3code/references/operations.md",
-            "common/agent_skills/basaltwater-project-adoption/SKILL.md",
-            "common/agent_skills/basaltwater-project-adoption/references/build-ci-publishing.md",
-            "common/agent_skills/basaltwater-frontend-design/SKILL.md",
-            "common/agent_skills/basaltwater-frontend-design/references/desktop-software.md",
-            "common/agent_skills/basaltwater-frontend-design/references/godot-games.md",
-            "common/agent_skills/basaltwater-frontend-design/references/mobile-applications.md",
-            "common/agent_skills/basaltwater-frontend-design/references/web-applications.md",
-            "common/agent_skills/basaltwater-frontend-design/references/websites.md",
-            "common/agent_skills/basaltwater-cachyos-desktop/SKILL.md",
-            "common/agent_skills/basaltwater-cachyos-desktop/references/native-control.md",
-            "lib/agent_models.py",
-            "lib/agent_skill_catalog.py",
-            "desktop/preflight.py",
-            "desktop/coordinates.py",
-            "desktop/receipts.py",
-            "desktop/pointer_gestures.py",
-            "desktop/run_checkpoint.py",
-            "common/agent_skills/basaltwater-subagents/SKILL.md",
-            "common/agent_skills/basaltwater-subagents/references/lifecycle.md",
-            "common/agent_skills/basaltwater-subagents/references/model-selection.md",
-            "common/agent_skills/basaltwater-subagents/references/session-context.md",
-            "common/agent_skills/basaltwater-subagents/references/t3-orchestration.md",
-            "common/agent_skills/basaltwater-subagents/references/t3-scheduling.md",
-            "common/agent_skills/basaltwater-wsl-workspace/SKILL.md",
-            "common/agent_skills/basaltwater-subagents/assets/agent-models.json",
-        )
-        for missing in resources:
+    def test_checks_nested_skill_resources_and_rejects_retired_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.object(check_wheel_artifact, "ROOT", Path(directory)):
+            root = Path(directory)
+            wheel = root / "test.whl"
+            skill = root / "common/agent_skills/example"
+            reference = skill / "references/nested/guide.md"
+            reference.parent.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("instructions")
+            (skill / "__pycache__").mkdir()
+            (skill / "__pycache__/helper.pyc").write_bytes(b"cache")
+            self._write_wheel(wheel)
+            check_wheel_artifact._check_wheel_contents(wheel)
+            reference.write_text("new procedure")
+            with self.assertRaisesRegex(RuntimeError, "missing required runtime files.*nested/guide.md"):
+                check_wheel_artifact._check_wheel_contents(wheel)
+            self._write_wheel(wheel)
+            check_wheel_artifact._check_wheel_contents(wheel)
+            reference.unlink()
+            with self.assertRaisesRegex(RuntimeError, "unexpected skill files.*nested/guide.md"):
+                check_wheel_artifact._check_wheel_contents(wheel)
+
+    def test_rejects_missing_runtime_modules(self) -> None:
+        for missing in ("lib/agent_models.py", "lib/agent_skill_catalog.py", "desktop/preflight.py",
+                        "desktop/coordinates.py", "desktop/receipts.py", "desktop/pointer_gestures.py",
+                        "desktop/run_checkpoint.py"):
             with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
                 wheel = Path(directory) / "basaltwater.whl"
                 with zipfile.ZipFile(wheel, "w") as archive:
-                    for name in check_wheel_artifact.REQUIRED_WHEEL_PATHS:
+                    for name in (*check_wheel_artifact.REQUIRED_WHEEL_PATHS, *check_wheel_artifact._skill_paths()):
                         if name != missing:
                             archive.writestr(name, "")
                 with self.assertRaisesRegex(RuntimeError, "missing required runtime files") as error:
