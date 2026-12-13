@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Mapping
 from lib.plugin_registry import PluginDefinition
 
 if TYPE_CHECKING:
+    from lib.config import SetupConfig
     from lib.types import StepFunc
 
 
