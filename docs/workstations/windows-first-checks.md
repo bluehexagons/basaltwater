@@ -44,7 +44,8 @@ It checks Node/npm for Codex and OpenCode even without explicit `-Node`, verifie
 that the selected `python.exe` reports Python 3.11 or newer (including working
 Microsoft Store aliases), resolves managed Godot to its actual
 executable, and validates configured storage paths,
-required directories and the six persisted cache/runtime variables. Storage
+required directories and the [saved cache, runtime and temporary directory
+variables](windows-game-development.md#storage), including `TEMP` and `TMP`. Storage
 diagnostics do not repair missing directories or variables; rerun setup to repair them.
 Selected Visual Studio/Windows SDK and T3 desktop checks establish discovery;
 they do not compile code or launch the desktop. The `t3-desktop` check also

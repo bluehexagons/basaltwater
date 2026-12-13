@@ -50,21 +50,25 @@ other export SDKs remain separate. See the official
 For a fresh native game-development PC, paste this command into PowerShell as
 the coding account. It includes T3 Code, Git/GitHub CLI/Codex, Node LTS, Python/uv, Go,
 fnm, native game tools, shader validation and Godot. Package installers may
-show UAC or require a restart.
+show UAC or require a restart. A fresh installation requires a
+[provider selection](windows-tool-selection.md#review-selections-from-a-checkout).
+Replace `-AgentTool codex` if you use another provider.
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/bluehexagons/basaltwater/main/install.ps1))) -Profile agent_windows -Node -GameDev -ShaderTools -Godot
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/bluehexagons/basaltwater/main/install.ps1))) -Profile agent_windows -AgentTool codex -Node -GameDev -ShaderTools -Godot
 ```
 
 These are optional flags on the same Windows installer used for a basic
 workstation. Append `-Sunshine` for Moonlight desktop streaming, or `-Plan` to
-preview. The same command updates existing native installations and preserves
-saved selections and storage. No drive letter is assumed on fresh
-PCs. Setup queues T3's restart; reopen other terminals afterward.
-From a reviewed checkout, preview through the root installer:
+preview. On an existing installation, omit `-AgentTool codex` to keep your
+saved providers without adding Codex. Setup retains existing storage selections.
+Fresh installs use normal account locations unless you select a drive.
+Reopen other terminals after T3 restarts.
+
+You can preview the same selections from a reviewed checkout.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Profile agent_windows -Node -GameDev -ShaderTools -Godot -Plan
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Profile agent_windows -AgentTool codex -Node -GameDev -ShaderTools -Godot -Plan
 ```
 
 `-StorageDrive F:` selects `F:\Basaltwater` on a mounted NTFS drive for
@@ -81,7 +85,7 @@ For systems with a separate development drive, select its letter explicitly.
 Append the storage flag to the same download command:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/bluehexagons/basaltwater/main/install.ps1))) -Profile agent_windows -Node -GameDev -ShaderTools -Godot -StorageDrive F:
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/bluehexagons/basaltwater/main/install.ps1))) -Profile agent_windows -AgentTool codex -Node -GameDev -ShaderTools -Godot -StorageDrive F:
 ```
 
 Replace `F:` with the mounted development drive on each PC. Both `F` and `F:`
