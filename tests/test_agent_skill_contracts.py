@@ -77,7 +77,10 @@ class AgentSkillContractTest(unittest.TestCase):
         (Path(home) / "repos/project").mkdir(parents=True)
         self.enterContext(patch("lib.agent_tasks._tool_path", return_value="/test/codex"))
         self.enterContext(patch("lib.agent_task_api.worker_status", return_value={"running": False}))
-        api = TaskAPI(AgentTasks(home))
+        manager = AgentTasks(home)
+        # CI runs as root. Model an eligible panel account and keep real file ownership checks.
+        self.enterContext(patch.object(manager, "available", return_value=True))
+        api = TaskAPI(manager)
         modes = set()
         for settings in map(json.loads, blocks):
             with self.subTest(title=settings["title"]):
