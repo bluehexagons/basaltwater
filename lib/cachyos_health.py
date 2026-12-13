@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import platform
 import re
 import shlex
 import shutil
@@ -142,6 +141,8 @@ def collect_t3_storage_health(home: Path, uid: int) -> list[tuple[str, str, str]
 
 
 def collect_host_health(probe, uid: int, *, home: Path | None = None) -> list[tuple[str, str, str]]:
+    from common.cachyos_reboot import collect_reboot_notice
+
     observations = []
 
     def add(name, state, reason):
@@ -193,12 +194,11 @@ def collect_host_health(probe, uid: int, *, home: Path | None = None) -> list[tu
     add("health.firmware", "available" if Path("/sys/firmware/efi").is_dir() else "deferred",
         "Booted in UEFI mode; Secure Boot state is not verified." if Path("/sys/firmware/efi").is_dir()
         else "Legacy BIOS boot; Secure Boot is unavailable. This is not a boot failure.")
-    release = platform.release()
-    if re.fullmatch(r"[A-Za-z0-9._+-]{1,128}", release):
-        current = Path("/usr/lib/modules") / release
-        add("health.kernel", "available" if current.is_dir() else "deferred",
-            "Running kernel modules are installed." if current.is_dir()
-            else "Running kernel modules are absent; a full update may require a reboot.")
+    notice = collect_reboot_notice()
+    add("health.kernel", "available" if notice.modules_present else "deferred",
+        "Running kernel module tree present." if notice.modules_present
+        else "Running kernel module tree absent or unverified. Check for a kernel update.")
+    add("health.restart", "deferred" if notice.reasons or notice.unknown else "available", notice.summary())
     status, output = probe(["/usr/bin/findmnt", "-n", "-o", "SOURCE", "/"], uid)
     # Never publish device or mount paths. Only a direct block-device root can
     # establish the absence of a dm-crypt layer; other layouts remain unknown.

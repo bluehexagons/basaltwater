@@ -11,12 +11,39 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from common import cachyos_reboot as reboot
 from lib import cachyos_doctor as doctor
 from lib import cachyos_health as health
 from lib.config import SetupConfig
 
 
 class HealthTests(unittest.TestCase):
+    def setUp(self):
+        self.restart = self.enterContext(patch.object(
+            reboot, "collect_reboot_notice", return_value=reboot.RebootNotice((), (), True),
+        ))
+
+    def test_restart_advice_includes_partial_evidence_without_failing_setup(self):
+        reason = "glibc was installed or updated after this boot"
+        for reasons, unknown, state, message in (
+            ((), (), "available", "No kernel/core-package restart signal"),
+            ((), ("unavailable",), "deferred", "unknown"),
+            ((reason,), (), "deferred", reason),
+            ((reason,), ("unavailable",), "deferred", reason),
+        ):
+            self.restart.return_value = reboot.RebootNotice(reasons, unknown, True)
+            with self.subTest(reasons=reasons, unknown=unknown), \
+                    patch.object(health.shutil, "disk_usage", side_effect=PermissionError), \
+                    patch.object(Path, "is_dir", return_value=True):
+                result = {key: (status, detail) for key, status, detail in
+                          health.collect_host_health(lambda *_: ("error", ""), 1000)}
+                self.assertEqual(result["health.kernel"][0], "available")
+                status, detail = result["health.restart"]
+                self.assertEqual(status, state)
+                self.assertIn(message, detail)
+                if reasons and unknown:
+                    self.assertIn("incomplete", detail)
+
     def test_ssh_policy_and_bootstrap_deadline_are_observed_without_activation(self):
         def collect(*, enabled=True, main=None, window=None):
             calls = []
@@ -224,11 +251,12 @@ class HealthTests(unittest.TestCase):
             if "-Qu" in command:
                 return "ok", "package 1 -> 2\n"
             return "ok", "/dev/nvme0n1p2\n"
+        self.restart.return_value = reboot.RebootNotice((), ("unknown",), False)
         with patch.object(health.shutil, "disk_usage", return_value=SimpleNamespace(free=1024)), \
-                patch.object(Path, "is_dir", return_value=False), \
-                patch.object(health.platform, "release", return_value="7.2-test"):
+                patch.object(Path, "is_dir", return_value=False):
             result = {name: (state, reason) for name, state, reason in health.collect_host_health(probe, 1000)}
         self.assertEqual(result["health.system-units"][0], "failed")
+        self.assertEqual(result["health.kernel"][0], "deferred")
         self.assertEqual(result["health.capacity"][0], "failed")
         self.assertIn("stale", result["health.updates"][1])
         self.assertIn("shelly list-updates aur", result["health.updates"][1])
@@ -261,8 +289,7 @@ class HealthTests(unittest.TestCase):
 
             with self.subTest(output=output), \
                     patch.object(health.shutil, "disk_usage", return_value=SimpleNamespace(free=10 * 1024 ** 3)), \
-                    patch.object(Path, "is_dir", return_value=True), \
-                    patch.object(health.platform, "release", return_value="7.2-test"):
+                    patch.object(Path, "is_dir", return_value=True):
                 result = {name: (state, reason) for name, state, reason in health.collect_host_health(probe, 1000)}
             self.assertEqual(result["health.mirrors"][0], expected)
             self.assertIn(["/usr/bin/systemctl", "show", "cachyos-rate-mirrors.service",

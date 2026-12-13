@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import os
 from pathlib import Path
 import platform
 import re
@@ -11,7 +10,8 @@ import stat
 import time
 from typing import TYPE_CHECKING
 
-from lib.validation import validate_arch_package_name, validate_filesystem_path
+from lib.atomic_io import read_regular_file
+from lib.validation import validate_arch_package_name
 
 if TYPE_CHECKING:
     from lib.config import SetupConfig
@@ -30,23 +30,19 @@ class RebootNotice:
 
     reasons: tuple[str, ...]
     unknown: tuple[str, ...]
+    modules_present: bool
+
+    def summary(self) -> str:
+        if self.reasons:
+            advice = "System restart recommended because " + " and ".join(self.reasons) + "."
+            return advice + (" Restart check incomplete." if self.unknown else "")
+        if self.unknown:
+            return "System restart status unknown. Some kernel/core-package evidence was unavailable."
+        return "No kernel/core-package restart signal detected."
 
 
 def _read(path: Path, limit: int = 65536) -> str:
-    validate_filesystem_path(str(path))
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise ValueError("Reboot evidence must be a regular file")
-        with os.fdopen(descriptor, "rb") as stream:
-            descriptor = -1
-            content = stream.read(limit + 1)
-        if len(content) > limit:
-            raise ValueError("Reboot evidence exceeds its read limit")
-        return content.decode("utf-8")
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
+    return read_regular_file(str(path), max_bytes=limit, label="Reboot evidence").decode("utf-8")
 
 
 def _install_time(package: str) -> int:
@@ -85,22 +81,24 @@ def collect_reboot_notice() -> RebootNotice:
         unknown.append("the system reboot marker could not be inspected")
 
     packages = list(CORE_PACKAGES)
+    modules_present = False
     release = platform.release()
-    if not re.fullmatch(r"[A-Za-z0-9_.+-]{1,128}", release):
+    if not re.fullmatch(r"[A-Za-z0-9_+-][A-Za-z0-9_.+-]{0,127}", release):
         unknown.append("the running kernel release could not be validated")
     else:
         modules = MODULES / release
         try:
             info = modules.stat()
-            if not stat.S_ISDIR(info.st_mode):
+            if not stat.S_ISDIR(info.st_mode) or not (modules / "kernel").is_dir():
                 raise ValueError("Invalid kernel module tree")
+            modules_present = True
             # Match only the booted kernel's package, avoiding a reboot notice
             # solely because an unused alternative kernel was installed.
             package = _read(modules / "pkgbase", 256).strip()
             validate_arch_package_name(package)
             packages.append(package)
         except FileNotFoundError:
-            if not modules.exists():
+            if not modules_present:
                 reasons.append("the running kernel's module directory is absent")
             else:
                 unknown.append("the booted kernel's package could not be identified")
@@ -125,7 +123,7 @@ def collect_reboot_notice() -> RebootNotice:
                     reasons.append(f"{package} was installed or updated after this boot")
             except (OSError, ValueError, UnicodeError):
                 unknown.append(f"{package} installation time could not be inspected")
-    return RebootNotice(tuple(reasons), tuple(unknown))
+    return RebootNotice(tuple(reasons), tuple(unknown), modules_present)
 
 
 def report_reboot_notice(config: SetupConfig) -> None:
@@ -136,13 +134,9 @@ def report_reboot_notice(config: SetupConfig) -> None:
         print("  Would check CachyOS kernel/core-package restart signals at completion")
         return
     notice = collect_reboot_notice()
+    print("  " + notice.summary())
     if notice.reasons:
-        print("  System restart recommended: " + "; ".join(notice.reasons) + ".")
         print("  Save your work and restart when convenient; Basaltwater does not reboot CachyOS.")
-    elif notice.unknown:
-        print("  System restart status unknown: some kernel/core-package evidence was unavailable.")
-    else:
-        print("  No kernel/core-package restart signal detected.")
     if notice.unknown:
-        print("  Restart check incomplete: " + "; ".join(notice.unknown) + ".")
+        print("  Missing evidence: " + "; ".join(notice.unknown) + ".")
     print("  This is best-effort advice; follow CachyOS update/firmware restart notices too.")

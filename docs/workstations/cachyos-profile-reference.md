@@ -192,10 +192,12 @@ Update observations use existing pacman metadata, which may be stale and does no
 cover AUR releases. Setup prints the same host observations before installing
 packages.
 
-Successful setup and refresh also print best-effort system restart advice from
-the booted kernel's modules and core-package installation dates. Unavailable
-evidence is labelled unknown or incomplete, and CachyOS is never rebooted
-automatically. Follow distro and firmware notices too; see
+Check `health.restart` for the same best-effort restart advice printed after
+setup and refresh. A core package can change after boot even while
+`health.kernel` finds the running kernel's module tree. Restart recommendations
+and incomplete checks both appear in `--attention` as deferred. Read the reason
+to distinguish them. Basaltwater never reboots CachyOS automatically. Follow
+distro and firmware notices too. See
 [restart notices](cachyos-refresh.md#system-restart-notices).
 
 To check your first setup, record its CachyOS, Plasma, kernel, GPU/driver,
