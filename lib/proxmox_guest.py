@@ -927,10 +927,11 @@ def probe_proxmox_cluster(
             dry_run=dry_run,
         )
         host_name = facts.node_name or configured_name or address
-        if host_name.lower() in seen_names or address in seen_addresses:
-            continue
+        address_key = address.lower().rstrip(".")
+        if host_name.lower() in seen_names or address_key in seen_addresses:
+            raise ProvisionError("Cluster discovery returned a duplicate Proxmox node name or address")
         seen_names.add(host_name.lower())
-        seen_addresses.add(address)
+        seen_addresses.add(address_key)
         discovered_hosts.append(
             ProxmoxHost(
                 name=host_name,

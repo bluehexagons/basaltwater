@@ -13,14 +13,14 @@ The shell is fully driver-agnostic: tests construct one with a custom
 from __future__ import annotations
 
 import shlex
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from lib.validation import validate_positive_integer
 from lib.proxmox_backup import (
     DEFAULT_BACKUP_TIMEOUT, ProxmoxBackupError, create_backup, list_backups,
 )
-from lib.proxmox_guest import probe_proxmox_cluster, probe_proxmox_host
+from lib.proxmox_guest import ProvisionError, probe_proxmox_cluster, probe_proxmox_host
 from lib.proxmox_migrate import (
     DEFAULT_MIGRATION_TIMEOUT, DEFAULT_SHUTDOWN_TIMEOUT, ProxmoxMigrateError, migrate_guest,
 )
@@ -32,7 +32,8 @@ from lib.proxmox_hosts import (
     find_proxmox_host,
     load_proxmox_hosts,
     remove_proxmox_host,
-    sync_proxmox_host,
+    sync_proxmox_hosts,
+    update_proxmox_host_facts,
 )
 
 
@@ -77,8 +78,8 @@ HELP_TEXT = """\
 Available commands:
   hosts                       List registered Proxmox hosts
   use <name|address>          Select a host for subsequent commands
-  add <name> <addr> [user] [key]
-                               Register a new Proxmox host
+  add <name> <addr> [user] [key] [--replace]
+                               Register a host or explicitly replace one
   remove <name|address>       Remove a host from the registry
   host                        Show details for the active host
   probe                       Probe the active host and cache setup defaults
@@ -274,6 +275,7 @@ class ProxmoxShell:
             try:
                 self.dispatch(line)
             except (
+                ProvisionError,
                 ProxmoxManageError,
                 ProxmoxStorageError,
                 ProxmoxBackupError,
@@ -347,11 +349,15 @@ class ProxmoxShell:
         return "proxmox> "
 
     def _require_host(self) -> ProxmoxHost:
-        if not self.state.active_host:
+        active = self.state.active_host
+        if not active:
             raise ValueError(
                 "No active host. Use 'hosts' to list and 'use <name>' to select one."
             )
-        return self.state.active_host
+        if find_proxmox_host(active.name, self.state.workspace) != active:
+            self.state.active_host = None
+            raise ValueError("Proxmox registration changed. Check 'hosts' and select again with 'use <name>'.")
+        return active
 
     @staticmethod
     def _default_confirm_destroy(
@@ -396,9 +402,11 @@ class ProxmoxShell:
         self._output(f"Using {host.name} ({host.address})")
 
     def _cmd_add(self, args: list[str]) -> None:
-        if len(args) < 2 or len(args) > 4:
+        replace_existing = "--replace" in args
+        args = [arg for arg in args if arg != "--replace"]
+        if not 2 <= len(args) <= 4 or any(arg.startswith("--") for arg in args):
             raise ValueError(
-                "Usage: add <name> <address> [user] [ssh_key_path]"
+                "Usage: add <name> <address> [user] [ssh_key_path] [--replace]"
             )
         name, address = args[0], args[1]
         user = args[2] if len(args) >= 3 else "root"
@@ -406,13 +414,19 @@ class ProxmoxShell:
         host = ProxmoxHost(
             name=name, address=address, user=user, ssh_key=ssh_key
         )
-        add_proxmox_host(host, self.state.workspace, replace=True)
+        add_proxmox_host(host, self.state.workspace, replace=replace_existing)
+        active = self.state.active_host
+        if active and (
+            active.name.lower() == name.lower()
+            or active.address.lower().rstrip(".") == address.lower().rstrip(".")
+        ):
+            self.state.active_host = None
         self._output(f"Saved host {name} ({address}) as user {user}.")
 
     def _cmd_remove(self, args: list[str]) -> None:
         if len(args) != 1:
             raise ValueError("Usage: remove <name|address>")
-        target = args[0]
+        target = args[0].strip()
         removed = remove_proxmox_host(target, self.state.workspace)
         if not removed:
             raise ValueError(f"No registered host matching '{target}'")
@@ -420,7 +434,7 @@ class ProxmoxShell:
             self.state.active_host
             and (
                 self.state.active_host.name.lower() == target.lower()
-                or self.state.active_host.address == target
+                or self.state.active_host.address.lower().rstrip(".") == target.lower().rstrip(".")
             )
         ):
             self.state.active_host = None
@@ -437,16 +451,7 @@ class ProxmoxShell:
             user=host.user,
             hosted_key=host.ssh_key,
         )
-        updated_host = replace(
-            host,
-            default_storage=host.default_storage or facts.default_root_storage,
-            default_template_storage=(
-                host.default_template_storage or facts.default_template_storage
-            ),
-            default_bridge=host.default_bridge or facts.default_bridge,
-            facts=facts,
-        )
-        self.state.active_host = sync_proxmox_host(updated_host, self.state.workspace)
+        self.state.active_host = update_proxmox_host_facts(host, facts, self.state.workspace)
         self._output("Cached host facts and setup defaults:")
         self._output(_format_host_details(self.state.active_host))
 
@@ -491,18 +496,18 @@ class ProxmoxShell:
             self._output("No cluster nodes discovered.")
             return
 
-        saved_hosts = [
-            sync_proxmox_host(host, self.state.workspace)
-            for host in discovered_hosts
-        ]
+        saved_hosts = sync_proxmox_hosts(discovered_hosts, self.state.workspace)
         self.state.active_host = next(
-            (host for host in saved_hosts if host.address == address),
-            saved_hosts[0],
+            (host for host in saved_hosts
+             if host.address.lower().rstrip(".") == address.lower().rstrip(".")),
+            None,
         )
         self._output(f"Discovered {len(saved_hosts)} Proxmox node(s):")
         for host in saved_hosts:
             tag_text = ",".join(host.tags) if host.tags else "-"
             self._output(f"  {host.name} | {host.address} | tags={tag_text}")
+        if self.state.active_host is None:
+            self._output("Seed address did not match a registered node. Choose one with 'use <name>'.")
 
     def _cmd_ls(self, args: list[str]) -> None:
         host = self._require_host()

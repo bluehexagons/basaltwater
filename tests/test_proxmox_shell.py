@@ -112,6 +112,16 @@ class TestShellHostManagement(_ShellFixture):
         self.assertEqual(len(loaded), 1)
         self.assertEqual(loaded[0].name, "pve1")
 
+    def test_replacing_active_registration_requires_flag_and_reselection(self) -> None:
+        self.shell.dispatch("add first 192.0.2.10")
+        self.shell.dispatch("use first")
+        with self.assertRaisesRegex(ValueError, "--replace"):
+            self.shell.dispatch("add first 192.0.2.20")
+        self.assertEqual(load_proxmox_hosts(self.workspace), [self.shell.state.active_host])
+        self.shell.dispatch("add first 192.0.2.20 --replace")
+        self.assertIsNone(self.shell.state.active_host)
+        self.assertEqual(load_proxmox_hosts(self.workspace)[0].address, "192.0.2.20")
+
     def test_use_selects_active_host(self) -> None:
         self.shell.dispatch("add pve1 10.0.0.10")
         self.shell.dispatch("use pve1")
@@ -122,6 +132,30 @@ class TestShellHostManagement(_ShellFixture):
     def test_use_unknown_host_raises(self) -> None:
         with self.assertRaises(ValueError):
             self.shell.dispatch("use missing")
+
+    @patch("lib.proxmox_shell.start_container")
+    def test_changed_registration_stops_guest_command(self, start) -> None:
+        self.shell.dispatch("add first 192.0.2.10")
+        self.shell.dispatch("use first")
+        add_proxmox_host(ProxmoxHost("first", "192.0.2.20"), self.workspace, replace=True)
+        with self.assertRaisesRegex(ValueError, "registration changed"):
+            self.shell.dispatch("start 100")
+        start.assert_not_called()
+        self.assertIsNone(self.shell.state.active_host)
+
+    @patch("lib.proxmox_shell.probe_proxmox_host")
+    def test_probe_cannot_restore_removed_registration(self, probe) -> None:
+        self.shell.dispatch("add first 192.0.2.10")
+        self.shell.dispatch("use first")
+
+        def remove_during_probe(*args, **kwargs):
+            self.shell.dispatch("remove first")
+            return ProxmoxHostFacts(node_name="first")
+
+        probe.side_effect = remove_during_probe
+        with self.assertRaisesRegex(ValueError, "changed during probe"):
+            self.shell.dispatch("probe")
+        self.assertEqual(load_proxmox_hosts(self.workspace), [])
 
     @patch("lib.proxmox_shell.probe_proxmox_host")
     def test_probe_caches_host_defaults(self, mock_probe) -> None:
@@ -171,6 +205,32 @@ class TestShellHostManagement(_ShellFixture):
         assert self.shell.state.active_host is not None
         self.assertEqual(self.shell.state.active_host.name, "pve1")
         self.assert_output_contains("Discovered 2 Proxmox node(s)")
+
+    @patch("lib.proxmox_shell.probe_proxmox_cluster")
+    def test_probe_cluster_conflict_does_not_save_earlier_nodes(self, probe) -> None:
+        self.shell.dispatch("add first 192.0.2.10")
+        self.shell.dispatch("add second 192.0.2.20")
+        original = load_proxmox_hosts(self.workspace)
+        probe.return_value = [
+            ProxmoxHost("third", "192.0.2.30"),
+            ProxmoxHost("first", "192.0.2.20"),
+        ]
+        with self.assertRaisesRegex(ValueError, "multiple"):
+            self.shell.dispatch("probe-cluster 192.0.2.30")
+        self.assertEqual(load_proxmox_hosts(self.workspace), original)
+
+    @patch("lib.proxmox_shell.probe_proxmox_cluster")
+    def test_probe_cluster_unmatched_seed_does_not_select_first_node(self, probe) -> None:
+        probe.return_value = [ProxmoxHost("first", "192.0.2.10"), ProxmoxHost("second", "192.0.2.20")]
+        self.shell.dispatch("probe-cluster seed.example")
+        self.assertIsNone(self.shell.state.active_host)
+        self.assert_output_contains("use <name>")
+
+    def test_remove_clears_active_host_by_normalized_address(self) -> None:
+        self.shell.dispatch("add first node.example")
+        self.shell.dispatch("use first")
+        self.shell.dispatch("remove NODE.EXAMPLE.")
+        self.assertIsNone(self.shell.state.active_host)
 
     def test_remove_clears_active_host(self) -> None:
         self.shell.dispatch("add pve1 10.0.0.10")

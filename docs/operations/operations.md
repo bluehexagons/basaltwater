@@ -43,6 +43,17 @@ incompatible Proxmox record remains available after recovery review. Shared JSON
 readers reject duplicate object keys and nonfinite numbers; writers refuse
 nonfinite values before replacing the existing file.
 
+Proxmox host names and addresses must identify a single registration.
+`probe-cluster` saves all discovered nodes together. If names and addresses
+point to conflicting registrations, the registry stays unchanged. For older
+registries, inspect `basaltw proxmox hosts` and use a unique name or address
+for removal. Both the CLI and the Proxmox shell require `add --replace` to
+overwrite a registration. The shell checks that the selected record is
+still current before guest commands. Run `use <name>` after changing the
+active registration or probing a cluster through an unrecognized seed
+address. A single-host probe discards its results if the registration
+changes while the probe runs.
+
 Recovery errors name the affected path without printing its contents. The file
 stays in place as a guard against accidental fresh setup. Restore a verified
 backup, or explicitly move the file to a private quarantine location after

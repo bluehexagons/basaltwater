@@ -20,9 +20,10 @@ class TestDeletionSafety(unittest.TestCase):
                 self.assertEqual(proxmox_cli._cmd_delsnapshot(args, None), expected)
                 self.assertEqual(delete.called, expected == 0)
 
-    def test_shell_refusal_and_cleanup_dry_run_do_not_delete(self):
+    @patch.object(proxmox_shell, 'find_proxmox_host')
+    def test_shell_refusal_and_cleanup_dry_run_do_not_delete(self, find_host):
         shell = proxmox_shell.ProxmoxShell(input_func=lambda _: 'no', output_func=Mock())
-        shell.state.active_host = ProxmoxHost('pve', 'pve.example.com')
+        shell.state.active_host = find_host.return_value = ProxmoxHost('pve', 'pve.example.com')
         with patch.object(proxmox_shell, 'delete_snapshot') as snapshot:
             shell.dispatch('delsnapshot 100 backup')
             snapshot.assert_not_called()

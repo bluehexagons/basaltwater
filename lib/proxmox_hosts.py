@@ -228,8 +228,15 @@ def _save_proxmox_hosts_unlocked(
     hosts: list[ProxmoxHost],
     workspace: Optional[str] = None,
 ) -> str:
+    references: set[str] = set()
     for host in hosts:
         _validate_host_record(host)
+        # The CLI accepts either field in the same argument. A host may use
+        # its own address as its name, but cannot hide another host's address.
+        keys = {host.name.strip().lower().rstrip("."), host.address.lower().rstrip(".")}
+        if references.intersection(keys):
+            raise ValueError("Proxmox host name or address matches multiple records")
+        references.update(keys)
     ensure_workspace_dir(workspace)
     path = get_proxmox_hosts_path(workspace)
     payload = [host.to_dict() for host in hosts]
@@ -248,19 +255,28 @@ def save_proxmox_hosts(
         return _save_proxmox_hosts_unlocked(hosts, workspace)
 
 
+def _matching_host_index(
+    hosts: list[ProxmoxHost], name: str, address: str,
+) -> int | None:
+    name_lc = name.lower()
+    address_lc = address.lower().rstrip(".")
+    matches = [
+        index for index, host in enumerate(hosts)
+        if host.name.lower() == name_lc or host.address.lower().rstrip(".") == address_lc
+    ]
+    if len(matches) > 1:
+        raise ValueError("Proxmox host name or address matches multiple existing records")
+    return matches[0] if matches else None
+
+
 def find_proxmox_host(
     name_or_address: str, workspace: Optional[str] = None
 ) -> Optional[ProxmoxHost]:
-    """Find a host by exact name or address match (case-insensitive name)."""
+    """Find a unique host by name or address, including in older registries."""
+    hosts = load_proxmox_hosts(workspace)
     needle = name_or_address.strip()
-    needle_lc = needle.lower()
-    for host in load_proxmox_hosts(workspace):
-        if (
-            host.name.lower() == needle_lc
-            or host.address.lower().rstrip(".") == needle_lc.rstrip(".")
-        ):
-            return host
-    return None
+    index = _matching_host_index(hosts, needle, needle)
+    return hosts[index] if index is not None else None
 
 
 def _merge_host_tags(existing: list[str], incoming: list[str]) -> list[str]:
@@ -329,35 +345,22 @@ def add_proxmox_host(
     path = get_proxmox_hosts_path(workspace)
     with resource_lock("proxmox-hosts", path, wait=True):
         hosts = _load_proxmox_hosts_unlocked(workspace)
-        name_lc = host.name.lower()
-        address_lc = host.address.lower().rstrip(".")
-        matching_indexes = [
-            index
-            for index, existing in enumerate(hosts)
-            if existing.name.lower() == name_lc
-            or existing.address.lower().rstrip(".") == address_lc
-        ]
-        if len(matching_indexes) > 1:
-            raise ValueError(
-                "Proxmox host name or address matches multiple existing records"
-            )
-        matching_index = matching_indexes[0] if matching_indexes else None
+        matching_index = _matching_host_index(hosts, host.name, host.address)
         if matching_index is not None:
             existing = hosts[matching_index]
             if not replace:
-                if existing.name.lower() == name_lc:
+                if existing.name.lower() == host.name.lower():
                     raise ValueError(
                         f"Proxmox host '{host.name}' already exists; "
-                        f"use replace=True to update"
+                        "use --replace to update"
                     )
                 raise ValueError(
                     f"Proxmox host address '{host.address}' already exists as "
-                    f"'{existing.name}'; use replace=True to update"
+                    f"'{existing.name}'; use --replace to update"
                 )
             hosts[matching_index] = host
-            _save_proxmox_hosts_unlocked(hosts, workspace)
-            return host
-        hosts.append(host)
+        else:
+            hosts.append(host)
         _save_proxmox_hosts_unlocked(hosts, workspace)
         return host
 
@@ -367,24 +370,57 @@ def sync_proxmox_host(
     workspace: Optional[str] = None,
 ) -> ProxmoxHost:
     """Insert or merge a host by matching either name or address."""
-    _validate_host_record(host)
+    return sync_proxmox_hosts([host], workspace)[0]
 
+
+def sync_proxmox_hosts(
+    discovered: list[ProxmoxHost], workspace: Optional[str] = None,
+) -> list[ProxmoxHost]:
+    """Resolve a discovery batch against one registry snapshot and save it once."""
+    if not discovered:
+        return []
     path = get_proxmox_hosts_path(workspace)
     with resource_lock("proxmox-hosts", path, wait=True):
         hosts = _load_proxmox_hosts_unlocked(workspace)
-        name_lc = host.name.lower()
-        for index, existing in enumerate(hosts):
-            if (
-                existing.name.lower() == name_lc
-                or existing.address.lower().rstrip(".")
-                == host.address.lower().rstrip(".")
-            ):
-                hosts[index] = merge_proxmox_host(existing, host)
-                _save_proxmox_hosts_unlocked(hosts, workspace)
-                return hosts[index]
-        hosts.append(host)
+        updated = hosts.copy()
+        claimed: set[int] = set()
+        saved = []
+        for host in discovered:
+            _validate_host_record(host)
+            index = _matching_host_index(hosts, host.name, host.address)
+            if index is None:
+                updated.append(host)
+                saved.append(host)
+                continue
+            if index in claimed:
+                raise ValueError("Multiple discovered nodes match one registered Proxmox host")
+            claimed.add(index)
+            updated[index] = merge_proxmox_host(hosts[index], host)
+            saved.append(updated[index])
+        _save_proxmox_hosts_unlocked(updated, workspace)
+        return saved
+
+
+def update_proxmox_host_facts(
+    expected: ProxmoxHost, facts: ProxmoxHostFacts, workspace: str | None = None,
+) -> ProxmoxHost:
+    """Cache a probe only if the registration is unchanged since the SSH read began."""
+    path = get_proxmox_hosts_path(workspace)
+    with resource_lock("proxmox-hosts", path, wait=True):
+        hosts = _load_proxmox_hosts_unlocked(workspace)
+        index = _matching_host_index(hosts, expected.name, expected.address)
+        if index is None or hosts[index] != expected:
+            raise ValueError("Proxmox registration changed during probe. Check the host and probe again.")
+        updated = replace(
+            expected,
+            default_storage=expected.default_storage or facts.default_root_storage,
+            default_template_storage=expected.default_template_storage or facts.default_template_storage,
+            default_bridge=expected.default_bridge or facts.default_bridge,
+            facts=facts,
+        )
+        hosts[index] = updated
         _save_proxmox_hosts_unlocked(hosts, workspace)
-        return host
+        return updated
 
 
 def update_proxmox_host_ssh_identity(
@@ -437,6 +473,8 @@ def remove_proxmox_host(
             retained.append(entry)
         if len(retained) == len(raw):
             return False
+        if len(raw) - len(retained) > 1:
+            raise ValueError("Proxmox host name or address matches multiple records")
         ensure_workspace_dir(workspace)
         write_json_atomic(path, retained, mode=0o600, sort_keys=True, max_bytes=DEFAULT_JSON_MAX_BYTES)
         return True

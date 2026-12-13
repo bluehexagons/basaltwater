@@ -24,6 +24,7 @@ from lib.proxmox_hosts import (
     remove_proxmox_host,
     save_proxmox_hosts,
     sync_proxmox_host,
+    sync_proxmox_hosts,
 )
 
 
@@ -282,6 +283,46 @@ class TestFindAndRemove(_WorkspaceFixture):
         add_proxmox_host(
             ProxmoxHost(name="pve2", address="10.0.0.20"), self.workspace
         )
+
+    def test_conflicting_name_and_address_do_not_merge_or_replace(self) -> None:
+        original = load_proxmox_hosts(self.workspace)
+        conflict = ProxmoxHost(name="PVE1", address="10.0.0.20")
+        with self.assertRaisesRegex(ValueError, "multiple"):
+            sync_proxmox_host(conflict, self.workspace)
+        with self.assertRaisesRegex(ValueError, "multiple"):
+            add_proxmox_host(conflict, self.workspace, replace=True)
+        self.assertEqual(load_proxmox_hosts(self.workspace), original)
+
+    def test_discovery_cannot_split_one_registration_across_two_nodes(self) -> None:
+        original = load_proxmox_hosts(self.workspace)
+        nodes = [
+            ProxmoxHost(name="pve1", address="192.0.2.30"),
+            ProxmoxHost(name="other", address="10.0.0.10"),
+        ]
+        for batch in (nodes, nodes[::-1]):
+            with self.assertRaisesRegex(ValueError, "one registered"):
+                sync_proxmox_hosts(batch, self.workspace)
+            self.assertEqual(load_proxmox_hosts(self.workspace), original)
+
+    def test_address_may_be_own_name_but_not_another_hosts_name(self) -> None:
+        host = ProxmoxHost(name="node.example", address="node.example")
+        add_proxmox_host(host, self.workspace)
+        with self.assertRaisesRegex(ValueError, "multiple"):
+            add_proxmox_host(ProxmoxHost("NODE.EXAMPLE.", "192.0.2.30"), self.workspace)
+        self.assertEqual(find_proxmox_host("NODE.EXAMPLE.", self.workspace), host)
+
+    def test_ambiguous_legacy_reference_cannot_select_or_remove_two_hosts(self) -> None:
+        hosts = [ProxmoxHost("first", "node.example"), ProxmoxHost("NODE.EXAMPLE", "192.0.2.30")]
+        path = get_proxmox_hosts_path(self.workspace)
+        with open(path, "w", encoding="utf-8") as destination:
+            json.dump([host.to_dict() for host in hosts], destination)
+        with self.assertRaisesRegex(ValueError, "multiple"):
+            find_proxmox_host("node.example", self.workspace)
+        with self.assertRaisesRegex(ValueError, "multiple"):
+            remove_proxmox_host("node.example", self.workspace)
+        self.assertEqual(load_proxmox_hosts(self.workspace), hosts)
+        self.assertTrue(remove_proxmox_host("first", self.workspace))
+        self.assertEqual(load_proxmox_hosts(self.workspace), hosts[1:])
 
     def test_find_by_name_case_insensitive(self) -> None:
         host = find_proxmox_host("PVE1", self.workspace)

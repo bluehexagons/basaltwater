@@ -12,7 +12,6 @@ import json
 import subprocess
 import sys
 from contextlib import nullcontext, redirect_stdout
-from dataclasses import replace
 from typing import Optional
 
 from lib.cluster_update import run_cluster_update
@@ -20,7 +19,7 @@ from lib.proxmox_cluster_join import ProxmoxClusterJoinError, run_cluster_join
 from lib.proxmox_backup import (
     DEFAULT_BACKUP_TIMEOUT, BackupInfo, ProxmoxBackupError, create_backup, list_backups,
 )
-from lib.proxmox_guest import probe_proxmox_cluster, probe_proxmox_host
+from lib.proxmox_guest import ProvisionError, probe_proxmox_cluster, probe_proxmox_host
 from lib.proxmox_migrate import (
     DEFAULT_MIGRATION_TIMEOUT, DEFAULT_SHUTDOWN_TIMEOUT, ProxmoxMigrateError, migrate_guest,
 )
@@ -44,7 +43,8 @@ from lib.proxmox_hosts import (
     find_proxmox_host,
     load_proxmox_hosts,
     remove_proxmox_host,
-    sync_proxmox_host,
+    sync_proxmox_hosts,
+    update_proxmox_host_facts,
 )
 from lib.proxmox_manage import (
     ContainerInfo,
@@ -123,7 +123,7 @@ def add_proxmox_subparser(subparsers: argparse._SubParsersAction) -> argparse.Ar
     add.add_argument(
         "--replace",
         action="store_true",
-        help="Replace an existing host with the same name",
+        help="Replace one existing host with the same name or address",
     )
     add.set_defaults(_handler=_cmd_hosts_add)
 
@@ -724,6 +724,7 @@ def run_proxmox_command(args: argparse.Namespace) -> int:
     try:
         return handler(args, workspace)
     except (
+        ProvisionError,
         ProxmoxBackupError,
         ProxmoxClusterJoinError,
         ProxmoxManageError,
@@ -812,16 +813,7 @@ def _cmd_hosts_remove(args: argparse.Namespace, workspace: Optional[str]) -> int
 def _cmd_probe(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
     facts = probe_proxmox_host(host.address, user=host.user, hosted_key=host.ssh_key)
-    updated_host = replace(
-        host,
-        default_storage=host.default_storage or facts.default_root_storage,
-        default_template_storage=(
-            host.default_template_storage or facts.default_template_storage
-        ),
-        default_bridge=host.default_bridge or facts.default_bridge,
-        facts=facts,
-    )
-    updated_host = sync_proxmox_host(updated_host, workspace)
+    updated_host = update_proxmox_host_facts(host, facts, workspace)
 
     print(f"Probed Proxmox host '{updated_host.name}' ({updated_host.address}).")
     print(f"  node:      {facts.node_name or '-'}")
@@ -859,7 +851,7 @@ def _cmd_probe_cluster(args: argparse.Namespace, workspace: Optional[str]) -> in
         print("No Proxmox nodes discovered.")
         return 0
 
-    saved_hosts = [sync_proxmox_host(host, workspace) for host in discovered_hosts]
+    saved_hosts = sync_proxmox_hosts(discovered_hosts, workspace)
     print(
         f"Discovered {len(saved_hosts)} Proxmox node(s) from {args.address}:"
     )

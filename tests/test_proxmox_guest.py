@@ -625,6 +625,17 @@ class TestProbeProxmoxHost(unittest.TestCase):
 
 
 class TestProbeProxmoxCluster(unittest.TestCase):
+    @patch("lib.proxmox_guest.probe_proxmox_host")
+    @patch("lib.proxmox_guest._get_corosync_config")
+    def test_duplicate_discovery_does_not_return_partial_inventory(self, config, probe) -> None:
+        config.return_value = """
+          node { name: first ring0_addr: 192.0.2.10 }
+          node { name: second ring0_addr: 192.0.2.11 }
+        """
+        probe.side_effect = [MagicMock(node_name="first"), MagicMock(node_name="FIRST")]
+        with self.assertRaisesRegex(ProvisionError, "duplicate"):
+            probe_proxmox_cluster("192.0.2.10")
+
     def test_parse_corosync_config_extracts_nodes(self) -> None:
         cluster_name, members = _parse_corosync_config(
             """
