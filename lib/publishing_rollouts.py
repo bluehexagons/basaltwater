@@ -193,6 +193,9 @@ def manage_destination(manager: Publishing, key: str, expected: str, action: str
 
 def _unused_setup(db, group: dict) -> dict | None:
     """Return the exact removable configuration, checking even off-screen history."""
+    pool = _find(db, "runner_pools", group["id"])
+    if pool and (pool["routes"] or pool["jobs"]):
+        return None
     if db.execute("""
         SELECT 1 FROM records WHERE
             (kind='publishing_workspaces' AND json_extract(document,'$.group')=?) OR
@@ -228,7 +231,7 @@ def remove_group(manager: Publishing, group_id: str, expected: str) -> None:
             raise RolloutError("This project changed. Reopen its settings and try again.")
         db.executemany("DELETE FROM records WHERE kind='publishing_tracks' AND id=?", [(key,) for key in setup["tracks"]])
         db.executemany("DELETE FROM records WHERE kind='projects' AND id=?", [(key,) for key in setup["destinations"]])
-        db.execute("DELETE FROM records WHERE kind IN ('publishing_groups','publishing_watches') AND id=?", (group_id,))
+        db.execute("DELETE FROM records WHERE kind IN ('publishing_groups','publishing_watches','runner_pools') AND id=?", (group_id,))
 
 
 def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch: str, itch: list[str],
