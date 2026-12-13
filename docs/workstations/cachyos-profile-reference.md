@@ -174,8 +174,12 @@ root and home filesystem capacity, booted kernel module presence,
 firmware/encryption observations,
 non-loopback listeners, and potentially broad saved UFW input rules, including
 port ranges and Sunshine UDP. It distinguishes broad allows preceded by covering
-unconditional denies from uncovered or unparsed rules needing review. It never
-elevates privileges; saved rules do not prove effective packet filtering.
+unconditional denies from uncovered or unparsed rules needing review.
+Incomplete listener output leaves unconfirmed ports deferred. The doctor skips
+a rules file if it is unreadable, symlinked, larger than 1 MiB or contains a
+line longer than 8,192 characters. It still flags broad rules found in the
+other file. It never elevates privileges. Saved rules do not prove effective
+packet filtering.
 When SSH policy is saved, it checks managed service activity and boot enablement
 and reports an active password bootstrap window separately. These observations
 do not verify authentication, key usability, or client connectivity.

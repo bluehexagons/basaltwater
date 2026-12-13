@@ -67,6 +67,7 @@ class HealthTests(unittest.TestCase):
         self.assertIn("not verified", result["service.ssh"][1])
         self.assertEqual(result["security.ssh-bootstrap"][0], "deferred")
         for changes in ({"RuntimeMaxUSec": "infinity"}, {"RuntimeMaxUSec": "61min"},
+                        {"RuntimeMaxUSec": "1" * 5000 + "s"},
                         {"Transient": "no"}, {"Restart": "always"}, {"KillMode": "process"}):
             self.assertEqual(collect(main=main, window=window | changes)["security.ssh-bootstrap"][0], "failed")
         self.assertEqual(collect(enabled=False, main=main, window=window)["security.ssh-bootstrap"][0], "failed")
@@ -197,7 +198,7 @@ class HealthTests(unittest.TestCase):
     def test_listeners_and_saved_rules_are_advisory_and_redacted(self):
         output = "LISTEN 0 511 0.0.0.0:3773 0.0.0.0:*\nLISTEN 0 511 127.0.0.1:47990 0.0.0.0:*\n"
         rules = "-A ufw-user-input -p tcp --dport 3773 -j ACCEPT\n# private-personal-data\n"
-        with patch.object(Path, "read_text", return_value=rules):
+        with patch.object(health, "read_regular_file", return_value=rules.encode()):
             result = {name: (state, reason) for name, state, reason in
                       health.collect_network_health(lambda *_: ("ok", output), 1000)}
         self.assertEqual(result["network.t3"][0], "deferred")
@@ -207,10 +208,51 @@ class HealthTests(unittest.TestCase):
         self.assertNotIn("0.0.0.0", str(result))
 
     def test_unavailable_listener_probe_never_claims_no_exposure(self):
-        with patch.object(Path, "read_text", side_effect=PermissionError):
+        with patch.object(health, "read_regular_file", side_effect=PermissionError):
             result = health.collect_network_health(lambda *_: ("error", "private"), 1000)
         self.assertTrue(all(state == "deferred" for _, state, _ in result))
         self.assertIn("unknown", result[-1][2])
+
+    def test_incomplete_listener_output_does_not_hide_valid_observations(self):
+        with patch.object(health, "read_regular_file", return_value=b""):
+            for row in ("private diagnostic", "LISTEN 0 1 *:bad *:*", "LISTEN 0 1 *:" + "1" * 5000 + " *:*"):
+                output = row + "\nLISTEN 0 1 *:3773 *:*\n"
+                result = {key: (state, detail) for key, state, detail in
+                          health.collect_network_health(lambda *_: ("ok", output), 1000)}
+                self.assertIn("Non-loopback", result["network.t3"][1])
+                self.assertEqual(result["network.ssh"][0], "deferred")
+                self.assertNotIn("private", str(result))
+
+    def test_listener_scope_handles_local_aliases_and_ipv6(self):
+        output = ("LISTEN 0 1 127.0.0.2:22 *:*\nLISTEN 0 1 [::1]:3773 *:*\n"
+                  "LISTEN 0 1 [::ffff:127.0.0.1]:22 *:*\n"
+                  "LISTEN 0 1 127.0.0.1%lo:2222 *:*\nLISTEN 0 1 [::]:47990 *:*\n")
+        with patch.object(health, "read_regular_file", return_value=b""):
+            result = {key: state for key, state, _ in health.collect_network_health(lambda *_: ("ok", output), 1000)}
+        self.assertEqual(result["network.ssh"], "available")
+        self.assertEqual(result["network.ssh-bootstrap"], "available")
+        self.assertEqual(result["network.t3"], "available")
+        self.assertEqual(result["network.sunshine"], "deferred")
+
+    def test_invalid_saved_rules_leave_other_diagnostics_intact(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "user.rules"
+            other = Path(temporary) / "user6.rules"
+            other.write_text("")
+            with patch.object(health, "UFW_RULE_FILES", (path, other)):
+                for content in (b"private\xff", b"x" * (1024 * 1024 + 1), b"#" + b"x" * 9000):
+                    path.write_bytes(content)
+                    result = health.collect_network_health(lambda *_: ("ok", ""), 1000)
+                    self.assertIn("unknown", result[-1][2])
+                    self.assertNotIn("private", str(result))
+                    self.assertEqual(result[0][1], "available")
+                path.unlink()
+                path.symlink_to(other)
+                result = health.collect_network_health(lambda *_: ("ok", ""), 1000)
+                self.assertIn("unknown", result[-1][2])
+                other.write_text("-A ufw6-user-input -p tcp --dport 22 -j ACCEPT\n")
+                result = health.collect_network_health(lambda *_: ("ok", ""), 1000)
+                self.assertIn("Unrestricted", result[-1][2])
 
     def test_broad_allows_behind_full_protocol_guards_are_distinguished(self):
         rules = "\n".join([
@@ -220,7 +262,7 @@ class HealthTests(unittest.TestCase):
             "-A ufw-user-input -p tcp --dport 3773 -j ACCEPT",
             "-A ufw-user-input -p udp --dport 3773 -j ACCEPT",
         ])
-        with patch.object(Path, "read_text", return_value=rules):
+        with patch.object(health, "read_regular_file", return_value=rules.encode()):
             result = health.collect_network_health(lambda *_: ("ok", ""), 1000)[-1]
         self.assertEqual(result[1], "deferred")
         self.assertIn("follow covering deny", result[2])

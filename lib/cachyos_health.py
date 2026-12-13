@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from pathlib import Path
 import re
@@ -9,7 +10,11 @@ import shlex
 import shutil
 import stat
 
-from lib.validation import validate_filesystem_path
+from lib.atomic_io import read_regular_file
+from lib.validation import validate_filesystem_path, validate_network_ip, validate_network_port
+
+
+UFW_RULE_FILES = (Path("/etc/ufw/user.rules"), Path("/etc/ufw/user6.rules"))
 
 
 def collect_ssh_health(probe, uid: int, *, enabled: bool) -> list[tuple[str, str, str]]:
@@ -48,7 +53,7 @@ def collect_ssh_health(probe, uid: int, *, enabled: bool) -> list[tuple[str, str
         if window["ActiveState"] in {"inactive", "failed"}:
             state, reason = "available", "Temporary SSH password bootstrap is closed."
         elif window["ActiveState"] == "active":
-            limit = re.fullmatch(r"([1-9][0-9]*)(us|ms|s|min|h)", window["RuntimeMaxUSec"])
+            limit = re.fullmatch(r"([1-9][0-9]{0,9})(us|ms|s|min|h)", window["RuntimeMaxUSec"])
             seconds = int(limit[1]) * {"us": 0.000001, "ms": 0.001, "s": 1, "min": 60, "h": 3600}[limit[2]] if limit else 0
             bounded = (enabled and 0 < seconds <= 3600 and window["Transient"] == "yes"
                        and window["KillMode"] == "control-group" and window["Restart"] == "no")
@@ -263,31 +268,60 @@ def _saved_remote_allows(content: str, chain: str, port: int) -> tuple[bool, boo
     return broad, guarded
 
 
+def _listener_ports(output: str) -> tuple[set[int], bool]:
+    """Keep positive observations even if other ss rows are incomplete."""
+    ports = set()
+    complete = True
+    for line in output.splitlines():
+        fields = line.split()
+        if not fields:
+            continue
+        if len(fields) < 5 or fields[0] != "LISTEN":
+            complete = False
+            continue
+        host, _, number = fields[3].rpartition(":")
+        if not re.fullmatch(r"[0-9]{1,5}", number):
+            complete = False
+            continue
+        try:
+            port = validate_network_port(int(number))
+            if host.startswith("[") and host.endswith("]"):
+                host = host[1:-1]
+            host = host.partition("%")[0]
+            if host != "*":
+                address = ipaddress.ip_address(validate_network_ip(host))
+                if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+                    address = address.ipv4_mapped
+                if address.is_loopback:
+                    continue
+            ports.add(port)
+        except ValueError:
+            complete = False
+    return ports, complete
+
+
 def collect_network_health(probe, uid: int, port: int = 3773) -> list[tuple[str, str, str]]:
     status, output = probe(["/usr/bin/ss", "-H", "-lnt"], uid)
+    listeners, complete = _listener_ports(output) if status == "ok" else (set(), False)
     results = []
     for name, ports in (("t3", {port}), ("sunshine", {47984, 47989, 47990, 48010}),
                         ("ssh", {22}), ("ssh-bootstrap", {2222})):
-        exposed = False
-        if status == "ok":
-            for line in output.splitlines():
-                fields = line.split()
-                if len(fields) < 4:
-                    continue
-                host, _, number = fields[3].rpartition(":")
-                if number.isdigit() and int(number) in ports and host not in ("127.0.0.1", "[::1]", "::1"):
-                    exposed = True
-        results.append((f"network.{name}", "deferred" if status != "ok" or exposed else "available",
+        exposed = bool(ports & listeners)
+        results.append((f"network.{name}", "deferred" if not complete or exposed else "available",
                         "Non-loopback TCP listener observed; review trusted sources with sudo ufw status verbose. "
                         "Binding does not establish remote reachability or authentication."
                         if exposed else "No non-loopback listener observed on the checked ports."
-                        if status == "ok" else "Listener state unavailable."))
+                        if complete else "Listener state unavailable or incomplete."))
     broad = guarded = False
     readable = True
-    for path in (Path("/etc/ufw/user.rules"), Path("/etc/ufw/user6.rules")):
+    for path in UFW_RULE_FILES:
         try:
-            content = path.read_text()
-        except OSError:
+            content = read_regular_file(str(path), max_bytes=1024 * 1024).decode("utf-8")
+        except (OSError, ValueError):
+            readable = False
+            continue
+        # Bound individual tokens before passing saved rules to shlex.
+        if any(len(line) > 8192 for line in content.splitlines()):
             readable = False
             continue
         unguarded, covered = _saved_remote_allows(
