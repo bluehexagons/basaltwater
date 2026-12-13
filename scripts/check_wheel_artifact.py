@@ -51,6 +51,7 @@ REQUIRED_WHEEL_PATHS = (
     "common/agent_skills/basaltwater-project-development/references/t3-client-feature-history.md",
     "common/agent_skills/basaltwater-project-development/references/t3-visual-replies.md",
     "common/agent_skills/basaltwater-project-adoption/SKILL.md",
+    "common/agent_skills/basaltwater-project-adoption/references/build-ci-publishing.md",
     "common/agent_skills/basaltwater-frontend-design/SKILL.md",
     "common/agent_skills/basaltwater-frontend-design/references/desktop-software.md",
     "common/agent_skills/basaltwater-frontend-design/references/godot-games.md",
@@ -198,6 +199,26 @@ def _check_wheel_contents(wheel: Path) -> None:
 def _venv_command(venv_dir: Path, command: str) -> Path:
     bin_dir = "Scripts" if os.name == "nt" else "bin"
     return venv_dir / bin_dir / command
+
+
+def _smoke_manifest_cli(launcher: Path, work_dir: Path, environment: dict[str, str]) -> None:
+    """Rehearse a release from an isolated installed CLI without network or worker access."""
+    project = work_dir / "manifest-smoke"
+    project.mkdir(mode=0o700)
+    (project / "Makefile").write_text("check-ci:\n\texit 1\n")
+    for arguments in (
+        ["init"],
+        ["ci", "--dry-run"],
+        ["init-publishing", "--itch", "studio/fable", "--channel", "web=fable-{tag}.zip"],
+        ["check", "--tag", "v1"],
+    ):
+        result = subprocess.run([str(launcher), "manifest", *arguments, "--json"], cwd=project, env=environment,
+                                capture_output=True, text=True, timeout=20)
+        if result.returncode or not json.loads(result.stdout).get("ok"):
+            raise RuntimeError(f"Installed manifest CLI failed: {result.stdout}\n{result.stderr}")
+    report = json.loads(result.stdout)
+    if report["ci_stages"] != {"test": 1} or report["release_assets"][0]["archive"] != "fable-v1.zip":
+        raise RuntimeError("Installed manifest CLI lost CI steps or release mappings")
 
 
 def _smoke_desktop_cli(launcher: Path, work_dir: Path, environment: dict[str, str]) -> None:
@@ -422,6 +443,7 @@ def _smoke_installed_wheel(
     if version_result.stdout.strip() != f"basaltw {installed_version}":
         raise RuntimeError("Installed basaltw launcher returned the wrong version")
     if sys.platform == "linux":
+        _smoke_manifest_cli(_venv_command(venv_dir, "basaltw"), work_dir, environment)
         _smoke_desktop_cli(_venv_command(venv_dir, "basaltw"), work_dir, environment)
     entrypoint = subprocess.run(
         [str(python), "-I", "-c",

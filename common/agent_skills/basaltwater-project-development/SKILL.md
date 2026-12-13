@@ -32,6 +32,7 @@ Reconcile uncertain mutations before retrying. See the [handoff templates](https
 
 | Work | Reference |
 | --- | --- |
+| Set up project builds, CI or release mappings | `basaltwater-project-adoption` and its build, CI and publishing guide |
 | Basaltwater capabilities | `basaltw agent manifest . --capability NAME` for discovery, `basaltw agent doctor --capability NAME` for readiness, or `basaltw agent context` for inventory |
 | New screens or substantial interface changes | `basaltwater-frontend-design` |
 | Authorized independent work | `basaltwater-subagents` |

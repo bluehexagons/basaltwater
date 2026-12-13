@@ -1,0 +1,169 @@
+"""Local rehearsal of explicit CI steps and read-only project checks."""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import shlex
+import shutil
+import sys
+import time
+
+from lib.build_manifest import CI_STAGES, manifest_components, required_tools
+from lib.build_protocol import parse_build_components
+from lib.project_manifest import Manifest, load_manifest
+from lib.setup_directories import check_directory_path, directory_fd
+from lib.streamed_process import run_streamed
+from lib.tool_results import exception_issue, exit_status, failure, success, write_result
+from lib.validation import validate_filesystem_path
+
+
+def _steps(root: Path, manifest: Manifest, stage: str | None):
+    for name in CI_STAGES:
+        if stage and name != stage:
+            continue
+        for index, step in enumerate(manifest.ci.get(name, []), 1):
+            # Managed CI prefixes argv with env. Avoid treating a program as an
+            # env option or assignment there and a literal executable locally.
+            if step.argv[0].startswith("-") or "=" in step.argv[0]:
+                raise ValueError(f"ci.{name} step {index} needs an executable as argv[0]. Put assignments in env.")
+            check_directory_path(str(root / step.directory))
+            yield name, index, step
+
+
+def _output(chunk: str) -> None:
+    print(chunk, end="", file=sys.stderr, flush=True)
+
+
+def _ci(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> dict:
+    if not 1 <= args.timeout <= 14400:
+        raise ValueError("Use a total timeout of 1 to 14400 seconds.")
+    if not manifest or not manifest.ci:
+        raise ValueError("Add explicit ci steps to basaltwater.json before running local CI.")
+    steps = list(_steps(root, manifest, args.stage))
+    if not steps:
+        raise ValueError(f"No ci.{args.stage} steps in basaltwater.json.")
+    if args.dry_run:
+        return success(status="preview", effect="none", steps=[
+            {"stage": name, "step": index, "directory": step.directory,
+             "argv": step.argv, "env_names": sorted(step.env)}
+            for name, index, step in steps])
+
+    deadline = time.monotonic() + args.timeout
+    for completed, (name, index, step) in enumerate(steps):
+        label = f"ci.{name} step {index}"
+        context = {"stage": name, "step": index, "completed_steps": completed, "effect": "unknown"}
+        try:
+            # A previous step might have created or replaced the directory.
+            cwd = str(root / step.directory)
+            with directory_fd(cwd):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                _output(f"[{label}] {step.directory} · {step.argv[0]}\n")
+                code = run_streamed(step.argv, timeout=remaining, cwd=cwd, env={**os.environ, **step.env},
+                                    on_output=_output, cleanup_group_on_exit=True)
+        except TimeoutError:
+            return failure("wait_timeout", f"{label} exceeded the total {args.timeout}s timeout.", **context)
+        except (OSError, ValueError) as exc:
+            return failure(exception_issue(exc), f"{label}: {exc}", **context)
+        if code:
+            return failure("command_failed", f"{label} exited with status {code}.", exit_code=code, **context)
+    return success(status="passed", completed_steps=len(steps))
+
+
+def _check(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> dict:
+    from lib.manifest_publishing import check_publishing
+
+    guidance = []
+    issues = []
+    mappings = check_publishing(root, args.tag, args.assets_dir, guidance, issues)
+    if not manifest and not mappings:
+        raise ValueError("No basaltwater.json or .basaltwater/publishing.json found. Try basaltw manifest init --dry-run.")
+    stages = {}
+    programs = set()
+    components = []
+    runtimes = None
+    if manifest:
+        for name, _, step in _steps(root, manifest, None):
+            stages[name] = stages.get(name, 0) + 1
+            if "/" not in step.argv[0] and "PATH" not in step.env:
+                programs.add(step.argv[0])
+            if not (root / step.directory).is_dir():
+                guidance.append(f"ci.{name} needs {step.directory}. Ensure an earlier step creates it.")
+        if stages:
+            parse_build_components(manifest_components(manifest, workflow=True))
+            missing = [program for program in sorted(programs) if shutil.which(program) is None]
+            if missing:
+                guidance.append("Missing from the current PATH before installation: " + ", ".join(missing))
+            if "godot" in programs:
+                guidance.append("Confirm the worker has Godot and matching export templates.")
+            if "test" not in stages:
+                guidance.append("No ci.test steps. Check that your build includes the intended tests.")
+            guidance.append("Review basaltw manifest ci --dry-run before running local CI in a trusted checkout.")
+        else:
+            guidance.append("No explicit ci steps. Local CI does not execute deployment hooks.")
+        for component in manifest.components:
+            components.append({"name": component.name, "type": component.type, "hooks": len(component.build)})
+        if manifest.components or stages:
+            try:
+                runtimes = required_tools(manifest, source_path=str(root))
+                exports = parse_build_components(manifest_components(manifest)) if manifest.components else []
+            except ValueError as exc:
+                guidance.append(f"Review remote build requirements and prebuilt artifact selection. {exc}")
+            else:
+                for item, export in zip(components, exports):
+                    item["artifacts"] = export["artifacts"]
+                    if "." in export["artifacts"]:
+                        guidance.append(f"{item['name']} exports the repository root. Review every file for public access.")
+        if manifest.publishing and not mappings:
+            guidance.append("Publishing languages describe communications. Add .basaltwater/publishing.json for GitHub archive mappings.")
+    details = dict(manifest=manifest is not None, ci_stages=stages, ci_programs=sorted(programs),
+                   components=components, build_runtimes=runtimes,
+                   release_assets=mappings, guidance=guidance)
+    if issues:
+        return failure("invalid_input", "\n".join(issues), stage="check", effect="none", **details)
+    return success(status="checked", **details)
+
+
+def _print_report(result: dict) -> None:
+    if "steps" in result:
+        for step in result["steps"]:
+            names = ", ".join(step["env_names"])
+            suffix = f" (env: {names})" if names else ""
+            print(f"ci.{step['stage']} [{step['directory']}] {shlex.join(step['argv'])}{suffix}")
+    if "completed_steps" in result:
+        print(f"CI steps completed: {result['completed_steps']}")
+    if result.get("manifest"):
+        print("CI:", ", ".join(f"{s} × {n}" for s, n in result["ci_stages"].items()) or "no explicit stages")
+        if result["ci_programs"]:
+            print("CI programs requiring PATH lookup:", ", ".join(result["ci_programs"]))
+        if result["build_runtimes"] is not None:
+            print("Build runtimes:", ", ".join(result["build_runtimes"]) or "none selected")
+        for item in result["components"]:
+            paths = ", ".join(item.get("artifacts", [])) or "review artifact selection"
+            print(f"{item['name']} ({item['type']}) · {item['hooks']} build hooks · {paths}")
+    for row in result.get("release_assets", []):
+        mode = " (browser)" if row["browser"] else ""
+        print(f"{row['track']} [{row['edition']}] {row['archive']} → {row['destination']}{mode} · {row['status']}")
+    for instruction in result.get("guidance", []):
+        print("- " + instruction)
+    if not result["ok"]:
+        print(result["error"], file=sys.stderr)
+
+
+def run_workflow_command(args: argparse.Namespace) -> int:
+    try:
+        validate_filesystem_path(args.repository, must_exist=True)
+        root = Path(args.repository).resolve()
+        if not root.is_dir():
+            raise ValueError("Manifest repository must be a directory.")
+        manifest = load_manifest(str(root))
+        result = (_ci if args.manifest_command == "ci" else _check)(root, manifest, args)
+    except (OSError, ValueError) as exc:
+        result = failure(exception_issue(exc), str(exc), stage="preflight", effect="none")
+    if args.json:
+        return write_result(result)
+    _print_report(result)
+    return exit_status(result)

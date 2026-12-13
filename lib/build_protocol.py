@@ -180,6 +180,11 @@ def _components(value: object, *, build: bool) -> list[dict[str, Any]]:
     return components
 
 
+def parse_build_components(value: object) -> list[dict[str, Any]]:
+    """Check the build portion of a request before a source revision is pinned."""
+    return _components(value, build=True)
+
+
 def _build_request_document(value: object) -> tuple[dict[str, Any], bytes]:
     """Validate once and retain the bounded canonical encoding for hashing."""
     data = _record(value, {
@@ -190,7 +195,7 @@ def _build_request_document(value: object) -> tuple[dict[str, Any], bytes]:
         "request_id": _pattern(data["request_id"], _ID, "request ID"),
         "project": _pattern(data["project"], _NAME, "project"),
         "source": _source(data["source"]), "platform": _platform(data["platform"]),
-        "components": _components(data["components"], build=True),
+        "components": parse_build_components(data["components"]),
         "limits": _limits(data["limits"]),
     }
     return result, encode_document(result, maximum=MAX_REQUEST_BYTES)

@@ -24,7 +24,12 @@ commands in `ci.install`, `ci.build` and `ci.test`, or uses deployment
 component build commands. Use `components: []` for CI-only projects and
 `build_runtimes[]` to declare required runtimes. Unsupported build systems
 are not inferred. Publishing metadata may still be parsed by the schema;
-publishing execution is unimplemented.
+webhook builds never publish releases.
+
+Start with `basaltw manifest init --dry-run` and review the proposed steps.
+Use `basaltw manifest check` and `basaltw manifest ci --dry-run` before
+[running explicit CI locally](../agents/project-manifests.md#repository-owned-ci-workflows).
+Commit the reviewed configuration and verify the worker has the required tools.
 
 Webhooks use the same core policy, input store, worker, scratch space, limits,
 logs and artifacts as SSH builds. They produce build/test artifacts only:

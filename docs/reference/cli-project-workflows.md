@@ -12,9 +12,24 @@ without executing project scripts. `--dry-run` previews the proposal; normal
 initialization writes it only when no manifest exists. Existing manifests are
 validated and preserved. Review inferred commands, outputs, service settings,
 and routes before committing the proposal. `--kind` accepts `auto`, `node-site`,
-`node-package`, `node-service`, `go-service`, `full-stack`, `static`, or `publishing`.
+`node-package`, `node-service`, `go-service`, `full-stack`, `static`, `make`,
+`godot-web`, or `publishing`.
 `manifest validate` checks an existing manifest without modifying it. Both
 subcommands support JSON output.
+
+`manifest check` reviews CI stages, runtime selection, deployment exports and
+GitHub release mappings offline. Either project file may stand alone. Use
+`--tag v1.2.3 --assets-dir dist` to check file names, sizes and ZIP layouts.
+`manifest init-publishing` creates an itch.io plan from game pages and repeated
+`--channel CHANNEL=ARCHIVE` mappings. Preview with `--dry-run`. See the
+[project workflow](../agents/project-manifests.md#check-release-assets-locally).
+
+`manifest ci --dry-run` previews explicit steps. In a trusted checkout,
+`manifest ci` executes them with your environment and stops at the first
+failure. Use `--stage` to run one stage alone. The total `--timeout` defaults
+to 3600 seconds and accepts 1–14400. All three commands accept `--json`.
+CI sends child output to stderr. A failed child returns 1 with its status
+in `exit_code`, invalid input returns 2 and a timeout returns 124.
 
 `manifest check-t3-worktree` inspects the selected Git commit for T3 sparse
 checkout settings. Use `--ref REF` to select a revision and repeat

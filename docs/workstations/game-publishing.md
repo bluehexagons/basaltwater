@@ -492,6 +492,13 @@ configuration.
 }
 ```
 
+For an itch.io starter, use `basaltw manifest init-publishing` with your
+game pages and build channels. Before importing either plan version, run
+`basaltw manifest check --tag v1.2.3 --assets-dir dist` in the repository.
+Use your own tag and archive directory. See the
+[local release checks](../agents/project-manifests.md#check-release-assets-locally)
+for a complete example. The check works without credentials or VM access.
+
 Set `itch.demo_game` and `itch.demo_testing_game` to use separate pages for
 the demo. A `steam.demo` entry uses the demo’s own AppID and desktop build.
 Leave out a testing page or branch to configure only the live destination

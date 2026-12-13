@@ -41,6 +41,7 @@ class WheelArtifactTest(unittest.TestCase):
             "common/agent_skills/basaltwater-project-development/SKILL.md",
             "common/agent_skills/basaltwater-t3code/references/operations.md",
             "common/agent_skills/basaltwater-project-adoption/SKILL.md",
+            "common/agent_skills/basaltwater-project-adoption/references/build-ci-publishing.md",
             "common/agent_skills/basaltwater-frontend-design/SKILL.md",
             "common/agent_skills/basaltwater-frontend-design/references/desktop-software.md",
             "common/agent_skills/basaltwater-frontend-design/references/godot-games.md",

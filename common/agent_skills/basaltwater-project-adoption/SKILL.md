@@ -1,14 +1,14 @@
 ---
 name: basaltwater-project-adoption
-description: Convert an existing project incrementally to Basaltwater's project standards while preserving useful local conventions and native tooling.
+description: Adopt Basaltwater project standards, set up builds and CI, or connect release archives to publishing while preserving native project tooling.
 metadata:
   managed-by: basaltwater
 ---
 
 # Project adoption
 
-Use this skill when asked to adopt or convert an existing repository to
-Basaltwater project standards. A conversion request authorizes ordinary,
+Use this skill to adopt Basaltwater project standards or set up a project's
+build, CI or publishing workflow. A conversion request authorizes ordinary,
 reversible source, configuration, and documentation edits within its scope.
 Keep the change incremental and preserve useful project conventions.
 
@@ -32,6 +32,14 @@ for the division between shared environment support and project-owned behavior.
   project-owned scripts and guidance, then curate useful agent instructions
   into focused project guidance. Avoid imposing Basaltwater-specific code
   constraints on the project's source.
+
+## Build, CI and publishing
+
+For these requests, follow the [project setup guide](references/build-ci-publishing.md).
+Identify the desired output first. A CI-only package, a deployed service and
+a game distributed through a storefront use different settings. Keep the
+project's native commands runnable independently. Start with read-only
+inspection and review the exact scripts before running project code.
 
 ## Adopt incrementally
 

@@ -45,19 +45,24 @@ def parse_json(content: str | bytes) -> JSON:
 
 def read_json_file(path: str, *, max_bytes: int = 1024 * 1024, dir_fd: int | None = None) -> JSON:
     """Read bounded JSON from a regular file without following the final symlink."""
+    return parse_json(read_regular_file(path, max_bytes=max_bytes, dir_fd=dir_fd, label="JSON"))
+
+
+def read_regular_file(path: str, *, max_bytes: int, dir_fd: int | None = None, label: str = "Input") -> bytes:
+    """Read a bounded regular file without following the final symlink or blocking on a FIFO."""
     validate_filesystem_path(path)
     if type(max_bytes) is not int or max_bytes <= 0:
-        raise ValueError('JSON read limit must be a positive integer')
+        raise ValueError(f'{label} read limit must be a positive integer')
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise ValueError(f'JSON path must be a regular file: {path}')
+            raise ValueError(f'{label} path must be a regular file: {path}')
         with os.fdopen(descriptor, 'rb') as stream:
             descriptor = -1
             content = stream.read(max_bytes + 1)
         if len(content) > max_bytes:
-            raise ValueError(f'JSON file exceeds {max_bytes} bytes: {path}')
-        return parse_json(content)
+            raise ValueError(f'{label} file exceeds {max_bytes} bytes: {path}')
+        return content
     finally:
         if descriptor >= 0:
             os.close(descriptor)

@@ -210,7 +210,7 @@ def _build_basaltwater_epilog() -> str:
     vm [subcommand]             Manage guests through a provider-neutral command surface
     shell                       Interactive REPL for managing saved configurations
     credentials                 Manage workspace credentials
-    manifest init|validate      Initialize or validate project build/deploy settings
+    manifest init|check|ci      Prepare project builds, run local CI and check release mappings
     node status|env|exec|install Select a project-specific Node runtime
     publish status|prepare|upload Manage VM publishing and reviewed release writing
     headscale add|list|show|rename|remove|onboarding Manage saved Headscale references

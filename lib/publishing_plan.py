@@ -67,14 +67,17 @@ def _project_tracks(plan: dict) -> list[dict]:
     if "itch" in plan:
         itch = _object(plan["itch"], {"game", "channels"}, {"testing_game", "demo_game", "demo_testing_game"}, "itch.io")
         live = itch_game(itch["game"])
-        testing = itch_game(itch["testing_game"]) if itch.get("testing_game") else ""
-        demo_live = itch_game(itch["demo_game"]) if itch.get("demo_game") else live
-        demo_testing = itch_game(itch["demo_testing_game"]) if itch.get("demo_testing_game") else testing
+        # Quick setup sends empty strings for optional fields left blank.
+        testing = itch_game(itch["testing_game"]) if itch.get("testing_game", "") != "" else ""
+        demo_live = itch_game(itch["demo_game"]) if itch.get("demo_game", "") != "" else live
+        demo_testing = itch_game(itch["demo_testing_game"]) if itch.get("demo_testing_game", "") != "" else testing
         channels = itch["channels"]
         if not isinstance(channels, dict) or not channels or channels.keys() - builds.keys():
             raise RolloutError("Map named builds to itch.io channels.")
         browser_games = set()
         for role, channel in channels.items():
+            if not isinstance(channel, str):
+                raise RolloutError("Use a channel name for each itch.io build.")
             edition, archive, unwrap = builds[role]
             pages = (demo_live, demo_testing) if edition == "demo" else (live, testing)
             for stage, page in zip(("Default", "Testing"), pages):

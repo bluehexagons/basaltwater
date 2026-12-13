@@ -52,6 +52,8 @@ def suggest_destination(manager: Publishing, destination: str) -> tuple[str, str
 
 def itch_game(value: str) -> str:
     try:
+        if not isinstance(value, str):
+            raise ValueError
         value = safe_text(value.strip(), limit=300)
         if "://" in value:
             parsed = urlsplit(value)

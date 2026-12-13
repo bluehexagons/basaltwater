@@ -11,13 +11,14 @@ from lib.project_build_tools import source_runtimes
 
 
 DEBIAN_PLATFORM = {"os": "linux", "architecture": "x86_64", "baseline": "debian-13"}
+CI_STAGES = ("install", "build", "test")
 
 
 def manifest_components(manifest: Manifest, *, workflow: bool = False) -> list[dict[str, Any]]:
     """Select commands, build environment and exports, excluding runtime inputs."""
     if isinstance(manifest, Manifest) and manifest.ci and (workflow or not manifest.components):
         commands = []
-        for stage in ("install", "build", "test"):
+        for stage in CI_STAGES:
             for step in manifest.ci.get(stage, []):
                 arguments = ["env", *[f"{name}={value}" for name, value in step.env.items()], *step.argv]
                 commands.append("cd " + shlex.quote(step.directory) + " && " + shlex.join(arguments))

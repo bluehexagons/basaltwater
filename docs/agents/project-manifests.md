@@ -83,11 +83,27 @@ documentation link for coding agents.
 | Go module with one root or `cmd/*` main package | Built executable and loopback service |
 | Go or Node server plus `frontend/`, `client/`, or `web/` site | API service plus static frontend |
 | `index.html` at root, `public/`, `static/`, or `html/` | Ready static site |
+| Make project with conventional targets | CI only, using the project's existing targets |
+| Godot project with one Web preset and no other detected build system | Headless release export, HTML entry check and a `godot-web` site |
 
 Override inference with `--kind node-site`, `node-package`, `node-service`,
-`go-service`, `full-stack`, `static`, or `publishing`. Conflicting package-manager declarations
+`go-service`, `full-stack`, `static`, `make`, `godot-web`, or `publishing`. Conflicting package-manager declarations
 or multiple Go main packages require explicit review. Custom layouts need a
 hand-written manifest.
+
+Use `--kind make` to prefer Make in a mixed project. Automatic detection checks
+Make after Node, Go and static sites. The initializer reads the first GNUmakefile, makefile or Makefile
+without invoking Make or expanding variables and includes. It prefers a single
+`check-ci` or `ci` target. Otherwise it selects `build` when available, followed by
+`check` or `test`. Verify prerequisites and add any missing steps. Make, export
+tools and SDKs must already be available to the worker.
+
+`--kind godot-web` reads the Web preset name from `export_presets.cfg`
+without launching the editor. Review the preset, import settings and
+`exports/web` directory. Use matching Godot and Web template versions on the
+build machine. The generated test checks for a nonempty `index.html`. Add
+game-specific checks and verify browser play separately. For storefront-only
+CI, keep the `ci` section and set `components` to `[]`.
 
 Inference is a starting point. Review the actual build output, framework
 adapter/SSR settings, commands, routes, and base URL. For example, SvelteKit
@@ -159,6 +175,33 @@ interactive checks from CI. Remove a redundant build stage when the selected
 check produces all required output, and add any other required validation gates.
 Existing manifests stay unchanged.
 
+Run these commands from the project root after saving the manifest.
+
+```bash
+basaltw manifest check
+basaltw manifest ci --dry-run
+# After reviewing the commands, scripts and dependencies in a trusted checkout
+basaltw manifest ci
+basaltw manifest ci --stage test --timeout 600 --json
+```
+
+`check` reads the working tree, including uncommitted files. It reports stage
+counts, build runtimes inferred or declared, component build hooks and export
+paths. It checks the worker's combined explicit CI command limits and reports
+programs missing from the local PATH before installation. It skips lookup for
+explicit paths and steps with their own PATH. Confirm
+worker capabilities, actual output paths, service settings and the pinned
+commit separately. `validate` remains the schema check for `basaltwater.json`.
+
+`ci` runs the explicit steps in install, build, test order. A selected stage
+runs alone. Each command starts in its declared directory with the caller's
+environment plus step overrides. It can modify files, access credentials or
+use the network. This is a local rehearsal without VM isolation or managed
+runtime provisioning. Preview shows argv and environment variable names,
+so keep secrets out of arguments. With `--json`, stdout contains one result
+and stderr carries progress and child output. The first failure stops the run.
+Local CI requires explicit steps and never falls back to component shell hooks.
+
 Generated deployment components also receive their own install/build hooks
 for direct deployment. CI uses the explicit `ci` stages, avoiding a second run
 of those hooks. Older manifests without `ci` use component hooks during the CI
@@ -167,6 +210,41 @@ literal commands through the core policy, source store and worker. They produce
 build/test artifacts only, without automatic target deployment, status checks
 or release publishing. See [signed webhook builds](../services/webhook-builds.md)
 for signed pinned pushes, allowlists and optional Cloudflare ingress.
+
+## Check release assets locally
+
+Use this separate workflow when the publishing VM will consume GitHub release
+archives. Start with the names produced by the release build. For example,
+the following generates a full-game plan for two itch.io pages.
+
+```bash
+basaltw manifest init-publishing --itch studio/fable --testing-itch studio/fable-test \
+  --channel 'web=fable-web-{version}.zip' --channel 'linux=fable-linux-{tag}.tar.gz' --dry-run
+```
+
+Review the JSON and repeat without `--dry-run` to create
+`.basaltwater/publishing.json`. Existing plans are preserved. Omit
+`--testing-itch` for Default only. Use separate pages for Testing and Default.
+Edit the [version 2 plan](../workstations/game-publishing.md) to add Steam
+depots, a demo or archive unwrapping. A standalone plan needs no root manifest.
+
+```bash
+basaltw manifest check --tag v1.2.3
+basaltw manifest check --tag v1.2.3 --assets-dir dist --json
+```
+
+The example expects `dist/fable-web-1.2.3.zip` and
+`dist/fable-linux-v1.2.3.tar.gz`. The first command resolves filenames and
+checks Testing coverage for Default. The second also requires nonempty regular
+files under a repository-relative directory. It checks ZIP metadata using
+the importer's path, entry type, compression and size rules. For browser ZIPs
+it checks for lowercase `index.html` after any declared `unwrap`. It assumes
+no unwrapping when omitted. Confirm existing VM settings separately. The check
+does not extract files, verify file contents, or inspect tar members. Both
+commands use the panel's version 1 and 2 parser offline. Verify the actual
+release assets and storefront visibility on the VM separately. Commit the plan
+on the default branch for review and import in the panel. These commands do
+not create GitHub releases, upload files or approve publication.
 
 ## Publishing language declarations
 

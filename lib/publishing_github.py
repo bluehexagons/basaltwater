@@ -616,49 +616,61 @@ def _extract_file(source, output: Path, mode: int) -> None:
         os.fsync(target.fileno())
 
 
-def extract_zip(archive: Path, destination: Path, *, max_files: int = MAX_FILES,
-                max_bytes: int = MAX_BYTES) -> tuple[int, int]:
+@contextmanager
+def release_zip_entries(stream, *, max_files: int = MAX_FILES, max_bytes: int = MAX_BYTES):
+    """Check bounded ZIP metadata before inspecting or extracting any file."""
     # Bound the central directory before ZipFile loads it into memory.
     # Multi-volume and ZIP64 layouts are excluded.
-    with archive.open("rb") as stream:
-        size = archive.stat().st_size
-        stream.seek(max(0, size - 65577))
-        tail = stream.read()
-        end = tail.rfind(b"PK\x05\x06")
-        if end < 0 or len(tail) - end < 22 or tail[max(0, end - 20):end].startswith(b"PK\x06\x07"):
-            raise ReleaseImportError("Use a standard single-volume ZIP archive.")
-        disk, directory_disk, disk_files, files, metadata, offset, comment = struct.unpack_from("<4H2IH", tail, end + 4)
-        if (disk or directory_disk or disk_files != files or not 0 < files <= MAX_FILES or metadata > MAX_METADATA_BYTES
-                or offset + metadata != size - len(tail) + end or end + 22 + comment != len(tail)):
-            raise ReleaseImportError("The ZIP directory is invalid or exceeds the metadata or file limit.")
-        with zipfile.ZipFile(stream) as zipped:
-            seen = set()
-            count = 0
-            total = 0
-            for info in zipped.infolist():
-                if len(seen) >= MAX_FILES:
-                    raise ReleaseImportError("The ZIP exceeds the file limit.")
-                path = _archive_path(info.orig_filename.removesuffix("/"), seen)
-                mode = info.external_attr >> 16
-                expected_type = stat.S_IFDIR if info.is_dir() else stat.S_IFREG
-                if stat.S_IFMT(mode) not in {0, expected_type} or info.flag_bits & 1:
-                    raise ReleaseImportError("The ZIP contains links, special files or encrypted files.")
-                if info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}:
-                    raise ReleaseImportError("Use stored or deflated ZIP compression.")
-                output = destination / path
-                if info.is_dir():
-                    output.mkdir(mode=0o700, parents=True, exist_ok=True)
-                else:
-                    count += 1
-                    total += info.file_size
-                    if count > max_files or total > max_bytes:
-                        raise ReleaseImportError("The unpacked ZIP exceeds the artifact file or size limit.")
-                    try:
-                        with zipped.open(info) as source:
-                            _extract_file(source, output, mode)
-                    except zlib.error:
-                        raise ReleaseImportError("The ZIP contains invalid compressed data.") from None
-            return count, total
+    size = stream.seek(0, os.SEEK_END)
+    stream.seek(max(0, size - 65577))
+    tail = stream.read(65577)
+    end = tail.rfind(b"PK\x05\x06")
+    if end < 0 or len(tail) - end < 22 or tail[max(0, end - 20):end].startswith(b"PK\x06\x07"):
+        raise ReleaseImportError("Use a standard single-volume ZIP archive.")
+    disk, directory_disk, disk_files, files, metadata, offset, comment = struct.unpack_from("<4H2IH", tail, end + 4)
+    if (disk or directory_disk or disk_files != files or not 0 < files <= MAX_FILES or metadata > MAX_METADATA_BYTES
+            or offset + metadata != size - len(tail) + end or end + 22 + comment != len(tail)):
+        raise ReleaseImportError("The ZIP directory is invalid or exceeds the metadata or file limit.")
+    with zipfile.ZipFile(stream) as zipped:
+        seen = set()
+        entries = []
+        count = 0
+        total = 0
+        for info in zipped.infolist():
+            if len(seen) >= MAX_FILES:
+                raise ReleaseImportError("The ZIP exceeds the file limit.")
+            path = _archive_path(info.orig_filename.removesuffix("/"), seen)
+            mode = info.external_attr >> 16
+            expected_type = stat.S_IFDIR if info.is_dir() else stat.S_IFREG
+            if stat.S_IFMT(mode) not in {0, expected_type} or info.flag_bits & 1:
+                raise ReleaseImportError("The ZIP contains links, special files or encrypted files.")
+            if info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}:
+                raise ReleaseImportError("Use stored or deflated ZIP compression.")
+            if not info.is_dir():
+                count += 1
+                total += info.file_size
+                if count > max_files or total > max_bytes:
+                    raise ReleaseImportError("The unpacked ZIP exceeds the artifact file or size limit.")
+            entries.append((info, path))
+        yield zipped, entries, count, total
+
+
+def extract_zip(archive: Path, destination: Path, *, max_files: int = MAX_FILES,
+                max_bytes: int = MAX_BYTES) -> tuple[int, int]:
+    with archive.open("rb") as stream, release_zip_entries(
+        stream, max_files=max_files, max_bytes=max_bytes
+    ) as (zipped, entries, count, total):
+        for info, path in entries:
+            output = destination / path
+            if info.is_dir():
+                output.mkdir(mode=0o700, parents=True, exist_ok=True)
+            else:
+                try:
+                    with zipped.open(info) as source:
+                        _extract_file(source, output, info.external_attr >> 16)
+                except zlib.error:
+                    raise ReleaseImportError("The ZIP contains invalid compressed data.") from None
+        return count, total
 
 
 class _ReleaseTarInfo(tarfile.TarInfo):

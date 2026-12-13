@@ -7,6 +7,15 @@ or changing a saved host setup.
 basaltw manifest init --dry-run
 basaltw manifest init
 basaltw manifest validate --json
+basaltw manifest check
+basaltw manifest ci --dry-run
+```
+
+Review the commands before [running local CI](project-manifests.md#repository-owned-ci-workflows).
+For a GitHub release, [prepare and check the archive mappings](project-manifests.md#check-release-assets-locally)
+before importing them on the publishing VM. For Node projects, also check the toolchain.
+
+```bash
 basaltw node status --json
 basaltw node doctor --json
 basaltw node exec -- npm test

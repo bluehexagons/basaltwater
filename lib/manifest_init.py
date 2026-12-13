@@ -10,7 +10,8 @@ import re
 import shlex
 import tempfile
 
-from lib.atomic_io import read_json_file, write_json_atomic
+from lib.atomic_io import read_json_file, read_regular_file, write_json_atomic
+from lib.build_manifest import CI_STAGES
 from lib.node_project import select_package_manager
 from lib.project_manifest import MANIFEST_FILENAME, load_manifest, parse_manifest
 from lib.t3_project import check_t3_worktree
@@ -18,10 +19,12 @@ from lib.tool_results import exception_issue, exit_status, failure, success, wri
 from lib.validation import validate_filesystem_path
 
 
-KINDS = ("auto", "node-site", "node-package", "node-service", "go-service", "full-stack", "static", "publishing")
+KINDS = ("auto", "node-site", "node-package", "node-service", "go-service", "full-stack",
+         "static", "make", "godot-web", "publishing")
 GUIDE = "https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-tooling.md"
 _SITE_TOOLS = {"vite", "astro", "react-scripts", "@angular/cli", "@sveltejs/kit"}
 _SERVER_TOOLS = {"express", "fastify", "koa", "next", "nuxt", "@nestjs/core"}
+_MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
 
 
 class UnsupportedProject(ValueError):
@@ -58,11 +61,14 @@ def _node_kind(package: dict) -> str:
 def _go_entrypoint(directory: Path) -> str | None:
     if not (directory / "go.mod").is_file():
         return None
-    candidates = [directory, *(directory / "cmd").glob("*")]
+    cmd = directory / "cmd"
+    candidates = [directory]
+    if not cmd.is_symlink() and cmd.is_dir():
+        candidates.extend(path for path in cmd.iterdir() if not path.is_symlink() and path.is_dir())
     entries = []
     for candidate in candidates:
         for source in candidate.glob("*.go"):
-            if source.name.endswith("_test.go") or source.is_symlink():
+            if source.name.endswith("_test.go") or source.is_symlink() or not source.is_file():
                 continue
             with source.open("r", encoding="utf-8") as stream:
                 if re.search(r"^\s*package\s+main\b", stream.read(64 * 1024), re.MULTILINE):
@@ -75,6 +81,62 @@ def _go_entrypoint(directory: Path) -> str | None:
 
 def _step(argv: list[str], directory: str = ".") -> dict:
     return {"argv": argv, **({"directory": directory} if directory != "." else {})}
+
+
+def _make_workflow(root: Path) -> dict:
+    """Recognize conventional literal targets without evaluating Make syntax."""
+    for name in _MAKEFILES:
+        try:
+            content = read_regular_file(str(root / name), max_bytes=256 * 1024)
+        except FileNotFoundError:
+            continue
+        targets = set(re.findall(rb"^(build|check-ci|ci|check|test) *:(?![=:])", content, re.MULTILINE))
+        check = next((name for name in ("check-ci", "ci", "check", "test") if name.encode() in targets), None)
+        ci = {}
+        if b"build" in targets and check not in ("ci", "check-ci"):
+            ci["build"] = [_step(["make", "build"])]
+        if check:
+            ci["test"] = [_step(["make", check])]
+        return ci
+    return {}
+
+
+def _godot_web_proposal(root: Path) -> dict:
+    """Use one unambiguous Web preset without loading the editor or project plugins."""
+    project = root / "project.godot"
+    if project.is_symlink() or not project.is_file():
+        raise ValueError("A Godot Web project needs a regular project.godot at the repository root.")
+    try:
+        raw = read_regular_file(str(root / "export_presets.cfg"), max_bytes=256 * 1024)
+    except FileNotFoundError:
+        raise ValueError("Create a Web preset in Godot and save export_presets.cfg first.") from None
+    presets = []
+    # Godot's variant syntax is richer than INI. Read only quoted literals in
+    # top-level preset sections, ignoring the matching preset.N.options blocks.
+    for section in re.split(r"(?m)(?=^\[)", raw.decode("utf-8-sig")):
+        if not re.match(r"^\[preset\.\d+\]\s*$", section, re.MULTILINE):
+            continue
+        if re.search(r'^platform\s*=\s*"Web"\s*$', section, re.MULTILINE):
+            names = re.findall(r'^name\s*=\s*"([^"\\\r\n]{1,128})"\s*$', section, re.MULTILINE)
+            if len(names) != 1 or names[0].startswith("-"):
+                raise ValueError("Use a short, literal name for the Godot Web preset.")
+            presets.append(names[0])
+    if len(presets) != 1:
+        raise ValueError("Expected exactly one Web preset in export_presets.cfg. Specify the export commands manually.")
+    output = "exports/web"
+    godot = ["godot", "--headless", "--path", "."]
+    commands = [["mkdir", "-p", output], [*godot, "--import"],
+                [*godot, "--export-release", presets[0], output + "/index.html"]]
+    manifest = {"version": 1, "components": [
+        {"name": "game", "type": "godot-web", "domain": "{{domain}}", "output": output,
+         "build": [shlex.join(command) for command in commands]}],
+        "ci": {"build": [_step(command) for command in commands],
+               "test": [_step(["test", "-s", output + "/index.html"])]}}
+    parse_manifest(manifest)
+    return {"kind": "godot-web", "manifest": manifest, "guide": GUIDE, "guidance": [
+        "Confirm Godot and matching Web export templates are installed on the build machine.",
+        "Review exports/web and the site domain. CI checks the entry file. Add project tests and verify browser play.",
+        "For an itch.io browser build, ZIP the contents of exports/web with index.html at the archive root."]}
 
 
 def _node_workflows(directory: Path, relative: str, package: dict) -> dict:
@@ -124,6 +186,10 @@ def propose_manifest(repository: str = ".", *, kind: str = "auto") -> dict:
         return {"kind": kind, "manifest": manifest, "guidance": [
             "Add Spanish or other communication languages explicitly; every public revision requires human review.",
             "This manifest has no deployment components; publishing accounts, reviews and jobs stay on the VM."], "guide": GUIDE}
+    if kind == "make":
+        return _make_proposal(root)
+    if kind == "godot-web":
+        return _godot_web_proposal(root)
     package = _package(root)
     go = _go_entrypoint(root)
     frontend = next(((path, metadata) for name in ("frontend", "client", "web")
@@ -132,15 +198,20 @@ def propose_manifest(repository: str = ".", *, kind: str = "auto") -> dict:
     node_kind = _node_kind(package) if package else None
     inferred = "full-stack" if frontend and (go or node_kind == "node-service") else "go-service" if go else node_kind
     static = next((name for name in (".", "public", "static", "html")
-                   if (root / name / "index.html").is_file()), None)
+                   if not (root / name).is_symlink() and not (root / name / "index.html").is_symlink()
+                   and (root / name / "index.html").is_file()), None)
     selected = (inferred or ("static" if static else None)) if kind == "auto" else kind
     if not selected:
-        raise UnsupportedProject("No supported project structure found. Add project metadata or choose --kind; see " + GUIDE)
-    guidance = ["Review the generated commands and output paths, then commit basaltwater.json.",
-                "Set domains/routes, service arguments, health checks, and persistent-state/secret references before deployment.",
-                "Declare .node-version or .nvmrc for a reproducible Node runtime; use basaltw node status to inspect it."]
+        if (root / "project.godot").is_file() and not any(os.path.lexists(root / name) for name in _MAKEFILES):
+            return _godot_web_proposal(root)
+        return _make_proposal(root)
+    guidance = ["Review the generated commands and output paths, then commit basaltwater.json."]
+    if selected != "node-package":
+        guidance.append("Review routes, health checks and any persistent state or secret references before deployment.")
     components = []
     ci = {}
+    if package or selected == "full-stack":
+        guidance.append("Declare .node-version or .nvmrc for a reproducible Node runtime. Use basaltw node status to inspect it.")
     if package:
         ci = _node_workflows(root, ".", package)
     if selected == "go-service" or selected == "full-stack" and go:
@@ -181,6 +252,8 @@ def propose_manifest(repository: str = ".", *, kind: str = "auto") -> dict:
         if static is None:
             raise ValueError("A static site needs an index.html at the root, public/, static/, or html/")
         components.append({"name": "site", "type": "static", "domain": "{{domain}}", "output": static})
+        if static == ".":
+            guidance.append("Review every file at the site root for public access or move the site to a dedicated output directory.")
     # Direct deploys also build their components. Keep the inferred commands in
     # CI and component hooks; CI with explicit stages does not run hooks twice.
     for component in components:
@@ -206,13 +279,32 @@ def propose_manifest(repository: str = ".", *, kind: str = "auto") -> dict:
     return {"kind": selected, "manifest": manifest, "guidance": guidance, "guide": GUIDE}
 
 
+def _make_proposal(root: Path) -> dict:
+    ci = _make_workflow(root)
+    if not ci:
+        raise UnsupportedProject("No supported project structure found. Add a Makefile target such as check-ci "
+                                 "or choose --kind. See " + GUIDE)
+    manifest = {"version": 1, "components": [], "ci": ci}
+    parse_manifest(manifest)
+    guidance = ["Review the Make targets and their prerequisites. Ensure Make and project tools are installed on the worker.",
+                "This workflow runs CI only. Declare deployment components separately if needed."]
+    if "test" not in ci:
+        guidance.append("Only build was detected. Add a check-ci or test target to run checks.")
+    elif "build" not in ci:
+        guidance.append("Check whether the selected target also builds the project. Add ci.build if needed.")
+    return {"kind": "make", "manifest": manifest, "guidance": guidance, "guide": GUIDE}
+
+
 def initialize_manifest(repository: str = ".", *, kind: str = "auto", dry_run: bool = False) -> dict:
     validate_filesystem_path(repository, must_exist=True)
     root = Path(repository).resolve()
     existing = load_manifest(str(root))
     if existing is not None:
-        return {"status": "existing", "path": str(root / MANIFEST_FILENAME), "guidance": ["Existing manifest preserved; edit it explicitly."], "guide": GUIDE}
+        return {"status": "existing", "path": str(root / MANIFEST_FILENAME), "guidance": [
+            "Existing manifest preserved. Run basaltw manifest check in the repository to review it."], "guide": GUIDE}
     result = propose_manifest(str(root), kind=kind)
+    if result["manifest"].get("ci"):
+        result["guidance"].append("After saving, run basaltw manifest ci --dry-run in the repository before executing any commands.")
     result.update(status="preview" if dry_run else "created", path=str(root / MANIFEST_FILENAME))
     if not dry_run:
         # Publish a complete file exclusively. Existing files, including links,
@@ -230,15 +322,34 @@ def initialize_manifest(repository: str = ".", *, kind: str = "auto", dry_run: b
 
 
 def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> None:
-    parser = subparsers.add_parser("manifest", help="Initialize or validate a project manifest")
+    parser = subparsers.add_parser("manifest", help="Prepare a project, run local CI and check publishing mappings")
     commands = parser.add_subparsers(dest="manifest_command", required=True)
-    for name in ("init", "validate"):
-        command = commands.add_parser(name)
+    for name, help_text in (
+        ("init", "Infer a manifest without executing project code"),
+        ("init-publishing", "Create an itch.io GitHub release plan without contacting either service"),
+        ("validate", "Validate basaltwater.json"),
+        ("check", "Check build, CI and release mappings offline"),
+        ("ci", "Execute explicit CI steps in a trusted local checkout with your environment"),
+    ):
+        command = commands.add_parser(name, help=help_text, description=help_text, allow_abbrev=False)
         command.add_argument("repository", nargs="?", default=".")
-        command.add_argument("--json", action="store_true")
+        command.add_argument("--json", action="store_true", help="Write one JSON result instead of a text report")
         if name == "init":
             command.add_argument("--kind", choices=KINDS, default="auto")
-            command.add_argument("--dry-run", action="store_true")
+            command.add_argument("--dry-run", action="store_true", help="Preview the manifest without writing")
+        elif name == "init-publishing":
+            command.add_argument("--itch", required=True, help="Default itch.io game URL or owner/game")
+            command.add_argument("--testing-itch", help="Separate itch.io game for Testing")
+            command.add_argument("--channel", action="append", required=True, metavar="CHANNEL=ARCHIVE",
+                                 help="Repeat for each build, e.g. web=game-{tag}.zip")
+            command.add_argument("--dry-run", action="store_true", help="Preview the plan without writing")
+        elif name == "ci":
+            command.add_argument("--stage", choices=CI_STAGES, help="Run only this stage, without prerequisites")
+            command.add_argument("--dry-run", action="store_true", help="Show literal commands without executing them")
+            command.add_argument("--timeout", type=int, default=3600, help="Total time in seconds (1–14400, default 3600)")
+        elif name == "check":
+            command.add_argument("--tag", help="Resolve release archive names for this tag")
+            command.add_argument("--assets-dir", help="Check names, sizes and ZIP layouts in a repository-relative directory (requires --tag)")
     worktree = commands.add_parser("check-t3-worktree", help="Check sparse checkout at a committed revision")
     worktree.add_argument("repository", nargs="?", default=".")
     worktree.add_argument("--ref", default="HEAD")
@@ -247,9 +358,16 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
 
 
 def run_project_manifest_command(args: argparse.Namespace) -> int:
+    if args.manifest_command in ("ci", "check"):
+        from lib.manifest_workflows import run_workflow_command
+        return run_workflow_command(args)
     try:
         if args.manifest_command == "init":
             result = initialize_manifest(args.repository, kind=args.kind, dry_run=args.dry_run)
+        elif args.manifest_command == "init-publishing":
+            from lib.manifest_publishing import initialize_publishing
+            result = initialize_publishing(args.repository, itch=args.itch, testing_itch=args.testing_itch,
+                                           channels=args.channel, dry_run=args.dry_run)
         elif args.manifest_command == "check-t3-worktree":
             result = check_t3_worktree(args.repository, ref=args.ref, required_files=args.require_file)
         else:
@@ -264,7 +382,10 @@ def run_project_manifest_command(args: argparse.Namespace) -> int:
             if result["patterns_path"] is not None:
                 print(f"Patterns file {result['patterns_path']}")
         else:
-            print(f"Manifest: {result['status']}" + (f" ({result['path']})" if "path" in result else ""))
+            label = "Publishing plan" if "publishing_plan" in result else "Manifest"
+            print(f"{label}: {result['status']}" + (f" ({result['path']})" if "path" in result else ""))
+            if "publishing_plan" in result:
+                print(json.dumps(result["publishing_plan"], indent=2))
             if "manifest" in result:
                 print(json.dumps(result["manifest"], indent=2))
             for instruction in result.get("guidance", []):
@@ -275,7 +396,7 @@ def run_project_manifest_command(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         issue = exception_issue(exc)
         details = ({"stage": "initialize", "effect": "none" if args.dry_run or issue == "invalid_input" else "unknown"}
-                   if args.manifest_command == "init" else {})
+                   if args.manifest_command in ("init", "init-publishing") else {})
         result = failure(issue, str(exc), **details)
         if args.json:
             return write_result(result)
