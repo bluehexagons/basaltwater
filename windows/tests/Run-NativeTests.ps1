@@ -509,6 +509,8 @@ New-Item -ItemType Junction -Path (Join-Path (Split-Path -Parent $PSScriptRoot) 
     if ($LASTEXITCODE -ne 0) { throw 'The native suite requires Python 3.11 or newer' }
     Push-Location -LiteralPath $repo
     try {
+        & $python.Source -B -m unittest tests.test_cli_docs tests.test_doc_links
+        if ($LASTEXITCODE -ne 0) { throw 'Native documentation checks failed' }
         & $python.Source -B -m unittest tests.test_agent_output -v
         if ($LASTEXITCODE -ne 0) { throw 'Native agent output-capture checks failed' }
         & $python.Source -B -m unittest discover -s windows/tests -p test_media_windows.py
