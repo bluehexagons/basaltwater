@@ -15,14 +15,17 @@ place in the reading order.
 
 ## Verify and iterate
 
-- Use the session's permitted tools. Inspect the rendered result at intended
-  size and under a real constraint. Match data, dimensions and state before
-  comparing. Check timing in motion and respect reduced-motion preferences.
+- Use permitted tools. Compare matched states at intended size and under a
+  real constraint. Check motion timing and reduced motion.
+- View each capture separately, edge to edge. Confirm suspected clipping in
+  the original. On resize, compare each row by identity and check that the
+  selected value agrees with the main action.
 - Exercise the main action and a relevant failure or recovery path. Verify
   labels, focus, supported inputs and resulting state, including persistence.
-- Rank findings by user impact. For requested changes, recheck the original
-  state and a neighboring use of the component after each fix. For iteration
-  requests, continue while material improvements remain. Report coverage gaps.
+- Rank findings by user impact. With captures alone, pair visible defects
+  with live checks still needed. After fixes, retest the original state and
+  a neighboring use. For iteration requests, continue while material
+  improvements remain. Report coverage gaps.
 
 For a guided assignment or an unclear visual mismatch, use the
 [worked design review](references/guided.md). Open surface details as needed.

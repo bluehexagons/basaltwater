@@ -24,9 +24,10 @@ system, supplied mockup and open-ended concept need different decisions.
    size. Use a stable fixture. Match theme, zoom, platform and loaded fonts.
    For Basaltwater manifests use the [capture gallery](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/visual-comparison-capture.md#review-a-recipes-captures).
 2. Examine the whole composition first. Identify what dominates, what looks
-   interactive and what gets lost. Compare a crop for a local defect. Look
-   for a common cause, such as font fallback changing line breaks across
-   the page, before adding offsets.
+   interactive and what gets lost. If the preview ends mid-row, open that
+   file alone at its original dimensions and check the bottom edge. A viewer
+   can truncate a complete image. Check repeated values against the same
+   item in the reference, including unselected rows.
 3. Exercise the same flow with the relevant keyboard, touch or controller
    input. Check the semantic name, selected state and destination separately
    from the visual comparison. A clean screenshot can hide a dead control.

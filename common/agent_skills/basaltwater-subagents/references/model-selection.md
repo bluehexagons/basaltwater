@@ -14,11 +14,17 @@ Record why and what would change the decision.
 
 | Work | Starting point for a trial | What to check |
 | --- | --- | --- |
-| Classification, extraction, named checks | Small model, medium effort, guided | Deterministic acceptance, exact format and omissions |
-| Screen interpretation or desktop navigation | Visual model, medium, guided | Grounding at actual scale, wrong targets and recovery |
-| Scoped implementation | General coding model, medium, brief | Changed behavior and regression tests |
+| Classification, extraction, named checks | Small model, medium effort, guided | Supply exact acceptance criteria and check omissions |
+| Screen interpretation or desktop navigation | Visual model, medium, guided | Check each capture separately, target identity and recovery |
+| Design regression tests or implement a scoped change | General coding model, medium, brief | Try a plausible faulty implementation and a valid alternative |
 | Cross-cutting code or substantive review | General coding model, high, brief | Adjacent callers, failures and counterexamples |
 | Ambiguous design, research or diagnosis | Strong reasoning model, high, brief | Independent evidence and a concrete advantage |
+
+Use `bounded_test` for specified cases and `app_validation` for scripted
+checks. Use `regression_design` when the worker must find missing cases.
+Use `visual_review` when success depends on reading the screen. For a
+matched screenshot pair, try a brief assignment with the reference identity
+and required checks. Reserve live navigation for a worker with the right tools.
 
 Try low effort for repetitive work with reliable checks. Increase to high or
 `xhigh` for a hard dependency, competing hypotheses or expensive mistakes.
@@ -44,5 +50,6 @@ to observed needs separately from effort.
 On Linux, `basaltw agent models` compares a supplied inventory with project
 policy. The [starter policy](../assets/agent-models.json) maps the rows above
 to Luna, Terra, Sol, Sol and Astra roles. Astra needs `--astra-reason`.
-Check [project policy](model-policy.md) for evidence, trials and onboarding.
+Use the [pilot results](https://github.com/bluehexagons/basaltwater/blob/main/docs/testing/skill-trials.md)
+to design [project trials](model-policy.md#compare-guidance-depths).
 Handle other providers directly through their own interfaces.

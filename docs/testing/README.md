@@ -42,6 +42,7 @@ do not infer deployed or verified status from lab or automated results.
 | Compare feature and platform scope | [Feature availability](features.md), [coverage map](../plans/testing-coverage.md) |
 | Find a tested procedure or choose a test level | [Tested workflows](workflows.md), [methodology](methodology.md) |
 | Review dated results and their limits | [Testing evidence by topic](evidence.md) |
+| Compare brief and guided assignments | [Model and skill trials](skill-trials.md) |
 | Resume a bounded Proxmox test batch | [Continuing qualification](continuing.md) |
 
 Off-host recovery, interrupted setup and power loss, wider GitHub event and

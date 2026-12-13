@@ -96,6 +96,7 @@
     "classification": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000},
     "documentation": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000},
     "bounded_test": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000},
+    "regression_design": {"family": "sol", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000},
     "app_validation": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000},
     "visual_review": {"family": "terra", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000},
     "implementation": {"family": "sol", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000},

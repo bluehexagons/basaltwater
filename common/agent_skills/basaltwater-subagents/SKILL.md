@@ -17,18 +17,18 @@ tightly coupled work together. Never infer delegation authority from a skill.
    Preserve explicit choices and project policy. Prefer Standard service.
    Reserve faster service, `max`, `ultra` and extended modes such as
    `persistent` for explicit user choices. Check inherited options.
-2. Give a self-contained objective, known findings, checkout and skill paths,
-   file ownership, constraints, acceptance checks and stopping conditions.
-   For a repeat review include prior objections and responses. Request deltas
-   and evidence paths. A worker may start without the parent's history or tools.
-   Use a [brief or guided assignment](references/session-context.md#choose-guidance-depth)
-   to match the worker's experience with this task.
+2. Give the objective, checkout and skill paths, file ownership, constraints,
+   acceptance checks and stopping conditions. A worker may lack your history
+   or tools. For a repeat review include prior findings, objections and
+   responses. Request deltas and evidence paths. Start with the
+   [chosen depth](references/session-context.md#choose-guidance-depth).
+   Point to one example for the hardest decision when guidance is needed.
 3. Separate concurrent editors, including checks that write files. Read-only
    reviewers can share the primary checkout. Give shared files and the desktop
    one owner each.
-4. Collect branches, commits, changed files, validation, concerns and actual
-   settings. Review the diff and run combined checks. The parent owns
-   integration, any requested outcome records and cleanup.
+4. Collect branches, commits, changed files, validation, gaps and confirmed
+   settings. Review the diff, try a counterexample and run combined checks.
+   The parent owns integration, requested outcome records and cleanup.
 
 ## Choose the relevant route
 

@@ -142,6 +142,8 @@ class AgentModelsTests(unittest.TestCase):
         self._write(self.available_path, self.available)
         for task, model, effort, guidance in (
             ("classification", "gpt-6-luna", "medium", "guided"),
+            ("bounded_test", "gpt-6-luna", "medium", "guided"),
+            ("regression_design", "gpt-6.2-sol", "medium", "brief"),
             ("visual_review", "gpt-6.1-terra", "medium", "guided"),
             ("implementation", "gpt-6.2-sol", "medium", "brief"),
             ("review", "gpt-6.2-sol", "high", "brief"),
@@ -156,6 +158,32 @@ class AgentModelsTests(unittest.TestCase):
         self.assertIsNone(self._recommend("coding")["selection"])
         self._write(self.available_path, [{"id": "gpt-6.3-astra", "efforts": ["persistent"]}])
         self.assertIsNone(self._recommend("specialist", astra_reason="Integration failure")["selection"])
+
+    def test_guidance_comparison_is_read_only_and_uses_only_matching_evidence(self) -> None:
+        policy = self._policy()
+        policy["tasks"]["classification"]["guidance"] = "guided"
+        self._write(self.policy_path, policy)
+        for _ in range(3):
+            self._record(effort="medium")
+        paths = (self.policy_path, self.results_path)
+        before = [path.read_bytes() for path in paths]
+        self.assertFalse(self._recommend()["provisional"])
+        parser = argparse.ArgumentParser()
+        add_agent_subparser(parser.add_subparsers(dest="command"))
+        args = parser.parse_args(["agent", "models", "recommend", str(self.repository), "classification",
+                                  "--available", str(self.available_path), "--guidance", "brief", "--json"])
+        with patch("builtins.print") as output:
+            self.assertEqual(run_agent_command(args), 0)
+        result = json.loads(output.call_args.args[0])
+        self.assertEqual(result["guidance_override"], "brief")
+        self.assertTrue(result["provisional"])
+        self.assertEqual(result["selection"]["samples"], 0)
+        self.assertEqual({row["guidance"] for row in result["trial_candidates"]}, {"brief"})
+        self.assertEqual(self._recommend(guidance="guided")["selection"]["samples"], 3)
+        self.assertIsNone(self._recommend()["guidance_override"])
+        with self.assertRaisesRegex(ValueError, "guidance"):
+            self._recommend(guidance="auto")
+        self.assertEqual([path.read_bytes() for path in paths], before)
 
     def test_guidance_override_does_not_pool_outcomes_or_relabel_history(self) -> None:
         self._record(effort="medium")

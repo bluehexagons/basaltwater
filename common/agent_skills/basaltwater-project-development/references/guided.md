@@ -10,9 +10,8 @@ a job appears twice when someone retries after a timeout.
    same job. A deliberate second submission with the same content should
    create another job. These two checks rule out deduplicating by content.
 3. **Prove the gap.** Simulate a lost acknowledgement after the write.
-   Check the resulting count and returned identity. If the test passes
-   already, follow another path, such as a replayed queue event or duplicate
-   rendering. Avoid changing storage until the evidence points there.
+   Check the resulting count and returned identity. If the test passes,
+   check queue replay and rendering before touching storage.
 4. **Fix at the owner.** For a duplicate write, carry the same request key
    across retries. Bind it to caller and intent and store the result atomically
    with the mutation. Test overlapping requests and changed input for the
@@ -21,6 +20,8 @@ a job appears twice when someone retries after a timeout.
    tests and normal project checks. Confirm retry and deliberate resubmission
    through the user workflow. Report what was simulated and any gap.
 
-Adapt the checks to the defect. For a documentation change, trace one example
-to its parser, safe output and failure case. For a review, return the failing
-case, impact and source location within the assigned scope.
+For regression tests, try to break your own suite. Pick a plausible faulty
+implementation that passes the obvious example. Vary a contract boundary
+(empty or distinct but similar values), interleave unrelated work and
+choose data where accidental sorting would change the result. Check public
+types, order and later behavior after failure. Test only promised behavior.

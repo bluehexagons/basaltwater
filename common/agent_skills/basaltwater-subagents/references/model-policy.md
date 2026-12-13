@@ -15,6 +15,8 @@ basaltw agent models recommend ~/repos/PROJECT visual_review --available SESSION
 
 Run `init` once. It refuses to overwrite `agent-models.json`. Compare an
 existing policy with the [seed](../assets/agent-models.json) before editing.
+For example, copy the `regression_design` task into older policies to track
+test design separately from running named checks.
 Supply the actual session's options in a private file, for example
 
 ```json
@@ -59,6 +61,21 @@ Supply the actual session's options in a private file, for example
   for cache, tools, variable reasoning, multiple requests and subscription
   billing. Check capacity before sending a large request.
 
+## Compare guidance depths
+
+```bash
+basaltw agent models recommend ~/repos/PROJECT visual_review --available SESSION_MODELS.json --guidance brief --json
+basaltw agent models recommend ~/repos/PROJECT visual_review --available SESSION_MODELS.json --guidance guided --json
+```
+
+Each call filters evidence for all candidates at the requested depth,
+overriding task and model defaults for that call. Check `guidance_override`
+(`null` by default). Policy, history and token assumptions stay unchanged.
+The chosen model or effort can differ. To test depth alone, hold both fixed,
+use fresh sessions and score the first answers on the same private checks.
+Confirm which instructions were read. Keep partial or unverifiable runs
+in the trial notes. Report follow-ups separately.
+
 ## Record comparable results
 
 ```bash
@@ -68,7 +85,8 @@ basaltw agent models report ~/repos/PROJECT --json
 
 Use `accepted` for a validated first result, `reworked` for corrections and
 `failed` for unusable work or escalation. Record the next model separately.
-Supply the actual `--guidance` if it differed from policy. Log observed
+Pass the actual `--guidance` to `record`. Omitting it uses project defaults,
+even after a one-off recommendation. Log observed
 `--attempts`, `--seconds`, `--rework-minutes` and `--cost-usd` across all
 attempts for that outcome. Omit unknown measurements. Record zero only
 when observed. Review known subtotals and sample counts for incomplete data.

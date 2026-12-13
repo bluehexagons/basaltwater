@@ -70,8 +70,9 @@ make artifact-check
 ### Compare skill behavior
 
 Use the same starting state, model, options, tools, task and budget. Vary only the
-guidance depth. Record which files were opened, observable outcomes, gaps and
-cost. Keep raw evidence private. Useful fixtures include the following.
+guidance depth. Record requested and confirmed settings separately, files
+read, outcomes, gaps and observed cost. Keep raw evidence private. See the
+[trial design and pilot results](../testing/skill-trials.md).
 
 | Request | What to check |
 | --- | --- |

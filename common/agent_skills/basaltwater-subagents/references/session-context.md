@@ -44,9 +44,9 @@ Keep scope, permissions, project rules, acceptance and stop conditions identical
 
 - **Brief** gives the outcome, constraints, relevant entry points and evidence
   required. Let the worker plan its approach.
-- **Guided** adds one worked example, a short sequence and a failure branch.
-  Point to the skill's guided reference if it has one. Supply only the
-  missing context. Avoid pasting entire skills or a parent's history.
+- **Guided** adds one worked example or failure branch where it matters.
+  Name the exact reference and what to check. For a mixed assignment keep
+  the other parts brief. Ask which files the worker actually used.
 
 For a review of a settings form, the shared assignment might be “Read-only
 in the assigned checkout. Check whether failed saves preserve changes and

@@ -47,12 +47,20 @@ basaltw agent workspace status WORKTREE --json
 basaltw agent workspace remove WORKTREE --dry-run --json
 basaltw agent models init ~/repos/project --json
 basaltw agent models recommend ~/repos/project coding --available SESSION_MODELS.json --json
+basaltw agent models recommend ~/repos/project visual_review --available SESSION_MODELS.json --guidance brief --json
 basaltw agent models report ~/repos/project --json
 basaltw agent maintenance hold --hours 8
 basaltw agent maintenance status --json
 basaltw agent maintenance release 10.0.0.10 agent
 basaltw agent support-bundle --output ~/agent-support.json
 ```
+
+`agent models recommend` reads a [session inventory and project policy](../../common/agent_skills/basaltwater-subagents/references/model-policy.md).
+Optional `--guidance brief` or `--guidance guided` compares all candidates at
+that depth for this call only. The JSON result includes `guidance_override`
+(`null` by default) and `selection.guidance` for the assignment. No match
+returns exit 1 with `issue: no_model_match` and a null selection. The command
+never starts a worker or writes results.
 
 `agent manifest` lists active tools, desktop application workflows, workspace
 conventions and explicit branch-to-deployment mappings. It does not launch

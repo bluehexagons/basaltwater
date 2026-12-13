@@ -322,7 +322,8 @@ def _available(path: str) -> dict[str, list[str]]:
 
 
 def recommend_agent_model(
-    repository: str, task: str, available_path: str, *, astra_reason: str = "", today: date | None = None,
+    repository: str, task: str, available_path: str, *, astra_reason: str = "",
+    guidance: str | None = None, today: date | None = None,
 ) -> JSONDict:
     """Choose from current capabilities using fresh project evidence and costs."""
     policy, runs = _policy_and_runs(repository)
@@ -330,6 +331,8 @@ def recommend_agent_model(
     if task not in policy["tasks"]:
         raise ValueError("Unknown project task class")
     rule = policy["tasks"][task]
+    if guidance is not None:
+        _validate_guidance({"guidance": guidance})
     if not isinstance(astra_reason, str) or len(astra_reason) > 500 or any(ord(char) < 32 for char in astra_reason):
         raise ValueError("Invalid Astra justification")
     available = _available(available_path)
@@ -352,9 +355,9 @@ def recommend_agent_model(
                    and SAFE_EFFORTS.index(effort) >= SAFE_EFFORTS.index(rule["effort"])]
         if not efforts:
             continue
-        guidance = rule.get("guidance", model.get("guidance"))
+        depth = guidance or rule.get("guidance", model.get("guidance"))
         recent = [run for run in runs if run["task"] == task and run["evaluation"] == rule["evaluation"]
-                  and run.get("guidance") == guidance
+                  and run.get("guidance") == depth
                   and run["model"] == identifier and cutoff <= _date(run["date"]) <= now]
         tier = model.get("long_context")
         long_context = tier is not None and rule["expected_input_tokens"] > tier["above_input_tokens"]
@@ -369,7 +372,7 @@ def recommend_agent_model(
             if effort != efforts[0] and not evidence:
                 continue
             candidate = {"model": identifier, "family": model["family"], "effort": effort,
-                         "guidance": guidance or "unspecified",
+                         "guidance": depth or "unspecified",
                          "price_band": "long" if long_context else "short" if tier else "base_only",
                          "estimated_token_cost_usd": estimate, **_summary(evidence)}
             candidates.append(candidate)
@@ -390,6 +393,7 @@ def recommend_agent_model(
     )) if pool else None
     return {
         "task": task, "evaluation": rule["evaluation"], "selection": selected,
+        "guidance_override": guidance,
         "service": "standard", "astra_reason": astra_reason.strip() or None,
         "basis": "reviewed_cost_per_accepted" if empirical else "token_cost_estimate",
         "provisional": bool(selected and selected["samples"] < policy["minimum_samples"]),
@@ -411,6 +415,8 @@ def add_models_parser(commands: argparse._SubParsersAction) -> None:
             command.add_argument("--available", required=True, metavar="JSON_FILE",
                                  help="Session model inventory, T3 capabilities, or Codex model cache")
             command.add_argument("--astra-reason", default="", metavar="JUSTIFICATION")
+            command.add_argument("--guidance", choices=_GUIDANCE,
+                                 help="Compare all candidates at this depth without changing project policy")
         if action == "record":
             for field in ("task", "model", "effort", "outcome", "validation"):
                 choices = SAFE_EFFORTS if field == "effort" else _OUTCOMES if field == "outcome" else None
@@ -426,7 +432,8 @@ def run_models_command(args: argparse.Namespace) -> int:
         if args.agent_models_command == "init":
             result = init_model_policy(args.repository)
         elif args.agent_models_command == "recommend":
-            result = recommend_agent_model(args.repository, args.task, args.available, astra_reason=args.astra_reason)
+            result = recommend_agent_model(args.repository, args.task, args.available,
+                                           astra_reason=args.astra_reason, guidance=args.guidance)
         elif args.agent_models_command == "record":
             result = record_model_outcome(args.repository, vars(args))
         else:

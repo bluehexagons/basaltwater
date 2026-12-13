@@ -24,9 +24,11 @@ registering duplicate skills. A model can change during a session.
 The selector returns `brief` or `guided` for reviewed settings. Pass the
 [chosen depth](../../common/agent_skills/basaltwater-subagents/references/session-context.md#choose-guidance-depth)
 with the worker's brief. Any provider can use either route directly.
-Use the short route when a capable worker can choose its own method.
-Supply the example when a task is unfamiliar or a worker missed a check.
-Track success, rework and cost separately before promoting a new default.
+Use brief instructions for well-specified work. Add a single example for
+an unfamiliar procedure or missed check. Keep a named test separate from
+designing a regression suite, and scripted checks separate from interpreting
+screens. See the [matched trials and limitations](../testing/skill-trials.md)
+and [compare depths without editing policy](../../common/agent_skills/basaltwater-subagents/references/model-policy.md#compare-guidance-depths).
 Guidance changes no permissions, effort, deadlines or acceptance requirements.
 
 [Codex subagent inheritance](https://learn.chatgpt.com/docs/agent-configuration/subagents)
