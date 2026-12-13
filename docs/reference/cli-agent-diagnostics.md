@@ -172,7 +172,9 @@ smoke test.
 game-development toolchains. It verifies installed engines and compilers,
 reports whether matching Godot export templates are visible, checks that Go includes
 `gofmt` and a compiler when CGO is enabled, and ensures Node retains the
-npm/PNPM baseline promised by `--node`.
+npm/PNPM baseline promised by `--node`. Both Go probes use the installed
+toolchain outside the checkout, with automatic toolchain downloads disabled.
+If Go cannot report a valid `CGO_ENABLED` value, doctor reports `go_unusable`.
 The native inventory reports saved `--game-dev` selection, fixed compiler/build/
 debug commands, and pkg-config module versions without launching graphics or
 project scripts. A selected baseline fails when required commands or host

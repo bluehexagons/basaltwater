@@ -13,6 +13,53 @@ from lib import agent_cli
 
 
 class AgentDevelopmentReadinessTests(unittest.TestCase):
+    def test_go_probes_cannot_select_a_project_toolchain(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            go = Path(directory, "go")
+            gofmt = go.with_name("gofmt")
+            gofmt.touch(mode=0o755)
+            policy = {"GOTOOLCHAIN": "auto", "GOWORK": str(go.with_suffix(".work")),
+                      "GOFLAGS": "-modfile=project.mod", "CGO_ENABLED": "0"}
+
+            def run(command, **options):
+                self.assertEqual(options["cwd"], "/")
+                env = options["env"]
+                self.assertEqual(env["GOTOOLCHAIN"], "local")
+                self.assertEqual(env["GOWORK"], "off")
+                self.assertEqual(env["GOPROXY"], "off")
+                self.assertEqual(env["GOFLAGS"], "")
+                self.assertEqual(env["CGO_ENABLED"], "0")
+                output = {("version",): "go version go1.26.0 linux/amd64", ("env", "CGO_ENABLED"): "0"}
+                self.assertEqual(command[0], str(go))
+                return subprocess.CompletedProcess(command, 0, output[tuple(command[1:])] + "\n", "")
+
+            with (
+                patch.dict(os.environ, policy),
+                patch.object(agent_cli, "_system_development_tool", side_effect={"go": str(go), "gcc": None}.get),
+                patch.object(agent_cli.subprocess, "run", side_effect=run) as process,
+            ):
+                result = agent_cli._inspect_go_development()
+                self.assertEqual(process.call_count, 2)
+                self.assertEqual(os.environ["GOTOOLCHAIN"], "auto")
+            self.assertTrue(result["healthy"])
+            self.assertEqual(result["version"], "go version go1.26.0 linux/amd64")
+            self.assertEqual(result["cgo_enabled"], "0")
+
+    def test_go_requires_a_valid_cgo_probe_and_compiler_when_enabled(self) -> None:
+        for code, output, issue in ((1, "", "go_unusable"), (0, "unknown", "go_unusable"),
+                                    (0, "1", "go_c_compiler_missing")):
+            with (
+                self.subTest(code=code, output=output),
+                patch.object(agent_cli, "_system_development_tool", side_effect={"go": "/example/bin/go"}.get),
+                patch.object(agent_cli, "_command_version", return_value="go version go1.26.0 linux/amd64"),
+                patch.object(agent_cli, "_run_check", return_value=subprocess.CompletedProcess([], code, output, "")),
+                patch.object(agent_cli.os.path, "isfile", return_value=True),
+                patch.object(agent_cli.os, "access", return_value=True),
+            ):
+                result = agent_cli._inspect_go_development()
+                self.assertFalse(result["healthy"])
+                self.assertEqual(result["issues"], [issue])
+
     def test_node_readiness_reports_missing_pnpm(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             home = Path(temporary_directory)

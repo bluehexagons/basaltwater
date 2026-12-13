@@ -1934,17 +1934,20 @@ def _inspect_go_development() -> JSONDict:
         return {"installed": False, "healthy": True, "issues": []}
 
     issues: list[str] = []
-    version = _command_version(go_path, "version")
+    # A project's go.mod or go.work can select and download another toolchain
+    # even for "go version". Keep both probes on the installed compiler.
+    environment = dict(os.environ, GOTOOLCHAIN="local", GOWORK="off", GOFLAGS="", GOPROXY="off")
+    version = _command_version(go_path, "version", environment=environment, cwd="/")
     gofmt_path = os.path.join(os.path.dirname(go_path), "gofmt")
     gofmt = os.path.isfile(gofmt_path) and os.access(gofmt_path, os.X_OK)
-    cgo_result = _run_check([go_path, "env", "CGO_ENABLED"])
+    cgo_result = _run_check([go_path, "env", "CGO_ENABLED"], environment=environment, cwd="/")
     cgo_enabled = (
         cgo_result.stdout.strip()
         if cgo_result.returncode == 0 and cgo_result.stdout.strip() in {"0", "1"}
         else None
     )
     c_compiler = _system_development_tool("gcc") is not None
-    if version is None:
+    if version is None or cgo_enabled is None:
         issues.append("go_unusable")
     if not gofmt:
         issues.append("gofmt_missing")
