@@ -29,6 +29,7 @@ SCOPES = {
     "run": ("run_id", "history"),
     "build": ("artifact_id", "builds"),
     "preparation": ("preparation_id", "builds"),
+    "draft": ("draft_id", "writing"),
     "storefront": ("storefront", "new-destination"),
 }
 SCOPED_SCREENS = {"project", "project-settings", "track-settings", "destination", "destination-settings"}
@@ -73,6 +74,7 @@ def record_href(fragment: str) -> str:
         ("publishing-project-", "project", "group"), ("publishing-track-", "project", "track"),
         ("destination-settings-", "destination-settings", "destination"), ("project-", "destination", "destination"),
         ("run-", "history", "run"), ("preparation-", "builds", "preparation"), ("build-", "builds", "build"),
+        ("draft-", "writing", "draft"),
     ):
         if fragment.startswith(prefix):
             key = fragment.removeprefix(prefix)
@@ -83,6 +85,4 @@ def record_href(fragment: str) -> str:
         return href("accounts", anchor=fragment)
     if fragment.startswith("job-"):
         return href("jobs", anchor=fragment)
-    if fragment.startswith("draft-"):
-        return href("writing", anchor=fragment)
     return href("tools") if fragment == "publishing-tools" else href()

@@ -77,6 +77,7 @@ class JourneyTests(unittest.TestCase):
             run = self.manager.store.records(db, "runs")[0]
             self.manager.store.put(db, "runs", {**run, "state": "unknown"})
         html = flow.render_status(self.state, self.read(workspace))
+        self.assertLess(html.index("Preparation requested"), html.index("Build prepared"))
         for label in ("Release timeline · v1.2.3", "Preparation requested", "Build prepared", "Uploads approved",
                       "Reconcile the upload for", "Reconciliation needed", "run=" + run["id"]):
             self.assertIn(label, html)

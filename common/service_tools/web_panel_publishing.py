@@ -43,7 +43,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
                       workflow_only: bool = False, read_only: bool = False, steam_catalog=(), run_id: str = "",
                       open_release_id: str = "", artifact_id: str = "", preparation_id: str = "", view: str = "",
                       group_id: str = "", track_id: str = "", destination_id: str = "", storefront: str = "",
-                      settings_draft: dict | None = None, storage_selection: list[str] | None = None) -> str:
+                      settings_draft: dict | None = None, storage_selection: list[str] | None = None, draft_id: str = "") -> str:
     """Render saved observations and exact text only; GET never runs a tool."""
     view = view or ("accounts" if account_action else "releases" if beta_review_error or open_release_id else
                     "history" if run_id else "builds" if artifact_id or preparation_id else "projects")
@@ -72,6 +72,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
             sessions = state.publishing_auth.views() if secure else []
         else:
             snapshot = state.publishing.status(include_tools=False, include_uploads=True, run_id=run_id,
+                                               writing=view == "writing", draft_id=draft_id,
                                                artifact_id=artifact_id, preparation_id=preparation_id,
                                                all_destinations=not workflow_only and view in {
                                                    "projects", "project-settings", "track-settings", "destination", "destination-settings"})
@@ -178,4 +179,4 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
     if view == "build-jobs":
         return screen("Build jobs", intro + render_build_job_section(state, snapshot["projects"]))
     return screen("Writing and translations", intro + render_writing(snapshot, projects, form, secure=secure,
-                                                                     prompts=features.prompts, submitted=settings_draft))
+                                                                     prompts=features.prompts, submitted=settings_draft, draft_id=draft_id))

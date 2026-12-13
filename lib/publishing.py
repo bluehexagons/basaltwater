@@ -156,10 +156,12 @@ class Publishing:
         return {"accounts": accounts, "tools": self._tools()}
 
     def status(self, *, include_tools: bool = True, include_uploads: bool = False,
-               run_id: str = "", artifact_id: str = "", preparation_id: str = "", all_destinations: bool = False) -> dict:
+               run_id: str = "", artifact_id: str = "", preparation_id: str = "", all_destinations: bool = False,
+               draft_id: str = "", writing: bool = False) -> dict:
         """Local saved state only: no subprocesses or provider requests."""
         result = self.store.snapshot(include_uploads=include_uploads, run_id=run_id, artifact_id=artifact_id,
-                                     preparation_id=preparation_id, all_destinations=all_destinations)
+                                     preparation_id=preparation_id, all_destinations=all_destinations,
+                                     draft_id=draft_id, writing=writing)
         if include_tools:
             result["tools"] = self._tools()
         for project in result["projects"]:
@@ -454,17 +456,20 @@ class Publishing:
                 for translation in self.store.records(db, "drafts"):
                     if translation["source"] == replaces:
                         self._revoke(db, translation, "stale")
-            return self._draft_record(db, project, language, title, body, source=source, release=release,
+            return self._draft_record(db, project, language, title, body, source=source, release=release, replaces=replaces,
                                       publish_at=publish_at, late_minutes=late_minutes)
 
     def _draft_record(self, db, project: dict, language: str, title: str, body: str, *, source: str = "",
-                      release: str = "", publish_at: float = 0, late_minutes: int = 60, bundled_path: str = "") -> dict:
+                      release: str = "", publish_at: float = 0, late_minutes: int = 60, bundled_path: str = "",
+                      replaces: str = "") -> dict:
         record = {"id": self.store.new_id(), "project": project["id"], "project_revision": project_revision(project),
                   "language": language, "title": title, "body": body, "source": source, "release": release,
                   "publish_at": publish_at, "late_minutes": late_minutes, "created": now(),
                   "destination": project["target"], "provider": project["provider"], "format": "plain-text", "state": "needs-review"}
         if bundled_path:
             record["bundled_path"] = bundled_path
+        if replaces:
+            record["replaces"] = replaces
         record["hash"] = digest(record)
         return self.store.put(db, "drafts", record)
 

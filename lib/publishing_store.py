@@ -128,7 +128,7 @@ class PublishingStore:
         return [json.loads(row[0]) for row in rows]
 
     def snapshot(self, *, include_uploads: bool = False, run_id: str = "", artifact_id: str = "",
-                 preparation_id: str = "", all_destinations: bool = False) -> dict:
+                 preparation_id: str = "", all_destinations: bool = False, writing: bool = False, draft_id: str = "") -> dict:
         from lib.publishing_release_storage import archive_default
 
         with self.transaction() as db:
@@ -160,7 +160,7 @@ class PublishingStore:
                     priority = "CASE WHEN " + state + " THEN 0 ELSE 1 END,"
                 document = ("json_set(json_remove(document, '$.entries'), '$.file_count', json_array_length(document, '$.entries'))"
                             if kind == "artifacts" else "document")
-                selected = {"runs": run_id, "artifacts": artifact_id, "preparations": preparation_id}.get(kind, "")
+                selected = {"runs": run_id, "artifacts": artifact_id, "preparations": preparation_id, "drafts": draft_id}.get(kind, "")
                 rows = db.execute(f"SELECT {document} FROM records WHERE kind=? ORDER BY " + priority + " rowid DESC LIMIT 200",
                                   (kind, *states)).fetchall()
                 web_entry = None
@@ -193,6 +193,20 @@ class PublishingStore:
             # project needed to interpret each selected revision or operation.
             sources = {draft["source"] for draft in result["drafts"] if draft["source"]} - {draft["id"] for draft in result["drafts"]}
             result["drafts"].extend(self.get(db, "drafts", source) for source in sorted(sources))
+            if writing:
+                # Keep review bodies bounded. Fetch only status and links for
+                # sibling translations outside the recent history.
+                visible = {item["id"] for item in result["drafts"][:40]} | {draft_id}
+                visible.update(key for a in result["artifacts"] for key in a.get("text_reviews", {}).values())
+                families = {d["source"] or d["id"] for d in result["drafts"] if d["id"] in visible}
+                result["previous_sources"] = {
+                    d["id"]: self.get(db, "drafts", d["replaces"]) for d in result["drafts"]
+                    if d["id"] in families and d.get("replaces")}
+                result["translation_states"] = list(db.execute("""
+                    SELECT json_extract(document,'$.source'), id, json_extract(document,'$.language'),
+                           json_extract(document,'$.state') FROM records WHERE kind='drafts'
+                    AND json_extract(document,'$.source') IN (SELECT value FROM json_each(?))
+                    ORDER BY json_extract(document,'$.created') DESC, id""", (json.dumps(sorted(families)),)))
             projects = {record["project"] for kind in ("artifacts", "runs", "jobs", "drafts", "releases", "preparations") for record in result[kind]}
             projects.update(row[0] for row in db.execute("""
                 SELECT DISTINCT destination.value FROM records, json_each(document, '$.destinations') AS destination

@@ -53,3 +53,22 @@ removal for the preparation worker. Offline storage is retried later.
 Protected builds show the reason, such as a pending text review, active
 upload, unresolved result, Steam release or rollback branch. Finish
 pending work before planning cleanup again.
+
+## Review translations
+
+Open **Publishing → Tools → Writing and translations**. Each destination
+and source revision has a group. Choose a language to open its exact draft
+or use **Import a draft or translation** for a missing language. Select
+the matching destination and source revision. A language marked missing
+has no current translation for that source.
+
+When revising a source, select **Replaces revision** to preserve the link.
+**Changes since previous source** shows removed and added text. Older
+revisions saved without this link cannot be compared automatically.
+Replacing a source invalidates its translations and approvals.
+
+Compare the source and final text. The panel flags differences in the
+number and spelling of HTTP links and common placeholders such as
+`{player}`, `{{title}}` and `%1$s`. These checks are advisory. Verify
+localized links, punctuation and any project-specific formatting by hand.
+Each language and destination still needs its own review.

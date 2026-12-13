@@ -6,6 +6,7 @@ from common.service_tools.web_panel_publishing_components import _escape, _link,
 from common.service_tools.web_panel_publishing_layout import destination_row, rows
 from common.service_tools.web_panel_publishing_readiness import readiness
 from common.service_tools.web_panel_publishing_rollouts import rollout_href
+from common.service_tools.web_panel_storage_usage import _size
 from lib.publishing_archive import load_archive
 from lib.publishing_artifacts import load_completion
 from lib.publishing_itch import rollout_channel_status
@@ -56,7 +57,8 @@ def timeline(view):
             rollout = details["rollout"]
             name = STAGES[stage] + " · " + EDITIONS[rollout["track"].get("edition", "full")]
             history = f'<a href="{_escape(rollout_href(rollout["id"]))}">Rollout</a>'
-            event(rollout["created"], "Preparation requested", name, history)
+            requested = [item["request"]["created"] for item in details["members"] if item["request"]]
+            event(min([rollout["created"], *requested]), "Preparation requested", name, history)
             if rollout.get("approved_at"):
                 event(rollout["approved_at"], "Uploads approved", name + " · " + rollout["approved_by"], history)
             for item in details["members"]:
@@ -66,7 +68,9 @@ def timeline(view):
                     event(request.get("finished", request["created"]), "Preparation failed", target,
                           _link("Preparation", "builds", preparation=request["id"]))
                 elif build:
-                    event(request.get("finished", build["created"]), "Build prepared" if item["same_build"] else "Build mismatch",
+                    reused = build["created"] < request["created"]
+                    label = "Prepared build reused" if reused else "Build prepared"
+                    event(request.get("finished") or max(request["created"], build["created"]), label if item["same_build"] else "Build mismatch",
                           target + " · " + build["build_id"], _link("Build", "builds", build=build["id"]))
                 if not run or run["id"] != item["member"].get("run"):
                     continue
@@ -114,7 +118,7 @@ def _writing(manager, projects):
             detail = projects[project]["target"] + " · " + language + " · " + state.replace("-", " ")
             if gate:
                 detail += " · Release gate required"
-            items += ('<li><div>' + _link(title, "writing", anchor="draft-" + key) + '<small>' + _escape(detail) +
+            items += ('<li><div>' + _link(title, "writing", draft=key, anchor="draft-" + key) + '<small>' + _escape(detail) +
                       '</small></div><div>' + _status(timing, "attention" if timing == "Expired" else "neutral") +
                       '<small>' + _time(start) + ' – ' + _time(end) + '</small></div></li>')
     if not items:
@@ -162,7 +166,7 @@ def rehearsal(manager, proposal):
                     audience = "Manual Steamworks switch. Verify branch access and the live BuildID."
                     if entry.get("version_branch"):
                         audience = "Record the same BuildID on " + entry["version_branch"] + " before Default. " + audience
-                size = f" · {row['size'] / 2**20:.2f} MiB" if row.get("size") else ""
+                size = " · " + _size(row["size"]) if row.get("size") else ""
                 items += destination_row(row["label"], row["name"] + size, note=audience,
                                          status=row["error"] or EDITIONS[entry["edition"]],
                                          tone="attention" if row["error"] else "neutral")

@@ -36,11 +36,6 @@ qualification on operator-selected private projects and test apps.
 ## Release review tools
 
 See the [release review guide](../workstations/publishing-review.md) for
-launch rehearsals, the release timeline and storage planning.
-
-## Ideas for the next publishing improvements
-
-1. **Translation review.** Group drafts by source revision and storefront.
-   Show which languages need review, highlight edits since the previous
-   source revision and flag missing links or placeholders. Keep each
-   language approval independent.
+launch rehearsals, the release timeline, storage planning and translation
+review. Qualify these tools with representative release sizes, storage
+mounts and storefront languages before a live launch.
