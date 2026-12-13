@@ -23,6 +23,9 @@ python scripts/inspect_media_windows.py 'C:\media\clip.mp4' --output 'C:\private
 FFmpeg and ffprobe independently and installs the exact `Gyan.FFmpeg` package
 from WinGet's `winget` source only when either executable is missing. Each
 original executable is preserved even when the other needs installation.
+Setup verifies that each tool reports its own name and version before saving
+either selection. Both doctor commands use the same check and suppress
+`FFREPORT` in the probe process so diagnostics do not create vendor log files.
 Validated executable paths are saved in current-user `BASALTWATER_FFMPEG_EXE`
 and `BASALTWATER_FFPROBE_EXE`; discovery prefers those paths, then PATH, then
 WinGet portable package directories. Direct Python invocation uses those

@@ -29,10 +29,11 @@ function Ensure-WingetPackage($PackageId, $Label) {
     $script:Commands.ffmpeg = 'C:\new\ffmpeg.exe'
     $script:Commands.ffprobe = 'C:\new\ffprobe.exe'
 }
-function Invoke-NativeHealthProbe($Command, $Arguments) {
-    Assert-True ($Arguments -eq '-version') 'FFmpeg needs single-dash version option'
+function Invoke-NativeHealthProbe($Command, $Arguments, [switch]$RequireOutput, $TimeoutSeconds) {
+    Assert-True ($Arguments -eq '-version' -and $RequireOutput) 'Media probes need version output'
     $script:Probes += $Command
-    return [pscustomobject]@{ State = 'ok'; Detail = 'fixture version' }
+    $tool = [IO.Path]::GetFileNameWithoutExtension($Command)
+    return [pscustomobject]@{ State = 'ok'; Detail = "$tool version 9.1-fixture" }
 }
 function Set-NativeMediaExecutable($Name, $Command) { $script:Saved[$Name] = $Command }
 Install-NativeAvTools -Plan
@@ -43,6 +44,27 @@ $script:Commands.ffprobe = $null
 Install-NativeAvTools
 Assert-True ($script:Packages.Count -eq 1 -and $script:Packages[0] -eq 'Gyan.FFmpeg') 'Missing tool did not select exact AV package'
 Assert-True ($script:Saved.ffmpeg -ceq "$preinstalled\ffmpeg.exe" -and $script:Saved.ffprobe -eq 'C:\new\ffprobe.exe') 'Partial discovery replaced existing executable'
+& {
+    $script:Saved = @{}
+    $script:Commands.ffprobe = $script:Commands.ffmpeg
+    $rejected = $false
+    try { Install-NativeAvTools } catch { $rejected = $_.Exception.Message -match 'ffprobe version probe failed' }
+    Assert-True ($rejected -and $script:Saved.Count -eq 0) 'A mismatched probe allowed a partial AV configuration'
+}
+& {
+    . (Join-Path $repo 'windows\WorkstationHealth.Common.ps1')
+    $fixture = Join-Path ([IO.Path]::GetTempPath()) ('media-' + [guid]::NewGuid().ToString('N') + '.cmd')
+    $previous = $env:FFREPORT
+    try {
+        $env:FFREPORT = 'file=fixture.log'
+        Set-Content -LiteralPath $fixture -Encoding ASCII -Value '@echo off', 'if defined FFREPORT exit /b 1', 'echo ffmpeg version 9.1', 'exit /b 0'
+        $check = Get-NativeMediaHealth ffmpeg $fixture
+        Assert-True ($check.State -eq 'ok' -and $env:FFREPORT -eq 'file=fixture.log') 'FFREPORT was inherited or the caller environment changed'
+    } finally {
+        $env:FFREPORT = $previous
+        Remove-Item -LiteralPath $fixture -Force -ErrorAction SilentlyContinue
+    }
+}
 & {
     $aliasPath = 'C:\Users\fixture\AppData\Local\Microsoft\WindowsApps\python.exe'
     function Get-Command($Name, $CommandType, $ErrorAction) {

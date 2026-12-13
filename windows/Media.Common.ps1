@@ -19,6 +19,17 @@ function Set-NativeMediaExecutable([string]$Name, [string]$Command) {
     Set-Item -LiteralPath ('Env:' + $variable) -Value $Command
 }
 
+function Get-NativeMediaHealth {
+    param([ValidateSet('ffmpeg','ffprobe')][string]$Name, [string]$Command,
+          [ValidateRange(1, 300)][int]$TimeoutSeconds = 30)
+    $check = Invoke-NativeHealthProbe $Command -Arguments '-version' -RequireOutput -TimeoutSeconds $TimeoutSeconds
+    if ($check.State -eq 'ok' -and $check.Detail -cnotmatch "\A$Name version \S+") {
+        $check.State = 'failed'
+        $check.Detail = "Expected $Name version information. Check the selected executable."
+    }
+    $check | Add-Member NoteProperty Name $Name -PassThru
+}
+
 function Install-NativeAvTools([switch]$Plan) {
     $commands = @{}
     foreach ($name in @('ffmpeg','ffprobe')) { $commands[$name] = Get-NativeMediaCommand $name }
@@ -39,11 +50,12 @@ function Install-NativeAvTools([switch]$Plan) {
         $command = $commands[$name]
         if (-not $command) { throw "$name is unavailable after AV setup" }
         Assert-NativeSkillPath $command
-        $probe = Invoke-NativeHealthProbe $command -Arguments '-version'
+        $probe = Get-NativeMediaHealth $name $command
         if ($probe.State -ne 'ok') { throw "$name version probe failed: $($probe.Detail)" }
-        Set-NativeMediaExecutable $name $command
     }
-    Write-Host 'AV tools discovered. Preinstalled executables retain their existing update owner; manage Gyan.FFmpeg updates explicitly with WinGet.'
+    # Do not change either saved selection if the other executable fails validation.
+    foreach ($name in @('ffmpeg','ffprobe')) { Set-NativeMediaExecutable $name $commands[$name] }
+    Write-Host 'FFmpeg and ffprobe verified. WinGet manages Gyan.FFmpeg updates. Other installations retain their existing update owner.'
 }
 
 function Get-NativeMediaPython {
@@ -62,8 +74,7 @@ function Invoke-NativeMediaCli([string]$Source, [string[]]$Arguments) {
             return Write-NativeToolResult @{} $false 'invalid_input' 'Usage: basaltw media doctor [--json]'
         }
         $checks = @(foreach ($name in @('ffmpeg','ffprobe')) {
-            $check = Invoke-NativeHealthProbe (Get-NativeMediaCommand $name) -Arguments '-version'
-            $check | Add-Member NoteProperty Name $name -PassThru
+            Get-NativeMediaHealth $name (Get-NativeMediaCommand $name)
         })
         return Write-NativeToolResult @{ checks = $checks } (-not @($checks | Where-Object State -ne 'ok').Count) `
             'media_check_failed' 'FFmpeg or ffprobe did not pass its executable check.'

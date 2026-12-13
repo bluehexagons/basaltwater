@@ -71,6 +71,8 @@ function Invoke-NativeHealthProbe {
     $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand ' +
         [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
     $info.EnvironmentVariables.Remove('PSModulePath')
+    # Even a version-only FFmpeg invocation can write a report to the current directory.
+    $info.EnvironmentVariables.Remove('FFREPORT')
     if ($Antigravity) { $info.EnvironmentVariables['AGY_CLI_DISABLE_AUTO_UPDATE'] = 'true' }
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
@@ -213,9 +215,7 @@ function Get-NativeWorkstationHealth {
     if (& $selected 'AvTools') {
         . (Join-Path $PSScriptRoot 'Media.Common.ps1')
         foreach ($name in @('ffmpeg','ffprobe')) {
-            $check = Invoke-NativeHealthProbe (Get-NativeMediaCommand $name) -Arguments '-version' -TimeoutSeconds $TimeoutSeconds
-            $check | Add-Member NoteProperty Name $name
-            $checks.Add($check)
+            $checks.Add((Get-NativeMediaHealth $name (Get-NativeMediaCommand $name) -TimeoutSeconds $TimeoutSeconds))
         }
     }
     foreach ($name in $tools | Select-Object -Unique) {
