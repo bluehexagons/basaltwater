@@ -176,6 +176,9 @@ attempt to launch the app. For a later app startup failure, use the latest
 entries for that specific service with `journalctl --user -u UNIT -n 30 --no-pager`.
 
 The private record is `~/.local/state/basaltwater/cachyos/last-setup.json`.
+Setup and refresh check the 64 KiB saved selection limit during preflight,
+including dry runs. If the combined selection is too large, shorten the
+repository or webhook list. A full setup can replace an oversized older record.
 The adjacent private `last-report.json` records completion time, source commit
 and channel (when available), selected tool/package versions, and diagnostic
 observations including warnings. It is informational, not replay input. A
