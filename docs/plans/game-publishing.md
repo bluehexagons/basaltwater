@@ -33,20 +33,17 @@ Use [release communications](game-release-communications.md) for the current
 review, translation, promotion, and human-publication boundaries. Keep live
 qualification on operator-selected private projects and test apps.
 
+## Release review tools
+
+See the [release review guide](../workstations/publishing-review.md) for
+launch rehearsals and the release timeline.
+
 ## Ideas for the next publishing improvements
 
-1. **Release timeline.** Bring preparation, playtesting, approvals, uploads
-   and storefront confirmations together by version. Link each event to
-   its receipt and show the next unresolved step. Start with partial
-   rollouts where one destination succeeded and another needs attention.
-2. **Storage planner.** Show how much space a cleanup would recover and
+1. **Storage planner.** Show how much space a cleanup would recover and
    which builds must stay for release history, pending reviews or rollback.
    Count shared archives once. Preview the selection before any removal.
-3. **Translation review.** Group drafts by source revision and storefront.
+2. **Translation review.** Group drafts by source revision and storefront.
    Show which languages need review, highlight edits since the previous
    source revision and flag missing links or placeholders. Keep each
    language approval independent.
-4. **Launch rehearsal.** Let an operator walk through a planned release
-   without uploading. Combine existing readiness checks with archive
-   selection, destination audiences, scheduled writing windows and manual
-   Steamworks steps. Report unknowns and rerun the checks at approval.

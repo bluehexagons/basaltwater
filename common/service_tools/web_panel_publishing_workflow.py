@@ -14,6 +14,7 @@ from common.service_tools.web_panel_publishing_playtest import itch_page, storef
 from common.service_tools.web_panel_publishing_rollouts import itch_first_upload_guidance, rollout_href, testing_setup
 from common.service_tools.web_panel_publishing_dashboard import comparison
 from common.service_tools.web_panel_publishing_readiness import readiness
+from common.service_tools.web_panel_publishing_journey import approval_checks, rehearsal, timeline
 from lib.publishing_platforms import archive_role
 from lib.publishing_browser_play import browser_setups, setup_for
 from lib.publishing_dashboard import dashboard
@@ -36,9 +37,10 @@ STATUS_PATH = "/publishing/release-status"
 ACTION = "/actions/publishing/release"
 _ACTION_FIELDS = {
     "prepare": {"tag", "scope", "revision"},
+    "rehearse": {"tag", "scope", "revision"},
     "branches": {"tag", "scope", "revision"},
     "repeat": {"tag", "scope", "revision", "id", "confirmation"},
-    "approve": {"id", "revision", "confirmation"},
+    "approve": {"id", "revision", "confirmation", "checks"},
     "promote": {"id", "confirmation"},
     "retry": {"id", "rollout", "destination"},
     "restore": {"id", "rollout", "artifact"},
@@ -94,7 +96,17 @@ _STYLE = """
 .release-history .publishing-flow-row { grid-template-columns:minmax(0,1fr) auto; align-items:center; }
 .release-history .publishing-flow-row > .publishing-button { justify-self:end; }
 .release-cards .publishing-card { margin:0; }
+.release-events { list-style:none; padding:0; margin:12px 0 0; }
+.release-events li {
+  display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 16px;
+  border-top:1px solid var(--divider); padding:12px 0;
+}
+.release-events small { display:block; color:var(--muted); margin-top:4px; }
+.release-events li > div { min-width:0; }
+.release-events li > div + div { text-align:end; }
+ol.release-events li { border-inline-start:3px solid var(--accent-soft); padding-inline-start:14px; }
 @media(max-width:38rem) {
+  .release-events li > div + div { width:100%; text-align:start; }
   .release-history .publishing-flow-row { grid-template-columns:minmax(0,1fr); }
   .release-history .publishing-flow-row > .publishing-button { justify-self:start; }
 }
@@ -261,12 +273,13 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
                     '<p class="release-selection"><strong>' + _escape(proposal["tag"]) + '</strong>' +
                     _status(scopes[scope], "active") + (_status("Prerelease", "attention") if proposal["prerelease"] else "") +
                     '</p>' + _preview_rows(proposal) + readiness(manager, proposal))
+        fields = _hidden("tag", proposal["tag"]) + _hidden("scope", scope) + _hidden("revision", proposal["id"])
+        content += _form(state, group_id, "rehearse", fields, "Rehearse launch")
         if proposal["default_error"] and proposal["plan"]["testing"]:
             content += _notice("Testing only. " + proposal["default_error"])
         if any(track["steam"] for track in proposal["tracks"]):
             if api_key_saved(manager):
-                query = _hidden("tag", proposal["tag"]) + _hidden("scope", scope) + _hidden("revision", proposal["id"])
-                content += _form(state, group_id, "branches", query, "Check live Steam branches")
+                content += _form(state, group_id, "branches", fields, "Check live Steam branches")
             else:
                 content += ('<p>Check branch access in Steamworks. ' +
                             _link("Save a Steam publisher API key", "accounts", anchor="steamworks-api") + ' for live branch checks.</p>')
@@ -277,7 +290,6 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
         elif proposal["prerelease"] and not proposal["plan"]["testing"]:
             content += _notice("Set up Testing to use a GitHub prerelease.")
         else:
-            fields = _hidden("tag", proposal["tag"]) + _hidden("scope", scope) + _hidden("revision", proposal["id"])
             existing = next((item for item in previous if item.get("original", item["id"]) == proposal["id"]), None)
             if existing:
                 content += '<p class="publishing-flow-actions"><a class="publishing-button primary" href="' + _escape(href(group_id, existing["id"])) + '">Open release review</a></p>'
@@ -547,7 +559,9 @@ def render_status(state, view: dict) -> str:
         content += '</section>'
     if not view["blocked"] and not view["historical"] and not view["replaced"]:
         content += _refresh_channels(state, view, show_links=show_links)
-    content += _receipts(state, view, setups, show_links=show_links, unverified=unverified)
+    content += timeline(view)
+    content += '<div id="release-results" class="publishing-flow">' + _receipts(
+        state, view, setups, show_links=show_links, unverified=unverified) + '</div>'
     selection = '<p class="release-confirm"><strong>' + _escape(release["tag"]) + '</strong> · ' + _escape(release["label"]) + '</p>'
     changes = ""
     if promote or stage == "live" and view["review"]:
@@ -562,8 +576,9 @@ def render_status(state, view: dict) -> str:
         label = ("Approve remaining uploads" if retry else "Send to testing" if stage == "testing" else
                  "Publish to Default")
         content += '<section class="publishing-approval"><h2>' + ("Approve testing uploads" if stage == "testing" else "Approve Default uploads") + "</h2>"
-        content += selection + changes
-        content += _form(state, group_id, "approve", fields + _hidden("revision", view["review"]) +
+        warnings, writing, checks = approval_checks(state.publishing, view)
+        content += selection + changes + warnings + _disclose("Scheduled writing", writing)
+        content += _form(state, group_id, "approve", fields + _hidden("revision", view["review"]) + _hidden("checks", checks) +
                          _checkbox("confirmation", "I reviewed these files and storefronts", required=True), label, primary=True) + '</section>'
     if release.get("tested_by"):
         links = " · ".join('<a href="' + _escape(rollout_href(item["rollout"]["id"])) + '">' +
@@ -602,10 +617,10 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
     tools = state.features().tools
     expected = _ACTION_FIELDS.get(step)
     supplied = set(values) - {"step", "group"}
-    if expected is None or supplied - expected or expected - (supplied | {"confirmation"}) or any(
+    if expected is None or supplied - expected or expected - (supplied | {"confirmation", "checks"}) or any(
             len(value) > 160 for value in values.values()):
         raise ValueError("Invalid release action")
-    if step in {"prepare", "repeat", "branches"}:
+    if step in {"prepare", "repeat", "branches", "rehearse"}:
         tag, scope = validate_release_tag(values["tag"]), values["scope"]
         try:
             project = release_group(manager, group)
@@ -613,10 +628,12 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
             if release is None:
                 raise RolloutError("GitHub no longer lists this release. Select the current release.")
             preview = release_preview(manager, group, tools, scope, release)
-            if step == "branches":
+            if step in {"branches", "rehearse"}:
                 if preview["id"] != values["revision"]:
-                    raise RolloutError("The release changed. Review its current branches.")
+                    raise RolloutError("The release changed. Review its current files and destinations.")
                 back = '<a href="' + _escape(href(group, tag=tag, scope=scope)) + '">Back to release review</a>'
+                if step == "rehearse":
+                    return _page(state, style, project, "Launch rehearsal", rehearsal(manager, preview), actions=[back]), ""
                 return _page(state, style, project, "Steam branches", branch_inventory(manager, preview), actions=[back]), ""
             if step == "repeat" and values.get("confirmation") != "yes":
                 raise RolloutError("Confirm that you want to prepare this version again.")
@@ -631,6 +648,9 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
             raise RolloutError("Confirm that you reviewed the selected builds.")
         principal = state.manifest["username"]
         if step == "approve":
+            _, _, checks = approval_checks(manager, workspace_details(manager, group, workspace))
+            if "checks" in values and checks != values["checks"]:
+                raise RolloutError("Launch checks changed. Review the current warnings and writing windows before approving.")
             approve_stage(manager, group, workspace, values["revision"], principal, tools)
             manager.start_worker(queue="dispatch")
         elif step == "promote":

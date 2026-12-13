@@ -1,0 +1,37 @@
+# Review a game release
+
+Use these checks alongside the [publishing workflow](game-publishing.md).
+
+## Rehearse a launch
+
+Open a project's release picker, choose a version and edition, then select
+**Rehearse launch**. The publisher reads the selected release again and
+checks its archive mappings, storage, local account state and unresolved
+uploads. A changed selection sends you back to review the current files.
+For a Git build it checks the completed version on disk.
+
+Walk through Testing and Default. Check the audience for each itch.io
+channel and the order of any rollback and Default switches in Steamworks.
+Scheduled writing is listed by destination, so check which posts apply
+to this release. Times are in UTC. A rehearsal never starts preparation,
+uploads, approves text or changes a storefront.
+
+Return to the release picker to prepare files. At upload approval the
+panel checks the prepared destinations again. If local warnings or
+scheduled writing have changed since the form was shown, review the
+updated information before submitting again. Actual provider access and
+archive contents still need verification during the release.
+
+## Trace a release
+
+In the release review expand **Release timeline**. The timeline brings
+the saved Testing and Default records for that review together in time
+order. Follow a build, rollout or upload link to inspect its evidence.
+For a partial rollout, check the suggested next step and the individual
+destinations below it before retrying. Reconciliation requires checking
+the storefront first.
+
+The timeline reflects the retained records, including the latest linked
+attempt and observation for each destination. It is not a log of every
+poll. A recorded Steam switch and a switch verified by Steamworks are
+labelled separately.
