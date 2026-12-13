@@ -17,8 +17,8 @@ native workspace; independent host tasks do not require T3.
 | Find a managed endpoint | Services | Configured and discovered web, SSH, RDP, Samba, Gogs, HomeBox, and Antistatic access |
 | Observe or control an agent desktop | Desktop | Optional browser access, mobile input, zoom and read-only readiness checks for the shared XRDP desktop |
 | Open a shell without starting a desktop | Console, or Desktop → Open browser console | Guacamole SSH terminal with the Unix password; Desktop also offers an SSH command for an existing client |
-| Inspect a service | Local service status or Service diagnostics | On-demand state, fixed runtime details, and filtered logs |
-| Check maintenance | Scheduled jobs | Timer state, last result, and selected job logs |
+| Inspect a service | Local service status or Service diagnostics | Inspect service opens filters. Load errors reads the last 24 hours of errors for the selected unit. |
+| Check maintenance | Scheduled jobs | Timers needing attention, last results, and links between the job and its logs |
 | Inspect a GitHub runner | GitHub runner | On-demand local service state, repository, labels, read-only allowlist and recent gate outcomes |
 | Enable tailored supervision | Agents → Maintenance | Host checks, security audits, opt-in housekeeping, bounded AI reviews, and retained findings |
 | Exchange messages across sessions | Agent inbox | Account-local mailboxes with durable unread messages and explicit acknowledgement |

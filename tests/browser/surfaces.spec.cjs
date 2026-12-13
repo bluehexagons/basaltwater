@@ -793,6 +793,13 @@ test.describe('agent task workflow', () => {
       await page.keyboard.press('Enter');
     }
     await page.getByLabel('Host check interval (minutes)', { exact: true }).fill('120');
+    const automatic = page.getByLabel('Run automatic maintenance', { exact: true });
+    await automatic.uncheck();
+    await expect(page.locator('.when-disabled')).toBeVisible();
+    await expect(page.locator('.when-enabled')).toBeHidden();
+    await automatic.check();
+    await page.getByLabel('Run managed housekeeping daily', { exact: true }).check();
+    await expect(page.locator('.when-cleanup')).toBeVisible();
     await page.getByRole('button', { name: 'Discard edits' }).click();
     await expect(page.getByLabel('Host check interval (minutes)', { exact: true })).toHaveValue('60');
     await page.getByLabel('Host check interval (minutes)', { exact: true }).fill('120');
@@ -1120,6 +1127,8 @@ test.describe('host inspection', () => {
     await service.getByRole('link', {name: 'Inspect service'}).click();
     await expect(page.locator('#service-filter')).toHaveValue('nginx.service');
     await expect(page.getByText(/No log query has run yet/)).toBeVisible();
+    await page.getByRole('link', {name: /Check current service status/}).click();
+    await expect(service).toBeFocused();
     await page.goto('about:blank');
   });
 
@@ -1146,6 +1155,11 @@ test.describe('host inspection', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const failedJob = page.getByRole('region', { name: 'Package updates', exact: true });
     await expect(failedJob.getByText('Last run failed', { exact: true })).toBeVisible();
+    await failedJob.getByRole('link', {name: /Load errors/}).click();
+    await expect(page.locator('#priority-filter')).toHaveValue('3');
+    await expect(page.locator('#diagnostic-results')).toBeVisible();
+    await page.getByRole('link', {name: /Check timer and last run/}).click();
+    await expect(failedJob).toBeFocused();
     await expect(failedJob).toContainText('In about 45 minutes');
     await expect(inactiveJob.getByText('Last run succeeded', { exact: true })).toBeVisible();
     await expect(inactiveJob.getByText('Timer inactive', { exact: true })).toBeVisible();

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from lib.notification_trust import CA_SUFFIX
 from common.service_tools import web_panel_status as status_model
 from common.service_tools import web_panel_refresh as refresh_ui
-from common.service_tools.web_panel_diagnostics import SOURCES
+from common.service_tools.web_panel_diagnostics import SOURCES, load_errors_link
 from common.service_tools.web_panel_notification_details import render_security_findings
 from common.service_tools.web_panel_ca_ui import PRESET_BUTTONS, STYLE as CA_STYLE
 from common.service_tools.web_panel_ca_install import _certificate_scripts, certificate_ip_url
@@ -148,6 +148,8 @@ _SERVICE_STYLE = """
 .service-records .metric:has(.failed,.unavailable) {border-left:4px solid var(--bad)}
 .service-records .metric:has(.metric-value:not(.active,.failed,.unavailable)) {border-left:4px solid var(--warning)}
 .service-change {margin-bottom:12px}
+.service-records .metric-value.active ~ .inspection-actions .load-errors {display:none}
+.service-records .metric:target {outline:2px solid var(--workspace);outline-offset:3px}
 """
 
 
@@ -164,16 +166,17 @@ def render_service_status(state: WebPanelState, load: bool) -> str:
         reading = state.service_health()
         health = reading.value or []
         cards = "".join(
-            '<div class="metric" data-panel-metric="{}"><dt>{}</dt><dd><span class="metric-value {}">{}</span>'
+            '<div class="metric" data-panel-metric="{}"{}><dt>{}</dt><dd><span class="metric-value {}">{}</span>'
             '<span class="metric-description">{}</span>{}</dd></div>'.format(
                 html.escape(record["label"]),
+                f' id="service-{html.escape(record["unit"])}" tabindex="-1"' if record.get("unit") else "",
                 html.escape(record["label"]),
                 {"active": "active", "failed": "failed", "Unavailable": "unavailable"}.get(record["value"], ""),
                 html.escape(record["value"]),
                 html.escape(record["description"]),
                 '<span class="inspection-actions"><a href="/logs?service={}">Inspect service</a>'.format(
                     urllib.parse.quote(record["unit"], safe=""),
-                ) + (tool_link("logs", "Prepare agent review", service=record["unit"]) if prompts else "") + '</span>'
+                ) + load_errors_link(record["unit"]) + (tool_link("logs", "Prepare agent review", service=record["unit"]) if prompts else "") + '</span>'
                 if record.get("unit") else "",
             )
             for record in health

@@ -312,6 +312,14 @@ def _property_value(key: str, value: str) -> str:
     return value
 
 
+def load_errors_link(service: str) -> str:
+    """Only an explicit click reads the selected service's journal."""
+    if service not in SOURCES:
+        return ""
+    query = urllib.parse.urlencode({"service": service, "window": "24h", "priority": "3", "load": "1"})
+    return f'<a class="load-errors" href="/logs?{html.escape(query)}#diagnostic-results">Load errors · 24h</a>'
+
+
 def _journal_tools(query: DiagnosticQuery) -> str:
     """Change one applied filter at a time, leaving any other constraints intact."""
     filters = {"service": query.service, "window": query.window, "priority": query.priority,
@@ -398,7 +406,7 @@ def render_diagnostics(
         *([] if query.service == "t3code.service" else ["sudo"]),
         *_journal_command(query), "--output=short-iso", "--utc",
     ])
-    header = f'''<header><p class="eyebrow">Basaltwater web panel</p><h1>Service diagnostics</h1>
+    header = f'''<header><p class="eyebrow">Inspect</p><h1>Service diagnostics</h1>
 <p class="lede">Inspect runtime details and recent logs on <code>{html.escape(host)}</code>.</p></header>'''
     body = f'''<div class="diagnostic-controls"><form class="diagnostic-filters" method="get" action="/logs#diagnostic-results">
 <div><label for="service-filter">Service</label><select id="service-filter" name="service">{_options(sources, query.service)}</select></div>
@@ -410,6 +418,12 @@ def render_diagnostics(
 {content}<details><summary id="ssh-inspection">Continue inspection over SSH</summary>
 <p>Run on this host for <code>{html.escape(query.service)}</code>. Load diagnostics to apply any filter edits to this command. System logs may require administrator access. User logs belong to the signed-in Linux user.</p>
 <pre><code>{html.escape(ssh_command)}</code></pre></details>'''
+    if query.explicit_service or query.load:
+        source = html.escape(query.service)
+        if query.service in JOB_SERVICES:
+            body += f'<p><a class="refresh-link" href="/jobs?load=1#job-{source}">Check timer and last run →</a></p>'
+        else:
+            body += f'<p><a class="refresh-link" href="/services?load=1#service-{source}">Check current service status →</a></p>'
     if agent_tools:
         body += tool_link("logs", "Prepare agent log review", service=query.service, window=query.window, priority=query.priority)
         body += f'<p class="endpoint">Uses {html.escape(query.service)}, {WINDOWS[query.window].lower()} and {PRIORITIES[query.priority].lower()}. Message search text is excluded.</p>'

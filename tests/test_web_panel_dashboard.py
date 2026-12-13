@@ -354,6 +354,8 @@ class DashboardTest(unittest.TestCase):
         collect.assert_called_once()
         self.assertIn("1 inactive or unavailable", loaded)
         self.assertIn('/logs?service=homebox.service', loaded)
+        self.assertIn('id="service-homebox.service"', loaded)
+        self.assertIn('homebox.service&amp;window=24h&amp;priority=3&amp;load=1#diagnostic-results', loaded)
 
     def test_unavailable_service_read_does_not_claim_no_services_are_installed(self) -> None:
         state = panel.WebPanelState({"host": "example.test", "features": {}})

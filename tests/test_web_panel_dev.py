@@ -107,7 +107,7 @@ class PanelDevelopmentTests(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertIn('id="panel-development"', body)
                 self.assertIn("connect-src 'self'", headers["Content-Security-Policy"])
-                enhanced = {"/", "/agents", "/maintenance-agent", "/publishing", "/logs?load=1",
+                enhanced = {"/", "/admin", "/agents", "/maintenance-agent", "/publishing", "/logs?load=1",
                             "/services?load=1", "/github-runner?load=1"}
                 self.assertEqual(body.count("/assets/panel-refresh.js"), int(route in enhanced))
         self.assertFalse(self.state.credential_transport_available())

@@ -13,7 +13,7 @@ from lib.systemd_timers import format_timer_next_trigger
 from common.service_tools.web_panel_templates import (
     BRAND_NETWORK, INSPECTION_STYLE, NavigationItem, inspection_header, panel_navigation, render_document, render_heading,
 )
-from common.service_tools.web_panel_diagnostics import JOB_SERVICES, _bounded_command
+from common.service_tools.web_panel_diagnostics import JOB_SERVICES, _bounded_command, load_errors_link
 from common.service_tools.web_panel_storage import render_storage
 from common.service_tools.web_panel_agent_tools import tool_link
 
@@ -146,6 +146,12 @@ def render_jobs(
             summary = f'{total} installed {"job" if total == 1 else "jobs"}'
             if attention:
                 summary += f' · {attention} {"needs" if attention == 1 else "need"} attention'
+                flagged = "".join(
+                    f'<a href="#job-{html.escape(job["service"])}">{html.escape(job["label"])} · '
+                    f'{html.escape(job["status"] if job["tone"] == "error" or job["timer"] == "active" else "Timer " + job["timer"])}</a>'
+                    for job in snapshot.jobs if job["tone"] != "info"
+                )
+                plan = f'<nav class="catalog-nav" aria-label="Jobs needing attention">{flagged}</nav>' + plan
             links = "".join(f'<a href="#job-{html.escape(job["service"])}">{html.escape(job["label"])}</a>'
                             for job in snapshot.jobs)
             if storage:
@@ -174,9 +180,20 @@ def render_jobs(
             }
             primary_facts = "".join(facts.pop(key) for key in ("next", "finished", "enabled"))
             url = "/logs?" + urllib.parse.urlencode({"service": job["service"], "window": "24h", "priority": "7"})
+            advice = ""
+            if job["tone"] == "error":
+                advice = 'Check recent errors and the last exit status before retrying.'
+            elif job["timer"] != "active":
+                advice = 'Check whether this timer should be enabled. A previous success does not confirm the next run.'
+            elif job["status"] == "Running":
+                advice = 'Refresh scheduled jobs to check for completion.'
+            elif job["tone"] != "info":
+                advice = 'Open the job logs to check what happened on the last run.'
             content += f'''<section class="event job-card {job["tone"]}" id="job-{html.escape(job["service"])}" tabindex="-1" aria-label="{html.escape(job['label'], quote=True)}">
 <div class="event-head">{render_heading(job['label'], "jobs")}<div class="job-badges">{timer_badge}<span class="badge {result_tone}">{html.escape(job['status'])}</span></div></div>
+{'<p class="inspection-note">' + advice + '</p>' if advice else ''}
 <dl class="job-facts">{primary_facts}</dl><div class="inspection-actions"><details><summary>Run and timer details</summary><dl class="job-facts">{"".join(facts.values())}</dl></details><a href="{html.escape(url, quote=True)}">Inspect job logs</a>
+{load_errors_link(job["service"]) if job["tone"] == "error" else ""}
 {tool_link("job", "Prepare agent job review", service=job["service"], window="168h", priority="7") if agent_tools else ""}</div></section>'''
         if not snapshot.jobs and not snapshot.issues:
             content += '<p class="empty">No supported maintenance timers are installed.</p>'

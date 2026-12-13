@@ -120,6 +120,20 @@ class AdminScreenTests(unittest.TestCase):
         self.assertNotIn("root-secret", document)
         self.assertNotIn("Setup phase", document)
 
+    def test_active_requests_stay_visible_and_failures_link_to_diagnostics(self):
+        rows = [{"target": "finished", "state": "succeeded"} for _ in range(8)]
+        rows += [{"target": "decision", "state": "pending", "created": 123}, {"target": "work", "state": "executing"}]
+        snapshot = {**status(), "privilege_requests": rows, "latest": {"action": "refresh", "status": "failed"}}
+        with patch.object(self.manager, "snapshot", return_value=snapshot):
+            overview = render_admin(self.state, _PAGE_STYLE, {})
+            requests = render_admin(self.state, _PAGE_STYLE, {"view": "requests"})
+        self.assertIn("1 awaiting approval · 1 in progress", overview)
+        self.assertIn('href="/admin?view=activity">Review diagnostics', overview)
+        visible = requests.split('<ol class="admin-history">')[1].split("</ol>")[0]
+        self.assertLess(visible.index("decision"), visible.index("finished"))
+        self.assertIn("executing", visible)
+        self.assertIn("time data-local-time", visible)
+
     def test_running_job_points_back_to_activity_without_resubmitting(self):
         latest = {"action": "refresh", "status": "running"}
         with patch("common.service_tools.web_panel_admin.exchange", return_value={**status(), "latest": latest}):

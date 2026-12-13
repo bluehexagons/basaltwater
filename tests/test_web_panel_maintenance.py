@@ -128,6 +128,7 @@ class WebPanelMaintenanceTest(unittest.TestCase):
         for text in ("700 bytes available", "Prepare storage cleanup", "Prepare gateway repair or retirement", "Daily limit"):
             self.assertIn(text, body)
         self.assertEqual(body.count("Gateway old is unreachable"), 1)
+        self.assertIn('href="/storage">Inspect disk usage', body)
         self.assertIn("Unreachable upstreams alone do not authorize removal", body)
 
     def prepare_gateway_page(self, target: str) -> tuple[int, str, str | None]:

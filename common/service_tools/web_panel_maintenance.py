@@ -55,6 +55,13 @@ STYLE = """
 .maintenance-toolbar { display:flex; flex-wrap:wrap; align-items:end; gap:12px; max-width:850px; margin:16px 0; }
 .maintenance-toolbar label { flex:1 1 220px; }
 .maintenance-toolbar button { width:auto; }
+.maintenance-impact {margin:14px 0;padding:12px 16px;border-inline-start:3px solid var(--workspace);background:var(--workspace-soft)}
+.maintenance-impact p {margin:4px 0}
+@supports selector(form:has(input)) {
+  .maintenance-form:not(:has([name=enabled]:checked)) .when-enabled,
+  .maintenance-form:has([name=enabled]:checked) .when-disabled,
+  .maintenance-form:not(:has([name=routines]:checked)) .when-cleanup {display:none}
+}
 .maintenance-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 20px; margin:12px 0; }
 .maintenance-actions form { margin:0; }
 .maintenance-status { padding:16px 18px; border:1px solid var(--divider); border-left:4px solid var(--accent); border-radius:10px; background:var(--panel); }
@@ -258,9 +265,14 @@ def render_maintenance(state: Any, style: str, *, error: str = "", submitted: di
 <input type="hidden" name="csrf" value="{_escape(state.csrf_token)}">
 {_alert(error) if editing and not model_error else ""}
 <fieldset><legend>Automatic schedules</legend>{fields['enabled']}<p>Turn this off for manual checks only. The individual preferences below are retained.</p>
+<div class="maintenance-impact"><strong>After you save</strong>
+<p class="when-disabled">With automation off, this agent waits for manual checks. Independent host timers keep their own schedules.</p>
+<div class="when-enabled"><p>With automation on, selected checks run unattended. Findings can use your daily AI allowance. Healthy checks use no AI.</p>
+<p class="when-cleanup">Daily housekeeping can remove unused packages, logs, temporary files and caches under the installed cleanup rules. A restart hold does not pause cleanup.</p></div></div>
 <div class="schedule-pair">{fields['host_checks']}{fields['interval']}</div>
 <div class="schedule-pair">{fields['security']}{fields['audit_days']}</div>
 {fields['routines']}</fieldset>
+<p class="event-meta">Use Check once now to inspect the host without running cleanup. <a href="/jobs?load=1">Check installed timers and results →</a></p>
 <fieldset><legend>AI review and limits</legend><div class="maintenance-fields">{''.join(fields[key] for key in ('model', 'effort', 'daily_calls', 'timeout', 'escalation_model', 'escalation_effort', 'daily_escalations'))}</div></fieldset>
 <details class="custom-models"{' open' if custom else ''}><summary>Custom model IDs</summary>
 {_alert(error) if model_error else ""}
@@ -277,10 +289,13 @@ def render_maintenance(state: Any, style: str, *, error: str = "", submitted: di
             review = report["review"]
             output = _redact_log_message(str(review.get("output", "")))
             complete = report.get("check_status") == "completed"
-            actions = ""
+            keys = [issue["key"] for issue in report["issues"]]
+            templates = []
+            if report["routines"]:
+                templates.append(("/jobs?load=1", "Check cleanup job results"))
+            if any(key in {"root-disk", "root-inodes"} for key in keys):
+                templates.append(("/storage", "Inspect disk usage"))
             if state.features().prompts:
-                keys = [issue["key"] for issue in report["issues"]]
-                templates = []
                 if any(key in {"root-disk", "root-inodes"} for key in keys):
                     templates.append(("/agents?template=storage", "Prepare storage cleanup"))
                 record_id = maintenance_record_id(report)
@@ -290,7 +305,7 @@ def render_maintenance(state: Any, style: str, *, error: str = "", submitted: di
                         templates.append((target, "Prepare gateway repair or retirement: " + key))
                 if keys and not templates:
                     templates.append(("/agents?template=maintenance", "Prepare a maintenance repair"))
-                actions = '<p class="catalog-nav">' + ' '.join(f'<a href="{_escape(target)}">{_escape(label)}</a>' for target, label in templates) + '</p>' if templates else ''
+            actions = '<p class="catalog-nav">' + ' '.join(f'<a href="{_escape(target)}">{_escape(label)}</a>' for target, label in templates) + '</p>' if templates else ''
             rows.append(f'''<li class="event maintenance-record"><details{' open' if index == 0 and (count or not complete) else ''}><summary><strong>{render_log_time(report['checked_at'], compact=True)}</strong> <span class="badge {tone}">{'Incomplete check · ' if not complete else ''}{count} finding{'s' if count != 1 else ''}</span> <span class="event-meta">{_escape(report.get('source', 'scheduled/legacy'))} · AI {_escape(review.get('status', 'unknown'))}</span></summary>
 {'' if complete else '<p>Check incomplete. Findings may be partial.</p>'}
 {'<ul>' + findings + '</ul>' if findings else '<p>No findings in the checks performed.</p>' if complete else ''}

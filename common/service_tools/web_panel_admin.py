@@ -102,7 +102,8 @@ def unavailable_reason(snapshot: dict, action: str) -> str:
 def _timestamp(value: object) -> str:
     try:
         if type(value) in {int, float}:
-            return datetime.fromtimestamp(value, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+            stamp = datetime.fromtimestamp(value, timezone.utc)
+            return f'<time data-local-time datetime="{stamp.isoformat()}" title="{stamp:%Y-%m-%d %H:%M:%S UTC}">{stamp:%Y-%m-%d %H:%M:%S UTC}</time>'
     except (ValueError, OSError, OverflowError):
         pass
     return "Unavailable"
@@ -129,6 +130,25 @@ main a { color:var(--accent); }
 """
 
 
+_ACTIVE = {"pending", "approved", "awaiting_controller", "saving", "ready", "executing"}
+_PROBLEMS = {"failed", "uncertain", "interrupted"}
+
+
+def _request_list(rows: list[tuple[str, str]], limit: int, label: str) -> str:
+    # Keep decisions and work in progress visible even after newer requests finish.
+    visible = [row for state, row in rows if state in _ACTIVE]
+    recent = [row for state, row in rows if state not in _ACTIVE]
+    split = max(0, limit - len(visible))
+    visible.extend(recent[:split])
+    more = recent[split:]
+    result = f'<ol class="admin-history">{"".join(visible)}</ol>'
+    if more:
+        expand = " open" if any(state in _PROBLEMS for state, _ in rows) else ""
+        result += (f'<details{expand}><summary>Show {len(more)} more {label}</summary>'
+                   f'<ol class="admin-history" start="{len(visible) + 1}">{"".join(more)}</ol></details>')
+    return result
+
+
 def _request_history(snapshot: dict, csrf: str, *, integrated: bool = False) -> str:
     rows = []
     escape = html.escape
@@ -143,14 +163,11 @@ def _request_history(snapshot: dict, csrf: str, *, integrated: bool = False) -> 
         actions = f'<a class="refresh-link" href="{escape(url, quote=True)}">Open approval review ↗</a>' if url else ""
         if status in {"pending", "approved"} and isinstance(identifier, str) and ID_PATTERN.fullmatch(identifier):
             actions += f'<form method="post" action="/actions/admin/cancel">{csrf}<input type="hidden" name="id" value="{identifier}"><button>Cancel request</button></form>'
-        rows.append(f'<li><div class="event-head"><strong>{escape(title)}</strong><span class="badge {tone}">{escape(str(status))}</span></div><p class="event-meta">{_timestamp(row.get("created"))}</p><div class="admin-request-actions">{actions}</div></li>')
+        rows.append((status, f'<li><div class="event-head"><strong>{escape(title)}</strong><span class="badge {tone}">{escape(str(status))}</span></div><p class="event-meta">{_timestamp(row.get("created"))}</p><div class="admin-request-actions">{actions}</div></li>'))
     content = '<section aria-labelledby="requests-heading"><div class="section-heading">' + render_heading("Recent requests", "security", heading_id="requests-heading") + '<span class="count">Latest 20 administration requests</span></div>'
     if not rows:
         return content + '<p class="empty">No administration requests available.</p></section>'
-    content += f'<ol class="admin-history">{"".join(rows[:3])}</ol>'
-    if len(rows) > 3:
-        content += f'<details><summary>Show {len(rows) - 3} more requests</summary><ol class="admin-history" start="4">{"".join(rows[3:])}</ol></details>'
-    return content + '</section>'
+    return content + _request_list(rows, 3, "requests") + '</section>'
 
 
 def _privilege_requests(snapshot: dict, csrf: str, approval_url: str | None) -> str:
@@ -190,14 +207,11 @@ def _privilege_requests(snapshot: dict, csrf: str, approval_url: str | None) -> 
         execution = record.get('execution')
         if isinstance(execution, dict):
             detail = '<p class="event-meta">Exit code: ' + escape(str(execution.get('exit_code', 'Unavailable'))) + ' · ' + escape(str(execution.get('failure') or 'Execution finished')) + '</p>'
-        rows.append(f'<li><div class="event-head"><strong>{escape(title)}</strong><span class="badge {tone}">{escape(status)}</span></div><p class="event-meta">Requested {_timestamp(record.get("created"))} · Approval expires {_timestamp(record.get("expires"))}</p>{detail}<div class="admin-request-actions">{actions}</div></li>')
+        rows.append((status, f'<li><div class="event-head"><strong>{escape(title)}</strong><span class="badge {tone}">{escape(status)}</span></div><p class="event-meta">Requested {_timestamp(record.get("created"))} · Approval expires {_timestamp(record.get("expires"))}</p>{detail}<div class="admin-request-actions">{actions}</div></li>'))
     if not rows:
         return content + '<p class="empty">No privilege requests for this panel account.</p></section>'
     content += '<p class="endpoint">Latest 20 requests for this account. Includes agent follow-ups and terminal requests. Refresh status after an action finishes; failed or uncertain actions are not retried here.</p>'
-    content += '<ol class="admin-history">' + ''.join(rows[:5]) + '</ol>'
-    if len(rows) > 5:
-        content += f'<details><summary>Show {len(rows) - 5} more privilege requests</summary><ol class="admin-history" start="6">' + ''.join(rows[5:]) + '</ol></details>'
-    return content + '</section>'
+    return content + _request_list(rows, 5, "privilege requests") + '</section>'
 
 
 def render_admin(state: Any, style: str, query: dict[str, str], *, error: str = "",
@@ -226,21 +240,37 @@ def render_admin(state: Any, style: str, query: dict[str, str], *, error: str = 
         unit_label = {"active": "Running", "activating": "Starting", "deactivating": "Stopping", "inactive": "Ready", "failed": "Stopped after a failure"}.get(snapshot.get("unit_state"), "Unavailable")
         body += f'<p class="endpoint"><strong>Maintenance service: {unit_label}</strong></p>'
     latest = snapshot.get("latest", {})
+    if latest and view != "activity":
+        title = ADMIN_ACTIONS.get(latest.get("action"), {}).get("title", "Maintenance job")
+        status = latest.get("status", "unavailable")
+        tone = "failed" if status in {"failed", "interrupted", "unavailable"} else ""
+        link = "Review diagnostics" if tone else "View result" if status == "succeeded" else "Check progress"
+        body += (f'<aside class="status {tone}"><strong>{escape(title)} · {escape(str(status))}</strong> '
+                 f'<a href="/admin?view=activity">{link} →</a></aside>')
     if latest and view == "activity":
         title = ADMIN_ACTIONS.get(latest.get("action"), {}).get("title", "Maintenance job")
         status = latest.get("status", "unavailable")
         tone = "complete" if status == "succeeded" else "failed" if status in {"failed", "interrupted", "unavailable"} else ""
         body += f'<aside class="status {tone}" role="status"><strong>Latest job: {escape(title)}</strong><dl class="admin-result">'
-        for label, value in (("Result", status), ("Started", _timestamp(latest.get("started"))), ("Finished", _timestamp(latest.get("finished")) if latest.get("finished") is not None else "—"), ("Exit code", latest.get("exit_code") if latest.get("exit_code") is not None else "—")):
-            body += f'<div><dt>{label}</dt><dd>{escape(str(value))}</dd></div>'
+        for label, value in (("Result", escape(str(status))), ("Started", _timestamp(latest.get("started"))),
+                             ("Finished", _timestamp(latest["finished"]) if latest.get("finished") is not None else "—"),
+                             ("Exit code", escape(str(latest["exit_code"])) if latest.get("exit_code") is not None else "—")):
+            body += f'<div><dt>{label}</dt><dd>{value}</dd></div>'
         diagnostics = job_diagnostics(latest)
-        details = [("Stage", STAGE_LABELS.get(diagnostics["stage"], "Unavailable")),
-                   ("Command index", diagnostics["command_index"] or "Unavailable"),
-                   ("Failure", FAILURE_LABELS.get(diagnostics["failure"], "Unavailable"))]
+        details = []
+        if diagnostics["stage"] or tone == "failed":
+            details.append(("Stage", STAGE_LABELS.get(diagnostics["stage"], "Unavailable")))
+        if diagnostics["command_index"]:
+            details.append(("Command index", diagnostics["command_index"]))
+        if tone == "failed":
+            details.append(("Failure", FAILURE_LABELS.get(diagnostics["failure"], "Unavailable")))
         setup = diagnostics["setup_context"]
         if setup:
+            step = str(setup["step_index"]) if setup["step_index"] is not None else "Unavailable"
+            if setup["step_index"] is not None and setup["step_count"] is not None:
+                step += f' of {setup["step_count"]}'
             details.extend((("Setup phase", setup["phase"]), ("Setup stage", setup["setup_stage"] or "Unavailable"),
-                            ("Setup step", setup["step_index"] or "Unavailable"),
+                            ("Setup step", step),
                             ("Error class", setup["error_type"] or "Unavailable")))
         for label, value in details:
             body += f'<div><dt>{label}</dt><dd>{escape(str(value))}</dd></div>'
@@ -257,9 +287,14 @@ def render_admin(state: Any, style: str, query: dict[str, str], *, error: str = 
     records = snapshot.get("privilege_requests")
     if not isinstance(records, list):
         records = snapshot.get("requests", [])
-    active = sum(row.get("state") in {"pending", "approved", "awaiting_controller", "saving", "ready", "executing"} for row in records)
-    if view == "actions" and active:
-        body += f'<aside class="status"><a href="/admin?view=requests">{active} active approval request(s) · Review requests →</a></aside>'
+    states = [row.get("state") for row in records[:20]]
+    counts = [(states.count("pending"), "awaiting approval"),
+              (sum(state in _ACTIVE and state != "pending" for state in states), "in progress"),
+              (sum(state in _PROBLEMS for state in states), "failed or uncertain")]
+    summary = " · ".join(f"{count} {label}" for count, label in counts if count)
+    if summary:
+        link = ' · Active requests first' if view == "requests" else ' · <a href="/admin?view=requests">Review requests →</a>'
+        body += f'<aside class="status">Recent requests · {summary}{link}</aside>'
     if view == "requests":
         if not isinstance(snapshot.get('privilege_requests'), list):
             body += _request_history(snapshot, csrf, integrated=manager.integrated)
@@ -302,6 +337,6 @@ def render_admin(state: Any, style: str, query: dict[str, str], *, error: str = 
         body += f'<section aria-labelledby="{identifier}"><div class="section-heading">{heading}<span class="count">{len(rows)} actions</span></div><ul class="action-list">{"".join(rows)}</ul></section>'
     if view == "activity":
         body += '<section aria-label="Inspection tools">' + render_heading("Inspection tools", "diagnostics") + '<div class="admin-tools"><a class="refresh-link" href="/shares-data">Shares &amp; Data</a><a class="refresh-link" href="/services">Local services</a><a class="refresh-link" href="/jobs">Scheduled jobs</a><a class="refresh-link" href="/logs">Service diagnostics</a><a class="refresh-link" href="/#audit-heading">Security activity</a></div><p class="endpoint">Long jobs run outside the panel, with a six-hour limit. Refresh status to check results without automatic page reloads. For detailed failures, use the administrator SSH or console path.</p></section>'
-    return render_document(title=f"Admin controls · {state.manifest['host']}", style=style + _STYLE,
+    return render_document(client="enhance", title=f"Admin controls · {state.manifest['host']}", style=style + _STYLE,
                            header=header, content=body, navigation=state.navigation("admin"),
                            footer='<footer><a href="/">Back to dashboard</a><span>One-time approval for host actions</span></footer>')
