@@ -133,7 +133,13 @@ basaltw rolling-update <target> [<target> ...] [--dry-run | --resume] [--reboot-
 ```
 
 Run from a controller outside the batch. Supply saved setup names or addresses
-in update order. The command uses saved root SSH access and the installed
+in update order. An exact saved host takes precedence. A friendly name or tag
+must identify a single setup. Both rolling-update commands check for duplicate
+hosts and local addresses before connecting. Hostnames are compared without
+regard to case or a trailing dot. Use one address per machine because this
+check cannot identify different DNS aliases for the same machine.
+
+The command uses saved root SSH access and the installed
 Basaltwater maintenance runtime. It handles point updates for Debian 12 and 13
 VMs and Proxmox VE 9 nodes on Debian 13. Debian upgrades can add dependencies
 and keep installed packages. Proxmox nodes use the existing Proxmox maintenance
@@ -146,6 +152,9 @@ target reports a pending reboot, verifies a new kernel boot ID and checks
 health before advancing. `--reboot-timeout` defaults to 300 seconds per target.
 The first failure stops the run. Use `--resume` with the original ordered
 targets and unchanged configurations after inspecting the workspace checkpoint.
+Resume checks that completed nodes appear first and that their recorded results
+agree with their phases. If verification succeeded and the stop record saved
+that completion, resume skips that node even after a checkpoint write failure.
 
 Evacuate or shut down guests on every selected Proxmox node before starting.
 Debian guest targets must be reachable throughout preflight. For a standalone

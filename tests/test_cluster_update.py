@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
@@ -18,6 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from lib.cluster_update import run_cluster_update
 from lib import cluster_update
+from lib.cache import save_setup_command
 from lib.config import SetupConfig
 from lib.debian_rolling_update import DEBIAN_UPDATE_BLOCKED, debian_update_command
 from lib.proxmox_ha import HAMaintenanceState
@@ -70,12 +72,32 @@ class TestClusterUpdate(unittest.TestCase):
             cluster_update._ssh_result(config, "true")
         pin.assert_called_once_with("192.0.2.20")
 
+    def test_resolves_unique_remote_batch_before_any_probes(self):
+        for host in ("node.example", "other.example"):
+            config = _config(host)
+            config.tags = ["fleet"]
+            save_setup_command(config)
+        with patch.object(cluster_update, "_preflight") as probe, \
+                patch.object(cluster_update, "prepare_validated_runtime_config") as prepare, \
+                patch("basaltwater._execute_patch_config") as apply, redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(run_cluster_update(["node.example", "fleet"]), 1)
+            self.assertIn("Ambiguous saved setup", output.getvalue())
+            with self.assertRaisesRegex(ValueError, "distinct hosts"):
+                run_cluster_update(["NODE.EXAMPLE", "node.example."])
+            for local in ("LOCALHOST.", "127.0.0.2", "127.1", "0.0.0.0", "::ffff:127.0.0.1"):
+                with self.subTest(local=local), patch.object(cluster_update, "load_setup_command", return_value=_config(local)):
+                    self.assertEqual(run_cluster_update(["alias"]), 1)
+        prepare.assert_not_called()
+        probe.assert_not_called()
+        apply.assert_not_called()
+        self.assertFalse((Path(self.workspace) / "cluster-update.json").exists())
+
     def test_proxmox_release_preflight_checks_candidate(self) -> None:
         self.assertIn("    check_proxmox_upgrade_candidate()", cluster_update._PROXMOX_RELEASE_CHECK)
 
     def test_dry_run_reports_cached_package_versions_without_checkpointing(self) -> None:
         configs = {"pve1": _config("192.0.2.10"), "pve2": _config("192.0.2.11")}
-        with patch("lib.cluster_update.load_setup_command", side_effect=configs.get), \
+        with patch("lib.cluster_update.load_setup_command", side_effect=lambda target, **_: configs.get(target)), \
              patch("lib.cluster_update.prepare_validated_runtime_config"), \
              patch("lib.cluster_update._maintenance_report", return_value=_maintenance_report()), \
              patch("lib.cluster_update._ssh_result", side_effect=[
@@ -124,7 +146,7 @@ class TestClusterUpdate(unittest.TestCase):
             "pve1": _config("10.0.0.10"),
             "pve2": _config("10.0.0.11"),
         }
-        mock_load_setup.side_effect = lambda target: configs.get(target)
+        mock_load_setup.side_effect = lambda target, **_: configs.get(target)
         mock_prepare.side_effect = [
             configs["pve1"],
             ValueError("Missing workspace credential 'fileshare'"),
@@ -156,7 +178,7 @@ class TestClusterUpdate(unittest.TestCase):
             "pve1": _config("10.0.0.10"),
             "pve2": _config("10.0.0.11"),
         }
-        mock_load_setup.side_effect = lambda target: configs.get(target)
+        mock_load_setup.side_effect = lambda target, **_: configs.get(target)
         mock_prepare.side_effect = [configs["pve1"], configs["pve2"]]
         mock_maintenance.side_effect = [
             _maintenance_report(),
@@ -224,7 +246,7 @@ class TestClusterUpdate(unittest.TestCase):
             pending.remove("pve1")
 
         votes = "Quorate: Yes\nTotal votes: 3\nQuorum: 2\n0x00000001 1 pve (local)\n"
-        with patch.object(cluster_update, "load_setup_command", side_effect=configs.get), \
+        with patch.object(cluster_update, "load_setup_command", side_effect=lambda target, **_: configs.get(target)), \
              patch.object(cluster_update, "prepare_validated_runtime_config"), \
              patch.object(cluster_update, "_maintenance_report", side_effect=report), \
              patch.object(cluster_update, "_ssh_result", return_value=subprocess.CompletedProcess([], 0, votes)), \
@@ -271,7 +293,7 @@ class TestClusterUpdate(unittest.TestCase):
             "pve2": _config("10.0.0.11"),
             "pve3": _config("10.0.0.12"),
         }
-        mock_load_setup.side_effect = lambda target: configs.get(target)
+        mock_load_setup.side_effect = lambda target, **_: configs.get(target)
         mock_prepare.side_effect = [configs["pve1"], configs["pve2"], configs["pve3"]]
 
         with patch("basaltwater._execute_patch_config", side_effect=[0, 1]) as mock_execute:
@@ -320,7 +342,7 @@ class TestClusterUpdate(unittest.TestCase):
             "pve1": _config("10.0.0.10"),
             "pve2": _config("10.0.0.11"),
         }
-        mock_load_setup.side_effect = lambda target: configs[target]
+        mock_load_setup.side_effect = lambda target, **_: configs[target]
         mock_prepare.side_effect = [configs["pve1"], configs["pve2"]]
         running = _maintenance_report(
             running_guests=[
@@ -348,7 +370,7 @@ class TestClusterUpdate(unittest.TestCase):
     @patch("lib.cluster_update.load_setup_command")
     def test_resume_skips_completed_nodes_and_preserves_final_results(self, load, _prepare, _report):
         configs = {"pve1": _config("10.0.0.10"), "pve2": _config("10.0.0.11")}
-        load.side_effect = configs.get
+        load.side_effect = lambda target, **_: configs.get(target)
         with patch("basaltwater._execute_patch_config", side_effect=[0, 1]) as execute:
             self.assertEqual(run_cluster_update(list(configs)), 1)
         with patch("basaltwater._execute_patch_config", return_value=0) as execute:
@@ -361,6 +383,76 @@ class TestClusterUpdate(unittest.TestCase):
             saved = json.load(stream)
         self.assertEqual([node["phase"] for node in saved["nodes"]], ["complete", "complete"])
         self.assertFalse(os.path.exists(os.path.join(self.workspace, "cluster-update.json")))
+
+    def test_completion_write_failure_resumes_without_repeating_update(self):
+        transition = cluster_update.OperationStateStore.transition
+        failed = False
+
+        def interrupted(store, operation_id, phase, **options):
+            nonlocal failed
+            if not failed and phase == "updating" and options["context"]["nodes"][0]["phase"] == "complete":
+                failed = True
+                raise OSError("checkpoint write failed")
+            return transition(store, operation_id, phase, **options)
+
+        configs = {"a": _config("192.0.2.1"), "b": _config("192.0.2.2")}
+        with patch.object(cluster_update, "load_setup_command", side_effect=lambda target, **_: configs[target]), \
+                patch.object(cluster_update, "prepare_validated_runtime_config"), \
+                patch.object(cluster_update, "_preflight", return_value=_maintenance_report()), \
+                patch.object(cluster_update.OperationStateStore, "transition", interrupted), \
+                patch("basaltwater._execute_patch_config", return_value=0) as apply, redirect_stdout(io.StringIO()):
+            self.assertEqual(run_cluster_update(list(configs)), 1)
+            self.assertEqual(apply.call_count, 1)
+            self.assertEqual(run_cluster_update(list(configs), resume=True), 0)
+        self.assertEqual([call.args[0].host for call in apply.call_args_list], ["192.0.2.1", "192.0.2.2"])
+
+    def test_resume_rejects_inconsistent_results_order_and_malformed_phases(self):
+        configs = {"a": _config("192.0.2.1"), "b": _config("192.0.2.2")}
+        marker = Path(self.workspace) / "cluster-update.json"
+        with patch.object(cluster_update, "load_setup_command", side_effect=lambda target, **_: configs[target]), \
+                patch.object(cluster_update, "prepare_validated_runtime_config"), \
+                patch.object(cluster_update, "_preflight", return_value=_maintenance_report()), \
+                patch("basaltwater._execute_patch_config", return_value=1) as apply, redirect_stdout(io.StringIO()):
+            self.assertEqual(run_cluster_update(list(configs)), 1)
+            original = marker.read_bytes()
+            apply.reset_mock()
+            for index, key, value in ((0, "status", "updated"), (0, "rebooted", True), (1, "phase", "patched"),
+                                      (0, "phase", []), (0, "ha_phase", {}), (0, "status", [])):
+                with self.subTest(index=index, key=key, value=value):
+                    data = json.loads(original)
+                    node = data["context"]["nodes"][index]
+                    record = node["result"] if key in {"status", "rebooted"} else node
+                    record[key] = value
+                    marker.write_text(json.dumps(data))
+                    with self.assertRaises(ValueError):
+                        run_cluster_update(list(configs), resume=True)
+                    self.assertEqual(json.loads(marker.read_bytes()), data)
+            apply.assert_not_called()
+
+    def test_manually_verified_reboot_retains_evidence_without_replay(self):
+        marker = Path(self.workspace) / "cluster-update.json"
+        timeout = subprocess.TimeoutExpired(["ssh", "-i", "/example/private-identity"], 30)
+        with patch.object(cluster_update, "load_setup_command", return_value=_config("192.0.2.1")), \
+                patch.object(cluster_update, "prepare_validated_runtime_config"), \
+                patch.object(cluster_update, "_preflight", return_value=_maintenance_report()), \
+                patch.object(cluster_update, "_update_health", side_effect=[False, True, False, False]), \
+                patch.object(cluster_update, "_reboot_and_wait", side_effect=timeout) as reboot, \
+                patch("basaltwater._execute_patch_config", return_value=0) as apply, redirect_stdout(io.StringIO()):
+            self.assertEqual(run_cluster_update(["node"]), 1)
+            self.assertNotIn("private-identity", marker.read_text())
+            data = json.loads(marker.read_bytes())
+            node = data["context"]["nodes"][0]
+            self.assertEqual(node["phase"], "rebooting")
+            node["phase"] = "rebooted"
+            marker.write_text(json.dumps(data))
+            self.assertEqual(run_cluster_update(["node"], resume=True), 0)
+        saved = json.loads((Path(self.workspace) / "cluster-update-last.json").read_bytes())
+        result = saved["nodes"][0]["result"]
+        self.assertTrue(result["rebooted"])
+        self.assertTrue(result["reboot_required"])
+        self.assertIn("verified", result["details"])
+        apply.assert_called_once()
+        reboot.assert_called_once()
 
     @patch("lib.cluster_update._maintenance_report", return_value=_maintenance_report())
     @patch("lib.cluster_update.prepare_validated_runtime_config")
@@ -375,7 +467,7 @@ class TestClusterUpdate(unittest.TestCase):
 
     @patch("lib.cluster_update._maintenance_report", return_value=_maintenance_report())
     @patch("lib.cluster_update.prepare_validated_runtime_config")
-    @patch("lib.cluster_update.load_setup_command", side_effect=lambda _: _config("10.0.0.10"))
+    @patch("lib.cluster_update.load_setup_command", side_effect=lambda target, **_: _config("10.0.0.10"))
     def test_resume_rejects_checkpoint_changed_before_ownership(self, _load, _prepare, _report):
         with patch("basaltwater._execute_patch_config", return_value=1):
             self.assertEqual(run_cluster_update(["pve1"]), 1)
@@ -413,7 +505,7 @@ class TestClusterUpdate(unittest.TestCase):
     def test_unified_batch_reboots_and_verifies_guest_before_patching_node(self, load, _prepare, _report):
         guest = _config("192.0.2.20", "server_lite")
         pve = _config("192.0.2.10")
-        load.side_effect = {"app": guest, "pve1": pve}.get
+        load.side_effect = lambda target, **_: {"app": guest, "pve1": pve}.get(target)
         events = []
 
         def ssh(config, command, **_kwargs):
@@ -455,7 +547,7 @@ class TestClusterUpdate(unittest.TestCase):
     @patch("lib.cluster_update.prepare_validated_runtime_config")
     @patch("lib.cluster_update.load_setup_command")
     def test_debian_update_failure_stops_later_node_and_requires_safe_resume(self, load, _prepare, _report):
-        load.side_effect = {"app": _config("192.0.2.20", "server_lite"), "pve1": _config("192.0.2.10")}.get
+        load.side_effect = lambda target, **_: {"app": _config("192.0.2.20", "server_lite"), "pve1": _config("192.0.2.10")}.get(target)
         with patch.object(cluster_update, "_debian_probe", return_value=("trixie", 1, False)), \
              patch.object(cluster_update, "_ssh_result", side_effect=[
                  subprocess.CompletedProcess([], 0),
@@ -538,6 +630,16 @@ class TestDebianRollingCommand(unittest.TestCase):
 
 
 class TestRollingPolicyAndDeadlines(unittest.TestCase):
+    def test_ambiguous_probe_fields_block_preflight(self):
+        config = _config("192.0.2.1")
+        policy = '{"ha":true,"ha":false,"ceph":false}'
+        debian = '{"codename":"trixie","packages":1,"reboot_required":true,"reboot_required":false}'
+        for probe, payload in ((lambda: cluster_update._rolling_policy(config), policy),
+                               (lambda: cluster_update._debian_probe(config, "plan"), debian)):
+            with self.subTest(payload=payload), patch.object(cluster_update, "_ssh_result",
+                    return_value=subprocess.CompletedProcess([], 0, payload)), self.assertRaises(RuntimeError):
+                probe()
+
     def test_policy_rejects_ha_ceph_unknown_and_command_failure(self):
         for output, code in (("{\"ha\":true,\"ceph\":false}", 0), ("{\"ha\":false,\"ceph\":true}", 0), ("{}", 0), ("not json", 0), ("", 255)):
             with self.subTest(output=output), patch.object(cluster_update, "_ssh_result", return_value=subprocess.CompletedProcess([], code, output)), self.assertRaises(RuntimeError):

@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
 import shlex
+import socket
 import subprocess
 import time
 from dataclasses import asdict, dataclass
 from typing import Optional
 
-from lib.atomic_io import write_json_atomic
+from lib.atomic_io import parse_json, write_json_atomic
 from lib.cache import load_setup_command
 from lib.config import SetupConfig
 from lib.debian_rolling_update import DEBIAN_RELEASES, DEBIAN_UPDATE_BLOCKED, debian_update_command
@@ -28,10 +30,11 @@ from lib.remote_utils import run
 from lib.setup_common import prepare_validated_runtime_config
 from lib.setup_reboot import _REMOTE_HOST_RESTART, _restart_job_failed, _validated_boot_id
 from lib.ssh_utils import build_ssh_command, ssh_batch_mode, ssh_process_timeout, workspace_pinned_ssh
+from lib.validation import validate_network_ip
+from lib.validators import validate_host
 from lib.workspace import get_workspace_dir, set_workspace_dir
 
 
-_LOCALHOSTS = {"localhost", "127.0.0.1", "::1"}
 _SSH_POLL_INTERVAL = 5
 _DEBIAN_INSTALL_TIMEOUT = 3600
 _HA_WAIT_TIMEOUT = 1800
@@ -67,6 +70,15 @@ class _UpdateTarget:
     fingerprint: str
     debian_codename: str | None
     ha_node: str | None = None
+
+
+_RESUMABLE_HA_PHASES = {
+    "pending": (None, "draining", "drained"),
+    "patch-failed": ("drained",),
+    "patched": ("drained", "releasing", "released"),
+    "rebooted": ("drained", "releasing", "released"),
+    "complete": ("released",),
+}
 
 
 def _ssh_result(
@@ -120,12 +132,21 @@ def _command_error(result: subprocess.CompletedProcess[str], message: str) -> Ru
     return RuntimeError(f"{message} (exit {result.returncode})")
 
 
+def _failure_message(exc: BaseException) -> str:
+    # Subprocess exceptions can include the full command, SSH options and script.
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return "Remote command timed out"
+    if isinstance(exc, subprocess.SubprocessError):
+        return "Remote command failed"
+    return str(exc) or type(exc).__name__
+
+
 def _debian_probe(config: SetupConfig, action: str, codename: str = "") -> tuple[str, int | None, bool]:
     result = _ssh_result(config, debian_update_command(action, codename), timeout=90)
     if result.returncode:
         raise _command_error(result, "Debian health or package check failed")
     try:
-        report = json.loads(result.stdout)
+        report = parse_json(result.stdout)
         release, packages, reboot_required = (report[key] for key in ("codename", "packages", "reboot_required"))
         if (release not in DEBIAN_RELEASES or (codename and codename != release)
                 or type(reboot_required) is not bool
@@ -181,7 +202,7 @@ def _rolling_policy(config: SetupConfig, *, allow_ha: bool = False) -> bool:
     if result.returncode != 0:
         raise RuntimeError("Could not establish HA/Ceph maintenance policy")
     try:
-        policy = json.loads(result.stdout)
+        policy = parse_json(result.stdout)
     except (ValueError, TypeError) as exc:
         raise RuntimeError("Invalid HA/Ceph policy probe") from exc
     if not isinstance(policy, dict) or set(policy) != {"ha", "ceph"} or any(type(value) is not bool for value in policy.values()):
@@ -256,7 +277,7 @@ def _wait_for_ha(target: _UpdateTarget, *, drained: bool, timeout: int = _HA_WAI
             last_error = None
         time.sleep(min(_SSH_POLL_INTERVAL, max(0, deadline - time.monotonic())))
     transition = "evacuation" if drained else "return to scheduling"
-    detail = f": {last_error}" if last_error else ""
+    detail = f": {_failure_message(last_error)}" if last_error else ""
     raise RuntimeError(f"Timed out waiting for Proxmox HA to confirm {transition}{detail}")
 
 
@@ -364,6 +385,28 @@ def _print_summary(results: list[ClusterUpdateResult]) -> None:
     print("=" * 60)
 
 
+def _remote_identity(host: str) -> str:
+    """Compare saved addresses without DNS lookups or SSH connections."""
+    name = host.lower().removesuffix(".")
+    if name in {"localhost", "localhost.localdomain", "ip6-localhost"} or name.endswith(".localhost"):
+        raise ValueError("Rolling updates require remote targets")
+    try:
+        address = ipaddress.ip_address(validate_network_ip(name))
+    except ValueError:
+        if not validate_host(host):
+            raise ValueError("Invalid saved rolling-update host") from None
+        # SSH can interpret short or octal IPv4 strings as numeric addresses.
+        try:
+            address = ipaddress.IPv4Address(socket.inet_aton(name))
+        except OSError:
+            return name
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    if address.is_loopback or address.is_unspecified:
+        raise ValueError("Rolling updates require remote targets")
+    return str(address)
+
+
 def run_cluster_update(
     targets: list[str], *, workspace: Optional[str] = None,
     dry_run: bool = False, reboot_timeout: int = 300, resume: bool = False,
@@ -378,24 +421,37 @@ def run_cluster_update(
     if dry_run and resume:
         raise ValueError("--resume cannot be combined with --dry-run")
 
-    prepared: list[_UpdateTarget] = []
+    # Resolve the entire batch before contacting any machine.
+    selected = []
+    identities = set()
     results = []
     for target in targets:
         config = None
         try:
-            config = load_setup_command(target)
+            config = load_setup_command(target, require_unique=True)
             if config is None:
                 raise ValueError("No saved setup command found")
-            if config.host in _LOCALHOSTS:
-                raise ValueError("Rolling updates require remote targets")
-            is_proxmox = config.system_type == "server_proxmox"
-            if not is_proxmox and not include_debian:
+            identities.add(_remote_identity(config.host))
+            if config.system_type != "server_proxmox" and not include_debian:
                 raise ValueError("Rolling updates require remote server_proxmox configurations")
+            selected.append((target, config))
+        except (ValueError, RuntimeError, OSError) as exc:
+            results.append(ClusterUpdateResult(target, config.host if config else None, "failed", str(exc)))
+    if results:
+        print("Preflight failed; no systems were changed.")
+        _print_summary(results)
+        return 1
+    if len(identities) != len(targets):
+        raise ValueError("Rolling-update targets must resolve to distinct hosts")
+
+    prepared: list[_UpdateTarget] = []
+    for target, config in selected:
+        try:
             config.dry_run = dry_run
             fingerprint_data = json.dumps(config.to_dict(), sort_keys=True)
             debian_codename = None
             ha_node = None
-            if is_proxmox:
+            if config.system_type == "server_proxmox":
                 prepare_validated_runtime_config(config, workspace)
                 if dry_run:
                     _print_package_preview(target, config)
@@ -427,13 +483,11 @@ def run_cluster_update(
             fingerprint = hashlib.sha256(fingerprint_data.encode()).hexdigest()
             prepared.append(_UpdateTarget(target, config, fingerprint, debian_codename, ha_node))
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
-            results.append(ClusterUpdateResult(target, config.host if config else None, "failed", str(exc)))
+            results.append(ClusterUpdateResult(target, config.host, "failed", _failure_message(exc)))
     if len(prepared) != len(targets):
         print("Preflight failed; no systems were changed.")
         _print_summary(results)
         return 1
-    if len({target.config.host for target in prepared}) != len(targets):
-        raise ValueError("Rolling-update targets must resolve to distinct hosts")
 
     from basaltwater import _execute_patch_config
 
@@ -448,35 +502,38 @@ def run_cluster_update(
     try:
         previous = store.load()
         if resume:
-            if previous is None or previous.operation_type != "cluster-update":
+            if (previous is None or previous.operation_type != "cluster-update"
+                    or previous.resource != "ordered-nodes"):
                 raise ValueError("No rolling-update checkpoint to resume")
             saved = previous.context.get("nodes")
-            if not isinstance(saved, list) or len(saved) != len(nodes):
+            if (previous.phase not in {"prepared", "updating", "stopped", "resuming"}
+                    or not isinstance(saved, list) or len(saved) != len(nodes)):
                 raise ValueError("Invalid rolling-update checkpoint")
+            unfinished = False
             for target, expected, node in zip(prepared, nodes, saved):
                 if not isinstance(node, dict) or any(node.get(key) != expected[key] for key in ("target", "host", "fingerprint")):
                     raise ValueError("Resume requires the original ordered targets and unchanged saved configurations")
-                if node.get("phase") not in {"pending", "patch-failed", "patched", "rebooted", "complete"}:
+                phase = node.get("phase")
+                if not isinstance(phase, str) or phase not in _RESUMABLE_HA_PHASES:
                     raise ValueError("Interrupted mutation requires manual recovery before resume; inspect cluster-update.json")
-                stages = {
-                    "pending": {None, "draining", "drained"},
-                    "patch-failed": {"drained"},
-                    "patched": {"drained", "releasing", "released"},
-                    "rebooted": {"drained", "releasing", "released"},
-                    "complete": {"released"},
-                }
-                if node.get("ha_phase") not in (stages[node["phase"]] if target.ha_node else {None}):
+                if node.get("ha_phase") not in (_RESUMABLE_HA_PHASES[phase] if target.ha_node else (None,)):
                     raise ValueError("Uncertain HA maintenance transition; inspect native HA state and cluster-update.json")
+                if unfinished and (phase != "pending" or node.get("ha_phase") is not None):
+                    raise ValueError("Invalid rolling-update checkpoint order")
+                unfinished = phase != "complete"
                 try:
                     result = ClusterUpdateResult(**node["result"])
                 except (TypeError, KeyError) as exc:
                     raise ValueError("Invalid rolling-update result checkpoint") from exc
                 if result.target != node["target"] or result.host != node["host"]:
                     raise ValueError("Invalid rolling-update result identity")
-                if result.status not in {"pending", "failed", "skipped", "updated"} or not isinstance(result.details, str) or type(result.reboot_required) is not bool or type(result.rebooted) is not bool:
+                if (result.status not in ("pending", "failed", "skipped", "updated")
+                        or not isinstance(result.details, str)
+                        or type(result.reboot_required) is not bool or type(result.rebooted) is not bool):
                     raise ValueError("Invalid rolling-update result fields")
-                if node["phase"] == "complete" and result.status != "updated":
-                    raise ValueError("Invalid completed rolling-update result")
+                if ((phase == "complete") != (result.status == "updated")
+                        or (result.rebooted and phase not in {"complete", "rebooted"})):
+                    raise ValueError("Inconsistent rolling-update phase and result")
             nodes = saved
             record = store.transition(previous.operation_id, "resuming", expected_record=previous)
         else:
@@ -489,6 +546,9 @@ def run_cluster_update(
         for index, (target, node, result) in enumerate(zip(prepared, nodes, results)):
             if node["phase"] == "complete":
                 continue
+            if node["phase"] == "rebooted":
+                # Manual recovery records a verified reboot by changing only the phase.
+                result.reboot_required = result.rebooted = True
             try:
                 if target.ha_node and node.get("ha_phase") in {"releasing", "released"}:
                     _finish_ha(target, node, checkpoint)
@@ -550,8 +610,13 @@ def run_cluster_update(
                 node["result"] = asdict(result)
                 checkpoint()
             except (Exception, KeyboardInterrupt) as exc:
-                result.status = "failed"
-                result.details = str(exc) or type(exc).__name__
+                if node["phase"] == "complete":
+                    # Verification succeeded. A checkpoint failure must not turn
+                    # the completed node into a retryable or inconsistent record.
+                    print(f"Could not checkpoint completion of {target.name}: {_failure_message(exc)}")
+                else:
+                    result.status = "failed"
+                    result.details = _failure_message(exc)
                 node["result"] = asdict(result)
                 for later, skipped in zip(nodes[index + 1:], results[index + 1:]):
                     if later["phase"] != "complete":

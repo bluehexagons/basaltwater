@@ -496,7 +496,7 @@ def _setup_lookup_labels(path: str, record: dict[str, Any]) -> tuple[str | None,
     return friendly_name, tags
 
 
-def _find_cache_by_name(name: str) -> Optional[SetupConfig]:
+def _find_cache_by_name(name: str, *, require_unique: bool) -> Optional[SetupConfig]:
     """Select a name/tag using lookup metadata before decoding setup policy."""
     needle = name.lower()
     matches: list[tuple[str, str, dict[str, Any]]] = []
@@ -508,6 +508,11 @@ def _find_cache_by_name(name: str) -> Optional[SetupConfig]:
             matches.append((friendly_name or record["host"], path, record))
     if not matches:
         return None
+    if require_unique:
+        if len(matches) > 1:
+            raise ValueError("Ambiguous saved setup name or tag; use the saved host address")
+        _label, path, record = matches[0]
+        return _decode_setup_cache(path, record["host"], record)
     # Retain the existing friendly-name/host ordering for shared tags.
     _label, path, record = min(matches, key=lambda match: (match[0].lower(), match[1]))
     config = _load_cache_file(path, record["host"])
@@ -516,15 +521,15 @@ def _find_cache_by_name(name: str) -> Optional[SetupConfig]:
     return config
 
 
-def load_setup_command(host: str) -> Optional[SetupConfig]:
-    """Load the exact host, or resolve a non-IP name/tag to its selected setup."""
+def load_setup_command(host: str, *, require_unique: bool = False) -> Optional[SetupConfig]:
+    """Prefer an exact host, optionally refusing ambiguous name or tag fallbacks."""
     cache_path = _cache_path_for_host(host)
     if os.path.lexists(cache_path):
         return _load_cache_file(cache_path, host)
     try:
         validate_network_ip(host, "Setup cache address")
     except ValueError:
-        return _find_cache_by_name(host)
+        return _find_cache_by_name(host, require_unique=require_unique)
     return None
 
 
