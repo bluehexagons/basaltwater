@@ -9,7 +9,7 @@ import re
 import shlex
 import shutil
 
-from common.cachyos_steps import _directory, _tool_path
+from common.cachyos_steps import _directory, _tool_path, installed_package_names
 from lib.remote_utils import CommandExecutionError, CommandTimeoutError, run
 from lib.validation import validate_arch_package_name, validate_filesystem_path
 
@@ -24,10 +24,13 @@ def package_version(package: str) -> str | None:
     """Query package metadata without launching applications or self-updaters."""
     package = validate_arch_package_name(package)
     result = run(["pacman", "-Q", "--", package], capture_output=True, check=False, timeout=15)
-    if result.returncode == 1:
+    # A failed targeted query alone cannot establish that it is safe to
+    # install. Confirm absence independently of localized pacman diagnostics.
+    if result.returncode == 1 and not result.stdout and package not in installed_package_names():
         return None
     parts = (result.stdout or "").split()
-    if result.returncode or len(parts) != 2 or parts[0] != package or not re.fullmatch(_PACKAGE_VERSION, parts[1]):
+    if (result.returncode or result.stderr or len(parts) != 2 or parts[0] != package
+            or not re.fullmatch(_PACKAGE_VERSION, parts[1])):
         raise RuntimeError(f"Cannot determine {package} package state; inspect pacman before retrying")
     return parts[1]
 

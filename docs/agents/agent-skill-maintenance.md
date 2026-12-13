@@ -95,6 +95,14 @@ The Linux installer copies `SKILL.md`, `references/`, `scripts/`, `assets/` and
 256 KiB. Executable resources retain execute permission. Personal skills,
 unrelated files and user configuration stay with their owner.
 
+Keep the ownership marker on its own line under `metadata` in the opening
+front matter. Close the header with `---` before writing instructions.
+The Linux installer and catalog check stop at the first delimiter and reject
+an unclosed header containing a fenced example. Quoting the marker in the
+body does not authorize replacement or removal.
+If the resource inventory is writable by group or others, inspect
+its contents and ownership before restoring its private mode and retrying.
+
 | Observation | Recovery |
 | --- | --- |
 | Same-name personal entrypoint or unsafe path | Inspect ownership and the managed marker. Resolve symlinks, special files or wrong owners before retrying. Never relabel personal content to force setup. |

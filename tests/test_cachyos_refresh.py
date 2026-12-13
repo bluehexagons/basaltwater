@@ -205,6 +205,26 @@ class CachyOSRefreshTests(unittest.TestCase):
         self.assertIn("completed_at", data)
         self.assertEqual(data["observations"], [])
 
+    def test_saved_selection_limit_counts_json_formatting_and_preserves_previous_record(self):
+        from lib.cachyos import preflight_cachyos
+
+        refresh.save_successful_setup(self.config())
+        previous = self.record.read_bytes()
+        config = self.config("--notify", "webhook", "https://example.org/private-target")
+        with patch("lib.cachyos_ssh_policy.resolve_ssh_policy"):
+            preview = replace(config, dry_run=True)
+            size = len(json.dumps(refresh.saved_setup_record(config), indent=2).encode()) + 1
+            with patch.object(refresh, "_MAX_REPLAY_BYTES", size - 1):
+                with self.assertRaisesRegex(ValueError, "saved selection limit"):
+                    preflight_cachyos(preview)
+                with self.assertRaisesRegex(ValueError, "saved selection limit"):
+                    refresh.save_successful_setup(config)
+                self.assertEqual(self.record.read_bytes(), previous)
+            with patch.object(refresh, "_MAX_REPLAY_BYTES", size):
+                refresh.save_successful_setup(config)
+                self.assertEqual(self.record.stat().st_size, size)
+                self.assertEqual(refresh.load_saved_setup()[1].notify_specs, config.notify_specs)
+
     def test_saved_agents_survive_changed_profile_defaults(self):
         for options, expected in (
             ((), ["gh", "codex"]),

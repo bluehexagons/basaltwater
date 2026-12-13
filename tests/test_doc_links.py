@@ -97,6 +97,13 @@ class DocumentationLinkTests(unittest.TestCase):
         self.assertEqual(len(broken["errors"]), 4)
         self.assertIn("missing SKILL.md", broken["errors"][0])
 
+    def test_skill_audit_ignores_discovery_fields_in_markdown_examples(self) -> None:
+        sample = "```yaml\nname: task\ndescription: Example\nmetadata:\n  managed-by: basaltwater\n```\n---\nBody\n"
+        for boundary in ("---\n", "---  \n", "...\n", ""):
+            with self.subTest(boundary=boundary):
+                self.write("task/SKILL.md", "---\n" + boundary + sample)
+                self.assertFalse(audit(self.root)["ok"])
+
     def test_multiline_label_reports_start_of_link(self) -> None:
         self.write("README.md", "See [broken\nreference](missing.md)\n")
         self.assertEqual(check_links(self.root), ["README.md:1: missing local path: missing.md"])

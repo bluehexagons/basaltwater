@@ -95,7 +95,9 @@ place. Deferred cleanup can run on a later setup invocation.
 Codex and OpenCode receive the CachyOS workstation, workspace, desktop, shared
 subagent, and (when T3 is selected or retained) T3 and T3-preview browser skills
 under `~/.agents/skills`. Claude
-receives the selected catalog under `~/.claude/skills`. Standard VM, XRDP, gateway,
+receives the selected catalog under `~/.claude/skills`. Antigravity-only setup
+skips managed skills and context budgets. In a mixed selection these steps
+apply to the other selected providers. Standard VM, XRDP, gateway,
 managed-Playwright, and Godot-web skills are not installed. The preview skill uses
 only tools exposed to the session and existing project/browser alternatives.
 Personal skills are
@@ -146,7 +148,8 @@ successful report proves only the observations it lists; it does not prove GPU
 rendering, desktop input, provider authentication, or an end-to-end thread.
 The command runs without the Debian maintenance confirmation, including with
 `--json` in a noninteractive session. Browser observations recognize Chromium,
-Firefox, LibreWolf, and Cachy Browser native packages. An absent optional browser
+Firefox, LibreWolf, Cachy Browser, and Brave (`brave-bin`) native packages.
+An absent optional browser
 package does not mean there is no usable browser; custom installations are not
 inventoried, and the doctor does not launch a browser to test it.
 
@@ -155,20 +158,31 @@ inactive selected web service, or broken selected CLI is reported as failed.
 An invalid or unreadable saved selection produces a failed configuration
 observation; missing setup history remains normal absence. Inspect the local
 record and rerun an explicit setup selection to restore selection-aware checks.
-Desktop selections also check the native T3 executable and managed login startup;
-an active managed web service in desktop mode or active upstream T3 service
-alongside a selected Basaltwater T3 mode is reported as a conflict.
-Selected media/graphics, desktop, streaming, sysadmin, and publishing commands
-also receive PATH presence checks without launching them. Remmina's selected
-protocol/secret dependencies are checked as packages. Command presence does not
-verify runtime behavior or executable ownership; setup performs its own readiness checks.
+Desktop selections also check managed login startup and verify that both the
+T3 launcher and Electron binary are executable and owned by `t3code-bin`.
+`service.t3code` reports current web service activity. `startup.t3code-web`
+checks login enablement separately. Web mode needs persistent enablement.
+Desktop mode expects the managed web service to be stopped and disabled or
+absent. An upstream T3 unit blocks setup for either mode even when inactive.
+If the user bus is unavailable, repeat the checks in the desktop session.
+The doctor uses setup's search order for selected tools, checking `~/.local/bin`
+and `~/.opencode/bin` before the inherited PATH. It checks media, graphics,
+desktop, streaming, sysadmin, and publishing commands without launching them.
+For Material Maker, butler, and SteamCMD, `software.*` reports package presence
+and `tool.*` checks that the package owns the first executable found. If only
+the latter fails, check for a missing command or a PATH override.
+Remmina's selected protocol and secret storage dependencies are checked as packages.
 Missing unselected browsers remain informational. It also reports failed units,
 root and home filesystem capacity, booted kernel module presence,
 firmware/encryption observations,
 non-loopback listeners, and potentially broad saved UFW input rules, including
 port ranges and Sunshine UDP. It distinguishes broad allows preceded by covering
-unconditional denies from uncovered or unparsed rules needing review. It never
-elevates privileges; saved rules do not prove effective packet filtering.
+unconditional denies from uncovered or unparsed rules needing review.
+Incomplete listener output leaves unconfirmed ports deferred. The doctor skips
+a rules file if it is unreadable, symlinked, larger than 1 MiB or contains a
+line longer than 8,192 characters. It still flags broad rules found in the
+other file. It never elevates privileges. Saved rules do not prove effective
+packet filtering.
 When SSH policy is saved, it checks managed service activity and boot enablement
 and reports an active password bootstrap window separately. These observations
 do not verify authentication, key usability, or client connectivity.
@@ -185,10 +199,12 @@ Update observations use existing pacman metadata, which may be stale and does no
 cover AUR releases. Setup prints the same host observations before installing
 packages.
 
-Successful setup and refresh also print best-effort system restart advice from
-the booted kernel's modules and core-package installation dates. Unavailable
-evidence is labelled unknown or incomplete, and CachyOS is never rebooted
-automatically. Follow distro and firmware notices too; see
+Check `health.restart` for the same best-effort restart advice printed after
+setup and refresh. A core package can change after boot even while
+`health.kernel` finds the running kernel's module tree. Restart recommendations
+and incomplete checks both appear in `--attention` as deferred. Read the reason
+to distinguish them. Basaltwater never reboots CachyOS automatically. Follow
+distro and firmware notices too. See
 [restart notices](cachyos-refresh.md#system-restart-notices).
 
 To check your first setup, record its CachyOS, Plasma, kernel, GPU/driver,

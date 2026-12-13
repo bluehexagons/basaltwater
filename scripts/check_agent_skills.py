@@ -7,18 +7,20 @@ import argparse
 import json
 from pathlib import Path
 import re
+import sys
 from urllib.parse import unquote, urlsplit
 
-if __package__:
-    from .check_doc_links import ROOT, markdown_links
-else:
-    from check_doc_links import ROOT, markdown_links
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from lib.agent_skill_metadata import has_managed_metadata, skill_front_matter
+from scripts.check_doc_links import ROOT, markdown_links
 
 
 def _metadata(entry: Path, text: str) -> list[str]:
     """Check the repository's single-line discovery fields without a YAML dependency."""
-    header, separator, body = text.removeprefix("---\n").partition("\n---\n")
-    if not text.startswith("---\n") or not separator or not body.strip():
+    header, body = skill_front_matter(text)
+    if not header.strip() or not body.strip():
         return ["expected front matter followed by instructions"]
     errors = []
     if re.findall(r"(?m)^name: (.*)$", header) != [entry.parent.name]:
@@ -26,7 +28,7 @@ def _metadata(entry: Path, text: str) -> list[str]:
     descriptions = re.findall(r"(?m)^description: (.*)$", header)
     if len(descriptions) != 1 or not descriptions[0].strip():
         errors.append("expected one single-line description")
-    if not re.search(r"(?m)^metadata:\n(?:  .*\n)*?  managed-by: basaltwater$", header):
+    if not has_managed_metadata(header):
         errors.append("missing managed-by marker under metadata")
     return errors
 

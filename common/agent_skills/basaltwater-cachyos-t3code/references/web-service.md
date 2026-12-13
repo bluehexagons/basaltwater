@@ -1,9 +1,9 @@
 # Managed CachyOS T3 web service
 
-Use the existing desktop account. This service follows the login session.
-Setup leaves lingering off. Its home is `~/.local/share/basaltwater/cachyos-t3`.
-Web history and credentials live in `data` there. Older units and desktop
-used `~/.t3`. No automatic migration occurs.
+Use the existing desktop account. Setup does not enable lingering. The service
+follows the login session and stores web history and credentials under
+`~/.local/share/basaltwater/cachyos-t3/data`. Older units and desktop use
+`~/.t3`. No automatic migration occurs.
 
 ## Verify activation
 
@@ -23,8 +23,10 @@ Redact application and provider output. Never log pairing credentials.
 ## Pair or connect
 
 Default bind is `127.0.0.1:3773`. For approved LAN access choose a stable
-private IPv4 with `--web-interface-host` at setup. UFW needs explicit
-`--lan-access` or `--access-source`. Open the printed one-time URL in the
+private IPv4 with `--web-interface-host` at setup. Review
+[SSH and firewall defaults](../../basaltwater-cachyos-workstation/SKILL.md).
+Enabling SSH can select LAN access automatically without changing the bind.
+Open the printed one-time URL in the
 browser or desktop client. The bare address shows a pairing form.
 
 ```fish
@@ -49,11 +51,12 @@ Compatible signed-in clients connect automatically. Manage each in
 
 ## Update and recover
 
-Use [setup](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-maintenance.md) with saved host, port
-and workspace options. Direct npm installs bypass staging. Setup validates
-CLI, native PTY shell and unit while the current service stays available.
-After saved state and notifications a detached user worker activates and
-checks HTTP. The final reload can disconnect local and remote T3 terminals.
+Use [refresh](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-refresh.md)
+to keep saved host, port and workspace options. Direct npm installs bypass
+staging. Setup validates the CLI, native PTY shell, unit and existing V2 web
+database while the current service stays available. After saved state and
+notifications a detached worker rechecks compatibility, activates the
+candidate and checks HTTP. Reload can disconnect local and remote terminals.
 
 Finish active work first. Saved threads can continue on a new message.
 Automatic continuation depends on **Continue threads after server update**.
@@ -61,11 +64,14 @@ Queued turns need Resume. Approvals can lapse.
 
 - Success retains current and previous releases and the stable `bin/t3` link.
 - Failed activation restores runtime and unit. Database migrations remain.
-  Preserve `.activation` snapshots. Resolve the service error and rerun setup.
+  If the previous runtime cannot verify compatibility, recovery leaves the
+  service disabled. Preserve both releases, data and `.activation` snapshots.
+  [Inspect the journals](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-t3-maintenance.md)
+  and retry with a compatible runtime.
   External changes to the unit or CLI link stop recovery for manual review.
 - For an authorized persistent stop use
   `systemctl --user disable --now basaltwater-cachyos-t3.service`.
-  Omitting the interface flag retains the selection.
+  Refresh can reactivate a saved web selection.
 
 ## Resource pressure
 

@@ -30,7 +30,7 @@ OUTPUT_LIMIT = 16384
 DEVELOPMENT_VERSION_COMMANDS = frozenset((
     "cc", "clang", "clang-format", "clang-tidy", "llvm-symbolizer",
 ))
-BROWSER_PACKAGES = ("chromium", "firefox", "cachy-browser", "librewolf-bin")
+BROWSER_PACKAGES = ("chromium", "firefox", "cachy-browser", "librewolf-bin", "brave-bin")
 PACKAGES = (
     "plasma-workspace", "kwin", "wayland", "pipewire", "wireplumber",
     "xdg-desktop-portal", "xdg-desktop-portal-kde", "at-spi2-core",
@@ -234,13 +234,14 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             selected_packages.update({
                 package: desktop_automation_requested(config) for package in CACHYOS_AUTOMATION_PACKAGES
             })
+            tool_path = _tool_path(home)
             observed_commands = set()
             if config.install_game_dev:
                 selected_packages.update({package: True for package in GAME_DEV_PACKAGES})
                 for command in GAME_DEV_COMMANDS:
                     if command == "python" and config.install_python:
                         continue  # The language selection performs its version probe below.
-                    executable = shutil.which(command)
+                    executable = shutil.which(command, path=tool_path)
                     available = executable is not None
                     version = None
                     if executable and command in DEVELOPMENT_VERSION_COMMANDS:
@@ -275,6 +276,7 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                        "User-local NVM loaded; use basaltw node status in each project to check its runtime."
                        if version else "User-local NVM missing, unsafe, or unloadable; inspect ~/.nvm and rerun --node-versions.",
                        selected=True, version=version)
+            aur_owners: dict[str, str | None] = {}
             for command, packages in selected_software(config):
                 version = None
                 for package in packages:
@@ -284,6 +286,7 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                     if status == "ok" and len(parts) == 2 and parts[0] == package and _VERSION.fullmatch(parts[1]):
                         version = parts[1]
                         break
+                aur_owners[command] = package if version else None
                 record("software." + command, "available" if version else "failed",
                        "Selected package installed; application and publishing behavior not tested."
                        if version else "Selected package missing or query inconclusive; inspect its original package manager.",
@@ -300,7 +303,7 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                 selected_packages.update({package: True for package in CACHYOS_REMMINA_PACKAGES})
             native_commands = [command for field, command, _ in CACHYOS_DESKTOP_PACKAGES
                                if getattr(config, field)]
-            native_commands.extend(command for command, _ in selected_software(config))
+            native_commands.extend(aur_owners)
             for enabled, selected_commands in (
                 (config.install_av_tools, CACHYOS_AV_COMMANDS),
                 (config.install_audio_tools, CACHYOS_AUDIO_COMMANDS),
@@ -316,7 +319,16 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             for command in dict.fromkeys(native_commands):
                 if command in observed_commands:
                     continue
-                available = shutil.which(command) is not None
+                executable = shutil.which(command, path=tool_path)
+                if executable and command in aur_owners:
+                    status, package_owner = _probe(["/usr/bin/pacman", "-Qqo", "--", executable], uid)
+                    owned = status == "ok" and package_owner.strip() == aur_owners[command]
+                    record("tool." + command, "available" if owned else "failed",
+                           "Selected package owns the executable. Application behavior untested."
+                           if owned else "Could not verify executable ownership. Check the selected package and PATH.",
+                           selected=True)
+                    continue
+                available = executable is not None
                 record("tool." + command, "available" if available else "failed",
                        "Selected native command found; application, media, graphics, and network behavior not tested."
                        if available else "Selected native command missing; inspect PATH and its original package manager.",
@@ -343,7 +355,7 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                 commands.append("godot")
             for command in commands:
                 if command == "antigravity":
-                    executable = shutil.which("agy", path=_tool_path(home))
+                    executable = shutil.which("agy", path=tool_path)
                     version = None
                     if executable:
                         status, output = _probe(
@@ -358,7 +370,7 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                            else "agy is missing or its version check failed; inspect the existing install.",
                            selected=True, version=version)
                     continue
-                executable = shutil.which(command)
+                executable = shutil.which(command, path=tool_path)
                 status, output = _probe([executable, "version" if command == "go" else "--version"], uid) if executable else ("missing", "")
                 version = _observed_version(status, output)
                 record("tool." + command, "available" if status == "ok" else "failed",
@@ -440,8 +452,6 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             ("session.systemd", "default.target"),
             ("session.pipewire", "pipewire.service"),
             ("session.wireplumber", "wireplumber.service"),
-            ("service.t3code", "basaltwater-cachyos-t3.service"),
-            ("service.t3code-upstream", "t3code.service"),
         ):
             status, output = ("missing", "")
             if bus_ready:
@@ -449,32 +459,27 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                     "/usr/bin/systemctl", "--user", "--no-pager", "is-active", unit,
                 ], uid)
             active = status == "ok" and output.strip() == "active"
-            selected = bool(config.web_interfaces) if config is not None and name == "service.t3code" else None
-            conflict = active and config is not None and (
-                (config.t3code_desktop and name == "service.t3code") or
-                ((config.t3code_desktop or config.web_interfaces) and name == "service.t3code-upstream")
-            )
-            record(name, "failed" if conflict else "available" if active else "failed" if selected else "deferred",
-                   "Upstream T3 user service active alongside a Basaltwater T3 selection; manage it with its original installer."
-                   if conflict and name == "service.t3code-upstream" else
-                   "Managed web service active while desktop mode is selected; finish active work and rerun --t3code-desktop."
-                   if conflict else "User unit active; functional readiness is not verified." if active else
-                   ("Selected web service inactive; inspect systemctl --user status basaltwater-cachyos-t3."
-                    if selected else "Managed web service inactive; expected for --t3code-desktop. Desktop health is checked in the app."
-                    if config is not None and config.t3code_desktop and name == "service.t3code" else
-                    "User unit not observed active; inspect with systemctl --user. Selection may be unknown."), selected=selected)
+            record(name, "available" if active else "deferred",
+                   "User unit active. Functional readiness is unverified." if active else
+                   "User unit not observed active. Inspect with systemctl --user.")
 
-        if config is not None and (config.web_interfaces or config.t3code_desktop):
+        from lib.cachyos_health import (
+            collect_host_health, collect_network_health, collect_sunshine_health, collect_t3_storage_health,
+            collect_ssh_health, collect_t3_service_health,
+        )
+
+        web = bool(config and config.web_interfaces)
+        desktop = bool(config and config.t3code_desktop)
+        for name, state, reason in collect_t3_service_health(_probe, uid, bus_ready=bus_ready, web=web, desktop=desktop):
+            selected = web if config is not None and name != "service.t3code-upstream" else None
+            record(name, state, reason, selected=selected)
+
+        if web or desktop:
             from common.cachyos_t3 import collect_completion_health
 
             if completion := collect_completion_health(home):
                 state, reason = completion
                 record("configuration.t3-completion", state, reason, selected=True)
-
-        from lib.cachyos_health import (
-            collect_host_health, collect_network_health, collect_sunshine_health, collect_t3_storage_health,
-            collect_ssh_health,
-        )
 
         if config is not None and config.install_ssh is not None:
             for name, state, reason in collect_ssh_health(_probe, uid, enabled=config.install_ssh):
@@ -483,14 +488,19 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             for name, state, reason in collect_sunshine_health(_probe, uid, bus_ready=bus_ready):
                 record(name, state, reason, selected=True)
         if config is not None and config.t3code_desktop:
+            from common.cachyos_t3 import desktop_package_issue
             from common.cachyos_t3_desktop import collect_autostart_health
+
+            def desktop_owner(path: str) -> str | None:
+                status, output = _probe(["/usr/bin/pacman", "-Qqo", "--", path], uid)
+                return output.strip() if status == "ok" else None
 
             state, reason = collect_autostart_health(home)
             record("startup.t3code-desktop", state, reason, selected=True)
-            available = shutil.which("t3code", path="/usr/bin:/bin") is not None
-            record("tool.t3code", "available" if available else "failed",
-                   "Native T3 desktop executable found; application behavior not tested." if available else
-                   "T3 desktop executable missing; repair t3code-bin with its original package manager.", selected=True)
+            issue = desktop_package_issue(desktop_owner)
+            record("tool.t3code", "failed" if issue else "available",
+                   issue or "Verified the packaged T3 desktop launcher and executable without launching the app.",
+                   selected=True)
             for name, state, reason in collect_t3_storage_health(home, uid):
                 record(name, state, reason, selected=True)
         if config is not None and config.notify_specs:

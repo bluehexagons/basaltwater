@@ -193,12 +193,14 @@ def preflight_cachyos(config: SetupConfig) -> None:
     """Read-only checks; dry-run plans can also be generated on the CI host."""
     validate_cachyos_config(config)
     config.validate_agent_provider_selection()
+    from lib.cachyos_refresh import saved_setup_record
     from lib.cachyos_ssh_policy import resolve_ssh_policy
 
     target_is_cachyos = is_cachyos()
     if config.dry_run:
         resolve_ssh_policy(config, target_is_cachyos=target_is_cachyos)
         validate_cachyos_config(config)
+        saved_setup_record(config)
         return
     if not target_is_cachyos or platform.machine() != "x86_64":
         raise ValueError("agent_cachyos requires CachyOS on x86_64")
@@ -247,6 +249,7 @@ def preflight_cachyos(config: SetupConfig) -> None:
         preflight(config)
     resolve_ssh_policy(config, target_is_cachyos=target_is_cachyos)
     validate_cachyos_config(config)
+    saved_setup_record(config)
     from common.cachyos_ssh import preflight as preflight_ssh
 
     preflight_ssh(config)

@@ -62,9 +62,13 @@ restore. Desktop setup and refresh migrate the older
 skips an absent executable.
 Normal quit leaves it stopped for this session. KDE's Autostart settings can
 disable it; desktop setup/refresh re-enables it. Custom entries and symlinks at
-the managed destination are refused before changes. Doctor checks startup
-configuration and executable presence without launching Electron; verify a
-provider thread and terminal after setup's worker runs or at a later login.
+the managed destination are refused before changes.
+
+The doctor checks startup configuration without launching Electron. Setup and
+the doctor both verify that `/usr/bin/t3code` and `/opt/t3code-bin/t3code`
+are executable and owned by `t3code-bin`. If `package.t3code-bin` passes but
+`tool.t3code` fails, inspect the reported file with `pacman -Qo` and check the
+package with `pacman -Qk t3code-bin` before retrying setup.
 
 Use the app's provider settings, local provider login, and absolute provider
 binary paths if KDE's PATH differs from the shell. Verify a thread and terminal

@@ -11,12 +11,39 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from common import cachyos_reboot as reboot
 from lib import cachyos_doctor as doctor
 from lib import cachyos_health as health
 from lib.config import SetupConfig
 
 
 class HealthTests(unittest.TestCase):
+    def setUp(self):
+        self.restart = self.enterContext(patch.object(
+            reboot, "collect_reboot_notice", return_value=reboot.RebootNotice((), (), True),
+        ))
+
+    def test_restart_advice_includes_partial_evidence_without_failing_setup(self):
+        reason = "glibc was installed or updated after this boot"
+        for reasons, unknown, state, message in (
+            ((), (), "available", "No kernel/core-package restart signal"),
+            ((), ("unavailable",), "deferred", "unknown"),
+            ((reason,), (), "deferred", reason),
+            ((reason,), ("unavailable",), "deferred", reason),
+        ):
+            self.restart.return_value = reboot.RebootNotice(reasons, unknown, True)
+            with self.subTest(reasons=reasons, unknown=unknown), \
+                    patch.object(health.shutil, "disk_usage", side_effect=PermissionError), \
+                    patch.object(Path, "is_dir", return_value=True):
+                result = {key: (status, detail) for key, status, detail in
+                          health.collect_host_health(lambda *_: ("error", ""), 1000)}
+                self.assertEqual(result["health.kernel"][0], "available")
+                status, detail = result["health.restart"]
+                self.assertEqual(status, state)
+                self.assertIn(message, detail)
+                if reasons and unknown:
+                    self.assertIn("incomplete", detail)
+
     def test_ssh_policy_and_bootstrap_deadline_are_observed_without_activation(self):
         def collect(*, enabled=True, main=None, window=None):
             calls = []
@@ -40,6 +67,7 @@ class HealthTests(unittest.TestCase):
         self.assertIn("not verified", result["service.ssh"][1])
         self.assertEqual(result["security.ssh-bootstrap"][0], "deferred")
         for changes in ({"RuntimeMaxUSec": "infinity"}, {"RuntimeMaxUSec": "61min"},
+                        {"RuntimeMaxUSec": "1" * 5000 + "s"},
                         {"Transient": "no"}, {"Restart": "always"}, {"KillMode": "process"}):
             self.assertEqual(collect(main=main, window=window | changes)["security.ssh-bootstrap"][0], "failed")
         self.assertEqual(collect(enabled=False, main=main, window=window)["security.ssh-bootstrap"][0], "failed")
@@ -170,7 +198,7 @@ class HealthTests(unittest.TestCase):
     def test_listeners_and_saved_rules_are_advisory_and_redacted(self):
         output = "LISTEN 0 511 0.0.0.0:3773 0.0.0.0:*\nLISTEN 0 511 127.0.0.1:47990 0.0.0.0:*\n"
         rules = "-A ufw-user-input -p tcp --dport 3773 -j ACCEPT\n# private-personal-data\n"
-        with patch.object(Path, "read_text", return_value=rules):
+        with patch.object(health, "read_regular_file", return_value=rules.encode()):
             result = {name: (state, reason) for name, state, reason in
                       health.collect_network_health(lambda *_: ("ok", output), 1000)}
         self.assertEqual(result["network.t3"][0], "deferred")
@@ -180,10 +208,51 @@ class HealthTests(unittest.TestCase):
         self.assertNotIn("0.0.0.0", str(result))
 
     def test_unavailable_listener_probe_never_claims_no_exposure(self):
-        with patch.object(Path, "read_text", side_effect=PermissionError):
+        with patch.object(health, "read_regular_file", side_effect=PermissionError):
             result = health.collect_network_health(lambda *_: ("error", "private"), 1000)
         self.assertTrue(all(state == "deferred" for _, state, _ in result))
         self.assertIn("unknown", result[-1][2])
+
+    def test_incomplete_listener_output_does_not_hide_valid_observations(self):
+        with patch.object(health, "read_regular_file", return_value=b""):
+            for row in ("private diagnostic", "LISTEN 0 1 *:bad *:*", "LISTEN 0 1 *:" + "1" * 5000 + " *:*"):
+                output = row + "\nLISTEN 0 1 *:3773 *:*\n"
+                result = {key: (state, detail) for key, state, detail in
+                          health.collect_network_health(lambda *_: ("ok", output), 1000)}
+                self.assertIn("Non-loopback", result["network.t3"][1])
+                self.assertEqual(result["network.ssh"][0], "deferred")
+                self.assertNotIn("private", str(result))
+
+    def test_listener_scope_handles_local_aliases_and_ipv6(self):
+        output = ("LISTEN 0 1 127.0.0.2:22 *:*\nLISTEN 0 1 [::1]:3773 *:*\n"
+                  "LISTEN 0 1 [::ffff:127.0.0.1]:22 *:*\n"
+                  "LISTEN 0 1 127.0.0.1%lo:2222 *:*\nLISTEN 0 1 [::]:47990 *:*\n")
+        with patch.object(health, "read_regular_file", return_value=b""):
+            result = {key: state for key, state, _ in health.collect_network_health(lambda *_: ("ok", output), 1000)}
+        self.assertEqual(result["network.ssh"], "available")
+        self.assertEqual(result["network.ssh-bootstrap"], "available")
+        self.assertEqual(result["network.t3"], "available")
+        self.assertEqual(result["network.sunshine"], "deferred")
+
+    def test_invalid_saved_rules_leave_other_diagnostics_intact(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "user.rules"
+            other = Path(temporary) / "user6.rules"
+            other.write_text("")
+            with patch.object(health, "UFW_RULE_FILES", (path, other)):
+                for content in (b"private\xff", b"x" * (1024 * 1024 + 1), b"#" + b"x" * 9000):
+                    path.write_bytes(content)
+                    result = health.collect_network_health(lambda *_: ("ok", ""), 1000)
+                    self.assertIn("unknown", result[-1][2])
+                    self.assertNotIn("private", str(result))
+                    self.assertEqual(result[0][1], "available")
+                path.unlink()
+                path.symlink_to(other)
+                result = health.collect_network_health(lambda *_: ("ok", ""), 1000)
+                self.assertIn("unknown", result[-1][2])
+                other.write_text("-A ufw6-user-input -p tcp --dport 22 -j ACCEPT\n")
+                result = health.collect_network_health(lambda *_: ("ok", ""), 1000)
+                self.assertIn("Unrestricted", result[-1][2])
 
     def test_broad_allows_behind_full_protocol_guards_are_distinguished(self):
         rules = "\n".join([
@@ -193,7 +262,7 @@ class HealthTests(unittest.TestCase):
             "-A ufw-user-input -p tcp --dport 3773 -j ACCEPT",
             "-A ufw-user-input -p udp --dport 3773 -j ACCEPT",
         ])
-        with patch.object(Path, "read_text", return_value=rules):
+        with patch.object(health, "read_regular_file", return_value=rules.encode()):
             result = health.collect_network_health(lambda *_: ("ok", ""), 1000)[-1]
         self.assertEqual(result[1], "deferred")
         self.assertIn("follow covering deny", result[2])
@@ -224,11 +293,12 @@ class HealthTests(unittest.TestCase):
             if "-Qu" in command:
                 return "ok", "package 1 -> 2\n"
             return "ok", "/dev/nvme0n1p2\n"
+        self.restart.return_value = reboot.RebootNotice((), ("unknown",), False)
         with patch.object(health.shutil, "disk_usage", return_value=SimpleNamespace(free=1024)), \
-                patch.object(Path, "is_dir", return_value=False), \
-                patch.object(health.platform, "release", return_value="7.2-test"):
+                patch.object(Path, "is_dir", return_value=False):
             result = {name: (state, reason) for name, state, reason in health.collect_host_health(probe, 1000)}
         self.assertEqual(result["health.system-units"][0], "failed")
+        self.assertEqual(result["health.kernel"][0], "deferred")
         self.assertEqual(result["health.capacity"][0], "failed")
         self.assertIn("stale", result["health.updates"][1])
         self.assertIn("shelly list-updates aur", result["health.updates"][1])
@@ -261,8 +331,7 @@ class HealthTests(unittest.TestCase):
 
             with self.subTest(output=output), \
                     patch.object(health.shutil, "disk_usage", return_value=SimpleNamespace(free=10 * 1024 ** 3)), \
-                    patch.object(Path, "is_dir", return_value=True), \
-                    patch.object(health.platform, "release", return_value="7.2-test"):
+                    patch.object(Path, "is_dir", return_value=True):
                 result = {name: (state, reason) for name, state, reason in health.collect_host_health(probe, 1000)}
             self.assertEqual(result["health.mirrors"][0], expected)
             self.assertIn(["/usr/bin/systemctl", "show", "cachyos-rate-mirrors.service",
@@ -304,7 +373,10 @@ class HealthTests(unittest.TestCase):
             stack.enter_context(patch.object(doctor, "is_cachyos", return_value=True))
             stack.enter_context(patch.object(doctor.platform, "machine", return_value="x86_64"))
             stack.enter_context(patch.object(doctor, "_owned_socket", return_value=True))
-            stack.enter_context(patch.object(doctor, "_probe", return_value=("error", "private")))
+            stack.enter_context(patch.object(doctor, "_probe", side_effect=lambda cmd, uid: (
+                ("ok", "LoadState=not-found\nActiveState=inactive\nUnitFileState=\n")
+                if cmd[-1] == "basaltwater-cachyos-t3.service" else ("error", "private")
+            )))
             stack.enter_context(patch.object(doctor.shutil, "which", return_value=None))
             stack.enter_context(patch.object(health, "collect_host_health", return_value=[]))
             stack.enter_context(patch.object(health, "collect_network_health", return_value=[]))
@@ -316,6 +388,7 @@ class HealthTests(unittest.TestCase):
                 versions = {item["name"]: item for item in doctor.collect_cachyos_doctor(config=config)["capabilities"]}
                 self.assertEqual(versions["tool.node"]["version"], "26.10.0")
         self.assertEqual(records["service.t3code"]["state"], "failed")
+        self.assertEqual(records["startup.t3code-web"]["state"], "failed")
         self.assertEqual(records["tool.git"]["state"], "failed")
         self.assertEqual(records["package.sunshine"]["state"], "failed")
         self.assertFalse(records["package.firefox"]["selected"])

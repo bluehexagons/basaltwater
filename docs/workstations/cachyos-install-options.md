@@ -13,7 +13,7 @@ providers explicitly with `--codex`, `--claude`, `--opencode`, or `--antigravity
 | Coding providers | `--codex`, `--claude`, `--opencode`, `--antigravity`; select one or more. GitHub CLI is included unless omitted with `--no-agent-tool gh`. |
 | Node, Python, Go, or Git LFS | `--node`, `--python`, `--go`, `--git-lfs` |
 | Native game and Animator development | `--game-dev`, `--node-versions` ([Antistatic workflow](cachyos-game-development.md)) |
-| Godot, media, or graphics diagnostics | `--godot`, `--av-tools`, `--gl-tools` (drivers are never installed) |
+| Godot, media, or graphics diagnostics | `--godot`, `--av-tools`, `--audio-tools`, `--gl-tools` (drivers are never installed) |
 | Gaming and streaming | `--gaming`, `--sunshine`, `--moonlight` |
 | Creative applications | `--obs`, `--blender`, `--kdenlive`, `--krita`, `--gimp`, `--inkscape`, `--scribus`, `--shotcut` |
 | Audio, music notation, CAD, or electronics | `--audacity`, `--lmms`, `--ardour`, `--musescore`, `--freecad`, `--kicad` |
@@ -70,7 +70,9 @@ and pnpm for `--node`, and Python and uv for `--python`. A missing command
 stops the readiness check. A failed version check for an installed command
 appears in the setup warnings.
 Setup requires a recognizable Antigravity version when `--antigravity` is selected.
-On CachyOS, `--av-tools` includes FFmpeg, ImageMagick, and ExifTool;
+On CachyOS, `--av-tools` includes FFmpeg, ImageMagick, and ExifTool.
+Setup requests the native FFmpeg package if either `ffmpeg` or `ffprobe` is missing.
+`--audio-tools` adds SoX, ALSA utilities, and PulseAudio clients.
 `--gl-tools` includes Mesa/Vulkan diagnostics and apitrace.
 
 ## Optional webhook notifications
