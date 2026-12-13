@@ -158,8 +158,9 @@ inactive selected web service, or broken selected CLI is reported as failed.
 An invalid or unreadable saved selection produces a failed configuration
 observation; missing setup history remains normal absence. Inspect the local
 record and rerun an explicit setup selection to restore selection-aware checks.
-Desktop selections also check the native T3 executable and managed login startup;
-an active managed web service in desktop mode or active upstream T3 service
+Desktop selections also check managed login startup and verify that both the
+T3 launcher and Electron binary are executable and owned by `t3code-bin`.
+An active managed web service in desktop mode or active upstream T3 service
 alongside a selected Basaltwater T3 mode is reported as a conflict.
 The doctor uses setup's search order for selected tools, checking `~/.local/bin`
 and `~/.opencode/bin` before the inherited PATH. It checks media, graphics,

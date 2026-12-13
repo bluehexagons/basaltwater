@@ -444,6 +444,8 @@ class DoctorTests(unittest.TestCase):
         if command == DPMS_PROBE:
             return "ok", "dpms mode for screen DP-1: on\n"
         if command[:2] == ["/usr/bin/pacman", "-Qqo"]:
+            if command[-1] in {"/usr/bin/t3code", "/opt/t3code-bin/t3code"}:
+                return "ok", "t3code-bin\n"
             return "ok", Path(command[-1]).name + "\n"
         if command[0] == "/usr/bin/pacman":
             return "ok", f"{command[-1]} 6.0.0-1\n"
@@ -774,14 +776,39 @@ class DoctorTests(unittest.TestCase):
         self.probe.side_effect = lambda cmd, uid: ("error", "") if cmd[-1] == "basaltwater-cachyos-t3.service" else self.healthy_probe(cmd, uid)
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(doctor.pwd, "getpwuid", return_value=SimpleNamespace(pw_name="alice", pw_dir=home)), \
-                patch.object(doctor.shutil, "which", side_effect=lambda cmd, **kw: "/usr/bin/t3code" if cmd == "t3code" else None), \
+                patch.object(doctor.shutil, "which", side_effect=lambda cmd, **kw: cmd if Path(cmd).name == "t3code" else None), \
                 patch("common.cachyos_t3_desktop.collect_autostart_health", return_value=("available", "Login startup configured.")) as startup:
             records = {item["name"]: item for item in doctor.collect_cachyos_doctor(config=config)["capabilities"]}
         startup.assert_called_once_with(Path(home))
         self.assertEqual(records["startup.t3code-desktop"]["state"], "available")
         self.assertEqual(records["tool.t3code"]["state"], "available")
         self.assertEqual(records["service.t3code"]["state"], "deferred")
-        self.assertFalse(any(call.args[0][0] == "/usr/bin/t3code" for call in self.probe.call_args_list))
+        for path in ("/usr/bin/t3code", "/opt/t3code-bin/t3code"):
+            self.probe.assert_any_call(["/usr/bin/pacman", "-Qqo", "--", path], 1000)
+            self.assertFalse(any(call.args[0][0] == path for call in self.probe.call_args_list))
+
+    def test_desktop_launcher_alone_does_not_establish_desktop_health(self):
+        from lib.config import SetupConfig
+
+        config = SetupConfig(host="localhost", username="alice", system_type="agent_cachyos",
+                             t3code_desktop=True, agent_tools=["codex"])
+        binary = "/opt/t3code-bin/t3code"
+        for fault in ("missing", "wrong owner", "timeout"):
+            def probe(cmd, uid):
+                if cmd == ["/usr/bin/pacman", "-Qqo", "--", binary]:
+                    return ("timeout", "t3code-bin") if fault == "timeout" else ("ok", "private-output")
+                return self.healthy_probe(cmd, uid)
+
+            self.probe.side_effect = probe
+            with self.subTest(fault=fault), patch.object(
+                doctor.shutil, "which", side_effect=lambda cmd, **kw: None if cmd == binary and fault == "missing" else cmd,
+            ):
+                report = doctor.collect_cachyos_doctor(config=config)
+                tool = next(item for item in report["capabilities"] if item["name"] == "tool.t3code")
+                self.assertEqual(tool["state"], "failed")
+                self.assertIn(binary, tool["reason"])
+                self.assertIn("missing" if fault == "missing" else "ownership", tool["reason"])
+                self.assertNotIn("private-output", str(report))
 
     def test_active_upstream_t3_service_conflicts_with_selected_desktop_or_web(self):
         from lib.config import SetupConfig

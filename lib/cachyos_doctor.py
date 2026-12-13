@@ -495,14 +495,19 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             for name, state, reason in collect_sunshine_health(_probe, uid, bus_ready=bus_ready):
                 record(name, state, reason, selected=True)
         if config is not None and config.t3code_desktop:
+            from common.cachyos_t3 import desktop_package_issue
             from common.cachyos_t3_desktop import collect_autostart_health
+
+            def desktop_owner(path: str) -> str | None:
+                status, output = _probe(["/usr/bin/pacman", "-Qqo", "--", path], uid)
+                return output.strip() if status == "ok" else None
 
             state, reason = collect_autostart_health(home)
             record("startup.t3code-desktop", state, reason, selected=True)
-            available = shutil.which("t3code", path="/usr/bin:/bin") is not None
-            record("tool.t3code", "available" if available else "failed",
-                   "Native T3 desktop executable found; application behavior not tested." if available else
-                   "T3 desktop executable missing; repair t3code-bin with its original package manager.", selected=True)
+            issue = desktop_package_issue(desktop_owner)
+            record("tool.t3code", "failed" if issue else "available",
+                   issue or "Verified the packaged T3 desktop launcher and executable without launching the app.",
+                   selected=True)
             for name, state, reason in collect_t3_storage_health(home, uid):
                 record(name, state, reason, selected=True)
         if config is not None and config.notify_specs:
