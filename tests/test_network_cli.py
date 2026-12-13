@@ -15,6 +15,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import basaltwater
 from lib.network_inventory import find_network_profile
+from lib.proxmox_hosts import ProxmoxHost, add_proxmox_host
+from lib.proxmox_manage import ContainerInfo, ProxmoxManageError
 
 
 class TestNetworkCli(unittest.TestCase):
@@ -47,6 +49,28 @@ class TestNetworkCli(unittest.TestCase):
         self.assertEqual(args.workspace, "/tmp/workspace")
         self.assertEqual(args.network_command, "init")
         self.assertEqual(args.profile, "homelab")
+
+    def test_missing_profile_json_error_goes_to_stderr(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            args = self.parser.parse_args(["network", "--workspace", workspace, "show", "absent", "--json"])
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                self.assertEqual(basaltwater.run_network_command(args), 1)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertIn("absent", stderr.getvalue())
+
+    @patch("lib.network_proxmox.list_containers")
+    @patch("lib.network_proxmox.get_container_config")
+    def test_partial_scan_preserves_results_and_reports_failure(self, config, scan):
+        with tempfile.TemporaryDirectory() as workspace:
+            add_proxmox_host(ProxmoxHost("node", "192.0.2.1"), workspace)
+            scan.return_value = [ContainerInfo(100, "running", "web"), ContainerInfo(101, "running", "db")]
+            config.side_effect = [{"net0": "ip=198.51.100.7/24"}, ProxmoxManageError("unavailable")]
+            args = self.parser.parse_args(["network", "--workspace", workspace, "import-proxmox-guests", "lab"])
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(basaltwater.run_network_command(args), 1)
+            self.assertIn("node/101", output.getvalue())
+            self.assertEqual(find_network_profile("lab", workspace).guest_networks, ["198.51.100.0/24"])
 
     def test_parser_accepts_import_proxmox(self) -> None:
         args = self.parser.parse_args(

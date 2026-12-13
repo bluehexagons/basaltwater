@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lib.network_inventory import (
     NetworkHost,
     NetworkProfile,
+    NetworkSubnet,
     add_network_host,
     find_network_profile,
     save_network_profile,
@@ -105,7 +107,7 @@ class TestNetworkProxmoxImport(unittest.TestCase):
         result = import_proxmox_guest_networks(
             "homelab",
             self.workspace,
-            targets=["pve1.example.com"],
+            targets=["pve1.example.com."],
         )
 
         self.assertEqual(result.scanned_guests, 1)
@@ -117,6 +119,14 @@ class TestNetworkProxmoxImport(unittest.TestCase):
             "No Proxmox hosts are registered; run 'proxmox add' first",
         ):
             import_registered_proxmox_hosts("homelab", self.workspace)
+
+    @patch("lib.network_proxmox.list_containers")
+    def test_unmatched_explicit_target_stops_before_first_scan(self, scan):
+        add_proxmox_host(ProxmoxHost("node", "192.0.2.1"), self.workspace)
+        with self.assertRaisesRegex(ValueError, "missing"):
+            import_proxmox_guest_networks("lab", self.workspace, targets=["node", "missing"])
+        scan.assert_not_called()
+        self.assertIsNone(find_network_profile("lab", self.workspace))
 
     def test_skips_conflicting_non_proxmox_host(self) -> None:
         save_network_profile(
@@ -259,6 +269,42 @@ class TestNetworkProxmoxImport(unittest.TestCase):
 
         self.assertEqual(result.scanned_guests, 0)
         self.assertEqual(len(result.skipped_guests), 1)
+        self.assertIsNone(find_network_profile("homelab", self.workspace))
+
+    @patch("lib.network_proxmox.get_container_config")
+    @patch("lib.network_proxmox.list_containers")
+    def test_vm_vlans_follow_the_interface_index_and_merge_with_lxc(self, scan, config):
+        add_proxmox_host(ProxmoxHost("node", "192.0.2.1"), self.workspace)
+        scan.return_value = [ContainerInfo(101, "running", "db", "vm"), ContainerInfo(102, "running", "web")]
+        config.side_effect = [
+            {"net0": "virtio=auto,tag=20", "net1": "virtio=auto,tag=30",
+             "ipconfig1": "ip=198.51.100.10/24", "ipconfig0": "ip=192.0.2.10/24",
+             "network_notes": "ip=203.0.113.10/24"},
+            {"net0": "name=eth0,ip=192.0.2.50/24,tag=20"},
+        ]
+        result = import_proxmox_guest_networks("lab", self.workspace)
+        self.assertEqual([(s.cidr, s.vlan_id) for s in result.imported_subnets],
+                         [("198.51.100.0/24", 30), ("192.0.2.0/24", 20)])
+
+    @patch("lib.network_proxmox.get_container_config")
+    @patch("lib.network_proxmox.list_containers")
+    def test_equivalent_cidr_cannot_hide_a_vlan_conflict(self, scan, config):
+        add_proxmox_host(ProxmoxHost("node", "192.0.2.1"), self.workspace)
+        original = NetworkProfile("lab", subnets=[NetworkSubnet("db", "192.0.2.7/24", "guests", 7)])
+        save_network_profile(original, self.workspace)
+        scan.return_value = [ContainerInfo(101, "running", "db", "vm")]
+        config.return_value = {"net0": "virtio=auto,tag=8", "ipconfig0": "ip=192.0.2.10/24"}
+        with self.assertRaisesRegex(ValueError, "Conflicting subnet"):
+            import_proxmox_guest_networks("lab", self.workspace)
+        self.assertEqual(find_network_profile("lab", self.workspace), original)
+
+    @patch("lib.network_proxmox.list_containers")
+    def test_timeout_does_not_create_an_empty_profile(self, scan):
+        add_proxmox_host(ProxmoxHost("node", "192.0.2.1"), self.workspace)
+        scan.side_effect = subprocess.TimeoutExpired(["ssh", "-i", "/example/key"], 20)
+        result = import_proxmox_guest_networks("lab", self.workspace)
+        self.assertEqual(result.skipped_guests, ["node: guest scan timed out"])
+        self.assertIsNone(find_network_profile("lab", self.workspace))
 
     @patch("lib.network_proxmox.get_container_config")
     @patch("lib.network_proxmox.list_containers")

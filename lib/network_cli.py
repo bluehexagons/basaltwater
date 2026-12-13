@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from typing import Optional
 
+from lib.concurrency import ResourceBusyError, ResourceLockSafetyError
 from lib.network_firewall import (
     format_proxmox_firewall_plan,
     format_rendered_proxmox_plan,
@@ -201,8 +203,8 @@ def run_network_command(args: argparse.Namespace) -> int:
         return 1
     try:
         return handler(args, getattr(args, "workspace", None))
-    except ValueError as exc:
-        print(f"Error: {exc}")
+    except (ValueError, OSError, ResourceBusyError, ResourceLockSafetyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr if getattr(args, "json", False) else sys.stdout)
         return 1
 
 
@@ -314,9 +316,10 @@ def _cmd_import_proxmox(args: argparse.Namespace, workspace: Optional[str]) -> i
         )
         print(f"  {host.name}: {host.address}{marker}")
     if result.skipped_hosts:
-        print("Skipped conflicting non-Proxmox host(s):")
+        print("Skipped conflicting host(s):")
         for host_name in result.skipped_hosts:
             print(f"  {host_name}")
+        return 1
     return 0
 
 
@@ -344,6 +347,7 @@ def _cmd_import_proxmox_guests(
         print("Skipped guest scan(s):")
         for skipped in result.skipped_guests:
             print(f"  {skipped}")
+        return 1
     return 0
 
 

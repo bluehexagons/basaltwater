@@ -156,6 +156,13 @@ that would exceed the 1 MiB read limit leave the previous inventory intact.
 existing host. A Proxmox import skips conflicting addresses and preserves
 manually managed hosts, including those with a Proxmox reference.
 
+Each explicit `--host` must identify one registered node before scanning.
+Guest imports pair each VM's `ipconfigN` with the VLAN on its matching
+`netN`. Conflicting definitions of the same subnet stop the write.
+Both import commands report skipped records and return a nonzero status
+for incomplete imports. Successful reads are retained. A fully failed
+guest scan leaves the inventory unchanged.
+
 ## Common Workflow
 
 1. Create a profile and seed it with at least one management source.

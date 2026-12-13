@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import subprocess
 from dataclasses import dataclass
 from typing import Optional
 
@@ -12,9 +13,12 @@ from lib.network_inventory import (
     NetworkProfile,
     NetworkSubnet,
     edit_network_profile,
+    find_network_profile,
 )
 from lib.proxmox_hosts import ProxmoxHost, load_proxmox_hosts
-from lib.validation import validate_network_ip, validate_network_name
+from lib.validation import (
+    validate_network_cidr, validate_network_ip, validate_network_name, validate_network_vlan_id,
+)
 from lib.proxmox_manage import (
     ContainerInfo,
     ProxmoxManageError,
@@ -44,8 +48,16 @@ class ProxmoxGuestNetworkImportResult:
     skipped_guests: list[str]
 
 
-_CONFIG_IP_RE = re.compile(r"\bip=([^,\s]+)")
-_CONFIG_VLAN_RE = re.compile(r"\b(?:tag|vlan)=(\d{1,4})\b")
+_CONFIG_IP_RE = re.compile(r"(?:^|,)\s*ip=([^,\s]+)")
+_CONFIG_VLAN_RE = re.compile(r"(?:^|,)\s*(?:tag|vlan)=([^,]*)")
+_SCAN_ERRORS = (ProxmoxManageError, OSError, subprocess.TimeoutExpired)
+
+
+def _scan_error(exc: Exception) -> str:
+    # TimeoutExpired includes the full SSH command and identity path.
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return "guest scan timed out"
+    return str(exc)
 
 
 def import_registered_proxmox_hosts(
@@ -105,7 +117,9 @@ def import_proxmox_guest_networks(
 ) -> ProxmoxGuestNetworkImportResult:
     """Import guest subnets from registered Proxmox guest configurations."""
 
-    validate_network_name(profile_name, "Network profile name")
+    profile_name = validate_network_name(profile_name, "Network profile name")
+    # Check local state before contacting any node. Reopen it when merging.
+    initial = find_network_profile(profile_name, workspace)
     proxmox_hosts = _load_selected_proxmox_hosts(
         workspace,
         targets=targets,
@@ -121,22 +135,28 @@ def import_proxmox_guest_networks(
     for proxmox_host in proxmox_hosts:
         try:
             guests = list_containers(proxmox_host)
-        except ProxmoxManageError as exc:
-            skipped_guests.append(f"{proxmox_host.name}: {exc}")
+        except _SCAN_ERRORS as exc:
+            skipped_guests.append(f"{proxmox_host.name}: {_scan_error(exc)}")
             continue
         for guest in guests:
             try:
                 config = get_container_config(proxmox_host, guest.vmid)
-            except ProxmoxManageError as exc:
-                skipped_guests.append(f"{proxmox_host.name}/{guest.vmid}: {exc}")
+            except _SCAN_ERRORS as exc:
+                skipped_guests.append(f"{proxmox_host.name}/{guest.vmid}: {_scan_error(exc)}")
                 continue
             scanned_guests += 1
             discovered.extend(_guest_subnets_from_config(proxmox_host, guest, config))
 
+    if not scanned_guests and skipped_guests:
+        return ProxmoxGuestNetworkImportResult(
+            initial or NetworkProfile(profile_name), [], [], 0, skipped_guests,
+        )
     with edit_network_profile(profile_name, workspace, create=True) as profile:
+        existing_networks = {validate_network_cidr(value) for value in profile.guest_networks}
         for subnet in discovered:
-            if subnet.cidr not in profile.guest_networks:
+            if subnet.cidr not in existing_networks:
                 profile.guest_networks.append(subnet.cidr)
+                existing_networks.add(subnet.cidr)
                 imported_networks.append(subnet.cidr)
             if _add_subnet_if_missing(profile, subnet):
                 imported_subnets.append(profile.subnets[-1])
@@ -174,20 +194,21 @@ def _filter_proxmox_hosts(
     targets: Optional[list[str]],
     tags: Optional[list[str]],
 ) -> list[ProxmoxHost]:
-    target_set = {target.lower() for target in targets or []}
+    selected: set[int] = set()
+    for target in targets or []:
+        name = target.strip().lower()
+        matches = [
+            index for index, host in enumerate(hosts)
+            if host.name.lower() == name or host.address.lower().rstrip(".") == name.rstrip(".")
+        ]
+        if len(matches) != 1:
+            raise ValueError(f"Expected one registered Proxmox host for '{target}'")
+        selected.add(matches[0])
     tag_set = set(tags or [])
-    filtered: list[ProxmoxHost] = []
-    for host in hosts:
-        if (
-            target_set
-            and host.name.lower() not in target_set
-            and host.address.lower() not in target_set
-        ):
-            continue
-        if tag_set and not tag_set.issubset(set(host.tags)):
-            continue
-        filtered.append(host)
-    return filtered
+    return [
+        host for index, host in enumerate(hosts)
+        if (not selected or index in selected) and tag_set.issubset(host.tags)
+    ]
 
 
 def _network_host_from_proxmox(host: ProxmoxHost) -> NetworkHost:
@@ -228,7 +249,8 @@ def _guest_subnets_from_config(
 ) -> list[NetworkSubnet]:
     subnets: list[NetworkSubnet] = []
     for key, value in config.items():
-        if not (key.startswith("net") or key.startswith("ipconfig")):
+        interface_key = re.fullmatch(r"(net|ipconfig)([0-9]+)", key)
+        if not interface_key:
             continue
         match = _CONFIG_IP_RE.search(value)
         if not match:
@@ -242,7 +264,10 @@ def _guest_subnets_from_config(
             continue
         if interface.version != 4:
             continue
-        vlan_id = _vlan_id_from_config(value)
+        # QEMU stores the address in ipconfigN and the VLAN on netN.
+        # LXC keeps both fields in the same netN record.
+        nic = config.get("net" + interface_key[2], "")
+        vlan_id = _vlan_id_from_config(nic if interface_key[1] == "ipconfig" and nic else value)
         cidr = str(interface.network)
         subnets.append(
             NetworkSubnet(
@@ -259,10 +284,7 @@ def _vlan_id_from_config(value: str) -> Optional[int]:
     match = _CONFIG_VLAN_RE.search(value)
     if not match:
         return None
-    vlan_id = int(match.group(1))
-    if not 1 <= vlan_id <= 4094:
-        return None
-    return vlan_id
+    return validate_network_vlan_id(match.group(1))
 
 
 def _subnet_name(host_name: str, vmid: int, cidr: str) -> str:
@@ -276,7 +298,7 @@ def _subnet_name(host_name: str, vmid: int, cidr: str) -> str:
 
 def _add_subnet_if_missing(profile: NetworkProfile, incoming: NetworkSubnet) -> bool:
     for existing in profile.subnets:
-        if existing.cidr != incoming.cidr:
+        if validate_network_cidr(existing.cidr) != incoming.cidr:
             continue
         if (
             existing.zone != incoming.zone
