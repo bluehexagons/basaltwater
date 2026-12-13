@@ -50,6 +50,10 @@ source .venv/bin/activate
 make check-fast
 ```
 
+Use `python3 basaltwater.py` from the repository root to exercise local
+edits. The activated environment's `basaltw` can still run a previously
+installed wheel. [Check which copy provided a result](troubleshooting.md#different-results-after-a-refresh).
+
 Use `make docs-check` for documentation, `make check-fast SUITE=web` for a
 focused implementation check, and `make check-ci` for broad shared changes
 or local CI-equivalent validation. See [local checks](checks.md) for test

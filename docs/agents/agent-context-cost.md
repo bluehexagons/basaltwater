@@ -83,10 +83,12 @@ uses 10 / 1 / 50 USD and 250 / 25 / 1,250 credits.
   and cache rates and 1.5 times the output rate. A 272,001-token Sol prompt
   with 1,000 output tokens and no cache costs about $1.103 versus $0.554 at
   272,000. Check cache writes and other speeds separately.
-- In Codex inspect the selected client's context, maximum and compaction
-  threshold. A larger maximum does not imply an active larger window. Keep
-  included usage, paid credits and USD billing separate. The API threshold
-  alone cannot predict the subscription meter.
+- [Codex defaults](https://learn.chatgpt.com/docs/models) are 272,000 for
+  GPT-6.3 Astra and 500,000 for GPT-6.2 Sol. Both support a configured
+  maximum of 872,000. Inspect the selected client's actual window and
+  compaction target separately. The managed 240,000 target can trigger
+  earlier on either. Keep included usage, credits and USD billing separate.
+  The API threshold alone cannot predict the subscription meter.
 - [OpenAI's selection guide](https://developers.openai.com/api/docs/guides/model-selection)
   recommends Sol at medium effort for ordinary API work, Luna for repeatable
   tasks, Terra for visual navigation and Astra for complex design or diagnosis.

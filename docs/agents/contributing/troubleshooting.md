@@ -8,6 +8,29 @@
 | Unexpected diff | Run `git status -sb`, preserve unrelated changes, and inspect `git diff` before staging |
 | Setup affects the wrong machine | Use `--dry-run`; `remote_setup.py` mutates the target, while `bootstrap`/`self-setup` mutates the controller |
 
+## Different results after a refresh
+
+A checkout, project wheel and host setup snapshot can have the same version
+and different skill files. In the repository root compare the launchers
+before changing provider configuration, reinstalling browsers or restarting T3.
+
+```bash
+command -v basaltw
+basaltw agent manifest . --capability skills --installation-context --json
+.venv/bin/python basaltwater.py agent manifest . --capability skills --installation-context --json
+```
+
+Compare `installation_context.invoked`, `installation_context.managed` and
+the [catalog statuses](../agent-skill-access.md#linux-inventory). An installed
+wheel can have no recorded commit. The same files can be current for one
+invocation and incomplete for another if their expected resources differ.
+
+For a stale project wheel, use the checkout directly or reinstall the
+verified wheel in that virtual environment. `make artifact-check` tests a
+temporary installation and leaves the developer environment alone. For
+stale managed files, use [setup reconciliation](../agent-skill-maintenance.md#reconciliation-and-ownership).
+Repeat the failed check through the original launcher.
+
 ## Machine and account fixtures
 
 Do not assume every operation is unavailable in a container. Select the
