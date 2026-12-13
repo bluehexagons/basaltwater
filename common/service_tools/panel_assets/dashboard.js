@@ -368,11 +368,21 @@
     }
     function renderSnapshot(region, value, initial = false) {
         const { data } = value;
-        // Keep server-rendered values until the first update, except for scans
-        // that may finish during rendering and then return 304 on the first poll.
+        // Scans and runs may finish during rendering and return 304 on the first poll.
         const scan = data?.resource === 'storage' || data?.resource === 'storage-cleanup';
         if (data && value.freshness !== 'unavailable' && (!initial || scan))
             applyStatus(region.root, data);
+        if (data?.resource === 'agents' && sourceHealth(value, Date.now()) === 'fresh') {
+            const active = document.querySelector('[data-active-start]');
+            if (active instanceof HTMLElement && (!data.running ||
+                (data.startedAt != null && clock(data.startedAt) !== clock(active.dataset.activeStart)))) {
+                setText(active, '[data-active-state]', 'Earlier run');
+                setText(active, '[data-active-note]', 'Queue activity changed. Open this run for its latest status and report.');
+                const report = active.querySelector('[data-run-report]');
+                if (report instanceof HTMLElement)
+                    report.hidden = false;
+            }
+        }
         const previous = region.value;
         if (previous) {
             const now = Date.now();

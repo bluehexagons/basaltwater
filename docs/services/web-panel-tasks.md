@@ -11,6 +11,13 @@ terminal agents are inventoried by diagnostics but do not execute prompt tasks
 in this initial version. Root-managed panels use a locked service account
 without a home and show diagnostics with prompt execution unavailable.
 
+Filter **Independent tasks** by queue or schedule state, or choose **Needs review**
+for tasks that need a decision. A schedule can also be running or queued.
+**Run history** filters individual attempts by outcome. Bookmark a filtered
+view or use **Refresh status** to update the list without losing the filter.
+Live status updates the queue summary and points to the previous run’s report
+when the worker moves on.
+
 1. Select **New task** to write a custom prompt, **Templates** for a starting
    point under **Host checks and maintenance**, or
    **Guided tasks** for system and data tools. Each template shows its execution mode, suggested

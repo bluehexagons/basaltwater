@@ -11,7 +11,7 @@ from common.service_tools.web_panel_agent_catalog import (
 )
 from common.service_tools.web_panel_agent_dashboard import render_agent_activity as render_agent_activity, render_dashboard
 from common.service_tools.web_panel_agent_diagnostics import AgentDiagnostics as AgentDiagnostics, _render_diagnostics
-from common.service_tools.web_panel_agent_display import _escape, _task_needs_review as _task_needs_review, render_active
+from common.service_tools.web_panel_agent_display import FILTERS, _escape, _task_needs_review as _task_needs_review, render_active
 from common.service_tools.web_panel_agent_editor import editor_settings, render_editor
 from common.service_tools.web_panel_agent_followups import _render_follow_up as _render_follow_up, pending_follow_ups
 from common.service_tools.web_panel_agent_history import render_history
@@ -73,6 +73,16 @@ _STYLE = """
 .agent-task > details > summary { font-size: .85rem; }
 .agent-task-attention { border-left-color: var(--warning); }
 .agent-task-active { border-left-color: var(--accent); }
+.task-filters { display:flex; flex-wrap:wrap; gap:4px 8px; margin:8px 0 16px; }
+.task-filters a { display:inline-flex; max-width:100%; min-height:44px; align-items:center; gap:8px;
+  padding:6px 10px; border-radius:7px; font-size:.85rem; text-decoration:none; color:var(--text); }
+.task-filters a:hover,.task-filters a[aria-current] { background:var(--workspace-soft); color:var(--workspace); }
+.task-filters a[aria-current] { font-weight:700; box-shadow:inset 0 -3px currentColor; }
+.task-filters span { font-variant-numeric:tabular-nums; color:var(--muted); }
+.agent-follow-up .agent-buttons form:has([value=follow-up-block]) { margin-inline-start:auto; }
+.agent-follow-up button[value=follow-up-block] { color:var(--bad); background:var(--panel); border:1px solid currentColor; }
+.agent-follow-up ol { padding-inline-start:1.5em; }
+.agent-follow-up h3 { margin-top:0; }
 .agent-helper { padding: 12px 18px; }
 .agent-helper > details { margin: 0; }
 .agent-helper > details > summary { padding: 0; display: list-item; }
@@ -130,6 +140,8 @@ def parse_agent_query(raw: str) -> dict[str, str]:
         return {}
     if any(len(values) != 1 for values in query.values()):
         raise ValueError("Invalid agent view")
+    if set(query) == {"view", "filter"} and query["filter"][0] in FILTERS.get(query["view"][0], {}):
+        return {"view": query["view"][0], "filter": query["filter"][0]}
     if set(query) == {"template", "maintenance"} and query["template"][0] == "web-hosting":
         from common.service_tools.web_panel_maintenance import parse_maintenance_reference
 
@@ -207,6 +219,8 @@ def _worker_note(manager: AgentTasks) -> str:
 def _overview(manager: AgentTasks, query: dict[str, str], history_view: bool, active_html: str) -> str:
     worker_html = f'<p class="agent-help">{_escape(_worker_note(manager))}</p>'
     refresh_href = "/agents?view=history" if history_view else "/agents?view=tasks"
+    if query.get("filter"):
+        refresh_href += "&filter=" + query["filter"]
     if "run" in query:
         refresh_href = "/agents?" + urllib.parse.urlencode({"run": query["run"]}) + "#run-" + query["run"]
     elif "context" in query or "receipt" in query:
@@ -261,10 +275,11 @@ def render_agents(state: Any, style: str, query: dict[str, str], *, error: str =
             main += render_history(state, query, tasks, runs, now, storage_error=storage_error)
         else:
             pending = pending_follow_ups(manager, tasks, runs)
-            main += render_tasks(state, tasks, runs, pending, now, storage_error=storage_error)
+            main += render_tasks(state, tasks, runs, pending, now, storage_error=storage_error,
+                                 selected=query.get("filter", "all"))
     elif query.get("view") == "templates":
         template_links = _render_templates("", templates)
-        catalog = f'<section>{render_heading("Task templates", "agent-tools")}<p class="endpoint">Choose a starting point, then review and submit its prompt. Selecting a template never runs or schedules work. Templates follow configured features and detected commands; detection does not verify health or sign-in.</p>{template_links}</section>'
+        catalog = f'<section>{render_heading("Task templates", "agent-tools")}<p class="endpoint">Choose a starting point, then review and submit its prompt. Selecting a template never runs or schedules work. Templates follow configured features and detected commands; detection does not verify health or sign-in.</p><p class="endpoint">Prefer step-by-step setup? <a href="/agent-tools">Open guided system and data tasks →</a></p>{template_links}</section>'
         main = render_workspace(state) + catalog
     else:
         defaults, source_note, source_error = editor_settings(

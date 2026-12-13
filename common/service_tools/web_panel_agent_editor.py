@@ -154,9 +154,11 @@ def render_editor(state: Any, features: PanelFeatures, defaults: dict[str, Any],
         if decision["requests"]:
             approve_label = "Check approval and launch"
             service_approval += '<p class="agent-help">Submitted service units cannot be removed here. Block the source proposal to cancel unclaimed requests before preparing a revised task.</p>'
-        service_approval += ('<p class="agent-help">Approve once requests any missing service approvals. '
-            'Open the approval link and approve or deny the exact action, then return here and select '
-            'Check approval and launch. Status is checked when you submit; this page does not poll.</p>'
+        else:
+            approve_label = "Check restarts and launch if approved"
+        service_approval += ('<p class="agent-help">Request approval for each restart first. Open each service link '
+            'to review the exact action. Return here and select Check approval and launch after all restarts succeed. '
+            'This page checks approval only when you submit.</p>'
             '<button class="agent-secondary" name="submit" value="privilege"' + save_disabled
             + '>Request or refresh service approval</button>')
     buttons = _submit_buttons(editing=editing, follow_up=bool(defaults["source_task_id"]), approve_label=approve_label,
@@ -193,7 +195,7 @@ def render_editor(state: Any, features: PanelFeatures, defaults: dict[str, Any],
 {('<input type="hidden" name="source_task_id" value="' + _escape(defaults['source_task_id']) + '"><input type="hidden" name="source_run_id" value="' + _escape(defaults['source_run_id']) + '">') if defaults['source_task_id'] and not editing else ''}
 <div class="agent-fields"><label>Task name<input name="title" value="{_escape(defaults['title'])}" maxlength="120" required placeholder="Weekly host review"></label>
 <label>Working directory<input name="directory" value="{_escape(defaults['directory'])}" required placeholder="~/repos/project"></label></div>
-<label>Prompt<textarea name="prompt" maxlength="{MAX_PROMPT_BYTES}" required placeholder="Describe the task and what a successful result should include.">{_escape(defaults['prompt'])}</textarea></label>
+<label>Prompt<textarea name="prompt" id="task-prompt" maxlength="{MAX_PROMPT_BYTES}" required placeholder="Describe the task and what a successful result should include.">{_escape(defaults['prompt'])}</textarea></label>
 <fieldset><legend>Access and permissions</legend>
 <label>Host storage operation<select name="storage_operation">{storage_options}</select></label>
 {_render_storage_operation(defaults['storage_operation'], approval=bool(defaults['source_task_id']) and not editing)}
@@ -241,5 +243,10 @@ def render_editor(state: Any, features: PanelFeatures, defaults: dict[str, Any],
 <a href="/agents?view=tasks">Back to tasks</a></div>
 <p class="agent-help">Runs execute as {_escape(state.manifest['username'])}. Start task runs now and activates the selected repetition, event trigger, or goal continuation. Create schedule uses the first-run time or waits one interval. Save draft stays inactive. Saving changes preserves an existing schedule's active or paused state.</p></form></div>'''
     template_links = _render_templates(selected, templates)
-    helper = f'''<aside class="agent-panel agent-helper"><details><summary>Start from a template</summary><p class="agent-help">Selecting a template replaces this form. Review its prompt, directory, permissions, and repetition before submitting.</p>{template_links}</details></aside>'''
+    helper = f'''<aside class="agent-panel agent-helper">
+<div class="agent-buttons"><a href="#task-prompt">Write a prompt</a>
+<a href="/agent-tools">Guided system and data tasks →</a></div>
+<details><summary>Start from a template</summary><p class="agent-help">Selecting a template replaces this form. Review its prompt, directory, permissions, and repetition before submitting.</p>{template_links}</details></aside>'''
+    if editing or defaults["source_task_id"]:
+        helper = ""
     return alert + f'<div class="agent-columns">{helper}{composer}</div>'

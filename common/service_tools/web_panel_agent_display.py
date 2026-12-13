@@ -8,6 +8,22 @@ from typing import Any
 
 from lib.agent_tasks import repeat_seconds
 
+FILTERS = {
+    "tasks": {"all": "All tasks", "review": "Needs review", "running": "Running", "queued": "Queued",
+              "scheduled": "Scheduled", "paused": "Paused", "draft": "Drafts", "finished": "Finished"},
+    "history": {"all": "All runs", "running": "Running", "issues": "Failed or blocked",
+                "completed": "Completed", "cancelled": "Cancelled"},
+}
+
+
+def filter_links(view: str, selected: str, counts: dict[str, int]) -> str:
+    links = []
+    for key, label in FILTERS[view].items():
+        current = ' aria-current="page"' if key == selected else ''
+        query = "" if key == "all" else "&amp;filter=" + key
+        links.append(f'<a href="/agents?view={view}{query}"{current}>{label} <span>{counts[key]}</span></a>')
+    return f'<nav class="task-filters" aria-label="Filter {view}">' + "".join(links) + '</nav>'
+
 
 def _escape(value: object) -> str:
     return html.escape(str(value), quote=True)
@@ -15,7 +31,8 @@ def _escape(value: object) -> str:
 
 def _time(value: object) -> str:
     try:
-        return datetime.fromtimestamp(float(value), timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        stamp = datetime.fromtimestamp(float(value), timezone.utc)
+        return f'<time data-local-time datetime="{stamp.isoformat()}" title="{stamp:%Y-%m-%d %H:%M:%S UTC}">{stamp:%Y-%m-%d %H:%M UTC}</time>'
     except (ValueError, TypeError, OverflowError, OSError):
         return "—"
 
@@ -77,8 +94,9 @@ def render_active(tasks: list[dict[str, Any]], runs: list[dict[str, Any]], now: 
     identifier = active["task"]["id"]
     task = next((task for task in tasks if task["id"] == identifier), {})
     status = "Cancellation requested" if task.get("cancel_requested") else "Running"
-    return f'''<aside class="agent-panel agent-active" role="status"><strong>{status}: {_escape(active['task']['title'])}</strong>
+    return f'''<aside class="agent-panel agent-active" role="status" data-active-start="{float(active['started_at'])}"><strong><span data-active-state>{status}</span>: {_escape(active['task']['title'])}</strong>
 <p class="agent-help">{running_time(active, now)} · Started {_time(active['started_at'])} · <code>{_escape(active['task']['directory'])}</code></p>
-<p class="agent-help">Refresh status for updated timing. Other work stays queued until this run finishes.</p>
+<p class="agent-help" data-active-note>Other work stays queued until this run finishes. Refresh status for the latest report.</p>
+<a hidden data-run-report href="/agents?run={active['id']}#run-{active['id']}">Check this run’s result →</a>
 <div class="agent-buttons"><a href="/agents?run={active['id']}#run-{active['id']}">Open run</a>
 <a href="/agents?view=tasks#task-{identifier}">Task controls</a></div></aside>'''

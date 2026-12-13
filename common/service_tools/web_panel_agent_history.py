@@ -7,7 +7,7 @@ from typing import Any
 
 from common.service_tools.web_panel_agent_catalog import _render_inspection_access, _render_storage_operation
 from common.service_tools.web_panel_agent_display import (
-    _duration, _escape, _run_seconds, _time, run_failed, run_label, running_time,
+    FILTERS, _duration, _escape, _run_seconds, _time, filter_links, run_failed, run_label, running_time,
 )
 from common.service_tools.web_panel_agent_followups import _follow_up_status, _render_follow_up
 from common.service_tools.web_panel_templates import render_heading
@@ -94,8 +94,20 @@ def render_history(state: Any, query: dict[str, str], tasks: list[dict[str, Any]
     if "receipt" in query:
         context_html += _render_receipt(manager, query["receipt"], state.csrf_token)
     saved_ids = {task["id"] for task in tasks}
-    history = [_render_run(manager, run, state.csrf_token, now, selected=query.get("run") == run["id"],
-                           saved=run["task"]["id"] in saved_ids) for run in reversed(runs)]
+    selected = query.get("filter", "all")
+    counts = dict.fromkeys(FILTERS["history"], 0)
+    counts["all"] = len(runs)
+    history = []
+    for run in reversed(runs):
+        group = "issues" if run_failed(run) else run["status"]
+        counts[group] += 1
+        if selected in {"all", group}:
+            history.append(_render_run(manager, run, state.csrf_token, now, selected=query.get("run") == run["id"],
+                                       saved=run["task"]["id"] in saved_ids))
     history_count = "Unavailable" if storage_error else f"Latest {len(runs)} runs · {_duration(sum(_run_seconds(run, now) for run in runs if run['status'] != 'running'))} recorded runtime"
     history_empty = "Run history could not be loaded. Retry after restoring task storage." if storage_error else "No prompt runs have been recorded. Run a task to see its report here."
-    return context_html + f'''<section aria-labelledby="agent-history-heading"><div class="section-heading">{render_heading("Run history", "jobs", heading_id="agent-history-heading")}<span class="count">{history_count}</span></div><div class="agent-history">{''.join(history) or '<p class="empty">' + history_empty + '</p>'}</div></section>'''
+    filters = ""
+    if not storage_error and (runs or selected != "all"):
+        filters = filter_links("history", selected, counts)
+        history_empty = 'No runs match this filter. <a href="/agents?view=history">Show all runs</a>'
+    return context_html + f'''<section aria-labelledby="agent-history-heading"><div class="section-heading">{render_heading("Run history", "jobs", heading_id="agent-history-heading")}<span class="count">{history_count}</span></div>{filters}<div class="agent-history">{''.join(history) or '<p class="empty">' + history_empty + '</p>'}</div></section>'''

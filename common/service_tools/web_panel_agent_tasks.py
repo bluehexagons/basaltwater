@@ -6,7 +6,7 @@ from typing import Any
 
 from common.service_tools.web_panel_agent_catalog import _render_inspection_access, _render_storage_operation
 from common.service_tools.web_panel_agent_display import (
-    _duration, _escape, _other_schedules, _run_seconds, _task_needs_review, _time, run_failed, run_label,
+    FILTERS, _duration, _escape, _other_schedules, _run_seconds, _task_needs_review, _time, filter_links, run_failed, run_label,
 )
 from common.service_tools.web_panel_agent_followups import _render_follow_up
 from common.service_tools.web_panel_templates import render_heading
@@ -130,7 +130,7 @@ def _render_task(state: Any, task: dict[str, Any], latest: dict[str, Any] | None
 {('<span class="badge warning">Review follow-up</span>') if proposals else ''}
 {('<p class="agent-result-preview">' + _escape(_redact_log_message(latest.get('summary') or latest.get('output') or latest.get('message') or '')[:500]) + '</p>') if latest else ''}
 {''.join(_render_follow_up(run, state.agent_tasks, state.csrf_token, source_link=True) for run in proposals)}
-{stop_note}{_render_inspection_access(task)}<dl class="agent-task-facts"><div><dt>Schedule</dt><dd>{_escape(interval_label)}</dd></div><div><dt>Next run · UTC</dt><dd>{due_label}</dd></div><div><dt>Latest result</dt><dd>{last.capitalize()}<small>{last_timing}</small></dd></div></dl>
+{stop_note}{_render_inspection_access(task)}<dl class="agent-task-facts"><div><dt>Schedule</dt><dd>{_escape(interval_label)}</dd></div><div><dt>Next run</dt><dd>{due_label}</dd></div><div><dt>Latest result</dt><dd>{last.capitalize()}<small>{last_timing}</small></dd></div></dl>
 <div class="agent-buttons">{controls}</div>{run_note}
 <details><summary>Task settings and more actions</summary><p class="agent-help">{'Inspect only' if task['mode'] == 'inspect' else 'Workspace changes'} · command network {"on" if task['network'] else "off"} · {_escape(task['timeout_minutes'])} min cap · {_escape(task['model'] or 'Configured model')} · effort {_escape(task['effort'] or 'default')}</p>
 {_render_storage_operation(task.get('storage_operation', 'none'))}
@@ -138,8 +138,10 @@ def _render_task(state: Any, task: dict[str, Any], latest: dict[str, Any] | None
 
 
 def render_tasks(state: Any, tasks: list[dict[str, Any]], runs: list[dict[str, Any]],
-                 pending_by_task: dict[str, list[dict[str, Any]]], now: float, *, storage_error: bool) -> str:
+                 pending_by_task: dict[str, list[dict[str, Any]]], now: float, *, storage_error: bool,
+                 selected: str = "all") -> str:
     rows, completed_rows = [], []
+    counts = dict.fromkeys(FILTERS["tasks"], 0)
     latest_by_task = {run["task"]["id"]: run for run in runs}
     review = {task["id"] for task in tasks if _task_needs_review(task, runs, pending_by_task)}
 
@@ -158,15 +160,38 @@ def render_tasks(state: Any, tasks: list[dict[str, Any]], runs: list[dict[str, A
                    and task["attempts"] and not task["keep"] and not task["draft"] and not task["enabled"]
                    and not task["queued"] and not attention
                    and (not latest or run_label(latest) in {"completed", "complete", "cancelled"}))
-        target_rows = completed_rows if archive else rows
+        groups = {"all"}
+        if attention:
+            groups.add("review")
+        if latest and latest["status"] == "running":
+            groups.add("running")
+        if task["queued"]:
+            groups.add("queued")
+        if task["enabled"]:
+            groups.add("scheduled")
+        elif task["draft"]:
+            groups.add("draft")
+        elif task.get("auto_paused") or repeat_seconds(task) or task["interval"] == "event":
+            groups.add("paused")
+        elif task["attempts"] and "running" not in groups and "queued" not in groups:
+            groups.add("finished")
+        for key in groups:
+            counts[key] += 1
+        if selected not in groups:
+            continue
+        target_rows = completed_rows if archive and selected == "all" else rows
         target_rows.append(_render_task(state, task, latest, pending_by_task.get(identifier, []), attention, now))
     schedules = '<ul class="agent-task-list">' + "".join(rows) + '</ul>' if rows else '''<div class="agent-panel agent-start"><p><strong>No prompt tasks yet.</strong><br>Write a prompt, choose a starting template, or use Agent tools for a guided system or data task.</p><a class="refresh-link agent-primary" href="/agents?view=new">New task</a><a class="refresh-link" href="/agents?view=templates">Browse templates</a></div>'''
     if completed_rows and not rows:
         schedules = '<p class="empty">No active or saved routine tasks. Finished one-time tasks are below.</p>'
+    if selected != "all" and not rows:
+        schedules = '<p class="empty">No tasks match this filter. <a href="/agents?view=tasks">Show all tasks</a></p>'
     if storage_error:
         schedules = '<p class="empty">Saved tasks could not be loaded. Restore access to task storage, then retry to see schedules and results.</p>'
     elif completed_rows:
         schedules += '<details class="agent-completed"><summary>Finished one-time tasks · ' + str(len(completed_rows)) + '</summary><ul class="agent-task-list">' + ''.join(completed_rows) + '</ul></details>'
+    if not storage_error and (tasks or selected != "all"):
+        schedules = filter_links("tasks", selected, counts) + schedules
     task_count = "Unavailable" if storage_error else f"{len(tasks)} saved · {sum(run['status'] == 'running' for run in runs)} running · {sum(t['enabled'] and bool(repeat_seconds(t)) for t in tasks)} repeating · {sum(t['queued'] for t in tasks)} queued{_other_schedules(tasks)}"
     task_section = f'''<section aria-labelledby="agent-tasks-heading"><div class="section-heading">{render_heading("Prompt tasks", "agents", heading_id="agent-tasks-heading")}<span class="count">{task_count}</span></div>{schedules}</section>'''
     return task_section

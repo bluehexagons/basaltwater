@@ -1442,6 +1442,29 @@ class AgentScreenTest(unittest.TestCase):
         self.assertIn(f'name="source_run_id" value="{source_run_id}"', page)
         self.assertEqual(len(self.state.agent_tasks.snapshot()["tasks"]), 1)
 
+    def test_task_and_history_filters_are_scoped_and_bookmarkable(self) -> None:
+        manager = self.state.agent_tasks
+        settings = {"title": "Daily inspection", "prompt": "Inspect", "directory": self.temporary.name,
+                    "mode": "inspect", "interval": "daily"}
+        manager.create(settings, run_now=True, now=100)
+        manager.create({**settings, "title": "Unfinished draft"}, run_now=False, draft=True)
+
+        def render(query: str) -> str:
+            return agents.render_agents(self.state, panel._PAGE_STYLE, agents.parse_agent_query(query))
+
+        page = render("view=tasks&filter=draft")
+        self.assertIn("Unfinished draft", page)
+        self.assertNotIn("Daily inspection", page)
+        self.assertIn('href="/agents?view=tasks&amp;filter=draft">Refresh status', page)
+        self.assertIn("Daily inspection", render("view=tasks&filter=queued"))
+        with patch.object(tasks, "execute_prompt", return_value={"status": "failed", "output": "", "message": "Failure"}):
+            manager.tick(now=101)
+        self.assertIn("Daily inspection", render("view=history&filter=issues"))
+        self.assertIn("No runs match", render("view=history&filter=completed"))
+        for bad in ("view=history&filter=draft", "view=tasks&filter=paused&filter=queued", "view=new&filter=all"):
+            with self.assertRaises(ValueError):
+                agents.parse_agent_query(bad)
+
     def test_composer_tasks_and_dashboard_are_separate(self) -> None:
         identifier = self.state.agent_tasks.create({"title": "Draft", "prompt": "Inspect", "directory": self.temporary.name,
                                                    "mode": "inspect", "interval": "once"}, run_now=False, draft=True)
@@ -1471,7 +1494,8 @@ class AgentScreenTest(unittest.TestCase):
         run["finished_at"] = None
         with patch.object(manager, "snapshot", return_value=snapshot), patch.object(agents.time, "time", return_value=225):
             page = agents.render_agents(self.state, panel._PAGE_STYLE, {"view": "tasks"})
-            self.assertIn("Running: Long review", page)
+            self.assertIn('<span data-active-state>Running</span>: Long review', page)
+            self.assertIn(f'hidden data-run-report href="/agents?run={run["id"]}#run-{run["id"]}"', page)
             self.assertIn("2m 05s elapsed · 7m 55s remaining at page load", page)
             self.assertIn("1 running", page)
             self.assertNotIn('http-equiv="refresh"', page)

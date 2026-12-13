@@ -978,6 +978,12 @@ test.describe('agent task workflow', () => {
     await expect(draft.getByText('Draft', { exact: true })).toBeVisible();
     await expect(draft.getByText('Every 360 minutes', { exact: true })).toBeVisible();
     await expect(draft).toContainText('Run once keeps this schedule inactive. Use Start schedule to enable it.');
+    const filters = page.getByRole('navigation', { name: 'Filter tasks' });
+    await filters.getByRole('link', { name: /Drafts/ }).click();
+    await page.reload();
+    await expect(filters.locator('[aria-current]')).toContainText('Drafts');
+    await expect(draft).toBeVisible();
+    await filters.getByRole('link', { name: /All tasks/ }).click();
     await draft.getByRole('button', { name: 'Start schedule', exact: true }).click();
     await expect(draft.getByText('Scheduled', { exact: true })).toBeVisible();
     await draft.getByRole('button', { name: 'Pause', exact: true }).click();

@@ -43,7 +43,7 @@ function snapshot(resource, data) {
     interval_seconds: 30, stale_after_seconds: 90, warnings: []};
 }
 
-function dashboard(resource, initial, fetch) {
+function dashboard(resource, initial, fetch, nodes = {}) {
   const summary = new Element();
   const link = new Element();
   const button = new Element();
@@ -52,7 +52,7 @@ function dashboard(resource, initial, fetch) {
     '[data-panel-summary]': summary, '[data-panel-results]': link,
   });
   root.dataset = {panelResource: resource, panelSnapshot: JSON.stringify(initial)};
-  run('dashboard.js', new Element({'[data-panel-resource]': [root]}), {fetch});
+  run('dashboard.js', new Element({'[data-panel-resource]': [root], ...nodes}), {fetch});
   async function refresh() {
     button.dispatchEvent(new Event('click'));
     // The click handler starts a read. Drain its promises before inspecting the view.
@@ -84,6 +84,20 @@ test('dashboard accepts complete resource data and ignores malformed embedded sn
   const cold = {...snapshot('agents', {}), freshness: 'unavailable'};
   assert.equal(dashboard('agents', cold).root.dataset.sourceHealth, 'unavailable');
   assert.equal(dashboard('agents', snapshot('agents', {})).root.dataset.sourceHealth, undefined);
+});
+
+test('only a current agent observation can point to the previous run report', async () => {
+  const report = new Element();
+  report.hidden = true;
+  const active = new Element({'[data-run-report]': report});
+  active.dataset.activeStart = '100';
+  const agents = {running: 0, queued: 0, saved: 1, paused: 0, latest: 'completed', scheduler_error: false, started_at: null};
+  const value = {...snapshot('agents', agents), freshness: 'fresh', observed_at: new Date(0).toISOString()};
+  const {refresh} = dashboard('agents', value, () => Response.json(value), {'[data-active-start]': active});
+  assert.equal(report.hidden, true);
+  value.observed_at = new Date().toISOString();
+  await refresh();
+  assert.equal(report.hidden, false);
 });
 
 test('dashboard rejects invalid envelopes before using their revision or updating the view', async () => {

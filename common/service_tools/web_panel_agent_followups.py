@@ -67,13 +67,16 @@ def _render_follow_up(run: dict[str, Any], manager: AgentTasks, csrf: str, *,
         recovering = status.get('submission') is not None
         if recovering:
             actions = button('follow-up-approve', 'Finish saved submission')
+        elif not legacy and proposal.get('service_restarts') and not status['requests']:
+            actions = button('follow-up-privilege', 'Request service approval')
+            actions += '<p class="agent-help">First request the restarts. Review each service action separately, then return here to launch the follow-up.</p>'
         elif not legacy:
             actions = button('follow-up-approve', 'Check approval and launch' if status['requests'] else 'Approve once')
         if not recovering:
             actions += f'<a class="refresh-link" href="/agents?{_escape(reference)}">Review follow-up task</a>'
         actions += button('follow-up-block', 'Block')
-        if proposal.get('service_restarts') and not recovering:
-            actions += button('follow-up-privilege', 'Request service approval')
+        if status['requests'] and not recovering and not legacy:
+            actions += button('follow-up-privilege', 'Refresh service requests')
         if recovering:
             actions += '<p class="agent-help">A submission is already saved. Finish it using its saved settings. If its task is missing, inspect retained history before preparing replacement work.</p>'
         if status["requests"] and not recovering and not legacy:
@@ -81,6 +84,8 @@ def _render_follow_up(run: dict[str, Any], manager: AgentTasks, csrf: str, *,
                         'then use Check approval and launch to verify the requests and start the task if ready.</p>')
         if legacy and not recovering:
             actions += '<p class="agent-help">This older proposal needs an access review. Select Review follow-up task, check its permissions and prerequisites, then Approve once.</p>'
+        elif proposal.get('operator_requirements') and proposal.get('service_restarts') and not recovering:
+            actions += '<p class="agent-help">Complete the listed prerequisites before launching. Launch confirms they are satisfied and authorizes one attempt.</p>'
         elif proposal.get('operator_requirements') and not recovering:
             actions += '<p class="agent-help">Approve once confirms that the prerequisites listed above are satisfied and authorizes this task. Complete any outside preparation first; service approvals remain separate.</p>'
     elif status['status'] == 'blocked':
