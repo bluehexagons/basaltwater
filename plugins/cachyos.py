@@ -49,6 +49,7 @@ def build_cachyos_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
         report_cachyos_host_health,
         upgrade_cachyos_packages,
     )
+    from lib.agent_skill_bundles import SKILL_AGENT_TOOLS
     from lib.cachyos import validate_cachyos_config
     from common.cachyos_firewall import configure_firewall, firewall_requested
     from common.cachyos_software import install_software, selected_software
@@ -71,15 +72,16 @@ def build_cachyos_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
         steps.append((f"Updating npm for NVM Node {config.update_nvm_npm}", update_cachyos_nvm_npm))
     if firewall_requested(config):
         steps.append(("Restricting workstation inbound access with UFW", configure_firewall))
-    steps.extend([
-        ("Installing or updating coding agents for the current user", install_cachyos_agents),
-        ("Configuring agent context budgets", configure_cachyos_agent_context),
-        ("Preparing the local coding workspace", prepare_cachyos_workspace),
-    ])
+    steps.append(("Installing or updating coding agents for the current user", install_cachyos_agents))
+    managed_skills = bool(SKILL_AGENT_TOOLS.intersection(config.selected_agent_tools()))
+    if managed_skills:
+        steps.append(("Configuring agent context budgets", configure_cachyos_agent_context))
+    steps.append(("Preparing the local coding workspace", prepare_cachyos_workspace))
     if selected_software(config):
         steps.append(("Installing selected publishing and material tools (AUR review required)", install_software))
     # Providers discover skills at startup, so refresh these before loading T3.
-    steps.append(("Installing CachyOS workstation skills", install_cachyos_skills))
+    if managed_skills:
+        steps.append(("Installing CachyOS workstation skills", install_cachyos_skills))
     if config.t3code_desktop:
         steps.append(("Installing T3 Code desktop and staging startup for setup completion", install_cachyos_t3_desktop))
     if config.web_interfaces:
