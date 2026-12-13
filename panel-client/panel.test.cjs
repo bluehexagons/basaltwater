@@ -73,6 +73,7 @@ test('dashboard accepts complete resource data and ignores malformed embedded sn
     ['web', web, {...web, services: [{...web.services[0], id: 'bad'}]}],
     ['proxmox', {guests: null, running: null}, {guests: 513, running: 0}],
     ['audit', {applicable: true, events: 100}, {applicable: true, events: 1.5}],
+    ['audit', {applicable: true, events: 4, flagged: 2}, {applicable: true, events: 1, flagged: 2}],
     ['agents', agents, {...agents, saved: 41}],
     ['storage', {state: 'complete', scan_mode: 'quick'}, {state: 'constructor'}],
     ['storage-cleanup', cleanup, {...cleanup, operation: 'toString'}],
@@ -142,7 +143,9 @@ test('dashboard rejects invalid envelopes before using their revision or updatin
   await refresh();
   assert.equal(revision, '"' + value.revision + '"');
   assert.equal(root.dataset.sourceHealth, 'unavailable');
-  assert.match(summary.textContent, /3 events/);
+  assert.equal(summary.textContent, 'Last known · 3 events in the export');
+  await refresh();
+  assert.equal(summary.textContent, 'Last known · 3 events in the export');
 });
 
 test('cleanup compares numeric completion times and leaves the results link untouched on 304', async () => {

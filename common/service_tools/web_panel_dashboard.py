@@ -242,11 +242,11 @@ def render_service_status(state: WebPanelState, load: bool) -> str:
     )
 
 
-def _render_audit_section(state: WebPanelState) -> str:
-    snapshot = state.status_cache.read("audit", 300, state.audit_snapshot).value or {}
+def _render_audit_section(reading: status_model.Reading, summary: dict[str, Any], filters: dict[str, str]) -> str:
+    snapshot = reading.value or {}
     events = snapshot.get("events", [])
     status = str(snapshot.get("status", "unavailable"))
-    generated_at = str(snapshot.get("generated_at", ""))
+    generated_at = str(snapshot.get("generated_at") or "")
     issues = snapshot.get("issues", [])
     suppressed_setup_events = snapshot.get("suppressed_setup_events", 0)
     issue_html = ""
@@ -271,9 +271,12 @@ def _render_audit_section(state: WebPanelState) -> str:
             f"Omitted {suppressed_setup_events:,} routine audit {event_label} "
             "recorded during a managed Basaltwater setup.</p>"
         )
+    heading = render_heading("System audit log", "security", heading_id="audit-heading")
     if status == "not_applicable":
-        content = '<p class="empty">Kernel audit collection is not applicable to this machine type. Basaltwater configures auditd only on VMs and hardware.</p>'
-    elif events:
+        return (f'<section aria-labelledby="audit-heading">{heading}'
+                '<p class="endpoint">Not applicable on this machine. Basaltwater configures kernel auditing '
+                'on VMs and hardware.</p></section>')
+    if events:
         rows = []
         for event in events:
             values: list[str] = []
@@ -306,34 +309,26 @@ def _render_audit_section(state: WebPanelState) -> str:
             )
         content = _render_event_history(rows)
     elif status == "unavailable":
-        content = (
-            '<p class="empty">Audit data is unavailable. This is not a clean '
-            'result; review the coverage warning and audit service status.</p>'
-        )
+        content = "" if issues else '<p class="empty">Check the snapshot exporter and audit service.</p>'
     elif status == "degraded":
-        content = (
-            '<p class="empty">No matching audit events were returned, but '
-            'collection is incomplete. This is not a clean result.</p>'
-        )
+        content = '<p class="empty">The partial export returned no matching events.</p>'
     else:
         content = '<p class="empty">No matching audit events were recorded in the last 24 hours.</p>'
-    if status == "not_applicable":
-        status_label = "Not applicable"
+    history = "History from " + refresh_ui.render_log_time(generated_at, compact=True) if generated_at else "Last 24 hours"
+    if status == "degraded":
+        history += " · Collection incomplete"
     elif status == "unavailable":
-        status_label = "Collection unavailable"
-    elif status == "degraded":
-        status_label = "Collection incomplete"
-    else:
-        status_label = f"Snapshot {refresh_ui.render_log_time(generated_at)}" if generated_at else "Latest 24 hours"
-    count = len(events) if isinstance(events, list) else 0
-    warning_count = sum(
-        event.get("severity") in {"warning", "error"} for event in events
-    ) if isinstance(events, list) else 0
-    warning_label = f" · {warning_count} warning/error event" + ("s" if warning_count != 1 else "")
-    return f'''<section aria-labelledby="audit-heading"><div class="section-heading"><div>
-{render_heading("System audit log", "security", heading_id="audit-heading")}</div>
-<span class="count">{count} event{"" if count == 1 else "s"}{warning_label} · {status_label}</span>
-</div>{refresh_ui.state_region(state, "audit", "Audit snapshot", '<p class="filesystem-note">Event history and header totals reflect the page-load snapshot. Reload the dashboard to inspect a newer export.</p>', summary="Audit snapshot summary")}
+        history = ""
+    history_label = f'<span class="count">{history}</span>' if history else ""
+    actions = refresh_ui.reload_section("audit-heading", "Reload event history", filters)
+    if status in {"unavailable", "degraded"} or issues:
+        actions += ('<a href="/logs?service=basaltwater-web-panel-audit.service">Inspect exporter</a>'
+                    '<a href="/logs?service=auditd.service">Inspect audit service</a>')
+    tools = (f'<nav class="catalog-nav" aria-label="Audit history">{actions}</nav>'
+             '<p class="filesystem-note" data-audit-change hidden>Audit status changed. Reload the history to update the details below.</p>')
+    live = refresh_ui.summary_region("audit", "Audit snapshot", tools, summary, "")
+    return f'''<section aria-labelledby="audit-heading"><div class="section-heading"><div>{heading}</div>
+{history_label}</div>{live}
 {issue_html}{suppression_html}{content}</section>'''
 
 
@@ -383,9 +378,9 @@ def _render_notification_row(
 
 def _render_notification_section(
     state: WebPanelState, trust: dict[str, str | bool] | None = None,
-) -> str:
+) -> tuple[str, int]:
     if not state.notification_ingest_enabled():
-        return ""
+        return "", 0
     events = state.notification_events()
     alerts = unresolved_notification_alerts(events)
     alert_rows = [
@@ -394,13 +389,12 @@ def _render_notification_section(
         )
         for alert in alerts
     ]
-    alert_content = (
-        _render_event_history(alert_rows) if alert_rows else
-        '<p class="empty">No unresolved warning or error reports in retained history.</p>'
-    )
     if not events:
-        content = '<p class="empty">No remote notifications have been received.</p>'
+        alert_content = '<p class="empty">No remote notifications have been received.</p>'
+        content = ""
     else:
+        alert_content = (_render_event_history(alert_rows) if alert_rows else
+                         '<p class="empty">No unresolved warning or error reports in retained history.</p>')
         rows = [_render_notification_row(record) for record in events]
         content = '<details class="history"><summary>Notification history ({} received)</summary>{}</details>'.format(
             len(events), _render_event_history(rows),
@@ -423,23 +417,30 @@ def _render_notification_section(
 <p>This link includes the bearer token. Reveal it only on this administrator panel and treat it as a credential.</p>
 {enrollment}<pre><code>{html.escape(full_link)}</code></pre>
 <p>Paste this complete URL at the hidden <code>--notify webhook -</code> prompt. Keep it out of shell history.</p></details>'''
-    return f'''<section aria-labelledby="notifications-heading"><div class="section-heading"><div>
+    section = f'''<section aria-labelledby="notifications-heading"><div class="section-heading"><div>
 {render_heading("Notifications", "notifications", heading_id="notifications-heading")}</div>
 <span class="count">{len(alerts)} unresolved · {count} received</span></div>
-<p class="endpoint">Latest warning and error reports, grouped by sender and alert key. Recovery reports clear matching alerts. This summary covers only the latest 100 receipts; it is not a live health check.</p>
-{alert_content}
-<p class="endpoint">Ingest endpoint: <code>{WEB_PANEL_NOTIFICATION_ENDPOINT}</code>. Sender names are self-reported; use the receipt address when investigating.</p>
+<p class="endpoint">Latest 100 receipts at page load. Matching recovery reports clear alerts. Senders supply their own names. Use the receipt address when investigating.</p>
+{alert_content}{content}
 {link_help}
 <details class="notification-help"><summary>Configure a Basaltwater sender</summary>
+<p>Ingest endpoint <code>{WEB_PANEL_NOTIFICATION_ENDPOINT}</code></p>
 <p>Choose a sender that can reach this panel on the local network or over HTTPS elsewhere. Adjust the profile, host and account for the sender, then paste the full sender link at the hidden prompt.</p>
 <pre><code>basaltw setup server_lite SENDER_HOST SENDER_USER \\
   --notify webhook -</code></pre>
 <p>For an existing Debian sender, use <code>basaltw patch SENDER_HOST SENDER_USER --notify webhook -</code>. Include every other notification target you want to keep. On CachyOS use <code>basaltw refresh --notify webhook -</code>.</p>
 <p>Only the token becomes a bearer header. The fragment stays out of the request path. Keep the full URL private. A token-only link requires a trusted receiver certificate.</p></details>
-{content}</section>'''
+</section>'''
+    return section, len(alerts)
 
 
 _FOCUS_STYLE = """
+[data-panel-resource=audit] .panel-summary:empty {display:none}
+[data-panel-resource=audit] .catalog-nav {margin:0}
+.section-reload {display:inline-block;margin:0;max-width:100%}
+.section-reload button {color:var(--accent);background:transparent;padding:0;border:0;min-height:44px;
+ font-size:.85rem;font-weight:normal;text-decoration:underline;text-underline-offset:4px}
+.section-reload button:hover {text-decoration-thickness:2px}
 .host-focus {margin:0 0 18px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px}
 .host-focus nav {display:flex;align-items:center;flex-wrap:wrap;gap:2px 16px;font-size:.88rem}
 .host-focus a {display:inline-flex;align-items:center;min-height:44px;font-weight:600}
@@ -455,7 +456,7 @@ _FOCUS_STYLE = """
 """
 
 
-def _focus(features, host, web, agents) -> str:
+def _focus(features, host, web, agents, audit, unresolved: int) -> str:
     """Only use readings already collected for this page."""
     def link(key, href, label):
         hidden = "" if label else " hidden"
@@ -486,6 +487,15 @@ def _focus(features, host, web, agents) -> str:
         if web["freshness"] != "fresh" and not label:
             label = "Check service readings"
         notices += link("web", "#services-heading", label)
+    if audit["data"]["applicable"]:
+        flagged = audit["data"]["flagged"]
+        label = "Check audit coverage" if audit["freshness"] != "fresh" else ""
+        if flagged:
+            label = f'Review {flagged} audit {"event" if flagged == 1 else "events"}'
+        notices += link("audit", "#audit-heading", label)
+    if unresolved:
+        notices += link("notifications", "#notifications-heading",
+                        f'{unresolved} unresolved {"notification" if unresolved == 1 else "notifications"}')
     actions = ""
     if features.prompts:
         data = agents["data"] if agents else {}
@@ -503,7 +513,7 @@ def _focus(features, host, web, agents) -> str:
             + notices + '</nav><nav aria-label="Quick actions">' + actions + '</nav></div>')
 
 
-def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = None) -> str:
+def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = None, reload_marker: bool = False) -> str:
     """Render the dashboard with progressively enhanced certificate help."""
 
     manifest = state.manifest
@@ -662,8 +672,9 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
         trust_section = _render_certificate_trust({"status": "unknown"})
     else:
         trust_section = ""
-    audit_section = _render_audit_section(state)
-    notification_section = _render_notification_section(state, trust)
+    audit_reading = state.status_cache.read("audit", 300, state.audit_snapshot)
+    audit = status_model.audit_summary(audit_reading)
+    notification_section, unresolved = _render_notification_section(state, trust)
 
     title = str(manifest.get("title") or "Managed machine")
     host = html.escape(manifest["host"])
@@ -676,15 +687,19 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     )
     access_label = f"{access_count} method" + ("" if access_count == 1 else "s")
     refresh_url = "/"
+    filters: dict[str, str] = {}
     if proxmox_query:
         defaults = ProxmoxQuery()
         filters = {"pve_" + key: value for key, value in vars(proxmox_query).items()
                    if value != getattr(defaults, key)}
         if filters:
             refresh_url += "?" + urllib.parse.urlencode(filters)
+    if not reload_marker:
+        filters = {"reload": "1", **filters}
+    audit_section = _render_audit_section(audit_reading, audit, filters)
     stamp = host_snapshot["observed_at"]
     filesystem_section = render_filesystems(
-        overview, _format_bytes, refresh_url=refresh_url,
+        overview, _format_bytes, filters=filters,
         observed=refresh_ui.render_log_time(stamp, compact=True) if stamp else "Observation time unknown",
     )
     header = f'''<header class="dashboard-header"><div><p class="eyebrow">Basaltwater web panel</p><h1>{html.escape(title)}</h1>
@@ -733,7 +748,8 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
         if gateway_routes and not (trust and trust.get("publicly_trusted") is True):
             tools += '<a href="#trust">Certificate trust instructions</a>'
         cards += (f'<nav class="catalog-nav" aria-label="Web service tools">{tools}</nav>'
-                  f'<p data-web-change hidden>Service links changed. <a href="{html.escape(refresh_url)}#services-heading">Reload links</a></p>')
+                  '<div data-web-change hidden>Service links changed. '
+                  + refresh_ui.reload_section("services-heading", "Reload links", filters) + '</div>')
         services_section = f'''<section aria-labelledby="services-heading">
 {render_heading("Web services", "web-services", heading_id="services-heading")}
 {refresh_ui.region("web", "Web services", cards, web_snapshot)}</section>'''
@@ -741,7 +757,7 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
 {render_heading("Access", "access", heading_id="access-heading")}</div>
 <span class="count">{access_label}</span></div>{access_content}</section>''' if access_rows else ""
     agents = refresh_ui.reading(state, "agents") if features.prompts else None
-    body = f'''{_focus(features, host_snapshot, web_snapshot, agents)}{section_nav}<section aria-labelledby="overview-heading"><div class="section-heading"><div>
+    body = f'''{_focus(features, host_snapshot, web_snapshot, agents, audit, unresolved)}{section_nav}<section aria-labelledby="overview-heading"><div class="section-heading"><div>
 {render_heading("System overview", "dashboard", heading_id="overview-heading")}</div>
 <span class="count">Host readings · cached up to 30 seconds</span></div>
 {refresh_ui.region("host", "System overview", '<dl class="overview-grid host-overview">' + overview_cards + '</dl>' + pressure_section, host_snapshot)}</section>

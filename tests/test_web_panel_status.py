@@ -371,6 +371,28 @@ class StatusTest(unittest.TestCase):
             value = self.state.status.read("audit")
         self.assertEqual(value["freshness"], "unavailable")
         self.assertIsNone(value["data"]["events"])
+        self.assertIsNone(value["data"]["flagged"])
+
+    def test_audit_summary_and_details_share_one_export_without_exposing_history(self) -> None:
+        export = {"status": "ok", "generated_at": "2026-01-01T12:00:00Z", "events": [
+            {"meaning": "Private report", "severity": "warning"}, {"meaning": "Routine", "severity": "info"},
+        ]}
+        reading = status.Reading(export, 123)
+        with patch.object(self.state.status_cache, "read", return_value=reading) as read:
+            value = self.state.status.read("audit")
+            page = panel._render_audit_section(reading, value, {"pve_q": "demo"})
+            read.assert_called_once()
+        self.assertIn("Private report", page)
+        self.assertNotIn("Private report", json.dumps(value))
+        self.assertEqual(value["data"], {"events": 2, "flagged": 1, "applicable": True})
+        self.assertIn("2 events in the export · 1 warning/error event", page)
+        self.assertIn('action="/#audit-heading"', page)
+        self.assertIn('name="pve_q" value="demo"', page)
+        missing = status.Reading({"status": "unavailable", "events": []}, None)
+        page = panel._render_audit_section(missing, status.audit_summary(missing), {})
+        self.assertNotIn("0 events", page)
+        self.assertIn('data-source-health>Unavailable</span>', page)
+        self.assertIn('href="/logs?service=basaltwater-web-panel-audit.service"', page)
 
     def test_discovery_and_probes_shared_with_dashboard(self) -> None:
         self.state.manifest["services"] = [{"label": "HomeBox", "url": "https://example.test:8444/",

@@ -250,6 +250,11 @@ class PanelDevelopmentTests(unittest.TestCase):
         status, headers, body = self.request("/?pve_q=WEB&pve_node=pve1&pve_type=lxc&pve_state=running&pve_tag=web&pve_sort=cpu")
         self.assertEqual(status, 200)
         self.assertIn('value="WEB"', body)
+        self.assertIn('name="reload" value="1"', body)
+        status, _, refreshed = self.request("/?reload=1&pve_q=WEB&pve_node=pve1&pve_type=lxc&pve_state=running&pve_tag=web&pve_sort=cpu")
+        self.assertEqual(status, 200)
+        self.assertIn("Showing 1 of 7 reported", refreshed)
+        self.assertNotIn('name="reload" value="1"', refreshed)
         self.assertIn('value="pve1" selected', body)
         self.assertIn('value="cpu" selected', body)
         self.assertIn("Showing 1 of 7 reported", body)
@@ -263,7 +268,8 @@ class PanelDevelopmentTests(unittest.TestCase):
 
     def test_proxmox_http_query_rejects_ambiguous_or_unbounded_input(self) -> None:
         self.serve("proxmox")
-        for query in ("pve_q=x&pve_q=y", "unknown=1", "pve_q=%00", "pve_q=%7F", "pve_node=../pve1",
+        for query in ("reload=1&reload=1", "reload=2", "reload=1&pve_q=x&pve_q=y",
+                      "pve_q=x&pve_q=y", "unknown=1", "pve_q=%00", "pve_q=%7F", "pve_node=../pve1",
                       "pve_type=other", "pve_state=online", "pve_sort=uptime", "pve_tag=two%20words",
                       "pve_q=" + "x" * 129, "pve_q=%FF", "pve_q=%ZZ", "pve_q"):
             with self.subTest(query=query):

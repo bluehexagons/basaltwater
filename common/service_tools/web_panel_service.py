@@ -1348,15 +1348,18 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if path != "/":
             self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
             return
+        # Alternate a fixed marker so a section reload cannot become a
+        # same-document fragment jump, including with applied Proxmox filters.
+        marker = parsed.query == "reload=1" or parsed.query.startswith("reload=1&")
+        query = parsed.query.partition("&")[2] if marker else parsed.query
+        proxmox_query = None
         if self.state.manifest["system_type"] == "server_proxmox":
             try:
-                proxmox_query = parse_proxmox_query(parsed.query)
+                proxmox_query = parse_proxmox_query(query)
             except (UnicodeError, ValueError):
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid Proxmox filters\n", "text/plain")
                 return
-            body = render_page(self.state, proxmox_query=proxmox_query)
-        else:
-            body = render_page(self.state)
+        body = render_page(self.state, proxmox_query=proxmox_query, reload_marker=marker)
         self._send(HTTPStatus.OK, body, "text/html")
 
     def do_POST(self) -> None:

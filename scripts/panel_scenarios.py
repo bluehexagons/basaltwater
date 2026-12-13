@@ -157,6 +157,7 @@ class Scenario:
         ] + mounts)
         self.replace(state, "audit_snapshot", return_value={
             "status": "unavailable" if self.name == "degraded" else "ok", "events": [],
+            "generated_at": None if self.name == "degraded" else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "issues": ["Synthetic audit collector unavailable"] if self.name == "degraded" else [],
         })
         self.replace(state, "notification_events", return_value=[])

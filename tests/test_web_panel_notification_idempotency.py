@@ -73,8 +73,11 @@ class WebPanelNotificationIdempotencyTest(unittest.TestCase):
         digest = "a" * 64
         for metadata in (None, {"status": "unknown"}, {"publicly_trusted": True},
                          {"publicly_trusted": False, "sha256": "invalid"}):
-            self.assertIn(link + "</code>", _render_notification_section(state, metadata))
-        page = _render_notification_section(state, {"publicly_trusted": False, "sha256": digest})
+            self.assertIn(link + "</code>", _render_notification_section(state, metadata)[0])
+        page, count = _render_notification_section(state, {"publicly_trusted": False, "sha256": digest})
+        self.assertEqual(count, 0)
+        self.assertIn("No remote notifications", page)
+        self.assertNotIn("No unresolved warning", page)
         self.assertIn(link + ".ca-sha256=" + digest + "</code>", page)
 
     def _record(self, *, state: str = "firing", status: str = "warning", source: str = "192.0.2.10", **event: object) -> dict[str, object]:
@@ -135,7 +138,9 @@ class WebPanelNotificationIdempotencyTest(unittest.TestCase):
         state = Mock()
         state.notification_events.return_value = [record, record]
         state.notification_ingest_url.return_value = None
-        page = _render_notification_section(state)
+        page, count = _render_notification_section(state)
+        self.assertEqual(count, 1)
+        self.assertLess(page.index("Notification history"), page.index("Configure a Basaltwater sender"))
         self.assertIn("1 unresolved · 2 received", page)
         self.assertIn("2 reports", page)
         self.assertIn("Backup &lt;script&gt;", page)
@@ -166,7 +171,7 @@ class WebPanelNotificationIdempotencyTest(unittest.TestCase):
         state = Mock()
         state.notification_events.return_value = [record]
         state.notification_ingest_url.return_value = None
-        alerts = _render_notification_section(state).split("Notification history", 1)[0]
+        alerts = _render_notification_section(state)[0].split("Notification history", 1)[0]
         self.assertIn("SSH system journal coverage gap", alerts)
         self.assertIn("Until (exclusive)</dt><dd>2026-09-03T05:15:00", alerts)
         self.assertIn("Reported modules or paths</dt><dd>&lt;module&gt;", alerts)
@@ -292,7 +297,16 @@ class WebPanelNotificationIdempotencyTest(unittest.TestCase):
                     return_value=[],
                 ),
             ):
-                rendered = render_page(state)
+                with patch.object(state, "notification_events", wraps=state.notification_events) as read:
+                    rendered = render_page(state)
+                    read.assert_called_once_with()
+                self.assertIn('href="#notifications-heading">1 unresolved notification', rendered)
+                with patch.object(state, "notification_events", return_value=[
+                    self._record(state="resolved", status="good"), self._record(),
+                ]):
+                    recovered = render_page(state)
+                self.assertNotIn('data-focus="notifications"', recovered)
+                self.assertIn("Notification history (2 received)", recovered)
 
         self.assertIn(
             'Reported occurrence <time data-local-time datetime="2026-09-03T10:00:00+00:00" '

@@ -325,6 +325,7 @@ class DashboardTest(unittest.TestCase):
             self.assertNotIn(f'href="#{anchor}"', page)
         self.assertIn("Show 3 more events", page)
         self.assertIn("8 warning/error events", page)
+        self.assertIn('href="#audit-heading">Review 8 audit events', page)
         self.assertIn("Event &lt;7&gt;", page)
         self.assertNotIn("Event <7>", page)
         self.assertIn('href="/services"', page)

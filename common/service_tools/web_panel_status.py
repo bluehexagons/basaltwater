@@ -214,6 +214,23 @@ def web_snapshot(reading: Reading) -> dict[str, Any]:
                     warnings=("Service discovery is limited to 64 entries and four local probes.",) if limited else ())
 
 
+def audit_summary(reading: Reading) -> dict[str, Any]:
+    """Project counts from the same export that supplied the event list."""
+    value = reading.value or {}
+    applicable = value.get("status") != "not_applicable"
+    available = value.get("status") in {"ok", "degraded"}
+    events = value.get("events", [])
+    data = {
+        "applicable": applicable,
+        "events": len(events) if available else None,
+        "flagged": sum(row.get("severity") in {"warning", "error"} for row in events) if available else None,
+    }
+    return snapshot("audit", data, value.get("generated_at"), interval=300, stale_after=900,
+                    unavailable=applicable and not available,
+                    incomplete=available and (reading.failed or value.get("status") == "degraded" or bool(value.get("issues"))),
+                    warnings=("Kernel audit is not applicable on this machine.",) if not applicable else ())
+
+
 def service_snapshot(reading: Reading) -> dict[str, Any]:
     """Keep loaded process state and its observation metadata together."""
     metrics = [{"label": row["label"][:80], "value": row["value"][:40],
@@ -284,15 +301,7 @@ class PanelStatus:
                             unavailable=not available, incomplete=reading.failed or not value.get("inventory_complete")
                             or bool(value.get("issues")))
         if resource == "audit":
-            reading = state.status_cache.read("audit", 300, state.audit_snapshot)
-            value = reading.value or {}
-            applicable = value.get("status") != "not_applicable"
-            available = value.get("status") in {"ok", "degraded"}
-            data = {"applicable": applicable, "events": len(value.get("events", [])) if available else None}
-            return snapshot(resource, data, value.get("generated_at"), interval=300, stale_after=900,
-                            unavailable=applicable and not available,
-                            incomplete=reading.failed or value.get("status") == "degraded" or bool(value.get("issues")),
-                            warnings=("Kernel audit is not applicable on this machine.",) if not applicable else ())
+            return audit_summary(state.status_cache.read("audit", 300, state.audit_snapshot))
         if resource in {"storage", "storage-cleanup"}:
             # Operation metadata is already in memory. Read it directly so a
             # just-started scan cannot inherit a cached idle polling interval.

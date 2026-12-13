@@ -100,11 +100,12 @@
                     return { resource, guests, running };
                 }
                 case 'audit': {
-                    const { applicable, events } = data;
-                    if (typeof applicable !== 'boolean' || !(events === null || isCount(events, 100))) {
+                    const { applicable, events, flagged } = data;
+                    if (typeof applicable !== 'boolean' || !(events === null || isCount(events, 100))
+                        || (flagged !== undefined && (events === null ? flagged !== null : !isCount(flagged, events)))) {
                         throw Error('Invalid audit summary');
                     }
-                    return { resource, applicable, events };
+                    return { resource, applicable, events, flagged };
                 }
                 case 'agents': {
                     // A cold, unavailable agent source has no saved counts to report.
@@ -273,12 +274,6 @@
                 setText(root, '[data-panel-summary]', data.guests === null ? 'Guest inventory unavailable'
                     : `${data.running} running · ${data.guests} reported guests and templates`);
                 break;
-            case 'audit': {
-                const summary = !data.applicable ? 'Kernel audit not applicable' : data.events === null ? 'Audit collection unavailable'
-                    : `${data.events} events in the exported snapshot`;
-                setText(root, '[data-panel-summary]', summary);
-                break;
-            }
             case 'agents': {
                 const latest = data.latest === 'not-run' ? 'No runs yet'
                     : data.latest === 'progress' ? 'Latest run reported progress' : 'Latest run ' + data.latest;
@@ -360,6 +355,11 @@
             const count = data.attention + data.unavailable;
             updateFocus('web', count ? `Check ${count} web service${count === 1 ? '' : 's'}` : limited ? 'Check service readings' : '');
         }
+        else if (data?.resource === 'audit') {
+            const label = data.flagged ? `Review ${data.flagged} audit event${data.flagged === 1 ? '' : 's'}`
+                : limited || data.events === null ? 'Check audit coverage' : '';
+            updateFocus('audit', data.applicable ? label : '');
+        }
         else if (data?.resource === 'agents' || data === null) {
             const issue = limited || data?.paused || data?.schedulerError || data?.latest === 'failed'
                 || data?.latest === 'interrupted' || data?.latest === 'blocked';
@@ -422,6 +422,23 @@
         const scan = data?.resource === 'storage' || data?.resource === 'storage-cleanup';
         if (data && value.freshness !== 'unavailable' && (!initial || scan))
             applyStatus(region.root, data);
+        if (data?.resource === 'audit') {
+            if (initial)
+                region.loadedAudit = value;
+            if (data.events !== null && value.freshness !== 'unavailable') {
+                const events = `${data.events} event${data.events === 1 ? '' : 's'} in the export`;
+                const flagged = data.flagged ? ` · ${data.flagged} warning/error event${data.flagged === 1 ? '' : 's'}` : '';
+                region.lastAuditSummary = events + flagged;
+            }
+            const retained = value.freshness === 'unavailable' && region.lastAuditSummary;
+            const summary = retained ? 'Last known · ' + retained : region.lastAuditSummary ?? '';
+            setText(region.root, '[data-panel-summary]', data.applicable ? summary : 'Kernel audit not applicable');
+            const loaded = region.loadedAudit;
+            const notice = region.root.querySelector('[data-audit-change]');
+            if (notice instanceof HTMLElement) {
+                notice.hidden = loaded?.observedAt === value.observedAt && loaded.dataSignature === value.dataSignature;
+            }
+        }
         if (data?.resource === 'agents' && sourceHealth(value, Date.now()) === 'fresh') {
             const active = document.querySelector('[data-active-start]');
             if (active instanceof HTMLElement && (!data.running ||

@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 from common.service_tools.web_panel_templates import render_heading
+from common.service_tools.web_panel_refresh import reload_section
 from lib.validation import validate_filesystem_path
 
 
@@ -245,7 +246,7 @@ def _usage(percent: str, label: str) -> str:
 
 
 def render_filesystems(records: list[dict[str, str]], format_size: Callable[[int], str], *,
-                       observed: str, refresh_url: str) -> str:
+                       observed: str, filters: dict[str, str]) -> str:
     """Render escaped mount records as a table that stacks on small screens."""
 
     filesystems = [row for row in records if row.get("kind") == "filesystem"]
@@ -281,7 +282,7 @@ def render_filesystems(records: list[dict[str, str]], format_size: Callable[[int
     return f'''<section aria-labelledby="filesystems-heading"><div class="section-heading"><div>
 {render_heading("Mounted storage", "storage", heading_id="filesystems-heading")}</div><span class="count">{summary}</span></div>
 <div class="filesystem-tools"><span class="filesystem-note">Snapshot · {observed}</span>
-<a href="{html.escape(refresh_url, quote=True)}#filesystems-heading">Reload mount details</a>
+{reload_section("filesystems-heading", "Reload mount details", filters)}
 <a href="/storage">Inspect root filesystem</a></div>
 <p class="filesystem-note" data-mount-change hidden>Storage status changed since this snapshot. Reload mount details to update the rows below.</p>
 {table}{notes}<p class="filesystem-note">High at 80% · Critical at 95% of space or inodes. Available space excludes reserved blocks. Shared volumes can report the same capacity.</p>

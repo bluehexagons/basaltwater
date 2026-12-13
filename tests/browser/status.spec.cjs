@@ -9,6 +9,16 @@ const modulePath = process.env.BASALTW_PLAYWRIGHT_MODULE;
 const {test: base, expect} = require(require(path.join(modulePath, 'package.json')).name === '@playwright/test' ? modulePath : path.join(modulePath, 'test'));
 const fixture = JSON.parse(fs.readFileSync(process.env.BASALTW_BROWSER_FIXTURE, 'utf8'));
 const origin = fixture.urls.panel;
+
+async function reloadSection(page, name, anchor) {
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().isNavigationRequest() && new URL(r.url()).pathname === '/', {timeout: 10000}),
+    page.getByRole('button', {name, exact: true}).click(),
+  ]);
+  expect(response.status()).toBe(200);
+  await expect(page).toHaveURL(new RegExp('#' + anchor + '$'));
+  await expect(page.locator('#' + anchor)).toBeInViewport();
+}
 const api = origin + '/api/panel/v1/';
 
 function publishingFragment(caseName, posted, query = '') {
@@ -2209,7 +2219,7 @@ test.describe('status agent review', () => {
     await services.locator('[data-panel-refresh]').click();
     await expect(services.locator('[data-web-summary]')).toHaveText('1 service · 0 responding · 1 needs attention');
     await expect(page.locator('[data-focus="web"]')).toHaveText('Check 1 web service');
-    await expect(services.getByRole('link', {name: 'Reload links'})).toBeVisible();
+    await expect(services.getByRole('button', {name: 'Reload links'})).toBeVisible();
     await expect(page.locator('[data-panel-pause]:visible')).toHaveCount(1);
     await expect(card).toHaveAttribute('href', link);
     for (const colorScheme of ['light', 'dark']) for (const width of [1440, 390]) {
@@ -2218,6 +2228,41 @@ test.describe('status agent review', () => {
       expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
       await page.screenshot({path: info.outputPath(`status-${colorScheme}-${width}.png`), fullPage: true});
     }
+    await reloadSection(page, 'Reload links', 'services-heading');
+  });
+});
+
+test.describe('audit coverage', () => {
+  test.use({scenario: 'degraded'});
+  test('missing exports, new warnings and recovery stay distinct from loaded history', async ({page, development: dev}, info) => {
+    await page.goto(dev.url);
+    const audit = page.locator('[data-panel-resource="audit"]');
+    const section = page.getByRole('region', {name: 'System audit log'});
+    const alert = page.locator('[data-focus="audit"]');
+    await expect(alert).toHaveText('Check audit coverage');
+    await alert.click();
+    await expect(section).not.toContainText('0 events');
+    await expect(section.getByRole('link', {name: 'Inspect audit service'})).toHaveAttribute('href', '/logs?service=auditd.service');
+    await page.setViewportSize({width: 360, height: 900});
+    await section.screenshot({path: info.outputPath('audit-mobile.png')});
+    let next = observation('audit', {applicable: true, events: 3, flagged: 1});
+    await page.route(dev.url + '/api/panel/v1/audit', route => route.fulfill({json: next}));
+    const refresh = audit.locator('[data-panel-refresh]');
+    await refresh.click();
+    await expect(alert).toHaveText('Review 1 audit event');
+    await expect(audit.locator('[data-panel-summary]')).toHaveText('3 events in the export · 1 warning/error event');
+    await expect(audit.locator('[data-audit-change]')).toBeVisible();
+    await expect(section.getByText('Synthetic audit collector unavailable')).toBeVisible();
+    next = observation('audit', {applicable: true, events: 1, flagged: 0});
+    await refresh.click();
+    await expect(alert).toBeHidden();
+    await expect(audit.locator('[data-panel-summary]')).toHaveText('1 event in the export');
+    next = observation('audit', {applicable: true, events: null, flagged: null}, {freshness: 'unavailable', observed_at: null});
+    await refresh.click();
+    await expect(audit.locator('[data-panel-summary]')).toHaveText('Last known · 1 event in the export');
+    await expect(audit).toHaveAttribute('data-source-health', 'unavailable');
+    await expect(alert).toHaveText('Check audit coverage');
+    await reloadSection(page, 'Reload event history', 'audit-heading');
   });
 });
 
@@ -2250,7 +2295,7 @@ test.describe('mounted storage warnings', () => {
     const time = await section.locator('time').getAttribute('datetime');
     const current = initial.data;
     await page.route(dev.url + '/api/panel/v1/host', route => route.fulfill({json: observation('host', current)}));
-    const reload = section.getByRole('link', {name: 'Reload mount details'});
+    const reload = section.getByRole('button', {name: 'Reload mount details'});
     await reload.focus();
     const refresh = () => host(page).locator('[data-panel-refresh]').evaluate(button => button.click());
     current.mounts.critical = 0;
@@ -2292,8 +2337,11 @@ test.describe('status Proxmox snapshot', () => {
   test('status inventory summaries preserve filters and the detailed page-load snapshot', async ({page, development: dev}) => {
     await page.goto(dev.url + '/?pve_q=build');
     const resource = page.locator('[data-panel-resource="proxmox"]');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await reloadSection(page, 'Reload mount details', 'filesystems-heading');
+      expect(new URL(page.url()).searchParams.get('pve_q')).toBe('build');
+    }
     const details = await resource.locator('.proxmox-panel').innerHTML();
-    await expect(page.getByRole('link', {name: 'Reload mount details'})).toHaveAttribute('href', '/?pve_q=build#filesystems-heading');
     await page.getByLabel('Search name or VMID', {exact: true}).fill('Unsaved filter');
     await page.getByLabel('Search name or VMID', {exact: true}).focus();
     await page.route(dev.url + '/api/panel/v1/proxmox', route => route.fulfill({json: observation('proxmox', {guests: 10, running: 7})}));
@@ -2619,12 +2667,10 @@ test.describe('mounted storage without JavaScript', () => {
     await page.getByRole('link', {name: '1 filesystem at 80% or more'}).click();
     const heading = page.getByRole('heading', {name: 'Mounted storage'});
     await expect(heading).toBeInViewport();
-    await page.getByRole('link', {name: 'Reload mount details'}).click();
-    await expect(heading).toBeInViewport();
+    await reloadSection(page, 'Reload mount details', 'filesystems-heading');
     await page.getByText('What these readings mean').click();
     await expect(page.getByText(/Running out of inodes/)).toBeVisible();
   });
-
 });
 
 test.describe('status no JavaScript fallback', () => {

@@ -64,6 +64,16 @@ STYLE = """
 """
 
 
+def reload_section(heading: str, label: str, filters: dict[str, str]) -> str:
+    """Submit a new dashboard GET even when already at this section."""
+    fields = "".join(
+        f'<input type="hidden" name="{html.escape(name, quote=True)}" value="{html.escape(value, quote=True)}">'
+        for name, value in filters.items()
+    )
+    return (f'<form class="section-reload" method="get" action="/#{html.escape(heading, quote=True)}">'
+            f'{fields}<button type="submit">{html.escape(label)}</button></form>')
+
+
 def region(resource: str, label: str, content: str, value: dict[str, Any] | None = None) -> str:
     """Retain authoritative HTML and add controls only when JS is available."""
     escaped = html.escape(json.dumps(value, separators=(",", ":")), quote=True)
@@ -115,9 +125,11 @@ def summary_region(resource: str, label: str, content: str, value: dict[str, Any
             summary = (f'{data["running"]} running · {data["guests"]} reported guests and templates'
                        if data["guests"] is not None else 'Guest inventory unavailable')
         elif resource == "audit":
-            summary = ('Kernel audit not applicable' if not data["applicable"] else
-                       f'{data["events"]} events in the exported snapshot' if data["events"] is not None else
-                       'Audit collection unavailable')
+            count = data["events"]
+            flagged = data["flagged"]
+            summary = f'{count} {"event" if count == 1 else "events"} in the export'
+            if flagged:
+                summary += f' · {flagged} warning/error {"event" if flagged == 1 else "events"}'
     if summary is not None:
         content = f'<p class="panel-summary" data-panel-summary>{html.escape(summary)}</p>' + content
     return region(resource, label, content, value)

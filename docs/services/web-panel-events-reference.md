@@ -9,8 +9,11 @@ The receiver is opt-in, HTTPS-only, and available at
 bearer token stored at `/etc/basaltwater/web-panel/notification-ingest.token`.
 The panel keeps the latest 100 accepted events.
 
-The dashboard summarizes unresolved warning/error reports before the collapsed
-notification history. Repeated firing reports with the same source address,
+The dashboard links to unresolved remote notifications from **Needs attention**.
+The count and the notification history use the same receipts at page load.
+Reload the dashboard to check for updates.
+
+Repeated firing reports with the same source address,
 reported system, event type, and deduplication key appear once with an episode
 count and first/latest receipt times. A matching recovery or successful report
 clears the episode; a later failure starts a new count. The latest receipt wins,
@@ -47,7 +50,17 @@ using `--notification-ca-file`. [Notification delivery](notifications.md)
 ## Audit activity
 
 A root-only timer exports a sanitized snapshot every five minutes. The panel
-cannot read raw audit logs.
+cannot read raw audit logs. **Needs attention** links to flagged events or a
+gap in audit coverage. The summary updates independently of the event list.
+If a later export is unavailable, **Last known** marks the previous count.
+The panel leaves the count blank when no export has loaded.
+
+**Reload event history** reloads the dashboard at the audit section with
+applied Proxmox filters intact. When a page loads with a collection failure,
+**Inspect exporter** and **Inspect audit service** open the diagnostic filters
+without reading the logs.
+On machines where kernel auditing does not apply, the dashboard skips
+automatic audit requests.
 
 | Property | Value |
 | --- | --- |

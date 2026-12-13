@@ -154,7 +154,9 @@ are not included. Missing task storage and scheduler errors remain explicit.
 ## Automatic status updates
 
 On the dashboard, **Needs attention** links to host warnings, web service
-problems, mounted storage warnings and agent issues using the same readings as the sections below.
+problems, mounted storage warnings, agent issues and audit findings. On
+notification receivers, it also links to unresolved reports at page load.
+Reload the dashboard to see incoming reports and recoveries.
 Quick actions include **Check local services** and **View scheduled jobs**.
 The dashboard only loads local process status when you select the check.
 Scheduled jobs and service logs have separate buttons to load their results.

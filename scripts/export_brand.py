@@ -273,7 +273,9 @@ def export_assets(assets: Path) -> None:
                 ("/mnt/project archive", "/dev/mapper/archive", "ext4", 1024, 380, 340000, False),
             )),
         ]),
-        patch.object(state, "audit_snapshot", return_value={"events": [], "status": "ok"}),
+        patch.object(state, "audit_snapshot", return_value={
+            "events": [], "status": "ok", "generated_at": "2026-01-01T09:00:00Z",
+        }),
         patch.object(state, "features", return_value=PanelFeatures(tools=frozenset({"codex", "git", "gh"}), t3=True, maintenance=True, admin=True)),
         patch.object(state.agent_tasks, "snapshot", return_value={
             "tasks": [{"id": "b" * 32, "title": "Review backup readiness", "enabled": False,
@@ -348,6 +350,7 @@ def export_assets(assets: Path) -> None:
             # Static review specimens have no status server to poll.
             document = document.replace(refresh_ui.SCRIPT_TAG, "")
             document = document.replace('href="/favicon.svg"', 'href="favicon.svg"')
+            document = document.replace('action="/#', 'action="panel.html#')
             document = document.replace(f'href="{t3.PAIRING_PAGE}"', 'href="../services/device-pairing.md"')
             for route, filename in (("/", "panel.html"), ("/agents", "agents.html"),
                                     ("/maintenance-agent", "maintenance-agent.html"), ("/agent-inbox", "agent-inbox.html"),

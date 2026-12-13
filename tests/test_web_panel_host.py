@@ -167,7 +167,7 @@ class HostSnapshotTest(unittest.TestCase):
         rows = self._collect({"filesystems": [
             _mount('/home/<archive>', '/dev/<disk>', options="ro,password=NEVER-DISPLAY", used=100 * 1024**3, avail=0),
         ]})
-        rendered = host.render_filesystems(rows, panel._format_bytes, observed="Unknown", refresh_url="/")
+        rendered = host.render_filesystems(rows, panel._format_bytes, observed="Unknown", filters={})
         self.assertIn("/home/&lt;archive&gt;", rendered)
         self.assertIn("/dev/&lt;disk&gt;", rendered)
         self.assertIn("Read-only", rendered)
@@ -211,7 +211,7 @@ class HostSnapshotTest(unittest.TestCase):
                 self.assertNotIn("<dt>Root disk</dt>", rendered)
                 self.assertNotIn("Check Root disk", rendered)
                 self.assertIn('href="#filesystems-heading">2 filesystems at 80% or more · 1 critical', rendered)
-                self.assertIn('href="/#filesystems-heading">Reload mount details', rendered)
+                self.assertIn('action="/#filesystems-heading"><input type="hidden" name="reload" value="1">', rendered)
                 self.assertIn('Snapshot · <time data-local-time', rendered)
                 for failed_rows in (
                     [host._issue("Query timed out")],
