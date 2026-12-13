@@ -40,8 +40,9 @@ be available in a fresh terminal. Setup does not collect or copy credentials.
 does not establish current tool health. `doctor` checks that phase and runs
 version probes for WinGet, Git, GitHub CLI, Codex, and saved optional providers
 and runtimes, including dependencies selected by providers and the game bundle.
-It checks Node/npm for Codex and OpenCode even without explicit `-Node`, identifies a
-failing Microsoft Store Python alias, resolves managed Godot to its actual
+It checks Node/npm for Codex and OpenCode even without explicit `-Node`, verifies
+that the selected `python.exe` reports Python 3.11 or newer (including working
+Microsoft Store aliases), resolves managed Godot to its actual
 executable, and validates configured storage paths,
 required directories and the six persisted cache/runtime variables. Storage
 diagnostics do not repair missing directories or variables; rerun setup to repair them.
@@ -64,7 +65,9 @@ owned Windows Job Object; remaining descendants are terminated and their exit
 is verified on success, failure and timeout, including when the vendor root
 exits before its output pipes close. Cleanup has a separate five-second bound;
 unconfirmed cleanup fails the check. Output is drained while retaining at most
-512 characters from the first nonblank line; stderr is discarded. It keeps
+512 characters from the first nonblank line. For `clang-tidy` and
+`llvm-symbolizer`, doctor looks for the numeric LLVM version within the first
+512 characters because their banners span several lines. It discards stderr and keeps
 checking other tools after a failed version probe. `--json` returns a schema-1
 report with `Healthy` and named `Checks` containing `State`, `Command` and
 `Detail`; it exports no arbitrary saved-state fields or vendor stderr.

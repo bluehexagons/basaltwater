@@ -19,7 +19,8 @@ function Invoke-NativeAgentSetup { param([switch]$AvTools) }
 Assert-True ((Get-NativeOptionalArguments ([pscustomobject]@{ AvTools = $true })).AvTools) 'Saved AV selection was not forwarded'
 Assert-True ((Get-NativeOptionalArguments ([pscustomobject]@{})).Count -eq 0) 'Legacy state selected AV implicitly'
 $script:Packages = @(); $script:Saved = @{}; $script:Probes = @(); $script:Paths = @()
-$script:Commands = @{ ffmpeg = 'C:\preinstalled 音\ffmpeg.exe'; ffprobe = 'C:\preinstalled 音\ffprobe.exe' }
+$preinstalled = 'C:\preinstalled ' + [char]0x97f3
+$script:Commands = @{ ffmpeg = "$preinstalled\ffmpeg.exe"; ffprobe = "$preinstalled\ffprobe.exe" }
 function Get-NativeMediaCommand($Name) { return $script:Commands[$Name] }
 function Assert-NativeSkillPath($Path) { $script:Paths += $Path }
 function Update-NativePath { }
@@ -41,5 +42,22 @@ Assert-True ($script:Packages.Count -eq 0 -and $script:Saved.ffmpeg -like 'C:\pr
 $script:Commands.ffprobe = $null
 Install-NativeAvTools
 Assert-True ($script:Packages.Count -eq 1 -and $script:Packages[0] -eq 'Gyan.FFmpeg') 'Missing tool did not select exact AV package'
-Assert-True ($script:Saved.ffmpeg -like 'C:\preinstalled*' -and $script:Saved.ffprobe -eq 'C:\new\ffprobe.exe') 'Partial discovery replaced existing executable'
+Assert-True ($script:Saved.ffmpeg -ceq "$preinstalled\ffmpeg.exe" -and $script:Saved.ffprobe -eq 'C:\new\ffprobe.exe') 'Partial discovery replaced existing executable'
+& {
+    $aliasPath = 'C:\Users\fixture\AppData\Local\Microsoft\WindowsApps\python.exe'
+    function Get-Command($Name, $CommandType, $ErrorAction) {
+        Assert-True ($Name -eq 'python.exe' -and $CommandType -eq 'Application') 'Expected native Python discovery'
+        return [pscustomobject]@{ Source = $aliasPath }
+    }
+    function Get-NativePythonHealth($Command) {
+        Assert-True ($Command -eq $aliasPath) 'Media probed a different Python than it selected'
+        return [pscustomobject]@{ State = $pythonState }
+    }
+    $pythonState = 'ok'
+    Assert-True ((Get-NativeMediaPython) -eq $aliasPath) 'Working Python alias was refused'
+    $pythonState = 'failed'
+    $rejected = $false
+    try { Get-NativeMediaPython | Out-Null } catch { $rejected = $_.Exception.Message -match 'Python 3\.11' }
+    Assert-True $rejected 'Media accepted a failed Python check'
+}
 Write-Host 'Windows AV setup tests passed.'

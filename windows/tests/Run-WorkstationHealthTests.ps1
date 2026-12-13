@@ -27,6 +27,10 @@ public class HealthProbeFixture {
         string mode = Environment.GetEnvironmentVariable("BASALTWATER_HEALTH_FIXTURE_MODE");
         if (mode == "fail") { Console.Error.WriteLine("private vendor diagnostic"); return 23; }
         if (mode == "blank") return 0;
+        if (mode == "llvm") {
+            Console.WriteLine("llvm-symbolizer\nLLVM (http://llvm.org/):\n  LLVM version 23.1.7\nprivate build info");
+            return 0;
+        }
         if (mode == "agy" || mode == "agy-invalid") {
             if (Environment.GetEnvironmentVariable("AGY_CLI_DISABLE_AUTO_UPDATE") != "true") return 24;
             Console.WriteLine(mode == "agy" ? "agy 1.5.27" : "private vendor output");
@@ -71,8 +75,11 @@ public class HealthProbeFixture {
     $result = Invoke-NativeHealthProbe $fixture -Antigravity
     Assert-True ($result.State -eq 'failed' -and $result.Detail -notmatch 'private') 'Antigravity doctor published unrecognized version output'
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'blank'
-    $result = Invoke-NativeHealthProbe $fixture -RequireOutput
+    $result = Get-NativePythonHealth $fixture
     Assert-True ($result.State -eq 'failed' -and $result.Detail -match 'no output') 'Required version output was treated as optional'
+    $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'llvm'
+    $result = Invoke-NativeHealthProbe $fixture -LLVM
+    Assert-True ($result.State -eq 'ok' -and $result.Detail -ceq 'LLVM version 23.1.7') 'LLVM banner hid the version or leaked later lines'
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'fail'
     $result = Invoke-NativeHealthProbe $fixture
     Assert-True ($result.State -eq 'failed' -and $result.Detail -match '23' -and
@@ -82,9 +89,11 @@ public class HealthProbeFixture {
     Assert-True ($result.State -eq 'ok' -and $result.Detail -ceq ('x' * 512)) 'Flooded probe failed to drain both streams with bounded retained output'
     # Call the collector directly too: it must drain all input while retaining
     # only the bounded first line, rather than truncating after full buffering.
-    $reader = New-Object IO.StringReader("`n  fixture-version  `r`nignored")
-    try { Assert-True ([Basaltwater.HealthOutput]::Drain($reader).GetAwaiter().GetResult() -eq 'fixture-version') 'First-line output changed' }
-    finally { $reader.Dispose() }
+    foreach ($llvm in @($false, $true)) {
+        $reader = New-Object IO.StringReader("`n  fixture-version  `r`nignored")
+        try { Assert-True ([Basaltwater.HealthOutput]::Drain($reader, $llvm).GetAwaiter().GetResult() -eq 'fixture-version') 'First-line output changed' }
+        finally { $reader.Dispose() }
+    }
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'orphan'
     $env:BASALTWATER_HEALTH_FIXTURE_PID = Join-Path $temporary 'orphan.pid'
     $result = Invoke-NativeHealthProbe $fixture
@@ -123,7 +132,10 @@ public class HealthGuiFixture {
             if ($Name -eq 'winget') { throw 'Doctor must resolve the WinGet executable used by setup' }
             if ($Name -eq 'npm' -and $script:MissingNpm) { return $null }
             if ($Name -eq 'go' -and $script:MissingGo) { return $null }
-            if ($Name -eq 'python' -and $script:StorePython) { return 'C:\Users\fixture\AppData\Local\Microsoft\WindowsApps\python.exe' }
+            if ($Name -eq 'python.exe') {
+                if ($script:StorePython) { return 'C:\Users\fixture\AppData\Local\Microsoft\WindowsApps\python.exe' }
+                return 'C:\fixture\python.exe'
+            }
             if ($Name -eq 'godot') { return Join-Path $env:LOCALAPPDATA 'Basaltwater\bin\godot.cmd' }
             if ($Name -eq 'agy.exe') { return 'C:\fixture\agy.exe' }
             return 'C:\fixture\' + $Name + '.exe'
@@ -162,13 +174,14 @@ public class HealthGuiFixture {
             if ($script:BadStorage) { throw 'unavailable volume' }
         }
         function Get-NativeAntigravity { return (Get-NativeCommand agy.exe) }
-        function Invoke-NativeHealthProbe($Command, $Arguments, $TimeoutSeconds, [switch]$RequireOutput, [switch]$Antigravity) {
+        function Invoke-NativeHealthProbe($Command, $Arguments, $TimeoutSeconds, [switch]$RequireOutput, [switch]$Antigravity, [switch]$LLVM) {
             $script:Probes += [pscustomobject]@{ Command = $Command; Arguments = $Arguments;
-                RequireOutput = [bool]$RequireOutput; Antigravity = [bool]$Antigravity }
+                RequireOutput = [bool]$RequireOutput; Antigravity = [bool]$Antigravity; LLVM = [bool]$LLVM }
             $state = if (-not $Command) { 'missing' } elseif (($Command -like '*codex*' -and $script:BrokenCodex) -or
                 ($Command -like '*\winget.exe' -and $script:BrokenWinget) -or
                 ($Command -like '*WindowsApps*' -and $script:BrokenPython)) { 'failed' } else { 'ok' }
-            return [pscustomobject]@{ State = $state; Command = $Command; Detail = 'fixture version' }
+            $detail = if ($Command -like '*\python.exe') { $script:PythonVersion } else { 'fixture version' }
+            return [pscustomobject]@{ State = $state; Command = $Command; Detail = $detail }
         }
         $saved = [pscustomobject]@{ Profile = 'agent_windows'; Revision = 'a' * 40; Phase = 'complete'; Source = 'C:\source';
             AgentTool = @('gh', 'codex', 'claude', 'opencode'); Node = $true; GameDev = $true;
@@ -176,6 +189,7 @@ public class HealthGuiFixture {
         $script:Probes = @(); $script:MissingGo = $false; $script:StorePython = $false; $script:MissingNpm = $false
         $script:BadStorage = $false; $script:BrokenCodex = $false
         $script:BrokenPython = $false; $script:BadLogin = $false; $script:BadSunshine = $false
+        $script:PythonVersion = 'Python 3.11.0'
         $script:MissingWinget = $false; $script:BrokenWinget = $false
         $script:MissingPowerShell = $false; $script:LockedDesktop = $false; $script:MissingGitBash = $false
         $script:DesktopFailure=$null;$script:ReadinessObject=$false
@@ -219,6 +233,7 @@ public class HealthGuiFixture {
         Assert-True (@($script:Probes | Where-Object { $_.Command -like '*\codex.exe' }).Count -eq 1) 'Provider was probed more than once'
         Assert-True (@($script:Probes | Where-Object { $_.Command -like '*Godot_console.exe' -and $_.Arguments -eq '--headless --version' }).Count -eq 1) 'Doctor did not resolve the managed Godot launcher to its executable'
         Assert-True (@($script:Probes | Where-Object { $_.Command -like '*\go.exe' -and $_.Arguments -eq 'version' }).Count -eq 1) 'Game bundle dependencies or Go arguments were lost'
+        Assert-True (@($script:Probes | Where-Object LLVM).Count -eq 2) 'Expected both multiline LLVM tools to use version extraction'
         $script:MissingGitBash = $true
         $report = Get-NativeWorkstationHealth $saved
         Assert-True (-not $report.Healthy -and @($report.Checks | Where-Object { $_.Name -eq 'git-bash' -and $_.State -eq 'missing' }).Count -eq 1) 'Missing Git Bash was reported healthy'
@@ -240,6 +255,14 @@ public class HealthGuiFixture {
         $script:LockedDesktop = $false
         $script:StorePython = $true
         Assert-True (Get-NativeWorkstationHealth $saved).Healthy 'Working Store Python was rejected solely by its path'
+        foreach ($script:PythonVersion in @('Python 3.10.18', 'Python 99999999999.0.1', 'private alias output')) {
+            $report = Get-NativeWorkstationHealth $saved
+            $pythonCheck = $report.Checks | Where-Object Name -eq 'python'
+            Assert-True (-not $report.Healthy -and $pythonCheck.State -eq 'failed' -and
+                $pythonCheck.Detail -match '3\.11' -and $pythonCheck.Detail -match 'alias' -and
+                $pythonCheck.Detail -notmatch 'private') 'Unusable Python passed or leaked unrecognized output'
+        }
+        $script:PythonVersion = 'Python 3.15.0rc1'
         $script:BadLogin = $true
         Assert-True (-not (Get-NativeWorkstationHealth $saved).Healthy) 'Broken login task was reported healthy'
         $script:BadLogin = $false

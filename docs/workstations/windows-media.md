@@ -4,6 +4,9 @@ Windows 11 x64 has an opt-in file analyzer using the version-1
 `file-media-analysis` contract. This is independent of desktop capture and the
 Linux controller. Optional Python 3.11+ runs only the file analyzer and its
 qualification runner; ordinary Windows setup and AV discovery do not require it.
+File inspection checks the selected `python.exe` version before starting the
+analyzer. A working Microsoft Store alias is supported. `media doctor` only
+checks FFmpeg and ffprobe.
 
 ```powershell
 # Setup choices; apply only when installation is intended.
