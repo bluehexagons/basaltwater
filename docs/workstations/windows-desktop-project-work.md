@@ -162,7 +162,7 @@ Excess bytes continue to drain, including for failed children. `logs` separately
 reports `Tails` with returned/omitted byte counts and truncation for each stream.
 Tail omission refers to retained bytes, not bytes discarded at the stream cap.
 
-`develop doctor --project PATH` is presence-only discovery: it reports selected
+`develop doctor --project PATH [--runtime VERSION]` reports selected
 PowerShell, pinned fnm Node, applicable Godot and trusted native Git paths, missing
 requirements, and checkout revision/dirty state. It never probes project shims or
 launches GUI tools. Git is selected only from Program Files Git installations,
@@ -173,9 +173,15 @@ flags; submodule contents are excluded. Git output is bounded to 8192 characters
 Untracked discovery records presence without retaining a file listing.
 Git queries disable hooks, fsmonitor, external diff/text conversion and declared
 clean/process filters, ignore inherited Git overrides and global/system config,
-and use optional-lock-free bounded queries. No manifest or recipes are read or
-executed: runtime pins and conventional package/Godot files define discovery's
-scope. Package-manager version compatibility remains task-plan validation.
+and use optional-lock-free bounded queries.
+
+Doctor and `develop node` use the same fnm selection. For example,
+`--runtime 22.9` can narrow a project pin of `22` or select Node when no pin exists.
+Empty pins, aliases, ranges and conflicting versions produce a diagnostic.
+For projects with `package.json`, doctor checks for the selected runtime's
+`npm-cli.js` and compares any exact `npm@X.Y.Z` pin with npm's package metadata.
+It reports problems in `MissingRequirements` without running Node, npm or
+project scripts. Task planning also checks the exact script name.
 Use workstation doctor separately for host version health and project commands
 for build/render qualification. The recipe adapter remains deferred pending a
 reviewed consuming workflow.
@@ -192,6 +198,8 @@ cmake.exe -S . -B build-analysis -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 cmake.exe --build build-analysis --verbose
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+ctest.exe --test-dir build-analysis --output-on-failure
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if (-not (Test-Path build-analysis/compile_commands.json)) { throw 'Compile database missing' }
 ```
 
@@ -199,7 +207,14 @@ Select/install Ninja explicitly if absent, apply normal project CMake options an
 use a new directory rather than changing the regular generator. Validate SDK
 headers/libraries with a disposable executable including `windows.h`, calling a
 Win32 function and linking/running successfully; finding `cl.exe` is insufficient.
-Point the project analyzer at the generated database. This recipe awaits native
-qualification; MSBuild success does not establish a Ninja/analyzer pass. Global
-shell changes are unnecessary. See [native input QA](native-input-qa.md) for
-manual device checks.
+Point the project analyzer at the generated database. Some LLVM releases
+enable no clang-tidy checks by default. For a disposable `main.cpp` without
+a project configuration, run the following in the same shell.
+
+```powershell
+clang-tidy.exe '--checks=-*,bugprone-*' -p build-analysis main.cpp
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+```
+
+Use the project's own checks for real builds. See
+[native input QA](native-input-qa.md) for manual device checks.

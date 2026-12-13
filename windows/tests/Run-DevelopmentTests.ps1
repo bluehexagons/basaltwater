@@ -253,6 +253,48 @@ try {
     Assert-Throws { Resolve-DevelopmentNode $project '24.0.0' } 'conflicts'
     Set-Content -LiteralPath (Join-Path $project '.nvmrc') -Value '24'
     Assert-Throws { Resolve-DevelopmentNode $project '' } 'Conflicting'
+    & {
+        function Get-DevelopmentTrustedGit { return '' }
+        function Get-DevelopmentPowerShellPresence { return 'fixture' }
+        function Get-NativePowerShell7 { throw 'Discovery executed a version probe' }
+        $root = Join-Path $temporary 'node project'
+        New-Item -ItemType Directory -Path $root | Out-Null
+        $manifest = Join-Path $root 'package.json'
+        $pin = Join-Path $root '.node-version'
+        $doctorArgs = @('doctor','--project',$root,'--runtime','v22.9')
+        $planArgs = @('node','build','--project',$root,'--runtime','22.9','--dry-run')
+        $valid = '{"scripts":{"build":"fixture"},"packageManager":"npm@10.9.0"}'
+        [IO.File]::WriteAllText($manifest, $valid)
+        $result = Invoke-NativeDevelopmentCli $doctorArgs
+        Assert-True ($result.Node -eq $nodePlan.Executable -and -not $result.MissingRequirements.Count) 'Doctor ignored explicit runtime'
+        Assert-Throws { New-DevelopmentPlan @('exec','--project',$root,'--runtime','22','--',$shell) } 'requires node or doctor'
+        Assert-Throws { New-DevelopmentPlan @('node','Build','--project',$root,'--runtime','22') } 'no script'
+        foreach ($bad in @('', ' ', 'latest', 'vv22', '22.x')) {
+            [IO.File]::WriteAllText($pin, $bad)
+            $result = Invoke-NativeDevelopmentCli $doctorArgs
+            Assert-True ($result.MissingRequirements -match 'numeric Node version' -and -not $result.Node) 'Invalid pin was hidden by explicit runtime'
+            Assert-Throws { New-DevelopmentPlan $planArgs } 'numeric Node version'
+        }
+        [IO.File]::WriteAllText($pin, '24')
+        Assert-True ((Invoke-NativeDevelopmentCli $doctorArgs).NodeDiagnostic -match 'conflicts') 'Doctor ignored conflicting runtime'
+        [IO.File]::WriteAllText($pin, 'v22')
+        foreach ($case in @(
+            @($valid.Replace('10.9.0','1.0.0'), 'pin does not match'),
+            @($valid.Replace('npm@','pnpm@'), 'Only installed runtime npm'),
+            @('{"private fixture":', 'Cannot read project package.json'),
+            @('[]', 'Cannot read project package.json')
+        )) {
+            [IO.File]::WriteAllText($manifest, $case[0])
+            $result = Invoke-NativeDevelopmentCli $doctorArgs
+            Assert-True ($result.Node -eq $nodePlan.Executable -and $result.MissingRequirements -match $case[1] -and
+                $result.NodeDiagnostic -notmatch 'private fixture') 'Doctor lost the selected runtime or reported incorrect package diagnostics'
+            Assert-Throws { New-DevelopmentPlan $planArgs } $case[1]
+        }
+        [IO.File]::WriteAllText($manifest, $valid)
+        Remove-Item -LiteralPath (Join-Path $installation 'node_modules\npm\bin\npm-cli.js')
+        Assert-True ((Invoke-NativeDevelopmentCli $doctorArgs).NodeDiagnostic -match 'lacks npm-cli') 'Doctor missed absent npm'
+        Assert-Throws { New-DevelopmentPlan $planArgs } 'lacks npm-cli'
+    }
     # Cleanup ordering is shared by failure, cancel and timeout. Terminal publication follows this call.
     $script:events = @()
     $job = [pscustomobject]@{}

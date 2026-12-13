@@ -255,7 +255,7 @@ function Show-NativeDevelopmentHelp {
     Write-Host @'
 Usage: basaltw desktop develop COMMAND [OPTIONS]
 
-  doctor --project PATH                   Discover project tools and checkout state
+  doctor --project PATH [--runtime VERSION]  Discover project tools and checkout state
   exec --project PATH [OPTIONS] -- EXE ARGV...  Run an explicit executable
   node NPM_SCRIPT --project PATH [OPTIONS] [-- NPM_ARGS...]
   editor|run|import --project PATH [OPTIONS]  Use the selected Godot executable
@@ -272,7 +272,7 @@ Project must use BASALTWATER_TEST_PROFILE and atomically write a JSON Token from
 BASALTWATER_TEST_READY_TOKEN to BASALTWATER_TEST_READY_FILE after readiness.
 Evidence/logs remain in the task directory. Conflicting supervised project tasks
 are blocked until cleanup settles. Use status/logs/wait/cancel with the same ID.
-Node also accepts --runtime VERSION; otherwise .node-version/.nvmrc selects an
+Node and doctor accept --runtime VERSION; otherwise .node-version/.nvmrc selects an
 already installed fnm runtime and its npm. NPM_SCRIPT names package.json scripts,
 not a JavaScript file. exec uses its requested executable without selecting Node.
 
@@ -321,14 +321,20 @@ function Resolve-DevelopmentExecutable([string]$Name) {
 }
 function Resolve-DevelopmentNode([string]$Project, [string]$Runtime) {
     $pins = @()
+    $pattern = '\Av?([0-9]+(?:\.[0-9]+){0,2})\z'
     foreach ($name in @('.node-version', '.nvmrc')) {
         $path = Join-Path $Project $name
-        if (Test-Path -LiteralPath $path -PathType Leaf) { $pins += (Get-Content -LiteralPath $path -Raw -Encoding UTF8).Trim().TrimStart('v') }
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        if ((Get-Item -LiteralPath $path -Force).Length -gt 4KB -or
+            [IO.File]::ReadAllText($path).Trim() -cnotmatch $pattern) {
+            throw "$name must contain a numeric Node version such as 22 or v22.9.0. Empty pins, aliases and ranges are unsupported."
+        }
+        $pins += $Matches[1]
     }
     if (@($pins | Select-Object -Unique).Count -gt 1) { throw 'Conflicting .node-version/.nvmrc pins; align the project pins.' }
     if (-not $Runtime -and $pins.Count) { $Runtime = $pins[0] }
-    $Runtime = $Runtime.TrimStart('v')
-    if ($Runtime -notmatch '^\d+(?:\.\d+){0,2}$') { throw 'Node requires a numeric project pin or --runtime VERSION and an explicitly installed fnm runtime; aliases/ranges are unsupported.' }
+    if ($Runtime -cnotmatch $pattern) { throw 'Node requires a numeric project pin or --runtime VERSION and an explicitly installed fnm runtime; aliases/ranges are unsupported.' }
+    $Runtime = $Matches[1]
     if ($pins.Count -and $Runtime -ne $pins[0] -and -not $Runtime.StartsWith($pins[0] + '.')) { throw '--runtime conflicts with the project Node pin.' }
     $fnmRoot = if ($env:FNM_DIR) { $env:FNM_DIR } else { Join-Path $env:APPDATA 'fnm' }
     $versions = Join-Path $fnmRoot 'node-versions'
@@ -340,6 +346,43 @@ function Resolve-DevelopmentNode([string]$Project, [string]$Runtime) {
         if (Test-Path -LiteralPath $node -PathType Leaf) { return $node }
     }
     throw "Node $Runtime is not installed under fnm ($versions). Install the reviewed runtime explicitly with fnm install $Runtime, then retry. System Node is never substituted."
+}
+function Read-DevelopmentPackage([string]$Path, [string]$Label) {
+    try {
+        Assert-DevelopmentPath $Path
+        if ((Get-Item -LiteralPath $Path -Force -ErrorAction Stop).Length -gt 4MB) { throw 'Oversized package' }
+        $json = [IO.File]::ReadAllText($Path)
+        if ($json -notmatch '\A\s*\{') { throw 'Expected an object' }
+        return ConvertFrom-Json -InputObject $json -ErrorAction Stop
+    } catch {
+        # JSON parser errors can include project contents.
+        throw "Cannot read $Label package.json. Check for a local JSON object of at most 4 MiB."
+    }
+}
+function Resolve-DevelopmentNpm([string]$Project, [string]$Node, [string]$ScriptName = '') {
+    $package = Read-DevelopmentPackage (Join-Path $Project 'package.json') 'project'
+    if ($ScriptName) {
+        $scripts = $package.PSObject.Properties['scripts']
+        $entry = if ($scripts -and $scripts.Value -is [pscustomobject]) { $scripts.Value.PSObject.Properties[$ScriptName] }
+        if (-not $entry -or $entry.Name -cne $ScriptName -or $entry.Value -isnot [string]) {
+            throw "package.json has no script '$ScriptName'."
+        }
+    }
+    $pin = $package.PSObject.Properties['packageManager']
+    if ($pin -and ($pin.Value -isnot [string] -or $pin.Value -cnotmatch '\Anpm@[0-9]+\.[0-9]+\.[0-9]+\z')) {
+        throw 'Only installed runtime npm is supported. Use exec with an explicitly provisioned matching package manager for this project.'
+    }
+    $root = Join-Path (Split-Path -Parent $Node) 'node_modules\npm'
+    $npm = Join-Path $root 'bin\npm-cli.js'
+    if (-not (Test-Path -LiteralPath $npm -PathType Leaf)) { throw 'Selected fnm runtime lacks npm-cli.js. Repair that runtime explicitly.' }
+    if ($pin) {
+        $metadata = Read-DevelopmentPackage (Join-Path $root 'package.json') 'runtime npm'
+        $version = $metadata.PSObject.Properties['version']
+        if (-not $version -or $version.Value -isnot [string] -or $pin.Value -cne ('npm@' + $version.Value)) {
+            throw 'Project packageManager pin does not match selected runtime npm. Provision the pinned manager explicitly.'
+        }
+    }
+    return $npm
 }
 function Get-DevelopmentTrustedGit {
     # Do not resolve Git from a project-controlled PATH/current directory.
@@ -454,7 +497,11 @@ function New-DevelopmentPlan([string[]]$Arguments) {
                 $value = $Arguments[$i]
                 switch ($arg) {
                     '--project' { $project = $value }
-                    '--runtime' { $runtime = $value }
+                    '--runtime' {
+                        if ($verb -notin @('node','doctor')) { throw '--runtime requires node or doctor.' }
+                        if (-not $value -or $value -like '--*') { throw 'Missing value for --runtime' }
+                        $runtime = $value
+                    }
                     '--ready-timeout' {
                         if ($value -notmatch '\A\d{1,3}\z' -or [int]$value -lt 1 -or [int]$value -gt 300) { throw 'Readiness timeout must be 1-300 seconds.' }
                         $readyTimeout = [int]$value; $readySelected = $true
@@ -487,15 +534,7 @@ function New-DevelopmentPlan([string[]]$Arguments) {
         'node' {
             if (-not $scriptName) { throw 'node requires a package script name before --project.' }
             $node = Resolve-DevelopmentNode $project $runtime
-            $package = Get-Content -LiteralPath (Join-Path $project 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-            if (-not $package.PSObject.Properties['scripts'] -or -not $package.scripts.PSObject.Properties[$scriptName]) { throw "package.json has no script '$scriptName'." }
-            if ($package.PSObject.Properties['packageManager'] -and $package.packageManager -notmatch '^npm@\d+\.\d+\.\d+$') { throw 'Only installed runtime npm is supported. Use exec with an explicitly provisioned matching package manager for this project.' }
-            $npm = Join-Path (Split-Path -Parent $node) 'node_modules\npm\bin\npm-cli.js'
-            if (-not (Test-Path -LiteralPath $npm)) { throw 'Selected fnm runtime lacks npm; repair that runtime explicitly.' }
-            if ($package.PSObject.Properties['packageManager']) {
-                $npmPackage = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $node) 'node_modules\npm\package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-                if ($package.packageManager -ne ('npm@' + $npmPackage.version)) { throw 'Project packageManager pin does not match selected runtime npm. Provision the pinned manager explicitly.' }
-            }
+            $npm = Resolve-DevelopmentNpm $project $node $scriptName
             $exe = $node; $argv = @($npm, 'run', $scriptName, '--') + $literal
             $environment['PATH'] = (Split-Path -Parent $node) + ';' + $(if ($environment.ContainsKey('PATH')) { $environment['PATH'] } else { $env:PATH })
         }
@@ -509,7 +548,7 @@ function New-DevelopmentPlan([string[]]$Arguments) {
             $argv += $literal
         }
     }
-    [pscustomobject]@{ Verb = $verb; Project = $project; Executable = $exe; Argv = @($argv); Environment = $environment;
+    [pscustomobject]@{ Verb = $verb; Project = $project; Runtime = $runtime; Executable = $exe; Argv = @($argv); Environment = $environment;
         Msvc = $msvc; TimeoutSeconds = $timeout; Plan = $plan; Node = $node; TestSession = $testSession; ReadyTimeoutSeconds = $readyTimeout; TrackChildren = $trackChildren }
 }
 function Initialize-DevelopmentDirectory([string]$Directory) {
@@ -633,16 +672,16 @@ function Invoke-NativeDevelopmentCli([string[]]$Arguments) {
     catch { throw [ArgumentException]::new($_.Exception.Message, $_.Exception) }
     if ($request.Verb -eq 'doctor') {
         $node = ''; $nodeError = ''
-        try { $node = Resolve-DevelopmentNode $request.Project '' } catch { $nodeError = $_.Exception.Message }
+        $hasPackage = Test-Path -LiteralPath (Join-Path $request.Project 'package.json')
+        try {
+            $node = Resolve-DevelopmentNode $request.Project $request.Runtime
+            if ($hasPackage) { $null = Resolve-DevelopmentNpm $request.Project $node }
+        } catch { $nodeError = $_.Exception.Message }
         $git = Get-DevelopmentTrustedGit
         $powershell = Get-DevelopmentPowerShellPresence
         $godot = ''; $missing = @()
         if (-not $powershell) { $missing += 'Stable PowerShell 7' }
-        if ((Test-Path -LiteralPath (Join-Path $request.Project 'package.json')) -and -not $node) { $missing += $nodeError }
-        if ($node -and (Test-Path -LiteralPath (Join-Path $request.Project 'package.json')) -and
-            -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $node) 'node_modules\npm\bin\npm-cli.js') -PathType Leaf)) {
-            $missing += 'Selected fnm runtime lacks npm-cli.js'
-        }
+        if ($nodeError -and ($hasPackage -or $request.Runtime)) { $missing += $nodeError }
         if (Test-Path -LiteralPath (Join-Path $request.Project 'project.godot')) {
             $selection = if ($env:GODOT_BIN) { $env:GODOT_BIN } elseif ($env:BASALTWATER_GODOT_EXE) { $env:BASALTWATER_GODOT_EXE } else { 'godot.exe' }
             try { $godot = Resolve-DevelopmentExecutable $selection } catch { $missing += $_.Exception.Message }
