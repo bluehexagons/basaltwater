@@ -36,7 +36,10 @@ the [TypeScript workflow](checks.md#panel-typescript).
 
 ## Verify the change
 
-Use `make check-fast SUITE=web` and `make panel-check`. Inspect the
+Run `make check-fast SUITE=web`, `make panel-check` and `make brand-check`.
+The fast suite skips the static panel examples. If the brand check reports
+stale examples, run `python3 scripts/export_brand.py`, review the generated
+diff in `docs/brand` and commit it with the panel changes. Inspect the
 [development gallery](../browser-testing.md#component-gallery) for shared
 style changes. Run the [local browser suite](../browser-testing.md#run-the-local-suite)
 for rendered behavior and the [VM check](../browser-testing.md#check-an-installed-panel-on-a-test-vm)
