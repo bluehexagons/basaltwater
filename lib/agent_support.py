@@ -6,12 +6,11 @@ import argparse
 import os
 import platform
 import pwd
-import stat
 from datetime import datetime, timezone
 from typing import Optional
 
 from lib.atomic_io import write_json_atomic
-from lib.agent_readiness import sanitize_browser_context, sanitize_development_readiness
+from lib.agent_readiness import sanitize_agent_storage, sanitize_browser_context, sanitize_development_readiness
 from lib.agent_containers import sanitize_container_storage
 from lib.agent_resources import sanitize_t3_resources, sanitize_workload_limits
 from lib.installation_info import inspect_installation_provenance
@@ -89,44 +88,20 @@ def _expand_home_path(path: str, home: str) -> str:
     return path
 
 
-def _t3_log_summary(home: str) -> JSONDict:
-    root = os.path.join(home, ".t3", "userdata", "logs")
-    summary = {
-        "available": False,
-        "current_files": 0,
-        "rotated_files": 0,
-        "total_bytes": 0,
-        "newest_mtime": None,
-    }
-    if os.path.islink(root) or not os.path.isdir(root):
-        return summary
-    newest: float | None = None
-    for current, directories, filenames in os.walk(root, followlinks=False):
-        directories[:] = [
-            name
-            for name in directories
-            if not os.path.islink(os.path.join(current, name))
-        ]
-        for filename in filenames:
-            path = os.path.join(current, filename)
-            try:
-                details = os.lstat(path)
-            except OSError:
-                continue
-            if not stat.S_ISREG(details.st_mode):
-                continue
-            summary["total_bytes"] = int(summary["total_bytes"]) + details.st_size
-            if filename.rsplit(".", 1)[-1].isdigit():
-                summary["rotated_files"] = int(summary["rotated_files"]) + 1
-            else:
-                summary["current_files"] = int(summary["current_files"]) + 1
-            newest = details.st_mtime if newest is None else max(newest, details.st_mtime)
-    summary["available"] = True
-    summary["newest_mtime"] = (
-        datetime.fromtimestamp(newest, timezone.utc).isoformat().replace("+00:00", "Z")
-        if newest is not None
-        else None
-    )
+def _t3_log_summary(storage: JSONDict, metadata: JSONDict) -> JSONDict:
+    """Reuse the host probe so log totals and coverage describe the same scan."""
+    status = storage["size_status"].get("t3_logs", "unavailable")
+    summary = {"available": status in ("measured", "partial"), "status": status,
+               "total_bytes": storage["size_bytes"].get("t3_logs"), "newest_mtime": None}
+    for field in ("current_files", "rotated_files"):
+        count = metadata.get(field)
+        summary[field] = count if type(count) is int and count >= 0 and status != "unavailable" else None
+    newest = metadata.get("newest_file_mtime")
+    if type(newest) in (int, float):
+        try:
+            summary["newest_mtime"] = datetime.fromtimestamp(newest, timezone.utc).isoformat().replace("+00:00", "Z")
+        except (OSError, OverflowError, ValueError):
+            pass
     return summary
 
 
@@ -150,6 +125,7 @@ def build_agent_support_bundle(
     installation = inspect_installation_provenance(_INSTALLATION_ROOT)
     tools = inspect_agent_tools(list(DEFAULT_DOCTOR_TOOLS), home=user_home)
     host = inspect_host_readiness(user_home, container_storage=True) if container_storage else inspect_host_readiness(user_home)
+    storage = sanitize_agent_storage(host["agent_storage"])
     t3code = inspect_t3code(user_home)
     browser = inspect_browser_automation(user_home, run_smoke=browser_smoke)
     development = inspect_development_readiness(user_home)
@@ -215,10 +191,7 @@ def build_agent_support_bundle(
                 for key, value in host["disk"].items()
                 if key != "path"
             },
-            "agent_storage": {
-                "size_bytes": host["agent_storage"]["size_bytes"],
-                "codex_release_count": host["agent_storage"]["codex_release_count"],
-            },
+            "agent_storage": storage,
             "container_storage": sanitize_container_storage(host.get("container_storage")),
             "workload_limits": sanitize_workload_limits(host.get("workload_limits")),
             "t3_service": sanitize_t3_resources(host["t3_service"]),
@@ -262,7 +235,7 @@ def build_agent_support_bundle(
             ),
         },
         "development": sanitize_development_readiness(development),
-        "t3_logs": _t3_log_summary(user_home),
+        "t3_logs": _t3_log_summary(storage, host["agent_storage"].get("t3_log_metadata", {})),
         "privacy": {
             "log_contents_included": False,
             "repository_contents_included": False,

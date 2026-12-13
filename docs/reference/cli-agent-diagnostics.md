@@ -247,6 +247,16 @@ Add `--container-storage` to opt into bounded aggregate Podman/Docker probes;
 the flag also includes host checks and supports the remote `HOST USER` form.
 Ordinary host checks and support collection do not invoke container engines.
 
+Host storage scans share a budget of 250000 entries and a cooperative five-second deadline
+across caches, T3 logs and scratch space, Codex packages and the workspace.
+They count regular file sizes once per inode in each directory tree, skipping
+symbolic links, nested mounts and remote filesystems. Check `agent_storage.size_status`
+alongside `size_bytes`. A `partial` total is a lower bound, `unavailable`
+has a null size and `absent` means the directory was missing. Saved readiness
+and support snapshots retain these states without paths. A separate listing
+reports `codex_release_count` as null if unavailable or over 1024 entries. Use
+`basaltw agent storage inspect --path "$HOME/repos" --json` for a deeper scan.
+
 The `browser_cache` warning reports a Playwright cache larger than 2 GiB.
 Review its browser revisions and package references with the
 [shared cache guidance](../agents/storage-cleanup-caches.md#shared-cache-conventions).

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from lib.agent_cli import (
-    _directory_size_bytes,
     _maintenance_status,
     _read_memory_capacity_bytes,
     _read_meminfo,
@@ -18,6 +18,7 @@ from lib.agent_cli import (
 )
 from lib.types import BYTES_PER_GB, BYTES_PER_MB
 from lib.agent_storage import CodexCleanupResult
+from lib.agent_storage_inventory import inspect_host_storage
 from lib.agent_readiness import build_agent_readiness_record
 
 
@@ -375,19 +376,86 @@ LoadState=not-found
             256 * BYTES_PER_MB,
         )
 
-    def test_directory_inventory_does_not_follow_links(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = os.path.join(temp_dir, "root")
-            outside = os.path.join(temp_dir, "outside")
-            os.mkdir(root)
-            os.mkdir(outside)
-            with open(os.path.join(root, "local"), "wb") as file_obj:
-                file_obj.write(b"1234")
-            with open(os.path.join(outside, "large"), "wb") as file_obj:
-                file_obj.write(b"x" * 100)
-            os.symlink(outside, os.path.join(root, "linked"))
+    def test_host_storage_counts_regular_files_once_and_skips_external_trees(self) -> None:
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as outside:
+            root = Path(home, "repos")
+            root.mkdir()
+            (root / "local").write_bytes(b"1234")
+            (root / "duplicate").hardlink_to(root / "local")
+            (root / "linked").symlink_to(outside)
+            (root / "mount").mkdir()
+            (root / "mount/other").write_bytes(b"other filesystem")
+            Path(outside, "ms-playwright").mkdir()
+            Path(outside, "ms-playwright/large").write_bytes(b"x" * 100)
+            Path(home, ".cache").symlink_to(outside)
+            Path(home, ".codex").symlink_to(outside)
+            Path(outside, "packages/standalone/releases/version").mkdir(parents=True)
+            with patch("lib.agent_storage_inventory._mounts", return_value={"/": "ext4", str(root / "mount"): "nfs"}):
+                storage = inspect_host_storage(home)
+            self.assertEqual(storage["size_bytes"]["workspace"], 4)
+            self.assertEqual(storage["size_status"]["workspace"], "measured")
+            self.assertEqual(storage["size_status"]["browser_cache"], "unavailable")
+            self.assertIsNone(storage["size_bytes"]["browser_cache"])
+            self.assertIsNone(storage["codex_release_count"])
+            self.assertEqual(storage["size_status"]["npm_cache"], "absent")
+            self.assertEqual(storage["size_bytes"]["npm_cache"], 0)
 
-            self.assertEqual(_directory_size_bytes(root), 4)
+    def test_host_storage_shares_entry_and_time_limits_and_reports_lower_bounds(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            for name in (".t3/userdata/logs", "repos"):
+                root = Path(home, name)
+                root.mkdir(parents=True)
+                (root / "output").write_bytes(b"data")
+            with (
+                patch("lib.agent_storage_inventory._mounts", return_value={"/": "ext4"}),
+                patch("lib.agent_storage_inventory._HOST_ENTRY_LIMIT", 1),
+            ):
+                storage = inspect_host_storage(home)
+            self.assertEqual(storage["size_bytes"]["t3_logs"], 4)
+            self.assertEqual(storage["size_status"]["t3_logs"], "measured")
+            self.assertEqual(storage["size_status"]["workspace"], "partial")
+            with (
+                patch("lib.agent_storage_inventory._mounts", return_value={"/": "ext4"}),
+                patch("lib.agent_storage_inventory.time.monotonic", side_effect=[0, 6, 7]),
+            ):
+                expired = inspect_host_storage(home)
+            self.assertEqual(expired["size_status"]["t3_logs"], "partial")
+            self.assertEqual(expired["size_status"]["workspace"], "partial")
+
+    def test_log_rotations_and_release_count_stay_within_local_storage(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            logs = Path(home, ".t3/userdata/logs")
+            logs.mkdir(parents=True)
+            (logs / "service.log").write_bytes(b"new")
+            (logs / "service.log.1").write_bytes(b"old")
+            release = Path(home, ".codex/packages/standalone/releases/version")
+            release.mkdir(parents=True)
+            with patch("lib.agent_storage_inventory._mounts", return_value={"/": "ext4"}) as mounts:
+                storage = inspect_host_storage(home)
+                self.assertEqual(storage["codex_release_count"], 1)
+                self.assertEqual(storage["size_bytes"]["t3_logs"], 6)
+                self.assertEqual(storage["t3_log_metadata"]["current_files"], 1)
+                self.assertEqual(storage["t3_log_metadata"]["rotated_files"], 1)
+                mounts.return_value[str(release / "bin")] = "nfs"
+                self.assertIsNone(inspect_host_storage(home)["codex_release_count"])
+
+    def test_unavailable_storage_never_triggers_codex_retention_or_breaks_readiness(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as home,
+            patch("lib.agent_storage_inventory._mounts", side_effect=OSError),
+            patch("lib.agent_cli._read_meminfo", return_value={}),
+            patch("lib.agent_cli._read_memory_capacity_bytes", return_value=0),
+            patch("lib.agent_cli._systemd_properties", return_value={}),
+            patch("lib.agent_cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
+            patch("lib.agent_cli.inspect_agent_maintenance", return_value={"status": "inactive"}),
+            patch("lib.agent_cli.shutil.disk_usage", return_value=_DiskUsage(32 * BYTES_PER_GB, 8 * BYTES_PER_GB, 24 * BYTES_PER_GB)),
+            patch("lib.agent_cli.cleanup_codex_standalone_releases") as retention,
+        ):
+            result = inspect_host_readiness(home)
+        retention.assert_not_called()
+        self.assertEqual(result["status"], "warning")
+        self.assertIn("browser_cache size could not be inspected", result["warnings"])
+        self.assertIsNone(result["agent_storage"]["codex_release_count"])
 
     def test_memory_capacity_includes_ballooned_sysfs_blocks(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -177,19 +177,32 @@ def _sanitize_tool(record: JSONDict) -> JSONDict:
     return sanitized
 
 
+def sanitize_agent_storage(value: Any) -> JSONDict:
+    """Keep only fixed storage labels, numeric observations and coverage states."""
+    from lib.agent_storage_inventory import HOST_STORAGE_ROOTS
+
+    storage = _safe_mapping(value)
+    sizes = _safe_mapping(storage.get("size_bytes"))
+    statuses = _safe_mapping(storage.get("size_status"))
+    count = storage.get("codex_release_count")
+    return {
+        "size_bytes": {name: size if type(size) is int and size >= 0 else None
+                       for name, size in sizes.items() if name in HOST_STORAGE_ROOTS},
+        "size_status": {name: status for name, status in statuses.items()
+                        if name in HOST_STORAGE_ROOTS and status in ("measured", "absent", "partial", "unavailable")},
+        "codex_release_count": count if type(count) is int and count >= 0 else None,
+    }
+
+
 def _sanitize_host(record: JSONDict) -> JSONDict:
     disk = _safe_mapping(record.get("disk"))
-    storage = _safe_mapping(record.get("agent_storage"))
     return {
         "capability": "host",
         "healthy": record.get("healthy") is True,
         "status": record.get("status"),
         "memory": _safe_mapping(record.get("memory")),
         "disk": {key: value for key, value in disk.items() if key != "path"},
-        "agent_storage": {
-            "size_bytes": _safe_mapping(storage.get("size_bytes")),
-            "codex_release_count": storage.get("codex_release_count"),
-        },
+        "agent_storage": sanitize_agent_storage(record.get("agent_storage")),
         "container_storage": sanitize_container_storage(record.get("container_storage")),
         "workload_limits": sanitize_workload_limits(record.get("workload_limits")),
         "t3_service": sanitize_t3_resources(record.get("t3_service")),

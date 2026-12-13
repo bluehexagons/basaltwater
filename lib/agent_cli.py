@@ -34,6 +34,7 @@ from lib.agent_maintenance import (
     inspect_agent_maintenance,
 )
 from lib.agent_auth import AGENT_AUTH_TOOLS
+from lib.agent_storage_inventory import inspect_host_storage as _agent_storage_inventory
 from lib.agent_storage import (
     cleanup_codex_standalone_releases,
     codex_package_for_executable,
@@ -1500,28 +1501,6 @@ def _read_memory_capacity_bytes(
     return block_size * block_count
 
 
-def _directory_size_bytes(path: str) -> int:
-    """Return regular-file bytes below one user path without following links."""
-    if os.path.islink(path) or not os.path.isdir(path):
-        return 0
-    total = 0
-    for root, directories, files in os.walk(path, followlinks=False):
-        directories[:] = [
-            name
-            for name in directories
-            if not os.path.islink(os.path.join(root, name))
-        ]
-        for filename in files:
-            candidate = os.path.join(root, filename)
-            try:
-                if os.path.islink(candidate):
-                    continue
-                total += os.stat(candidate, follow_symlinks=False).st_size
-            except OSError:
-                continue
-    return total
-
-
 def _systemd_properties(
     units: tuple[str, ...],
     properties: tuple[str, ...],
@@ -1601,34 +1580,6 @@ def _maintenance_status() -> JSONDict:
         "units": units,
         "warnings": warnings,
         "errors": errors,
-    }
-
-
-def _agent_storage_inventory(home: str) -> JSONDict:
-    paths = {
-        "npm_cache": os.path.join(home, ".npm"),
-        "browser_cache": os.path.join(home, ".cache", "ms-playwright"),
-        "t3_logs": os.path.join(home, ".t3", "userdata", "logs"),
-        "t3_scratch": os.path.join(home, ".t3", "scratch"),
-        "codex_packages": os.path.join(home, ".codex", "packages"),
-        "workspace": os.path.join(home, "repos"),
-    }
-    sizes = {name: _directory_size_bytes(path) for name, path in paths.items()}
-    releases = os.path.join(home, ".codex", "packages", "standalone", "releases")
-    release_count = 0
-    if not os.path.islink(releases) and os.path.isdir(releases):
-        try:
-            release_count = sum(
-                1
-                for entry in os.scandir(releases)
-                if entry.is_dir(follow_symlinks=False)
-            )
-        except OSError:
-            release_count = 0
-    return {
-        "paths": paths,
-        "size_bytes": sizes,
-        "codex_release_count": release_count,
     }
 
 
@@ -1741,11 +1692,18 @@ def inspect_host_readiness(
             warnings.append(f"{engine['engine']} container storage has low free-space headroom")
         if engine["issues"] and "engine_missing" not in engine["issues"]:
             warnings.append(f"{engine['engine']} container storage could not be fully inspected")
+    for name, status in storage.get("size_status", {}).items():
+        if status == "partial":
+            warnings.append(f"{name} size is a lower bound because inspection was incomplete")
+        elif status == "unavailable":
+            warnings.append(f"{name} size could not be inspected")
     for name, threshold in _AGENT_STORAGE_WARNING_BYTES.items():
-        size = int(storage["size_bytes"].get(name, 0))
-        if size > threshold:
+        size = storage["size_bytes"].get(name)
+        if size is not None and size > threshold:
             warnings.append(f"{name} exceeds its diagnostic size threshold")
-    if int(storage["codex_release_count"]) > 2:
+    if storage["codex_release_count"] is None:
+        warnings.append("Codex standalone release count could not be inspected")
+    elif storage["codex_release_count"] > 2:
         try:
             retention = cleanup_codex_standalone_releases(
                 user_home, os.stat(user_home).st_uid, dry_run=True,

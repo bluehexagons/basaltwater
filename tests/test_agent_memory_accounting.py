@@ -121,7 +121,11 @@ class MemoryAccountingTests(unittest.TestCase):
         self.assertIsNone(sanitized["memory_capacity_at_peak_bytes"])
         self.assertNotIn("private", json.dumps(sanitized))
         host = {"capability": "host", "healthy": True, "status": "ok", "memory": {}, "disk": {},
-                "agent_storage": {"size_bytes": {}, "codex_release_count": 0}, "t3_service": raw,
+                "agent_storage": {"paths": {"t3_logs": "/private/logs"}, "codex_release_count": None,
+                                  "size_bytes": {"t3_logs": 42, "private": 20, "workspace": None},
+                                  "size_status": {"t3_logs": "partial", "workspace": "unavailable", "private": "measured"},
+                                  "t3_log_metadata": {"current_files": 1, "rotated_files": 2,
+                                                      "newest_file_mtime": 10, "private": "private"}}, "t3_service": raw,
                 "maintenance": {}, "maintenance_hold": {}, "reboot_pending": False, "warnings": [], "errors": []}
         record = build_agent_readiness_record([], [host], trigger="manual", boot_id_path=str(self.root / "missing-boot"))
         self.assertNotIn("private", json.dumps(record))
@@ -134,6 +138,10 @@ class MemoryAccountingTests(unittest.TestCase):
                 patch("lib.agent_cli.inspect_t3code", return_value={"healthy": True, "checks": {}, "version": None}):
             bundle = build_agent_support_bundle(str(self.root))
         self.assertEqual(bundle["host"]["t3_service"]["memory_accounting"]["events"]["values"]["oom_kill"], 1)
+        self.assertEqual(bundle["host"]["agent_storage"], record["capabilities"][0]["agent_storage"])
+        self.assertEqual(bundle["host"]["agent_storage"]["size_status"]["workspace"], "unavailable")
+        self.assertEqual(bundle["t3_logs"], {"available": True, "status": "partial", "total_bytes": 42,
+                                            "current_files": 1, "rotated_files": 2, "newest_mtime": "1970-01-01T00:00:10Z"})
         self.assertNotIn("private", json.dumps(bundle))
 
     def test_ballooned_memory_does_not_compare_historical_peak_with_current_ram(self):

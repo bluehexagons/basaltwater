@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import os
 from pathlib import Path
 import pwd
@@ -17,6 +18,16 @@ from lib.validation import validate_filesystem_path
 _LOCAL_TYPES = frozenset(("ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "zfs", "tmpfs", "overlay"))
 _OPEN_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 SESSION_AGE_DAYS = (7, 14, 30)
+HOST_STORAGE_ROOTS = {
+    "t3_logs": ".t3/userdata/logs",
+    "codex_packages": ".codex/packages",
+    "browser_cache": ".cache/ms-playwright",
+    "npm_cache": ".npm",
+    "t3_scratch": ".t3/scratch",
+    "workspace": "repos",
+}
+_HOST_ENTRY_LIMIT = 250_000
+_HOST_SCAN_SECONDS = 5
 _ROOTS = (
     (".cache", "tool-caches", "Rebuildable caches; inspect the largest child and check active tools before choosing a native cleanup command."),
     (".npm", "npm-cache", "Downloaded packages, npx installs and logs; cleaning costs future downloads. Preserve npm configuration."),
@@ -212,7 +223,8 @@ def _session_state_files(home: str, mounts: dict[str, str]) -> dict:
 
 
 def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, now: float,
-          age_days: tuple[int, ...] = (), exclude_children: frozenset[str] = frozenset()) -> dict:
+          age_days: tuple[int, ...] = (), exclude_children: frozenset[str] = frozenset(),
+          on_file: Callable[[str, os.stat_result], None] | None = None) -> dict:
     result = {"path": path, "status": "unavailable", "allocated_bytes": 0, "apparent_bytes": 0,
               "files": 0, "older_than_30_days_bytes": 0, "newest_file_mtime": None,
               "owner_uid": None, "other_owner_entries": 0, "hardlinked_files": 0,
@@ -244,12 +256,15 @@ def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, 
                 if depth == 0 and entry.name in exclude_children:
                     continue
                 target = os.path.join(current, entry.name)
+                if target in mounts:
+                    issue("nested_mounts_skipped")
+                    continue
                 try:
                     info = entry.stat(follow_symlinks=False)
                     if stat.S_ISLNK(info.st_mode):
                         issue("symlinks_skipped")
                         continue
-                    if target in mounts or info.st_dev != device:
+                    if info.st_dev != device:
                         issue("nested_mounts_skipped")
                         continue
                     if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
@@ -270,6 +285,8 @@ def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, 
                     if info.st_uid != result["owner_uid"]:
                         result["other_owner_entries"] += 1
                     if stat.S_ISREG(info.st_mode):
+                        if on_file is not None:
+                            on_file(entry.name, info)
                         result["files"] += 1
                         result["hardlinked_files"] += int(info.st_nlink > 1)
                         result["newest_file_mtime"] = max(result["newest_file_mtime"] or 0, info.st_mtime)
@@ -324,6 +341,69 @@ def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, 
         return result
     finally:
         os.close(descriptor)
+
+
+def _release_count(packages: str, mounts: dict[str, str]) -> int | None:
+    """Avoid an unbounded listing or a retention preview through a skipped mount."""
+    standalone = os.path.join(packages, "standalone")
+    releases = os.path.join(standalone, "releases")
+    if not _local(packages, mounts) or any(
+        mount == standalone or mount.startswith(standalone + "/") for mount in mounts
+    ):
+        return None
+    try:
+        descriptor = _open_directory(releases)
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return None
+    try:
+        count = 0
+        with os.scandir(descriptor) as entries:
+            for index, entry in enumerate(entries):
+                if index >= 1024:
+                    return None
+                count += int(entry.is_dir(follow_symlinks=False))
+        return count
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+
+
+def inspect_host_storage(home: str) -> dict:
+    """Measure regular files once for doctor, saved readiness and support snapshots."""
+    validate_filesystem_path(home)
+    home = os.path.abspath(home)
+    paths = {name: os.path.join(home, relative) for name, relative in HOST_STORAGE_ROOTS.items()}
+    try:
+        mounts = _mounts()
+    except (OSError, ValueError, IndexError):
+        mounts = {}
+    release_count = _release_count(paths["codex_packages"], mounts)
+    now = time.time()
+    budget = {"entries": _HOST_ENTRY_LIMIT, "deadline": time.monotonic() + _HOST_SCAN_SECONDS}
+    sizes = {}
+    statuses = {}
+    log_stats = {}
+    for name, path in paths.items():
+        size = rotated = 0
+
+        def count_file(filename: str, info: os.stat_result) -> None:
+            nonlocal size, rotated
+            size += info.st_size
+            if name == "t3_logs" and filename.rsplit(".", 1)[-1].isdigit():
+                rotated += 1
+
+        # Keep small diagnostics ahead of the potentially much larger workspace.
+        row = _scan(path, mounts, budget, entry_limit=_HOST_ENTRY_LIMIT, now=now, on_file=count_file)
+        statuses[name] = row["status"]
+        sizes[name] = None if row["status"] == "unavailable" else size
+        if name == "t3_logs":
+            log_stats = {"current_files": row["files"] - rotated, "rotated_files": rotated,
+                         "newest_file_mtime": row["newest_file_mtime"]}
+    return {"paths": paths, "size_bytes": sizes, "size_status": statuses,
+            "codex_release_count": release_count, "t3_log_metadata": log_stats}
 
 
 def inspect_session_storage(home: str) -> dict:
