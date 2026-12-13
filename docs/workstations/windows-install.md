@@ -19,6 +19,9 @@ Append optional flags to the same command:
 
 - `-Sunshine` adds the native Moonlight streaming host.
 - `-GameDev -ShaderTools -Godot` adds native game tools, shader validation and Godot.
+- `-AvTools` adds [FFmpeg and ffprobe](windows-media.md).
+- `-ImageMagick -RenderDoc -ObsStudio -Jq` adds [image, graphics, recording and JSON tools](windows-tool-selection.md#image-graphics-recording-and-json-tools).
+  Each switch works independently.
 - `-StorageDrive F:` selects a mounted NTFS drive for development caches.
 - `-Plan` previews selections without applying setup.
 - `-NoUpdateSource` reapplies the saved Basaltwater revision while still updating tools.
@@ -41,7 +44,10 @@ packages and the Windows Installer repair cache stay in place.
 
 Setup shows numbered phases with elapsed times. Package and installer output
 appears under the phase that ran it. `-Plan` lists the selected phases before
-anything is applied.
+anything is applied. If your saved installer predates a switch, use the
+download command above with the new switches. Its preview summarizes the
+combined selections without fetching the new source. Setup checks support
+in the downloaded revision before saving changes.
 When Windows requires a reboot, setup queues it automatically instead of
 restarting T3 immediately; desktop startup uses the next account login.
 No resume, source-update or desktop-restart flag is needed. These opt-outs apply

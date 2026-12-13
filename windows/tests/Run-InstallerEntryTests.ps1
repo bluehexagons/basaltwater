@@ -60,7 +60,11 @@ function Invoke-WebRequest { throw 'Plan tried to download source' }
     $revision = 'a' * 40
     $source = Join-Path $temporary ('Basaltwater\source\' + $revision)
     New-Item -ItemType Directory -Path (Join-Path $source 'windows') -Force | Out-Null
-    Set-Content -LiteralPath (Join-Path $source 'windows\AgentWorkstation.Common.ps1') -Value '# source marker'
+    Set-Content -LiteralPath (Join-Path $source 'windows\AgentWorkstation.Common.ps1') -Value @'
+function Invoke-NativeAgentSetup { param($Source, $AgentTool, $Node, $Python, $Go, $T3CodeDesktop, [switch]$Plan)
+    Write-Host 'Saved helper preview'
+}
+'@
     Set-Content -LiteralPath (Join-Path $source 'install.ps1') -Value @'
 [CmdletBinding()]
 param($Profile, [switch]$Resume, [switch]$NoUpdateSource, [switch]$NoRestartT3, [switch]$NoReboot)
@@ -86,6 +90,14 @@ param($Profile, [switch]$Resume, [switch]$NoUpdateSource, [switch]$NoRestartT3, 
     $before = Get-Content -LiteralPath $statePath -Raw
     $legacy = $before | ConvertFrom-Json
     Assert-True (-not ($legacy.ImageMagick -or $legacy.RenderDoc -or $legacy.ObsStudio -or $legacy.Jq)) 'Legacy state implicitly selected utilities'
+    $ordinary = & ([scriptblock]::Create($safe)) -Profile agent_windows -Plan 6>&1 | Out-String
+    Assert-True ($ordinary -match 'Saved helper preview') 'Compatible preview skipped saved helper checks'
+    $upgrade = & ([scriptblock]::Create($safe)) -Profile agent_windows -ImageMagick -RenderDoc -ObsStudio -Jq -Plan 6>&1 | Out-String
+    Assert-True ($upgrade -match 'Python: True' -and $upgrade -match 'ImageMagick: True, RenderDoc: True, OBS Studio: True, jq: True' -and
+        $upgrade -notmatch 'Saved helper preview' -and (Get-Content -LiteralPath $statePath -Raw) -ceq $before) 'Upgrade preview lost selections or wrote state'
+    $rejected = $false
+    try { & ([scriptblock]::Create($safe)) -Profile agent_windows -NoUpdateSource -Jq -Plan 6>$null } catch { $rejected = $true }
+    Assert-True $rejected 'Pinned preview accepted an unsupported option'
     $rejected = $false
     try { & ([scriptblock]::Create($safe)) -Profile agent_windows -NoUpdateSource -Jq 6>$null } catch { $rejected = $true }
     Assert-True ($rejected -and (Get-Content -LiteralPath $statePath -Raw) -ceq $before) 'Unsupported pinned package selection changed saved state'

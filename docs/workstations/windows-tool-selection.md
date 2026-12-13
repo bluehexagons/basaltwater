@@ -6,10 +6,11 @@
 
 The same root installer can preview selections without downloading source,
 installing packages, changing PATH or writing skills. An existing installation
-uses its saved source and selections for the preview. A fresh one uses the
-checkout. With `-Version REF -Plan`, a checkout uses its local helpers and saved
-selections so you can preview new options before upgrading. Setup checks the
-requested revision when you apply the changes.
+normally uses its saved source and selections for the preview. A fresh one
+uses the checkout. When you request a source update with options newer than
+the saved installer, or specify `-Version REF -Plan`, the checkout uses its
+local helpers to preview the combined selections. Setup checks the requested
+revision when you apply the changes.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Profile agent_windows -AgentTool codex -Node -Python -Plan

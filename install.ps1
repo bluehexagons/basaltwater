@@ -138,12 +138,16 @@ function Invoke-Checked([string]$label, [scriptblock]$command) {
     }
 }
 
-function Get-InstallerResumeOptions([string]$source) {
+function Get-InstallerParameters([string]$source) {
     $tokens = $null; $errors = $null
     $installer = [Management.Automation.Language.Parser]::ParseFile(
         (Join-Path $source 'install.ps1'), [ref]$tokens, [ref]$errors)
     if ($errors.Count) { throw 'Selected source installer has invalid PowerShell syntax' }
-    $parameters = @($installer.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+    $installer.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }
+}
+
+function Get-InstallerResumeOptions([string]$source) {
+    $parameters = @(Get-InstallerParameters $source)
     $options = @{ Profile = $Profile; Resume = $true }
     # The parent already resolved a pinned revision. Re-entry must not fetch
     # main again or recurse; older installers did not update source by default.
@@ -186,17 +190,18 @@ function Get-NativeOptionalArguments($selection) {
     return $arguments
 }
 
-function Assert-NativeSourceOptions([string]$source, $selection) {
+function Get-UnsupportedNativeOptions([string]$source, $selection) {
     $selected = ($nativeToolSwitches + 'StorageRoot') |
         Where-Object { $selection.PSObject.Properties[$_] -and $selection.$_ }
     if (-not $selected) { return }
-    $tokens = $null; $errors = $null
-    $installer = [System.Management.Automation.Language.Parser]::ParseFile(
-        (Join-Path $source 'install.ps1'), [ref]$tokens, [ref]$errors)
-    if ($errors.Count) { throw 'Selected source installer has invalid PowerShell syntax' }
-    $parameters = @($installer.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
-    foreach ($option in $selected) {
-        if ($option -notin $parameters) { throw "Selected source does not support $option; select a newer Basaltwater revision." }
+    $parameters = @(Get-InstallerParameters $source)
+    $selected | Where-Object { $_ -notin $parameters }
+}
+
+function Assert-NativeSourceOptions([string]$source, $selection) {
+    $unsupported = @(Get-UnsupportedNativeOptions $source $selection)
+    if ($unsupported.Count) {
+        throw "Selected source does not support $($unsupported -join ', '). Select a newer Basaltwater revision."
     }
     if ($selection.StorageRoot) {
         . (Join-Path $source 'windows\DevelopmentStorage.Common.ps1')
@@ -511,12 +516,6 @@ try {
             if ($Resume) {
                 $preview = Read-State
                 $planSource = $preview.Source
-                # A checkout can preview newly added switches before upgrading
-                # a saved installer. A plan never downloads the requested ref.
-                if ($Version -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot $sourceMarker))) {
-                    $planSource = $PSScriptRoot
-                    Write-Host 'Preview uses local installer helpers. The requested revision will be checked during setup.'
-                }
                 if ($PSBoundParameters.ContainsKey('AgentTool')) {
                     $agentTools = @(@($preview.AgentTool) + $agentTools | Select-Object -Unique)
                 } else { $agentTools = @($preview.AgentTool) }
@@ -524,6 +523,15 @@ try {
                     if (-not $PSBoundParameters.ContainsKey($option)) { Set-Variable -Name $option -Value $preview.$option }
                 }
                 if (-not $storageSelected) { $StorageRoot = $preview.StorageRoot }
+                # A plan cannot fetch newer helpers. Prefer the checkout or
+                # show the download-only summary when the saved source is older.
+                if ($updateSourceSelected -and $planSource -ne $PSScriptRoot) {
+                    $unsupported = @(Get-UnsupportedNativeOptions $planSource (Get-NativeToolSelection))
+                    if ($unsupported.Count -or ($Version -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot $sourceMarker)))) {
+                        $planSource = $PSScriptRoot
+                        Write-Host 'Preview uses the current installer. Setup will check the requested revision before saving changes.'
+                    }
+                }
             }
             $nativeHelpers = Join-Path $planSource 'windows\AgentWorkstation.Common.ps1'
             if (Test-Path -LiteralPath $nativeHelpers) {
