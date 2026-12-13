@@ -35,3 +35,21 @@ The timeline reflects the retained records, including the latest linked
 attempt and observation for each destination. It is not a log of every
 poll. A recorded Steam switch and a switch verified by Steamworks are
 labelled separately.
+
+## Plan storage cleanup
+
+Open **Publishing → Tools → Storage planner**, or follow the link from
+**Prepared builds**. The estimate uses recorded file sizes, including
+compressed GitHub archives on each mount. It excludes unknown sizes and
+externally supplied ZIPs. A shared archive counts once and only when the
+selection includes every build using it.
+
+Select up to 15 builds, choose **Preview cleanup** and check the versions,
+destinations and estimated savings. **Preview removal** on a single build
+opens the same review. Confirm only after checking the selection. The
+publisher validates it again, keeps upload receipts and queues file
+removal for the preparation worker. Offline storage is retried later.
+
+Protected builds show the reason, such as a pending text review, active
+upload, unresolved result, Steam release or rollback branch. Finish
+pending work before planning cleanup again.

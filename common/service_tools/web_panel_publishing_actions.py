@@ -17,6 +17,7 @@ from lib.validators import validate_steam_account_name
 
 FIELDS = {
     **publishing_runners.FIELDS,
+    "storage-remove": {"selected", "revision", "confirmation"},
     "steam-branches": {"run"}, "steam-beta-check": {"release"},
     "steam-api": {"key"}, "beta-prepare": {"run", "branch"}, "beta-promote": {"release", "confirmation"}, "promote-itch": {"artifact", "destination"},
     "itch-key": {"api_key"}, "login": {"provider", "username"}, "login-input": {"id", "challenge", "response"},
@@ -403,8 +404,18 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         manager.start_worker(queue="preparation")
         return {"fragment": "preparation-" + request["id"]}
     elif action == "artifact-remove":
-        manager.remove_artifact(values["artifact"])
-        return {"fragment": "builds"}
+        from lib.publishing_storage_plan import StoragePlanError
+
+        if not values.get("artifact"):
+            raise StoragePlanError("Select at least one build to preview cleanup.")
+        return {"storage_selection": values["artifact"].split()}
+    elif action == "storage-remove":
+        from lib.publishing_storage_plan import remove_selected, StoragePlanError
+
+        if values.get("confirmation") != "yes":
+            raise StoragePlanError("Preview the cleanup and confirm the exact selection.")
+        remove_selected(manager, values["selected"].split(), values["revision"])
+        return {"fragment": "storage"}
     elif action == "cancel":
         manager.cancel(values["run"])
         return {"run": values["run"]}

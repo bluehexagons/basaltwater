@@ -26,6 +26,7 @@ from common.service_tools.web_panel_publishing_layout import render_screen
 from common.service_tools.web_panel_publishing_navigation import SCREENS, TOOL_SCREENS
 from common.service_tools.web_panel_publishing_rollouts import _STYLE_ROLLOUTS, render_projects, rollout_href
 from common.service_tools.web_panel_publishing_runners import render_runners
+from common.service_tools.web_panel_publishing_storage import render_storage
 from common.service_tools.web_panel_publishing_writing import render_writing
 from common.service_tools.web_panel_templates import render_notice
 from lib.publishing_dashboard import dashboard
@@ -42,7 +43,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
                       workflow_only: bool = False, read_only: bool = False, steam_catalog=(), run_id: str = "",
                       open_release_id: str = "", artifact_id: str = "", preparation_id: str = "", view: str = "",
                       group_id: str = "", track_id: str = "", destination_id: str = "", storefront: str = "",
-                      settings_draft: dict | None = None) -> str:
+                      settings_draft: dict | None = None, storage_selection: list[str] | None = None) -> str:
     """Render saved observations and exact text only; GET never runs a tool."""
     view = view or ("accounts" if account_action else "releases" if beta_review_error or open_release_id else
                     "history" if run_id else "builds" if artifact_id or preparation_id else "projects")
@@ -60,7 +61,10 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
     summaries = {}
     organization = ([], [], [], {})
     try:
-        if view == "runners" and not workflow_only:
+        if view == "storage" and not workflow_only:
+            storage = render_storage(state.publishing, form, storage_selection) if secure else ""
+            snapshot = {}
+        elif view == "runners" and not workflow_only:
             runners = render_runners(state.publishing, group_id, form, features.tools, settings_draft or {}) if secure else ""
             snapshot = {}
         elif view == "accounts" and not workflow_only:
@@ -87,6 +91,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
         snapshot = {key: [] for key in ("projects", "tools", "accounts", "artifacts", "runs", "jobs", "drafts", "releases", "preparations")}
         sessions = []
         runners = ""
+        storage = ""
         error = "Publishing state is unavailable. Check the VM account's private state directory and permissions."
     notice = render_notice(error, failed=True) if error else ""
     if not secure:
@@ -97,6 +102,8 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
         return render_screen(state, page_style + _STYLE_ROLLOUTS, title, view, notice + content,
                                   steam=show_steam_releases)
 
+    if view == "storage" and not workflow_only:
+        return screen("Storage planner", storage)
     if view == "runners" and not workflow_only:
         return screen("Build runners", runners)
     if view == "git-import" and not workflow_only:

@@ -589,8 +589,10 @@ class Publishing:
             self.store.put(db, "artifacts", artifact)
             return draft
 
-    def remove_artifact(self, artifact_id: str) -> None:
-        with self.store.transaction() as db:
+    def remove_artifact(self, artifact_id: str, *, db=None) -> None:
+        # For a batch, defer file removal until every record has committed.
+        batch = db is not None
+        with (self.store.transaction() if db is None else nullcontext(db)) as db:
             artifact = self.store.get(db, "artifacts", artifact_id)
             runs = [run for run in self.store.records(db, "runs") if run.get("artifact") == artifact_id]
             if any(run["state"] in {"queued", "running", "unknown", "uploaded-unverified"} for run in runs):
@@ -609,11 +611,15 @@ class Publishing:
                     raise ReleaseImportError("Wait for this build's archive restore to finish before removing it.")
             for storage in retained:
                 shared = db.execute("""SELECT 1 FROM records WHERE kind='artifacts' AND id!=?
-                    AND json_extract(document,'$.archive_storage.id')=? LIMIT 1""", (artifact_id, storage["id"])).fetchone()
+                    AND (json_extract(document,'$.archive_storage.id')=? OR EXISTS (
+                        SELECT 1 FROM json_each(document,'$.depot_archives') WHERE json_extract(value,'$.id')=?))
+                    LIMIT 1""", (artifact_id, storage["id"], storage["id"])).fetchone()
                 if not shared:
                     queue_archive_cleanup(self.store, db, storage)
             path = private_directory(self.store.root / "artifacts") / identifier(artifact_id)
-            if path.exists() or path.is_symlink():
+            if batch and artifact.get("snapshot"):
+                self.store.put(db, "archive_cleanup", {"id": artifact_id, "snapshot": True, "retry_at": now()})
+            elif not batch and (path.exists() or path.is_symlink()):
                 shutil.rmtree(checked_directory(str(path)))
             # Old runs read version metadata from the artifact. Preserve it
             # before removing a retained snapshot created by an older release.

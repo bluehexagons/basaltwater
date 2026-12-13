@@ -35,6 +35,7 @@ from lib.publishing_github import GitHubSignInRequired
 from lib.diagnostic_redaction import redact_diagnostic_text
 from lib.publishing_steam import BetaReviewExpired
 from lib.publishing_store import PublishingBusy, identifier
+from lib.publishing_storage_plan import StoragePlanError
 from common.service_tools.web_panel_styles import PAGE_STYLE
 
 if TYPE_CHECKING:
@@ -125,6 +126,12 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
         handler._send(HTTPStatus.FORBIDDEN, "Authenticated HTTPS panel required for publishing changes\n", "text/plain")
         return
     action = path.rsplit("/", 1)[-1]
+    if action == "artifact-remove" and "artifact" in values:
+        try:
+            values = {**values, "artifact": [" ".join(identifier(key) for key in values["artifact"])]}
+        except ValueError:
+            handler._send(HTTPStatus.BAD_REQUEST, "Invalid build selection\n", "text/plain")
+            return
     if action == "track-save" and "itch" in values:
         channels = values["itch"]
         try:
@@ -186,7 +193,10 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
                 body = publishing_rollouts.render_rollout(handler.state, PAGE_STYLE, details, secure=True, error=message)
                 handler._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
                 return
-        if action in RUNNER_FIELDS:
+        if action in {"artifact-remove", "storage-remove"}:
+            feedback = {"view": "storage", "error": str(exc) if isinstance(exc, StoragePlanError)
+                        else "Could not complete cleanup. Review the current selection and try again."}
+        elif action in RUNNER_FIELDS:
             message = "Check the private repository, runner access and workflow filename, then refresh runners."
             if isinstance(exc, (RunnerError, GitHubSignInRequired)):
                 message = str(exc)
@@ -264,6 +274,9 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
     finally:
         if bounded:
             handler.state.status.requests.release()
+    if result and "storage_selection" in result:
+        handler._send(HTTPStatus.OK, render_publishing(handler.state, PAGE_STYLE, view="storage", **result), "text/html")
+        return
     if result and "testing_choices" in result:
         handler._send(HTTPStatus.OK, render_publishing(handler.state, PAGE_STYLE, view="project", group_id=result["group"],
                                                        settings_draft=result["testing_choices"]), "text/html")

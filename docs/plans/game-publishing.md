@@ -36,14 +36,11 @@ qualification on operator-selected private projects and test apps.
 ## Release review tools
 
 See the [release review guide](../workstations/publishing-review.md) for
-launch rehearsals and the release timeline.
+launch rehearsals, the release timeline and storage planning.
 
 ## Ideas for the next publishing improvements
 
-1. **Storage planner.** Show how much space a cleanup would recover and
-   which builds must stay for release history, pending reviews or rollback.
-   Count shared archives once. Preview the selection before any removal.
-2. **Translation review.** Group drafts by source revision and storefront.
+1. **Translation review.** Group drafts by source revision and storefront.
    Show which languages need review, highlight edits since the previous
    source revision and flag missing links or placeholders. Keep each
    language approval independent.

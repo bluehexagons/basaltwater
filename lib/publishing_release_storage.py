@@ -6,10 +6,11 @@ from contextlib import ExitStack, contextmanager, suppress
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 
 from lib.publishing_github import ReleaseImportError
-from lib.publishing_store import PublishingStore, identifier, now
+from lib.publishing_store import PublishingStore, identifier, now, private_directory
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
 
@@ -132,7 +133,12 @@ def clean_release_archives(store: PublishingStore) -> None:
         pending = [item for item in store.records(db, "archive_cleanup") if item["retry_at"] <= now()]
     for storage in pending:
         try:
-            remove_release_archive(storage)
+            if storage.get("snapshot"):
+                path = private_directory(store.root / "artifacts") / identifier(storage["id"])
+                if path.exists() or path.is_symlink():
+                    shutil.rmtree(path)
+            else:
+                remove_release_archive(storage)
         except (OSError, ValueError):
             with store.transaction() as db:
                 storage["retry_at"] = now() + 300

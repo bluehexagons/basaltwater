@@ -9,6 +9,7 @@ from lib.publishing_store import identifier
 
 MAIN = "/publishing"
 SCREENS = {
+    "storage": "Storage planner",
     "runners": "Runners",
     "projects": "Projects", "activity": "Activity", "builds": "Prepared builds", "history": "Publish history", "releases": "Steam releases",
     "accounts": "Accounts", "tools": "Tools", "new-project": "Create project", "git-import": "Import from Git", "project": "Project",
@@ -17,6 +18,7 @@ SCREENS = {
     "release-overview": "GitHub release activity", "jobs": "Preparation schedules", "writing": "Writing and translations",
 }
 TOOL_SCREENS = {
+    "storage": "Estimate recoverable space and preview cleanup of unused builds.",
     "jobs": "Manage automatic build preparation and pause scheduled checks.",
     "writing": "Prepare release notes, review translations and open storefront editors.",
 }

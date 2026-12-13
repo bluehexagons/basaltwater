@@ -235,7 +235,7 @@ def _artifact(activity: PublishingActivity, artifact: dict, drafts: dict, form, 
     if sibling_channels and not (stale or damaged or artifact["public_text"]):
         other_actions += form("promote-itch", _hidden("artifact", artifact["id"]) + _select("destination", "Destination channel", sibling_channels),
                               "Prepare for another channel", fragment="builds")
-    other_actions += form("artifact-remove", _hidden("artifact", artifact["id"]), "Remove unused prepared build", fragment="builds", style="danger")
+    other_actions += form("artifact-remove", _hidden("artifact", artifact["id"]), "Preview removal")
     content += _disclose("Other build actions", other_actions) + '</div></article>'
     return content
 
@@ -255,6 +255,8 @@ def render_builds(activity: PublishingActivity, form, tools, *, secure: bool, ar
     content = '<section id="builds" class="publishing-section">'
     if focused:
         content += '<p>' + _link("All prepared builds", "builds") + '</p>'
+    elif secure and artifact_ids:
+        content += '<p>' + _link("Storage planner", "storage") + '</p>'
     content += '<div id="build-preparations">'
     if preparations and focused_build not in artifact_ids:
         content += _preparations(activity, preparations, form, secure=secure, preparation_id=preparation_id)
