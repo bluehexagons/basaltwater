@@ -5,8 +5,9 @@ Read the parent skill for desktop input, window targeting and session lifetime.
 
 ## Discover and plan
 
-Run `basaltw agent manifest --json` in the project. Discover active executables
-with `command -v`; check installed help/version before scripting. Debian's
+In a checkout, scope discovery to the editor, for example
+`basaltw agent manifest . --application inkscape --json`. For standalone tools
+use `command -v` and check installed help before scripting. Debian's
 `--inkscape`, `--gimp`, `--krita`, `--audacity`, `--musescore` and `--shotcut` install its native
 release packages. `--av-tools` adds FFmpeg/ffprobe, ImageMagick and ExifTool.
 These selections are opt-in and do not enable a desktop on headless profiles.
@@ -141,7 +142,8 @@ The editor flags do not enable RDP audio or alter device permissions.
 
 ## Scores and MIDI inspection
 
-Use `basaltw agent manifest --json` to find `desktop_applications.musescore`.
+Use `basaltw agent manifest . --application musescore --json` to find
+`desktop_applications.musescore`.
 Its executable may be `musescore3`/`mscore3` on Debian or `mscore` on CachyOS;
 launch the returned argument vector with an absolute task-copy path. Check the
 installed version before scripting. MuseScore 3 supports isolated preferences

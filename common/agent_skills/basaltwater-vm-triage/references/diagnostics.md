@@ -51,11 +51,11 @@ active-use checks and rebuild cost. Propose one bounded cleanup follow-up for
 approval, or a targeted investigation if safety remains uncertain. Preserve
 source, unfinished worktrees, sessions, attachments and active runtimes.
 
-If the T3 service is unhealthy, inspect its user unit and bounded recent output:
+For T3 failures request bounded, redacted service diagnostics. Inspect the
+collection status and review evidence before sharing.
 
 ```bash
-systemctl --user status t3code.service --no-pager
-journalctl --user -u t3code.service -n 100 --no-pager
+basaltw agent diagnostics --service t3code.service --window 24h --priority 4
 ```
 
 When repair is in scope, `basaltw agent doctor --capability t3code --fix`

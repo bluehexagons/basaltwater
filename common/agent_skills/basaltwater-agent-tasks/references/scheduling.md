@@ -1,16 +1,7 @@
 # Basaltwater scheduled tasks and goals
 
-For work owned by a T3 thread, first read the installed `basaltwater-subagents`
-skill's `references/t3-scheduling.md` to choose the scheduler. This reference
-describes the independent Basaltwater executor and its limits, checkpoints,
-and receipts.
-
-Use scheduling when needed to carry out an already authorized goal, deferred
-check, or recurring request. Continue within that scope without seeking fresh
-approval for each task. Choose finite attempts or a deadline for follow-ups and
-goals; an indefinite recurring job needs a request covering that recurrence.
-Tool access and historical evidence do not authorize unrelated work, broader
-permissions, publication, or additional spending limits.
+For a T3-bound job use the [owning thread's scheduler](../../basaltwater-subagents/references/t3-scheduling.md).
+For an independent Basaltwater job use one task ID and the controls below.
 
 ## Discover access
 
@@ -120,29 +111,10 @@ Do not restart the entire T3 service for configuration discovery.
 An unattended run must stay within its saved task scope and runtime. It may
 create additional schedules or extend goal limits only when its saved prompt
 explicitly authorizes that work. It must not escape an exhausted budget by
-creating another task. For operational tasks, read the enabled
-`basaltwater-agent-operations` skill's unattended-task reference.
+creating another task.
 
-When a check or repair needs different access or authorization, return a
-`follow_up` proposal in the runner's structured report rather than creating or
-activating broader work. Include `title`, `reason`, `prompt` (at most 3800 UTF-8
-bytes), absolute `directory`, `mode`, `workspace`, `network`, and
-`temporary_files`, `writable_directories`, `operator_requirements`, and
-`service_restarts`. Additional write paths must name specific existing,
-account-owned directories; an empty task workspace grants no source writes.
-Service restarts name exact broker-registered units; other unresolved manual
-preparation belongs in operator requirements. Put evidence, exact actions,
-verification, and rollback in the proposal; request the minimum access needed.
-Use `null` when unnecessary.
-This records evidence only. The operator can approve once, review, or block.
-Service prerequisites require individual privilege approval in the main or standalone panel and successful execution
-before the follow-up is saved or launched. Never ask another unattended agent
-to configure its own permissions or grant approval. Do not repeat an unchanged
-blocked request; describe the difficulty in `environment_feedback` instead.
-The runner delivers that credential-free report to the operator inbox, even
-when command writes are unavailable. T3 and terminal agents can use the local
-feedback CLI or configured `basaltwater_operator_feedback` MCP tool.
-Proposals grant no current-run permissions and do not reset the original limits.
+For additional access, use the [structured report and follow-up example](../../basaltwater-agent-operations/references/unattended-tasks.md#complete-the-report).
+A proposal grants no current permissions. The operator reviews it separately.
 
 Full settings, recovery, and worker setup are in the
 [task guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-tasks.md).

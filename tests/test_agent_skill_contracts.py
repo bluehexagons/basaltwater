@@ -17,6 +17,7 @@ from common.godot_web_steps import GODOT_AGENT_SKILLS
 from common.t3code_steps import T3_AGENT_SKILL_NAMES, T3_BROWSER_AGENT_SKILL_NAMES
 from common.wsl_steps import WSL_SKILL_NAMES
 from common.service_tools.basaltwater_web import _parser as gateway_parser
+from lib.agent_task_context import FOLLOW_UP_SCHEMA, validate_follow_up
 from scripts.check_doc_links import markdown_links
 
 
@@ -46,6 +47,21 @@ class AgentSkillContractTest(unittest.TestCase):
                         checked_shells.add(shell)
         self.assertEqual(checked, set(parsers))
         self.assertTrue({"bash", "fish"}.issubset(checked_shells))
+
+    def test_follow_up_examples_match_the_current_report_schema(self) -> None:
+        root = Path(AGENT_SKILLS_ROOT).resolve()
+        for path in (
+            root / "basaltwater-agent-operations/references/unattended-tasks.md",
+            root.parents[1] / "docs/agents/agent-task-handoffs.md",
+        ):
+            with self.subTest(path=path):
+                blocks = re.findall(r"(?ms)^```json\n(.*?)^```", path.read_text(encoding="utf-8"))
+                proposals = [value for value in map(json.loads, blocks) if "prompt" in value]
+                self.assertTrue(proposals)
+                for proposal in proposals:
+                    # The reader also accepts older receipts with fewer fields.
+                    self.assertEqual(set(proposal), set(FOLLOW_UP_SCHEMA["required"]))
+                    self.assertEqual(validate_follow_up(proposal), proposal)
 
     def test_catalog_links_each_installed_skill_on_the_right_platforms(self) -> None:
         root = Path(AGENT_SKILLS_ROOT).resolve()

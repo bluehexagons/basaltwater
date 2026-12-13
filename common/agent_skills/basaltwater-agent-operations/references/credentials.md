@@ -9,7 +9,8 @@ basaltw agent auth login HOST USER
 ```
 
 Login defaults to a separate ChatGPT subscription session on the target.
-Relay the device URL/code to the user; never authorize their account yourself.
+Use the session's approved private channel for device authorization. The
+user completes sign-in. Keep codes out of chat and evidence.
 `--open-browser` optionally opens the page on the controller. The controller
 needs no Codex installation. API-key mode requires `--method api-key` and
 warns that API usage is separately billed, outside the ChatGPT subscription.
@@ -34,10 +35,7 @@ credential-file/stdin interface. Read the value inside the consuming command
 only if required; never print it, enable shell tracing, or place it in command
 arguments. Do not copy it into chat, prompts, evidence, or source control.
 
-Check `status`: declined, cancelled, or timed-out input is not a credential.
-Use a new request ID for a later authorized retry. File delivery expires after
-24 hours; keep its temporary path out of durable scheduled prompts and arrange
-normal account-owned credential provisioning for unattended work. This does
-not replace provider login or authorize credential rotation. Older T3 tools may
-support only `secretRef`; follow the live schema. See the
-[0.1.3 secret-input contract](https://github.com/pingdotgg/t3code/blob/v0.1.3/packages/contracts/src/orchestratorMcp.ts).
+Check the returned status. Declined, cancelled or timed-out input provides
+no credential. Use a new request ID for an authorized retry. Check the live
+schema for supported delivery methods and expiry. Keep temporary paths out of
+durable prompts. Arrange account-owned credentials for unattended work.
