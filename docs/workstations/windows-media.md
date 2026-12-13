@@ -131,6 +131,16 @@ After FFmpeg/ffprobe installation/discovery, run from the checkout:
 python scripts/qualify_media_windows.py --output 'C:\private\new-media-run'
 ```
 
+For a workstation with NVIDIA hardware, compatible drivers and an FFmpeg build
+with NVENC and CUVID, add `--nvenc` to the same command. This also encodes
+two seconds of synthetic 720p60 video and AAC audio in each of H.264 and HEVC.
+The analyzer checks both files. The runner requires CUDA frames from the
+hardware decoder and compares the SHA-256 of every NV12 frame with software
+decoding of the same file. Both 120-frame comparisons must pass. The
+`nvidia` results include the encoder, decoder, match count and a digest of
+the ordered frame hashes. Ordinary inspection and default qualification
+remain independent of NVIDIA hardware.
+
 The new protected bundle contains the common 18 synthetic fixtures, a Windows
 high-frame-rate fixture, a linked editable JSON recipe, trim/fade/scale/concatenation
 exports and analysis receipts. The extra fixture checks the last packet timestamp,

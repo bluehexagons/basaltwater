@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Run opt-in Windows media fixtures and CPU production in a new private directory."""
+"""Run Windows media fixtures and optional NVIDIA checks in a new private directory."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 import time
 import wave
@@ -25,7 +27,35 @@ def require(condition: object, message: str) -> None:
         raise RuntimeError(message)
 
 
-def qualify(output: str) -> dict:
+def compare_nvidia_decode(executable: str, clip: Path, codec: str) -> dict:
+    """Compare all decoded NV12 frames of the two-second 720p60 test clip."""
+    decoder = codec + "_cuvid"
+
+    def frame_hashes(hardware: bool) -> list[str]:
+        options = (["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-c:v", decoder]
+                   if hardware else ["-hwaccel", "none"])
+        filters = "hwdownload,format=nv12" if hardware else "format=nv12"
+        result = run_captured(
+            [executable, "-nostdin", "-v", "error", "-xerror", *options, "-i", str(clip),
+             "-map", "0:v:0", "-vf", filters, "-fps_mode", "passthrough",
+             "-f", "framehash", "-hash", "sha256", "pipe:1"],
+            timeout=45, cwd=str(clip.parent))
+        mode = decoder if hardware else "software"
+        require(result.returncode == 0, f"{mode} decode failed: {result.stderr[-1500:]}")
+        hashes = [line.rpartition(",")[2].strip() for line in result.stdout.splitlines()
+                  if line and not line.startswith("#")]
+        require(len(hashes) == 120 and all(re.fullmatch("[0-9a-f]{64}", h) for h in hashes),
+                f"{mode} did not return 120 frame hashes")
+        return hashes
+
+    reference = frame_hashes(False)
+    require(reference == frame_hashes(True), f"{decoder} frames differ from software decode")
+    return {"artifact": clip.name, "encoder": codec + "_nvenc", "decoder": decoder,
+            "matched_frames": len(reference), "pixel_format": "nv12",
+            "frame_sequence_sha256": hashlib.sha256(bytes.fromhex("".join(reference))).hexdigest()}
+
+
+def qualify(output: str, *, nvenc: bool = False) -> dict:
     validate_filesystem_path(output)
     root = Path(output).absolute()
     private_directory(root)
@@ -165,6 +195,19 @@ def qualify(output: str) -> dict:
             require(abs(result["timing"]["duration_seconds"] - expected_duration) < .1,
                     f"{fixture.name} duration mismatch")
         cases.append({"fixture": fixture.name, "status": result["status"], "elapsed_seconds": result["elapsed_seconds"]})
+    nvidia = []
+    if nvenc:
+        for codec in ("h264", "hevc"):
+            clip = ffmpeg(f"{codec}-nvenc.mp4", ["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=60"]
+                          + audio + ["-t", "2", "-c:v", codec + "_nvenc", "-pix_fmt", "yuv420p",
+                                     "-c:a", "aac", "-movflags", "+faststart"])
+            result = inspect(str(clip), str(root / (clip.name + "-analysis")))
+            require(result["status"] == "complete", f"{codec} inspection failed: {result['errors']}")
+            picture, sound = result["metadata"]["streams"]
+            require((picture["codec_name"], picture["width"], picture["height"], picture["avg_frame_rate"],
+                     sound["codec_name"]) == (codec, 1280, 720, "60/1", "aac"),
+                    f"Unexpected {codec} stream metadata")
+            nvidia.append(compare_nvidia_decode(tools["ffmpeg"], clip, codec))
     deadline = inspect(str(source), str(root / "deadline"), timeout=.001)
     require(deadline["status"] == "incomplete", "Deadline probe did not fail as expected")
     require(deadline["elapsed_seconds"] < 5, "Deadline probe exceeded cleanup allowance")
@@ -210,6 +253,8 @@ def qualify(output: str) -> dict:
               "total_retained_bytes": sum(p.stat().st_size for p in root.rglob("*") if p.is_file()),
               "deadline_status": deadline["status"]}
     report["cancellation_cleanup_confirmed"] = True
+    if nvenc:
+        report["nvidia"] = nvidia
     for path in root.rglob("*"):
         if path.is_file():
             path.chmod(0o600)
@@ -222,4 +267,7 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True)
-    print(json.dumps(qualify(parser.parse_args().output), indent=2))
+    parser.add_argument("--nvenc", action="store_true",
+                        help="Also require NVIDIA H.264 and HEVC encode and hardware decode parity")
+    args = parser.parse_args()
+    print(json.dumps(qualify(args.output, nvenc=args.nvenc), indent=2))
