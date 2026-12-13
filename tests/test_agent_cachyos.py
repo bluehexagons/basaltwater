@@ -19,6 +19,7 @@ import remote_setup
 from common import cachyos_steps as steps
 from lib.cachyos import cachyos_config_from_args, preflight_cachyos
 from lib.config import SetupConfig
+from lib.remote_utils import CommandTimeoutError
 from lib.system_types import get_steps_for_system_type
 
 
@@ -682,7 +683,7 @@ class CachyOSSetupTests(unittest.TestCase):
             if argv == ["/usr/bin/git", "--version"]:
                 raise PermissionError(13, "private detail")
             if argv == ["/usr/bin/codex", "--version"]:
-                raise subprocess.TimeoutExpired(argv, kwargs["timeout"], stderr="private detail")
+                raise CommandTimeoutError("codex --version", kwargs["timeout"], stderr="private detail")
             if argv == ["/usr/bin/rg", "--version"]:
                 return subprocess.CompletedProcess(
                     argv, 127, "", "/usr/bin/rg: error while loading shared libraries: "
@@ -703,6 +704,21 @@ class CachyOSSetupTests(unittest.TestCase):
         self.assertIn("git-lfs: executable verified", output.getvalue())
         self.assertNotIn("private detail", output.getvalue())
         self.assertNotIn("missing shared library", output.getvalue())
+
+    def test_account_probe_timeouts_warn_without_disclosing_output_or_aborting_setup(self):
+        def run(argv, home, **kwargs):
+            if argv[-1] in ("GIT_AUTHOR_IDENT", "status"):
+                raise CommandTimeoutError(argv[-1], kwargs["timeout"], stderr="private detail")
+            return subprocess.CompletedProcess(argv, 0, "version\n", "")
+
+        with patch.object(steps, "_home", return_value=Path("/home/human")), \
+                patch.object(steps.shutil, "which", side_effect=lambda name, **kw: "/usr/bin/" + name), \
+                patch.object(steps, "_user_run", side_effect=run), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            steps.report_cachyos_readiness(self.config())
+        self.assertIn("commits may fail", output.getvalue())
+        self.assertIn("codex login status", output.getvalue())
+        self.assertNotIn("private detail", output.getvalue())
 
     def test_readiness_uses_last_lfs_value_and_preserves_empty_overrides(self):
         with patch.object(steps, "_home", return_value=Path("/home/human")), \

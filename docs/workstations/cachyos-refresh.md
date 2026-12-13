@@ -235,8 +235,9 @@ Missing or invalid saved options stop refresh before the source upgrade.
 An upgrade failure prevents setup. During the local coding tool readiness
 step, failures to run an installed command's version check appear in the run
 notes as warnings. Setup continues checking the remaining tools and saves the
-selection if the setup steps succeed. Missing requested commands still fail
-the readiness step.
+selection if the setup steps succeed. Git identity and Codex login checks
+also warn if they time out. Missing requested commands and a failed
+Antigravity version check still fail the readiness step.
 
 If setup fails after a successful upgrade, Basaltwater stays upgraded and
 returns setup's failure status. Resolve the error and repeat `refresh`, or run
