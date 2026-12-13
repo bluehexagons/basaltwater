@@ -4,30 +4,19 @@
 
 ## Reduce context growth
 
-Load one applicable skill entrypoint, then only references needed for the current
-operation. Use [scoped discovery](agent-environment.md), such as
-`basaltw agent manifest . --application blender --json`, instead of repeatedly
-loading the complete environment and skill inventory.
+| Source of growth | Smaller input |
+| --- | --- |
+| Startup | Read applicable instructions. Select the [skill for this platform](agent-skill-catalog.md) and follow just the relevant procedure. |
+| Machine inventory | Use [scoped discovery](agent-environment.md#scope-a-project-report), such as `basaltw agent manifest . --application blender --json`. |
+| Build or test logs | [Capture output](../../common/agent_skills/basaltwater-project-development/references/tool-output.md#capture-and-inspect) and pass the `command_summary` path to `read_output.py`. Check the child exit and scan limits before interpreting missing matches. |
+| Desktop trees | Use a PID, role or observed root and [save the full result](../workstations/desktop-automation.md#keep-observation-output-small). An incomplete scan remains incomplete on disk. |
+| Handoffs | Keep a [checkpoint](handoffs.md) with the objective, revision, decisions, unresolved issues, job IDs, validation and evidence paths. Carry prior objections and responses into repeat reviews. |
 
-Keep verbose output in private local artifacts. The project-development skill's
-`scripts/capture_output.py` runs a command after `--` and returns only status,
-duration, byte counts and log paths; use the script from the active skill's
-directory. Retrieve bounded failure excerpts rather than complete logs.
-[Desktop observations](../workstations/desktop-automation.md#keep-observation-output-small)
-support `--save-output` for full JSON artifacts and short previews, preserving
-errors and incomplete-scan indicators.
-
-Keep a short current task note with objective, decisions, unresolved issues,
-job handles, validation and artifact paths. Handoffs and repeated review rounds
-should carry a self-contained brief and relevant findings, responses and
-unresolved objections, with detailed evidence in files. Delegate independent
-[bounded work](agent-subagents.md) with explicit ownership and acceptance checks;
-only one worker controls a shared desktop session.
-
-Also check effective provider settings. Pricing review dates are advisory and
-never shrink a context budget. How quickly observations and history fill the
-window is a separate concern. A repository default alone does not establish the
-settings used by an existing session.
+For [authorized delegation](agent-subagents.md), give each worker explicit
+ownership and acceptance checks. Only one worker controls a shared desktop.
+For a context comparison, keep the task and provider settings constant and
+[measure observed usage](agent-skill-access.md#instruction-footprint).
+Use the active session's settings when checking the effective window.
 
 ## What setup installs and configures
 
