@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import io
 import json
@@ -189,6 +190,31 @@ class TestRunTestsSuites(unittest.TestCase):
             run_tests._REPO_ROOT, run_tests.TEST_SUITE_PATTERNS, run_tests.TEST_SUITES,
         )
         self.assertEqual(errors, [])
+
+    def test_discovery_does_not_lose_redefined_tests(self) -> None:
+        errors = []
+        for path in sorted((run_tests._REPO_ROOT / "tests").rglob("test_*.py")):
+            tree = ast.parse(path.read_bytes(), filename=str(path))
+            errors.extend(test_inventory.duplicate_definition_errors(tree, str(path.relative_to(run_tests._REPO_ROOT))))
+        self.assertEqual(errors, [])
+
+    def test_inventory_flags_shadowed_classes_and_methods_within_their_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "tests").mkdir()
+            (root / "tests/test_demo.py").write_text(
+                "class First:\n"
+                "    def test_case(self): pass\n"
+                "    async def test_case(self): pass\n"
+                "class Second:\n"
+                "    def test_case(self): pass\n"
+                "class First: pass\n"
+            )
+            report = test_inventory.inventory(root, {"core": ("tests/test_*.py",)}, {"core": ["tests.test_demo"]})
+        self.assertEqual(report["errors"], [
+            "Duplicate test definition: tests.test_demo.First.test_case on lines 2 and 3",
+            "Duplicate test definition: tests.test_demo.First on lines 1 and 6",
+        ])
 
     def test_inventory_reports_unowned_modules_and_stale_selections_without_imports(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

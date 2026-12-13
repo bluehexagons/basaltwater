@@ -16,7 +16,9 @@ The fast target omits brand export and wheel build/install checks. See
 [CI and packaging](ci.md) for broad validation.
 Use `python3 run_tests.py --list-suites` to see concise suite names and sizes.
 `python3 scripts/test_inventory.py` validates every suite selector and pattern
-and reports structural counts without importing tests. Add `--json` for module
+and reports structural counts without importing tests. It and the full suite
+flag duplicate class names and `test*` function or method names in the same
+scope, with both line numbers. Add `--json` for module
 ownership, legitimate overlaps, and candidate sleep/process sites for review.
 `run_tests.py --durations 30 --timings-json /tmp/test-timings.json` exports
 result counts and every test duration, including on test failure. Per-case time

@@ -32,6 +32,28 @@ def selection_errors(root: Path, patterns: dict[str, tuple[str, ...]], suites: d
     return errors
 
 
+def duplicate_definition_errors(tree: ast.Module, selector: str) -> list[str]:
+    """Find definitions that Python would replace before test discovery."""
+    errors = []
+
+    def check(body: list[ast.stmt], scope: str) -> None:
+        seen: dict[str, int] = {}
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                check(node.body, f"{scope}.{node.name}")
+            elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith("test"):
+                continue
+            if node.name in seen:
+                errors.append(
+                    f"Duplicate test definition: {scope}.{node.name} "
+                    f"on lines {seen[node.name]} and {node.lineno}"
+                )
+            seen[node.name] = node.lineno
+
+    check(tree.body, selector)
+    return errors
+
+
 def inventory(
     root: Path, patterns: dict[str, tuple[str, ...]], suites: dict[str, list[str]],
 ) -> dict:
@@ -46,6 +68,7 @@ def inventory(
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(path))
         selector = ".".join(path.relative_to(root).with_suffix("").parts)
+        errors.extend(duplicate_definition_errors(tree, selector))
         owners = sorted(name for name in patterns if selector in suites.get(name, []))
         sites = []
         for node in ast.walk(tree):
