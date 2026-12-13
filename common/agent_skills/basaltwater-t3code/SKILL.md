@@ -1,31 +1,24 @@
 ---
 name: basaltwater-t3code
-description: Diagnose, pair, update, and recover a Basaltwater-managed T3 Code server on Debian.
+description: Diagnose, pair, update or recover a managed Debian T3 Code service.
 metadata:
   managed-by: basaltwater
 ---
 
-# Managed T3 Code on Debian
+# Debian T3 Code
 
-For a service problem, start with `basaltw agent doctor --capability t3code --json`.
-Inspect the failed checks and the per-user `t3code.service`. Use
-`basaltwater-vm-triage` when the symptoms point to host pressure. On CachyOS use
-`basaltwater-cachyos-t3code`. For native Windows use the
-[Windows setup guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/windows.md).
+Start with `basaltw agent doctor --capability t3code --json` and failed
+checks for the user's `t3code.service`. Use VM triage for host pressure.
+Keep logs and credentials private. Use platform guidance for CachyOS or Windows.
 
-- [Operations](references/operations.md) covers service logs, pairing, linked
-  access, and server-side Git credentials. Keep credentials and raw logs private.
-- [Updates and recovery](references/updates.md) covers refresh receipts,
-  installed versus loaded policy, launcher repair, and downgrade guards.
-  Basaltwater v2 targets fresh installs and existing Orchestrator V2 data.
-  For V1 state, follow the [pre-upgrade procedure](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#orchestration-v2-thread-migration)
+- [Logs](references/service.md) · [Pairing](references/service.md#pairing-and-browser-sessions)
+  · [Git](references/service.md#server-side-git) · [Providers and sharing](references/operations.md)
+- [Updates and recovery](references/updates.md). Basaltwater v2 requires fresh
+  or Orchestrator V2 data. [Migrate V1](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#orchestration-v2-thread-migration)
   on a pre-v2 installation first.
-- [Execution environment](../basaltwater-project-development/references/t3-workflows.md#establish-the-execution-environment)
-  covers account, provider, and skill discovery mismatches.
-- [Preview host troubleshooting](../basaltwater-project-development/references/collaborative-preview.md)
-  covers Chrome prerequisites, private networking, and certificate trust.
+- [Provider and skills](../basaltwater-project-development/references/t3-workflows.md#establish-the-execution-environment)
+  · [Preview host](../basaltwater-project-development/references/collaborative-preview.md)
 
-A service restart interrupts active sessions. Inspect the refresh completion
-receipt and unit before retrying a queued update. For a guidance reload in one
-thread, use T3's **Restart agent session** after the turn ends. For work inside
-a thread, follow the active T3 instructions and tool schemas.
+Check the completion receipt and unit before retrying. Restarting interrupts
+active sessions. For one thread's guidance reload use **Restart agent session**
+after the turn. Follow live schemas and session instructions.

@@ -16,8 +16,9 @@ The active harness governs delegation. Start with the
 
 The [same skill](agent-skill-maintenance.md#one-skill-two-depths) works across
 models. New policies start brief. Pass `selection.guidance` with the task.
-Use guided for a specific gap. Keep permissions, evidence and stop conditions
-identical. Existing policies retain their own defaults.
+For a missed flag or setting, show the exact command or object at the
+decision point. Use guided for a recurring gap across steps. Keep permissions,
+evidence and stop conditions identical. Existing policies retain their defaults.
 
 [Compare depths without editing policy](../../common/agent_skills/basaltwater-subagents/references/model-policy.md#compare-guidance-depths)
 · [Trial results and limits](../testing/skill-trials.md)

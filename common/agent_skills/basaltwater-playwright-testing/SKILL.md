@@ -1,20 +1,17 @@
 ---
 name: basaltwater-playwright-testing
-description: Test web applications with managed Playwright or a configured VM-local alternative.
+description: Test web apps with managed Playwright or a configured VM browser.
 metadata:
   managed-by: basaltwater
 ---
 
-# VM-local browser testing
+# VM browser checks
 
-Use the active session's browser policy. Follow [Playwright readiness and origin](../basaltwater-agent-operations/references/playwright.md)
-before acting. Managed Playwright requires healthy readiness and tools exposed
-to this session. If it is unavailable and policy permits fallback, use existing
-project tests or a ready configured desktop browser. Check its skill, readiness,
-and pause state before launch or input. Preserve the managed launcher, TLS,
-loopback binding, and unrelated desktop applications. Use existing dependencies
-and keep service restarts outside the fallback workflow.
+Follow session policy. Confirm [engine readiness](../basaltwater-agent-operations/references/playwright.md#choose-a-context)
+and tool exposure before acting. Preserve TLS, loopback and the managed launcher.
+For permitted fallback use project tests or a ready desktop browser. Follow its
+skill and check control before launch or input. Leave services and other apps alone.
 
-For canvas, held input, timing, or screenshots, open [interaction and evidence](../basaltwater-agent-operations/references/playwright.md#canvas-and-held-input).
-Inspect state before repeating uncertain input. Report browser, origin, observed
-behavior, and coverage gaps. VM-local results establish the VM's route and trust.
+Use [canvas procedures](../basaltwater-agent-operations/references/playwright.md#canvas-and-held-input)
+for held input and timing. Recheck uncertain effects before retrying. Report
+host, origin, behavior and gaps. VM results cover VM routes and trust only.

@@ -1,47 +1,36 @@
 # Contributor guide
 
-Read [AGENTS.md](../../../AGENTS.md) for repository rules. For operating a managed
-machine, start with the [agent systems index](../README.md).
+Follow [repository rules](../../../AGENTS.md). For operating machines see
+[agent systems](../README.md).
 
-| Task | Open |
+| Change | Guide |
 | --- | --- |
-| Edit or package managed skills | [Skill maintenance and checks](../agent-skill-maintenance.md#maintaining-the-catalog) |
-| Locate helpers, validators, and setup composition | [Contributor quick reference](quick-reference.md) |
-| Design or change an agent-facing CLI, MCP tool, or evidence handoff | [Agent tool interface contracts](tool-interface-contracts.md) |
-| Debug a failed setup or check | [Troubleshooting](troubleshooting.md) |
-| Change builder admission, delivery, or target activation | [Build implementation map](build-architecture.md) |
-| Change the web panel, publishing or task screens | [Panel implementation map](web-panel.md) |
-| Change persistent state or managed systemd units | [Transaction safety](transaction-safety.md) |
-| Add or maintain tests | [Test design and fixtures](test-design.md) |
-| Diagnose CI, package checks, or runner compatibility | [CI and packaging](ci.md) |
-| Measure development resource use | [Resource benchmarks](benchmarks.md) |
-| Delegate or choose a model | [Subagent workflows](../agent-subagents.md) |
+| Workflows | [Skills](../agent-skill-maintenance.md) · [Delegation and models](../agent-subagents.md) |
+| CLI, MCP or evidence | [Interface contracts](tool-interface-contracts.md) · [Helpers and validators](quick-reference.md) |
+| Setup and services | [Build and activation](build-architecture.md) · [State and systemd transactions](transaction-safety.md) |
+| Panel, tasks or publishing | [Implementation map](web-panel.md) |
+| Verification | [Test design](test-design.md) · [CI and packaging](ci.md) · [Benchmarks](benchmarks.md) · [Troubleshooting](troubleshooting.md) |
 
 ## Core architecture
 
-Import helpers from their owning `lib.*` module. The package initializer only
-checks the supported Python floor; it does not load configuration or SSH code
-for unrelated helpers.
+Import helpers from their owning `lib.*` module. Keep package initialization
+limited to the Python version check.
 
-| Boundary | Responsibility |
+| Owner | Responsibility |
 | --- | --- |
-| `basaltw setup` | Parses and validates configuration; stages source for ordinary target builds or coordinates an explicitly selected saved builder through `lib.build_setup` |
-| `remote_setup.py` | Owns target mutations through the plugin step plan, including post-profile work from `plugins/post_setup.py` |
-| `plugins/` | Owns setup composition through builders and capability extensions |
-| `bootstrap` / `self-setup` | Configures the local orchestration host through `lib/orchestrator_bootstrap.py`. Installer options before `--setup` or `--local-setup` go here |
+| `basaltw setup` | Validate configuration. Stage ordinary target builds or coordinate an explicitly selected saved builder through `lib.build_setup`. |
+| `plugins/` | Compose setup through builders and capability extensions. |
+| `remote_setup.py` | Apply target changes through the plugin plan, including `plugins/post_setup.py`. |
+| `bootstrap` / `self-setup` | Configure the local orchestration host via `lib/orchestrator_bootstrap.py`. Installer options before `--setup` or `--local-setup` go here. |
 
-When adding a setup feature, implement it in its owning package, wire it into
-the relevant plugin builder or extension, add focused tests, and update the
-operator command reference.
-
-Routine setup guides should use a few `setup` commands that describe the desired
-machines and automate prerequisite ordering. Do not recommend `patch` as part of
-routine setup. Keep detailed inspection and recovery procedures in the owning
-service documentation, linked from the normal workflow.
+Implement features in their owning package. Wire the builder or extension,
+test it and update the operator reference. Automate prerequisite ordering.
+Show routine setup with a few `setup` commands. Reserve `patch` and recovery
+detail for service guides.
 
 ## Standard checks
 
-Use an isolated Python environment with the project's development extras.
+Use an isolated environment. For a new one run
 
 ```bash
 python3 -m venv .venv
@@ -50,11 +39,10 @@ source .venv/bin/activate
 make check-fast
 ```
 
-Use `python3 basaltwater.py` from the repository root to exercise local
-edits. The activated environment's `basaltw` can still run a previously
-installed wheel. [Check which copy provided a result](troubleshooting.md#different-results-after-a-refresh).
+Exercise local edits with `python3 basaltwater.py` from the root.
+[Check the launcher](troubleshooting.md#different-results-after-a-refresh)
+if `basaltw` still runs an older wheel.
 
-Use `make docs-check` for documentation, `make check-fast SUITE=web` for a
-focused implementation check, and `make check-ci` for broad shared changes
-or local CI-equivalent validation. See [local checks](checks.md) for test
-selection, native Windows documentation checks, and browser development.
+Use `make docs-check` for docs, `make check-fast SUITE=web` for a focused
+web check and `make check-ci` for shared changes or local CI coverage.
+[Suite selection, Windows and browser checks](checks.md)

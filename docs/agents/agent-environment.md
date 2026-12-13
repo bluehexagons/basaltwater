@@ -1,101 +1,77 @@
 # Agent environment manifest
 
-For ordinary edits, start with the project's instructions and tools. For
-machine-specific questions, run the smallest matching check on the execution
-host as the intended account. Keep reports private.
-
-| Question | Start here |
-| --- | --- |
-| What's available outside a checkout? | `basaltw agent context` |
-| Which recipes can I run in this project? | `basaltw agent manifest . --capability development --json` |
-| Where does this branch deploy? | `basaltw agent manifest . --capability workspace --json` |
-| How do I launch one application? | `basaltw agent manifest . --application blender --json` |
-| Which skills are installed? | `basaltw agent manifest . --capability skills --json` and [session access](agent-skill-access.md) |
-| Why do two launchers disagree? | `basaltw agent manifest . --capability installation --installation-context --json` |
-| Does this Debian host pass its checks? | `basaltw agent doctor --capability host --json` and [other health checks](README.md#day-two-checks) |
+Use project tools for routine edits. For machine questions inspect the
+execution host as the intended account. Keep reports private.
 
 ## Host discovery
 
-`agent context` looks up tools on PATH and known skill entrypoints in the
-effective account's home, even with an overridden `HOME`. It works outside Git.
-Text mode checks presence without reading skill contents. Add `--json` for
-paths, bundle comparisons and all CLI routes. Unsafe or incomplete bundles are
-counted and omitted. Preserve personal changes before refreshing a differing
-bundle. Neither mode runs the listed tools or inspects credentials, project
-declarations, tabs or desktop contents.
+Outside Git use `basaltw agent context`. Text mode checks PATH and entrypoint
+presence in the effective account's home even with `HOME` overridden.
+`--json` adds paths, bundle comparisons and CLI routes. Unsafe or incomplete
+bundles are counted and omitted. Preserve personal edits before refresh.
+Neither mode executes listed tools or reads credentials, project declarations,
+tabs or desktop contents.
 
-CLI routes describe commands a host supports. For readiness, check the
-reported `health_command`. Debian doctor accepts `host`, `browser`,
-`development` and `t3code`. It has its own selectors. On CachyOS use
+Check `health_command` separately. Debian doctor accepts `host`, `browser`,
+`development` and `t3code`. [Host checks](README.md#day-two-checks)
+use `basaltw agent doctor --capability host --json`. On CachyOS use
 `basaltw local cachyos-doctor --json`. WSL has no managed host check.
 
 ## Scope a project report
 
-`basaltw agent manifest [REPOSITORY]` defaults to the current checkout and a
-human summary. Add `--json` for structured fields. Repeat `--capability` to
-combine rows. Omitting selectors includes all standard scopes. The extra
-workstation, project runtime and installation context probes are opt-in.
+```bash
+basaltw agent manifest . --capability development --json
+basaltw agent manifest . --application blender --json
+basaltw agent manifest . --capability installation --installation-context --json
+```
 
-| Manifest scope | What to look for |
+Default is a human summary for the current checkout. Combine scopes by
+repeating `--capability`. Without selectors get standard scopes. Workstation,
+project runtime and installation context probes are opt-in.
+
+| Scope | Result |
 | --- | --- |
-| `workspace` | Branch, commit, dirty state, worktree root, artifact ignore checks and declared deployments. |
-| `development` | Required tools, recipes, missing prerequisites, development commands and `project_build`. Add `--project-runtime` to probe project-selected Node/npm. |
-| `browser` | Available [engines and contexts](browser-readiness.md#engine-and-context-coverage). Confirm tool exposure and tab runtime in the active session. |
-| `web` | Combines `workspace`, `browser` and `development`. |
-| `desktop` | Installed applications, literal `launch_argv` and relevant local skill paths. Repeat `--application NAME` to imply desktop and narrow the list. |
-| `workstation` | Linux hardware, rendering prerequisites, bounded version probes, project recipe names and container engine commands. |
-| `publishing` | Butler and SteamCMD paths, `publishing.plan` and host role. |
-| `skills` | Known provider catalogs, [comparison status and instruction sizes](agent-skill-access.md#linux-inventory). |
-| `installation` | Source revisions, receipts and delivered skill identities. Add `--installation-context` to compare installations. |
+| `workspace` | Branch, commit, worktree, dirty state, ignored artifacts and deployment |
+| `development` | Tools, missing prerequisites, recipes, commands and `project_build`. Add `--project-runtime` for project Node/npm. |
+| `browser` | [Engines and contexts](browser-readiness.md#engine-and-context-coverage). Confirm exposed tools, policy and tab origin before loopback access. |
+| `web` | Workspace, browser and development |
+| `desktop` | Installed apps, literal `launch_argv` and local skills. Repeat `--application NAME` to select only those apps. |
+| `workstation` | Linux hardware, rendering prerequisites, bounded versions, recipes and container commands |
+| `publishing` | Butler, SteamCMD, `publishing.plan` and host role |
+| `skills` | [Provider files and sizes](agent-skill-access.md#linux-inventory). Verify the session separately. |
+| `installation` | Source, receipts and skill identities. Add `--installation-context` to compare launchers. |
 
-Only `workspace` and its combinations inspect branch state and artifact
-ignore rules. The full report and the `workspace`, `development`, `web` and
-`workstation` scopes validate [project declarations](#declare-project-workflows).
-Use a narrower scope to diagnose a separate issue if that file is invalid.
+Only workspace and combinations inspect branch and ignore state. Full,
+workspace, development, web and workstation reports validate
+[project declarations](#declare-project-workflows). For unrelated issues
+choose another scope if declarations fail.
 
 ### Tools and rendering
 
-A path means the executable was found. Missing tools can have a null path,
-and absent desktop applications are omitted. For example, look for
-`tools.vim` and `tools.rg` under `development`. Use `:scriptnames` inside
-Vim to check [loaded configuration](../workstations/workstation-profiles-and-software.md#terminal-vim).
+Executable paths establish discovery only. A missing tool can have a null
+path. Missing apps are omitted. Check `tools.vim` and `tools.rg` in development
+and `:scriptnames` for [Vim config](../workstations/workstation-profiles-and-software.md#terminal-vim).
 
-The workstation scope bounds terminal version checks to two seconds and
-8 KiB each. It skips user-local wrappers, package-manager shims and GUI
-applications. Missing sysfs data and unknown versions remain observations.
-`usable_in_session` and `verified_by_project` stay null. Display variables,
-DRM devices, driver names and software rendering each provide different
-evidence. Run the [specific context or project check](../workstations/workflows.md)
-for the backend and hardware in scope.
+Workstation probes cap each version check at two seconds and 8 KiB,
+skipping local wrappers, shims and GUI apps. Missing sysfs data stays unknown.
+`usable_in_session` and `verified_by_project` stay null. Verify display, DRM,
+driver and software rendering with a [backend check](../workstations/workflows.md).
 
-Use each application's returned `launch_argv` literally. Browser entries can
-use a supervised launcher on Debian and CachyOS. For other applications the
-normal routes are as follows.
+Use returned `launch_argv` literally. Browsers may use supervised launchers.
 
-| Host profile | Desktop route |
-| --- | --- |
-| `debian-managed` | `shared-xrdp` uses `basaltw desktop exec --` followed by the executable. The profile alone says nothing about virtualization. |
-| `cachyos-workstation` | `native-session` launches the executable directly. [KDE automation](../workstations/cachyos-desktop.md) uses `basaltw desktop --native` with consent. |
-| `ubuntu-wsl` | `wslg-unverified` uses the Linux executable, with no automation command. The running kernel identifies WSL. Verify WSLg separately and test native Windows builds on Windows. |
-
-Discovery leaves session attachment and rendering unverified. A browser
-probe covers its own network origin. Confirm where the selected tab runs
-before using a loopback URL. Follow the session's browser policy.
+- `debian-managed` — `shared-xrdp` via `basaltw desktop exec --`. Virtualization is independent.
+- `cachyos-workstation` — `native-session` launches directly. [KDE automation](../workstations/cachyos-desktop.md) needs `--native` and consent.
+- `ubuntu-wsl` — kernel detection, `wslg-unverified`. Run the Linux executable. Check WSLg separately. Use Windows for native tests.
 
 ### Build and publishing plans
 
-Combine `--capability development --capability publishing` to inspect both
-views of [basaltwater.json](project-manifests.md). Check `project_build.status`
-and `publishing.plan.status` for `absent`, `invalid` or `configured`. Use the
-returned `check_argv` for an offline check and `ci_preview_argv` when present
-to review explicit steps. The summaries omit command bodies, environment
-overrides and detailed destination identifiers.
-
-The publishing role belongs to the designated Debian host. CachyOS and WSL
-report `outside-host-role` even when provider tools are installed. Discovery
-does not authenticate or upload. See [game publishing](../workstations/game-publishing.md)
-for human approvals and release checks. HTTPS game previews have a separate
-workflow.
+Combine development and publishing for [basaltwater.json](project-manifests.md).
+Check `project_build.status` and `publishing.plan.status` for `absent`,
+`invalid` or `configured`. Review `check_argv` and `ci_preview_argv` before
+use. Summaries omit command bodies, environment overrides and destination
+details. Discovery neither authenticates nor uploads. [Publishing](../workstations/game-publishing.md)
+belongs to the designated Debian host. CachyOS and WSL report
+`outside-host-role`. HTTPS previews are separate.
 
 ## Identify the running source
 
