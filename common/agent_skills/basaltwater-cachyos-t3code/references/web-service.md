@@ -4,7 +4,9 @@ The `agent_cachyos --web-interface t3code` setup uses the current desktop accoun
 and a dedicated user unit, `basaltwater-cachyos-t3.service`. It binds to
 `127.0.0.1:3773` by default, or to the explicitly selected private IPv4 address
 and port. It runs with the user session; setup does not enable lingering.
-Firewall management requires an explicit access flag; see the workstation skill.
+Review [workstation access](../../basaltwater-cachyos-workstation/SKILL.md)
+before setup. SSH selection can enable LAN firewall management automatically.
+It does not change T3's default loopback bind.
 
 The managed unit follows upstream 0.1.6's server priorities: CPU/IO weights
 1000, `MemoryLow=1536M`, `OOMScoreAdjust=100`, and OOM-avoid preference.
@@ -85,10 +87,14 @@ port, and workspace options on the command. Use
 setup for updates; direct npm installs into the managed root bypass staging.
 The stable `bin/t3` link remains the entry point for pairing and Connect.
 
-Failed activation restores the previous runtime and unit, but does not reverse
-application database migrations. Incomplete recovery retains private snapshots
-in the runtime root's `.activation` directory; resolve the service error and
-rerun setup to retry recovery in the completion worker. Preserve that directory until recovery completes.
+Setup checks the candidate against an existing V2 web database before
+staging completes and again before activation. A refusal leaves the running
+service in place. If startup fails after a migration, rollback restores the
+previous runtime and unit while retaining the migrated database. Recovery
+leaves the service disabled if the old runtime cannot verify compatibility.
+Keep both releases, application data and any `.activation` snapshots. Inspect
+the completion and service journals before retrying with a compatible runtime.
+Follow the [activation recovery procedure](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-t3-maintenance.md).
 If the unit or CLI link was changed or removed outside setup, recovery stops and
 leaves the snapshots for manual inspection.
 The current and previous managed releases are retained after successful updates.

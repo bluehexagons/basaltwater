@@ -7,8 +7,10 @@ metadata:
 
 # CachyOS T3 Code
 
-Identify the selected mode as the desktop user. Check
-`basaltw local cachyos-doctor --attention --json` for host problems.
+Run `basaltw local cachyos-doctor --json` as the desktop user. Check
+`selected` on `package.t3code-bin` and `service.t3code` for the saved
+desktop and web choices. A package can remain installed after a mode switch.
+If neither is selected, verify the actual connection and service before acting.
 
 | Mode | Procedure |
 | --- | --- |
@@ -18,12 +20,16 @@ Identify the selected mode as the desktop user. Check
 Desktop mode disables the web service. Use desktop **Sharing & access** for
 desktop pairing. Keep the two histories and credentials separate. For an
 authorized switch to web, quit the desktop to free the port and select
-`--web-interface t3code`. To switch back select `--t3code-desktop`. Omit both
-to retain the mode. Successful web activation removes managed desktop autostart.
+`--web-interface t3code`. To switch back select `--t3code-desktop`. Use
+[`refresh` for saved selections](../basaltwater-cachyos-workstation/references/setup-and-diagnosis.md#install-and-refresh-tools).
+Omitting both flags on a full setup leaves the existing installation in place
+but drops the mode from future refreshes. Successful web activation removes
+managed desktop autostart.
 
 Save work before the final interruption. Package review and sudo prompts stay
 attached during setup. Inspect the detached completion worker and journal
-afterward. Desktop startup may wait for KDE login. Verify a terminal and an
+afterward. A deferred `configuration.t3-completion` means activation is
+pending or was interrupted. Desktop startup may wait for KDE login. Verify a terminal and an
 authorized provider turn on the intended connection before claiming readiness.
 
 Use [environment checks](../basaltwater-project-development/references/t3-workflows.md#establish-the-execution-environment)
