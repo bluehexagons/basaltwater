@@ -286,6 +286,17 @@ class DiagnosticQueryTest(unittest.TestCase):
         self.assertIn('value="nginx.service" selected>Web gateway (historical logs)', page)
         self.assertIn("--unit=nginx.service", page)
         self.assertIn("tool=logs&amp;service=nginx.service", page)
+        self.assertNotIn("#service-nginx.service", page)
+        self.assertIn('href="/services?load=1"', page)
+
+    def test_removed_job_keeps_history_without_a_dead_timer_link(self) -> None:
+        with patch.object(diagnostics, "collect_diagnostics", return_value={
+            "issues": [], "events": [], "properties": {"LoadState": "not-found"},
+        }):
+            page = diagnostics.render_diagnostics(diagnostics.parse_query("service=auto-update-apt.service&load=1"), "", "host")
+        self.assertNotIn("#job-auto-update-apt.service", page)
+        self.assertIn('href="/jobs?load=1"', page)
+        self.assertLess(page.index('id="journal-heading"'), page.index('id="runtime-heading"'))
 
     def test_busy_collectors_do_not_start_processes(self) -> None:
         with (

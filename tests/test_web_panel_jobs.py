@@ -142,6 +142,15 @@ class JobTest(unittest.TestCase):
         self.assertIn('/logs?service=auto-update-apt.service&amp;window=24h&amp;priority=7', page)
         self.assertNotIn("priority=7&amp;load=1", page)
 
+    def test_running_job_prioritizes_start_and_avoids_a_second_attention_index(self) -> None:
+        snapshot = self.collect(_pair(started="today", active="activating", timer="inactive"))
+        with patch.object(jobs, "collect_jobs", return_value=snapshot):
+            page = jobs.render_jobs(True, "", "host")
+        self.assertEqual(page.count('href="#job-auto-update-apt.service"'), 1)
+        self.assertIn("1 installed job · 1 needs attention", page)
+        self.assertLess(page.index("Last process start"), page.index("Run and timer details"))
+        self.assertGreater(page.index("Last process finish"), page.index("Run and timer details"))
+
     def test_route_uses_no_dashboard_discovery(self) -> None:
         handler = object.__new__(panel.WebPanelHandler)
         handler.path = "/jobs"

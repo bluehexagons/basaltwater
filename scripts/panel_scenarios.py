@@ -150,8 +150,11 @@ class Scenario:
         self.replace(panel, "collect_service_health", return_value=[] if self.name == "empty" else [
             {"label": "Synthetic web service", "value": "failed" if self.name == "degraded" else "active",
              "description": "nginx.service · simulated", "unit": "nginx.service"},
+            {"label": "Synthetic SSH service", "value": "active", "description": "ssh.service · simulated", "unit": "ssh.service"},
         ])
-        sources = {"nginx.service": "Synthetic web service"}
+        timers = [] if self.name == "empty" else job_rows()
+        sources = {"nginx.service": "Synthetic web service", "ssh.service": "Synthetic SSH service",
+                   **{job["service"]: job["label"] for job in timers}}
         if self.features.t3:
             sources["t3code.service"] = "T3 Code"
         self.replace(state, "diagnostic_sources", return_value=sources)
@@ -169,7 +172,7 @@ class Scenario:
             state.manifest.update(system_type="server_proxmox", title="Proxmox development cluster")
             self.replace(panel, "load_proxmox_snapshot", return_value=proxmox_snapshot())
         self.replace(jobs, "collect_jobs", return_value=jobs.JobSnapshot(
-            [] if self.name == "empty" else job_rows(),
+            timers,
             ["Synthetic timer collection incomplete"] if self.name == "degraded" else [], absent=9,
         ))
         self.replace(github_runner, "collect_runner_status", side_effect=self.runner_status)

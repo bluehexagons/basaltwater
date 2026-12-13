@@ -99,19 +99,32 @@ STYLE = """
 @container (max-width:29rem) {
   .diagnostic-filters {grid-template-columns:minmax(0,1fr);padding:14px}
 }
-.diagnostic-controls .endpoint,.diagnostic-runtime .endpoint {font-size:.875rem}
+.diagnostic-controls .endpoint,.diagnostic-runtime .endpoint,.diagnostic-followup .endpoint {font-size:.875rem}
+.diagnostic-controls .diagnostic-filters {margin-bottom:8px}
+.diagnostic-controls .endpoint {margin:0}
+.diagnostic-followup {margin-top:18px;border-top:1px solid var(--divider)}
+.diagnostic-followup details {margin-top:0}
+.diagnostic-followup nav {margin:0}
+.diagnostic-followup p {margin:4px 0}
+.diagnostic-followup .refresh-link {padding:0}
+.diagnostic-followup summary {font-weight:650}
+.diagnostic-runtime .overview-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));
+  gap:12px 18px;padding:14px;border:1px solid var(--divider);border-radius:10px;background:var(--panel)}
+@media(max-width:35rem) {
+  .diagnostic-runtime .overview-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr))}
+  .journal-entry .event-head {flex-direction:row;align-items:center;flex-wrap:wrap}
+}
 #diagnostic-results {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
   gap:4px 16px;padding:10px 16px;margin:16px 0;scroll-margin-top:16px;
   border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:6px}
 #diagnostic-results p {margin:0;font-size:.9375rem}
-#diagnostic-results code {display:block;font-size:.8125rem;color:var(--muted)}
+#diagnostic-results .journal-scope {margin:3px 0 0;color:var(--muted);font-size:.875rem}
 #diagnostic-results .catalog-nav,.journal-tools {margin:0}
 .diagnostic-runtime .endpoint {margin-top:6px}
-.diagnostic-runtime .metric {min-height:0;border-color:var(--divider);box-shadow:none}
+.diagnostic-runtime .metric {min-height:0;min-width:0;padding:0;border:0;border-radius:0;box-shadow:none}
 .diagnostic-runtime .metric-value {font-size:1rem}
-.journal-scope {font-size:.9375rem;margin-bottom:8px}
 .journal-scope code {white-space:pre-wrap}
-.journal-tools {margin:-6px 0 6px}
+.journal-tools {margin-bottom:6px}
 .journal-entry time {color:var(--muted);font-size:.875rem}
 .journal-entry pre {margin:8px 0 0;font-size:.875rem}
 .journal-entry {min-width:0;padding:12px 14px}
@@ -357,13 +370,15 @@ def render_diagnostics(
     if (not query.explicit_service and not query.load and query.service == "nginx.service"
             and query.service not in sources and sources):
         query = replace(query, service=next(iter(sources)))
-    if query.service not in sources:
+    historical = query.service not in sources
+    if historical:
         # A saved link can still inspect historical logs after removal.
         sources[query.service] = SOURCES[query.service] + " (historical logs)"
 
     content = '<p class="empty">Choose a service and select Load diagnostics. No log query has run yet.</p>'
     if query.load:
         result = collect_diagnostics(query)
+        historical = historical or result["properties"].get("LoadState") == "not-found"
         issues = "".join(f'<li>{html.escape(issue)}</li>' for issue in result["issues"])
         warning = f'<aside class="audit-issues" role="status"><strong>Collection notice</strong><ul>{issues}</ul></aside>' if issues else ""
         metrics = "".join(
@@ -395,13 +410,13 @@ def render_diagnostics(
         search = f' · Message contains <bdi><code>{html.escape(query.search)}</code></bdi>' if query.search else ""
         count = "1 entry" if len(rows) == 1 else f"{len(rows)} entries"
         content = f'''<div id="diagnostic-results" tabindex="-1">
-<p>Results for <strong>{html.escape(sources[query.service])}</strong><code>{html.escape(query.service)}</code></p>
-<nav class="catalog-nav" aria-label="Diagnostic results"><a href="#service-filter">Edit filters</a><a href="#journal-heading">Jump to entries</a><a href="#ssh-inspection">SSH command</a></nav></div>
-{warning}<section class="diagnostic-runtime" aria-labelledby="runtime-heading">{render_heading("Runtime details", "service-status", heading_id="runtime-heading")}
-{runtime}</section>
-<section aria-labelledby="journal-heading"><div class="section-heading">{render_heading("Recent journal entries", "diagnostics", heading_id="journal-heading")}<span class="count">{count} · newest first · maximum 100</span></div>
-<div class="journal-scope">{html.escape(query.service)} · {WINDOWS[query.window]} · {PRIORITIES[query.priority]}{search}</div>
-{_journal_tools(query)}{logs}</section>'''
+<div><p>Results for <strong>{html.escape(sources[query.service])}</strong></p>
+<div class="journal-scope">{html.escape(query.service)} · {WINDOWS[query.window]} · {PRIORITIES[query.priority]}{search}</div></div>
+<nav class="catalog-nav" aria-label="Diagnostic results"><a href="#service-filter">Edit filters</a><a href="#journal-heading">Jump to entries</a><a href="#runtime-heading">Runtime</a><a href="#ssh-inspection">SSH command</a></nav></div>
+{warning}<section aria-labelledby="journal-heading"><div class="section-heading">{render_heading("Recent journal entries", "diagnostics", heading_id="journal-heading")}<span class="count">{count} · newest first · maximum 100</span></div>
+{_journal_tools(query)}{logs}</section>
+<section class="diagnostic-runtime" aria-labelledby="runtime-heading">{render_heading("Runtime details", "service-status", heading_id="runtime-heading")}
+{runtime}</section>'''
     ssh_command = shlex.join([
         *([] if query.service == "t3code.service" else ["sudo"]),
         *_journal_command(query), "--output=short-iso", "--utc",
@@ -414,19 +429,27 @@ def render_diagnostics(
 <div><label for="priority-filter">Severity</label><select id="priority-filter" name="priority">{_options(PRIORITIES, query.priority)}</select></div>
 <div><label for="message-filter">Message contains</label><input id="message-filter" name="search" type="search" maxlength="120" value="{html.escape(query.search, quote=True)}" placeholder="Optional text"></div>
 <button name="load" value="1" type="submit">Load diagnostics</button></form>
-<p class="endpoint">Only logs readable by the panel account are included. Review service messages before sharing. Search text appears in the URL.</p></div>
-{content}<details><summary id="ssh-inspection">Continue inspection over SSH</summary>
+<p class="endpoint">Search text appears in the URL. Only logs readable by the panel account are included. Review messages before sharing.</p></div>
+{content}<div class="diagnostic-followup"><details><summary id="ssh-inspection">Continue inspection over SSH</summary>
 <p>Run on this host for <code>{html.escape(query.service)}</code>. Load diagnostics to apply any filter edits to this command. System logs may require administrator access. User logs belong to the signed-in Linux user.</p>
 <pre><code>{html.escape(ssh_command)}</code></pre></details>'''
+    actions = ""
     if query.explicit_service or query.load:
         source = html.escape(query.service)
-        if query.service in JOB_SERVICES:
-            body += f'<p><a class="refresh-link" href="/jobs?load=1#job-{source}">Check timer and last run →</a></p>'
+        if historical:
+            actions = ('<a href="/jobs?load=1">View installed jobs</a>' if query.service in JOB_SERVICES else
+                       '<a href="/services?load=1">View installed services</a>')
+        elif query.service in JOB_SERVICES:
+            actions = f'<a href="/jobs?load=1#job-{source}">Check timer and last run →</a>'
         else:
-            body += f'<p><a class="refresh-link" href="/services?load=1#service-{source}">Check current service status →</a></p>'
+            actions = f'<a href="/services?load=1#service-{source}">Check current service status →</a>'
     if agent_tools:
-        body += tool_link("logs", "Prepare agent log review", service=query.service, window=query.window, priority=query.priority)
-        body += f'<p class="endpoint">Uses {html.escape(query.service)}, {WINDOWS[query.window].lower()} and {PRIORITIES[query.priority].lower()}. Message search text is excluded.</p>'
+        actions += tool_link("logs", "Prepare agent log review", service=query.service, window=query.window, priority=query.priority)
+    if actions:
+        body += f'<nav class="catalog-nav" aria-label="Related checks">{actions}</nav>'
+    if agent_tools:
+        body += f'<p class="endpoint">Agent review · {html.escape(query.service)} · {WINDOWS[query.window]} · {PRIORITIES[query.priority]}. Message search text is excluded.</p>'
+    body += '</div>'
     footer = '<footer><a href="#service-filter">↑ Back to filters</a><a href="/">Back to dashboard</a><span>Loaded on request · no automatic refresh</span></footer>'
     return render_document(
         client="enhance" if query.load else "static",

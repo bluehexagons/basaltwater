@@ -70,7 +70,7 @@ BRAND_ICONS = {
 NAVIGATION_ICONS = {
     "Dashboard": "dashboard", "Agents": "agents", "Agent tools": "agent-tools",
     "Desktop": "web-services", "Console": "diagnostics",
-    "Web services": "web-services", "Security activity": "security",
+    "Web services": "web-services", "System audit log": "security",
     "Notifications": "notifications", "Access": "access", "Admin controls": "admin",
     "Git & credentials": "access",
     "Shares & Data": "storage",

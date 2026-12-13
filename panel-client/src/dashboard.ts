@@ -228,7 +228,6 @@
 
   function renderLocalServices(root: HTMLElement, rows: Metric[]) {
     renderMetrics(root, rows);
-    const attention = rows.filter(row => row.value !== 'active').length;
     const total = rows.length;
     const cards = root.querySelectorAll('[data-panel-metric]');
     const changed = total !== cards.length || Array.from(cards).some(card =>
@@ -240,9 +239,15 @@
       empty.hidden = changed;
       if (!changed) empty.textContent = 'No supported local services were found.';
     }
-    const records = `${total} ${total === 1 ? 'record' : 'records'}`;
-    const inactive = attention ? ` · ${attention} inactive or unavailable` : '';
-    setText(root, '[data-service-summary]', `${records}${inactive} · cached up to 30 seconds`);
+    const failed = rows.filter(row => row.value === 'failed').length;
+    const unavailable = rows.filter(row => row.value === 'Unavailable').length;
+    const other = total - failed - unavailable - rows.filter(row => row.value === 'active').length;
+    const parts = [`${total} ${total === 1 ? 'record' : 'records'}`];
+    if (failed) parts.push(`${failed} failed`);
+    if (unavailable) parts.push(`${unavailable} unavailable`);
+    if (other) parts.push(`${other} inactive or changing state`);
+    if (total && parts.length === 1) parts.push('All active');
+    setText(root, '[data-service-summary]', parts.join(' · '));
   }
 
   function renderElapsed(root: HTMLElement, startedAt: Timestamp, running = true) {
@@ -263,8 +268,11 @@
         break;
       case 'web': {
         const count = data.attention + data.unavailable;
-        setText(root, '[data-web-summary]', `${data.total} service${data.total === 1 ? '' : 's'} · ${data.ready} responding · `
-          + `${count} ${count === 1 ? 'needs' : 'need'} attention · ${data.unchecked} not checked`);
+        const summary = [`${data.total} service${data.total === 1 ? '' : 's'}`];
+        if (data.total) summary.push(`${data.ready} responding`);
+        if (count) summary.push(`${count} ${count === 1 ? 'needs' : 'need'} attention`);
+        if (data.unchecked) summary.push(`${data.unchecked} not checked`);
+        setText(root, '[data-web-summary]', summary.join(' · '));
         const cards = root.querySelectorAll('[data-panel-service]');
         let changed = cards.length !== data.total;
         for (const card of cards) {

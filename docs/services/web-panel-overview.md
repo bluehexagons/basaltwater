@@ -14,7 +14,7 @@ native workspace; independent host tasks do not require T3.
 | Check storage capacity | Mounted storage | Mounted local filesystems, available space, inode use, device/type, and read-only state |
 | Estimate disk usage | Storage | An on-demand diagnostic with visual capacity, ranked host areas, services and projects, file counts and coverage notes |
 | Review and reclaim disk space | Storage → Cleanup | Follow the diagnostic links to inspect session ages, preview generated project output or request installed maintenance jobs. Measured usage includes files that must be kept. |
-| Find a managed endpoint | Services | Configured and discovered web, SSH, RDP, Samba, Gogs, HomeBox, and Antistatic access |
+| Find a managed endpoint | Dashboard → Web services or Access | Configured and discovered web, SSH, RDP, Samba, Gogs, HomeBox, and Antistatic access |
 | Observe or control an agent desktop | Desktop | Optional browser access, mobile input, zoom and read-only readiness checks for the shared XRDP desktop |
 | Open a shell without starting a desktop | Console, or Desktop → Open browser console | Guacamole SSH terminal with the Unix password; Desktop also offers an SSH command for an existing client |
 | Inspect a service | Local service status or Service diagnostics | Inspect service opens filters. Load errors reads the last 24 hours of errors for the selected unit. |
@@ -149,8 +149,9 @@ are not included. Missing task storage and scheduler errors remain explicit.
 
 On the dashboard, **Needs attention** links to host warnings, web service
 problems and agent issues using the same readings as the sections below.
-Quick actions open common tasks and inspections. Opening the dashboard
-does not load local process status, scheduled jobs or service logs.
+Quick actions include **Check local services** and **View scheduled jobs**.
+The dashboard only loads local process status when you select the check.
+Scheduled jobs and service logs have separate buttons to load their results.
 Use **Pause updates** in System overview to pause all readings in this tab.
 If web services change, **Reload links** refreshes the destination list.
 

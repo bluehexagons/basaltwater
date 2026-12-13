@@ -313,7 +313,7 @@ class DashboardTest(unittest.TestCase):
             page = panel.render_page(state)
         self.assertIn('aria-label="Panel sections"', page)
         self.assertNotIn('href="/#', page)
-        self.assertIn('href="#maintenance-heading"', page)
+        self.assertNotIn('href="#maintenance-heading"', page)
         self.assertIn('id="maintenance-heading"', page)
         for anchor in ("notifications-heading", "trust", "agent-activity-heading", "services-heading", "access-heading"):
             self.assertNotIn(f'id="{anchor}"', page)
@@ -352,16 +352,30 @@ class DashboardTest(unittest.TestCase):
         with patch.object(panel, "collect_service_health", return_value=health) as collect:
             loaded = panel.render_service_status(state, True)
         collect.assert_called_once()
-        self.assertIn("1 inactive or unavailable", loaded)
+        self.assertIn("1 record · 1 failed", loaded)
+        self.assertNotIn("Hide active services", loaded)
         self.assertIn('/logs?service=homebox.service', loaded)
         self.assertIn('id="service-homebox.service"', loaded)
         self.assertIn('homebox.service&amp;window=24h&amp;priority=3&amp;load=1#diagnostic-results', loaded)
+
+    def test_failed_services_come_first_without_reordering_the_cached_snapshot(self) -> None:
+        state = panel.WebPanelState({"host": "example.test", "features": {}})
+        records = [{"label": label, "value": value, "description": "Test"}
+                   for label, value in (("One", "active"), ("Two", "Unavailable"), ("Three", "failed"), ("Four", "inactive"))]
+        with patch.object(state, "service_health", return_value=panel.status_model.Reading(records, 123)):
+            loaded = panel.render_service_status(state, True)
+        self.assertIn("4 records · 1 failed · 1 unavailable · 1 inactive or changing state", loaded)
+        self.assertIn("Hide active services", loaded)
+        self.assertLess(loaded.index("<dt>Three"), loaded.index("<dt>Two"))
+        self.assertLess(loaded.index("<dt>Two"), loaded.index("<dt>One"))
+        self.assertEqual(records[0]["value"], "active")
 
     def test_unavailable_service_read_does_not_claim_no_services_are_installed(self) -> None:
         state = panel.WebPanelState({"host": "example.test", "features": {}})
         with patch.object(state, "service_health", return_value=panel.status_model.Reading(None, None, True)):
             page = panel.render_service_status(state, True)
         self.assertIn("Service status could not be loaded", page)
+        self.assertNotIn("0 records", page)
         self.assertNotIn("No supported local services were found", page)
 
     def test_service_status_route_rejects_bad_query_without_probe(self) -> None:

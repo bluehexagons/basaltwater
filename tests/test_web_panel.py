@@ -1675,8 +1675,7 @@ class WebPanelEventTest(unittest.TestCase):
 
         for heading in ("services-heading", "access-heading", "notifications-heading", "agent-activity-heading"):
             self.assertNotIn(f'id="{heading}"', rendered)
-        self.assertIn("Maintenance</h2>", rendered)
-        self.assertIn("View scheduled jobs", rendered)
+        self.assertIn('id="maintenance-heading" href="/jobs">View scheduled jobs', rendered)
         self.assertNotIn("Update to latest", rendered)
 
     def test_rejects_credential_bearing_service_urls(self) -> None:
@@ -1760,6 +1759,8 @@ class WebPanelEventTest(unittest.TestCase):
             patch.object(panel, "collect_system_overview", return_value=[]),
         ):
             rendered = render_page(state)
+            with patch.object(state, "certificate_trust", return_value={"status": "unknown"}):
+                local = render_page(state)
         self.assertIn("Demo &amp; Game", rendered)
         self.assertNotIn("/home/agent/", rendered)
         self.assertIn("http://[::1]:4173 · basaltwater-preview-demo.service", rendered)
@@ -1770,7 +1771,10 @@ class WebPanelEventTest(unittest.TestCase):
         self.assertIn(f'data-route-url href="{site_url}"', rendered)
         self.assertIn('<strong>other-export</strong><span class="service-kind">Published site', rendered)
         self.assertIn("TCP connection check from this host · Client device untested", rendered)
-        self.assertIn('href="#trust">Certificate trust instructions', rendered)
+        self.assertEqual(rendered.count('href="/services?load=1"'), 1)
+        self.assertIn('No certificate installation required', rendered)
+        self.assertNotIn('href="#trust">Certificate trust instructions', rendered)
+        self.assertEqual(local.count('href="#trust">Certificate trust instructions'), 1)
 
     def test_discovers_local_certificate_trust_metadata(self) -> None:
         with (

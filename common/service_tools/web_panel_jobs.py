@@ -31,14 +31,24 @@ section.job-card.error {border-left-color:var(--bad)}
 section.job-card.warning {border-left-color:var(--warning)}
 section.job-card .event-head {align-items:center;flex-wrap:wrap;gap:6px 12px}
 .job-badges {display:flex;flex-wrap:wrap;gap:6px}
-.job-card .job-facts {margin:12px 0;gap:10px 20px;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
+.job-card .job-facts {margin:12px 0;gap:6px 20px;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
 .job-card .inspection-actions {border-top:1px solid var(--divider)}
 .job-card details {margin:0 auto 0 0}
 .job-card details[open] {width:100%}
 .job-card details[open] dl {margin-top:0}
-.job-index {margin:0}
+.job-index {margin:0 auto 0 0}
+.job-index[open] {flex-basis:100%}
 .job-index nav.catalog-nav {margin:0;padding:0 0 10px}
-@media(max-width:560px){section.job-card .event-head {align-items:start}.job-card .inspection-actions details {width:100%}}
+.job-index a {gap:6px;flex-wrap:wrap}
+.job-index small {color:var(--muted);font-size:.8rem}
+.job-card:target {outline:2px solid var(--accent);outline-offset:3px}
+.job-card .inspection-note {margin:6px 0}
+@media(max-width:560px) {
+  .job-card .job-facts > div {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 8px}
+  .job-card .job-facts dd {margin:0}
+  section.job-card .event-head {align-items:start}
+  .job-card .inspection-actions details {width:100%}
+}
 """
 
 
@@ -146,17 +156,17 @@ def render_jobs(
             summary = f'{total} installed {"job" if total == 1 else "jobs"}'
             if attention:
                 summary += f' · {attention} {"needs" if attention == 1 else "need"} attention'
-                flagged = "".join(
-                    f'<a href="#job-{html.escape(job["service"])}">{html.escape(job["label"])} · '
-                    f'{html.escape(job["status"] if job["tone"] == "error" or job["timer"] == "active" else "Timer " + job["timer"])}</a>'
-                    for job in snapshot.jobs if job["tone"] != "info"
-                )
-                plan = f'<nav class="catalog-nav" aria-label="Jobs needing attention">{flagged}</nav>' + plan
-            links = "".join(f'<a href="#job-{html.escape(job["service"])}">{html.escape(job["label"])}</a>'
-                            for job in snapshot.jobs)
+            links = ""
+            for job in snapshot.jobs:
+                issue = ""
+                if job["tone"] != "info":
+                    reason = job["status"] if job["tone"] == "error" or job["timer"] == "active" else "Timer " + job["timer"]
+                    issue = f'<small>{html.escape(reason)}</small>'
+                links += (f'<a href="#job-{html.escape(job["service"])}">'
+                          f'{html.escape(job["label"])}{issue}</a>')
             if storage:
                 links += '<a href="#storage-heading">Storage integrity</a>'
-            content += (f'<div class="inspection-bar"><p><strong>{summary}</strong></p>'
+            content += (f'<div class="inspection-bar"><p><strong>{summary}</strong> · Host&nbsp;time</p>'
                         f'<details class="job-index"><summary>Jump to a job</summary>'
                         f'<nav class="catalog-nav" aria-label="Installed jobs">{links}</nav></details>{plan}</div>')
             plan = ""
@@ -178,7 +188,8 @@ def render_jobs(
                     ("persistent", "Catch up missed calendar runs"),
                 )
             }
-            primary_facts = "".join(facts.pop(key) for key in ("next", "finished", "enabled"))
+            timing = "started" if job["status"] == "Running" else "finished"
+            primary_facts = "".join(facts.pop(key) for key in ("next", timing, "enabled"))
             url = "/logs?" + urllib.parse.urlencode({"service": job["service"], "window": "24h", "priority": "7"})
             advice = ""
             if job["tone"] == "error":
@@ -197,22 +208,24 @@ def render_jobs(
 {tool_link("job", "Prepare agent job review", service=job["service"], window="168h", priority="7") if agent_tools else ""}</div></section>'''
         if not snapshot.jobs and not snapshot.issues:
             content += '<p class="empty">No supported maintenance timers are installed.</p>'
-        if snapshot.absent:
-            content += f'<p class="inspection-note">{snapshot.absent} supported {"timer is" if snapshot.absent == 1 else "timers are"} not installed.</p>'
+        if snapshot.jobs:
+            content += ('<details class="inspection-note"><summary>About timer results</summary>'
+                        '<p>Interval deadlines are approximate. Services can be inactive between runs. '
+                        'A reboot or service manager reload can clear past results.</p>')
+            if snapshot.absent:
+                content += f'<p>{snapshot.absent} supported {"timer is" if snapshot.absent == 1 else "timers are"} not installed.</p>'
+            content += '</details>'
         if storage:
             content += render_storage()
     content += plan
     header = inspection_header("Scheduled jobs", "Updates, security and housekeeping", host, "/jobs",
                                "Refresh scheduled jobs" if load else "Load scheduled jobs")
-    body = (('<p class="inspection-note">Times use the host timezone. Interval deadlines are approximate. '
-             'An inactive service is normal between runs. Results may reset after a reboot or service-manager reload.</p>'
-             if load else "") + content)
     footer = '<footer><a href="#inspection">↑ Back to jobs</a><a href="/">Back to dashboard</a><span>Loaded on request · no automatic refresh</span></footer>'
     return render_document(
         title=f"Scheduled jobs · {host}",
         style=style + INSPECTION_STYLE + STYLE,
         header=header,
-        content=body,
+        content=content,
         navigation=panel_navigation(current="jobs") if navigation is None else navigation,
         footer=footer,
     )

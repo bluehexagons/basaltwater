@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 _ROUTE_ACCESS_STYLE = """
 .route-access { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.route-access a { overflow-wrap: anywhere; }
+.route-access a { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; font-size: .8rem; overflow-wrap: anywhere; }
 .route-access button { min-height: 44px; }
 .route-access button[hidden] { display: none; }
 """
@@ -143,14 +143,39 @@ _SERVICE_STYLE = """
 .service-records .metric {border-color:var(--divider);box-shadow:none;padding:14px 16px 6px;min-width:0}
 .service-records dt {color:var(--text);font-weight:700;font-size:1rem}
 .service-records .metric-value {font-size:.9rem;letter-spacing:0}
+.service-filter,.service-clear {display:none}
+@supports selector(:has(*)) {
+  .service-filter {display:flex;gap:8px;align-items:center;min-height:44px;cursor:pointer;margin-right:auto}
+  .service-filter input {width:1.1rem;height:1.1rem;margin:0;accent-color:var(--accent)}
+  .panel-live:has([data-service-filter]:checked) .metric:has(.metric-value.active):not(:focus-within) {display:none}
+  .panel-live:has([data-service-filter]:checked) .service-records:not(:has(.metric-value:not(.active),:focus-within)) + .service-clear {
+    display:block;
+  }
+}
 .service-records .metric-description {font-size:.875rem;margin:2px 0 10px}
 .service-records .inspection-actions {border-top:1px solid var(--divider)}
 .service-records .metric:has(.failed,.unavailable) {border-left:4px solid var(--bad)}
 .service-records .metric:has(.metric-value:not(.active,.failed,.unavailable)) {border-left:4px solid var(--warning)}
 .service-change {margin-bottom:12px}
-.service-records .metric-value.active ~ .inspection-actions .load-errors {display:none}
+.service-records .metric-value.active ~ .inspection-actions .load-errors:not(:focus) {display:none}
 .service-records .metric:target {outline:2px solid var(--workspace);outline-offset:3px}
 """
+
+
+def _service_summary(health: list[dict[str, str]]) -> str:
+    failed = sum(row["value"] == "failed" for row in health)
+    unavailable = sum(row["value"] == "Unavailable" for row in health)
+    other = sum(row["value"] not in {"active", "failed", "Unavailable"} for row in health)
+    parts = [f'{len(health)} {"record" if len(health) == 1 else "records"}']
+    if failed:
+        parts.append(f"{failed} failed")
+    if unavailable:
+        parts.append(f"{unavailable} unavailable")
+    if other:
+        parts.append(f"{other} inactive or changing state")
+    if health and len(parts) == 1:
+        parts.append("All active")
+    return " · ".join(parts)
 
 
 def render_service_status(state: WebPanelState, load: bool) -> str:
@@ -164,7 +189,9 @@ def render_service_status(state: WebPanelState, load: bool) -> str:
     )
     if load:
         reading = state.service_health()
-        health = reading.value or []
+        health = sorted(reading.value or [], key=lambda row: (
+            row["value"] == "active", row["value"] != "failed", row["label"].casefold(),
+        ))
         cards = "".join(
             '<div class="metric" data-panel-metric="{}"{}><dt>{}</dt><dd><span class="metric-value {}">{}</span>'
             '<span class="metric-description">{}</span>{}</dd></div>'.format(
@@ -181,27 +208,29 @@ def render_service_status(state: WebPanelState, load: bool) -> str:
             )
             for record in health
         )
-        attention = sum(record["value"] != "active" for record in health)
-        summary = f'{len(health)} {"record" if len(health) == 1 else "records"}'
-        if attention:
-            summary += f" · {attention} inactive or unavailable"
-        content = (f'<div class="inspection-bar"><p data-service-summary>{summary} · cached up to 30 seconds</p>'
+        summary = _service_summary(health) if reading.value is not None else "Status unavailable"
+        filter_control = ""
+        filter_empty = ""
+        if len(health) > 1:
+            filter_control = '<label class="service-filter"><input type="checkbox" data-service-filter>Hide active services</label>'
+            filter_empty = '<p class="empty service-clear">No services to show. Clear “Hide active services” to see all records.</p>'
+        content = (f'<div class="inspection-bar"><p data-service-summary>{summary}</p>{filter_control}'
                    f'{tool_link("checkup", "Prepare a system checkup") if prompts else ""}</div>'
                    '<div class="audit-issues service-change" data-service-change role="status" hidden>'
                    'The list of services changed. <a href="/services?load=1">Reload the service list</a> to update the cards and links.</div>')
         empty = ("Service status could not be loaded. Try refreshing the list." if reading.value is None else
                  "No supported local services were found.")
         content += (
-            f'<dl class="service-records">{cards}</dl>' if cards else
+            f'<dl class="service-records">{cards}</dl>{filter_empty}' if cards else
             f'<p class="empty" data-service-empty>{empty}</p>'
         )
         content = refresh_ui.region("services", "Local service status", content, status_model.service_snapshot(reading))
     header = inspection_header("Local service status", "Process state for supported services", host, "/services",
                                "Reload service list" if load else "Load local service status")
-    scope = "fixed system services and the panel user's T3 Code service" if features.t3 else "fixed system services"
-    body = f'''<p class="inspection-note">This checks {scope}. It does not prove public DNS, TLS, or application readiness.</p>
+    scope = "System services and this account’s T3 Code service" if features.t3 else "System services"
+    body = f'''<p class="inspection-note">{scope} · Cached for up to 30 seconds. An active process doesn’t confirm public access or application readiness.</p>
 {content}{tool_link("checkup", "Prepare a system checkup") if prompts and not load else ""}'''
-    footer = '<footer><a href="/">Back to dashboard</a><span>Fixed process state updates after loading</span></footer>' if load else '<footer><a href="/">Back to dashboard</a><span>Loaded on request · no automatic refresh</span></footer>'
+    footer = '<footer><a href="/">Back to dashboard</a><span>Live updates cover process status only</span></footer>' if load else '<footer><a href="/">Back to dashboard</a><span>Loaded on request · no automatic refresh</span></footer>'
     return render_document(
         client="live" if load else "static",
         title=f"Local service status · {host}",
@@ -456,6 +485,7 @@ def _focus(features, host, web, agents) -> str:
         actions += link("work", "/agents?view=tasks", f"{active} running · {queued} queued" if active or queued else "")
         actions += '<a href="/agents?view=new">New task</a>'
     actions += '<a href="/storage">Inspect storage</a><a href="/services?load=1">Check local services</a>'
+    actions += '<a id="maintenance-heading" href="/jobs">View scheduled jobs</a>'
     if features.admin_page:
         actions += '<a href="/admin?view=requests">Review approvals</a>'
     return ('<div class="host-focus"><nav class="attention" aria-label="Needs attention"><strong>Needs attention</strong>'
@@ -474,10 +504,7 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     services = web_reading.value or []
     service_cards = ""
     gateway_routes = False
-    service_states = {"ready": 0, "attention": 0, "unavailable": 0, "unchecked": 0}
     for record in services:
-        status_html = ""
-        status_class = "unchecked"
         description = record["description"] or "Open this service"
         label = record["label"]
         kind = "Web service"
@@ -495,21 +522,10 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
         if record.get("project"):
             kind = "Project preview"
         if description in {"live", "not responding"}:
-            tone, text = (
-                ("ready", "Responding") if description == "live"
-                else ("unavailable", "Not responding")
-            )
-            status_html = f'<span class="card-status {tone}">{text}</span>'
-            status_class = tone
             description = ""
-        if (probe_port := _homebox_probe_port(record)) is not None:
-            status_class, status_text = record["status"], record["status_text"]
-            status_html = '<span class="card-status {}">{}</span>'.format(
-                status_class, html.escape(status_text)
-            )
-        if not status_html:
-            status_html = '<span class="card-status unchecked">{}</span>'.format(html.escape(record["status_text"]))
-        service_states[status_class] += 1
+        status_html = '<span class="card-status {}">{}</span>'.format(
+            record["status"], html.escape(record["status_text"])
+        )
         icon, category = {
             "Published site": ("web-services", "sea"),
             "HTTPS service": ("service-status", "workspace"),
@@ -539,7 +555,7 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
 {project}{target_line}<div class="service-detail">{status_html}{origin}</div>
 <div class="card-url route-access" data-route-access><span>{url_label}</span> <a data-route-url href="{url}">{url}</a>
 <button type="button" data-route-copy hidden>Copy URL</button> <span data-route-copy-status role="status"></span>
-{diagnostics}<a href="#trust">Certificate trust instructions</a></div></article>'''
+{diagnostics}</div></article>'''
             continue
         service_cards += (
             '<a class="card service-card tone-{}" data-panel-service="{}" href="{}"><span class="card-top"><span class="action-icon">{}</span>'
@@ -644,22 +660,10 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     audit_section = _render_audit_section(state)
     notification_section = _render_notification_section(state, trust)
 
-    action = f'''<section aria-labelledby="maintenance-heading"><div class="section-heading"><div>
-{render_heading("Maintenance", "maintenance", heading_id="maintenance-heading")}</div></div>
-<div class="action"><div><strong>Scheduled maintenance</strong><p>Review update timers, housekeeping jobs, and their last results.</p></div>
-<a class="refresh-link" href="/jobs">View scheduled jobs <span aria-hidden="true">→</span></a></div></section>'''
     title = str(manifest.get("title") or "Managed machine")
     host = html.escape(manifest["host"])
     username = html.escape(manifest["username"])
     system_type = html.escape(_system_type_label(manifest["system_type"]))
-    service_count = f"{len(services)} service" + ("" if len(services) == 1 else "s")
-    if services:
-        service_count += f" · {service_states['ready']} responding"
-        attention_count = service_states["attention"] + service_states["unavailable"]
-        if attention_count:
-            service_count += f" · {attention_count} {'needs' if attention_count == 1 else 'need'} attention"
-        if service_states["unchecked"]:
-            service_count += f" · {service_states['unchecked']} not checked"
     access_count = sum(
         1
         for record in manifest["access"]
@@ -690,14 +694,13 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     web_snapshot = status_model.web_snapshot(web_reading) if services or web_reading.value is None else None
     if web_snapshot:
         dashboard_sections.append(("services-heading", "Web services"))
-    dashboard_sections.append(("audit-heading", "Security activity"))
+    dashboard_sections.append(("audit-heading", "System audit log"))
     if notification_section:
         dashboard_sections.append(("notifications-heading", "Notifications"))
     if access_rows:
         dashboard_sections.append(("access-heading", "Access"))
     if trust_section:
         dashboard_sections.append(("trust", "Certificate trust"))
-    dashboard_sections.append(("maintenance-heading", "Maintenance"))
     section_nav = ('<nav class="catalog-nav" id="dashboard-sections" aria-label="Dashboard sections" tabindex="-1">'
                    '<span>On this page</span><button type="button" aria-controls="dashboard-links">On this page</button>'
                    '<div id="dashboard-links">') + "".join(
@@ -705,11 +708,21 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     ) + '</div></nav>'
     services_section = ""
     if web_snapshot:
-        cards = f'<p class="count" data-web-summary>{service_count}</p><div class="grid service-grid">{service_cards}</div>'
-        if not services:
-            cards = '<p data-web-summary>Web service discovery is unavailable.</p>'
-        cards += ('<div class="inspection-actions"><a href="/services?load=1">Check local processes</a>'
-                  '<a href="/logs">Inspect service logs</a></div>'
+        cards = '<p data-web-summary>Web service discovery is unavailable.</p>'
+        if services:
+            counts = web_snapshot["data"]["counts"]
+            summary = f"{len(services)} service" + ("" if len(services) == 1 else "s")
+            summary += f" · {counts['ready']} responding"
+            attention = counts["attention"] + counts["unavailable"]
+            if attention:
+                summary += f" · {attention} {'needs' if attention == 1 else 'need'} attention"
+            if counts["unchecked"]:
+                summary += f" · {counts['unchecked']} not checked"
+            cards = f'<p class="count" data-web-summary>{summary}</p><div class="grid service-grid">{service_cards}</div>'
+        tools = '<a href="/logs">Inspect service logs</a>'
+        if gateway_routes and not (trust and trust.get("publicly_trusted") is True):
+            tools += '<a href="#trust">Certificate trust instructions</a>'
+        cards += (f'<nav class="catalog-nav" aria-label="Web service tools">{tools}</nav>'
                   f'<p data-web-change hidden>Service links changed. <a href="{html.escape(refresh_url)}#services-heading">Reload links</a></p>')
         services_section = f'''<section aria-labelledby="services-heading">
 {render_heading("Web services", "web-services", heading_id="services-heading")}
@@ -727,7 +740,7 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
 {render_agent_activity(state, summary=refresh_ui.agent_region(agents)) if features.prompts else ""}
 {services_section}
 {audit_section}{notification_section}
-{access_section}{'<div id="trust">' + trust_section + '</div>' if trust_section else ""}{action}
+{access_section}{'<div id="trust">' + trust_section + '</div>' if trust_section else ""}
 '''
     footer = f'<footer><a href="#dashboard-sections">↑ Back to sections</a><span>Authenticated as {username}</span></footer>'
     return render_document(

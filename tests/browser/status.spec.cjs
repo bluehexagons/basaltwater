@@ -2139,6 +2139,33 @@ test.describe('status agent review', () => {
     expect(posts).toEqual([]);
   });
 
+  test('local service filters follow recovery without moving keyboard focus', async ({page, development: dev}) => {
+    const metrics = [
+      {label: 'Synthetic web service', value: 'failed', description: 'Synthetic failure'},
+      {label: 'Synthetic SSH service', value: 'active', description: 'Running'},
+    ];
+    await page.route(dev.url + '/api/panel/v1/services', route =>
+      route.fulfill({json: observation('services', {metrics})}));
+    await page.goto(dev.url + '/services?load=1');
+    const services = page.locator('[data-panel-resource="services"]');
+    const refresh = services.locator('[data-panel-refresh]');
+    await refresh.click();
+    await expect(services.locator('[data-service-summary]')).toHaveText('2 records · 1 failed');
+    const filter = page.getByRole('checkbox', {name: 'Hide active services'});
+    await filter.check();
+    await expect(services.locator('.metric:visible')).toHaveCount(1);
+    const errors = services.getByRole('link', {name: /Load errors/});
+    await errors.focus();
+    metrics[0].value = 'active';
+    await refresh.evaluate(button => button.click());
+    await expect(services.locator('[data-service-summary]')).toHaveText('2 records · All active');
+    await expect(errors).toBeFocused();
+    await filter.focus();
+    await expect(services.locator('.service-clear')).toBeVisible();
+    await filter.uncheck();
+    await expect(services.locator('.metric:visible')).toHaveCount(2);
+  });
+
   test('on-demand logs localize absolute timestamps without starting status polling', async ({page, development: dev}) => {
     const reads = [];
     page.on('request', request => {
@@ -2180,7 +2207,7 @@ test.describe('status agent review', () => {
       services: [{id, status: 'unavailable', text: 'Not responding'}],
     })}));
     await services.locator('[data-panel-refresh]').click();
-    await expect(services.locator('[data-web-summary]')).toContainText('1 needs attention');
+    await expect(services.locator('[data-web-summary]')).toHaveText('1 service · 0 responding · 1 needs attention');
     await expect(page.locator('[data-focus="web"]')).toHaveText('Check 1 web service');
     await expect(services.getByRole('link', {name: 'Reload links'})).toBeVisible();
     await expect(page.locator('[data-panel-pause]:visible')).toHaveCount(1);
@@ -2518,7 +2545,7 @@ test('status polling preserves scan forms and filters and updates only explicitl
   ]})}));
   await localServices.locator('[data-panel-refresh]').click();
   await expect(localServices.locator('.metric-value')).toHaveText('failed');
-  await expect(localServices.locator('[data-service-summary]')).toHaveText('1 record · 1 inactive or unavailable · cached up to 30 seconds');
+  await expect(localServices.locator('[data-service-summary]')).toHaveText('1 record · 1 failed');
   const changed = localServices.locator('[data-service-change]');
   await expect(changed).toBeHidden();
   await page.route(api + 'services', route => route.fulfill({json: observation('services', {metrics: [
@@ -2531,7 +2558,7 @@ test('status polling preserves scan forms and filters and updates only explicitl
   await localServices.locator('[data-panel-refresh]').click();
   await expect(localServices.locator('.metric-value')).toHaveText('Unavailable');
   await expect(localServices.locator('.metric-description')).toContainText('Not reported in the latest snapshot');
-  await expect(localServices.locator('[data-service-summary]')).toHaveText('0 records · cached up to 30 seconds');
+  await expect(localServices.locator('[data-service-summary]')).toHaveText('0 records');
   await changed.getByRole('link').click();
   await expect(changed).toBeHidden();
   await expect(localServices.locator('.metric-value')).toHaveText('active');

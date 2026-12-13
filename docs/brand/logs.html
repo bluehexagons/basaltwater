@@ -390,18 +390,6 @@ code { overflow-wrap: anywhere; }
 main > .empty { margin-bottom: 18px; }
 .inline-link { color: var(--accent); text-underline-offset: 4px; }
 main > .catalog-nav { margin-bottom: 18px; }
-.action {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 22px;
-  padding: 18px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--panel);
-  box-shadow: var(--shadow);
-}
-.action p { max-width: 590px; margin: 4px 0 0; color: var(--muted); }
 button {
   border: 1px solid transparent;
   border-radius: var(--control-radius);
@@ -486,7 +474,6 @@ footer {
   .meta div { flex-wrap: wrap; border-radius: 12px; }
   .access-list li { grid-template-columns: 1fr; }
   .access-list span { grid-column: 1; }
-  .action { align-items: stretch; flex-direction: column; }
   button { width: 100%; }
   footer { flex-direction: column; }
 }
@@ -508,19 +495,32 @@ footer {
 @container (max-width:29rem) {
   .diagnostic-filters {grid-template-columns:minmax(0,1fr);padding:14px}
 }
-.diagnostic-controls .endpoint,.diagnostic-runtime .endpoint {font-size:.875rem}
+.diagnostic-controls .endpoint,.diagnostic-runtime .endpoint,.diagnostic-followup .endpoint {font-size:.875rem}
+.diagnostic-controls .diagnostic-filters {margin-bottom:8px}
+.diagnostic-controls .endpoint {margin:0}
+.diagnostic-followup {margin-top:18px;border-top:1px solid var(--divider)}
+.diagnostic-followup details {margin-top:0}
+.diagnostic-followup nav {margin:0}
+.diagnostic-followup p {margin:4px 0}
+.diagnostic-followup .refresh-link {padding:0}
+.diagnostic-followup summary {font-weight:650}
+.diagnostic-runtime .overview-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));
+  gap:12px 18px;padding:14px;border:1px solid var(--divider);border-radius:10px;background:var(--panel)}
+@media(max-width:35rem) {
+  .diagnostic-runtime .overview-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr))}
+  .journal-entry .event-head {flex-direction:row;align-items:center;flex-wrap:wrap}
+}
 #diagnostic-results {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
   gap:4px 16px;padding:10px 16px;margin:16px 0;scroll-margin-top:16px;
   border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:6px}
 #diagnostic-results p {margin:0;font-size:.9375rem}
-#diagnostic-results code {display:block;font-size:.8125rem;color:var(--muted)}
+#diagnostic-results .journal-scope {margin:3px 0 0;color:var(--muted);font-size:.875rem}
 #diagnostic-results .catalog-nav,.journal-tools {margin:0}
 .diagnostic-runtime .endpoint {margin-top:6px}
-.diagnostic-runtime .metric {min-height:0;border-color:var(--divider);box-shadow:none}
+.diagnostic-runtime .metric {min-height:0;min-width:0;padding:0;border:0;border-radius:0;box-shadow:none}
 .diagnostic-runtime .metric-value {font-size:1rem}
-.journal-scope {font-size:.9375rem;margin-bottom:8px}
 .journal-scope code {white-space:pre-wrap}
-.journal-tools {margin:-6px 0 6px}
+.journal-tools {margin-bottom:6px}
 .journal-entry time {color:var(--muted);font-size:.875rem}
 .journal-entry pre {margin:8px 0 0;font-size:.875rem}
 .journal-entry {min-width:0;padding:12px 14px}
@@ -534,14 +534,14 @@ footer {
 <div><label for="priority-filter">Severity</label><select id="priority-filter" name="priority"><option value="4">Warnings and errors</option><option value="3">Errors only</option><option value="7" selected>All priorities</option></select></div>
 <div><label for="message-filter">Message contains</label><input id="message-filter" name="search" type="search" maxlength="120" value="" placeholder="Optional text"></div>
 <button name="load" value="1" type="submit">Load diagnostics</button></form>
-<p class="endpoint">Only logs readable by the panel account are included. Review service messages before sharing. Search text appears in the URL.</p></div>
+<p class="endpoint">Search text appears in the URL. Only logs readable by the panel account are included. Review messages before sharing.</p></div>
 <div id="diagnostic-results" tabindex="-1">
-<p>Results for <strong>Web gateway</strong><code>nginx.service</code></p>
-<nav class="catalog-nav" aria-label="Diagnostic results"><a href="#service-filter">Edit filters</a><a href="#journal-heading">Jump to entries</a><a href="#ssh-inspection">SSH command</a></nav></div>
-<section class="diagnostic-runtime" aria-labelledby="runtime-heading"><h2 id="runtime-heading" class="section-title"><span class="section-icon tone-water"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10l5 9-5 9H7l-5-9Z M5 12h4l2-5 3 10 2-5h3"/></svg></span>Runtime details</h2>
-<p class="endpoint">Current values depend on the service manager and its accounting settings.</p><dl class="overview-grid"><div class="metric"><dt>Unit availability</dt><dd class="metric-value">loaded</dd></div><div class="metric"><dt>Process state</dt><dd class="metric-value">active</dd></div><div class="metric"><dt>Process detail</dt><dd class="metric-value">running</dd></div><div class="metric"><dt>Current memory</dt><dd class="metric-value">40.0 MiB</dd></div><div class="metric"><dt>Automatic restarts</dt><dd class="metric-value">0</dd></div><div class="metric"><dt>Last service result</dt><dd class="metric-value">success</dd></div></dl></section>
+<div><p>Results for <strong>Web gateway</strong></p>
+<div class="journal-scope">nginx.service · Last hour · All priorities</div></div>
+<nav class="catalog-nav" aria-label="Diagnostic results"><a href="#service-filter">Edit filters</a><a href="#journal-heading">Jump to entries</a><a href="#runtime-heading">Runtime</a><a href="#ssh-inspection">SSH command</a></nav></div>
 <section aria-labelledby="journal-heading"><div class="section-heading"><h2 id="journal-heading" class="section-title"><span class="section-icon tone-water"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12l4 4v12l-4 4H6l-4-4V6Z M7 8l4 4-4 4 M14 16h4"/></svg></span>Recent journal entries</h2><span class="count">3 entries · newest first · maximum 100</span></div>
-<div class="journal-scope">nginx.service · Last hour · All priorities</div>
-<nav class="catalog-nav journal-tools" aria-label="Adjust journal filters"><a href="logs.html?service=nginx.service&amp;window=24h&amp;priority=7&amp;search=&amp;load=1#diagnostic-results">Search last 24 hours</a></nav><ol class="event-list"><li class="event journal-entry journal-error"><div class="event-head"><time data-local-time datetime="2026-01-01T09:04:15+00:00" title="2026-01-01T09:04:15+00:00">2026-01-01 09:04:15 UTC</time><span class="badge error">Error</span></div><pre>Upstream connection refused while serving /review. Check the application service before reloading the gateway.</pre></li><li class="event journal-entry journal-warning"><div class="event-head"><time data-local-time datetime="2026-01-01T09:03:12+00:00" title="2026-01-01T09:03:12+00:00">2026-01-01 09:03:12 UTC</time><span class="badge warning">Warning</span></div><pre>Upstream response exceeded the configured timeout.</pre></li><li class="event journal-entry journal-info"><div class="event-head"><time data-local-time datetime="2026-01-01T09:00:00+00:00" title="2026-01-01T09:00:00+00:00">2026-01-01 09:00:00 UTC</time><span class="badge info">Info</span></div><pre>Configuration test succeeded. Gateway ready for incoming connections.</pre></li></ol></section><details><summary id="ssh-inspection">Continue inspection over SSH</summary>
+<nav class="catalog-nav journal-tools" aria-label="Adjust journal filters"><a href="logs.html?service=nginx.service&amp;window=24h&amp;priority=7&amp;search=&amp;load=1#diagnostic-results">Search last 24 hours</a></nav><ol class="event-list"><li class="event journal-entry journal-error"><div class="event-head"><time data-local-time datetime="2026-01-01T09:04:15+00:00" title="2026-01-01T09:04:15+00:00">2026-01-01 09:04:15 UTC</time><span class="badge error">Error</span></div><pre>Upstream connection refused while serving /review. Check the application service before reloading the gateway.</pre></li><li class="event journal-entry journal-warning"><div class="event-head"><time data-local-time datetime="2026-01-01T09:03:12+00:00" title="2026-01-01T09:03:12+00:00">2026-01-01 09:03:12 UTC</time><span class="badge warning">Warning</span></div><pre>Upstream response exceeded the configured timeout.</pre></li><li class="event journal-entry journal-info"><div class="event-head"><time data-local-time datetime="2026-01-01T09:00:00+00:00" title="2026-01-01T09:00:00+00:00">2026-01-01 09:00:00 UTC</time><span class="badge info">Info</span></div><pre>Configuration test succeeded. Gateway ready for incoming connections.</pre></li></ol></section>
+<section class="diagnostic-runtime" aria-labelledby="runtime-heading"><h2 id="runtime-heading" class="section-title"><span class="section-icon tone-water"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10l5 9-5 9H7l-5-9Z M5 12h4l2-5 3 10 2-5h3"/></svg></span>Runtime details</h2>
+<p class="endpoint">Current values depend on the service manager and its accounting settings.</p><dl class="overview-grid"><div class="metric"><dt>Unit availability</dt><dd class="metric-value">loaded</dd></div><div class="metric"><dt>Process state</dt><dd class="metric-value">active</dd></div><div class="metric"><dt>Process detail</dt><dd class="metric-value">running</dd></div><div class="metric"><dt>Current memory</dt><dd class="metric-value">40.0 MiB</dd></div><div class="metric"><dt>Automatic restarts</dt><dd class="metric-value">0</dd></div><div class="metric"><dt>Last service result</dt><dd class="metric-value">success</dd></div></dl></section><div class="diagnostic-followup"><details><summary id="ssh-inspection">Continue inspection over SSH</summary>
 <p>Run on this host for <code>nginx.service</code>. Load diagnostics to apply any filter edits to this command. System logs may require administrator access. User logs belong to the signed-in Linux user.</p>
-<pre><code>sudo journalctl --unit=nginx.service --no-pager --lines=100 --reverse --priority=7 --since=-1h --output=short-iso --utc</code></pre></details><p><a class="refresh-link" href="services.html?load=1#service-nginx.service">Check current service status →</a></p><a class="refresh-link" href="tools.html?tool=logs&amp;service=nginx.service&amp;window=1h&amp;priority=7">Prepare agent log review</a><p class="endpoint">Uses nginx.service, last hour and all priorities. Message search text is excluded.</p><footer><a href="#service-filter">↑ Back to filters</a><a href="panel.html">Back to dashboard</a><span>Loaded on request · no automatic refresh</span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 128" width="192" height="128" aria-hidden="true" focusable="false" preserveAspectRatio="xMidYMid slice" class="brand-texture brand-texture-water"><defs><pattern id="brand-footer" width="96" height="32" patternUnits="userSpaceOnUse"><path d="M0 8h12l12-6h24l12 6h36 M0 24h36l12 6h24l12-6h12" fill="none" stroke="currentColor" stroke-width="1"/></pattern></defs><path fill="url(#brand-footer)" d="M0 0h192v128H0Z"/></svg></footer></main></body></html>
+<pre><code>sudo journalctl --unit=nginx.service --no-pager --lines=100 --reverse --priority=7 --since=-1h --output=short-iso --utc</code></pre></details><nav class="catalog-nav" aria-label="Related checks"><a href="services.html?load=1#service-nginx.service">Check current service status →</a><a class="refresh-link" href="tools.html?tool=logs&amp;service=nginx.service&amp;window=1h&amp;priority=7">Prepare agent log review</a></nav><p class="endpoint">Agent review · nginx.service · Last hour · All priorities. Message search text is excluded.</p></div><footer><a href="#service-filter">↑ Back to filters</a><a href="panel.html">Back to dashboard</a><span>Loaded on request · no automatic refresh</span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 128" width="192" height="128" aria-hidden="true" focusable="false" preserveAspectRatio="xMidYMid slice" class="brand-texture brand-texture-water"><defs><pattern id="brand-footer" width="96" height="32" patternUnits="userSpaceOnUse"><path d="M0 8h12l12-6h24l12 6h36 M0 24h36l12 6h24l12-6h12" fill="none" stroke="currentColor" stroke-width="1"/></pattern></defs><path fill="url(#brand-footer)" d="M0 0h192v128H0Z"/></svg></footer></main></body></html>

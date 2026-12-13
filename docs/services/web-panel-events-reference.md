@@ -112,27 +112,32 @@ service-manager call to two seconds, and caches results for 30 seconds. It
 does not prove public connectivity, application readiness, or the state of
 services owned by another user. If the reported list changes during live
 updates, **Reload the service list** refreshes the cards and diagnostic links.
-The current cards stay in place until you reload.
+The current cards stay in place until you reload. Failed services appear
+first when you load the list. With multiple services, **Hide active services**
+keeps the remaining problems in view. If a service recovers while you are
+using a link on its card, the card stays visible until focus moves away.
 
 **Scheduled jobs** reads managed timer state on demand. It shows boot state,
 next and previous triggers, last result, and available job details. An inactive
 job service is normal between runs. A timer trigger without retained service
 details is reported as unavailable rather than successful. Current systemd
 state can reset after reboot or service-manager reload. Use **Jump to a job**
-to go straight to an installed timer. Open **Run and timer details** for the
-last process exit status and timer history. **Inspect job logs** opens the
-diagnostics form with the service selected.
+to see which jobs need attention and go straight to an installed timer.
+Open **Run and timer details** for the last exit status and timer history.
+**Inspect job logs** opens the diagnostics form with the service selected.
 Interval deadlines include systemd's month and year spans on hosts with long
 uptimes; calendar and interval deadlines remain visible together when both apply.
 
 **Service diagnostics** uses fixed service names and properties without
-elevation. Select a time window, severity, and literal case-insensitive text;
-the panel shows up to 100 newest matching entries. Each collection is limited
-to five seconds and 64 KiB, with at most two concurrent requests. Empty,
+elevation. Select a time window and severity, then optionally enter a literal
+case-insensitive search. The panel shows up to 100 newest matching entries.
+Each collection is limited to five seconds and 64 KiB, with at most two concurrent requests. Empty,
 unavailable, timed-out, or truncated results are shown explicitly. The journal
-lists the service and filters that produced the entries. **Edit filters**
-returns to the form. Choose **Load diagnostics** to apply edits. The links
-above the entries change just one applied filter. Use them to clear the message
+lists the service and filters that produced the entries. **Runtime** jumps
+past the entries to the service state. **SSH command** takes you to
+**Continue inspection over SSH**. Expand it to see the command.
+**Edit filters** returns to the form. Choose **Load diagnostics** to apply
+edits. The links above the entries change one filter. Use them to clear the message
 search, show all priorities or search the last 24 hours and then the last
 seven days. Message searches appear in the URL and SSH command and are
 excluded from agent review links. Saved links to removed services retain

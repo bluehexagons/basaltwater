@@ -242,7 +242,7 @@ test('panel navigation, keyboard focus, layout, theme and disclosures', async ({
   await expect(jump).toBeFocused();
   await expect(jump).toHaveAttribute('aria-expanded', 'false');
   await jump.click();
-  await sections.getByRole('link', { name: 'Security activity' }).click();
+  await sections.getByRole('link', { name: 'System audit log' }).click();
   await expect(page.locator('#audit-heading')).toBeInViewport();
   await page.getByRole('link', { name: 'Back to sections' }).click();
   await expect(sections).toBeFocused();
@@ -1121,6 +1121,13 @@ test.describe('host inspection', () => {
     const service = page.locator('.service-records .metric').filter({hasText: 'Synthetic web service'});
     await expect(service.getByRole('link', {name: 'Prepare agent review'})).toHaveAttribute('href', /service=nginx\.service/);
     await page.screenshot({path: info.outputPath('services-mobile.png'), fullPage: true});
+    const filter = page.getByRole('checkbox', {name: 'Hide active services'});
+    await filter.focus();
+    await page.keyboard.press('Space');
+    await expect(service).toBeHidden();
+    await expect(page.locator('.service-clear')).toBeVisible();
+    await page.keyboard.press('Space');
+    await expect(service).toBeVisible();
     await page.setViewportSize({width: 320, height: 900});
     await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -1129,6 +1136,10 @@ test.describe('host inspection', () => {
     await expect(page.getByText(/No log query has run yet/)).toBeVisible();
     await page.getByRole('link', {name: /Check current service status/}).click();
     await expect(service).toBeFocused();
+    await page.goto(dev.url + '/logs?service=homebox.service');
+    await expect(page.locator('#service-filter option:checked')).toHaveText('HomeBox (historical logs)');
+    await expect(page.getByRole('link', {name: 'View installed services'})).toHaveAttribute('href', '/services?load=1');
+    await expect(page.locator('[href*="#service-homebox.service"]')).toHaveCount(0);
     await page.goto('about:blank');
   });
 
@@ -1146,7 +1157,7 @@ test.describe('host inspection', () => {
     const inactiveJob = page.getByRole('region', { name: 'System cleanup', exact: true });
     await expect(page.getByText('3 installed jobs · 2 need attention')).toBeVisible();
     await page.getByText('Jump to a job').click();
-    await page.getByRole('link', { name: 'System cleanup', exact: true }).click();
+    await page.getByRole('link', { name: 'System cleanup Timer inactive', exact: true }).click();
     await expect(inactiveJob).toBeFocused();
     await expect(inactiveJob).toBeInViewport();
     await page.setViewportSize({width: 320, height: 900});
@@ -1197,6 +1208,8 @@ test.describe('host inspection', () => {
     await page.screenshot({ path: info.outputPath('diagnostics-compact.png'), fullPage: true });
     await page.getByRole('link', { name: 'Jump to entries' }).click();
     await expect(page.locator('#journal-heading')).toBeInViewport();
+    await page.getByRole('link', { name: 'Runtime', exact: true }).click();
+    await expect(page.locator('#runtime-heading')).toBeInViewport();
     await page.getByRole('link', { name: 'Edit filters' }).click();
     await expect(page.locator('#service-filter')).toBeFocused();
     await page.setViewportSize({ width: 1280, height: 850 });
