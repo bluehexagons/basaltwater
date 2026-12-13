@@ -15,8 +15,8 @@ Remote writes require the applicable grant and upstream account permissions.
 3. When authorized to open a PR, push the tested branch and use
    `pull_request_create` with the intended base, a concise rationale, and the
    checks run. Inspect a returned existing PR before proposing further changes.
-   Follow the session's `link_pull_request` or `link_pull_requests` instructions
-   for the resulting URL and any other PRs you took over or pushed to.
+   Check the session's automatic linking behavior. Link other PRs you take
+   over or push to immediately as required, including each affected stack layer.
 4. Use `pull_request_read` for the current head, checks and reviews. Use
    `ci_logs` for a failed check, and `ci_rerun` when authorized and the evidence
    supports retrying. Confirm that checks cover the head you intend to report
@@ -36,7 +36,7 @@ hosting integration can track its status before relying on a watch.
 If an authorized workflow handles the item, use its issue or PR as the run
 subject. In 0.1.14, the item's workflow list can also include runs that opened
 or touched it. Use the item's workflow list or the
-[subject filter and queue guidance](https://github.com/bluehexagons/basaltwater/blob/main/common/agent_skills/basaltwater-subagents/references/t3-scheduling.md#durable-workflows)
+[subject filter and queue guidance](../../basaltwater-subagents/references/t3-scheduling.md#durable-workflows)
 to find the run. Check its ID and subject before resuming it or retrying an
 uncertain trigger.
 

@@ -19,17 +19,8 @@ diagnostics to T3's normal service log. A pre-start step also sanitizes an
 existing `boot-service.log` and its numbered rotations after the previous
 service process has stopped.
 
-The service unit is:
-
-```text
-~/.config/systemd/user/t3code.service
-```
-
-Its Basaltwater settings are:
-
-```text
-~/.config/systemd/user/t3code.service.d/basaltwater.conf
-```
+The user unit is `~/.config/systemd/user/t3code.service`. Basaltwater manages
+`~/.config/systemd/user/t3code.service.d/basaltwater.conf`.
 
 User lingering is enabled so the service starts at boot without an interactive
 login. Inspect it as the target user:
@@ -201,43 +192,13 @@ service start, or log turnover.
 
 ### Runtime updates and recovery
 
-Basaltwater targets stable T3 Code releases. When T3 Code is selected, every
-setup run checks npm's `t3@latest` stable channel for a newer release. When
-the runtime and service configuration are current, setup checks readiness on
-the existing invocation and reloads it once after successful setup. A staged
-runtime, native repair, or pending configuration can require earlier activation.
-The T3 client can also offer an explicit
-**Update server** action for this background service; prefer that action after
-active agent work and terminal commands finish. Keep the client open while the
-launcher downloads, installs, restarts, and reconnects. For a host-side update,
-use the native updater as the target account. Replace `CLIENT_VERSION` with
-the exact stable version required by the client; omit the version only when
-both sides should use the latest stable release. Check `t3 --version` first;
-if another installation owns that command, use
-`~/.local/bin/basaltwater-t3code-pairing-provider` instead. Basaltwater v2.0.0
-supports fresh T3 installs and updates of existing Orchestrator V2 installs.
-Complete any [legacy thread migration](#orchestration-v2-thread-migration) on
-a pre-v2 Basaltwater installation first.
-
-```bash
-t3 update --channel stable CLIENT_VERSION
-basaltw agent doctor --capability t3code --wait-for-t3-startup
-```
-
-The native updater asks before restarting in an interactive terminal. Arrange
-the interruption before accepting; without interactive input it stages the
-update unless `--yes` is supplied. If restart was deferred, run
-`t3 service restart` at the arranged time, then check readiness. A staged
-version is not necessarily running, and an older launcher can remain down
-after a crash or reboot until that restart. The local updater checks
-the candidate against the database before switching. Preserve update-policy
-and downgrade refusals. See the tagged
-[native update guide](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/updating.md#update-a-connected-server-manually).
-
-The native command and Basaltwater setup operate on the same upstream-managed
-user service. To update through setup, rerun the saved command with its
-existing options; `--refresh-packages` is only needed when APT packages should
-also be refreshed.
+Basaltwater v2 supports fresh installs and existing Orchestrator V2 data.
+For an older database use the [pre-upgrade procedure](#orchestration-v2-thread-migration).
+Setup checks the stable channel and reconciles the same per-user service that
+the client updates. Use the [managed update procedure](../../common/agent_skills/basaltwater-t3code/references/updates.md)
+to choose between a server-only update and a full setup refresh, check the
+launcher, arrange interruption and verify the running version. The following
+details explain setup decisions during a failed or interrupted update.
 
 Before handing an existing V2 database to `t3 service install`, Debian setup
 runs the stable CLI's read-only database preflight. It uses the exact release
@@ -364,57 +325,26 @@ not raise a reverse proxy's request limit. See the upstream
 [update documentation](https://github.com/pingdotgg/t3code/blob/main/docs/user/updating.md),
 and [release process](https://github.com/pingdotgg/t3code/blob/main/docs/operations/release.md).
 
-Basaltwater currently targets stable T3 Code releases. Existing installations
-use the normal upstream update path; application data stays under
-`~/.t3/userdata`, and Basaltwater does not edit T3's database or schema versions.
-
 ### Orchestration V2 thread migration
 
-This procedure is deprecated ahead of Basaltwater v2.0.0. Use it on a
-pre-v2 Basaltwater installation to finish a legacy migration before moving
-to the stable v2 release. Preserve the private recovery copy and verify the
-migrated history in a compatible client before upgrading Basaltwater.
+Basaltwater v2 qualification covers fresh T3 installs and existing Orchestrator
+V2 histories. If only V1 data exists or the layout is uncertain, stop before
+starting the service or running an updater. Upstream startup can import data
+automatically. Preserve the complete private data directory, including SQLite
+sidecars and attachments. Use the [archived pre-v2 recovery procedure](https://github.com/bluehexagons/basaltwater/blob/d5fe5b51a01d8baefd407114bf4bf8d605f01d15/common/agent_skills/basaltwater-t3code/references/thread-migration.md)
+on a pre-v2 installation and verify representative threads in a compatible
+client before upgrading Basaltwater.
 
-Stable T3 `0.1.0` changes the client/server orchestration protocol from 1 to 2.
-Update the desktop/mobile client as well as the server; an old client can
-disconnect even while the server is healthy. This is separate from the
-service-state protocol, which was 3 for that release; 0.1.10 uses launcher
-protocol 4. The matching
-desktop release is `0.1.0`; the mobile release is `2.0`. If the mobile update
-has not reached your app store, use the server's web app in a mobile browser.
-See the [release's client compatibility notes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.0).
+A retained V1 copy can coexist with V2. Leave both intact. Conversation
+protocol and service launcher versions are independent. A healthy service
+does not prove a history transfer or client compatibility.
 
-Before the first upgrade, stop the service after active work finishes and copy
-the complete private `~/.t3/userdata` directory, including database sidecars and
-attachments. The first V2 launch copies `state.sqlite` to `statev2.sqlite` and
-migrates the copy. Leave both databases intact. Existing threads import
-automatically; continuing one starts a fresh provider session with a budgeted
-history handoff. The V2 desktop app also uses a separate browser profile, so
-websites may need a fresh sign-in.
-
-A healthy Basaltwater doctor result does not prove client protocol compatibility
-or complete conversation migration. Follow the
-[stable migration procedure](../../common/agent_skills/basaltwater-t3code/references/thread-migration.md)
-and verify representative threads in the updated client. Do not delete state,
-reset pairing, edit migration bookkeeping, or downgrade to resolve a mismatch.
-The [upstream migration contract](https://github.com/pingdotgg/t3code/blob/v0.1.0/docs/user/thread-migration.md)
-describes the retained history and its limitations.
-
-Older basaltwater installations used a root-owned
+Older Basaltwater installations used a root-owned
 `basaltwater-t3code.service` and a separate npm runtime. A subsequent setup
 stops that service, starts and validates the upstream user service, and only
 then disables and removes the old unit and clears its retained failed state.
 A failed legacy stop aborts before updating or activating the replacement.
 The old service is restarted if a later migration step fails.
 
-Retiring the old AppImage installer did not delete an AppImage that an
-older setup placed in a user's home. After confirming the files were not
-replaced with user-managed content, that retired installation can be removed
-manually:
-
-```bash
-rm -- "$HOME/.local/share/t3code/t3code.AppImage"
-rm -- "$HOME/.local/bin/t3code"
-rm -- "$HOME/.local/share/applications/t3code.desktop"
-rmdir --ignore-fail-on-non-empty "$HOME/.local/share/t3code"
-```
+Retired AppImage files remain user-owned. Check their provenance and current
+use before any separately authorized removal.

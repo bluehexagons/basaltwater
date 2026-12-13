@@ -70,26 +70,12 @@ unverified even when artifact bytes match. `--no-build` does not establish that
 the output was built from the recorded source. Verification does not execute
 JavaScript, follow client-side routes, or inspect service-worker caches.
 
-If an older gateway lacks the verifier or reports HTTP 403 for a hidden path,
-you can still check a changed public artifact:
-
-```bash
-set -o pipefail
-published_url="$(basaltwater-web site url NAME)"
-curl --fail --silent --show-error "${published_url}PATH" | sha256sum
-sha256sum OUTPUT/PATH
-```
-
-Require the download pipeline to succeed before comparing hashes; `pipefail`
-keeps a failed HTTP request from being hidden by a successful `sha256sum`.
-Replace `PATH` with a non-sensitive changed file and `OUTPUT` with the detected
-build directory. Never add `-k`. A URL fragment such as `#/README.md` is used
-only by the browser and is not sent to Nginx; verify the underlying file URL or
-the site root separately, then use the capability-specific browser skill
-installed on the VM for rendered behavior. Client certificate enrollment is
-optional. Follow the active session's browser policy: use managed Playwright only
-when the installed browser skill permits fallback, or report the collaborative
-coverage gap when the connected T3 client does not trust the VM CA.
+URL fragments such as `#/README.md` stay in the browser. Verify the underlying
+public resource separately. Use the active session's browser policy for rendered
+checks. Identify which browser host encountered a trust issue before considering
+[certificate enrollment](https://github.com/bluehexagons/basaltwater/blob/main/docs/services/client-ca-trust.md).
+Keep TLS verification enabled. A server-side check covers the server's route
+and trust only.
 
 Remove a publication only when explicitly requested, using `basaltwater-web site
 remove NAME --yes`.

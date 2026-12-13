@@ -6,14 +6,12 @@ publication, or restart yourself instead of asking the user to run it. A
 read-only review does not authorize a refresh, and this does not authorize
 production deployment or exposing another project.
 
-Use `basaltwater-web routes --project . --json` to find supervised previews
-for the exact checkout, or `basaltwater-web routes --json` for the whole
-account inventory. On older installations use `preview list --json`,
-`forward list --json`, and `site list --json`. Check the project's instructions
-and service configuration to confirm the route belongs
-to the checkout you are editing. For a static snapshot, confirm its site name,
-profile, and build or export settings from the project and site record. A
-matching name alone is insufficient, especially with multiple worktrees.
+Start with `basaltwater-web routes --project . --json` for supervised previews
+of this exact checkout. **That filter omits forwards and copied sites.** For
+those, use `basaltwater-web routes --json`. Match the project instructions
+and actual upstream or publication record. A shared name alone cannot identify
+the checkout, especially across worktrees. Confirm the site profile, output,
+build command and export settings before replacing a snapshot.
 Preserve its URL, ports, upload limit, environment, database, and other runtime
 data. Follow the project's development instructions:
 
@@ -24,12 +22,12 @@ data. Follow the project's development instructions:
   saved launch command and checks HTTP readiness without replacing the route.
   If the command executes a compiled binary, build it first.
 - For a forward whose process belongs to an existing user service, inspect
-  `systemctl --user show UNIT -p WorkingDirectory -p ExecStart -p Environment`
+  `systemctl --user show UNIT -p WorkingDirectory`
   locally to confirm it runs this project, then restart that service yourself.
   For example, a verified `go run ./cmd/server` service needs its own user
   unit restarted after Go or embedded frontend edits; substitute the observed
   unit name rather than assuming one from another installation.
-  Keep environment output private. Do not restart the gateway, T3 Code, or
+  Check the unit privately if the directory is ambiguous. Do not restart the gateway, T3 Code, or
   another project's service to refresh this application.
 - For a copied static publication, rebuild and publish the same site after the
   final source edits. Reuse the exact site name, profile, and build or export

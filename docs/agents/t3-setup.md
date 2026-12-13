@@ -49,75 +49,39 @@ one-time URL from the control system:
 basaltw agent web pair vm.example agent
 ```
 
-T3 Code sessions can expose collaborative preview tools. Server preview
-tools automate tabs marked `runtime: "server"`. Listed tabs with desktop or
-missing runtime belong to the user's local app. Report that those tabs
-are inaccessible to server automation and open a server tab without passing
-their IDs. Desktop automation requires tools that explicitly support it.
-In those sessions, use preview first: status, then open if no capable tab is
-attached. Fallback is allowed for absent preview tools, an explicit user request
-for another browser, or an explicit unsupported/unavailable response from open.
-Follow the active session's additional bounded retry and fallback rules for
-navigation, timeout, and certificate failures, including two failures on the same
-step when specified; quote the raw error when switching.
-For independent SSH or terminal sessions, request VM-local Chromium explicitly:
+## Verify the installation
+
+Debian queues the final T3 start or reload after configuring providers,
+skills, saved state and notifications. A refresh can return before the service
+is ready. Check its printed log, unit result and separate completion receipt.
+See [restart and reconnect](t3-service.md#restart-and-reconnect) and
+[refresh behavior](../reference/command-line.md#refresh-this-machine).
 
 ```bash
-basaltw setup agent_code_vm vm.example agent --codex \
-  --browser-automation playwright
+basaltw agent doctor vm.example agent --capability t3code --tool codex --json
 ```
 
-Stable 0.1.2 prefers its server browser, which uses the server's routes and
-certificate trust and can keep working after a viewing client disconnects.
-Desktop-hosted tabs use the desktop's network and trust instead. Use the
-[browser workflow](browser-automation.md#collaborative-preview-and-private-networks)
-for tab attachment, verified input, recordings, and bounded recovery. If only
-client-origin testing fails, continue with healthy VM-local Playwright when
-session policy permits fallback, or
-non-browser checks. For a desktop-browser `ERR_CERT_AUTHORITY_INVALID`, optional
-[client CA enrollment](../services/client-ca-trust.md) can restore private-origin access;
-a timeout or unreachable address needs network diagnosis. Never bypass TLS.
+Choose the selected provider. After completion, verify reconnection, an
+authenticated provider turn and a terminal in the intended environment.
+Check the [installed skills](agent-skill-catalog.md) and live session
+separately. The service doctor does not launch a browser.
 
-Use T3's native environment-port preview for loopback development servers.
-The browser guide covers [native port navigation and tunnel diagnostics](browser-t3-preview.md#collaborative-preview-and-private-networks).
-Use [the HTTPS gateway](../services/internal-web.md#forward-an-existing-loopback-service)
-when the task needs a URL reachable independently of T3 or gateway-provided
-headers.
-The browser guide also covers navigation/component attribution, uncertain
-input acknowledgments, and [offline-cache freshness](browser-automation.md#offline-cache-freshness).
-For T3's own Chrome download, missing libraries/fonts, or AppArmor errors, use
-[T3 browser host preparation](browser-automation.md#t3-browser-host-preparation).
-The ordinary T3 doctor checks service readiness, not a browser launch.
+## Browser and workspace choices
 
-Agent-enabled T3 setups install T3-only preview guidance, or the combined
-Playwright/T3 skill when both capabilities are selected, plus focused T3 Code
-and HTTPS-gateway guidance. See
-[Managed agent workflow skills](agent-skills.md) for the installation matrix.
-Selected Claude Code receives the catalog under `~/.claude/skills`; Codex and
-OpenCode share `~/.agents/skills`. Bundled references ship with the entrypoint.
-Successful setup queues selected T3 startup/reload after provider configuration,
-skills, saved state and notifications. Debian's completion worker waits until
-the setup process exits, then starts/reloads the shared service and checks
-stable HTTP readiness. The upstream updater can also start a newer runtime
-during installation. The final reload picks up providers installed later.
-See [Restart and reconnect](t3-service.md#restart-and-reconnect).
-Internal non-refresh service checks reuse a healthy running service. CachyOS
-stages its web runtime without stopping the terminal's service, then queues
-activation/readiness after setup. Its desktop worker gracefully reloads a
-running app or starts a stopped app when a graphical session is available;
-otherwise KDE login startup remains enabled. Native Windows uses a same-session
-scheduled task after successful setup receipts and reports when manual reopening
-is needed. See [Windows setup](../workstations/windows.md).
+For requested browser work follow the active session's tool and fallback rules.
+Check the tab runtime. A server tab uses the host's network and trust store,
+even when viewed remotely. Desktop tabs require desktop-capable tools.
+Use [T3 port navigation](browser-t3-preview.md#collaborative-preview-and-private-networks)
+for loopback development, [browser host preparation](browser-automation.md#t3-browser-host-preparation)
+for Chrome issues and [managed HTTPS](../services/internal-web.md#forward-an-existing-loopback-service)
+for links usable independently of T3.
 
-On Debian, `sudo /opt/basaltwater/basaltwater.py refresh` runs in an independent
-system service, including from a local T3 terminal or an SSH session.
-The caller's exit 0 confirms dispatch. Inspect the printed private refresh log,
-refresh unit result, and final T3 completion receipt and journal. The transient
-completion unit unloads on success. Failed units remain visible in systemd.
-CachyOS keeps package and sudo prompts interactive until the completion handoff.
-Check the printed unit status on CachyOS. Verify an authenticated provider turn
-and terminal after completion. See
-[refresh behavior](../reference/command-line.md#refresh-this-machine).
+For an independent terminal agent that needs managed Playwright, select the
+capability during setup.
+
+```bash
+basaltw setup agent_code_vm vm.example agent --codex --browser-automation playwright
+```
 
 When Codex is selected, root-owned Codex defaults make direct CLI sessions use
 auto-reviewed workspace access. They do not restrict explicit user or client
@@ -128,14 +92,5 @@ Codex policy and does not change another provider CLI's native permission model
 or remove T3's collaborative preview. See
 [Agentic coding security](agent-security.md).
 
-Use T3's worktree mode for an isolated T3 thread. The following commands manage
-Basaltwater-owned checkouts for independent terminal jobs:
-
-```bash
-basaltw agent workspace create ~/repos/PROJECT TASK --json
-basaltw agent workspace remove WORKTREE --dry-run --json
-```
-
-The removal path rejects dirty, untracked, or unmerged work and cannot remove
-the primary checkout. For a shareable diagnostic snapshot that omits log and
-credential contents, use `basaltw agent support-bundle`.
+Use T3's worktree mode for isolated T3 threads. Independent Linux jobs
+use the [managed worktree lifecycle](../../common/agent_skills/basaltwater-subagents/references/lifecycle.md).

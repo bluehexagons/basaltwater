@@ -35,20 +35,17 @@ option below is available to that agent session.
 
 | Option | Useful for | Origin and limits |
 | --- | --- | --- |
-| T3 collaborative preview | Live participation, shared evidence, and environment-local automation | Stable 0.1.3 automates server tabs; listed desktop tabs require separate desktop-capable tools |
+| T3 collaborative preview | Live participation, shared evidence, and environment-local automation | Check the tab runtime. Server automation uses the host’s network and trust. Desktop tabs require desktop-capable tools |
 | Managed Playwright | Repeatable DOM, console, network, fixture, canvas/WebGL, and VM loopback checks | VM; isolated profile and session-exposed MCP tools |
 | Existing project Playwright tests | Project-specific browser assertions with its documented test command | Selected project runtime; existing dependencies and engine payload required |
 | Configured desktop browser | Native dialogs, desktop integration, visual interaction, or available fallback | VM desktop; separate profile, scoped input, and active control permission |
 
-T3 sessions may require collaborative preview first: call `preview_status`, then
-`preview_open` when no automation-capable tab is attached. Under that policy,
-switch when preview tools are absent, the user explicitly requests another
-browser, or open returns an explicit unsupported/unavailable host error.
-Inspect actionable errors and retry with
-corrected arguments. If the active policy permits fallback after two failures
-at the same step, retain the raw error and switch to a configured alternative.
-A status without a tab can be repaired by opening once and must not be treated
-as a disconnect.
+Follow the active session's browser policy and live schemas for requested
+browser work. If it requires preview first, use status and open a capable tab
+when needed. An empty tab list alone cannot establish browser unavailability.
+Distinguish a host failure from a failed navigation. See [T3 preview](browser-t3-preview.md)
+for origin, retry and trust diagnostics. Preserve the required error evidence
+when switching tools.
 
 ### Automatic continuation after client disconnection
 
@@ -61,7 +58,8 @@ browser unavailability.
 Playwright and VM desktop browsers do not depend on an open T3 application.
 
 Discover browser contexts with `basaltw agent manifest REPOSITORY --capability
-browser --json`; use the full manifest to discover desktop applications.
+browser --json`; use `--application firefox-esr` or another named application
+for the desktop inventory.
 For managed Playwright, run `basaltw agent doctor --capability browser --json`
 and verify its tools are exposed to the session. Missing MCP tools do not make
 other configured contexts unavailable: inspect existing project tests and
@@ -82,7 +80,7 @@ check when policy requires it, then select a ready alternative. Inspect
 application state before retrying a toggle or submission with uncertain
 acknowledgment; profiles and login state are separate. Keep testing in the
 selected browser rather than polling T3 before every action. Recheck T3 when
-the client returns or the remaining task requires client-origin evidence.
+the remaining task requires that browser or participation from the viewer.
 
 For asynchronous review, share selected screenshot artifacts and observed
 inputs/results. State the browser, engine where known, network origin, and

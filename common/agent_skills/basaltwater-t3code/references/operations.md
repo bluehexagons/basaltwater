@@ -35,12 +35,8 @@ application/provider output is not fully sanitized: review and redact excerpts
 before sharing. Pairing commands return credentials directly; keep their output
 private.
 
-Starting with T3 0.1.13, the upstream background service directs the
-operator to `t3 pair` instead of printing pairing details. Use that
-command on the host for manual enrollment or use Basaltwater's protected
-one-time enrollment below. Keep the Basaltwater filter for older rotations
-and service output.
-[Upstream background service guide](https://github.com/pingdotgg/t3code/blob/v0.1.13/docs/user/background-service.md)
+Run `t3 pair` on the host for authorized manual enrollment, or use
+[protected one-time pairing](#pairing-and-browser-sessions).
 
 Interpret warnings against the doctor inventory:
 
@@ -85,11 +81,8 @@ basaltw agent doctor --tool codex --capability t3code --capability host --record
 
 Basaltwater's readiness/rollback history belongs to updates through
 Basaltwater; T3 updates do not create these records automatically.
-Stable 0.1.8 recognizes mise-managed provider installations and updates them
-through mise. Preserve the owning installer rather than adding a second global
-installation. Refresh discovery in **Settings → Providers** and inspect the
-reported executable/version; a catalog entry alone does not establish readiness.
-See the [upstream mise fix](https://github.com/pingdotgg/t3code/pull/21524).
+Preserve the owning installer, including mise-managed executables. Refresh
+discovery in **Settings → Providers** and verify the selected binary and version.
 
 ## Additional providers
 
@@ -111,42 +104,6 @@ to provider support, and model options and session import depend on capabilities
 the provider reports. Basaltwater's setup manages its selected CLI providers.
 Use the [tagged ACP guide](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/providers-acp.md)
 for deliberately adding or removing a T3-managed provider.
-
-## 0.1.6 conversation, project, and credential workflows
-
-Use `/side` or `/btw` for an owner's side question, or **Side chat** in the right
-panel's **+** menu. It carries the main thread's context and shares its folder
-while that thread continues working. In 0.1.8 it starts with the parent's
-composer model, effort and permissions, including the first reply. Existing
-side chats keep their own settings when the parent changes. Keep concurrent edits
-in explicitly bound worktrees. **Bring back** includes the discussion with the
-next main-thread message while the main thread is idle. Side chats are not
-delegated task receipts or a replacement for `delegate_task`.
-
-Pin projects from a picker or **Settings → Projects**. Archive/unarchive in
-that settings list; archiving retains files, settings, and threads and hides
-the project from pickers. All of a project's checkouts must be connected.
-Inspect running work and schedules separately before retiring a project.
-For local commit review, select **Commits** in the Diff pane source picker;
-it lists the newest 100 commits in the branch comparison and compares merges
-against their first parent.
-
-**Settings → Secrets** adds 1Password accounts as sources for provider variables
-and source-control credentials in builds enabling `T3CODE_FEATURE_SECRETS` at
-build time. An absent screen is not repaired by setting a service environment
-variable. The environment host needs a working `op` CLI
-and account access. Do not install/enroll it or replace existing authentication
-incidentally. This configuration is separate from `request_secret`, which
-remains the private agent input route with one-use references/file delivery.
-
-For 0.1.8's private cards, headless secret providers, `/clear` and optional API
-generators, read the shared
-[client workflows](https://github.com/bluehexagons/basaltwater/blob/main/common/agent_skills/basaltwater-project-development/references/t3-workflows.md#shared-018-client-workflows).
-
-Contracts: [side chats](https://github.com/pingdotgg/t3code/blob/v0.1.8/docs/user/thread-sidebar.md#side-chats),
-[project organization](https://github.com/pingdotgg/t3code/blob/v0.1.6/docs/user/project-settings.md#pin-and-archive-projects),
-[commit review](https://github.com/pingdotgg/t3code/blob/v0.1.6/docs/user/source-control.md),
-and [1Password driver](https://github.com/pingdotgg/t3code/blob/v0.1.6/packages/secret-provider-onepassword/src/server/driver.ts).
 
 ## Attention alerts
 
@@ -198,12 +155,6 @@ values; a shorter list there does not prove the granular grant is missing.
 An explicitly empty `permissions` list grants nothing. Keep the response's
 credentials/cookies private and compare the permission names only. See the
 [response contract](https://github.com/pingdotgg/t3code/blob/v0.1.8/packages/contracts/src/auth.ts).
-
-Older v0.0.45 clients may report a Clerk production-key domain error on private
-HTTPS origins. Identify the failing origin and check native pairing separately;
-rejected cloud requests do not establish a gateway, TLS, or local pairing
-failure. Leave cloud sign-in unverified when it fails. Preserve managed
-TLS/authentication policy and upstream assets.
 
 ## Connect device approval
 
@@ -296,7 +247,7 @@ reachability from the viewing desktop alone is insufficient. Link access and
 the calling agent's modes both bound remote operations. Below full access,
 links can change only threads they started and skip project setup scripts.
 Discovery, remote delegation, and workspace constraints are in the subagent
-skill's [T3 reference](https://github.com/bluehexagons/basaltwater/blob/main/common/agent_skills/basaltwater-subagents/references/t3-orchestration.md#linked-environments).
+skill's [T3 reference](../../basaltwater-subagents/references/t3-orchestration.md#linked-environments).
 
 On 0.1.11, links between compatible environments renew while agents use them.
 After 30 days unused, or after 30 days with an older peer, link again using a

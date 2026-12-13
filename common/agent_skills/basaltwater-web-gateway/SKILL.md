@@ -1,39 +1,31 @@
 ---
 name: basaltwater-web-gateway
-description: Publish or refresh local development sites through the managed HTTPS gateway.
+description: Publish, forward or refresh development sites through the managed HTTPS gateway.
 metadata:
   managed-by: basaltwater
 ---
 
 # Managed HTTPS gateway
 
-Use only when `command -v basaltwater-web` succeeds. Keep upstreams on loopback
-and TLS verification enabled; do not replace missing provisioning with ad hoc
-Nginx/firewall changes. Run as the configured owner without sudo.
+Check `command -v basaltwater-web` as the configured owner. Keep upstreams
+on loopback and TLS verification enabled. Leave Nginx and firewall policy to
+managed setup. Use the reference that matches the route.
 
-| Task | Read |
+| Goal | Procedure |
 | --- | --- |
-| Find or refresh an existing development site | [Refresh](references/refresh.md) |
-| Publish or verify a copied site snapshot | [Static sites](references/static-sites.md) |
-| Start or restart a supervised live project | [Managed previews](references/previews.md) |
-| Provide a separate HTTPS URL for an existing service | [Live forwards](references/forwards.md) |
-| Build or publish a Godot export with the `godot` site profile | Installed Godot web skill |
+| Refresh an authorized development route after edits | [Identify and refresh](references/refresh.md) |
+| Copy a build and verify served bytes | [Static sites](references/static-sites.md) |
+| Run a supervised project command | [Managed previews](references/previews.md) |
+| Give an existing service a separate HTTPS URL | [Live forwards](references/forwards.md) |
 
-When editing a project with an already authorized local site, handle its needed
-build, publication, or restart yourself; do not leave the user a manual restart.
-Preserve URL, ports, body limit, environment, database, and runtime data.
-Verify a changed resource or behavior: health alone does not prove freshness.
-Leave a working development site running.
+For an existing development site, preserve its URL, ports, limits, access,
+environment, database and runtime data. Handle the build and refresh, verify
+a changed resource or behavior and leave it running. Use the installed Godot
+web skill for game exports.
 
-For a preview link the user can open from their own device, use the HTTPS URL
-returned by `basaltwater-web` for the intended live preview, forward, or
-published development site. Include the path needed for review. Verify the
-changed resource through that route and preserve its access policy. `client_url`
-identifies the candidate for handoff. VM loopback URLs work for on-host checks
-and supported T3 previews.
-See [refresh and verification](references/refresh.md).
+For another device, verify the route's `client_url` with the exact page path
+before sharing. Report missing client access or failed verification. Use the
+active browser policy for rendered checks.
 
-Publication and new forwarding require that scope. A read-only review, local
-build, or browser check does not authorize exposure or refresh; maintaining a
-local site does not authorize production deployment. Stop/remove only when
-requested. Use the installed browser skill and session policy for rendered checks.
+A read-only review or local build grants no publication scope. Create exposure,
+remove a site, stop a route or deploy to production only when requested.
