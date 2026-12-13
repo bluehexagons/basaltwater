@@ -451,6 +451,8 @@ class DoctorTests(unittest.TestCase):
             return "ok", f"{command[-1]} 6.0.0-1\n"
         if command[0] == "/usr/bin/busctl":
             return "ok", "b true\n"
+        if command[0] == "/usr/bin/systemctl" and "show" in command:
+            return "ok", "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n"
         return "ok", "active\n"
 
     def test_healthy_prerequisites_never_claim_automation_or_consent(self):
@@ -484,6 +486,10 @@ class DoctorTests(unittest.TestCase):
                 offset = 6 if "--json=short" in command else 4
                 self.assertEqual(command[offset:offset+4], ["org.freedesktop.DBus", "/org/freedesktop/DBus",
                                               "org.freedesktop.DBus", "NameHasOwner"])
+            elif "show" in command:
+                self.assertEqual(command[:-1], ["/usr/bin/systemctl", "--user", "--no-pager", "show",
+                                               "--property=LoadState", "--property=ActiveState", "--property=UnitFileState"])
+                self.assertIn(command[-1], ("basaltwater-cachyos-t3.service", "t3code.service"))
             else:
                 self.assertEqual(command[:4], ["/usr/bin/systemctl", "--user", "--no-pager", "is-active"])
 
@@ -740,7 +746,7 @@ class DoctorTests(unittest.TestCase):
     def test_desktop_package_does_not_require_managed_web_service(self):
         def probe(command, uid):
             if command[-1] == "basaltwater-cachyos-t3.service":
-                return "error", ""
+                return "ok", "LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n"
             return self.healthy_probe(command, uid)
         self.probe.side_effect = probe
         records = {item["name"]: item for item in doctor.collect_cachyos_doctor()["capabilities"]}
@@ -773,7 +779,10 @@ class DoctorTests(unittest.TestCase):
 
         config = SetupConfig(host="localhost", username="alice", system_type="agent_cachyos",
                              t3code_desktop=True, agent_tools=["codex"])
-        self.probe.side_effect = lambda cmd, uid: ("error", "") if cmd[-1] == "basaltwater-cachyos-t3.service" else self.healthy_probe(cmd, uid)
+        self.probe.side_effect = lambda cmd, uid: (
+            ("ok", "LoadState=not-found\nActiveState=inactive\nUnitFileState=\n")
+            if cmd[-1] == "basaltwater-cachyos-t3.service" else self.healthy_probe(cmd, uid)
+        )
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(doctor.pwd, "getpwuid", return_value=SimpleNamespace(pw_name="alice", pw_dir=home)), \
                 patch.object(doctor.shutil, "which", side_effect=lambda cmd, **kw: cmd if Path(cmd).name == "t3code" else None), \
@@ -781,6 +790,7 @@ class DoctorTests(unittest.TestCase):
             records = {item["name"]: item for item in doctor.collect_cachyos_doctor(config=config)["capabilities"]}
         startup.assert_called_once_with(Path(home))
         self.assertEqual(records["startup.t3code-desktop"]["state"], "available")
+        self.assertEqual(records["startup.t3code-web"]["state"], "available")
         self.assertEqual(records["tool.t3code"]["state"], "available")
         self.assertEqual(records["service.t3code"]["state"], "deferred")
         for path in ("/usr/bin/t3code", "/opt/t3code-bin/t3code"):
@@ -820,6 +830,54 @@ class DoctorTests(unittest.TestCase):
                 records = {item["name"]: item for item in doctor.collect_cachyos_doctor(config=config)["capabilities"]}
                 self.assertEqual(records["service.t3code-upstream"]["state"], "failed")
                 self.assertIn("original installer", records["service.t3code-upstream"]["reason"])
+
+    def test_t3_login_startup_is_independent_of_current_activity(self):
+        from lib.config import SetupConfig
+
+        for web, active, enabled, service, startup in (
+            (True, "active", "disabled", "available", "failed"),
+            (True, "active", "enabled-runtime", "available", "failed"),
+            (True, "inactive", "enabled", "failed", "available"),
+            (False, "inactive", "enabled", "deferred", "failed"),
+            (False, "active", "disabled", "failed", "available"),
+        ):
+            def probe(cmd, uid):
+                if cmd[-1] == "basaltwater-cachyos-t3.service":
+                    return "ok", f"LoadState=loaded\nActiveState={active}\nUnitFileState={enabled}\n"
+                if cmd[-1] == "t3code.service":
+                    return "ok", "LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n"
+                return self.healthy_probe(cmd, uid)
+
+            self.probe.side_effect = probe
+            config = SetupConfig(host="localhost", username="alice", system_type="agent_cachyos",
+                                 agent_tools=["codex"], t3code_desktop=not web, web_interfaces=["t3code"] if web else [])
+            with self.subTest(web=web, active=active, enabled=enabled), patch.object(doctor.shutil, "which", return_value=None):
+                records = {item["name"]: item for item in doctor.collect_cachyos_doctor(config=config)["capabilities"]}
+                self.assertEqual(records["service.t3code"]["state"], service)
+                self.assertEqual(records["startup.t3code-web"]["state"], startup)
+                self.assertIs(records["startup.t3code-web"]["selected"], web)
+                self.assertEqual(records["service.t3code-upstream"]["state"], "failed")
+                self.assertIn("original installer", records["service.t3code-upstream"]["reason"])
+
+    def test_unverified_t3_state_does_not_claim_inactivity_or_publish_output(self):
+        from lib.config import SetupConfig
+
+        config = SetupConfig(host="localhost", username="alice", system_type="agent_cachyos",
+                             agent_tools=["codex"], web_interfaces=["t3code"])
+        for bus in (False, True):
+            self.socket.return_value = bus
+            self.probe.reset_mock()
+            self.probe.side_effect = lambda *_: ("ok", "LoadState=loaded\nActiveState=active\n"
+                                                        "UnitFileState=enabled\nUnitFileState=private-value\n")
+            with self.subTest(bus=bus), patch.object(doctor.shutil, "which", return_value=None):
+                report = doctor.collect_cachyos_doctor(config=config)
+                records = {item["name"]: item for item in report["capabilities"]}
+                for key in ("service.t3code", "service.t3code-upstream", "startup.t3code-web"):
+                    self.assertEqual(records[key]["state"], "deferred")
+                    self.assertNotIn("inactive", records[key]["reason"])
+                self.assertNotIn("private-value", json.dumps(report))
+                if not bus:
+                    self.assertFalse(any(call.args[0][0] == "/usr/bin/systemctl" for call in self.probe.call_args_list))
 
     def test_pending_t3_activation_is_reported_even_with_active_web_service(self):
         from common.cachyos_steps import _MARKER

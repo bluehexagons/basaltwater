@@ -160,8 +160,11 @@ observation; missing setup history remains normal absence. Inspect the local
 record and rerun an explicit setup selection to restore selection-aware checks.
 Desktop selections also check managed login startup and verify that both the
 T3 launcher and Electron binary are executable and owned by `t3code-bin`.
-An active managed web service in desktop mode or active upstream T3 service
-alongside a selected Basaltwater T3 mode is reported as a conflict.
+`service.t3code` reports current web service activity. `startup.t3code-web`
+checks login enablement separately. Web mode needs persistent enablement.
+Desktop mode expects the managed web service to be stopped and disabled or
+absent. An upstream T3 unit blocks setup for either mode even when inactive.
+If the user bus is unavailable, repeat the checks in the desktop session.
 The doctor uses setup's search order for selected tools, checking `~/.local/bin`
 and `~/.opencode/bin` before the inherited PATH. It checks media, graphics,
 desktop, streaming, sysadmin, and publishing commands without launching them.

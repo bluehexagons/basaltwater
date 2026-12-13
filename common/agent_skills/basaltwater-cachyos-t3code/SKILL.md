@@ -12,6 +12,11 @@ Run `basaltw local cachyos-doctor --json` as the desktop user. Check
 can outlast its selection. Confirm the active connection and keep histories
 and credentials separate.
 
+Compare current activity (`service.t3code`) with login policy
+(`startup.t3code-web`). Web mode requires both. Desktop mode expects the
+web unit stopped and disabled or absent. An upstream `t3code.service` blocks
+setup even when stopped. Use its original installer for any authorized change.
+
 - [Packaged desktop](references/desktop.md) — `t3code-bin`, `~/.t3`,
   **Sharing & access** and [KDE SnapShots](references/desktop.md#kde-snapshots).
 - [Managed web](references/web-service.md) — `basaltwater-cachyos-t3.service`

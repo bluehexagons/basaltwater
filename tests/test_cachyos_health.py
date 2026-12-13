@@ -373,7 +373,10 @@ class HealthTests(unittest.TestCase):
             stack.enter_context(patch.object(doctor, "is_cachyos", return_value=True))
             stack.enter_context(patch.object(doctor.platform, "machine", return_value="x86_64"))
             stack.enter_context(patch.object(doctor, "_owned_socket", return_value=True))
-            stack.enter_context(patch.object(doctor, "_probe", return_value=("error", "private")))
+            stack.enter_context(patch.object(doctor, "_probe", side_effect=lambda cmd, uid: (
+                ("ok", "LoadState=not-found\nActiveState=inactive\nUnitFileState=\n")
+                if cmd[-1] == "basaltwater-cachyos-t3.service" else ("error", "private")
+            )))
             stack.enter_context(patch.object(doctor.shutil, "which", return_value=None))
             stack.enter_context(patch.object(health, "collect_host_health", return_value=[]))
             stack.enter_context(patch.object(health, "collect_network_health", return_value=[]))
@@ -385,6 +388,7 @@ class HealthTests(unittest.TestCase):
                 versions = {item["name"]: item for item in doctor.collect_cachyos_doctor(config=config)["capabilities"]}
                 self.assertEqual(versions["tool.node"]["version"], "26.10.0")
         self.assertEqual(records["service.t3code"]["state"], "failed")
+        self.assertEqual(records["startup.t3code-web"]["state"], "failed")
         self.assertEqual(records["tool.git"]["state"], "failed")
         self.assertEqual(records["package.sunshine"]["state"], "failed")
         self.assertFalse(records["package.firefox"]["selected"])

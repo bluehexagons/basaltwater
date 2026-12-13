@@ -452,8 +452,6 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             ("session.systemd", "default.target"),
             ("session.pipewire", "pipewire.service"),
             ("session.wireplumber", "wireplumber.service"),
-            ("service.t3code", "basaltwater-cachyos-t3.service"),
-            ("service.t3code-upstream", "t3code.service"),
         ):
             status, output = ("missing", "")
             if bus_ready:
@@ -461,32 +459,27 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                     "/usr/bin/systemctl", "--user", "--no-pager", "is-active", unit,
                 ], uid)
             active = status == "ok" and output.strip() == "active"
-            selected = bool(config.web_interfaces) if config is not None and name == "service.t3code" else None
-            conflict = active and config is not None and (
-                (config.t3code_desktop and name == "service.t3code") or
-                ((config.t3code_desktop or config.web_interfaces) and name == "service.t3code-upstream")
-            )
-            record(name, "failed" if conflict else "available" if active else "failed" if selected else "deferred",
-                   "Upstream T3 user service active alongside a Basaltwater T3 selection; manage it with its original installer."
-                   if conflict and name == "service.t3code-upstream" else
-                   "Managed web service active while desktop mode is selected; finish active work and rerun --t3code-desktop."
-                   if conflict else "User unit active; functional readiness is not verified." if active else
-                   ("Selected web service inactive; inspect systemctl --user status basaltwater-cachyos-t3."
-                    if selected else "Managed web service inactive; expected for --t3code-desktop. Desktop health is checked in the app."
-                    if config is not None and config.t3code_desktop and name == "service.t3code" else
-                    "User unit not observed active; inspect with systemctl --user. Selection may be unknown."), selected=selected)
+            record(name, "available" if active else "deferred",
+                   "User unit active. Functional readiness is unverified." if active else
+                   "User unit not observed active. Inspect with systemctl --user.")
 
-        if config is not None and (config.web_interfaces or config.t3code_desktop):
+        from lib.cachyos_health import (
+            collect_host_health, collect_network_health, collect_sunshine_health, collect_t3_storage_health,
+            collect_ssh_health, collect_t3_service_health,
+        )
+
+        web = bool(config and config.web_interfaces)
+        desktop = bool(config and config.t3code_desktop)
+        for name, state, reason in collect_t3_service_health(_probe, uid, bus_ready=bus_ready, web=web, desktop=desktop):
+            selected = web if config is not None and name != "service.t3code-upstream" else None
+            record(name, state, reason, selected=selected)
+
+        if web or desktop:
             from common.cachyos_t3 import collect_completion_health
 
             if completion := collect_completion_health(home):
                 state, reason = completion
                 record("configuration.t3-completion", state, reason, selected=True)
-
-        from lib.cachyos_health import (
-            collect_host_health, collect_network_health, collect_sunshine_health, collect_t3_storage_health,
-            collect_ssh_health,
-        )
 
         if config is not None and config.install_ssh is not None:
             for name, state, reason in collect_ssh_health(_probe, uid, enabled=config.install_ssh):

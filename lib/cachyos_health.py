@@ -120,6 +120,71 @@ def collect_sunshine_health(probe, uid: int, *, bus_ready: bool) -> list[tuple[s
     return results
 
 
+def collect_t3_service_health(probe, uid: int, *, bus_ready: bool, web: bool, desktop: bool) -> list[tuple[str, str, str]]:
+    """Observe T3 activity and login policy without starting either user unit."""
+    from common.cachyos_steps import T3_SERVICE
+
+    def properties(unit: str) -> dict[str, str] | None:
+        if not bus_ready:
+            return None
+        status, output = probe([
+            "/usr/bin/systemctl", "--user", "--no-pager", "show",
+            "--property=LoadState", "--property=ActiveState", "--property=UnitFileState", unit,
+        ], uid)
+        lines = output.splitlines()
+        values = dict(line.split("=", 1) for line in lines if "=" in line)
+        if status != "ok" or len(lines) != 3 or set(values) != {"LoadState", "ActiveState", "UnitFileState"}:
+            return None
+        if values["LoadState"] == "not-found":
+            return values if values["ActiveState"] == "inactive" and not values["UnitFileState"] else None
+        return values if values["LoadState"] in {"loaded", "masked", "error", "bad-setting"} else None
+
+    unknown = ("deferred", "T3 unit state unverified. Inspect systemctl --user in the desktop session.")
+    service = startup = unknown
+    managed = properties(T3_SERVICE)
+    if managed:
+        if managed["ActiveState"] == "active":
+            if desktop:
+                service = ("failed", "Managed web service active while desktop mode is selected. Check T3 completion.")
+            else:
+                service = ("available", "Managed web service active. Functional readiness is unverified.")
+        elif managed["ActiveState"] in {"inactive", "failed"}:
+            if web:
+                service = ("failed", "Selected web service inactive or failed. Inspect systemctl --user status basaltwater-cachyos-t3.")
+            elif desktop and managed["ActiveState"] == "inactive":
+                service = ("deferred", "Managed web service stopped as expected for desktop mode.")
+            else:
+                service = ("deferred", "Managed web service not active. Selection may be unknown.")
+
+        policy = managed["UnitFileState"]
+        if managed["LoadState"] == "not-found" or policy in {
+            "enabled", "enabled-runtime", "disabled", "masked", "masked-runtime", "static",
+            "indirect", "linked", "linked-runtime", "generated", "transient",
+        }:
+            if web and policy == "enabled" and managed["LoadState"] == "loaded":
+                startup = ("available", "Managed web service enabled at login.")
+            elif web:
+                startup = ("failed", "Selected web service missing or not persistently enabled. Check T3 completion and the user unit.")
+            elif desktop and policy in {"enabled", "enabled-runtime"}:
+                startup = ("failed", "Managed web service enabled in desktop mode. Check T3 completion before the next login.")
+            elif desktop and (managed["LoadState"] == "not-found" or policy == "disabled"):
+                startup = ("available", "Managed web service not enabled in desktop mode.")
+
+    upstream = properties("t3code.service")
+    other = unknown
+    if upstream:
+        if (web or desktop) and upstream["LoadState"] != "not-found":
+            other = ("failed", "An upstream T3 user unit blocks managed setup even when stopped. Manage it with its original installer.")
+        elif upstream["ActiveState"] == "active":
+            other = ("available", "Upstream T3 user service active. Functional readiness is unverified.")
+        else:
+            other = ("deferred", "Upstream T3 user service not observed active.")
+    results = [("service.t3code", *service), ("service.t3code-upstream", *other)]
+    if web or desktop:
+        results.append(("startup.t3code-web", *startup))
+    return results
+
+
 def collect_t3_storage_health(home: Path, uid: int) -> list[tuple[str, str, str]]:
     """Inspect only default desktop state metadata, never token or DB contents."""
     paths = (home / ".t3", home / ".t3/userdata", home / ".t3/userdata/clerk-tokens.json")
