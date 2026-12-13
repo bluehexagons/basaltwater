@@ -169,8 +169,8 @@ def recovery_form(job: dict, finding: dict, csrf: str, submitted: dict | None = 
     if submitted:
         return restore
     if parity_unavailable:
-        return f'<div class="scrub-actions">{main}{comparison}</div>'
-    return (f'<div class="scrub-actions">{main}{comparison}</div>'
+        return f'<div class="scrub-actions">{comparison}{main}</div>'
+    return (f'<div class="scrub-actions">{comparison}{main}</div>'
             f'<details class="scrub-other"><summary>Other recovery options</summary>{rest}<details><summary>Restore from backup</summary>{restore}</details></details>')
 
 
@@ -252,6 +252,11 @@ def render_saved_review(ticket: str, parameters: dict, csrf: str) -> str:
     targets = _targets(parameters) if "items" in parameters else ""
     note = ('<p>Eligible files can proceed when another file is skipped. Check each result before retrying.</p>'
             if "items" in parameters else "")
+    if action in {"repair", "restore"}:
+        note += ('<p>Check the path and source before confirming. After submission, check Recovery activity '
+                 'for the verification result and refresh the findings after the next export.</p>')
+    elif action == "accept":
+        note += '<p>Only accept a file you trust. Future verification will use the current content as its baseline.</p>'
     return f'''<section class="event data-review" aria-labelledby="recovery-review">{render_heading("Review: " + label, "security", heading_id="recovery-review")}
 <p>{html.escape(effect)}</p>{targets}<dl class="job-facts">{facts}</dl>{note}
 <form method="post" action="/actions/data/submit" class="data-recovery-form">{csrf}<input type="hidden" name="ticket" value="{html.escape(ticket, quote=True)}">{confirmation}<button>{html.escape(label)}</button></form>
@@ -348,5 +353,7 @@ def render_status(status: dict) -> str:
         if result == "running":
             href = escape(findings_url(parameters, "recovery-status"), quote=True)
             body += f'<p><a href="{href}">Refresh recovery result</a></p>'
+        elif result == "succeeded":
+            body += '<p>Check the recorded result above. The findings list can lag behind until the next snapshot export.</p>'
         body += '</article>'
     return body + '</section>'

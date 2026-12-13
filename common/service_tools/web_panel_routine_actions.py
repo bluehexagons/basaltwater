@@ -215,7 +215,9 @@ def render_editor(control: dict, query: dict, csrf: str, submitted: dict | None 
     kind = selected["kind"] if selected else query.get("form")
     if kind not in KINDS:
         kinds = ["scrub"] if query.get("view") == "scrubs" else ["backup", "sync"]
-        return '<p class="routine-actions">' + ' · '.join(f'<a class="refresh-link" href="{html.escape(editor_url(kind), quote=True)}">Add {KINDS[kind].lower()} →</a>' for kind in kinds) + '</p>'
+        choices = [f'<a class="refresh-link" href="{html.escape(editor_url(kind), quote=True)}#routine-editor">Add {KINDS[kind].lower()} →</a>' for kind in kinds]
+        choices.append('<a class="refresh-link" href="/shares-data#data-setup">Browse paused templates →</a>')
+        return '<div class="routine-actions">' + ''.join(choices) + '</div>'
     fields = ({"first": selected["spec"][0], "second": selected["spec"][1], "interval": selected["spec"][-1],
                "paused": "1" if selected["paused"] else "0", "redundancy": selected["spec"][2] if kind == "scrub" else ""} if selected else
               {"first": "", "second": "", "interval": "weekly" if kind == "scrub" else "daily", "paused": "1", "redundancy": "10%"})
@@ -233,17 +235,20 @@ def render_editor(control: dict, query: dict, csrf: str, submitted: dict | None 
     body += f'''<form method="post" action="/actions/routines/review" class="data-recovery-form">{csrf}
 <input type="hidden" name="op" value="save"><input type="hidden" name="kind" value="{kind}">
 <input type="hidden" name="original" value="{original}"><input type="hidden" name="revision" value="{control['revision']}">
+<fieldset class="routine-step"><legend>1. Choose directories</legend>
 <label for="routine-first">{first_label}</label><input id="routine-first" name="first" required maxlength="512" value="{escape(fields['first'], quote=True)}" placeholder="/srv/data" autocomplete="off">
 <label for="routine-second">{second_label}</label><input id="routine-second" name="second" required maxlength="512" value="{escape(fields['second'], quote=True)}" placeholder="{'/srv/parity/data' if kind == 'scrub' else '/mnt/backup/data'}" autocomplete="off">
 <p>Use absolute directory paths without a trailing slash or <code>..</code>. Mounts must already be configured and available.</p>'''
     if kind == "scrub":
         body += f'<label for="routine-redundancy">Parity redundancy</label><input id="routine-redundancy" name="redundancy" required maxlength="64" value="{escape(fields["redundancy"], quote=True)}" aria-describedby="routine-parity-help"><p id="routine-parity-help">For example, 10%. Parity uses additional disk space. Choose a separate directory; it cannot contain the scrub root or overlap another parity directory.</p>'
+    body += '</fieldset><fieldset class="routine-step"><legend>2. Set the schedule</legend>'
     intervals = ''.join(f'<option value="{frequency}"{" selected" if fields["interval"] == frequency else ""}>{frequency.capitalize()}</option>' for frequency in VALID_FREQUENCIES)
     body += f'''<label for="routine-interval">{'Full scan interval' if kind == 'scrub' else 'Interval'}</label><select id="routine-interval" name="interval" aria-describedby="routine-interval-help">{intervals}</select>
 <p id="routine-interval-help">Biweekly means every 14 days; bimonthly means every 60 days. The hourly timer checks which routines are due.{' Active scrubs also maintain parity daily.' if kind == 'scrub' else ''}</p>
 <label for="routine-paused">Schedule</label><select id="routine-paused" name="paused"><option value="1"{' selected' if fields['paused'] == '1' else ''}>Paused</option><option value="0"{' selected' if fields['paused'] == '0' else ''}>Active</option></select>
 <p>Saving does not run the routine now. {'An active scrub verifies files, attempts staged repair while retaining originals, and maintains parity.' if kind == 'scrub' else 'Active mirrors can replace and delete destination files. Neither mirror kind retains versions.'} Required tools must be provisioned through controller setup before activation or a manual run.</p>
-<button>Review routine change</button><a href="/shares-data?view={view_for(kind)}">Cancel edit</a></form></section>'''
+<p>Keep it paused to test a single run before enabling the schedule.</p></fieldset>
+<div class="routine-actions"><button>Review routine change</button><a href="/shares-data?view={view_for(kind)}">Cancel edit</a></div></form></section>'''
     return body
 
 
@@ -285,11 +290,17 @@ def _action_form(row: dict, identifier: str, revision: str, csrf: str, operation
     return f'''<form method="post" action="/actions/routines/review" class="routine-action">{csrf}<input type="hidden" name="op" value="{operation}"><input type="hidden" name="kind" value="{row['kind']}"><input type="hidden" name="original" value="{identifier}"><input type="hidden" name="revision" value="{revision}"><button>{label}</button></form>'''
 
 
-def render_history(control: dict, row: dict) -> str:
+def history_entry(control: dict, row: dict) -> dict | None:
     history = control.get("history", {})
     if not history.get("available"):
+        return None
+    return history["routines"].get(routine_identity(row["kind"], row["spec"]))
+
+
+def render_history(control: dict, row: dict) -> str:
+    entry = history_entry(control, row)
+    if entry is None:
         return '<p class="data-notice">Routine history unavailable. Configuration and pause state do not establish completion.</p>'
-    entry = history["routines"][routine_identity(row["kind"], row["spec"])]
     label = "Scan cadence marker" if row["kind"] == "scrub" else "Last completed mirror"
     body = f'<p class="event-meta">{label}: {_timestamp(entry["cadence_at"]) if entry["cadence_at"] is not None else "Not recorded"}</p>'
     if row["kind"] == "scrub":

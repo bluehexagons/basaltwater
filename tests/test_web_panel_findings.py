@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import html
 import json
 from pathlib import Path
@@ -71,7 +72,7 @@ class CompleteFindingBrowserTests(unittest.TestCase):
         self.assertEqual(len(seen), len(set(seen)))
         self.assertEqual(len(seen), 71)
         self.assertTrue(any("data8" in path for path in seen))
-        with sqlite3.connect(self.catalog_path) as connection:
+        with closing(sqlite3.connect(self.catalog_path)) as connection:
             self.assertNotIn("PRIVATE", " ".join(connection.iterdump()))
 
     def test_literal_casefolded_search_and_out_of_range_page(self):
@@ -242,7 +243,7 @@ class CompleteFindingBrowserTests(unittest.TestCase):
                                     ("incomplete", "invalid", 0), ("findings", "", 0),
                                     ("never_scanned", "", -1), ("unknown", "", 0)):
             with self.subTest(status=status, scan=scan, count=count):
-                with sqlite3.connect(self.catalog_path) as connection:
+                with closing(sqlite3.connect(self.catalog_path)) as connection, connection:
                     connection.execute("UPDATE jobs SET status=?,last_scan=?,open_count=? WHERE id=1", (status, scan, count))
                 result = self.load(snapshot)
                 self.assertTrue(result["available"])
@@ -251,7 +252,7 @@ class CompleteFindingBrowserTests(unittest.TestCase):
 
     def test_version_one_catalog_retains_findings_and_requires_a_health_export_update(self):
         snapshot = self.collect()
-        with sqlite3.connect(self.catalog_path) as connection:
+        with closing(sqlite3.connect(self.catalog_path)) as connection, connection:
             connection.executescript("""
                 CREATE TABLE old_jobs AS SELECT id,directory,database_path,status FROM jobs;
                 DROP TABLE jobs;
@@ -314,7 +315,7 @@ class CompleteFindingBrowserTests(unittest.TestCase):
 
     def test_query_budget_exhaustion_is_unavailable_instead_of_an_empty_result(self):
         snapshot = self.collect()
-        with sqlite3.connect(self.catalog_path) as connection:
+        with closing(sqlite3.connect(self.catalog_path)) as connection, connection:
             for _ in range(7):
                 connection.execute("INSERT INTO findings(job,path,search_path,category,first_seen,last_checked,revision) "
                     "SELECT job,path,search_path,category,first_seen,last_checked,revision FROM findings")

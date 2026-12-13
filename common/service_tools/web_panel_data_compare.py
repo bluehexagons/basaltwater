@@ -15,6 +15,7 @@ import time
 
 from common.service_tools.web_panel_findings import task_key
 from common.service_tools.web_panel_templates import render_heading
+from common.service_tools.web_panel_refresh import render_log_time
 from lib.data_client import compare_versions
 from lib.data_preview import ALTERNATE_FIELD, COMPARE_ACTION, COMPARE_FIELDS, MEDIA_LIMIT, MEDIA_PATH, MEDIA_TYPES, identity
 
@@ -163,7 +164,8 @@ def _stream(handler, descriptor: int, media: Media) -> None:
 
 def _modified(value: int) -> str:
     try:
-        return datetime.fromtimestamp(value // 1_000_000_000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        stamp = datetime.fromtimestamp(value // 1_000_000_000, timezone.utc)
+        return render_log_time(stamp.isoformat(), compact=True)
     except (OSError, OverflowError, ValueError):
         return "Unavailable"
 

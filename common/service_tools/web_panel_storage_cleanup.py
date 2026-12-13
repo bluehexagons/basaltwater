@@ -285,7 +285,8 @@ def _result(result: dict, csrf: str) -> str:
         return '<p class="storage-status" role="status">Review cancelled. No files were removed.</p>'
     if kind == "managed":
         return ('<div class="storage-status" role="status"><strong>Managed cleanup requested</strong>'
-                '<p>Check <a href="/jobs">Scheduled jobs</a> for execution and results.</p></div>')
+                '<p>Check <a href="/jobs?load=1">Scheduled jobs</a> for execution and results. '
+                'Once the jobs finish, <a href="/storage#storage-scan">measure available space again</a>.</p></div>')
     if kind not in {"preview", "apply"}:
         return f'<div class="storage-status failed" role="alert">{_escape(result["error"])}</div>'
     project, rule = result["target"]
@@ -369,13 +370,18 @@ def render_storage_cleanup(state, base_style: str, *, error: str = "") -> str:
         managed = '<p>Managed housekeeping is unavailable on this host. <a href="/jobs">View installed jobs</a>.</p>'
     if features.prompts:
         managed += '<p><a href="/agents?template=storage">Prepare a read-only storage review task</a></p>'
-    content = (storage_sections(cleanup=True) + f'<div class="storage-heading"><h2 id="cleanup-start" tabindex="-1">Cleanup</h2>'
-               f'<div class="cleanup-controls">{controls}<a href="{URL}">Reload cleanup</a></div></div>'
-               f'{status}<nav class="catalog-nav" aria-label="Cleanup sections"><a href="#sessions">Session storage</a>'
-               '<a href="#project-output">Project output</a><a href="#managed-jobs">Managed jobs</a></nav>'
-               f'<section class="cleanup-section"><h2 id="sessions">Session storage</h2>{timestamp}{sessions}</section>'
-               f'<section class="cleanup-section"><h2 id="project-output">Generated project output</h2>{projects}</section>'
-               f'<section class="cleanup-section"><h2 id="managed-jobs">Managed cleanup jobs</h2>{managed}</section>')
+    guide = ('<p>Inspection measures session storage and checks project cleanup policies. '
+             'Preview the exact output paths before confirming removal.</p>'
+             if not inventory else '')
+    content = (storage_sections(cleanup=True) + '<section aria-labelledby="cleanup-start">'
+               '<h2 id="cleanup-start" tabindex="-1">Cleanup</h2>'
+               f'{guide}<div class="cleanup-controls">{controls}<a href="{URL}">Reload cleanup</a></div>'
+               f'{status}</section><nav class="catalog-nav" aria-label="Cleanup sections">'
+               '<a href="#project-output">Project output</a><a href="#sessions">Session storage</a>'
+               '<a href="#managed-jobs">Managed jobs</a></nav>'
+               f'<section class="cleanup-section"><h2 id="project-output" tabindex="-1">Generated project output</h2>{projects}</section>'
+               f'<section class="cleanup-section"><h2 id="sessions" tabindex="-1">Session storage</h2>{timestamp}{sessions}</section>'
+               f'<section class="cleanup-section"><h2 id="managed-jobs" tabindex="-1">Managed cleanup jobs</h2>{managed}</section>')
     header = f'<header class="dashboard-header"><div><p class="eyebrow">Inspect</p><h1>Storage</h1><p class="meta">{_escape(state.manifest["host"])}</p></div></header>'
     return render_document(client="live", title="Storage · Cleanup", style=base_style + USAGE_STYLE + STYLE, header=header,
                            content=content, navigation=state.navigation("storage"),

@@ -293,6 +293,19 @@ class RoutinePanelTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 panel.parse_fields({"view": ["shares"]}, action)
 
+    def test_data_health_uses_mirror_history_and_does_not_infer_success_from_schedules(self):
+        control = self.snapshot["routine_management"]
+        entry = control["history"]["routines"][self.fields()["original"]]
+        entry["retry"] = {"failures": 1, "failed_at": 1, "retry_after": 61}
+        document = render_shares_data(self.state, "", {})
+        self.assertIn("Mirrors with recorded retry delays · 1", document)
+        self.assertIn('href="/shares-data?view=scrubs#findings-heading"', document)
+        self.assertIn("Recorded completions for", document)
+        control["history"] = {"available": False}
+        document = render_shares_data(self.state, "", {})
+        self.assertIn("Mirrors · execution history unavailable", document)
+        self.assertNotIn("Recorded completions for", document)
+
     def test_overview_templates_prefill_paused_forms_and_review_explicit_inputs(self):
         class EditorFields(HTMLParser):
             def __init__(self, document):

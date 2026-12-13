@@ -161,6 +161,20 @@ def _breakdown(report: dict, view: str) -> str:
 <nav class="storage-tabs" aria-label="Storage breakdown">{tabs}</nav><p class="storage-footnote">{explanation} Bars compare the observed allocations. Partial estimates are lower bounds.</p>{content}</section>'''
 
 
+def _cleanup_paths(report: dict, view: str) -> str:
+    projects = [row for row in report.get("projects", []) if row["allocated_bytes"]]
+    links = []
+    if projects and view != "projects":
+        links.append(("projects#breakdown-heading", "Compare project sizes"))
+    if projects:
+        links.append(("cleanup#cleanup-start", "Inspect generated output"))
+    links.extend([("cleanup#sessions", "Review session storage"), ("cleanup#managed-jobs", "Check managed cleanup")])
+    actions = "".join(f'<a href="/storage?view={path}">{label} →</a>' for path, label in links)
+    note = ("Only projects with a supported cleanup policy can offer removal previews. " if projects else "")
+    return (f'<nav class="catalog-nav" aria-label="Review disk usage">{actions}</nav>'
+            f'<p class="storage-footnote">{note}Measured usage is not a reclaimable space estimate. Opening these views makes no changes.</p>')
+
+
 def render_storage_usage(state, base_style: str, view: str = "areas") -> str:
     """Render cached observations only. A page load never starts collection."""
     snapshot = state.storage_diagnostics.snapshot()
@@ -201,7 +215,7 @@ def render_storage_usage(state, base_style: str, view: str = "areas") -> str:
             _metric("Observed allocation", _size(observed), "Sum of inspected entry allocations"),
             _metric("Files inspected", f'{report["files_scanned"]:,}', f'{report["duration_seconds"]:.1f}s · {report["entries_scanned"]:,} entries'),
         )) + '</div>'
-        content += _capacity(report) + _breakdown(report, view)
+        content += _capacity(report) + _cleanup_paths(report, view) + _breakdown(report, view)
         content += '<p class="storage-footnote">On Btrfs and other filesystems with shared extents, reflinks and snapshots can count the same blocks more than once in file allocation estimates. These totals are not unique physical usage or space that deleting a directory would reclaim. Use filesystem-specific tools to inspect shared and exclusive usage.</p>'
         issues = "".join(f'<li>{_escape(issue)}</li>' for issue in report.get("issues", []))
         content += f'''<details class="storage-notes"{" open" if issues else ""}><summary>Coverage &amp; measurement notes{f" · {len(report.get('issues', []))} notices" if issues else ""}</summary>

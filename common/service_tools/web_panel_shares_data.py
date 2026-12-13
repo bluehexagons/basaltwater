@@ -5,7 +5,6 @@ from __future__ import annotations
 import html
 from pathlib import PurePosixPath
 import shlex
-from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlencode
 
 from common.service_tools import web_panel_storage as storage
@@ -13,6 +12,7 @@ from common.service_tools.web_panel_btrfs import render_btrfs
 from common.service_tools.web_panel_filesystems import render_filesystem_snapshot
 from common.service_tools.web_panel_findings import MAX_PAGE, PAGE_SIZE, load_findings, task_key
 from common.service_tools.web_panel_templates import render_document, render_heading
+from common.service_tools.web_panel_refresh import render_log_time
 from sync.service_tools.scrub_findings import ADVICE
 from common.service_tools.web_panel_data_actions import (
     FINDING_LABELS, batch_checkbox, batch_form, compare_form, finding_result, recovery_form, render_status, unavailable_reason,
@@ -54,6 +54,15 @@ STYLE = """
 .data-list h3 { margin:0; font-size:1rem; }
 .data-list .job-facts { margin-bottom:0; }
 .data-notice { margin:12px 0; color:var(--muted); }
+.routine-step {display:grid;gap:8px;min-width:0;margin:0 0 12px;border:1px solid var(--line);border-radius:10px;padding:14px}
+.routine-step legend {font-weight:700;padding:0 6px}
+.routine-step p {margin:4px 0;color:var(--muted)}
+.data-health {display:grid;gap:8px;margin:12px 0}
+.data-health a {display:block;padding:12px 16px;background:var(--panel);border-inline-start:3px solid var(--warning);overflow-wrap:anywhere}
+.data-health a:hover {background:var(--workspace-soft)}
+.recovery-steps {margin:14px 0;padding:12px 16px;border:1px solid var(--line);border-radius:10px}
+.recovery-steps ol {margin:8px 0 0;padding-inline-start:1.4em}
+.recovery-steps li + li {margin-top:6px}
 .data-finding { border-left:3px solid var(--warning); }
 .data-finding.is-resolved { border-left-color:var(--success); }
 .data-finding summary { width:100%; }
@@ -144,19 +153,15 @@ def parse_shares_data_query(raw: str) -> dict[str, str]:
     return result
 
 
-def _facts(items: list[tuple[str, str]]) -> str:
+def _facts(items: list[tuple[str, str]], *, last_scan: str | None = None) -> str:
+    scan = "" if last_scan is None else f'<div><dt>Last full scan</dt><dd>{_date(last_scan)}</dd></div>'
     return '<dl class="job-facts">' + ''.join(
         f'<div><dt>{html.escape(label)}</dt><dd>{html.escape(value)}</dd></div>' for label, value in items
-    ) + '</dl>'
+    ) + scan + '</dl>'
 
 
 def _date(value: str) -> str:
-    if not value:
-        return "Not recorded"
-    try:
-        return datetime.fromisoformat(value).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-    except (OverflowError, ValueError):
-        return value
+    return render_log_time(value, compact=True) if value else "Not recorded"
 
 
 def _inventory_notice() -> str:
@@ -196,6 +201,33 @@ def _visible_views(snapshot: dict, routine_status: dict, recovery_status: dict) 
     return visible
 
 
+def _health_links(snapshot: dict, control: dict, rows: list[dict], visible: set[str]) -> str:
+    links = []
+    if "scrubs" in visible:
+        findings = sum(job["open_count"] for job in snapshot["jobs"])
+        incomplete = sum(job["status"] in {"unavailable", "never_scanned", "incomplete"} for job in snapshot["jobs"])
+        if findings:
+            links.append(("scrubs#findings-heading", f"Review {findings} open finding{'s' if findings != 1 else ''} in the summary"))
+        if snapshot["jobs"] and (incomplete or snapshot["omitted_jobs"]):
+            links.append(("scrubs#scrub-health", "Check missing, incomplete or omitted scan reports"))
+        if not snapshot["jobs"] and any(row["kind"] == "scrub" and not row["paused"] for row in rows):
+            links.append(("scrubs#routine-list-heading", "Active integrity checks have no exported reports yet"))
+    for kind, view in (("Mirrors", "routines"), ("Scrubs", "scrubs")):
+        entries = [routines.history_entry(control, row) for row in rows if routines.view_for(row["kind"]) == view]
+        if not entries or view not in visible:
+            continue
+        retries = sum(bool(entry and (entry["retry"] or entry["parity_retry"])) for entry in entries)
+        if retries:
+            links.append((view + "#routine-list-heading", f"{kind} with recorded retry delays · {retries}"))
+        if any(entry is None for entry in entries):
+            links.append((view + "#routine-list-heading", f"{kind} · execution history unavailable"))
+    if not links:
+        return ""
+    return '<nav class="data-health" aria-label="Data needing attention">' + "".join(
+        f'<a href="/shares-data?view={view}">{label} →</a>' for view, label in links
+    ) + '</nav>'
+
+
 def _overview(snapshot: dict, visible: set[str]) -> str:
     inventory = snapshot.get("inventory", {})
     control = snapshot.get("routine_management", {})
@@ -203,7 +235,7 @@ def _overview(snapshot: dict, visible: set[str]) -> str:
     body = '<section aria-labelledby="data-overview">' + render_heading("Data overview", "data", heading_id="data-overview")
     if visible == {"overview"}:
         body += '<p class="empty">No shares or data routines are configured in this snapshot. Start with a template below.</p>'
-    body += '<div class="data-summary">'
+    body += _health_links(snapshot, control, rows, visible) + '<div class="data-summary">'
     summaries = []
     if "shares" in visible:
         count = str(len(inventory["shares"]) + inventory["omitted_shares"]) if inventory.get("available") else "Unknown"
@@ -211,7 +243,12 @@ def _overview(snapshot: dict, visible: set[str]) -> str:
     if "routines" in visible:
         count = (str(sum(row["kind"] != "scrub" for row in rows)) if control.get("available") else
                  str(len(inventory["routines"]) + inventory["omitted_routines"]) if inventory.get("available") else "Unknown")
-        summaries.append(("routines", count, "Configured mirrors. Copies can replace and delete destination files; no versions are retained."))
+        description = "Mirrors can replace and delete destination files. No versions are retained."
+        mirrors = [routines.history_entry(control, row) for row in rows if row["kind"] != "scrub"]
+        if mirrors and all(entry is not None for entry in mirrors):
+            recorded = sum(entry is not None and entry["cadence_at"] is not None for entry in mirrors)
+            description = f"Recorded completions for {recorded} of {len(mirrors)} mirrors. " + description
+        summaries.append(("routines", count, description))
     if "scrubs" in visible:
         count = (str(sum(row["kind"] == "scrub" for row in rows)) if control.get("available") else
                  str(len(snapshot["jobs"]) + snapshot["omitted_jobs"]))
@@ -371,8 +408,8 @@ def _task_health(snapshot: dict, catalog: dict, query: dict) -> str:
     for job in jobs:
         tone = "warning" if job["status"] in {"findings", "incomplete"} else "error" if job["status"] == "unavailable" else ""
         body += f'<li class="event"><h3>{html.escape(job["directory"])}</h3><p><span class="badge {tone}">{STATUS_LABELS[job["status"]]}</span></p>'
-        body += _facts([("Full scan interval", job["interval"]), ("Last full scan", _date(job["last_scan"])),
-                        ("Open findings", str(job["open_count"])), ("Parity directory", job.get("database", "Not exported"))])
+        body += _facts([("Full scan interval", job["interval"]), ("Open findings", str(job["open_count"])),
+                        ("Parity directory", job.get("database", "Not exported"))], last_scan=job["last_scan"] or "")
         if job.get("database"):
             selected = {"view": "scrubs", "scope": task_key(job["directory"], job["database"]),
                         **{key: value for key, value in query.items() if key in {"task", "tasks_page"}}}
@@ -451,6 +488,12 @@ def _scrubs(snapshot: dict, query: dict[str, str], host: str, *, csrf: str = "",
         outcomes = [finding_result(latest or {}, job, finding) for job, finding in visible]
         actionable = any(job.get("database") and finding.get("revision") and not resolved
                          for (job, finding), (_, resolved) in zip(visible, outcomes))
+        if any(not resolved for _, resolved in outcomes):
+            body += '''<aside class="recovery-steps" aria-label="Recovery steps"><strong>Resolve a finding</strong><ol>
+<li><strong>Identify the right version.</strong> Check the full path and evidence. Compare available copies before choosing which to keep.</li>
+<li><strong>Choose a recovery method.</strong> Use repair when parity can reconstruct the file, or restore a known-good backup under Other recovery options. Accept current content only after confirming an intentional change.</li>
+<li><strong>Check the result.</strong> Review the exact files before confirming. Check Activity &amp; approvals, then refresh after the next export. Verify against parity if the finding remains.</li>
+</ol></aside>'''
         bulk = controls and selection_available and len(groups) == 1 and actionable
         if bulk:
             body += batch_form(visible[0][0], csrf)
@@ -475,7 +518,7 @@ def _scrubs(snapshot: dict, query: dict[str, str], host: str, *, csrf: str = "",
 {f'<p>{html.escape(ADVICE[finding["category"]])}</p>' if not resolved else ''}
 {actions}
 <details><summary>Evidence</summary>
-<p class="event-meta">First detected: {html.escape(_date(finding["first_seen"]))} · Last checked: {html.escape(_date(finding["last_checked"]))}</p>
+<p class="event-meta">First detected: {_date(finding["first_seen"])} · Last checked: {_date(finding["last_checked"])}</p>
 <p>Inspect the saved PAR2 evidence and file identity on the controller.</p>
 <pre><code>{html.escape(shlex.join(command))}</code></pre>
 <a class="refresh-link" href="https://github.com/bluehexagons/basaltwater/blob/main/docs/storage/scrub-recovery.md">Read the scrub recovery guide ↗</a></details></li>'''
@@ -570,7 +613,7 @@ def render_shares_data(state, style: str, query: dict[str, str], *, review: str 
         if share_fields is not None:
             body += shares.render_draft(share_fields)
     else:
-        body += f'<p class="data-notice">Snapshot: {html.escape(_date(snapshot["generated_at"]))}. Exported every five minutes. Refreshing this page reads the latest export.</p>'
+        body += f'<p class="data-notice">Snapshot: {_date(snapshot["generated_at"])}. Exported every five minutes. Refreshing this page reads the latest export.</p>'
         inventory = snapshot.get("inventory", {"available": False})
         if view == "overview":
             body += (_overview(snapshot, visible) + _setup_templates(editing_reason=routine_reason)
@@ -611,6 +654,6 @@ def render_shares_data(state, style: str, query: dict[str, str], *, review: str 
                 body += reports
             body += _activity(activity, expand=bool(error))
             body += render_filesystem_snapshot(snapshot.get("filesystems")) + render_btrfs(snapshot.get("btrfs"))
-    return render_document(title=f'Shares & Data · {state.manifest["host"]}', style=style + STYLE + COMPARISON_STYLE,
+    return render_document(client="enhance", title=f'Shares & Data · {state.manifest["host"]}', style=style + STYLE + COMPARISON_STYLE,
                            header=header, content=body, navigation=state.navigation("shares-data"),
                            footer='<footer><a href="/admin">Admin controls</a><span>Configuration and recorded integrity · no automatic refresh</span></footer>')

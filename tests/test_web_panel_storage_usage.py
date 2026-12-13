@@ -166,6 +166,8 @@ class StorageDashboardTests(unittest.TestCase):
             self.assertIn(expected, document)
             self.assertNotIn(excluded, document)
             self.assertIn("do not add these totals together", document)
+            self.assertIn('href="/storage?view=cleanup#cleanup-start"', document)
+            self.assertIn("Measured usage is not a reclaimable space estimate", document)
 
     def test_unavailable_empty_failure_and_escaping(self) -> None:
         self.snapshot = storage_snapshot(loaded=True, degraded=True)

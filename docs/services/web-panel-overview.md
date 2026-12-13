@@ -13,7 +13,7 @@ native workspace; independent host tasks do not require T3.
 | Check host health | Overview | Uptime, load average, memory, swap, resource pressure, kernel, reboot state, and update timers |
 | Check storage capacity | Mounted storage | Mounted local filesystems, available space, inode use, device/type, and read-only state |
 | Estimate disk usage | Storage | An on-demand diagnostic with visual capacity, ranked host areas, services and projects, file counts and coverage notes |
-| Review and reclaim disk space | Storage → Cleanup | Session age estimates, guarded removal of generated project output, and a run-once request for installed maintenance jobs |
+| Review and reclaim disk space | Storage → Cleanup | Follow the diagnostic links to inspect session ages, preview generated project output or request installed maintenance jobs. Measured usage includes files that must be kept. |
 | Find a managed endpoint | Services | Configured and discovered web, SSH, RDP, Samba, Gogs, HomeBox, and Antistatic access |
 | Observe or control an agent desktop | Desktop | Optional browser access, mobile input, zoom and read-only readiness checks for the shared XRDP desktop |
 | Open a shell without starting a desktop | Console, or Desktop → Open browser console | Guacamole SSH terminal with the Unix password; Desktop also offers an SSH command for an existing client |

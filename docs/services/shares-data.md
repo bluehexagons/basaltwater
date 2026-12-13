@@ -16,6 +16,15 @@ available to create the first task. Unavailable inventory is shown as unknown,
 rather than being treated as empty. Older exporters use their saved Samba
 selection until updated.
 
+The overview links to open findings, incomplete scans and recorded retry
+delays. Mirror counts distinguish saved schedules from recorded completions.
+Check the completion date and any retries before relying on a copy. A paused
+routine can run once for testing without enabling its schedule.
+
+When reviewing a finding, check the path and compare available versions.
+Repair and restore stage a candidate and verify it against existing parity.
+Accepting current content updates the baseline for future checks.
+
 **On this page** jumps between sections. The scrub view puts findings first;
 selecting an editor brings that form forward. **Activity & approvals** groups
 requests, cancellations and worker results. It opens for recorded activity,

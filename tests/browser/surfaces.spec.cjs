@@ -1802,6 +1802,9 @@ test.describe('integration layout and data overview', () => {
     await page.goto(dev.url + '/shares-data');
     const tabs = page.getByRole('navigation', { name: 'Shares and data views', exact: true });
     await expect(tabs.getByRole('link', { name: 'Overview', exact: true })).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('navigation', {name: 'Data needing attention'}).getByRole('link', {name: /open findings/}).click();
+    await expect(page.getByRole('complementary', {name: 'Recovery steps'})).toBeVisible();
+    await tabs.getByRole('link', { name: 'Overview', exact: true }).click();
     const templates = page.locator('.data-templates article');
     await expect(templates).toHaveCount(4);
     for (let index = 0; index < 4; index++) {
@@ -1875,7 +1878,9 @@ test.describe('storage dashboard', () => {
     await button('Run diagnostic').click();
     await expect(page.locator('.storage-table')).toBeVisible();
     await expect(page.getByRole('link', {name: 'Projects', exact: true})).toHaveAttribute('aria-current', 'page');
-    await page.getByRole('navigation', {name: 'Storage sections'}).getByRole('link', {name: 'Cleanup'}).click();
+    await page.getByRole('link', {name: /Inspect generated output/}).click();
+    await expect(page.locator('#cleanup-start')).toBeFocused();
+    await expect(page.locator('.cleanup-project')).toHaveCount(0);
     await runCleanup('Inspect cleanup candidates');
     const project = page.locator('.cleanup-project > summary').filter({hasText: 'sample-game'});
     await project.click();
