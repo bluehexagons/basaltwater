@@ -412,6 +412,26 @@ class TestScopedSetupLookup(unittest.TestCase):
         save_setup_command(config)
         return get_cache_path_for_host(config.host)
 
+    def test_misplaced_host_record_stops_lookup_inventory_and_replacement(self):
+        original = self._save_current(host="first.example")
+        destination = get_cache_path_for_host("second.example")
+        os.rename(original, destination)
+        with open(destination, "rb") as stream:
+            before = stream.read()
+        for operation in (lambda: load_setup_command("second.example"), load_all_setup_cache_records,
+                          lambda: self._save_current(host="second.example")):
+            with self.subTest(operation=operation), self.assertRaisesRegex(StateReadError, "filename"):
+                operation()
+        with open(destination, "rb") as stream:
+            self.assertEqual(stream.read(), before)
+
+    def test_oversized_setup_edit_preserves_the_readable_profile(self):
+        path = self._save_current()
+        with patch("lib.cache.DEFAULT_JSON_MAX_BYTES", os.path.getsize(path)):
+            with self.assertRaisesRegex(ValueError, "exceeds"):
+                self._save_current(friendly_name="A much longer display name")
+        self.assertEqual(load_setup_command("192.168.0.50").friendly_name, "New agent")
+
     def test_new_ip_does_not_scan_unrelated_legacy_state(self):
         self._save_legacy()
         with patch("lib.cache.iter_setup_cache_records", side_effect=AssertionError("unexpected inventory scan")):
@@ -483,6 +503,10 @@ class TestScopedSetupLookup(unittest.TestCase):
         self.assertIsNone(load_setup_command("stale-tag"))
         self.assertEqual(load_setup_command("New agent").host, "192.168.0.50")
         self.assertEqual(load_setup_command("production").tags, ["agents", "production"])
+        self.assertEqual(load_all_setup_cache_records(pattern="stale"), [])
+        matched, = load_all_setup_cache_records(pattern="PROD")
+        self.assertEqual(matched["name"], "New agent")
+        self.assertEqual(matched["tags"], ["agents", "production"])
 
     def test_shared_tag_retains_friendly_name_ordering(self):
         self._save_current(host="192.168.0.25", friendly_name="Zebra", tags=["shared"])

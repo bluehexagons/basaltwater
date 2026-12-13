@@ -12,6 +12,9 @@ from lib.types import JSON
 from lib.validation import validate_filesystem_path
 
 
+DEFAULT_JSON_MAX_BYTES = 1024 * 1024
+
+
 def _json_object(pairs: list[tuple[str, JSON]]) -> dict:
     result = {}
     for key, value in pairs:
@@ -43,7 +46,7 @@ def parse_json(content: str | bytes) -> JSON:
         raise ValueError("JSON nesting is too deep") from exc
 
 
-def read_json_file(path: str, *, max_bytes: int = 1024 * 1024, dir_fd: int | None = None) -> JSON:
+def read_json_file(path: str, *, max_bytes: int = DEFAULT_JSON_MAX_BYTES, dir_fd: int | None = None) -> JSON:
     """Read bounded JSON from a regular file without following the final symlink."""
     return parse_json(read_regular_file(path, max_bytes=max_bytes, dir_fd=dir_fd, label="JSON"))
 
@@ -126,13 +129,19 @@ def write_json_atomic(
     mode: int = 0o600,
     sort_keys: bool = False,
     indent: int | None = 2,
+    max_bytes: int | None = None,
     uid: int = -1,
     gid: int = -1,
 ) -> None:
-    """Serialize JSON and persist it through :func:`write_text_atomic`."""
+    """Check the serialized size against the reader's limit before replacing state."""
 
-    content = json.dumps(value, indent=indent, sort_keys=sort_keys, allow_nan=False) + "\n"
-    write_text_atomic(path, content, mode=mode, uid=uid, gid=gid)
+    content = (json.dumps(value, indent=indent, sort_keys=sort_keys, allow_nan=False) + "\n").encode("utf-8")
+    if max_bytes is not None:
+        if type(max_bytes) is not int or max_bytes <= 0:
+            raise ValueError("JSON read limit must be a positive integer")
+        if len(content) > max_bytes:
+            raise ValueError(f"JSON file exceeds {max_bytes} bytes: {path}")
+    write_bytes_atomic(path, content, mode=mode, uid=uid, gid=gid)
 
 
 def ensure_directory_durable(path: str) -> None:

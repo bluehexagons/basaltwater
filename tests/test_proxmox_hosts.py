@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
@@ -142,6 +143,14 @@ class TestRegistryRoundTrip(_WorkspaceFixture):
                 self.workspace,
             )
         self.assertFalse(os.path.exists(get_proxmox_hosts_path(self.workspace)))
+
+    def test_oversized_registry_change_keeps_previous_hosts(self) -> None:
+        host = ProxmoxHost(name="one", address="192.0.2.10")
+        path = save_proxmox_hosts([host], self.workspace)
+        with patch("lib.proxmox_hosts.DEFAULT_JSON_MAX_BYTES", os.path.getsize(path)):
+            with self.assertRaisesRegex(ValueError, "exceeds"):
+                add_proxmox_host(ProxmoxHost(name="two", address="192.0.2.20"), self.workspace)
+        self.assertEqual(load_proxmox_hosts(self.workspace), [host])
 
     def test_load_rejects_non_array(self) -> None:
         path = get_proxmox_hosts_path(self.workspace)

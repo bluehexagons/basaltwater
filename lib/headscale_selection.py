@@ -100,7 +100,7 @@ def reconcile_saved_selection(
     import stat
     import uuid
 
-    from lib.atomic_io import write_json_atomic
+    from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, write_json_atomic
     from lib.cache import _cache_path_for_host, _cache_record, _load_cache_file
     from lib.concurrency import resource_lock
     from lib.headscale_admin import approved_tags
@@ -187,4 +187,4 @@ def reconcile_saved_selection(
             with resource_lock("headscale-registry", root):
                 if read() != (original, selected, candidate):
                     raise ValueError("Saved selection changed during observation")
-                write_json_atomic(path, candidate, mode=0o600)
+                write_json_atomic(path, candidate, mode=0o600, max_bytes=DEFAULT_JSON_MAX_BYTES)

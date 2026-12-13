@@ -22,6 +22,12 @@ placeholders in terminal output. `list --json` emits recognized metadata and
 sanitized setup arguments, including the same placeholders. Invalid cache
 records stop the inventory with an error.
 
+Saved setup lookups and batch filters use the name and tags in the setup
+arguments, falling back to older display metadata when those fields are
+absent. A host that disagrees with its generated cache filename stops the
+operation. Setup cache and Proxmox registry writes check the serialized
+size against the 1 MiB read limit before replacing the previous file.
+
 Saved setup caches, machine/setup state, and deployment-target readers reject
 malformed JSON, wrong record shapes, unsafe file types, and unreadable files.
 Versioned readers accept legacy unversioned records and version 1; unsupported

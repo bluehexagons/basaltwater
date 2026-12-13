@@ -14,7 +14,7 @@ from typing import Optional, Any
 from lib.state_read import StateReadError, read_state_object
 from lib.config import RetiredSetupConfigError, SetupConfig, _normalize_nested_specs
 from lib.concurrency import resource_lock
-from lib.atomic_io import write_json_atomic
+from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, write_json_atomic
 from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
 from lib.nginx_validation import validate_nginx_path
 from lib.deploy_utils import parse_deploy_spec
@@ -37,12 +37,20 @@ def _get_entrypoint_metadata(operation: str) -> dict[str, str]:
     }
 
 
-def _cache_path_for_host(host: str, workspace: str | None = None) -> str:
-    cache_dir = get_setup_cache_dir(workspace) if workspace is not None else get_setup_cache_dir()
+def _cache_filename(host: str) -> str:
     normalized_host = host.lower().rstrip('.')
     safe_host = re.sub(r'[^a-zA-Z0-9._-]', '_', normalized_host)
     host_hash = hashlib.sha256(normalized_host.encode()).hexdigest()[:8]
-    return os.path.join(cache_dir, f"{safe_host}_{host_hash}.json")
+    return f"{safe_host}_{host_hash}.json"
+
+
+def _cache_path_for_host(host: str, workspace: str | None = None) -> str:
+    cache_dir = get_setup_cache_dir(workspace) if workspace is not None else get_setup_cache_dir()
+    return os.path.join(cache_dir, _cache_filename(host))
+
+
+def _write_cache_record(path: str, record: dict[str, Any]) -> None:
+    write_json_atomic(path, record, mode=0o600, max_bytes=DEFAULT_JSON_MAX_BYTES)
 
 
 def get_cache_path_for_host(host: str) -> str:
@@ -89,7 +97,7 @@ def update_proxmox_setup_ssh_identity(
         if data is None:
             raise ValueError("Proxmox setup cache disappeared during cluster join")
         data["args"]["ssh_key"] = ssh_key
-        write_json_atomic(cache_path, data, mode=0o600)
+        _write_cache_record(cache_path, data)
 
 
 def _get_history_path_for_run(host: str, operation: str, end_time: float) -> str:
@@ -196,7 +204,7 @@ def update_setup_provider_binding(
             raise ValueError(f"Saved setup provider binding changed during migration for {host}")
         current.update(updates)
         validate_setup_provider_binding(current)
-        write_json_atomic(cache_path, data, mode=0o600)
+        _write_cache_record(cache_path, data)
 
 
 def _write_history_entry(
@@ -295,7 +303,7 @@ def save_setup_command(
             if success is not None:
                 cache_data["last_success"] = success
 
-            write_json_atomic(cache_path, cache_data)
+            _write_cache_record(cache_path, cache_data)
 
         if start_time is not None and end_time is not None and success is not None:
             _write_history_entry(
@@ -322,7 +330,7 @@ def record_software_selection(host: str, profile: str, username: str, parameters
         if args != record["args"]:
             additions = {**record.get("software_additions", {}),
                          f'{parameters["kind"]}:{parameters["name"]}': time.time()}
-            write_json_atomic(path, {**record, "args": args, "software_additions": additions})
+            _write_cache_record(path, {**record, "args": args, "software_additions": additions})
 
 
 def _rewrite_cached_home_path(value: Any, old_home: str, new_home: str) -> Any:
@@ -418,7 +426,7 @@ def rename_setup_command(
             raise ValueError("Setup cache arguments are not an object")
         updated_args["username"] = new_username
         cache_data["args"] = updated_args
-        write_json_atomic(cache_path, cache_data, mode=0o600)
+        _write_cache_record(cache_path, cache_data)
 
 
 def _cache_record(path: str) -> dict[str, Any] | None:
@@ -433,6 +441,9 @@ def _cache_record(path: str) -> dict[str, Any] | None:
         or ("tags" in data and (not isinstance(data["tags"], list) or not all(isinstance(tag, str) for tag in data["tags"])))
     ):
         raise StateReadError(path, "invalid setup cache structure")
+    filename = os.path.basename(path)
+    if re.fullmatch(r".+_[0-9a-f]{8}\.json", filename) and filename != _cache_filename(data["host"]):
+        raise StateReadError(path, "saved host does not match the setup cache filename")
     return data
 
 
@@ -560,7 +571,7 @@ def update_setup_labels(
             else:
                 record.pop("tags", None)
         updated = _decode_setup_cache(path, selected.host, record)
-        write_json_atomic(path, record, mode=0o600)
+        _write_cache_record(path, record)
         return updated
 
 
@@ -609,11 +620,20 @@ def load_all_setup_cache_records(workspace: Optional[str] = None, *,
     needle = pattern.lower() if pattern else None
     records: list[dict[str, Any]] = []
     for path, record in iter_setup_cache_records(workspace):
-        if needle and not any(needle in label.lower() for label in (
-            record["host"], record.get("name", ""), *record.get("tags", []),
-        )):
+        name, tags = _setup_lookup_labels(path, record)
+        if needle and not any(needle in label.lower() for label in (record["host"], name or "", *tags)):
             continue
         _decode_setup_cache(path, record["host"], record)
+        # Match the names and tags used for exact setup lookups, including
+        # legacy records with stale or missing display metadata.
+        if name:
+            record["name"] = name
+        else:
+            record.pop("name", None)
+        if tags:
+            record["tags"] = tags
+        else:
+            record.pop("tags", None)
         records.append(record)
     return records
 

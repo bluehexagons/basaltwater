@@ -58,6 +58,16 @@ class TestAtomicIO(unittest.TestCase):
                 write_json_atomic(path, {"value": float("nan")})
             self.assertEqual(read_json_file(path), {"valid": True})
 
+    def test_bounded_json_write_counts_escaping_and_final_newline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "state.json")
+            write_json_atomic(path, "é", max_bytes=9)
+            self.assertEqual(read_json_file(path, max_bytes=9), "é")
+            for limit in (8, 0, True):
+                with self.subTest(limit=limit), self.assertRaises(ValueError):
+                    write_json_atomic(path, "ü", max_bytes=limit)
+                self.assertEqual(read_json_file(path), "é")
+
     def test_rename_syncs_both_parents_after_move(self):
         with tempfile.TemporaryDirectory() as directory:
             source = os.path.join(directory, "source")

@@ -13,7 +13,7 @@ import os
 from dataclasses import asdict, dataclass, field, replace
 from typing import Optional, cast
 
-from lib.atomic_io import read_json_file, write_json_atomic
+from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, read_json_file, write_json_atomic
 from lib.state_read import StateReadError
 from lib.concurrency import resource_lock
 from lib.types import JSONDict, JSONList
@@ -233,7 +233,7 @@ def _save_proxmox_hosts_unlocked(
     ensure_workspace_dir(workspace)
     path = get_proxmox_hosts_path(workspace)
     payload = [host.to_dict() for host in hosts]
-    write_json_atomic(path, payload, mode=0o600, sort_keys=True)
+    write_json_atomic(path, payload, mode=0o600, sort_keys=True, max_bytes=DEFAULT_JSON_MAX_BYTES)
     return path
 
 
@@ -438,5 +438,5 @@ def remove_proxmox_host(
         if len(retained) == len(raw):
             return False
         ensure_workspace_dir(workspace)
-        write_json_atomic(path, retained, mode=0o600, sort_keys=True)
+        write_json_atomic(path, retained, mode=0o600, sort_keys=True, max_bytes=DEFAULT_JSON_MAX_BYTES)
         return True
