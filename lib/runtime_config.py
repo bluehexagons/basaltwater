@@ -13,6 +13,13 @@ from typing import Optional, Any
 from lib.notifications import normalize_notification_strict_https, notification_strict_https_from_state
 
 
+def _runtime_https_policy(value: object, ca_file: object) -> bool | None:
+    """Keep omitted policy distinguishable for automatic panel trust."""
+    if value is None and not ca_file:
+        return None
+    return normalize_notification_strict_https(value, ca_file)
+
+
 @dataclass
 class RuntimeConfig:
     """Lightweight runtime configuration for storage operations.
@@ -67,7 +74,7 @@ class RuntimeConfig:
             smb_mounts=data.get("smb_mounts"),
             storage_mounts=data.get("storage_mounts"),
             notification_level=data.get("notification_level"),
-            notification_strict_https=normalize_notification_strict_https(
+            notification_strict_https=_runtime_https_policy(
                 notification_strict_https_from_state(data), data.get("notification_ca_file"),
             ),
             notification_ca_file=data.get("notification_ca_file"),
@@ -99,7 +106,7 @@ class RuntimeConfig:
             smb_mounts=config.smb_mounts,
             storage_mounts=getattr(config, "storage_mounts", None) or [],
             notification_level=getattr(config, 'notification_level', None),
-            notification_strict_https=normalize_notification_strict_https(
+            notification_strict_https=_runtime_https_policy(
                 getattr(config, "notification_strict_https", None), getattr(config, "notification_ca_file", None),
             ),
             notification_ca_file=getattr(config, "notification_ca_file", None),

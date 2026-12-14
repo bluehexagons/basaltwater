@@ -132,7 +132,7 @@ def validate_cachyos_config(config: SetupConfig) -> None:
     )
 
     validate_notification_args(config.notify_specs)
-    if any(kind != "webhook" for kind, _ in config.notify_specs or []):
+    if any(kind not in ("webhook", "web-panel") for kind, _ in config.notify_specs or []):
         raise ValueError("agent_cachyos supports webhook notifications only; mailbox is unsupported")
     normalize_notification_level(config.notification_level)
     normalize_notification_ca_file(

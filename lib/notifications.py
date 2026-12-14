@@ -42,6 +42,8 @@ NotificationStatus = Literal["good", "info", "warning", "error"]
 NotificationState = Literal["firing", "resolved", "success"]
 NotificationDeliveryPolicy = Literal["always", "signal"]
 NotificationLevel = Literal["verbose", "normal", "warning", "error", "off"]
+NotificationType = Literal["webhook", "web-panel", "mailbox"]
+NOTIFICATION_TYPES: tuple[NotificationType, ...] = ("webhook", "web-panel", "mailbox")
 
 NOTIFICATION_LEVELS: tuple[NotificationLevel, ...] = (
     "verbose",
@@ -68,6 +70,7 @@ class WebhookFailure(StrEnum):
     CA_FILE = "ca_file"
     PANEL_CA = "panel_ca"
     CERTIFICATE = "certificate"
+    CERTIFICATE_WARNING = "certificate_warning"
     TLS = "tls"
     HTTP = "http"
     CONNECTION = "connection"
@@ -89,7 +92,10 @@ _WEBHOOK_FAILURE_GUIDANCE = {
 
 def webhook_failure_guidance(failures: Iterable[WebhookFailure]) -> str:
     """Describe delivery failures without revealing targets or exception details."""
-    categories = sorted(set(failures) or {WebhookFailure.UNKNOWN})
+    categories = sorted({
+        WebhookFailure.CERTIFICATE if category == WebhookFailure.CERTIFICATE_WARNING else category
+        for category in failures
+    } or {WebhookFailure.UNKNOWN})
     return " ".join(_WEBHOOK_FAILURE_GUIDANCE[category] for category in categories)
 
 
@@ -98,7 +104,7 @@ class _WebhookCAError(RuntimeError):
 
 
 def _classify_webhook_failure(error: Exception) -> WebhookFailure:
-    if isinstance(error, PanelTrustError):
+    if isinstance(error, PanelTrustError) and not isinstance(error.__cause__, ssl.SSLCertVerificationError):
         return WebhookFailure.PANEL_CA
     if isinstance(error, _WebhookCAError):
         return WebhookFailure.CA_FILE
@@ -119,23 +125,35 @@ def _classify_webhook_failure(error: Exception) -> WebhookFailure:
 class NotificationConfig:
     """Configuration for a notification target."""
     
-    type: Literal["webhook", "mailbox"]
+    type: NotificationType
     target: str = field(repr=False)
     level: NotificationLevel = DEFAULT_NOTIFICATION_LEVEL
     strict_https: bool | None = None
     ca_file: str | None = field(default=None, repr=False)
+    implicit_tls: bool = field(init=False, default=False)
+    auto_enroll: bool = field(init=False, default=False)
 
     def __post_init__(self) -> None:
         if isinstance(self.target, str):
             self.target = self.target.strip()
         self.level = normalize_notification_level(self.level)
+        self.implicit_tls = self.strict_https is None and not self.ca_file and not self.has_panel_pin
         self.strict_https = normalize_notification_strict_https(self.strict_https, self.ca_file)
         if self.has_panel_pin:
             self.strict_https = True
+        if self.type == "webhook" and isinstance(self.target, str) and is_panel_link(self.target):
+            self.type = "web-panel"
+        if self.type == "web-panel" and self.implicit_tls:
+            try:
+                validate_lan_panel(self.target)
+            except ValueError:
+                pass
+            else:
+                self.auto_enroll = True
 
     @property
     def has_panel_pin(self) -> bool:
-        if self.type != "webhook" or not isinstance(self.target, str):
+        if self.type not in ("webhook", "web-panel") or not isinstance(self.target, str):
             return False
         _, pin = split_panel_fragment(self.target.partition("#")[2])
         return pin is not None
@@ -151,11 +169,11 @@ class NotificationConfig:
             raise ValueError("Invalid notification config format")
         
         notif_type, target = parts
-        if notif_type not in ["webhook", "mailbox"]:
+        if notif_type not in NOTIFICATION_TYPES:
             raise ValueError(f"Invalid notification type: {notif_type}")
 
         config = cls(
-            type=cast(Literal["webhook", "mailbox"], notif_type),
+            type=cast(NotificationType, notif_type),
             target=target.strip(),
         )
         validate_notification_config(config)
@@ -264,33 +282,41 @@ class NotificationSender:
                 validate_notification_config(config)
                 if not _should_deliver(notification, config.level):
                     # Check trust and reachability before the first alert.
-                    if notification.job == "setup" and config.level != "off" and config.has_panel_pin:
-                        _probe_pinned_webhook(config.target)
+                    if (notification.job == "setup" and config.level != "off"
+                            and (config.has_panel_pin or config.auto_enroll)):
+                        _probe_pinned_webhook(config.target, automatic=config.auto_enroll)
                     suppressed_levels.add(config.level)
                     continue
                 eligible_count += 1
-                if config.type == "webhook":
+                if config.type in ("webhook", "web-panel"):
                     self._send_webhook(
                         config.target,
                         notification,
                         strict_https=config.strict_https,
                         ca_file=config.ca_file,
+                        automatic=config.auto_enroll,
                     )
                 elif config.type == "mailbox":
                     self._send_mailbox(config.target, notification)
             except Exception as e:
                 all_succeeded = False
-                if config.type == "webhook" and self.webhook_failures is not None:
-                    self.webhook_failures.add(_classify_webhook_failure(e))
+                category = _classify_webhook_failure(e)
+                if config.type in ("webhook", "web-panel"):
+                    if config.implicit_tls and category == WebhookFailure.CERTIFICATE:
+                        category = WebhookFailure.CERTIFICATE_WARNING
+                    if self.webhook_failures is not None:
+                        self.webhook_failures.add(category)
                 if self.logger:
                     log_event(
                         self.logger,
                         "Notification delivery failed",
-                        level=ERROR,
+                        level=WARNING if category == WebhookFailure.CERTIFICATE_WARNING else ERROR,
                         job=notification.job,
                         notification_type=config.type,
                         target=_redact_notification_target(config),
-                        error=str(e),
+                        error=(webhook_failure_guidance([category]) if category in {
+                            WebhookFailure.CERTIFICATE, WebhookFailure.CERTIFICATE_WARNING,
+                        } else str(e)),
                     )
 
         if eligible_count == 0 and suppressed_levels and self.logger:
@@ -314,11 +340,12 @@ class NotificationSender:
         *,
         strict_https: bool | None = None,
         ca_file: str | None = None,
+        automatic: bool = False,
     ) -> None:
         """Send webhook notification via HTTP POST."""
         request_url, bearer_token, digest = _webhook_request_target(url)
         panel_tls = _panel_context_for_target(
-            request_url, digest, enroll=notification.job == "setup",
+            request_url, digest, enroll=notification.job == "setup", automatic=automatic,
         )
         data = json.dumps(notification.to_dict()).encode('utf-8')
         headers = {
@@ -581,13 +608,13 @@ def parse_notification_args(
             continue
         
         notif_type, target = notify_arg
-        if notif_type not in ["webhook", "mailbox"] or not isinstance(target, str):
+        if notif_type not in NOTIFICATION_TYPES or not isinstance(target, str):
             continue
         config = NotificationConfig(
-            type=cast(Literal["webhook", "mailbox"], notif_type),
+            type=cast(NotificationType, notif_type),
             target=target.strip(),
             level=level,
-            strict_https=strict_tls,
+            strict_https=None if strict_https is None else strict_tls,
             ca_file=ca_file,
         )
         try:
@@ -608,7 +635,7 @@ def validate_notification_config(config: NotificationConfig) -> None:
 
     if (
         not isinstance(config.type, str)
-        or config.type not in {"webhook", "mailbox"}
+        or config.type not in NOTIFICATION_TYPES
         or not isinstance(config.target, str)
     ):
         raise ValueError("Invalid notification configuration")
@@ -620,7 +647,11 @@ def validate_notification_config(config: NotificationConfig) -> None:
     if not target:
         raise ValueError(f"Notification target for {config.type} must not be empty")
 
-    if config.type == "webhook":
+    if config.type in ("webhook", "web-panel"):
+        if config.type == "web-panel":
+            if not is_panel_link(target):
+                raise ValueError("Invalid web panel link")
+            return
         try:
             _webhook_request_target(target)
         except ValueError:
@@ -674,9 +705,24 @@ def _webhook_request_target(target: str) -> tuple[str, str | None, str | None]:
     return parsed._replace(fragment="").geturl(), bearer_token, digest or None
 
 
+def is_panel_link(target: str) -> bool:
+    """Recognize only canonical HTTPS ingest links with a valid bearer token."""
+    if "#" not in target or "?" in target:
+        return False
+    from common.web_panel_events import WEB_PANEL_NOTIFICATION_ENDPOINT
+
+    try:
+        url, token, _ = _webhook_request_target(target)
+    except ValueError:
+        return False
+    return bool(token and urllib.parse.urlsplit(url).path == WEB_PANEL_NOTIFICATION_ENDPOINT)
+
+
 def _panel_context_for_target(
-    request_url: str, digest: str | None, *, enroll: bool = False,
+    request_url: str, digest: str | None, *, enroll: bool = False, automatic: bool = False,
 ) -> ssl.SSLContext | None:
+    if automatic and not digest:
+        return lan_panel_context(request_url, enroll=enroll, automatic=True)
     if not digest:
         return None
     if digest == LAN_FIRST_USE:
@@ -702,13 +748,13 @@ def validate_notification_args(notify_args: Optional[list[list[str]]]) -> None:
         notif_type, target = notify_arg
         if (
             not isinstance(notif_type, str)
-            or notif_type not in ["webhook", "mailbox"]
+            or notif_type not in NOTIFICATION_TYPES
         ):
             raise ValueError(f"Invalid notification type: {notif_type}")
         if not isinstance(target, str):
             raise ValueError(f"Notification target for {notif_type} must be text")
         validate_notification_config(
-            NotificationConfig(type=cast(Literal["webhook", "mailbox"], notif_type), target=target)
+            NotificationConfig(type=cast(NotificationType, notif_type), target=target)
         )
 
 
@@ -972,7 +1018,7 @@ def _redact_notification_target(config: NotificationConfig) -> str:
 def notification_target_summary(notification_type: str, target: str) -> str:
     """Return a display-safe target without endpoint paths or credentials."""
 
-    if notification_type == "webhook":
+    if notification_type in ("webhook", "web-panel"):
         try:
             request_url, _, _ = _webhook_request_target(target)
             parsed = urllib.parse.urlsplit(request_url)
@@ -1036,10 +1082,10 @@ def _open_webhook_request(
     return opener.open(request, timeout=NETWORK_TIMEOUT_SECONDS)
 
 
-def _probe_pinned_webhook(target: str) -> None:
+def _probe_pinned_webhook(target: str, *, automatic: bool = False) -> None:
     """Verify the pinned HTTPS origin without sending notification data."""
     request_url, _, digest = _webhook_request_target(target)
-    context = _panel_context_for_target(request_url, digest, enroll=True)
+    context = _panel_context_for_target(request_url, digest, enroll=True, automatic=automatic)
     parsed = urllib.parse.urlsplit(request_url)
     origin = parsed._replace(path="/", query="").geturl()
     request = urllib.request.Request(origin, method="HEAD")

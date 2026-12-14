@@ -188,6 +188,115 @@ class CachyOSNotificationTests(unittest.TestCase):
                 self.assertEqual(remote_setup.run_cachyos_setup(restored), 0)
                 self.assertIs(self.request.call_args.kwargs["strict_https"], strict)
 
+    def test_default_certificate_warning_never_claims_delivery_or_masks_other_failures(self):
+        for flags, state in (
+            ((), "deferred"),
+            (("--notification-strict-https",), "failed"),
+            (("--notification-ca-file", "/fixture/ca.pem"), "failed"),
+            (("--notify", "webhook", "https://other.example/hook"), "failed"),
+        ):
+            with self.subTest(flags=flags):
+                config = self.webhook_config(*flags)
+                self.request.reset_mock()
+                self.request.side_effect = [
+                    URLError(ssl.SSLCertVerificationError(1, TARGET)),
+                    HTTPError(TARGET, 403, "private", None, None),
+                ]
+                with patch("sys.stderr", new_callable=io.StringIO) as output:
+                    self.assertEqual(remote_setup.run_cachyos_setup(config), 0)
+                self.assertEqual("Notification error:" in output.getvalue(),
+                                 bool(config.notification_strict_https or config.notification_ca_file))
+                self.assertNotIn(TOKEN, output.getvalue())
+                self.assertEqual(self.request.call_count, len(config.notify_specs))
+                self.assertTrue(self.request.call_args.kwargs["strict_https"])
+                receipt = self.record.with_name("last-notification.json").read_text()
+                self.assertEqual(json.loads(receipt)["delivery"], "failed")
+                actual, reason = notification_state.collect_notification_health(config)
+                self.assertEqual(actual, state)
+                self.assertEqual("Warning" in reason, state == "deferred")
+                self.assertNotIn(TOKEN, receipt + reason)
+                if not flags:
+                    strict = self.webhook_config("--notification-strict-https")
+                    self.assertIn("different", notification_state.collect_notification_health(strict)[1])
+
+    def test_saved_lan_webhook_enrolls_once_and_reuses_verified_origin(self):
+        from lib import notification_trust as trust
+
+        target = TARGET.replace("panel.example", "192.168.1.42:9443")
+        config = self.config("--notify", "webhook", target)
+        refresh.save_successful_setup(config)
+        saved = refresh.load_saved_setup()[1]
+        state = self.home / "trust" / "pin.json"
+        unknown = ssl.SSLCertVerificationError(1, "unknown issuer")
+        unknown.verify_code = 20
+        with patch.object(trust, "_lan_pin_path", return_value=(state, os.geteuid())), \
+                patch.object(trust, "resource_lock", return_value=nullcontext()), \
+                patch.object(trust, "_download", return_value=b"fixture CA") as download, \
+                patch.object(trust.http.client, "HTTPSConnection") as peer, \
+                patch.object(ssl.SSLContext, "load_verify_locations"):
+            peer.return_value.connect.side_effect = [unknown, None]
+            self.assertEqual(remote_setup.run_cachyos_setup(saved), 0)
+            self.assertTrue(state.exists())
+            self.assertNotIn(TOKEN, state.read_text())
+            self.assertEqual(peer.return_value.connect.call_count, 2)
+            peer.return_value.request.assert_not_called()
+            self.assertEqual(notification_state.collect_notification_health(saved)[0], "available")
+            configs = notifications.notification_configs_from_state(saved.to_dict())
+            self.assertEqual(configs[0].type, "web-panel")
+            event = notifications.Notification("test", "sync", "warning", "fixture")
+            self.assertTrue(notifications.NotificationSender(configs).send(event))
+            download.assert_called_once_with("192.168.1.42")
+            self.assertEqual(self.request.call_count, 2)
+            for call in self.request.call_args_list:
+                self.assertEqual(call.args[0].get_header("Authorization"), "Bearer " + TOKEN)
+                self.assertEqual(call.args[0].full_url, target.partition("#")[0])
+                self.assertEqual(call.kwargs["panel_tls"].verify_mode, ssl.CERT_REQUIRED)
+
+    def test_automatic_enrollment_skips_working_tls_and_rejects_wrong_hostname(self):
+        from lib import notification_trust as trust
+
+        target = TARGET.replace("panel.example", "[fd12::1]")
+        config = self.config("--notify", "webhook", target, "--notification-level", "warning")
+        mismatch = ssl.SSLCertVerificationError(1, "wrong hostname")
+        mismatch.verify_code = 62
+        with patch.object(trust, "_lan_pin_path", return_value=(self.home / "pin", os.geteuid())), \
+                patch.object(trust, "resource_lock", return_value=nullcontext()), \
+                patch.object(trust, "_download") as download, \
+                patch.object(trust.http.client, "HTTPSConnection") as peer:
+            self.assertEqual(remote_setup.run_cachyos_setup(config), 0)
+            request = self.request.call_args.args[0]
+            self.assertEqual(request.get_method(), "HEAD")
+            self.assertEqual(request.header_items(), [])
+            peer.return_value.connect.side_effect = mismatch
+            self.assertEqual(remote_setup.run_cachyos_setup(config), 0)
+            self.assertIn("Warning", notification_state.collect_notification_health(config)[1])
+            self.request.assert_called_once()
+            download.assert_not_called()
+
+    def test_panel_detection_respects_explicit_policy_and_exact_link_shape(self):
+        target = TARGET.replace("panel.example", "192.168.1.42")
+        for link, kind in ((target, "web-panel"), (TARGET, "web-panel"),
+                           (target.replace("#", "?secret=yes#"), "webhook"),
+                           (target.replace("notifications", "notifications/"), "webhook"),
+                           (target.partition("#")[0], "webhook")):
+            config, = notifications.parse_notification_args([["webhook", link]])
+            self.assertEqual(config.type, kind)
+            self.assertEqual(config.auto_enroll, link == target)
+        for policy in ({"strict_https": True}, {"strict_https": False}, {"ca_file": "/fixture/ca.pem"}):
+            config, = notifications.parse_notification_args([["webhook", target]], **policy)
+            self.assertFalse(config.auto_enroll)
+        args = self.parser.parse_args(["refresh", "--notify", "web-panel", "-"])
+        with patch("sys.stdin.isatty", return_value=True), patch("getpass.getpass", return_value=target):
+            _, merged = refresh._merge_overrides(
+                refresh._replay_arguments(self.config("--notify", "webhook", target)), args.setup_overrides,
+            )
+        self.assertEqual(merged.notify_specs, [["webhook", target]])
+        explicit = self.config("--notify", "web-panel", target, "--notify", "webhook", target)
+        self.assertEqual(len(notifications.parse_notification_args(explicit.notify_specs)), 1)
+        with self.assertRaisesRegex(ValueError, "panel link"):
+            self.config("--notify", "web-panel", "https://other.example/hook")
+        self.request.assert_not_called()
+
     def test_legacy_failed_receipt_keeps_generic_guidance(self):
         config = self.webhook_config()
         remote_setup.run_cachyos_setup(config)

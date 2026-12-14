@@ -76,20 +76,17 @@ def _replay_arguments(config: SetupConfig, *, include_one_shot: bool = False) ->
 
 def _merge_webhooks(saved: list[list[str]], additions: list[list[str]]) -> list[list[str]]:
     """Keep unrelated destinations, replacing credentials for a pinned panel."""
-    from common.web_panel_events import WEB_PANEL_NOTIFICATION_ENDPOINT
     from lib.notification_trust import LAN_FIRST_USE, split_panel_fragment
-    from lib.notifications import validate_notification_args
+    from lib.notifications import is_panel_link, validate_notification_args
 
     validate_notification_args(additions)
 
     def panel(spec: list[str]) -> tuple[str, int] | None:
-        if spec[0] != "webhook":
+        if spec[0] not in ("webhook", "web-panel") or not is_panel_link(spec[1].strip()):
             return None
         url = urlsplit(spec[1].strip())
-        if (url.scheme == "https" and url.hostname and url.path == WEB_PANEL_NOTIFICATION_ENDPOINT
-                and not url.query and url.fragment):
-            return url.hostname, url.port or 443
-        return None
+        assert url.hostname
+        return url.hostname, url.port or 443
 
     result = list(saved)
     for spec in additions:

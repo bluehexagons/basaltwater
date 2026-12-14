@@ -84,6 +84,12 @@ selection to the new process through a private memory file descriptor.
 Entering a literal URL on the command line can expose it in process listings
 and shell history.
 
+Refresh recognizes saved HTTPS panel bearer links automatically. For a private
+IP with an unknown issuer and no explicit TLS policy, refresh uses
+[first-use LAN enrollment](../services/notifications.md#upgrade-a-saved-token-only-link).
+The initial download relies on a trusted LAN. Use a verified panel hash or
+`--notification-strict-https` on shared networks. No token re-entry is needed.
+
 Repeatable `--notify` adds targets without exact duplicates. A new link
 with a verified CA hash replaces prior bearer links for the same HTTPS panel
 host, port and `/api/v1/notifications` path. Refresh rejects a token-only
@@ -115,6 +121,10 @@ the HTTPS listener without posting an event. The doctor defers records from
 different selections or older completed setups. Setups made before this
 record was introduced have no historical delivery evidence. The setup report
 marks its own notification pending because delivery happens after it is saved.
+
+If only default-policy certificate checks fail, doctor shows a warning as
+`deferred`. The receipt still records incomplete delivery. Explicit strict
+checking, CA files, pins and unrelated delivery failures retain `failed` status.
 
 For an HTTPS certificate verification failure, check the receiver hostname and
 certificate chain. For a private CA, obtain and verify the CA through a trusted

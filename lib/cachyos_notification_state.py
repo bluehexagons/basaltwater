@@ -42,7 +42,8 @@ def _configuration(config: SetupConfig) -> tuple[int, str]:
     )
     # Match future observations to this selection without persisting endpoint
     # paths, query secrets, tokens, or exception output in the receipt.
-    canonical = sorted((target.type, target.target, target.level, target.strict_https) for target in targets)
+    canonical = sorted((target.type, target.target, target.level,
+                        None if target.implicit_tls else target.strict_https) for target in targets)
     payload = [canonical, config.notification_ca_file] if config.notification_ca_file else canonical
     return len(targets), hashlib.sha256(json.dumps(payload).encode()).hexdigest()
 
@@ -138,6 +139,8 @@ def collect_notification_health(config: SetupConfig) -> tuple[str, str]:
                 raise ValueError("Inconsistent notification receipt")
             return "deferred", "Latest successful setup notification suppressed by delivery level; no receiver delivery attempted."
         if value["delivery"] == "failed":
+            if failures == {WebhookFailure.CERTIFICATE_WARNING}:
+                return "deferred", f"Warning: Last setup webhook delivery incomplete. {webhook_failure_guidance(failures)}"
             return "failed", f"Last setup webhook delivery incomplete. {webhook_failure_guidance(failures)}"
         outcome = "successful" if value["setup_succeeded"] else "failed"
         return "available", f"Last {outcome} setup result accepted by all {count} configured webhook targets; downstream processing is not verified."

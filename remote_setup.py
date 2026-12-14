@@ -32,7 +32,7 @@ from lib.machine_state import (
     save_machine_state,
     save_setup_config,
 )
-from lib.notifications import WebhookFailure, send_setup_notification, webhook_failure_guidance
+from lib.notifications import WebhookFailure, parse_notification_args, send_setup_notification, webhook_failure_guidance
 from lib.operation_state import OperationRecord, OperationStateStore
 from lib.remote_utils import detect_os, is_dry_run, set_dry_run
 from lib.security_activity import record_setup_activity
@@ -260,7 +260,9 @@ def _send_setup_notification(
             if failures
             else "Check the saved notification targets, receiver connectivity, and local mail configuration."
         )
-        print(f"  ⚠ Setup notification delivery was incomplete. {guidance}", file=sys.stderr)
+        trust_error = failures & {WebhookFailure.CERTIFICATE, WebhookFailure.CA_FILE, WebhookFailure.PANEL_CA}
+        prefix = "Notification error:" if trust_error else "⚠"
+        print(f"  {prefix} Setup notification delivery was incomplete. {guidance}", file=sys.stderr)
     return delivered
 
 
@@ -823,6 +825,12 @@ def _run_cachyos_setup_locked(config: SetupConfig) -> int:
     _print_setup_banner(f"CachyOS Workstation Setup ({config.system_type})")
     print(f"User: {config.username}")
     print(f"Agent tools: {', '.join(config.selected_agent_tools())}", flush=True)
+    targets = parse_notification_args(
+        config.notify_specs, config.notification_level, config.notification_strict_https, config.notification_ca_file,
+    )
+    if any(target.auto_enroll and target.level != "off" for target in targets):
+        print("Web panel notifications can enroll a private CA on first use. "
+              "Use --notification-strict-https outside a trusted LAN.")
 
     if config.dry_run:
         preflight_cachyos(config)

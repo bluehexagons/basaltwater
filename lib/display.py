@@ -609,6 +609,8 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
             elif target.startswith("https://"):
                 if notification_config.has_panel_pin:
                     target += " (strict HTTPS with pinned panel CA)"
+                elif notification_config.auto_enroll:
+                    target += " (verified HTTPS with automatic LAN CA enrollment)"
                 elif not notification_config.strict_https:
                     target += " (HTTPS certificate verification disabled)"
                 elif notification_config.ca_file:

@@ -18,6 +18,7 @@ basaltw setup server_lite fileserver admin \
 | Target | Value | Delivery |
 | --- | --- | --- |
 | `webhook` | `http://` or `https://` URL | Schema-version-2 JSON `POST` |
+| `web-panel` | HTTPS panel bearer link | Same as a recognized panel webhook, with link validation |
 | `lan-panel` | HTTPS panel bearer link with a private IP | Same webhook delivery, with first-use enrollment during setup |
 | `mailbox` | Email address | Target machine's `mail` command and local mail transport |
 
@@ -28,8 +29,10 @@ the real target before replaying a command. The saved target remains available
 to scheduled notification jobs.
 
 HTTPS webhook delivery verifies the certificate chain and hostname by default.
-Existing senders that relied on the former default now require a trusted
-certificate. For a private CA, install its verified public certificate in the
+With no explicit TLS policy, certificate verification errors produce a warning
+and leave delivery incomplete. The sender never retries with verification
+disabled. An explicit strict policy, CA file or panel pin makes verification
+errors delivery failures. For a private CA, install its verified public certificate in the
 sender's trust store or pass
 `--notification-ca-file /etc/basaltwater/receiver-ca.pem` to add a sender-local
 CA bundle. Use `--notification-strict-https` to re-enable verification after
@@ -154,6 +157,20 @@ or IP covered by the certificate. [VM CA trust](client-ca-trust.md)
 
 ### Upgrade a saved token-only link
 
+Setup, refresh and scheduled jobs recognize an HTTPS webhook with the exact
+`/api/v1/notifications` path, no query and a valid bearer fragment as a web
+panel. Existing commands and saved targets keep their compatible webhook
+spelling. Use `--notify web-panel -` to require this link format at entry.
+
+For a private IP on a trusted LAN, setup and refresh reuse an existing origin
+pin or try system trust first. If the issuer is unknown or self-signed, they
+automatically [enroll the panel CA](#enroll-on-a-trusted-lan). The first
+download relies on the security of that LAN. On an untrusted network, use a
+verified hash or `--notification-strict-https` before refresh. Explicit TLS
+settings and CA files disable automatic enrollment. DNS names and public IPs
+need system trust, a CA file or a verified hash. Scheduled jobs never enroll
+a LAN CA. Dry runs and level `off` skip network checks.
+
 If a Debian sender reports a certificate verification failure after a
 refresh, check the panel hostname and issuer. For a private panel CA, get
 the public PEM file hash from the trusted panel console or SSH as above.
@@ -192,7 +209,7 @@ that already include a hash continue to use it.
 
 Debian stores LAN pins under `/etc/basaltwater/notification-trust`. User
 setup stores them under `~/.local/state/basaltwater/notification-trust`.
-Scheduled jobs require an existing pin, and setup reuses it on reruns.
+Explicit `lan-panel` jobs require an existing pin, and setup reuses it on reruns.
 After a CA rotation, supply a full link with the newly verified hash. The
 system trust store is unaffected.
 

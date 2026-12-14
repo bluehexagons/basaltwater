@@ -1,4 +1,4 @@
-"""Enroll a panel CA for one webhook using a pin or explicit LAN first use."""
+"""Enroll a panel CA for one webhook using a pin or LAN first use."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def validate_lan_panel(url: str) -> None:
     from common.web_panel_events import WEB_PANEL_NOTIFICATION_ENDPOINT
 
     parsed = urlsplit(url)
-    if (parsed.scheme != "https" or not parsed.hostname or parsed.query
+    if (parsed.scheme != "https" or not parsed.hostname or "%" in parsed.hostname or parsed.query
             or parsed.path != WEB_PANEL_NOTIFICATION_ENDPOINT):
         raise ValueError("LAN CA enrollment requires an HTTPS panel ingest URL")
     address = ipaddress.ip_address(validate_network_ip(parsed.hostname, "LAN panel IP"))
@@ -62,19 +62,17 @@ def validate_lan_panel(url: str) -> None:
 
 def pin_saved_panel(specs: list[list[str]] | None, host: str, digest: str) -> list[list[str]]:
     """Update exactly one saved panel link without exposing or retyping its token."""
-    from common.web_panel_events import WEB_PANEL_NOTIFICATION_ENDPOINT
-    from lib.notifications import validate_notification_args
+    from lib.notifications import is_panel_link, validate_notification_args
 
     validate_panel_pin(host, digest)
     validate_notification_args(specs)
     result = list(specs or [])
     matches = []
     for index, (kind, target) in enumerate(result):
-        if kind != "webhook":
+        if kind not in ("webhook", "web-panel") or not is_panel_link(target.strip()):
             continue
         url = urlsplit(target.strip())
-        if (url.scheme == "https" and url.hostname == host.lower()
-                and url.path == WEB_PANEL_NOTIFICATION_ENDPOINT and not url.query and url.fragment):
+        if url.hostname == host.lower():
             matches.append(index)
     if len(matches) != 1:
         raise ValueError("Expected exactly one saved HTTPS panel bearer link for the specified host")
@@ -157,8 +155,8 @@ def _read_lan_pin(path: Path, owner: int) -> ssl.SSLContext:
     return _context(pem)
 
 
-def lan_panel_context(url: str, *, enroll: bool) -> ssl.SSLContext:
-    """Use an existing origin pin or enroll it once during an opted-in setup."""
+def lan_panel_context(url: str, *, enroll: bool, automatic: bool = False) -> ssl.SSLContext | None:
+    """Prefer existing pins. Auto-detected links can also use system trust."""
     validate_lan_panel(url)
     parsed = urlsplit(url)
     host = parsed.hostname
@@ -170,6 +168,8 @@ def lan_panel_context(url: str, *, enroll: bool) -> ssl.SSLContext:
         try:
             return _read_lan_pin(path, owner)
         except FileNotFoundError:
+            if automatic and not enroll:
+                return None
             if not enroll or owner != os.geteuid():
                 raise PanelTrustError("LAN panel CA needs enrollment during setup") from None
         with resource_lock("notification-trust", str(path)):
@@ -177,6 +177,21 @@ def lan_panel_context(url: str, *, enroll: bool) -> ssl.SSLContext:
                 return _read_lan_pin(path, owner)
             except FileNotFoundError:
                 pass
+            if automatic:
+                # Avoid enrolling an unauthenticated CA for a working endpoint.
+                # This handshake carries neither a bearer token nor an event.
+                system = ssl.create_default_context()
+                peer = http.client.HTTPSConnection(host, port, context=system, timeout=10)
+                try:
+                    peer.connect()
+                    return system
+                except ssl.SSLCertVerificationError as exc:
+                    # Only an unknown issuer or self-signed chain warrants
+                    # enrollment. Never try to fix an expired or mismatched leaf.
+                    if getattr(exc, "verify_code", None) not in {18, 19, 20, 21}:
+                        raise
+                finally:
+                    peer.close()
             data = _download(host)
             if len(data) > _MAX_BYTES:
                 raise PanelTrustError("LAN panel CA file is too large")

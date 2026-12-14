@@ -57,12 +57,12 @@ def _prompt_device_pairing_credentials(args: Any) -> None:
 def prompt_for_webhook_targets(specs: list[list[str]] | None) -> None:
     """Resolve hidden URL entry and the explicit LAN trust selection."""
     from lib.notification_trust import LAN_SUFFIX, split_panel_fragment, validate_lan_panel
-    from lib.notifications import validate_notification_args
+    from lib.notifications import is_panel_link, validate_notification_args
 
     if not specs:
         return
     for index, (kind, target) in enumerate(specs):
-        if kind not in ("webhook", "lan-panel") or (kind == "webhook" and target != "-"):
+        if kind not in ("webhook", "lan-panel", "web-panel") or (kind == "webhook" and target != "-"):
             continue
         if target == "-":
             if not sys.stdin.isatty():
@@ -74,6 +74,8 @@ def prompt_for_webhook_targets(specs: list[list[str]] | None) -> None:
                 except (getpass.GetPassWarning, EOFError, KeyboardInterrupt, OSError):
                     raise ValueError("Could not read a hidden webhook URL") from None
         validate_notification_args([["webhook", target]])
+        if kind == "web-panel" and not is_panel_link(target):
+            raise ValueError("Web panel notifications require an HTTPS panel bearer link")
         if kind == "lan-panel":
             fragment = target.partition("#")[2]
             token, pin = split_panel_fragment(fragment)
