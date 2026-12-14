@@ -18,6 +18,7 @@ from lib.atomic_io import write_text_atomic
 from lib.config import SetupConfig
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.release_management import (
+    GitHubReleaseUnavailable,
     detect_release_arch,
     fetch_latest_verified_github_release_asset,
     load_json_state,
@@ -50,6 +51,7 @@ BUTLER_RELEASES_DIR = f"{BUTLER_INSTALL_ROOT}/releases"
 BUTLER_CURRENT_DIR = f"{BUTLER_INSTALL_ROOT}/current"
 BUTLER_BINARY_LINK = "/usr/local/bin/butler"
 BUTLER_STATE_FILE = "/opt/basaltwater/state/butler.json"
+_BUTLER_RUNTIME_FILES = ("butler", "7z.so", "libc7zip.so")
 
 STEAMCMD_BOOTSTRAP_URL = (
     "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz"
@@ -801,12 +803,11 @@ def _extract_verified_butler_archive(
 ) -> None:
     """Verify and atomically stage the expected Butler runtime files."""
     _validate_archive_digest(archive_path, expected_sha256, "Butler release")
-    expected_files = ("butler", "7z.so", "libc7zip.so")
     os.makedirs(BUTLER_RELEASES_DIR, mode=0o755, exist_ok=True)
     staging_dir = tempfile.mkdtemp(prefix=".butler-", dir=BUTLER_RELEASES_DIR)
     try:
         with zipfile.ZipFile(archive_path) as archive:
-            for file_name in expected_files:
+            for file_name in _BUTLER_RUNTIME_FILES:
                 member_name = f"linux-{asset_arch}/{file_name}"
                 try:
                     member = archive.getinfo(member_name)
@@ -829,7 +830,7 @@ def _extract_verified_butler_archive(
         if os.path.exists(release_dir):
             if not all(
                 os.path.isfile(os.path.join(release_dir, name))
-                for name in expected_files
+                for name in _BUTLER_RUNTIME_FILES
             ):
                 raise RuntimeError(
                     f"Existing Butler release cache is incomplete: {release_dir}"
@@ -872,10 +873,43 @@ def _install_butler_links(release_dir: str) -> None:
     )
 
 
-def install_or_update_butler_release() -> tuple[str, bool, str]:
+def _installed_butler_release() -> tuple[str, str] | None:
+    """Require a complete managed installation matching the saved archive receipt."""
+    state = read_butler_state()
+    tag, digest = state.get("tag_name"), state.get("archive_sha256")
+    if not isinstance(tag, str) or not isinstance(digest, str):
+        return None
+    release = _butler_release_dir(tag, digest)
+    if _managed_butler_release() != release:
+        return None
+    with directory_fd(release) as directory:
+        root = os.fstat(directory)
+        if root.st_uid != os.geteuid() or root.st_mode & 0o022:
+            return None
+        for name in _BUTLER_RUNTIME_FILES:
+            try:
+                info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            except FileNotFoundError:
+                return None
+            required = 0o555 if name == "butler" else 0o444
+            if (not stat.S_ISREG(info.st_mode) or not info.st_size or info.st_uid != os.geteuid()
+                    or info.st_mode & 0o022 or info.st_mode & required != required):
+                return None
+    return tag, digest
+
+
+def install_or_update_butler_release(*, allow_installed: bool = False) -> tuple[str, bool, str]:
     """Install the newest verified Butler release system-wide."""
     asset_arch = detect_release_arch()
-    tag_name, download_url, expected_sha256 = fetch_latest_butler_release(asset_arch)
+    try:
+        tag_name, download_url, expected_sha256 = fetch_latest_butler_release(asset_arch)
+    except GitHubReleaseUnavailable as exc:
+        if not allow_installed or not (installed := _installed_butler_release()):
+            raise
+        tag_name, expected_sha256 = installed
+        _install_butler_links(_butler_release_dir(tag_name, expected_sha256))
+        print(f"  Warning: {exc}. Keeping installed Butler {tag_name} and deferring the update.")
+        return tag_name, False, expected_sha256
     release_dir = _butler_release_dir(tag_name, expected_sha256)
     installed_state = read_butler_state()
     current_release = _managed_butler_release()
@@ -1235,6 +1269,8 @@ def _install_selected_godot_bundles(
     users: list[str],
     web_identities: list[str],
     web_access_sources: list[str] | None = None,
+    *,
+    allow_installed: bool = False,
 ) -> bool:
     """Install or update selected bundles for their registered users."""
     changed = False
@@ -1251,7 +1287,8 @@ def _install_selected_godot_bundles(
     if "publishing" in bundles:
         from common.publishing_steps import install_selected_tools
 
-        changed = install_selected_tools({user: ["butler", "steamcmd"] for user in users}) or changed
+        changed = install_selected_tools({user: ["butler", "steamcmd"] for user in users},
+                                         allow_installed=allow_installed) or changed
     return changed
 
 
@@ -1302,6 +1339,7 @@ def install_godot_bundles(config: SetupConfig) -> None:
         [config.username],
         web_identities,
         web_access_sources,
+        allow_installed=True,
     )
     if "web" in bundles:
         from common.godot_web_steps import configure_godot_agent_skills

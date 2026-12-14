@@ -17,6 +17,8 @@ from lib.arg_parser import create_setup_argument_parser
 from lib.config import SetupConfig
 from lib import github_runner_credentials as credentials
 from lib.github_runner_config import PROFILE, repository_instance
+from lib.release_management import GitHubReleaseUnavailable
+from lib.setup_report import SetupReport
 from tests import test_github_runner as fixtures
 from web import github_runner_steps as steps
 
@@ -100,6 +102,58 @@ class MultipleInstallationTests(unittest.TestCase):
 
     def paths(self, repository: str):
         return steps._paths(repository_instance(repository))
+
+    def test_outage_preserves_each_supported_release_and_applies_allowlist(self) -> None:
+        steps.setup_github_runner(multiple())
+        secondary = Path(self.paths("owner/second").policy)
+        secondary.write_text(json.dumps(json.loads(secondary.read_text()) | {"runner_version": "2.340.1"}))
+        self.latest.side_effect = GitHubReleaseUnavailable("HTTP 429")
+        report = SetupReport()
+        with (report.capture(), patch.object(steps, "_download_release") as download,
+              patch.object(fixtures.gate, "check_installation") as check):
+            steps.setup_github_runner(multiple(ci_allowed_users=["bob"]))
+        download.assert_not_called()
+        self.assertEqual(report.notes[0].severity, "warning")
+        self.assertIn("HTTP 429", report.notes[0].message)
+        for path, version, instance in ((Path(steps.POLICY), fixtures.VERSION, ""),
+                                        (secondary, "2.340.1", repository_instance("owner/second"))):
+            check.assert_any_call(require_registration=False, instance=instance)
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved["runner_version"], version)
+            self.assertEqual(saved["allowed_users"], ["bob"])
+            self.assertEqual(saved["registration"], "pending")
+        with self.assertRaises(GitHubReleaseUnavailable):
+            steps.update_github_runners()
+
+    def test_outage_blocks_new_or_outdated_instances_before_mutating_services(self) -> None:
+        self.latest.side_effect = GitHubReleaseUnavailable("HTTP 429")
+        with self.assertRaises(GitHubReleaseUnavailable):
+            steps.setup_github_runner(multiple())
+        self.run.assert_not_called()
+        self.latest.side_effect = None
+        steps.setup_github_runner(multiple())
+        self.latest.side_effect = GitHubReleaseUnavailable("HTTP 429")
+        self.run.reset_mock()
+        secondary = Path(self.paths("owner/second").policy)
+        secondary.write_text(json.dumps(json.loads(secondary.read_text()) | {"runner_version": "2.338.0"}))
+        with self.assertRaisesRegex(ValueError, "supported minimum"):
+            steps.setup_github_runner(multiple())
+        secondary.unlink()
+        with self.assertRaises(GitHubReleaseUnavailable):
+            steps.setup_github_runner(multiple())
+        self.run.assert_not_called()
+
+    def test_broken_installation_or_invalid_upstream_metadata_still_blocks_rerun(self) -> None:
+        steps.setup_github_runner(multiple())
+        self.run.reset_mock()
+        self.latest.side_effect = GitHubReleaseUnavailable("HTTP 429")
+        with (patch.object(fixtures.gate, "check_installation", side_effect=ValueError("unsafe installation")),
+              self.assertRaisesRegex(ValueError, "unsafe installation")):
+            steps.setup_github_runner(multiple())
+        self.latest.side_effect = RuntimeError("Invalid release asset metadata")
+        with self.assertRaisesRegex(RuntimeError, "Invalid release asset metadata"):
+            steps.setup_github_runner(multiple())
+        self.run.assert_not_called()
 
     def test_private_setup_umask_keeps_both_release_trees_traversable(self) -> None:
         previous = os.umask(0o077)

@@ -191,6 +191,14 @@ workspaces, diagnostics and other repository instances stay in place. A
 registered runner needs no new token, and a pending runner stays pending.
 Multiple repositories share one release download during each run.
 
+If GitHub rate limits the release check or a temporary outage persists, repeat
+setup warns and keeps each installed version while applying configuration
+changes. Every requested instance must pass the local installation checks and
+meet the supported minimum version. A new installation or required upgrade
+needs a successful lookup. Retry after the reported reset time or let the
+daily timer check for updates. Invalid release metadata and checksum failures
+still stop setup.
+
 Inspect scheduled checks with `journalctl -u auto-update-github-runner.service`.
 Rerun setup to request an upgrade during a planned maintenance window.
 

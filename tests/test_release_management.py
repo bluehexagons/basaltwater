@@ -25,6 +25,57 @@ from lib.release_management import (
 from lib.state_read import StateReadError
 
 
+class TestGitHubReleaseLookup(unittest.TestCase):
+    @patch("lib.release_management.time.sleep")
+    @patch("lib.release_management.run")
+    def test_retries_network_and_service_failures_with_fresh_response(self, run, sleep):
+        run.side_effect = [
+            SimpleNamespace(returncode=28, stderr="000:::", stdout="partial"),
+            SimpleNamespace(returncode=22, stderr="503:::", stdout=""),
+            SimpleNamespace(returncode=0, stderr="200:12::", stdout='[{"tag_name":"v1"}]'),
+        ]
+        self.assertEqual(releases.fetch_github_releases("example/tool", per_page=5), [{"tag_name": "v1"}])
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+        command = run.call_args.args[0]
+        self.assertIn("--max-time", command)
+        self.assertEqual(command[-1], "https://api.github.com/repos/example/tool/releases?per_page=5")
+
+    @patch("lib.release_management.time.sleep")
+    @patch("lib.release_management.run")
+    def test_outage_is_bounded_and_diagnostics_exclude_raw_output(self, run, sleep):
+        run.return_value = SimpleNamespace(returncode=6, stderr="private proxy", stdout="private body")
+        with self.assertRaisesRegex(releases.GitHubReleaseUnavailable, "curl exit 6.*3 attempts") as error:
+            releases.fetch_github_releases("example/tool")
+        self.assertNotIn("private", str(error.exception))
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    @patch("lib.release_management.run")
+    def test_throttling_and_retry_after_do_not_prompt_immediate_retries(self, run):
+        for headers, reason in (("403:0:1700000000:", "HTTP 403.*rate limit.*2023-11-14 22:13:20 UTC"),
+                                ("429:::60", "HTTP 429.*Retry in 60 seconds"),
+                                ("403:20::60", "HTTP 403.*rate limit"),
+                                ("503:::120", "HTTP 503.*later retry")):
+            with self.subTest(headers=headers):
+                run.reset_mock()
+                run.return_value = SimpleNamespace(returncode=22, stderr=headers, stdout="")
+                with self.assertRaisesRegex(releases.GitHubReleaseUnavailable, reason):
+                    releases.fetch_github_releases("example/tool")
+                run.assert_called_once()
+
+    @patch("lib.release_management.run")
+    def test_permanent_and_malformed_responses_do_not_allow_installed_fallback(self, run):
+        for code, status, body in ((22, "404:::", ""), (22, "403:10::", ""), (60, "000:::", ""),
+                                   (0, "200:::", ""), (0, "200:::", "broken"), (0, "200:::", "[null]")):
+            with self.subTest(code=code, status=status, body=body):
+                run.reset_mock()
+                run.return_value = SimpleNamespace(returncode=code, stderr=status, stdout=body)
+                with self.assertRaises(RuntimeError) as error:
+                    releases.fetch_github_releases("example/tool")
+                self.assertNotIsInstance(error.exception, releases.GitHubReleaseUnavailable)
+                run.assert_called_once()
+
+
 class TestReleaseValidation(unittest.TestCase):
     def test_missing_state_is_fresh_but_invalid_state_is_retained(self):
         with tempfile.TemporaryDirectory() as root:

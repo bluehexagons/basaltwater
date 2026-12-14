@@ -85,7 +85,8 @@ def maintenance_lock(username: str, service: str):
         os.close(fd)
 
 
-def install_selected_tools(users: dict[str, list[str]], *, busy_skip: bool = False) -> bool:
+def install_selected_tools(users: dict[str, list[str]], *, busy_skip: bool = False,
+                           allow_installed: bool = False) -> bool:
     from common.godot_steps import install_or_update_butler_release, install_or_update_steamcmd
 
     changed = False
@@ -103,7 +104,7 @@ def install_selected_tools(users: dict[str, list[str]], *, busy_skip: bool = Fal
             with ExitStack() as stack:
                 for user in sorted(butler_users):
                     stack.enter_context(maintenance_lock(user, "butler"))
-                _, updated, _ = install_or_update_butler_release()
+                _, updated, _ = install_or_update_butler_release(allow_installed=allow_installed)
                 changed |= updated
         except BlockingIOError:
             if not busy_skip:
@@ -135,7 +136,7 @@ def install_publishing_tools(config: SetupConfig) -> None:
 
         assert_declared_storage_mount(config, get_user_home(config.username))
     run("apt-get -o DPkg::Lock::Timeout=60 install -y -qq curl ca-certificates", check=True)
-    install_selected_tools({config.username: tools})
+    install_selected_tools({config.username: tools}, allow_installed=True)
     saved = selections()
     saved[config.username] = list(dict.fromkeys([*saved.get(config.username, []), *tools]))
     write_json_state(PUBLISHING_TOOL_STATE, {"version": 1, "users": saved}, mode=0o600)

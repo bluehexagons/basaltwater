@@ -10,7 +10,9 @@ import shlex
 import shutil
 import stat
 import tempfile
+import time
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -77,22 +79,68 @@ def detect_release_arch() -> str:
         raise RuntimeError(f"Unsupported release architecture: {arch}") from exc
 
 
-def fetch_github_releases(repo: str, *, per_page: int = 20) -> list[Mapping[str, Any]]:
-    """Fetch recent GitHub releases for a repository."""
-    api_url = f"https://api.github.com/repos/{repo}/releases?per_page={per_page}"
+class GitHubReleaseUnavailable(RuntimeError):
+    """Release discovery was temporarily unavailable before asset selection."""
+
+
+def _request_releases(repo: str, api_url: str) -> str:
+    # Keep status separate from the JSON. Never echo response bodies, proxy
+    # diagnostics or arbitrary header values into setup reports.
     result = run(
-        f"curl -sf {shlex.quote(api_url)}",
+        ["curl", "-q", "-sf", "--connect-timeout", "5", "--max-time", "15",
+         "--write-out", "%{stderr}%{http_code}:%header{x-ratelimit-remaining}:"
+                        "%header{x-ratelimit-reset}:%header{retry-after}", api_url],
         check=False,
         capture_output=True,
-        display_cmd=f"curl -sf https://api.github.com/repos/{repo}/releases?per_page={per_page}",
+        display_cmd=f"curl -sf {api_url}",
     )
-    if result.returncode != 0 or not result.stdout:
-        raise RuntimeError(f"Failed to fetch {repo} release data from GitHub")
+    status, _, headers = (result.stderr or "").partition(":")
+    remaining, _, headers = headers.partition(":")
+    reset, _, retry_after = headers.partition(":")
+    message = f"Failed to fetch {repo} release data from GitHub"
+    if result.returncode == 22 and re.fullmatch(r"[45][0-9]{2}", status):
+        message += f" (HTTP {status})"
+        if status == "429" or (status == "403" and (remaining == "0" or retry_after)):
+            message += " GitHub API rate limit reached"
+            if re.fullmatch(r"[0-9]{1,8}", retry_after):
+                message += f". Retry in {retry_after} seconds"
+            elif remaining == "0" and re.fullmatch(r"[0-9]{10}", reset):
+                when = datetime.fromtimestamp(int(reset), timezone.utc)
+                message += f". Quota resets at {when:%Y-%m-%d %H:%M:%S} UTC"
+            raise GitHubReleaseUnavailable(message)
+        if status == "408" or status.startswith("5"):
+            if retry_after:
+                raise GitHubReleaseUnavailable(f"{message} GitHub requested a later retry")
+            raise ConnectionError(message)
+        raise RuntimeError(message)
+    if result.returncode:
+        message += f" (curl exit {result.returncode})"
+        if result.returncode in {5, 6, 7, 16, 18, 28, 52, 55, 56, 92}:
+            raise ConnectionError(message)
+        raise RuntimeError(message)
+    if status and status != "200" and re.fullmatch(r"[0-9]{3}", status):
+        raise RuntimeError(f"{message} (HTTP {status})")
+    if not result.stdout:
+        raise RuntimeError(f"{message} (empty response)")
+    return result.stdout
+
+
+def fetch_github_releases(repo: str, *, per_page: int = 20) -> list[Mapping[str, Any]]:
+    """Retry short network interruptions without retrying a rate limit."""
+    api_url = f"https://api.github.com/repos/{repo}/releases?per_page={per_page}"
+    for attempt in range(3):
+        try:
+            body = _request_releases(repo, api_url)
+            break
+        except ConnectionError as exc:
+            if attempt == 2:
+                raise GitHubReleaseUnavailable(f"{exc} after 3 attempts") from exc
+            time.sleep(2 ** attempt)
     try:
-        payload = json.loads(result.stdout)
+        payload = json.loads(body)
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"Failed to parse {repo} release data: {exc}") from exc
-    if not isinstance(payload, list):
+    if not isinstance(payload, list) or not all(isinstance(item, dict) for item in payload):
         raise RuntimeError(f"Unexpected {repo} release response payload")
     return payload
 

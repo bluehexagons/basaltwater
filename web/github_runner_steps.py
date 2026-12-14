@@ -34,7 +34,7 @@ from lib.machine_state import can_manage_system_services
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.github_runner_registration import RunnerRegistrationError, registration_error_message
-from lib.release_management import fetch_latest_verified_github_release_asset
+from lib.release_management import GitHubReleaseUnavailable, fetch_latest_verified_github_release_asset
 from lib.remote_utils import is_dry_run, read_os_release, run
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.unit_transaction import replace_units, snapshot_unit_file
@@ -565,6 +565,39 @@ def _setup_runner(policy: dict, token: bytes | None, paths: RunnerPaths | None =
             print("  ✓ Runner installed: Pending registration (service disabled)")
 
 
+def _prepare_runner_release(desired: dict[str, dict], lease: ExitStack) -> Path | None:
+    """Resolve every instance before changing any registrations or services."""
+    installed = {instance: _installed_policy(_paths(instance).policy) for instance in desired}
+    try:
+        version, url, digest = _latest_runner_release()
+    except GitHubReleaseUnavailable as exc:
+        from lib.github_runner_gate import check_installation
+
+        for instance, previous in installed.items():
+            if previous is None:
+                raise
+            runner_version_tuple(previous["runner_version"])
+            check_installation(require_registration=False, instance=instance)
+            desired[instance]["runner_version"] = previous["runner_version"]
+        print(f"  Warning: {exc}. Keeping installed GitHub runner versions and deferring the update.")
+        return None
+
+    target = runner_version_tuple(version)
+    download = False
+    for instance, previous in installed.items():
+        if previous and runner_version_tuple(previous["runner_version"], allow_outdated=True) > target:
+            raise ValueError("Refusing to downgrade the installed GitHub runner")
+        if previous is None or previous["runner_version"] != version:
+            download = True
+        desired[instance]["runner_version"] = version
+    if not download:
+        return None
+    staging = lease.enter_context(tempfile.TemporaryDirectory(prefix=".github-runner-release-", dir="/opt"))
+    release = Path(staging) / "runner.tar.gz"
+    _download_release(release, url, digest)
+    return release
+
+
 def _setup_github_runner(config: SetupConfig) -> None:
     check_runner_platform(config)
     policies = [validate_policy(dict(schema=1, repository=repository, organization=config.ci_organization,
@@ -592,45 +625,26 @@ def _setup_github_runner(config: SetupConfig) -> None:
         finally:
             Path(payload).unlink(missing_ok=True)
     with runner_lock(), ExitStack() as lease:
-        version, url, digest = _latest_runner_release()
-        release = None
-        dependencies = True
-
-        def install(policy: dict, paths: RunnerPaths | None = None) -> None:
-            nonlocal release, dependencies
-            previous = primary if paths is None else _installed_policy(paths.policy)
-            if previous and runner_version_tuple(previous["runner_version"], allow_outdated=True) > runner_version_tuple(version):
-                raise ValueError("Refusing to downgrade the installed GitHub runner")
-            if (previous is None or previous["runner_version"] != version) and release is None:
-                staging = lease.enter_context(tempfile.TemporaryDirectory(prefix=".github-runner-release-", dir="/opt"))
-                release = Path(staging) / "runner.tar.gz"
-                _download_release(release, url, digest)
-            policy["runner_version"] = version
-            _setup_runner(policy, tokens.get(runner_target(policy).lower()), paths,
-                          release=release, dependencies=dependencies)
-            dependencies = False
-
         primary = _installed_policy(POLICY)
         primary_target = runner_target(primary).lower() if primary else runner_target(policies[0]).lower()
         existing = installed_instances(HOOK_DIR)
         selected = next((policy for policy in policies if runner_target(policy).lower() == primary_target), None)
         if selected is None and (not policies[0]["repository"] or repository_instance(policies[0]["repository"]) not in existing):
             selected = policies[0]
-        if selected is not None:
-            install(selected)
-        elif primary:
+        desired = {"": selected} if selected is not None else {}
+        for policy in policies:
+            if policy is not selected:
+                desired[repository_instance(policy["repository"])] = policy
+        release = _prepare_runner_release(desired, lease)
+        if selected is None and primary:
             run(["systemctl", "disable", "--now", SERVICE], timeout=120)
             write_json_atomic(POLICY, primary | {"enabled": False}, mode=0o644)
-        desired = set()
-        for policy in policies:
-            if policy is selected:
-                continue
-            instance = repository_instance(policy["repository"])
-            desired.add(instance)
-            paths = _paths(instance)
-            for parent in (APP + "/instances", DATA + "/instances", HOOK_DIR + "/instances"):
-                _directory(parent)
-            install(policy, paths)
+        for index, (instance, policy) in enumerate(desired.items()):
+            if instance:
+                for parent in (APP + "/instances", DATA + "/instances", HOOK_DIR + "/instances"):
+                    _directory(parent)
+            _setup_runner(policy, tokens.get(runner_target(policy).lower()), _paths(instance) if instance else None,
+                          release=release, dependencies=index == 0)
         for instance in existing:
             if instance not in desired:
                 paths = _paths(instance)

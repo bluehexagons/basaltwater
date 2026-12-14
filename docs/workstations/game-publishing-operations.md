@@ -29,6 +29,14 @@ tool update. A shared Butler update locks every registered publishing owner.
 CachyOS keeps its existing package management; this management workflow has not
 been qualified there.
 
+If GitHub rate limits the Butler release check or a temporary outage persists,
+repeat setup warns and keeps the installed version. The active directory must
+match the saved tag and archive digest, and the executable and both libraries
+must be present with safe ownership and permissions. First installs still
+require GitHub release data. Rerun setup after the reported reset time or let
+the weekly timer check for updates. A failed scheduled check remains visible
+in `journalctl -u auto-update-godot.service`.
+
 Enable the [HTTPS web panel](../services/web-panel.md#install-and-sign-in), then select
 **Publishing → Accounts**.
 

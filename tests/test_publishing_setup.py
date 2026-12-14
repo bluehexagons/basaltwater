@@ -14,7 +14,7 @@ from unittest.mock import call, patch
 
 import basaltwater
 import remote_setup
-from common import publishing_steps as steps
+from common import godot_steps, publishing_steps as steps
 from common import web_panel_steps
 from common.service_tools import auto_update_godot as updater
 from common.service_tools import web_panel_features
@@ -26,10 +26,80 @@ from lib.proxmox_vm import _render_user_data
 from lib.publishing_github import ReleaseImportError
 from lib.publishing_release_storage import ARCHIVE_DIRECTORY
 from lib.publishing_store import file_lock
+from lib.release_management import GitHubReleaseUnavailable
+from lib.setup_report import SetupReport
 from lib.setup_common import _normalize_provisioned_target
 from lib.system_types import get_steps_for_system_type
 from lib.validation import validate_hosted_flags
 from lib.vm_storage import disk_hardware, has_home_mount
+
+
+class ButlerRerunTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.digest = "a" * 64
+        self.release = root / "releases" / ("v1-" + self.digest[:12])
+        self.release.mkdir(parents=True, mode=0o700)
+        for name in ("butler", "7z.so", "libc7zip.so"):
+            path = self.release / name
+            path.write_bytes(b"fixture")
+            path.chmod(0o755 if name == "butler" else 0o644)
+        (root / "current").symlink_to(self.release)
+        for name, path in (("BUTLER_RELEASES_DIR", self.release.parent), ("BUTLER_CURRENT_DIR", root / "current"),
+                           ("BUTLER_BINARY_LINK", root / "butler"), ("BUTLER_STATE_FILE", root / "state.json")):
+            self.enterContext(patch.object(godot_steps, name, str(path)))
+        godot_steps.write_butler_state("v1", self.digest)
+        self.enterContext(patch.object(steps, "PUBLISHING_TOOL_STATE", str(root / "registry.json")))
+        self.enterContext(patch.object(steps, "maintenance_lock"))
+        self.enterContext(patch.object(steps, "is_dry_run", return_value=False))
+        self.enterContext(patch.object(steps, "run"))
+        self.enterContext(patch.object(godot_steps, "_validated_registered_bundles", return_value=([], [], [])))
+        self.enterContext(patch.object(godot_steps, "detect_release_arch", return_value="amd64"))
+        self.run = self.enterContext(patch.object(godot_steps, "run"))
+        self.fetch = self.enterContext(patch("lib.release_management.run", return_value=SimpleNamespace(
+            returncode=22, stdout="", stderr="403:0:1700000000:")))
+        self.config = SetupConfig(host="vm.example.test", username="publisher", system_type="server_lite",
+                                  publishing_tools=["butler"])
+
+    def test_rerun_repairs_links_and_records_warning_but_timer_still_reports_outage(self):
+        report = SetupReport()
+        with report.capture():
+            steps.install_publishing_tools(self.config)
+        self.assertEqual(steps.selections(), {"publisher": ["butler"]})
+        self.assertEqual(self.release.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(len(report.notes), 1)
+        self.assertEqual(report.notes[0].severity, "warning")
+        self.assertIn("Keeping installed Butler v1", report.notes[0].message)
+        with self.assertRaises(GitHubReleaseUnavailable):
+            steps.update_registered_publishing_tools()
+        self.assertEqual(self.run.call_count, 2)
+        self.assertTrue(all(call.args[0].startswith("ln -sfn ") for call in self.run.call_args_list))
+
+    def test_missing_receipt_wrong_release_and_incomplete_runtime_block_reuse(self):
+        Path(godot_steps.BUTLER_STATE_FILE).unlink()
+        with self.assertRaises(GitHubReleaseUnavailable):
+            steps.install_publishing_tools(self.config)
+        godot_steps.write_butler_state("v2", self.digest)
+        with self.assertRaises(GitHubReleaseUnavailable):
+            steps.install_publishing_tools(self.config)
+        godot_steps.write_butler_state("v1", self.digest)
+        library = self.release / "7z.so"
+        library.unlink()
+        with self.assertRaises(GitHubReleaseUnavailable):
+            steps.install_publishing_tools(self.config)
+        library.symlink_to(self.release / "libc7zip.so")
+        with self.assertRaises(GitHubReleaseUnavailable):
+            steps.install_publishing_tools(self.config)
+        self.run.assert_not_called()
+        self.assertEqual(steps.selections(), {})
+
+    def test_invalid_publisher_metadata_is_fatal_even_with_local_install(self):
+        self.fetch.return_value = SimpleNamespace(returncode=0, stderr="200:::",
+            stdout='[{"tag_name":"v2","assets":[{"name":"butler-linux-amd64.zip",'
+                   '"browser_download_url":"https://example.test/tool","digest":"invalid"}]}]')
+        with self.assertRaisesRegex(RuntimeError, "Invalid release asset metadata"):
+            steps.install_publishing_tools(self.config)
+        self.run.assert_not_called()
 
 
 class PublishingSetupTests(unittest.TestCase):
