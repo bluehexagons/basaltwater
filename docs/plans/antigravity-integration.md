@@ -38,6 +38,12 @@ Neither thread requested additional Google verification during this check.
 The test used an existing sign-in and left it intact. It did not exercise
 enrollment, sign-out, a service restart or signed-in runtime fallback.
 
+In a follow-up coding task, Gemini wrote regression tests against a scratch
+copy of the Antigravity version parser, reproduced two failures, edited
+the parser and passed all six tests. T3 requested approval for both edits
+and both test runs. A separate denied file creation left no file behind.
+The tool reported the denial even though T3 marked the turn complete.
+
 ## Initial scope
 
 Setup preserves a working `agy` on the target user's PATH and runs Google's
