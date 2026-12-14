@@ -1,4 +1,4 @@
-"""Conservative setup-time cleanup for the native CachyOS package cache."""
+"""Conservative cleanup for the native CachyOS package cache."""
 
 from __future__ import annotations
 
@@ -11,15 +11,18 @@ import stat
 import subprocess
 import sys
 import time
+from typing import TYPE_CHECKING
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib.config import SetupConfig
 from lib.maintenance_defaults import CLEANUP_COMMAND_TIMEOUT_SECONDS
 from lib.remote_utils import is_dry_run, run
 from lib.streamed_process import run_captured
 from lib.validation import validate_arch_package_name, validate_filesystem_path
+
+if TYPE_CHECKING:
+    from lib.config import SetupConfig
 
 
 PACKAGE_CACHE = Path("/var/cache/pacman/pkg")

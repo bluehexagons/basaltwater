@@ -1,0 +1,18 @@
+[Unit]
+Description=Maintain developer caches for %i and prune old pacman downloads
+After=local-fs.target
+ConditionPathExists=/usr/bin/pacman
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/basaltwater-cachyos-cleanup/common/service_tools/user_cache_launcher.py --user %i
+ExecStart=/usr/bin/python3 -I /usr/local/lib/basaltwater-cachyos-cleanup/common/cachyos_cleanup.py --apply
+TimeoutStartSec=1h
+Nice=15
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes

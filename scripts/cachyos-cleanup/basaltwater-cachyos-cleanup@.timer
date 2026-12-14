@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly Basaltwater cache cleanup for %i
+
+[Timer]
+OnCalendar=weekly
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

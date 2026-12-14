@@ -13,11 +13,12 @@
 - Package upgrades, installation and pruning old pacman downloads may prompt
   for sudo.
   Agent CLIs, the T3 web runtime, user-cache cleanup, and repository checks are
-  otherwise noninteractive. No update or cleanup timers are installed.
+  otherwise noninteractive. Setup installs no update or cleanup timers.
+  [Weekly cleanup](#optional-weekly-cleanup) is a separate opt-in.
 - Package pressure recovery runs before the upgrade. Ordinary cache cleanup
   runs after tool readiness. If cleanup fails, setup reports an
   incomplete result and returns nonzero; installed tools are retained. Resolve
-  the cleanup error and rerun setup. This profile has no automatic cache retry.
+  the cleanup error and rerun setup.
 - This local profile saves a private successful selection for later maintenance,
   rather than a generic host configuration for `patch`, `deploy`, or `cmd`.
 - If a CachyOS mirror or DNS lookup fails, fix the resolver or mirror through
@@ -89,6 +90,40 @@ The helper reports archive/signature counts and file bytes. Setup's `--dry-run`
 shows the cleanup steps without inventorying or changing the machine. Cleanup
 errors make setup incomplete and request a rerun; installed tools remain in
 place. Deferred cleanup can run on a later setup invocation.
+
+## Optional weekly cleanup
+
+On an established CachyOS workstation with `pacman-contrib`, `util-linux` and
+systemd, run the following from a trusted, reviewed Basaltwater checkout as
+the desktop user. Use a clean source tree because the installer copies Python
+modules from `lib/` for privileged use. Run it again after updating Basaltwater
+to refresh the installed copy.
+
+```bash
+sudo /usr/bin/bash scripts/cachyos-cleanup/install.sh
+systemctl list-timers "basaltwater-cachyos-cleanup@$USER.timer"
+journalctl -u "basaltwater-cachyos-cleanup@$USER.service" -n 30
+```
+
+The installer previews both policies before enabling a persistent weekly
+system timer. A missed run can catch up after boot with up to an hour of
+random delay. The root-owned copy under
+`/usr/local/lib/basaltwater-cachyos-cleanup` runs independently of the checkout.
+The launcher checks protected processes and drops privileges for the cache
+worker. This lets it retire superseded Codex backups even when the desktop
+account cannot inspect every process. It keeps the recorded rollback and
+running releases. Incomplete observations still defer removal.
+
+The job runs the shared [user cache policies](../agents/storage-cleanup-caches.md)
+including eligible Podman images, then ordinary pacman retention. It never
+runs upgrades or pressure recovery. Existing distro timers stay unchanged.
+For future disposable build trees, use
+`basaltw agent storage register-artifact --keep-days 7 --json` and write
+reproducible output into the returned path. Keep reports and source elsewhere.
+Only registered scratch directories qualify for that policy.
+
+To stop future runs for this account, use
+`sudo systemctl disable --now "basaltwater-cachyos-cleanup@$USER.timer"`.
 
 ## Skills, diagnostics, and boundaries
 
