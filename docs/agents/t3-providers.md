@@ -141,8 +141,15 @@ manifest for two skills could contain
 }
 ```
 
-Check the skill list in a fresh Antigravity session. Provider-backed
-Basaltwater qualification is pending.
+Check the skill list in a fresh Antigravity session. To test access, ask
+Gemini to read the installed T3 skill and identify the standalone diagnostic
+command in its operations reference. See the [signed-in Debian check](../plans/antigravity-integration.md#signed-in-t3-check).
+
+If the models load but the first message requests Google verification,
+use the verification action on that turn and retry it. Keep the link
+private. T3 can receive [a separate Google verification challenge](https://github.com/pingdotgg/t3code/pull/41210)
+after sign-in succeeds.
+
 [T3 Antigravity provider](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/providers-antigravity.md)
 · [Skill manifest handling](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/provider/Drivers/AntigravitySkills.ts)
 · [Google Antigravity terms](https://antigravity.google/terms/)

@@ -10,14 +10,33 @@ Enterprise and separately billed API access have their own paths.
 
 Basaltwater supports opt-in [standalone CLI setup and version checks](../agents/agent-authentication.md#antigravity-cli)
 on Debian agent profiles, CachyOS, Ubuntu WSL, and native Windows.
-Use [T3 setup and sign-in](../agents/t3-providers.md#provider-sign-in) for
+Use [T3 setup and sign-in](../agents/t3-providers.md#gemini-through-antigravity) for
 Antigravity in T3 threads.
 
 In an Ubuntu 24.04 x64 container, the WSL profile's target-user installer
 installed `agy` 1.5.28. Saved selection replay reused the executable, and
 the installed `basaltw agent doctor` reported its version. This verifies
-Ubuntu userspace. Native WSL2, KDE, Windows 11, and signed-in sessions
+Ubuntu userspace. Native WSL2, KDE, Windows 11 and standalone sign-in
 remain separate acceptance checks.
+
+## Signed-in T3 check
+
+On 2026-12-14, after a Debian 13 amd64 setup rerun at `9efed8ec`, the
+Basaltwater doctor passed its Antigravity CLI and T3 service checks. Both
+live T3 Code 0.1.16 sessions ran the standalone `agy` 1.5.30 executable.
+T3 reported `gemini-4-hydrogen-low` for all four completed turns.
+
+- The first Supervised scratch thread returned a test phrase and used it
+  correctly in a follow-up. The 15 skill names it listed matched the
+  service user's manually configured Antigravity manifest.
+- A second Supervised scratch thread returned the expected fresh response.
+  Two successful file reads confirmed access to the installed T3 skill
+  and its operations reference. Gemini identified the supported updater
+  tools and the standalone diagnostic command.
+
+Neither thread requested additional Google verification during this check.
+The test used an existing sign-in and left it intact. It did not exercise
+enrollment, sign-out, a service restart or signed-in runtime fallback.
 
 ## Initial scope
 
