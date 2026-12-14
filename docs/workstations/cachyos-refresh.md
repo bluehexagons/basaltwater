@@ -71,8 +71,9 @@ basaltw refresh --notify webhook 'https://hooks.example.net/infra' \
   --notification-level normal
 ```
 
-Replace the example URL with your receiver's full link. Webhooks send setup
-success/failure results; no background notification jobs are installed.
+Replace the example URL with your receiver's full link. Webhooks report setup
+results and weekly maintenance. Setup installs a user timer that checks for
+pending retries every five minutes during the desktop session.
 `mailbox` is unsupported. The preview sends nothing and hides webhook URLs in
 the displayed command. The actual refresh retains the full URL for delivery
 and saves it privately only after setup succeeds. A failed run can notify the
@@ -92,7 +93,10 @@ The initial download relies on a trusted LAN. Use a verified panel hash or
 
 Repeatable `--notify` adds targets without exact duplicates. A new link
 with a verified CA hash replaces prior bearer links for the same HTTPS panel
-host, port and `/api/v1/notifications` path. Refresh rejects a token-only
+host, port and `/api/v1/notifications` path. The replacement inherits the
+event filter and disabled state. If several links would merge and their
+filters differ, use `basaltw notify replace` for each destination instead.
+Refresh rejects a token-only
 replacement of a pinned link. Run a full setup to remove a pin intentionally.
 Omitted options
 preserve saved targets, level, and HTTPS policy. Use
@@ -115,7 +119,7 @@ The separate `0600` `last-notification.json` records aggregate delivery status,
 target count, timestamp, a digest of the target selection and policy, and fixed
 failure categories when delivery fails. It contains no endpoint URLs, tokens,
 or exception text. Run `basaltw local cachyos-doctor` to inspect it without contacting
-receivers. Delivered means every configured target accepted the setup event;
+receivers. Delivered means every eligible target accepted the setup event;
 failed can include partial delivery, failed CA enrollment, or a failed HTTPS
 check. Successful setup at `warning` or `error` enrolls a pinned CA and checks
 the HTTPS listener without posting an event. The doctor defers records from

@@ -139,6 +139,21 @@ def _lock(name: str, *, wait: bool = True) -> Iterator[None]:
             os.close(descriptor)
 
 
+def _valid_history(row: Any) -> bool:
+    if not isinstance(row, dict) or type(row.get("previous_failures")) is not int or row["previous_failures"] < 0:
+        return False
+    if row["previous_failures"] or "last_failure" in row or "last_failure_at" in row:
+        if row.get("last_failure") not in tuple(WebhookFailure) or "last_failure_at" not in row:
+            return False
+    for field in ("last_attempt", "last_success", "last_failure_at"):
+        if field != "last_attempt" and field not in row:
+            continue
+        stamp = row.get(field)
+        if not isinstance(stamp, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00", stamp):
+            return False
+    return True
+
+
 def snapshot() -> dict[str, Any]:
     try:
         path = _path()
@@ -149,12 +164,17 @@ def snapshot() -> dict[str, Any]:
     except FileNotFoundError:
         return {"history": {}, "pending": [], "discarded": 0}
     if (not isinstance(value, dict) or not isinstance(value.get("history"), dict)
-            or not isinstance(value.get("pending"), list) or type(value.get("discarded")) is not int
-            or any(not isinstance(row, dict) or not isinstance(row.get("event"), dict)
-                   or not isinstance(row.get("destination"), str)
-                   or any(type(row.get(field)) is not int for field in ("due", "expires", "attempt"))
-                   for row in value["pending"])):
+            or not isinstance(value.get("pending"), list) or type(value.get("discarded")) is not int):
         raise ValueError("Invalid notification history")
+    pending = value["pending"]
+    value["pending"] = [row for row in pending if isinstance(row, dict) and isinstance(row.get("event"), dict)
+                        and isinstance(row.get("destination"), str)
+                        and all(type(row.get(field)) is int for field in ("due", "expires", "attempt"))]
+    value["discarded"] += len(pending) - len(value["pending"])
+    # Never print or forward arbitrary text from damaged history. Keep
+    # independent outcomes and pending deliveries usable.
+    value["history"] = {digest: row for digest, row in value["history"].items()
+                        if re.fullmatch("[a-f0-9]{64}", digest) and _valid_history(row)}
     return value
 
 
@@ -231,8 +251,15 @@ def flush(*, force: bool = False) -> tuple[int, int]:
                 continue
             targets = {_policy_key(config): config for config in saved_targets()}
             config = targets.get(item["destination"])
-            event = Notification(**item["event"])
-            if item["expires"] <= now or config is None:
+            try:
+                payload = item["event"]
+                if (not isinstance(payload.get("event_id"), str) or not isinstance(payload.get("occurred_at"), str)
+                        or not isinstance(payload.get("event_type"), str) or item["attempt"] < 0):
+                    raise ValueError("Incomplete retry event")
+                event = Notification(**payload)
+            except (TypeError, ValueError):
+                event = None
+            if item["expires"] <= now or config is None or event is None:
                 with _lock("state.lock"):
                     current = snapshot()
                     if item in current["pending"]:

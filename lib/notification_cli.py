@@ -203,8 +203,11 @@ def _manage(args: argparse.Namespace) -> None:
             if new in result and (not selected or selected.target != new[1]):
                 raise _UsageError("That destination is already saved")
             if new[0] == "webhook":
-                from lib.cachyos_refresh import _merge_webhooks
-                _merge_webhooks(result, [new])
+                from lib.cachyos_refresh import _merge_webhooks, _panel_origin
+                merged = _merge_webhooks(result, [new])
+                same_panel = selected and _panel_origin(result[args.index - 1]) == _panel_origin(new)
+                if not same_panel and any(item not in merged for item in result):
+                    raise _UsageError("That panel already has a destination. Use notify replace with its number")
             if selected:
                 result[args.index - 1] = new
                 prior = rules.get(delivery.key(selected))

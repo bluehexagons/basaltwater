@@ -74,25 +74,56 @@ def _replay_arguments(config: SetupConfig, *, include_one_shot: bool = False) ->
     return arguments
 
 
+def _panel_origin(spec: list[str]) -> tuple[str, int] | None:
+    from lib.notifications import is_panel_link
+
+    if spec[0] not in ("webhook", "web-panel") or not is_panel_link(spec[1].strip()):
+        return None
+    url = urlsplit(spec[1].strip())
+    assert url.hostname
+    return url.hostname, url.port or 443
+
+
+def _preserve_panel_routes(saved: list[list[str]], updated: list[list[str]], *, dry_run: bool = False) -> None:
+    """Carry restrictions to rotated links before setup can send an event."""
+    from lib import notification_delivery as delivery
+    from lib.notifications import NotificationConfig
+
+    removed = {_panel_origin(spec) for spec in saved if spec not in updated}
+    removed.discard(None)
+    if not removed:
+        return
+    rules = delivery.routes()
+    changes = {}
+    for spec in updated:
+        origin = _panel_origin(spec)
+        if origin not in removed:
+            continue
+        prior = [item for item in saved if _panel_origin(item) == origin]
+        default = {"enabled": True, "events": ["*"]}
+        restrictions = [rules.get(delivery.key(NotificationConfig.from_string(":".join(item))), default)
+                        for item in prior]
+        if any(rule != restrictions[0] for rule in restrictions):
+            raise ValueError("Panel destinations have different filters. Use basaltw notify replace individually")
+        destination = delivery.key(NotificationConfig.from_string(":".join(spec)))
+        if rules.get(destination, default) != restrictions[0]:
+            changes[destination] = restrictions[0]
+    if changes and not dry_run:
+        delivery.save_routes({**rules, **changes})
+
+
 def _merge_webhooks(saved: list[list[str]], additions: list[list[str]]) -> list[list[str]]:
     """Keep unrelated destinations, replacing credentials for a pinned panel."""
     from lib.notification_trust import LAN_FIRST_USE, split_panel_fragment
-    from lib.notifications import is_panel_link, validate_notification_args
+    from lib.notifications import validate_notification_args
 
     validate_notification_args(additions)
 
-    def panel(spec: list[str]) -> tuple[str, int] | None:
-        if spec[0] not in ("webhook", "web-panel") or not is_panel_link(spec[1].strip()):
-            return None
-        url = urlsplit(spec[1].strip())
-        assert url.hostname
-        return url.hostname, url.port or 443
-
     result = list(saved)
     for spec in additions:
-        origin = panel(spec)
+        origin = _panel_origin(spec)
         if origin:
-            prior = [item for item in result if panel(item) == origin]
+            prior = [item for item in result if _panel_origin(item) == origin]
             _, pin = split_panel_fragment(spec[1].partition("#")[2])
             prior_pins = {split_panel_fragment(item[1].partition("#")[2])[1] for item in prior}
             if pin == LAN_FIRST_USE and prior_pins - {None, LAN_FIRST_USE}:
@@ -344,13 +375,15 @@ def run_refresh_command(args: argparse.Namespace) -> int:
     try:
         if not is_cachyos():
             raise ValueError("refresh currently supports only a saved local agent_cachyos setup")
-        arguments, config = load_saved_setup()
+        original, config = load_saved_setup()
+        saved_specs = config.notify_specs or []
         arguments = _replay_arguments(config)
         overrides = getattr(args, "setup_overrides", None)
         if overrides:
             arguments, config = _merge_overrides(arguments, overrides)
         repository = managed_repository_path()
         if args.dry_run:
+            _preserve_panel_routes(saved_specs, config.notify_specs or [], dry_run=True)
             info = get_channel_info(repository)
             if not info.get("channel") or info.get("installation_type") == "setup-snapshot":
                 raise ValueError("refresh requires an installation with a managed upgrade channel")
@@ -365,7 +398,10 @@ def run_refresh_command(args: argparse.Namespace) -> int:
         # as setup. Carry the held inode into the freshly exec'd CLI so there
         # is no unlocked gap in which a worker can close this T3 terminal.
         with setup_completion_lock(config) as descriptor:
+            if load_saved_setup()[0] != original:
+                raise ValueError("Saved setup changed during refresh. Retry with the latest selection")
             preflight_cachyos(config)
+            _preserve_panel_routes(saved_specs, config.notify_specs or [])
             info = upgrade_channel(repository)
             print(f"Basaltwater is at {str(info['commit'])[:12]} on {info['channel']}")
             print("Repeating the saved setup with the updated code:", flush=True)

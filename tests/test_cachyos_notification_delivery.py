@@ -73,6 +73,55 @@ class DeliveryTests(unittest.TestCase):
             with self.assertRaises(BlockingIOError):
                 delivery.flush()
 
+    def test_refresh_rotation_preserves_disabled_panel_and_filter(self):
+        self.command("filter", "1", "maintenance.*")
+        self.command("disable", "1")
+        pinned = PANEL + ".ca-sha256=" + "f" * 64
+        with patch("sys.stdin.isatty", return_value=True), patch("getpass.getpass", return_value=pinned):
+            self.assertIn("notify replace", self.command("add", "web-panel", code=1))
+        saved = self.config.notify_specs
+        merged = refresh._merge_webhooks(saved, [["webhook", pinned]])
+        new = sender.NotificationConfig("webhook", pinned)
+        refresh._preserve_panel_routes(saved, merged, dry_run=True)
+        self.assertNotIn(delivery.key(new), delivery.routes())
+        with tempfile.TemporaryFile() as lock, \
+                patch("common.cachyos_t3.setup_completion_lock", return_value=contextlib.nullcontext(lock.fileno())), \
+                patch.object(refresh, "is_cachyos", return_value=True), patch.object(refresh, "preflight_cachyos"), \
+                patch.object(refresh, "managed_repository_path", return_value=str(self.home)), \
+                patch.object(refresh, "upgrade_channel", return_value={"channel": "dev", "commit": "abc"}), \
+                patch.object(refresh, "_exec_private_setup") as execute, contextlib.redirect_stdout(io.StringIO()):
+            args = self.parser.parse_args(["refresh", "--notify", "webhook", pinned])
+            self.assertEqual(refresh.run_refresh_command(args), 0)
+            execute.assert_called_once()
+        rules = delivery.routes()
+        self.assertEqual(rules[delivery.key(new)], {"enabled": False, "events": ["maintenance.*"]})
+        self.assertTrue(sender.NotificationSender([new]).send(self.event))
+        self.request.assert_not_called()
+
+    def test_refresh_refuses_to_combine_conflicting_panel_filters(self):
+        self.command("disable", "1")
+        saved = [*self.config.notify_specs, ["webhook", PANEL + "other"]]
+        merged = refresh._merge_webhooks(saved, [["webhook", PANEL + ".ca-sha256=" + "a" * 64]])
+        before = delivery.routes()
+        with self.assertRaisesRegex(ValueError, "different filters"):
+            refresh._preserve_panel_routes(saved, merged)
+        self.assertEqual(delivery.routes(), before)
+
+    def test_damaged_history_and_retry_do_not_leak_or_block_other_events(self):
+        for target in self.targets:
+            delivery.record(target, self.event, sender.WebhookFailure.CONNECTION, retryable=True)
+        state = delivery.snapshot()
+        state["history"][delivery.key(self.targets[1])]["last_failure"] = TOKEN
+        state["pending"][0]["event"].pop("event_id")
+        state["pending"].insert(0, None)
+        delivery._write(state)
+        self.command("status")
+        self.assertEqual(delivery.flush(force=True), (1, 0))
+        self.request.assert_called_once()
+        self.assertEqual(self.request.call_args.args[0].full_url, HOOK)
+        self.assertEqual(delivery.snapshot()["discarded"], 2)
+        self.assertFalse(delivery.snapshot()["pending"])
+
     def test_list_status_and_probes_are_secret_free_and_never_post(self):
         self.assertIn("web-panel", self.command("list"))
         self.assertIn("Pending 0", self.command("status"))
